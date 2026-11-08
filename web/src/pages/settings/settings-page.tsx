@@ -1,5 +1,5 @@
 import { Link, linkOptions, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft, Bell, ChevronRight, Coins, ExternalLink, Languages, LifeBuoy, LogOut, UserRound, X } from "lucide-react";
+import { ArrowLeft, Bell, ChevronRight, Coins, ExternalLink, Languages, LifeBuoy, LogOut, Server, UserRound, X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import type { Me } from "@/api";
@@ -12,8 +12,9 @@ import { cn } from "@/lib/utils";
 import { CreditsPage } from "@/pages/credits";
 import { focusSignInNext } from "@/pages/discord/signed-out";
 import { AccountSection, LanguageSection, NotificationsSection } from "./sections";
+import { ServersSection } from "./servers-section";
 
-export const SETTINGS_SECTIONS = ["account", "credits", "notifications", "language"] as const;
+export const SETTINGS_SECTIONS = ["account", "credits", "servers", "notifications", "language"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /**
@@ -42,6 +43,7 @@ function useGroups(me: Me): { title: string; items: Item[] }[] {
       items: [
         { section: "account", label: t("My account"), icon: UserRound },
         ...(me.credits ? [{ section: "credits" as const, label: t("Credits and usage"), icon: Coins, value: typeof held === "number" ? number(held) : undefined }] : []),
+        { section: "servers", label: t("Server settings"), icon: Server },
       ],
     },
     {
@@ -165,6 +167,8 @@ function Section({ section, me }: { section: SettingsSection; me: Me }) {
       return <AccountSection me={me} />;
     case "credits":
       return <CreditsPage embedded />;
+    case "servers":
+      return <ServersSection />;
     case "notifications":
       return <NotificationsSection me={me} />;
     case "language":

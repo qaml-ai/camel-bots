@@ -742,6 +742,13 @@ export const botConfigSchema = z.object({
   sources: z.record(z.string(), z.enum(["default", "bot", "guild"])), baseRevision: z.number().int().nonnegative(),
 });
 export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+/** A bot in a server, as GET /api/servers/:guild/bots lists it: `rights` says why the person may change its settings there. */
+export const serverBotSchema = z.object({
+  id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), rights: z.enum(["owner", "manager"]), hasServerSettings: z.boolean(),
+});
+export const serverBotsSchema = z.object({ guild: z.object({ id: z.string(), name: z.string() }), bots: z.array(serverBotSchema) });
+export type ServerBot = z.infer<typeof serverBotSchema>;
+export type ServerBots = z.infer<typeof serverBotsSchema>;
 export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });
 export type BotSecret = z.infer<typeof botSecretSchema>;
 export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });

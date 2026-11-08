@@ -507,6 +507,8 @@ export interface ConfigChangedEvent {
   delivery?: string;
   kind: "configChanged"; bot: string; guild: Snowflake | null; channel: null; user: { id: string; name: string }; at: number;
   scope: "bot" | "guild"; baseRevision: number;
+  /** Who saved: a camel account or a Discord user, with the rights used (absent on events queued before it existed). */
+  actor?: { kind: "camel" | "discord"; id: string; rights: "owner" | "manager" };
   revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
 }
 

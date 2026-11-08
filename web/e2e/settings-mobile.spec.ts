@@ -24,7 +24,7 @@ test("phone: the menu opens the Settings list with balances and the current lang
   await expect(rail(page)).toHaveCount(0);
   await expect(settings(page).getByRole("button", { name: "Close settings" })).toBeInViewport();
   await expect(list(page).getByRole("link")).toHaveText([
-    "My account", /Credits and usage\s*1,240/, "Notifications", /Language\s*English/, /^Get help in our Discord/, "Privacy", "Terms",
+    "My account", /Credits and usage\s*1,240/, "Server settings", "Notifications", /Language\s*English/, /^Get help in our Discord/, "Privacy", "Terms",
   ]);
   await expect(list(page).getByRole("link", { name: /^Credits and usage 1,240/ })).toBeVisible();
   await expect(list(page).getByRole("link", { name: "Language English", exact: true })).toBeVisible();
@@ -37,7 +37,7 @@ test("phone: without paid credits the list only has My account, Notifications an
   await page.goto("/settings?mock=seeded&fast");
   await expect(title(page, "Settings")).toBeVisible();
   await expect(list(page).getByRole("link")).toHaveText([
-    "My account", "Notifications", /Language\s*English/, /^Get help in our Discord/, "Privacy", "Terms",
+    "My account", "Server settings", "Notifications", /Language\s*English/, /^Get help in our Discord/, "Privacy", "Terms",
   ]);
   await expect(list(page).getByRole("link", { name: /Credits and usage/ })).toHaveCount(0);
 });

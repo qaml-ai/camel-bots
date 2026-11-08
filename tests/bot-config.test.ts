@@ -6,6 +6,8 @@ import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { configVisible, resolveConfig, type ConfigSchema, type ConfigValues } from "../src/shared/bot-config.ts";
 import { testDatabase } from "./storage-helpers.ts";
 
+const OWNER = { kind: "camel", id: "owner", rights: "owner" } as const;
+
 const schema: ConfigSchema = {
   enabled: { type: "boolean", label: "Enabled", default: true },
   greeting: { type: "text", label: "Greeting", default: "hello", multiline: true, showIf: { key: "enabled", equals: true } },
@@ -57,7 +59,7 @@ test("settings writes are atomic, audited, isolated from previews, and conflict 
   const store = new BotConfig(db);
   const declaration = async () => ({ schema, version: "1", notify: true });
   const update = (values: Record<string, any>, revision = 0, actor = "owner", scope = "live", schemaVersion = "1") => store.update({
-    bot: "config-bot", actor, scope, declaration, patch: { values, revision, schemaVersion },
+    bot: "config-bot", actor: { ...OWNER, id: actor }, scope, declaration, patch: { values, revision, schemaVersion },
   });
   assert.deepEqual((await store.read("config-bot", "live", schema, "1")).values, resolveConfig(schema).values);
   for (const values of [{ count: 0 }, { count: "3" }, { enabled: "true" }, { tone: "other" }, { unknown: true }, { greeting: "x".repeat(8001) }]) {
@@ -72,17 +74,18 @@ test("settings writes are atomic, audited, isolated from previews, and conflict 
   const saved = await store.read("config-bot", "live", schema, "1");
   assert.equal(saved.revision, 1);
   const { rows: [audit] } = await db.query("select * from bot_config_audit");
-  assert.equal(audit.actor, "owner");
+  assert.deepEqual([audit.actor, audit.actor_kind, audit.actor_rights], ["owner", "camel", "owner"]);
   assert.equal(audit.old_values.count, 2);
   assert.equal(audit.new_values.count, saved.values.count);
   const { rows: [notification] } = await db.query("select * from event_inbox");
   assert.equal(notification.session, null);
   assert.deepEqual(notification.events[0].newValues, saved.values);
   assert.deepEqual(notification.events[0].changedKeys, ["count"]);
-  assert.equal(notification.events[0].user.id, "owner");
+  assert.deepEqual(notification.events[0].user, { id: "owner", name: "" }, "an owner's save keeps the released user shape");
+  assert.deepEqual(notification.events[0].actor, OWNER);
   await update({ count: null }, 1);
   assert.equal((await store.snapshot("config-bot", "live", schema)).count, 2);
-  await store.update({ bot: "config-bot", actor: "owner", scope: "preview:1", declaration: async () => ({ schema, version: "draft", notify: false }), patch: { values: { greeting: "preview" }, revision: 0, schemaVersion: "draft" } });
+  await store.update({ bot: "config-bot", actor: OWNER, scope: "preview:1", declaration: async () => ({ schema, version: "draft", notify: false }), patch: { values: { greeting: "preview" }, revision: 0, schemaVersion: "draft" } });
   assert.equal((await store.snapshot("config-bot", "preview:1", schema)).greeting, "preview");
   assert.equal((await store.snapshot("config-bot", "live", schema)).greeting, "hello");
   assert.equal((await store.snapshot("config-bot", "preview:2", schema)).greeting, "hello");
@@ -122,7 +125,7 @@ test("server settings layer over existing bot defaults, retain explicit inherita
   }
   const read = (guild?: string, environment = "live") => store.read("guild-config", environment, fields, "1", guild);
   const write = (values: Record<string, string | null>, revision: number, guild?: string, baseRevision?: number, environment = "live") => store.update({
-    bot: "guild-config", actor: "owner", scope: environment, guild,
+    bot: "guild-config", actor: OWNER, scope: environment, guild,
     declaration: async () => ({ schema: fields, version: "1", notify: environment === "live" }),
     patch: { values, revision, schemaVersion: "1", ...(baseRevision === undefined ? {} : { baseRevision }) },
   });
@@ -164,7 +167,7 @@ test("server settings layer over existing bot defaults, retain explicit inherita
   assert.deepEqual((await read(one)).overrides, {});
   assert.equal((await read(one)).sources.greeting, "bot");
   assert.equal((await read(one)).values.greeting, "new base");
-  await store.update({ bot: "guild-config", actor: "owner", scope: "live", guild: two,
+  await store.update({ bot: "guild-config", actor: OWNER, scope: "live", guild: two,
     declaration: async () => ({ schema: fields, version: "1", notify: true }),
     patch: { values: {}, revision: 1, baseRevision: 5, schemaVersion: "1", resetAll: true } });
   assert.equal((await read(two)).values.greeting, "new base");
@@ -197,13 +200,13 @@ test("a field with no scope is a server setting, and only scope: \"bot\" refuses
   const read = (server?: string) => store.read("default-scope", "live", fields, "1", server);
   assert.deepEqual(Object.keys((await read(guild)).schema), ["greeting"], "the server form shows a field with no scope");
   assert.equal((await read(guild)).values.greeting, "hello", "a server with no override inherits the owner's bot-wide value");
-  const saved = await store.update({ bot: "default-scope", actor: "owner", scope: "live", guild, declaration,
+  const saved = await store.update({ bot: "default-scope", actor: OWNER, scope: "live", guild, declaration,
     patch: { values: { greeting: "server value" }, revision: 0, baseRevision: 0, schemaVersion: "1" } });
   assert.deepEqual([saved.overrides, saved.sources.greeting, saved.values.greeting], [{ greeting: "server value" }, "guild", "server value"]);
   assert.equal((await store.snapshot("default-scope", "live", fields)).greeting, "hello", "the bot-wide fallback is unchanged");
-  await assert.rejects(store.update({ bot: "default-scope", actor: "owner", scope: "live", guild, declaration,
+  await assert.rejects(store.update({ bot: "default-scope", actor: OWNER, scope: "live", guild, declaration,
     patch: { values: { ownerNote: "server note" }, revision: 1, baseRevision: 0, schemaVersion: "1" } }), /bot-wide/);
-  await store.update({ bot: "default-scope", actor: "owner", scope: "live", declaration,
+  await store.update({ bot: "default-scope", actor: OWNER, scope: "live", declaration,
     patch: { values: { greeting: "default", ownerNote: "owner" }, revision: 0, schemaVersion: "1" } });
   assert.equal((await read(guild)).values.greeting, "server value", "the owner-set bot-wide value is the fallback, not an override");
   assert.equal((await read(guild)).values.ownerNote, undefined, "a scope: \"bot\" field stays out of the server view");
@@ -220,7 +223,7 @@ test("the combined server snapshot stays bounded for both default and server edi
   await db.query("insert into discord_bots (bot, name) values ('bounded-config', 'bounded-config')");
   await db.query("insert into discord_bindings (guild, bot) values ($1, 'bounded-config')", [guild]);
   const write = (values: ConfigValues, revision: number, server?: string, baseRevision?: number) => store.update({
-    bot: "bounded-config", actor: "owner", scope: "live", guild: server,
+    bot: "bounded-config", actor: OWNER, scope: "live", guild: server,
     declaration: async () => ({ schema: fields, version: "1", notify: false }),
     patch: { values, revision, schemaVersion: "1", ...(baseRevision === undefined ? {} : { baseRevision }) },
   });
@@ -240,7 +243,7 @@ test("the combined server snapshot stays bounded for both default and server edi
   // An uninstalled server's old override is retained for a future reinstall, but cannot prevent editing active
   // bot defaults after the schema grows. A later reinstall must resolve that retained value within the bound.
   await db.query("delete from discord_bindings where bot='bounded-config' and guild=$1", [guild]);
-  const updated = await store.update({ bot: "bounded-config", actor: "owner", scope: "live",
+  const updated = await store.update({ bot: "bounded-config", actor: OWNER, scope: "live",
     declaration: async () => ({ schema: changed, version: "2", notify: false }),
     patch: { values: { e: "e".repeat(8000) }, revision: 1, schemaVersion: "2" } });
   assert.equal(updated.revision, 2);
@@ -263,4 +266,42 @@ test("the combined server snapshot stays bounded for both default and server edi
   assert.equal(fallback.values.text4, "");
   assert.ok(fallback.resetKeys.includes("text4"));
   assert.ok(Buffer.byteLength(JSON.stringify(await store.snapshot("bounded-config", "live", expanded, guild))) <= 32 * 1024);
+});
+
+test("a manager actor writes only one live server's fields, and the installation is rechecked under the bot lock", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('owner', 'Owner'), ('manager', 'Manager')");
+  await db.query("insert into app_bots (bot, owner) values ('managed', 'owner')");
+  const fields: ConfigSchema = {
+    greeting: { type: "text", label: "Greeting", default: "hello" },
+    ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" },
+  };
+  const store = new BotConfig(db), guild = "100000000000000001", other = "100000000000000002";
+  await db.query("insert into discord_bots (bot, name) values ('managed', 'managed')");
+  await db.query("insert into discord_bindings (guild, bot) values ($1, 'managed')", [guild]);
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'One', true), ($2, 'Two', true)", [guild, other]);
+  const manager = { kind: "camel", id: "manager", rights: "manager" } as const;
+  const declaration = async () => ({ schema: fields, version: "1", notify: true });
+  const write = (values: Record<string, string | null>, server: string | undefined, scope = "live", revision = 0) => store.update({
+    bot: "managed", actor: manager, scope, guild: server, declaration,
+    patch: { values, revision, schemaVersion: "1", ...(server ? { baseRevision: 0 } : {}) },
+  });
+  await assert.rejects(write({ greeting: "defaults" }, undefined), (error: any) => error.status === 403, "never bot defaults");
+  await assert.rejects(write({ greeting: "preview" }, guild, "preview:1"), (error: any) => error.status === 403, "never previews");
+  await assert.rejects(write({ ownerNote: "x" }, guild), (error: any) => error.status === 400 && /bot-wide/.test(error.message), "never a bot-only field");
+  await assert.rejects(write({ greeting: "elsewhere" }, other), (error: any) => error.status === 404, "never a server the bot isn't in");
+  await assert.rejects(store.update({ bot: "managed", actor: { ...OWNER, id: "manager" }, scope: "live", declaration, patch: { values: { greeting: "x" }, revision: 0, schemaVersion: "1" } }),
+    /No such bot/, "an owner actor is rechecked against the bot's owner under the lock");
+  const saved = await write({ greeting: "server" }, guild);
+  assert.equal(saved.values.greeting, "server");
+  assert.equal(saved.values.ownerNote, undefined);
+  const { rows: [audit] } = await db.query("select actor, actor_kind, actor_rights from bot_guild_config_audit where bot='managed'");
+  assert.deepEqual(audit, { actor: "manager", actor_kind: "camel", actor_rights: "manager" });
+  const { rows: [notification] } = await db.query("select events from event_inbox");
+  assert.deepEqual([notification.events[0].user, notification.events[0].actor], [{ id: "manager", name: "" }, manager]);
+  // The bot leaves the server after the caller's check and before the write: the lock-time recheck refuses it.
+  await db.query("update discord_guilds set installed=false where guild=$1", [guild]);
+  await assert.rejects(write({ greeting: "too late" }, guild, "live", 1), (error: any) => error.status === 404);
+  assert.equal((await db.query("select count(*)::int n from bot_guild_config_audit where bot='managed'")).rows[0].n, 1);
 });

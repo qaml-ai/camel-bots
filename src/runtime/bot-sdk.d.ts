@@ -618,6 +618,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   export interface ConfigChangedEvent {
     kind: "configChanged"; bot: string; guild: Snowflake | null; channel: null; user: { id: string; name: string }; at: number;
     scope: "bot" | "guild"; baseRevision: number;
+    /** Who saved: the bot's owner, or (for a server's settings) one of that server's managers. */
+    actor?: { kind: "camel" | "discord"; id: string; rights: "owner" | "manager" };
     revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
   }
 

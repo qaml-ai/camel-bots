@@ -66,7 +66,14 @@ export function ConfigRow({ bot }: { bot: Bot }) {
   </section>;
 }
 
-function ConfigForm({ bot, preview, data: latest, onStateChange }: { bot: string; preview: boolean; data: BotConfigView; onStateChange: (dirty: boolean, saving: boolean) => void }) {
+/**
+ * The settings form: bot defaults, or one server's overrides (`data.guild`). `saveWith` and `cacheKey`: where a server
+ * manager's view saves and caches it (GET/PATCH /api/servers/:guild/bots/:bot/settings), instead of the owner's routes.
+ */
+export function ConfigForm({ bot, preview, data: latest, onStateChange, saveWith, cacheKey }: {
+  bot: string; preview: boolean; data: BotConfigView; onStateChange: (dirty: boolean, saving: boolean) => void;
+  saveWith?: (patch: ConfigPatch) => Promise<BotConfigView>; cacheKey?: readonly unknown[];
+}) {
   const client = useQueryClient();
   const [edits, setEdits] = useState<Record<string, string | boolean | null>>({});
   // Keep the revision and inherited values the owner actually edited if a refetch arrives.
@@ -75,12 +82,12 @@ function ConfigForm({ bot, preview, data: latest, onStateChange }: { bot: string
   const [problem, setProblem] = useState("");
   const guild = data.guild;
   const save = useMutation({
-    mutationFn: (patch: ConfigPatch) => api.setBotConfig(bot, patch, preview, guild),
+    mutationFn: (patch: ConfigPatch) => saveWith ? saveWith(patch) : api.setBotConfig(bot, patch, preview, guild),
     onSuccess: fresh => {
       setEdits({});
       setEditBase(null);
       setProblem("");
-      client.setQueryData(keys.config(bot, preview, guild), fresh);
+      client.setQueryData(cacheKey ?? keys.config(bot, preview, guild), fresh);
       // A changed bot default also changes every server that inherits it.
       if (guild === null) void client.invalidateQueries({ queryKey: ["bots", bot, "config", preview], predicate: query => query.queryKey[4] !== null });
     },
@@ -145,7 +152,7 @@ function ConfigForm({ bot, preview, data: latest, onStateChange }: { bot: string
     {problem || save.error ? <p role="alert" className="text-sm text-dc-red-text">{problem || errorText(save.error)}</p> : null}
     {save.error ? <Button type="button" variant="ghost" onClick={() => {
       setEdits({}); setEditBase(null); setProblem(""); save.reset();
-      void client.invalidateQueries({ queryKey: keys.config(bot, preview, guild) });
+      void client.invalidateQueries({ queryKey: cacheKey ?? keys.config(bot, preview, guild) });
     }}>Reload settings</Button> : null}
     <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => save.mutate({ ...patchBase(), values: {}, resetAll: true })}>{guild ? "Use bot defaults for all settings" : "Reset all settings to defaults"}</Button>
     <Button type="submit" disabled={!dirty || save.isPending}>{save.isPending ? "Saving…" : preview ? "Save preview settings" : "Save settings"}</Button>

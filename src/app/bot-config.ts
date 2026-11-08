@@ -8,16 +8,40 @@ import { limitHit } from "../ops/limit-hits.ts";
 export const previewConfigScope = (generation: number) => `preview:${generation}`;
 const conflict = () => new ApiError(409, "config_conflict", "Configuration or code changed. Reload the settings and try again.");
 
+/**
+ * Whether binding `b` is a current installation: its app (the shared app's `discord_guilds`, or its own app's
+ * `app_guilds`) is still in that server. A server with no row yet counts as installed; a known departed app does not.
+ * One rule for configGuilds, installedBots and the guild layer's read.
+ */
+const INSTALLED = `coalesce(case when d.app is null then g.installed else a.installed end, true)`;
+const INSTALLED_FROM = `discord_bindings b join discord_bots d on d.bot = b.bot
+    left join discord_guilds g on g.guild = b.guild and d.app is null
+    left join app_guilds a on a.guild = b.guild and a.app = d.app`;
+
 /** The bot's bindings, independent of which servers its owner belongs to. A known departed app is excluded. */
 export async function configGuilds(sql: Pick<Sql, "query">, bot: string, lock = false): Promise<Array<{ id: string; name: string }>> {
   const { rows } = await sql.query<{ id: string; name: string }>(`select b.guild as id, coalesce(a.name, g.name, b.guild) as name
-    from discord_bindings b join discord_bots d on d.bot = b.bot
-    left join discord_guilds g on g.guild = b.guild and d.app is null
-    left join app_guilds a on a.guild = b.guild and a.app = d.app
-    where b.bot = $1 and coalesce(case when d.app is null then g.installed else a.installed end, true)
+    from ${INSTALLED_FROM}
+    where b.bot = $1 and ${INSTALLED}
     order by name, b.guild ${lock ? "for share of b" : ""}`, [bot]);
   return rows;
 }
+
+/** The bots currently installed in `guild` (configGuilds' rule, from the server's side), with their owners. */
+export async function installedBots(sql: Pick<Sql, "query">, guild: string): Promise<Array<{ bot: string; owner: string; guildName: string }>> {
+  const { rows } = await sql.query<{ bot: string; owner: string; guildName: string }>(`select distinct on (b.bot) b.bot, o.owner, coalesce(a.name, g.name, b.guild) as "guildName"
+    from ${INSTALLED_FROM} join app_bots o on o.bot = b.bot
+    where b.guild = $1 and ${INSTALLED}
+    order by b.bot`, [guild]);
+  return rows;
+}
+
+/**
+ * Who saved settings. The caller authorized it (src/api/guild-access.ts for the web); `BotConfig.update` only rechecks
+ * what its lock can see. `camel`: a camel account (`id` is users.id); `discord`: a Discord user acting in Discord
+ * (`id` is their Discord id). `owner` edits bot defaults and any installed server; `manager` one server's server fields.
+ */
+export interface ConfigActor { kind: "camel" | "discord"; id: string; rights: "owner" | "manager" }
 
 type ConfigRow = { overrides: ConfigOverrides; revision: number };
 const emptyRow = (): ConfigRow => ({ overrides: {}, revision: 0 });
@@ -36,13 +60,10 @@ export class BotConfig {
 
   /** Both layers come from one Postgres snapshot. */
   private async rows(bot: string, scope: string, guild?: string, installedOnly = false) {
-    const { rows: [row] } = await this.db.query(`select c.overrides, c.revision, g.overrides as guild_overrides, g.revision as guild_revision
+    const { rows: [row] } = await this.db.query(`select c.overrides, c.revision, c2.overrides as guild_overrides, c2.revision as guild_revision
       from (select 1) seed left join bot_config c on c.bot = $1 and c.scope = $2
-      left join bot_guild_config g on g.bot = $1 and g.scope = $2 and g.guild = $3 and (not $4::boolean or exists (
-        select 1 from discord_bindings b join discord_bots d on d.bot = b.bot
-        left join discord_guilds s on s.guild = b.guild and d.app is null
-        left join app_guilds a on a.guild = b.guild and a.app = d.app
-        where b.bot = $1 and b.guild = $3 and coalesce(case when d.app is null then s.installed else a.installed end, true)
+      left join bot_guild_config c2 on c2.bot = $1 and c2.scope = $2 and c2.guild = $3 and (not $4::boolean or exists (
+        select 1 from ${INSTALLED_FROM} where b.bot = $1 and b.guild = $3 and ${INSTALLED}
       ))`, [bot, scope, guild ?? null, installedOnly]);
     return { base: row?.revision === null ? emptyRow() : { overrides: row.overrides, revision: row.revision },
       layer: guild ? row?.guild_revision === null ? emptyRow() : { overrides: row.guild_overrides, revision: row.guild_revision } : undefined };
@@ -60,7 +81,7 @@ export class BotConfig {
   }
 
   async update(options: {
-    bot: string; actor: string; scope: string; patch: ConfigPatch; guild?: string;
+    bot: string; actor: ConfigActor; scope: string; patch: ConfigPatch; guild?: string;
     // Called under the bot lock. Live schemas also hold a lock on the release pointer until commit.
     declaration: (sql: Sql) => Promise<{ schema: ConfigSchema; version: string; notify: boolean; activeGuilds?: string[] }>;
   }): Promise<BotConfigView> {
@@ -70,8 +91,16 @@ export class BotConfig {
     return transaction(this.db, async sql => {
       // `for no key update`: this transaction never changes app_bots' key columns, and a plain `for update` would make
       // child tables' foreign-key inserts (preview_runs', say) wait on the bot's row for the whole save.
-      const owned = await sql.query("select bot from app_bots where bot = $1 and owner = $2 for no key update", [bot, actor]);
-      if (!owned.rows.length) throw new ApiError(404, "not_found", "No such bot");
+      const { rows: [locked] } = await sql.query<{ owner: string }>("select owner from app_bots where bot = $1 for no key update", [bot]);
+      if (!locked) throw new ApiError(404, "not_found", "No such bot");
+      // The caller decided who may write. Under the lock, recheck only what the database knows (bot-config.md, "Who can
+      // see and edit"): an owner still owns the bot; a manager writes one live server's fields, never defaults or previews.
+      if (actor.rights === "owner" && (actor.kind !== "camel" || locked.owner !== actor.id)) throw new ApiError(404, "not_found", "No such bot");
+      if (actor.rights === "manager" && (!guild || scope !== "live")) throw new ApiError(403, "not_allowed", "Server managers can change only that server's settings");
+      // A live server's installation is rechecked here; the share lock keeps the binding until commit.
+      if (guild && scope === "live" && !(await configGuilds(sql, bot, true)).some(choice => choice.id === guild)) {
+        throw new ApiError(404, "not_found", "The bot is not installed in that server");
+      }
       const { schema, version, notify, activeGuilds } = await declaration(sql);
       await sql.query("insert into bot_config (bot, scope) values ($1, $2) on conflict do nothing", [bot, scope]);
       const { rows: [base] } = await sql.query<ConfigRow>("select overrides, revision from bot_config where bot = $1 and scope = $2 for update", [bot, scope]);
@@ -113,16 +142,16 @@ export class BotConfig {
       const revision = row.revision + 1;
       if (guild) {
         await sql.query("update bot_guild_config set overrides = $4, revision = $5 where bot = $1 and scope = $2 and guild = $3", [bot, scope, guild, JSON.stringify(overrides), revision]);
-        await sql.query(`insert into bot_guild_config_audit (bot, scope, guild, revision, base_revision, schema_version, actor, old_values, new_values, changed_keys)
-          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [bot, scope, guild, revision, base!.revision, version, actor, JSON.stringify(before), JSON.stringify(resolved.values), changedKeys]);
+        await sql.query(`insert into bot_guild_config_audit (bot, scope, guild, revision, base_revision, schema_version, actor, actor_kind, actor_rights, old_values, new_values, changed_keys)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [bot, scope, guild, revision, base!.revision, version, actor.id, actor.kind, actor.rights, JSON.stringify(before), JSON.stringify(resolved.values), changedKeys]);
       } else {
         await sql.query("update bot_config set overrides = $3, revision = $4 where bot = $1 and scope = $2", [bot, scope, JSON.stringify(overrides), revision]);
-        await sql.query(`insert into bot_config_audit (bot, scope, revision, schema_version, actor, old_values, new_values, changed_keys)
-          values ($1,$2,$3,$4,$5,$6,$7,$8)`, [bot, scope, revision, version, actor, JSON.stringify(before), JSON.stringify(resolved.values), changedKeys]);
+        await sql.query(`insert into bot_config_audit (bot, scope, revision, schema_version, actor, actor_kind, actor_rights, old_values, new_values, changed_keys)
+          values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [bot, scope, revision, version, actor.id, actor.kind, actor.rights, JSON.stringify(before), JSON.stringify(resolved.values), changedKeys]);
       }
       if (notify && changedKeys.length) {
         const event: ConfigChangedEvent = { kind: "configChanged", bot, guild: guild ?? null, scope: guild ? "guild" : "bot", baseRevision: guild ? base!.revision : revision,
-          channel: null, user: { id: actor, name: "" }, at: Date.now(), revision, oldValues: before, newValues: resolved.values, changedKeys };
+          channel: null, user: { id: actor.id, name: "" }, actor: { ...actor }, at: Date.now(), revision, oldValues: before, newValues: resolved.values, changedKeys };
         await sql.query("insert into event_inbox (key, events) values ($1, $2)", [`config:${bot}:${scope}:${guild ?? "bot"}:${revision}`, JSON.stringify([event])]);
       }
       const next = { overrides, revision };

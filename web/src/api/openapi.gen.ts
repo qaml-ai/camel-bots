@@ -465,6 +465,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{guildId}/bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say */
+        get: operations["getApiServersBy_guildIdBots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/servers/{guildId}/bots/{botId}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change this server's settings of the bot; null uses the bot default. Needs revision, baseRevision and schemaVersion from the read (409 config_conflict means reload). Rights are checked again first; a bot-only field is a 400 */
+        patch: operations["patchApiServersBy_guildIdBotsBy_botIdSettings"];
+        trace?: never;
+    };
     "/api/apps": {
         parameters: {
             query?: never;
@@ -3023,6 +3058,25 @@ export interface components {
             revision: number;
             schemaVersion: string;
         };
+        ConfigurableBot: {
+            id: string;
+            name: string;
+            avatarEmoji: string | null;
+            /**
+             * @description owner: the caller owns the bot; manager: they manage this server
+             * @enum {string}
+             */
+            rights: "owner" | "manager";
+            /** @description Whether its released manifest has server fields (config fields without scope "bot") */
+            hasServerSettings: boolean;
+        };
+        ServerBots: {
+            guild: {
+                id: string;
+                name: string;
+            };
+            bots: components["schemas"]["ConfigurableBot"][];
+        };
         BotSecret: {
             /** @description As the bot's code reads it: ctx.secrets.NAME */
             name: string;
@@ -4376,6 +4430,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Channel"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerBots"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotConfig"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patchApiServersBy_guildIdBotsBy_botIdSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetBotConfig"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotConfig"];
                 };
             };
             /** @description An error */

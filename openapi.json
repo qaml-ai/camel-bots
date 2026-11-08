@@ -1092,6 +1092,144 @@
         }
       }
     },
+    "/api/servers/{guildId}/bots": {
+      "get": {
+        "summary": "The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say",
+        "operationId": "getApiServersBy_guildIdBots",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerBots"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servers/{guildId}/bots/{botId}/settings": {
+      "get": {
+        "summary": "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable",
+        "operationId": "getApiServersBy_guildIdBotsBy_botIdSettings",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotConfig"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Change this server's settings of the bot; null uses the bot default. Needs revision, baseRevision and schemaVersion from the read (409 config_conflict means reload). Rights are checked again first; a bot-only field is a 400",
+        "operationId": "patchApiServersBy_guildIdBotsBy_botIdSettings",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBotConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotConfig"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps": {
       "get": {
         "summary": "The user's own Discord apps",
@@ -9537,6 +9675,71 @@
           "schemaVersion"
         ],
         "additionalProperties": false
+      },
+      "ConfigurableBot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatarEmoji": {
+            "nullable": true,
+            "type": "string"
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "manager"
+            ],
+            "description": "owner: the caller owns the bot; manager: they manage this server"
+          },
+          "hasServerSettings": {
+            "type": "boolean",
+            "description": "Whether its released manifest has server fields (config fields without scope \"bot\")"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "avatarEmoji",
+          "rights",
+          "hasServerSettings"
+        ]
+      },
+      "ServerBots": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\d{15,21}$"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "bots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigurableBot"
+            }
+          }
+        },
+        "required": [
+          "guild",
+          "bots"
+        ]
       },
       "BotSecret": {
         "type": "object",

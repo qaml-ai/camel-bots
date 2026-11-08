@@ -612,6 +612,12 @@ export const BotReach = z.object({
 }).meta({ id: "BotReach", description: "Where messages (blocked, unheard: a bot under its own app, while its app is ready) and voice (any released voice bot) can't reach a bot" });
 export const BotConfig = BotConfigViewSchema.meta({ id: "BotConfig" });
 export const SetBotConfig = ConfigPatchSchema.meta({ id: "SetBotConfig" });
+export const ConfigurableBot = z.object({
+  id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(),
+  rights: z.enum(["owner", "manager"]).describe("owner: the caller owns the bot; manager: they manage this server"),
+  hasServerSettings: z.boolean().describe("Whether its released manifest has server fields (config fields without scope \"bot\")"),
+}).meta({ id: "ConfigurableBot" });
+export const ServerBots = z.object({ guild: z.object({ id: snowflake, name: z.string() }), bots: z.array(ConfigurableBot) }).meta({ id: "ServerBots" });
 export const BotSecret = z.object({
   name: z.string().describe("As the bot's code reads it: ctx.secrets.NAME"),
   updatedAt: z.string().describe("When its value was last set"),

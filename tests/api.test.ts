@@ -2120,7 +2120,7 @@ test("preview configuration reads the draft before its transaction, so no camelR
     let waiting = false;
     while (!waiting && Date.now() < deadline) {
       waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
-        and query = 'select bot from app_bots where bot = $1 and owner = $2 for no key update'`, [pid])).rowCount === 1;
+        and query = 'select owner from app_bots where bot = $1 for no key update'`, [pid])).rowCount === 1;
       if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.ok(waiting, "the save must have read the draft and reached the bot lock");
@@ -2177,7 +2177,7 @@ test("preview configuration rejects a server selection changed while its save wa
     let waiting = false;
     while (!waiting && Date.now() < deadline) {
       waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
-        and query = 'select bot from app_bots where bot = $1 and owner = $2 for no key update'`, [pid])).rowCount === 1;
+        and query = 'select owner from app_bots where bot = $1 for no key update'`, [pid])).rowCount === 1;
       if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.ok(waiting, "the save must capture the first server before waiting for its bot lock");
@@ -2303,4 +2303,128 @@ test("owner server configuration resolves each event guild, preserves access out
   await db.query("update app_guilds set installed=false where app=$1 and guild=$2", [own.id, GUILD]);
   assert.deepEqual(code(await call(ana, "GET", ownPath)), [404, "not_found"]);
   assert.equal((await new BotConfig(db).snapshot(ownBot, "live", built.manifest.config, GUILD, true)).greeting, "hello");
+});
+
+test("server managers read and change one server's settings of a bot installed there, and nothing else; Discord is asked on every call", { skip, timeout: 60_000 }, async t => {
+  // Ana owns the bots and is in no server; Bo's rights in GUILD (and, below, OTHER_GUILD) are what Discord says now.
+  let bo: { owner: boolean; permissions: bigint } | null = { owner: false, permissions: Permissions.ADMINISTRATOR };
+  const { node, discord, call, create, ana, bo: boCookie, db } = await appsNode(t, { member: user => user === "ana" ? null : bo });
+  let discordDown = false, boElsewhere = false;
+  let onGuilds: (() => Promise<void>) | null = null;
+  const original = discord.handler;
+  discord.handler = async request => {
+    if (request.path === "/users/@me/guilds") {
+      if (discordDown) return { status: 500, body: { message: "Internal Server Error" } };
+      if (onGuilds) await onGuilds();
+      if (boElsewhere && request.headers.authorization === "Bearer token-bo") return { body: [{ id: OTHER_GUILD, name: "Other", icon: null, owner: true, permissions: "0" }] };
+    }
+    return original(request);
+  };
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true), ($2, 'Other', true)", [GUILD, OTHER_GUILD]);
+  const files = { "bot.ts": `export const manifest = { config: {
+    greeting: { type: "text", label: "Greeting", default: "hello" },
+    ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" }
+  } }; export default { async message() {}, configChanged(event, ctx) { ctx.log(JSON.stringify({ kind: "changed", user: event.user, actor: event.actor })); } };` };
+  const v8 = new V8Exec({ prespawn: 0 });
+  t.after(() => v8.close());
+  const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
+  const release = async (bot: string, manifest = built.manifest) => node.release(bot, (await node.versions.create(bot, built.script, manifest, { handlers: built.handlers })).version);
+  const bot = await create(ana, "greeter"), plain = await create(ana, "plain"), away = await create(ana, "away");
+  await release(bot);
+  await release(plain, { ...built.manifest, config: { ownerNote: built.manifest.config!.ownerNote! } });
+  await release(away);
+  for (const id of [bot, plain]) await node.directory.bind(id, GUILD, [CHANNEL]);
+  await node.directory.bind(away, OTHER_GUILD, [CHANNEL]);
+  const path = (guild: string, id: string) => `/api/servers/${guild}/bots/${id}/settings`;
+  const audits = async () => (await db.query("select actor, actor_kind, actor_rights from bot_guild_config_audit where bot = $1 order by revision", [bot])).rows;
+  const save = async (cookie: string, values: Record<string, string | null>, guild = GUILD, id = bot) => {
+    const current = await call(cookie, "GET", path(guild, id));
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    return call(cookie, "PATCH", path(guild, id), { values, revision: current.body.revision, baseRevision: current.body.baseRevision, schemaVersion: current.body.schemaVersion });
+  };
+
+  // An Administrator who doesn't own them: the bots installed here, and only this server's fields of one.
+  const listed = await call(boCookie, "GET", `/api/servers/${GUILD}/bots`);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.deepEqual(listed.body, { guild: { id: GUILD, name: "Test server" }, bots: [
+    { id: bot, name: "greeter", avatarEmoji: listed.body.bots[0].avatarEmoji, rights: "manager", hasServerSettings: true },
+    { id: plain, name: "plain", avatarEmoji: listed.body.bots[1].avatarEmoji, rights: "manager", hasServerSettings: false },
+  ] });
+  const view = await call(boCookie, "GET", path(GUILD, bot));
+  assert.equal(view.status, 200, JSON.stringify(view.body));
+  assert.deepEqual(Object.keys(view.body.schema), ["greeting"]);
+  assert.deepEqual([view.body.values, view.body.inheritedValues, view.body.sources, view.body.guilds], [{ greeting: "hello" }, { greeting: "hello" }, { greeting: "default" }, [{ id: GUILD, name: "Test server" }]]);
+  assert.ok(!JSON.stringify(view.body).includes("private"), "a bot-only field's value never reaches a manager");
+  const saved = await save(boCookie, { greeting: "hi from bo" });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual([saved.body.values, saved.body.sources.greeting], [{ greeting: "hi from bo" }, "guild"]);
+  assert.deepEqual(await audits(), [{ actor: USERS.bo.id, actor_kind: "camel", actor_rights: "manager" }]);
+  // The bot hears who saved: the released `user` shape, and the actor with its rights.
+  let heard: Array<Record<string, unknown>> = [];
+  for (const deadline = Date.now() + 5_000; !heard.length && Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 20))) {
+    heard = (await db.query("select message from bot_logs where bot = $1 and message like '{%'", [bot])).rows.map(row => JSON.parse(row.message)).filter(log => log.kind === "changed");
+  }
+  assert.deepEqual(heard, [{ kind: "changed", user: { id: USERS.bo.id, name: "" }, actor: { kind: "camel", id: USERS.bo.id, rights: "manager" } }]);
+  // A bot-only field, and a save without the bot defaults' revision, are refused.
+  assert.deepEqual(code(await save(boCookie, { ownerNote: "mine now" })), [400, "invalid_request"]);
+  assert.deepEqual(code(await call(boCookie, "PATCH", path(GUILD, bot), { values: { greeting: "x" }, revision: 1, schemaVersion: view.body.schemaVersion })), [400, "invalid_request"]);
+  // The owner's routes stay the owner's.
+  for (const route of [`/api/bots/${bot}/config`, `/api/bots/${bot}/config?guild=${GUILD}`, `/api/bots/${bot}`, `/api/bots/${bot}/secrets`]) {
+    assert.equal((await call(boCookie, "GET", route)).status, 404, route);
+  }
+  assert.equal((await call(boCookie, "PATCH", `/api/bots/${bot}/config?guild=${GUILD}`, { values: { greeting: "x" }, revision: 1, baseRevision: 0, schemaVersion: view.body.schemaVersion })).status, 404);
+
+  // A bot not installed in this server is a 404 whoever asks; one in a server Bo doesn't manage is a 403.
+  assert.deepEqual(code(await call(boCookie, "GET", path(GUILD, away))), [404, "not_found"]);
+  assert.deepEqual(code(await call(boCookie, "GET", path(OTHER_GUILD, away))), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${OTHER_GUILD}/bots`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", path("not-a-server", bot))), [400, "invalid_request"]);
+  // A manager of another server only.
+  boElsewhere = true;
+  assert.deepEqual(code(await call(boCookie, "GET", path(GUILD, bot))), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots`)), [403, "not_a_manager"]);
+  boElsewhere = false;
+
+  // Lost permission between the read and the write: the write asks Discord again, and nothing is saved.
+  const before = await call(boCookie, "GET", path(GUILD, bot));
+  bo = { owner: false, permissions: Permissions.MANAGE_CHANNELS };
+  const lost = await call(boCookie, "PATCH", path(GUILD, bot), { values: { greeting: "lost" }, revision: before.body.revision, baseRevision: before.body.baseRevision, schemaVersion: before.body.schemaVersion });
+  assert.deepEqual(code(lost), [403, "not_a_manager"]);
+  assert.equal((await audits()).length, 1);
+  bo = null;
+  assert.deepEqual(code(await call(boCookie, "GET", path(GUILD, bot))), [403, "not_a_manager"], "not in the server at all");
+  bo = { owner: false, permissions: Permissions.MANAGE_GUILD };
+
+  // Discord failing fails closed, with when to ask again; the owner needs no Discord answer.
+  t.mock.method(console, "error", () => {});
+  discordDown = true;
+  for (const [method, route] of [["GET", path(GUILD, bot)], ["PATCH", path(GUILD, bot)], ["GET", `/api/servers/${GUILD}/bots`]] as const) {
+    const down = await call(boCookie, method, route, method === "PATCH" ? { values: { greeting: "down" }, revision: 1, baseRevision: 0, schemaVersion: view.body.schemaVersion } : undefined);
+    assert.deepEqual(code(down), [503, "discord_unavailable"], route);
+    assert.ok(down.body.error.retryAfter > 0);
+  }
+  assert.equal((await call(ana, "GET", path(GUILD, bot))).status, 200);
+  discordDown = false;
+
+  // The bot leaves the server after the permission check and before the write: the lock-time recheck refuses it.
+  const current = await call(boCookie, "GET", path(GUILD, bot));
+  onGuilds = async () => { await db.query("update discord_guilds set installed = false where guild = $1", [GUILD]); };
+  const left = await call(boCookie, "PATCH", path(GUILD, bot), { values: { greeting: "gone" }, revision: current.body.revision, baseRevision: current.body.baseRevision, schemaVersion: current.body.schemaVersion });
+  assert.deepEqual(code(left), [404, "not_found"]);
+  onGuilds = null;
+  assert.equal((await audits()).length, 1);
+  await db.query("update discord_guilds set installed = true where guild = $1", [GUILD]);
+
+  // A session with no Discord tokens (a password sign-in) is never a manager.
+  await db.query("update sessions set discord_tokens = null where user_id = $1", [USERS.bo.id]);
+  assert.deepEqual(code(await call(boCookie, "GET", path(GUILD, bot))), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots`)), [403, "not_a_manager"]);
+
+  // The owner, outside the server: its bots there, and its non-picker fields, recorded as the owner's.
+  const owned = await call(ana, "GET", `/api/servers/${GUILD}/bots`);
+  assert.deepEqual(owned.body.bots.map((entry: { id: string; rights: string }) => [entry.id, entry.rights]), [[bot, "owner"], [plain, "owner"]]);
+  const byOwner = await save(ana, { greeting: "from the owner" });
+  assert.equal(byOwner.status, 200, JSON.stringify(byOwner.body));
+  assert.deepEqual((await audits()).at(-1), { actor: USERS.ana.id, actor_kind: "camel", actor_rights: "owner" });
+  assert.equal((await call(ana, "GET", `/api/bots/${bot}/config?guild=${GUILD}`)).body.values.greeting, "from the owner", "one store behind both views");
 });

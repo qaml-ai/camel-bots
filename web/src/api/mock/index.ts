@@ -904,6 +904,26 @@ export const mockApi: Api = {
     configViews.set(key, { ...old, overrides, revision });
     return configView(id, preview, guild);
   },
+  // Server managers' view (src/api/guild-access.ts): Rowan manages GUILDS with canManage; elsewhere, only their own bots.
+  async serverBots(guildId) {
+    await latency();
+    const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage);
+    const guildName = [...GUILDS, BOOK_CLUB].find((guild) => guild.id === guildId)?.name ?? guildId;
+    const own = state.bots.filter((entry) => entry.bot.bindings.some((binding) => binding.guildId === guildId) && configView(entry.bot.id, false).guilds.some((guild) => guild.id === guildId))
+      .map((entry) => ({ id: entry.bot.id, name: entry.bot.name, avatarEmoji: entry.bot.avatarEmoji, rights: "owner" as const, hasServerSettings: Object.values(configRow(entry.bot.id, false).schema).some(isServerField) }));
+    const others = manages ? (OTHER_BOTS[guildId] ?? []).map((other) => ({ id: other.id, name: other.name, avatarEmoji: other.emoji, rights: "manager" as const, hasServerSettings: false })) : [];
+    if (!manages && !own.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+    return { guild: { id: guildId, name: guildName }, bots: [...own, ...others].sort((a, b) => a.name.localeCompare(b.name)) };
+  },
+  async serverBotSettings(guildId, botId) {
+    await latency();
+    const view = configView(botId, false, guildId);
+    return { ...view, guilds: view.guilds.filter((guild) => guild.id === guildId) };
+  },
+  async setServerBotSettings(guildId, botId, patch) {
+    const view = await mockApi.setBotConfig(botId, patch, false, guildId);
+    return { ...view, guilds: view.guilds.filter((guild) => guild.id === guildId) };
+  },
   async botSecrets(id) {
     await latency();
     const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt }));

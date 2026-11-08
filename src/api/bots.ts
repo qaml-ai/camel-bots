@@ -869,7 +869,7 @@ export class Bots {
     // writes never took the bot lock).
     const draft = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : null;
     const saved = await new BotConfig(this.deps.db).update({
-      bot, actor: user, scope: preview ? previewConfigScope(previewGeneration) : "live", patch, guild,
+      bot, actor: { kind: "camel", id: user, rights: "owner" }, scope: preview ? previewConfigScope(previewGeneration) : "live", patch, guild,
       declaration: async sql => {
         if (!preview && guild) {
           // Use the transaction's connection and keep the selected binding from being deleted until commit.
