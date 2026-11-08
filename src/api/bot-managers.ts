@@ -25,10 +25,12 @@ import { botAccess } from "./sharing.ts";
  * a sub-agent is reachable only through its parent; a manager agent is reached by camel-bots on behalf of everyone who
  * works on the bot. It keeps its own history across briefs and people, the bot's NOTES.md, and a one-line objective.
  *
- * Who pays: camelRun charges an agent's runs to its subject (its end user), and a prompt can choose only the bucket.
- * Its subject is the bot's owner, so its runs spend from the owner's "builder" bucket (each prompt names it); a brief's
- * cost is kept with the brief (manager_briefs.cost_usd) and who asked for it. Its previews run as the person who asked,
- * so their AI is that person's. A requester's camel-builder turns, the brief's and the answer's, are theirs as always.
+ * Who pays: whoever asked. Each brief's prompt names its person as the run's payer (camelRun's per-prompt `endUser`),
+ * from their "builder" bucket, so its run, and what it starts, spends from their credit, not the bot owner's (the
+ * agent's subject, which its tools' identity stays). Before a brief is sent their camel-builder day is read as their
+ * own messages' is (Builder.admit): one with nothing left hears so, as for a message. A brief's cost is also kept with
+ * the brief (manager_briefs.cost_usd). Its previews run as that person too, and their camel-builder turns, the brief's
+ * and the answer's, are theirs as always.
  *
  * Batching: camelRun's `queue: {mode: "batch"}` never merges a prompt with an output schema, and every brief has one, so
  * it would only hold a brief to an idle agent for its window: the manager agents keep the default queue.
@@ -283,9 +285,19 @@ export class BotManagers {
     const { db } = this.config;
     try {
       await mountDraft(this.config.agents.runtime, brief.agent, await this.config.draft(brief.bot));
-      await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, {
+      const body = {
         text: brief.prompt, requestId: brief.request, from: { id: brief.person, name: await this.nameOf(db, brief.person) }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: brief.id },
-      }, CALL_MS, "send the brief to the bot's manager agent");
+      };
+      // The person who asked pays for its run (camelRun's per-prompt payer, `endUser`), from their "builder" bucket. An
+      // end user camelRun doesn't know (they never had a metered run: unlikely, their camel-builder sent this) bills its
+      // owner, the agent's subject, as before, and says so.
+      try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, { ...body, endUser: brief.person }, CALL_MS, "send the brief to the bot's manager agent"); }
+      catch (error) {
+        const status = (error as { status?: number }).status;
+        if (!((status === 404 || status === 400) && /end.?user/i.test((error as Error).message))) throw error;
+        console.error(JSON.stringify({ type: "manager_brief_payer_fallback", brief: brief.id, person: brief.person, error: (error as Error).message.slice(0, 300) }));
+        await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, body, CALL_MS, "send the brief to the bot's manager agent");
+      }
       console.log(JSON.stringify({ type: resend ? "manager_brief_resent" : "manager_brief_sent", brief: brief.id, bot: brief.bot, agent: brief.agent, person: brief.person }));
     } catch (error) {
       // A refusal (a 4xx) ends it; anything else may still be a brief camelRun took: the follow reads its run, and

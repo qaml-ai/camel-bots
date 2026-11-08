@@ -2378,6 +2378,11 @@ export class Builder {
   private async briefManager(caller: { owner: string; agent: string }, found: { id: string; name: string }, access: BotAccess, task: string, context: ToolContext) {
     const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
     const request = context.identity?.requestId ?? null;
+    // Its manager agent's run is theirs to pay for (src/api/bot-managers.ts): with nothing left of their camel-builder
+    // day, they hear so, as for a message of theirs, rather than a brief that fails. Not counted as a message.
+    const known = key ? (await this.config.db.query("select 1 from manager_briefs where call_key = $1", [key])).rowCount : 0;
+    const refused = known ? null : await this.admit(caller.owner, caller.agent, "web", false);
+    if (refused?.credit) throw new Error(refused.text);
     const [words, { rows: [user] }] = await Promise.all([
       this.wordsOf(caller.agent, request),
       this.config.db.query<{ name: string | null }>("select name from users where id = $1", [caller.owner]),

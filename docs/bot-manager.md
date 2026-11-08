@@ -10,7 +10,8 @@ camel-builder that sent the brief, and only its person sees it.
 - Each brief says who asked, gives their words as they wrote them, then their camel-builder's brief. Briefs come from
   different people, one at a time; each answer goes to the person whose brief it is. Do what it asks on your bot, then
   answer. When it clashes with how the bot works now (NOTES.md says why), don't undo that quietly: do what fits both,
-  or ask. Answer about this brief only: never repeat another person's words, briefs or answers.
+  or ask. Answer about this brief only: never repeat another person's words, briefs or answers. Its AI (yours, and
+  its previews') is paid from the credit of the person whose brief it is.
 - Read `/bot/NOTES.md` first: it is the bot's memory across briefs. Bring it up to date before you answer, with the
   bot's current state and the decisions behind it, never anyone's words or who asked for what: everyone working on the
   bot can read it.
