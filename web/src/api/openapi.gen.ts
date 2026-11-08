@@ -2354,10 +2354,7 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "channel";
-                    /**
-                     * @default
-                     * @enum {string}
-                     */
+                    /** @enum {string} */
                     default: "";
                     channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
                     empty?: string;
@@ -2373,7 +2370,6 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "channels";
-                    /** @default [] */
                     default: string[];
                     channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
                     max?: number;
@@ -2389,10 +2385,7 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "role";
-                    /**
-                     * @default
-                     * @enum {string}
-                     */
+                    /** @enum {string} */
                     default: "";
                     empty?: string;
                 } | {
@@ -2407,7 +2400,6 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "roles";
-                    /** @default [] */
                     default: string[];
                     max?: number;
                 } | {
@@ -3186,10 +3178,7 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "channel";
-                    /**
-                     * @default
-                     * @enum {string}
-                     */
+                    /** @enum {string} */
                     default: "";
                     channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
                     empty?: string;
@@ -3205,7 +3194,6 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "channels";
-                    /** @default [] */
                     default: string[];
                     channelTypes?: ("text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category")[];
                     max?: number;
@@ -3221,10 +3209,7 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "role";
-                    /**
-                     * @default
-                     * @enum {string}
-                     */
+                    /** @enum {string} */
                     default: "";
                     empty?: string;
                 } | {
@@ -3239,7 +3224,6 @@ export interface components {
                     };
                     /** @enum {string} */
                     type: "roles";
-                    /** @default [] */
                     default: string[];
                     max?: number;
                 } | {

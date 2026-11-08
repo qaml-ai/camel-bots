@@ -7134,7 +7134,6 @@
                       ]
                     },
                     "default": {
-                      "default": "",
                       "type": "string",
                       "enum": [
                         ""
@@ -7163,7 +7162,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -7225,7 +7225,6 @@
                       ]
                     },
                     "default": {
-                      "default": [],
                       "maxItems": 0,
                       "type": "array",
                       "items": {
@@ -7256,7 +7255,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -7318,7 +7318,6 @@
                       ]
                     },
                     "default": {
-                      "default": "",
                       "type": "string",
                       "enum": [
                         ""
@@ -7331,7 +7330,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -7393,7 +7393,6 @@
                       ]
                     },
                     "default": {
-                      "default": [],
                       "maxItems": 0,
                       "type": "array",
                       "items": {
@@ -7408,7 +7407,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -10187,7 +10187,6 @@
                       ]
                     },
                     "default": {
-                      "default": "",
                       "type": "string",
                       "enum": [
                         ""
@@ -10216,7 +10215,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -10278,7 +10278,6 @@
                       ]
                     },
                     "default": {
-                      "default": [],
                       "maxItems": 0,
                       "type": "array",
                       "items": {
@@ -10309,7 +10308,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -10371,7 +10371,6 @@
                       ]
                     },
                     "default": {
-                      "default": "",
                       "type": "string",
                       "enum": [
                         ""
@@ -10384,7 +10383,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
@@ -10446,7 +10446,6 @@
                       ]
                     },
                     "default": {
-                      "default": [],
                       "maxItems": 0,
                       "type": "array",
                       "items": {
@@ -10461,7 +10460,8 @@
                   },
                   "required": [
                     "label",
-                    "type"
+                    "type",
+                    "default"
                   ],
                   "additionalProperties": false
                 },
