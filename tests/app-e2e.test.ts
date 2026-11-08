@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { APP_NOT_READY, CommandRegistrar, DiscordApps, DiscordRest, LocalTokenVault, moveBot } from "../src/discord/index.ts";
-import { bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { BUNDLE_LIMITS, bundleBot, V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { FakeApps, FakeGateway, FakeRest, ed25519, signRequest, snowflake, until } from "./discord/fakes.ts";
+import { INTERNAL_SECRET_HEADER } from "../src/app/dispatcher.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
@@ -82,6 +83,21 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
     && c.received.some(p => (p.op === 2 || p.op === 6) && p.d.token === "bot-token") && c.received.some(p => p.op === 1 && p.d !== null));
   await gateway.until(() => shard() !== undefined, 15_000);
   const session = gateway.sessionOf(shard()!)!;
+
+  // Only an authenticated internal preview can buffer more than the public 1 MiB allowance.
+  const oversized = async (path: string, bytes: number, secret?: string) => {
+    const response = await fetch(`${a.url}${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(secret ? { [INTERNAL_SECRET_HEADER]: secret } : {}) },
+      body: Buffer.alloc(bytes, " "),
+    });
+    assert.equal(response.status, 413, `${path}: oversized body with ${secret ? "a supplied" : "no"} internal secret`);
+    assert.equal(await response.text(), "too large");
+  };
+  await oversized("/internal/preview", (1 << 20) + 1);
+  await oversized("/internal/preview", (1 << 20) + 1, "wrong-secret");
+  await oversized("/internal/preview", 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20) + 1, "test-secret");
+  await oversized("/api/bots/counter/preview", (1 << 20) + 1, "test-secret");
 
   // Release the example as it is in the repository.
   const files = Object.fromEntries(["bot.ts"].map(file => [file, readFileSync(new URL(`../examples/counter-bot/${file}`, import.meta.url), "utf8")]));

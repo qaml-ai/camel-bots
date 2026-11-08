@@ -1025,10 +1025,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     return response;
   };
   // A forwarded preview includes the bundle: JSON can use six bytes per script byte (\u0000),
-  // plus the usual megabyte for its event, manifest and server copy. The public preview takes only an event.
+  // plus the usual megabyte for its event, manifest and server copy. Check its secret before buffering
+  // more than a megabyte. The public preview takes only an event.
   const previewForwardBytes = 6 * BUNDLE_LIMITS.scriptBytes + (1 << 20);
   // A test channel's file uploads take up to a file's limit, a dictation its recording, a webhook its body's; other routes a megabyte.
-  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: url => url === "/internal/preview" ? previewForwardBytes : PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
+  const server: Server = createServer(nodeListener(handler, { maxBodyBytes: (url, headers) => url === "/internal/preview" && sameSecret(headers.get(INTERNAL_SECRET_HEADER), config.internalSecret) ? previewForwardBytes : PREVIEW_UPLOAD.test(url) ? PREVIEW_FILE_LIMITS.bytes + 65_536 : url === "/api/dictation" ? DICTATION_LIMITS.bytes : url.startsWith("/hooks/") ? WEBHOOK_LIMITS.bodyBytes : 1 << 20, closing: () => !accepting }));
   // Idle keep-alive sockets outlive the load balancer's (its idle timeout is 120 s): it closes them, never this node
   // under a request it just sent (an ELB 502). Headers' timeout past it, as Node requires.
   server.keepAliveTimeout = HTTP_KEEP_ALIVE_MS;
