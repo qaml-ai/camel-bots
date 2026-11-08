@@ -617,15 +617,15 @@ export type ConfigOption = ConfigOptionBase & (
   | { type: "select"; default: string; choices: Array<{ label: string; value: string }> }
   /**
    * A channel of the server, chosen there: its id, "" until chosen. Server settings only (never `scope: "bot"`), with no
-   * bot-wide value; `default` is "" and may be left out. `channelTypes` limits the kinds offered (omitted: any kind).
+   * bot-wide value: `default` is always "". `channelTypes` limits the kinds offered (omitted: any kind).
    * A chosen channel deleted later keeps its id, so handle Discord's unknown-channel error.
    */
-  | { type: "channel"; default?: ""; channelTypes?: ConfigChannelKind[]; /** What none chosen means, shown in the picker. */ empty?: string }
-  /** Several channels: their ids, [] until chosen. As `channel`; `max` caps how many. */
-  | { type: "channels"; default?: []; channelTypes?: ConfigChannelKind[]; max?: number }
+  | { type: "channel"; default: ""; channelTypes?: ConfigChannelKind[]; /** What none chosen means, shown in the picker. */ empty?: string }
+  /** Several channels: their ids, [] until chosen (`default` is always []). As `channel`; `max` caps how many. */
+  | { type: "channels"; default: string[]; channelTypes?: ConfigChannelKind[]; max?: number }
   /** A role of the server (not @everyone, not a bot's or integration's own): its id, "" until chosen. As `channel`. */
-  | { type: "role"; default?: ""; empty?: string }
-  | { type: "roles"; default?: []; max?: number }
+  | { type: "role"; default: ""; empty?: string }
+  | { type: "roles"; default: string[]; max?: number }
   /** A length of time in milliseconds; people type "10m", "2h" or "1d". */
   | { type: "duration"; default: number; min?: number; max?: number }
   /** An IANA time zone name ("Europe/London", "UTC"). */

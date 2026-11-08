@@ -17,11 +17,11 @@ const option = z.discriminatedUnion("type", [
   z.strictObject({ ...base, type: z.literal("text"), default: z.string().max(CONFIG_LIMITS.text), multiline: z.boolean().optional(), max: z.number().int().min(1).max(CONFIG_LIMITS.text).optional() }),
   z.strictObject({ ...base, type: z.literal("number"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
   z.strictObject({ ...base, type: z.literal("select"), default: z.string(), choices: z.array(z.strictObject({ label: z.string().trim().min(1).max(200), value: z.string().max(CONFIG_LIMITS.text) })).min(1) }),
-  // Pickers start unset: a bot-wide id for every server can't be right, so "" / [] is their only default (and may be left out).
-  z.strictObject({ ...base, type: z.literal("channel"), default: z.literal("", "A channel setting starts unset: default \"\" (or leave it out)").default(""), channelTypes, empty: z.string().max(200).optional() }),
-  z.strictObject({ ...base, type: z.literal("channels"), default: z.array(z.string()).max(0, "A channels setting starts unset: default [] (or leave it out)").default(() => []), channelTypes, max: count }),
-  z.strictObject({ ...base, type: z.literal("role"), default: z.literal("", "A role setting starts unset: default \"\" (or leave it out)").default(""), empty: z.string().max(200).optional() }),
-  z.strictObject({ ...base, type: z.literal("roles"), default: z.array(z.string()).max(0, "A roles setting starts unset: default [] (or leave it out)").default(() => []), max: count }),
+  // Pickers start unset: a bot-wide id for every server can't be right, so "" / [] is their only default.
+  z.strictObject({ ...base, type: z.literal("channel"), default: z.literal("", "A channel setting starts unset: default \"\""), channelTypes, empty: z.string().max(200).optional() }),
+  z.strictObject({ ...base, type: z.literal("channels"), default: z.array(z.string()).max(0, "A channels setting starts unset: default []"), channelTypes, max: count }),
+  z.strictObject({ ...base, type: z.literal("role"), default: z.literal("", "A role setting starts unset: default \"\""), empty: z.string().max(200).optional() }),
+  z.strictObject({ ...base, type: z.literal("roles"), default: z.array(z.string()).max(0, "A roles setting starts unset: default []"), max: count }),
   z.strictObject({ ...base, type: z.literal("duration"), default: z.number(), min: z.number().optional(), max: z.number().optional() }),
   z.strictObject({ ...base, type: z.literal("timezone"), default: z.string() }),
 ]);

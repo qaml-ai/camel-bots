@@ -2480,10 +2480,10 @@ test("channel and role settings: listing for the server's managers and its owner
   };
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
   const files = { "bot.ts": `export const manifest = { config: {
-    logChannel: { type: "channel", label: "Log channel", channelTypes: ["text", "announcement"] },
-    watched: { type: "channels", label: "Watched" },
-    staff: { type: "role", label: "Staff" },
-    pinged: { type: "roles", label: "Pinged" },
+    logChannel: { type: "channel", label: "Log channel", default: "", channelTypes: ["text", "announcement"] },
+    watched: { type: "channels", label: "Watched", default: [] },
+    staff: { type: "role", label: "Staff", default: "" },
+    pinged: { type: "roles", label: "Pinged", default: [] },
     cooldown: { type: "duration", label: "Cooldown", default: 60000 },
     greeting: { type: "text", label: "Greeting", default: "hello" }
   } }; export default { async message() {} };` };

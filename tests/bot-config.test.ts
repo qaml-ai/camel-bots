@@ -405,20 +405,18 @@ const C1 = "300000000000000001", C2 = "300000000000000002", C3 = "30000000000000
 
 test("picker, duration and time zone kinds validate their declarations and values", () => {
   assert.deepEqual(ConfigSchemaSchema.parse(pickers), pickers);
-  // A picker's default may be left out: it starts unset.
-  assert.deepEqual(ConfigSchemaSchema.parse({ c: { type: "channel", label: "C" }, cs: { type: "channels", label: "Cs" }, r: { type: "role", label: "R" }, rs: { type: "roles", label: "Rs" } }),
-    { c: { type: "channel", label: "C", default: "" }, cs: { type: "channels", label: "Cs", default: [] }, r: { type: "role", label: "R", default: "" }, rs: { type: "roles", label: "Rs", default: [] } });
   for (const [why, invalid] of [
     ["a bot-wide channel", { c: { type: "channel", label: "C", default: "", scope: "bot" } }],
     ["a bot-wide channels", { c: { type: "channels", label: "C", default: [], scope: "bot" } }],
     ["a bot-wide role", { c: { type: "role", label: "C", default: "", scope: "bot" } }],
     ["a bot-wide roles", { c: { type: "roles", label: "C", default: [], scope: "bot" } }],
+    ["no default", { c: { type: "channel", label: "C" } }],
     ["a preset channel id", { c: { type: "channel", label: "C", default: C1 } }],
     ["preset role ids", { c: { type: "roles", label: "C", default: [R1] } }],
-    ["an unknown channel kind", { c: { type: "channel", label: "C", channelTypes: ["thread"] } }],
-    ["no channel kinds", { c: { type: "channels", label: "C", channelTypes: [] } }],
-    ["a repeated kind", { c: { type: "channel", label: "C", channelTypes: ["text", "text"] } }],
-    ["a zero max", { c: { type: "roles", label: "C", max: 0 } }],
+    ["an unknown channel kind", { c: { type: "channel", label: "C", default: "", channelTypes: ["thread"] } }],
+    ["no channel kinds", { c: { type: "channels", label: "C", default: [], channelTypes: [] } }],
+    ["a repeated kind", { c: { type: "channel", label: "C", default: "", channelTypes: ["text", "text"] } }],
+    ["a zero max", { c: { type: "roles", label: "C", default: [], max: 0 } }],
     ["a negative duration", { d: { type: "duration", label: "D", default: -1 } }],
     ["a fractional duration", { d: { type: "duration", label: "D", default: 1.5 } }],
     ["a duration out of range", { d: { type: "duration", label: "D", default: 10, min: 1_000 } }],
@@ -426,10 +424,10 @@ test("picker, duration and time zone kinds validate their declarations and value
     ["an offset as a zone", { z: { type: "timezone", label: "Z", default: "+05:00" } }],
     ["a zone not as Intl names it", { z: { type: "timezone", label: "Z", default: "europe/london" } }],
     ["a text default over its max", { t: { type: "text", label: "T", default: "x".repeat(11), max: 10 } }],
-    ["showIf on an array option", { r: { type: "roles", label: "R" }, t: { type: "text", label: "T", default: "", showIf: { key: "r", equals: "" } } }],
+    ["showIf on an array option", { r: { type: "roles", label: "R", default: [] }, t: { type: "text", label: "T", default: "", showIf: { key: "r", equals: "" } } }],
   ] as const) assert.equal(ConfigSchemaSchema.safeParse(invalid).success, false, why);
   // showIf on a single picker compares its one value: "" is "none chosen".
-  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channel", label: "C" }, t: { type: "text", label: "T", default: "", showIf: { key: "c", equals: "" } } }).success, true);
+  assert.equal(ConfigSchemaSchema.safeParse({ c: { type: "channel", label: "C", default: "" }, t: { type: "text", label: "T", default: "", showIf: { key: "c", equals: "" } } }).success, true);
   const problem = (key: keyof typeof pickers, value: unknown) => configValueProblem(pickers[key]!, value);
   assert.equal(problem("logChannel", C1), null);
   assert.equal(problem("logChannel", ""), null);
