@@ -44,6 +44,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   await node.directory.bind("pages", G, ["200000000000000001"]);
   await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Manager')", [U, M]);
   await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
+  await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
   let files = { "bot.ts": source, "ui/index.tsx": page };
   const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
   const build = await bots.bundle("pages", files);
@@ -52,9 +53,14 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   await node.release("pages", version);
   let who = U, member = true, manager = false, removeAt = Infinity, asks = 0, discordError = 0;
   const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
-    discord: async () => { asks++; if (discordError) throw new ApiError(discordError, "discord_error", "Try again", undefined, 5); return member && !(asks >= removeAt) ? [{ id: G, name: "Server", permissions: manager ? "32" : "0" }] : []; } };
+    discord: async () => { asks++; if (discordError) throw new ApiError(discordError, "discord_error", "Try again", undefined, 5); return member && !(asks >= removeAt) ? [{ id: G, name: "Server", permissions: manager ? "32" : "0" }, { id: "100000000000000099", name: "Unrelated", permissions: "32" }] : []; } };
   const access = new GuildAccess({ db: node.db, auth: auth as any });
   const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
+  const authorize = node.dispatcher.authorizePage!;
+  node.dispatcher.authorizePage = async (event, waitMs) => {
+    assert.ok(event.pageAuth!.guilds.every(guild => guild.id === G), "internal events include only the selected server");
+    return authorize(event, waitMs);
+  };
   const request = async (path: string, input?: unknown) => {
     const res = (await api(new Request(`https://example.test/api/bots/pages/pages${path}`, input ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(input) } : {})))!;
     return { status: res.status, value: await res.json() as any };
@@ -87,10 +93,40 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await read("secret")).value[0].error.status, 403);
   member = false;
   assert.equal((await request(`?guild=${G}`)).status, 403);
-  member = true; manager = true; asks = 0; removeAt = 2;
+  member = true; manager = true; asks = 0; removeAt = Infinity;
   assert.equal((await call("shared-answer-add")).status, 200);
-  assert.equal(asks, 1, "load, recheck, and both method turns share one Discord answer");
-  removeAt = Infinity; asks = 0;
+  assert.equal(asks, 2, "methods refresh once before dispatch, but short turns reuse that answer");
+  asks = 0; removeAt = 2;
+  assert.equal((await call("removed-before-dispatch")).status, 403);
+  assert.equal(asks, 2);
+  removeAt = Infinity;
+  const database = await (node.dispatcher as any).options.store.open("pages");
+  for (const [id, turn, demote] of [["removed-queued-add", 1, false], ["removed-second-wait", 2, true]] as const) {
+    await t.test(id, async () => {
+      const begin = database.beginEvent.bind(database);
+      let turns = 0;
+      asks = 0; member = true; manager = true;
+      database.beginEvent = async (...args: any[]) => {
+        if (++turns !== turn) return begin(...args);
+        // Hold a real turn ahead of this call, including the post-claim barrier in the second case.
+        await begin("interactive");
+        const queued = begin(...args);
+        await new Promise(resolve => setTimeout(resolve, 3_100));
+        if (demote) manager = false;
+        else member = false;
+        database.abortEvent();
+        return queued;
+      };
+      try {
+        assert.equal((await call(id)).status, 403);
+        assert.equal(asks, 3, "a long queue wait refreshes Discord again");
+      } finally {
+        database.beginEvent = begin;
+        member = true; manager = true;
+      }
+    });
+  }
+  asks = 0;
   const batch = await request("/data", { ...scope, fetches: [{ name: "rows", args: {} }, { name: "admin", args: {} }] });
   assert.ok(batch.value.every((result: any) => result.ok));
   assert.equal(asks, 1, "the whole batch shares one Discord answer");
@@ -190,4 +226,17 @@ test("image proxy caps concurrent fetches and releases slots after failure", asy
   await assert.rejects(pageImage(req, undefined, fetcher), (e: any) => e.status === 503);
   release(); await Promise.all(pending);
   await assert.rejects(pageImage(req, undefined, fetcher), /fetch failed/);
+});
+
+
+test("image proxy limits each viewer to four concurrent fetches within the node cap", async () => {
+  const req = new Request("https://example.test/api/pages/img?u=https://cdn.discordapp.com/a");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const fetcher = (async () => { await gate; throw new Error("failed"); }) as typeof fetch;
+  const pending = Array.from({ length: 4 }, () => pageImage(req, undefined, fetcher, U).catch(() => {}));
+  await assert.rejects(pageImage(req, undefined, fetcher, U), (error: any) => error.status === 429 && error.retryAfter === 1);
+  pending.push(pageImage(req, undefined, fetcher, M).catch(() => {}));
+  release(); await Promise.all(pending);
+  await assert.rejects(pageImage(req, undefined, fetcher, U), /failed/);
 });

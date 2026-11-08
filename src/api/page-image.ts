@@ -3,6 +3,8 @@ import { ApiError, badRequest } from "./http.ts";
 
 let active = 0;
 export const MAX_PAGE_IMAGES = 16;
+export const MAX_VIEWER_PAGE_IMAGES = 4;
+const viewers = new Map<string, number>();
 
 const MAX_IMAGE = 5 * 1024 * 1024;
 /** Only raster formats whose signature we recognize. SVG is active content, even with an image MIME type. */
@@ -16,14 +18,27 @@ function imageType(bytes: Buffer): string | null {
 }
 
 /** An independent fetch: never forwards the viewer's cookies, Authorization, Referer, or other headers. */
-export async function pageImage(request: Request, objectHost?: string, fetcher: typeof fetch = fetch): Promise<Response> {
+export async function pageImage(request: Request, objectHost?: string, fetcher: typeof fetch = fetch, viewer?: string): Promise<Response> {
+  const count = viewer ? viewers.get(viewer) ?? 0 : 0;
+  if (viewer && count >= MAX_VIEWER_PAGE_IMAGES) {
+    limitHit("page_viewer_images_concurrent", null, viewer, MAX_VIEWER_PAGE_IMAGES);
+    throw new ApiError(429, "page_rate_limited", "Too many images are loading; try again shortly", undefined, 1);
+  }
   if (active >= MAX_PAGE_IMAGES) {
     limitHit("page_images_concurrent", null, null, MAX_PAGE_IMAGES);
     throw new ApiError(503, "page_unavailable", "Too many images are loading; try again shortly", undefined, 1);
   }
   active++;
+  if (viewer) viewers.set(viewer, count + 1);
   try { return await fetchImage(request, objectHost, fetcher); }
-  finally { active--; }
+  finally {
+    active--;
+    if (viewer) {
+      const remaining = viewers.get(viewer)! - 1;
+      if (remaining) viewers.set(viewer, remaining);
+      else viewers.delete(viewer);
+    }
+  }
 }
 
 async function fetchImage(request: Request, objectHost: string | undefined, fetcher: typeof fetch): Promise<Response> {

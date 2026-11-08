@@ -468,13 +468,13 @@ export class Dispatcher {
   }
 
   /** Set by the page API on every web node; called after queueing, before dedupe or bot code. */
-  authorizePage?: (event: PageEvent) => Promise<void>;
+  authorizePage?: (event: PageEvent, waitMs: number) => Promise<void>;
 
-  private async pageAuthorization(event: PageEvent): Promise<EventOutcome | null> {
+  private async pageAuthorization(event: PageEvent, waitMs = 0): Promise<EventOutcome | null> {
     if (!event.pageAuth) return null;
     try {
       if (!this.authorizePage) throw new Error("Page authorization unavailable");
-      await this.authorizePage(event);
+      await this.authorizePage(event, waitMs);
       return null;
     } catch (error) {
       const code = (error as { code?: string }).code;
@@ -827,7 +827,7 @@ export class Dispatcher {
       throw error;
     }
     if (event.kind === "page") {
-      const denied = await this.pageAuthorization(event);
+      const denied = await this.pageAuthorization(event, Date.now() - asked);
       if (denied) { database.abortEvent(); return { ran: true, node: this.options.node, outcome: denied }; }
     }
     const turnStarted = performance.now();
@@ -838,11 +838,12 @@ export class Dispatcher {
     // A page method runs once per call id: a retry gets the known result, or outcome_unknown (pageClaim).
     let claimed: PageCallRecord | undefined;
     if (event.kind === "page" && event.op === "method") {
+      const claimedAt = Date.now();
       const claim = await pageClaim(database, version, event);
       if ("outcome" in claim) return { ran: true, node: this.options.node, outcome: claim.outcome };
       claimed = claim.claimed;
       // Claiming commits then joins the queue a second time. Rights may have changed during that wait too.
-      const denied = await this.pageAuthorization(event);
+      const denied = await this.pageAuthorization(event, Date.now() - claimedAt);
       if (denied) {
         const finished = await pageFinish(database, claimed, denied, false);
         return { ran: true, node: this.options.node, outcome: finished.outcome };
@@ -1306,22 +1307,24 @@ export class Dispatcher {
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
+    const asked = Date.now();
     try { await database.beginEvent(eventLane(event) === "interactive" ? "interactive" : "barrier", { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) }); }
     catch (error) {
       if (error instanceof TurnExpired) return { outcome: { ok: false, reason: "page_call_expired", error: error.message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
       throw error;
     }
     if (event.kind === "page") {
-      const denied = await this.pageAuthorization(event);
+      const denied = await this.pageAuthorization(event, Date.now() - asked);
       if (denied) { database.abortEvent(); return { outcome: denied, actions: [], costUsd: 0 }; }
     }
     // A page method runs once per call id in a preview too, against the preview's database.
     let claimed: PageCallRecord | undefined;
     if (event.kind === "page" && event.op === "method") {
+      const claimedAt = Date.now();
       const claim = await pageClaim(database, request, event);
       if ("outcome" in claim) return { outcome: claim.outcome, actions: [], costUsd: 0 };
       claimed = claim.claimed;
-      const denied = await this.pageAuthorization(event);
+      const denied = await this.pageAuthorization(event, Date.now() - claimedAt);
       if (denied) {
         const finished = await pageFinish(database, claimed, denied, false);
         return { outcome: finished.outcome, actions: [], costUsd: 0 };

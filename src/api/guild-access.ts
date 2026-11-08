@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prunePage, type PageTree } from "../shared/pages/tree.ts";
 import { BotConfig, configGuilds, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
 import type { Db } from "../db.ts";
@@ -46,6 +47,14 @@ export class GuildAccess {
     }
     try { return await this.auth.discord<Array<{ id: string }>>(token, "/users/@me/guilds"); }
     catch (error) { throw failClosed(error); }
+  }
+
+  /** Resolve a page's session hash locally; raw session ids never travel with internal events. */
+  async pageGuildsFromHash(session: Session): Promise<ListedGuild[]> {
+    const { rows } = await this.db.query<{ id: string }>("select id from sessions where user_id = $1 and expires_at > now()", [session.user.id]);
+    const found = rows.find(row => createHash("sha256").update(row.id).digest("hex") === session.id);
+    if (!found) throw new ApiError(401, "unauthenticated", "Sign in again");
+    return this.memberGuilds({ ...session, id: found.id });
   }
 
   /** Whether the person is in `guild` now, as Discord says; false when Discord can't say (only ever a message's detail). */

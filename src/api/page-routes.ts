@@ -48,7 +48,7 @@ export class PageRoutes {
   private readonly access: GuildAccess;
   constructor(bots: Bots, access: GuildAccess) {
     this.bots = bots; this.access = access;
-    bots.setPageAuthorizer(async event => {
+    bots.setPageAuthorizer(async (event, waitMs) => {
       const proof = event.pageAuth!;
       const current = await this.bots.pageRevision(event.bot);
       if (!current || (event.call.preview
@@ -57,7 +57,10 @@ export class PageRoutes {
       if (event.op !== "method") return;
       const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
       const rights = event.call.preview ? (await this.bots.owned(session.user.id, event.bot), "owner" as const)
-        : (await this.access.pageRights(session, event.bot, event.guild, async () => proof.guilds)).rights;
+        : (await this.access.pageRights(session, event.bot, event.guild, async () => {
+          if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
+          return proof.guilds;
+        })).rights;
       if (!mayAccess(rights === "manager" ? "guildAdmin" : rights, proof.access)) throw new ApiError(403, "page_forbidden", "You no longer have access");
       event.call.rights = rights;
     });
@@ -72,8 +75,13 @@ export class PageRoutes {
     }
     return pending;
   }
-  private async rights(session: Session, bot: string, guild: string) {
-    try { return await this.access.pageRights(session, bot, guild, () => this.snapshot(session)); }
+  private async rights(session: Session, bot: string, guild: string, fresh = false) {
+    try {
+      return await this.access.pageRights(session, bot, guild, () => {
+        if (fresh) this.guilds.delete(session);
+        return this.snapshot(session);
+      });
+    }
     catch (error) {
       if (error instanceof ApiError && [429, 503].includes(error.status)) throw new ApiError(error.status, "page_unavailable", "Couldn't check Discord permissions. Try again shortly", undefined, error.retryAfter ?? 5);
       throw error;
@@ -138,9 +146,9 @@ export class PageRoutes {
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
     if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
-    // A fresh check after loading/compiling and immediately before submitting every call, including dedupe retries.
+    // Methods fetch fresh Discord rights immediately before dispatch, including dedupe retries.
     if (!scope.preview) {
-      const current = await this.rights(session, bot, loaded.guild.id);
+      const current = await this.rights(session, bot, loaded.guild.id, op === "method");
       if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       loaded.rights = current.rights;
     } else await this.bots.owned(session.user.id, bot);
@@ -149,7 +157,7 @@ export class PageRoutes {
       guild: loaded.guild, surface: "web", preview: scope.preview,
     });
     event.pageAuth = { session: createHash("sha256").update(session.id).digest("hex"), version,
-      guilds: await (this.guilds.get(session) ?? Promise.resolve([])), access: spec.access ?? "owner",
+      guilds: (await (this.guilds.get(session) ?? Promise.resolve([]))).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}) };
     const start = Date.now();
     let outcome;

@@ -852,7 +852,7 @@ export class Bots {
     return this.deps.dispatcher.pageMember(event, manifest, user);
   }
 
-  setPageAuthorizer(authorize: (event: import("../types.ts").PageEvent) => Promise<void>) {
+  setPageAuthorizer(authorize: (event: import("../types.ts").PageEvent, waitMs: number) => Promise<void>) {
     this.deps.dispatcher.authorizePage = authorize;
   }
 

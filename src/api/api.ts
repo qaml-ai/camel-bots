@@ -1213,7 +1213,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (config.pagesEnabled === false) throw notFound("Pages are disabled");
     const session = signedIn(context);
     imageGuard.take("page-images", session.user.id);
-    return pageImage(request, config.pageImageHost);
+    return pageImage(request, config.pageImageHost, fetch, session.user.id);
   });
 
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
