@@ -5,6 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Api } from "@/api/contract";
 import type { BotConfigView, Guild, ServerBots } from "@/api/types";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
+// English, without the provider: its messages filled in as the app's are.
+vi.mock("@/i18n", async () => {
+  const real = await vi.importActual<typeof import("@/i18n")>("@/i18n");
+  return { ...real, useI18n: () => ({ t: (message: string, values?: Record<string, string | number>) => real.formatMessage(message, values) }) };
+});
 import { keys } from "@/api/queries";
 import { BotServerSettings, ServerBotList, ServersSection } from "./servers-section";
 
