@@ -1,4 +1,4 @@
-import { botConfigSchema } from "./types";
+import { botConfigSchema, serverBotsSchema } from "./types";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
@@ -275,6 +275,9 @@ export const realApi: Api = {
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
   botConfig: (id, preview = false, guild) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`),
+  serverBots: (guildId) => json(serverBotsSchema, "GET", `/api/servers/${enc(guildId)}/bots`),
+  serverBotSettings: (guildId, botId) => json(botConfigSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`),
+  setServerBotSettings: (guildId, botId, patch) => json(botConfigSchema, "PATCH", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`, patch),
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),

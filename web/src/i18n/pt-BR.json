@@ -2804,5 +2804,20 @@
   "Add #ad, or say you get free credits for posting.": "Adicione #ad ou diga que você recebe créditos grátis por publicar.",
   "Add your next one before your date and your limits stay on while we watch it.": "Se você adicionar o próximo antes da sua data, seus limites continuam ativos enquanto assistimos.",
   "Withdraw your application?": "Retirar sua inscrição?",
-  "Your code and profiles will be free for others to take.": "Seu código e seus perfis ficarão livres para outras pessoas usarem."
+  "Your code and profiles will be free for others to take.": "Seu código e seus perfis ficarão livres para outras pessoas usarem.",
+  "Server settings": "Configurações do servidor",
+  "Servers you manage": "Servidores que você gerencia",
+  "Change how bots behave in a server where you have Manage Server or Administrator.": "Mude como os bots se comportam em um servidor onde você tem Gerenciar servidor ou Administrador.",
+  "Loading servers…": "Carregando servidores…",
+  "You don't manage any servers.": "Você não gerencia nenhum servidor.",
+  "Bots in {server}": "Bots em {server}",
+  "Loading bots…": "Carregando bots…",
+  "No bots you can configure are in this server.": "Não há bots que você possa configurar neste servidor.",
+  "Your bot": "Seu bot",
+  "No server settings": "Sem configurações do servidor",
+  "{bot} in {server}": "{bot} em {server}",
+  "Discard unsaved settings?": "Descartar as alterações não salvas?",
+  "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "Essas configurações afetam só este servidor. Outros servidores e DMs continuam usando os padrões do bot.",
+  "Loading settings…": "Carregando configurações…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "Grande demais para {servers}: eles usam os padrões do bot até você encurtar esses valores."
 }

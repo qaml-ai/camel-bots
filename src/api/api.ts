@@ -43,6 +43,7 @@ import { opsTools, type OpsToolsOptions } from "../ops/mcp.ts";
 import { READ_TOKEN_EXCLUDED, type OpsReadTokens } from "../ops/read-tokens.ts";
 import { OPENAI_APPS_CHALLENGE } from "./apps-challenge.ts";
 import { managesGuild } from "./signup-context.ts";
+import type { GuildAccess } from "./guild-access.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
@@ -102,6 +103,8 @@ export interface ApiConfig {
   /** Test channels' counts (src/app/test-server-counts.ts): the web picker's picks and events. Absent, nothing is counted. */
   testServers?: TestServerCounter;
   creators?: Creators;
+  /** Server managers' access to bots' server settings (src/api/guild-access.ts): absent, /api/servers routes answer 503. */
+  guildAccess?: GuildAccess;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -1072,6 +1075,19 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
     return json(result);
   });
+  // A server's managers (owner, Administrator, Manage Server) and the bot's owner: that server's settings of the bots
+  // installed there, and nothing else of the bot (src/api/guild-access.ts). Rights are asked of Discord on every call.
+  const guildAccess = () => {
+    if (!config.guildAccess) throw new ApiError(503, "server_settings_unavailable", "Server settings are not configured on this server");
+    return config.guildAccess;
+  };
+  route("GET", "/api/servers/:guild/bots", async (_request, params, context) => ok(S.ServerBots, await guildAccess().bots(signedIn(context), params.guild)));
+  route("GET", "/api/servers/:guild/bots/:bot/settings", async (_request, params, context) =>
+    ok(S.BotConfig, await guildAccess().settings(signedIn(context), params.guild, params.bot)));
+  route("PATCH", "/api/servers/:guild/bots/:bot/settings", async (request, params, context) => {
+    const session = signedIn(context);
+    return ok(S.BotConfig, await guildAccess().setSettings(session, params.guild, params.bot, await body(request, S.SetBotConfig)));
+  });
   route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
     const session = signedIn(context);
     // ?bot: as that bot's own Discord app sees them, when it has one.
@@ -1595,6 +1611,9 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },
   { method: "GET", path: "/api/guilds/{guildId}/channels", summary: "A managed server's text channels, as the app sees them", query: { bot: "As this bot's own Discord app sees them" }, response: S.Channel.array() },
+  { method: "GET", path: "/api/servers/{guildId}/bots", summary: "The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say", response: S.ServerBots },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable", response: S.BotConfig },
+  { method: "PATCH", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "Change this server's settings of the bot; null uses the bot default. Needs revision, baseRevision and schemaVersion from the read (409 config_conflict means reload). Rights are checked again first; a bot-only field is a 400", body: S.SetBotConfig, response: S.BotConfig },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
   { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
   { method: "POST", path: "/api/apps", summary: `Connect an app with its bot token: camel becomes its interactions endpoint (at most ${MAX_APPS_PER_OWNER}, not counting apps deleted on Discord). Connected again, its name is read from Discord, and the bot it runs follows it`, body: S.AppToken, response: S.DiscordApp },

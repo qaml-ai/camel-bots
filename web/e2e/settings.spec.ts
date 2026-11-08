@@ -37,7 +37,7 @@ for (const paid of [false, true]) {
   test(`the sidebar has the account sections ${paid ? "with" : "without"} paid credits`, async ({ page }) => {
     await page.goto(`/settings?mock=seeded&fast${paid ? "&mockCredits=1240" : ""}`);
     await expect(sidebar(page).getByRole("link")).toHaveText([
-      "My account", ...(paid ? ["Credits and usage"] : []), "Notifications", "Language", /^Get help in our Discord/, "Privacy", "Terms",
+      "My account", ...(paid ? ["Credits and usage"] : []), "Server settings", "Notifications", "Language", /^Get help in our Discord/, "Privacy", "Terms",
     ]);
     await expect(sidebar(page).getByRole("button", { name: "Sign out" })).toBeVisible();
     for (const [name, section] of [["My account", "account"], ["Notifications", "notifications"], ["Language", "language"], ...(paid ? [["Credits and usage", "credits"]] : [])]) {

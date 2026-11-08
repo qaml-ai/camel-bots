@@ -2804,5 +2804,20 @@
   "Add #ad, or say you get free credits for posting.": "Add #ad, or say you get free credits for posting.",
   "Add your next one before your date and your limits stay on while we watch it.": "Add your next one before your date and your limits stay on while we watch it.",
   "Withdraw your application?": "Withdraw your application?",
-  "Your code and profiles will be free for others to take.": "Your code and profiles will be free for others to take."
+  "Your code and profiles will be free for others to take.": "Your code and profiles will be free for others to take.",
+  "Server settings": "Server settings",
+  "Servers you manage": "Servers you manage",
+  "Change how bots behave in a server where you have Manage Server or Administrator.": "Change how bots behave in a server where you have Manage Server or Administrator.",
+  "Loading servers…": "Loading servers…",
+  "You don't manage any servers.": "You don't manage any servers.",
+  "Bots in {server}": "Bots in {server}",
+  "Loading bots…": "Loading bots…",
+  "No bots you can configure are in this server.": "No bots you can configure are in this server.",
+  "Your bot": "Your bot",
+  "No server settings": "No server settings",
+  "{bot} in {server}": "{bot} in {server}",
+  "Discard unsaved settings?": "Discard unsaved settings?",
+  "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "These settings affect only this server. Other servers and DMs keep using the bot's defaults.",
+  "Loading settings…": "Loading settings…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "Too large for {servers}: they use the bot defaults until you shorten these values."
 }

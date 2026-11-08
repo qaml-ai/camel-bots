@@ -740,8 +740,17 @@ export const botConfigSchema = z.object({
   guild: z.string().nullable(), guilds: z.array(z.object({ id: z.string(), name: z.string() })),
   overrides: z.record(z.string(), configValueSchema), inheritedValues: z.record(z.string(), configValueSchema),
   sources: z.record(z.string(), z.enum(["default", "bot", "guild"])), baseRevision: z.number().int().nonnegative(),
+  /** Servers a defaults save would overflow; a node from before it sends none (none to name). */
+  overflowingGuilds: z.array(z.string()).optional().transform(value => value ?? []),
 });
 export type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+/** A bot in a server, as GET /api/servers/:guild/bots lists it: `rights` says why the person may change its settings there. */
+export const configurableBotSchema = z.object({
+  id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), rights: z.enum(["owner", "manager"]), hasServerSettings: z.boolean(),
+});
+export const serverBotsSchema = z.object({ guild: z.object({ id: z.string(), name: z.string() }), bots: z.array(configurableBotSchema) });
+export type ConfigurableBot = z.infer<typeof configurableBotSchema>;
+export type ServerBots = z.infer<typeof serverBotsSchema>;
 export const botSecretSchema = z.object({ name: z.string(), updatedAt: z.string() });
 export type BotSecret = z.infer<typeof botSecretSchema>;
 export const botSecretsSchema = z.object({ secrets: z.array(botSecretSchema), max: z.number(), available: z.boolean() });

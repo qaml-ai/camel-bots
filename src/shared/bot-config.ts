@@ -103,6 +103,8 @@ export interface BotConfigView {
   inheritedValues: ConfigValues;
   sources: Record<string, ConfigSource>;
   baseRevision: number;
+  /** Servers whose merge with these values would pass 32 KiB, so reads there fall back (a bot-wide save still stands). */
+  overflowingGuilds: string[];
 }
 export interface ConfigPatch {
   values: Record<string, ConfigValue | null>;

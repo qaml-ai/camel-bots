@@ -19,6 +19,8 @@ export const keys = {
   hello: (id: string) => ["bots", id, "hello"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
   config: (id: string, preview: boolean, guild: string | null = null) => ["bots", id, "config", preview, guild] as const,
+  serverBots: (guildId: string) => ["servers", guildId, "bots"] as const,
+  serverSettings: (guildId: string, botId: string) => ["servers", guildId, "bots", botId, "settings"] as const,
   secrets: (id: string) => ["bots", id, "secrets"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
@@ -44,6 +46,13 @@ export function useCamelBot(enabled = true): CamelBotProfile {
   return query.data ?? CAMEL_BOT;
 }
 export const useGuilds = (enabled = true) => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), enabled });
+/**
+ * Whether this sign-in reaches Discord at all, for the Settings list: `me` doesn't say, and a password sign-in gets
+ * 403 discord_required from GET /api/guilds (so it manages no servers). The same list as useGuilds, kept a while and not
+ * retried: Discord allows about one of these calls a second per user. A failed ask that isn't that 403 decides nothing.
+ */
+export const useDiscordSignIn = () => useQuery({ queryKey: keys.guilds, queryFn: () => api.guilds(), retry: false, staleTime: 5 * 60_000 });
+export const noDiscordSignIn = (error: unknown) => error instanceof ApiError && error.code === "discord_required";
 const iconsById = (guilds: Guild[]) => new Map(guilds.map((guild) => [guild.id, guild.iconUrl ?? null]));
 /**
  * The user's servers' pictures by id, for where a server only shows (a bot's channels): the same list as useGuilds,

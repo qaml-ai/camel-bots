@@ -26,7 +26,7 @@ test("dark only, with Discord's colours, even over a choice from the old UI", as
   await expect(page.getByRole("dialog", { name: "Settings", exact: true })).toBeVisible();
   // Moving account controls to Settings must not bring back a theme or UI choice.
   await expect(page.getByRole("navigation", { name: "Settings", exact: true }).getByRole("link")).toHaveText([
-    "My account", "Notifications", "Language", /^Get help in our Discord/, "Privacy", "Terms",
+    "My account", "Server settings", "Notifications", "Language", /^Get help in our Discord/, "Privacy", "Terms",
   ]);
   await expect(page.getByRole("switch")).toHaveCount(0);
   expect((await look(page)).classes).toEqual(["dark", "discord"]);

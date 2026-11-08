@@ -139,7 +139,7 @@ function configView(id: string, preview: boolean, guild: string | null = null): 
   return structuredClone({
     schema, values: project(resolved.values), overrides: project(resolved.overrides), inheritedValues: project(resolved.inheritedValues), sources: project(resolved.sources),
     resetKeys: resolved.resetKeys.filter(name => Object.hasOwn(schema, name)), revision: selected.revision, schemaVersion: base.schemaVersion,
-    guild, guilds, baseRevision: base.revision,
+    guild, guilds, baseRevision: base.revision, overflowingGuilds: [],
   });
 }
 /** Its hello, as the server makes it from its live commands (src/api/first-users.ts helloText). */
@@ -898,11 +898,34 @@ export const mockApi: Api = {
       overrides[name] = { type: field.type, value };
     }
     const resolved = resolveConfigLayers(base.schema, guild === null ? overrides : base.overrides, guild === null ? undefined : overrides, false);
-    const inheritedTooLarge = guild === null && [...configViews].some(([candidateKey, candidate]) => candidateKey.startsWith(`${id}:${preview}:`) && candidateKey !== key && configValuesTooLarge(resolveConfigLayers(base.schema, overrides, candidate.overrides, false).values));
-    if (configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides) || inheritedTooLarge) throw new ApiError(400, "invalid_request", "Configuration must fit 32 KiB including its server overrides. Shorten values or reset unused overrides; keep documents in bot storage.");
+    if (configValuesTooLarge(resolved.values) || configValuesTooLarge(overrides)) throw new ApiError(400, "invalid_request", "Configuration must fit 32 KiB including its server overrides. Shorten values or reset unused overrides; keep documents in bot storage.");
+    // A defaults save stands even when a server's merge would overflow: that server is named, and reads there fall back.
+    const overflowingGuilds = guild === null
+      ? configView(id, preview).guilds.filter(server => configValuesTooLarge(resolveConfigLayers(base.schema, overrides, configRow(id, preview, server.id).overrides, false).values)).map(server => server.id)
+      : [];
     const revision = old.revision + (JSON.stringify(overrides) === JSON.stringify(old.overrides) ? 0 : 1);
     configViews.set(key, { ...old, overrides, revision });
-    return configView(id, preview, guild);
+    return { ...configView(id, preview, guild), overflowingGuilds };
+  },
+  // Server managers' view (src/api/guild-access.ts): Rowan manages GUILDS with canManage; elsewhere, only their own bots.
+  async serverBots(guildId) {
+    await latency();
+    const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage);
+    const guildName = [...GUILDS, BOOK_CLUB].find((guild) => guild.id === guildId)?.name ?? guildId;
+    const own = state.bots.filter((entry) => entry.bot.bindings.some((binding) => binding.guildId === guildId) && configView(entry.bot.id, false).guilds.some((guild) => guild.id === guildId))
+      .map((entry) => ({ id: entry.bot.id, name: entry.bot.name, avatarEmoji: entry.bot.avatarEmoji, rights: "owner" as const, hasServerSettings: Object.values(configRow(entry.bot.id, false).schema).some(isServerField) }));
+    const others = manages ? (OTHER_BOTS[guildId] ?? []).map((other) => ({ id: other.id, name: other.name, avatarEmoji: other.emoji, rights: "manager" as const, hasServerSettings: false })) : [];
+    if (!manages && !own.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+    return { guild: { id: guildId, name: guildName }, bots: [...own, ...others].sort((a, b) => a.name.localeCompare(b.name)) };
+  },
+  async serverBotSettings(guildId, botId) {
+    await latency();
+    const view = configView(botId, false, guildId);
+    return { ...view, guilds: view.guilds.filter((guild) => guild.id === guildId) };
+  },
+  async setServerBotSettings(guildId, botId, patch) {
+    const view = await mockApi.setBotConfig(botId, patch, false, guildId);
+    return { ...view, guilds: view.guilds.filter((guild) => guild.id === guildId) };
   },
   async botSecrets(id) {
     await latency();

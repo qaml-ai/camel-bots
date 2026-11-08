@@ -2804,5 +2804,20 @@
   "Add #ad, or say you get free credits for posting.": "#ad जोड़ें या कहें कि पोस्ट करने पर आपको मुफ़्त क्रेडिट मिलते हैं।",
   "Add your next one before your date and your limits stay on while we watch it.": "अगला वीडियो अपनी तारीख से पहले जोड़ें, तो हमारे देखने तक आपकी सीमाएं चालू रहेंगी।",
   "Withdraw your application?": "अपना आवेदन वापस लें?",
-  "Your code and profiles will be free for others to take.": "आपका कोड और प्रोफ़ाइलें दूसरों के लेने के लिए खाली हो जाएंगी।"
+  "Your code and profiles will be free for others to take.": "आपका कोड और प्रोफ़ाइलें दूसरों के लेने के लिए खाली हो जाएंगी।",
+  "Server settings": "सर्वर सेटिंग्स",
+  "Servers you manage": "आपके द्वारा प्रबंधित सर्वर",
+  "Change how bots behave in a server where you have Manage Server or Administrator.": "जिस सर्वर में आपके पास Manage Server या Administrator है, वहाँ बॉट का व्यवहार बदलें।",
+  "Loading servers…": "सर्वर लोड हो रहे हैं…",
+  "You don't manage any servers.": "आप किसी सर्वर का प्रबंधन नहीं करते।",
+  "Bots in {server}": "{server} में बॉट",
+  "Loading bots…": "बॉट लोड हो रहे हैं…",
+  "No bots you can configure are in this server.": "इस सर्वर में ऐसा कोई बॉट नहीं है जिसे आप सेट कर सकें।",
+  "Your bot": "आपका बॉट",
+  "No server settings": "कोई सर्वर सेटिंग नहीं",
+  "{bot} in {server}": "{server} में {bot}",
+  "Discard unsaved settings?": "बिना सेव की गई सेटिंग्स हटाएँ?",
+  "These settings affect only this server. Other servers and DMs keep using the bot's defaults.": "ये सेटिंग्स सिर्फ़ इस सर्वर पर लागू होती हैं। दूसरे सर्वर और DM बॉट के डिफ़ॉल्ट इस्तेमाल करते रहेंगे।",
+  "Loading settings…": "सेटिंग्स लोड हो रही हैं…",
+  "Too large for {servers}: they use the bot defaults until you shorten these values.": "{servers} के लिए बहुत बड़ा: जब तक आप इन मानों को छोटा नहीं करते, वे बॉट के डिफ़ॉल्ट मान इस्तेमाल करते हैं।"
 }

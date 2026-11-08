@@ -149,22 +149,25 @@ server does not change an already running event. This continues the existing `ho
 `src/app/dispatcher.ts` and freeze in `src/runtime/prelude.js`.
 
 Validate the complete effective values as well as the edited layer against the existing 32 KiB
-transport bound. A bot-default write must also validate its merge with stored guild overrides, under
-the bot lock; otherwise two individually valid layers could overflow together. Schema releases keep
-the current deterministic fallback behavior if new defaults make a snapshot too large, reporting the
-affected keys instead of failing an event. Apply fallback from guild overrides to bot values, then to
-schema defaults. No extra setting-count or installed-guild limit is proposed.
+transport bound. A bot-default write validates the defaults themselves, never their merge with a
+server's overrides: refusing it there would let a server's manager block the owner. The servers whose
+merge would overflow are named in the save's answer (`overflowingGuilds`), and reads there fall back,
+reporting the affected keys instead of failing an event, as a schema release's new defaults already
+do. Apply fallback from guild overrides to bot values, then to schema defaults. A manager's save
+counts server fields only, so a refusal can't measure the owner's bot-only values. No extra
+setting-count or installed-guild limit is proposed.
 
-Changing a field from bot to guild scope allows server overrides but remains owner-only. A future
-manager-access slice must make any new disclosure explicit at release review. Changing guild to bot stops reading
+Changing a field from bot to guild scope allows server overrides, and that server's managers then see
+its value and default; say so at release review. Changing guild to bot stops reading
 and exposing old guild overrides while retaining them for rollback. Never infer a scope migration
 from existing rows or silently copy owner-only values into new guild rows.
 
 ### Who can see and edit
 
-The current scalar slice authorizes only the bot owner, including owners outside the selected
-server. It checks that the bot is still installed there. The following manager/member policy is a
-future proposal, not access granted by this implementation.
+Server managers have this access now, not as a future proposal: the bot's owner (including one outside
+the selected server) and that server's owner, Administrator or Manage Server member may read and
+write its server fields, and the write checks again that the bot is still installed there. The
+following is how rights divide.
 
 | Caller | Bot-wide settings | A server's guild fields | Source, release, secrets, other servers |
 | --- | --- | --- | --- |

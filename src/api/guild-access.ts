@@ -1,0 +1,127 @@
+import { BotConfig, configGuilds, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
+import type { Db } from "../db.ts";
+import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
+import type { Auth, Session } from "./auth.ts";
+import { ApiError, badRequest, notFound } from "./http.ts";
+import { managesGuild, type ListedGuild } from "./signup-context.ts";
+
+/**
+ * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
+ * - `owner`: the bot's owner (Bots.owned's rule), in or out of that server;
+ * - `manager`: the server's owner, an Administrator or Manage Server (`managesGuild`), as Discord says now, while the bot
+ *   is installed there (configGuilds' rule: the shared app or the bot's own app is in the server);
+ * - `none`: anyone else, including a session with no Discord tokens (a password or MCP sign-in) that doesn't own it.
+ */
+export type GuildRights = "owner" | "manager" | "none";
+
+/** A bot in a server, as that server's managers see it: never its code, logs, secrets, billing or other servers. */
+export interface ServerBot { id: string; name: string; avatarEmoji: string | null; rights: "owner" | "manager"; hasServerSettings: boolean }
+
+const GUILD_ID = /^\d{15,21}$/;
+/** Seconds to wait before asking again when Discord could not say what the person manages. */
+const RETRY_AFTER_S = 5;
+
+export class GuildAccess {
+  private readonly db: Db;
+  private readonly auth: Pick<Auth, "accessToken" | "discord">;
+  constructor(deps: { db: Db; auth: Pick<Auth, "accessToken" | "discord"> }) {
+    this.db = deps.db;
+    this.auth = deps.auth;
+  }
+
+  /**
+   * The servers the person manages now, from Discord's /users/@me/guilds (Auth.discord shares one call between
+   * concurrent asks; nothing is kept after). A session with no Discord tokens manages none. Discord failing fails
+   * closed: 503 (or Discord's 429) with Retry-After, or 401 when Discord no longer accepts the sign-in.
+   */
+  async managedGuilds(session: Session): Promise<Array<ListedGuild & { name: string; icon: string | null }>> {
+    let token: string;
+    try { token = await this.auth.accessToken(session); }
+    catch (error) {
+      if (error instanceof ApiError && error.code === "discord_required") return [];
+      throw failClosed(error);
+    }
+    try { return (await this.auth.discord<Array<ListedGuild & { name: string; icon: string | null }>>(token, "/users/@me/guilds")).filter(managesGuild); }
+    catch (error) { throw failClosed(error); }
+  }
+
+  /** The person's rights over `bot` in `guild`. Asks Discord only for someone who isn't the owner, while the bot is installed there. */
+  async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
+    const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    if (!row) return "none";
+    return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild);
+  }
+
+  /** `rights` with what the caller already read: one bot owner, one list of the bot's servers, no second query. */
+  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string): Promise<GuildRights> {
+    if (!installed.some(choice => choice.id === guild)) return "none";
+    if (owner === session.user.id) return "owner";
+    return (await this.managedGuilds(session)).some(managed => managed.id === guild) ? "manager" : "none";
+  }
+
+  /**
+   * The actor for a read or write of `bot`'s settings in `guild`, checked now (each write calls this again, outside its
+   * transaction). 404 when the bot isn't installed there (or doesn't exist), whoever asks; 403 not_a_manager when it is
+   * but the person neither owns it nor manages the server.
+   */
+  async authorize(session: Session, bot: string, guild: string): Promise<{ actor: ConfigActor; guildName: string }> {
+    if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
+    const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    const installed = row ? await configGuilds(this.db, bot) : [];
+    const choice = installed.find(candidate => candidate.id === guild);
+    if (!row || !choice) throw notFound("No such bot in that server");
+    const rights = await this.#rightsAmong(session, row.owner, installed, guild);
+    if (rights === "none") throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+    return { actor: { kind: "camel", id: session.user.id, rights }, guildName: choice.name };
+  }
+
+  /**
+   * The bots installed in `guild` that the person may configure there: every one when they manage the server, else
+   * those they own. 403 not_a_manager when that is none and they don't manage it.
+   */
+  async bots(session: Session, guild: string): Promise<{ guild: { id: string; name: string }; bots: ServerBot[] }> {
+    if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
+    const installed = await installedBots(this.db, guild);
+    const owned = installed.filter(entry => entry.owner === session.user.id);
+    // Discord is asked unless every bot there is theirs anyway; it names the server when no bot is installed.
+    const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
+    const visible = managing ? installed : owned;
+    if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null }>(`
+      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config
+      from app_bots o join discord_bots d on d.bot = o.bot
+      left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
+      where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot)]);
+    return {
+      guild: { id: guild, name: installed[0]?.guildName ?? managing?.name ?? guild },
+      bots: rows.map(row => ({
+        id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
+        rights: visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "manager",
+        hasServerSettings: Object.values(row.config ?? {}).some(isServerField),
+      })),
+    };
+  }
+
+  /** `bot`'s released settings for `guild`: its server fields only, with their inherited values and sources. */
+  async settings(session: Session, guild: string, bot: string): Promise<BotConfigView> {
+    const { guildName } = await this.authorize(session, bot, guild);
+    const declaration = await liveConfigDeclaration(this.db, bot);
+    return { ...await new BotConfig(this.db).read(bot, "live", declaration.schema, declaration.version, guild), guilds: [{ id: guild, name: guildName }] };
+  }
+
+  /**
+   * Save `guild`'s server fields of `bot`. Rights are checked again here, before the transaction (no Discord call holds
+   * a lock); BotConfig.update rechecks the installation under the bot's lock. A bot-only field is a 400.
+   */
+  async setSettings(session: Session, guild: string, bot: string, patch: ConfigPatch): Promise<BotConfigView> {
+    const { actor, guildName } = await this.authorize(session, bot, guild);
+    const saved = await new BotConfig(this.db).update({ bot, actor, scope: "live", patch, guild, declaration: sql => liveConfigDeclaration(sql, bot) });
+    return { ...saved, guilds: [{ id: guild, name: guildName }] };
+  }
+}
+
+/** Discord couldn't say who manages what: never treated as "allowed". Its 429, 503 and 401 pass; anything else is a 503. */
+function failClosed(error: unknown): ApiError {
+  if (error instanceof ApiError && [401, 429, 503].includes(error.status)) return error;
+  return new ApiError(503, "discord_unavailable", "Couldn't check your Discord permissions; try again shortly", undefined, RETRY_AFTER_S);
+}
