@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
-import type { CreatorMe } from "@/api/types";
+import { ApiError, type CreatorMe } from "@/api/types";
 import { CREATOR_WORDS as copy } from "@/lib/creators-copy";
-import { CreatorsView } from "./creators";
+import { AddVideo, ApplyAnswer, CreatorsView, withAccount, type AddBox } from "./creators";
 
 vi.stubGlobal("window", { location: { host: "bots.test" } });
 
@@ -179,6 +179,93 @@ test("ended keeps the code, says what brings the limits back and shows what they
   expect(text({ ...base, ...live, status: "ended", activeUntil: "2026-10-20T12:00:00Z" })).toContain("bots.camelai.com/r/SKY");
   expect(page).toContain(copy.tiles[0].what);
   expect(page).toContain(copy.videos.add);
+});
+
+/** An element's markup, with apostrophes as written. */
+const markup = (element: ReactElement) => renderToStaticMarkup(element).replaceAll("&#x27;", "'");
+const words = (element: ReactElement) => markup(element).replace(/<[^>]+>/g, "");
+/** The elements a component returned, without drawing the components in it: their props are what they'd be handed. */
+const elements = (node: ReactNode): ReactElement<Record<string, unknown>>[] =>
+  Array.isArray(node) ? node.flatMap(elements) : isValidElement<{ children?: ReactNode }>(node) ? [node as ReactElement<Record<string, unknown>>, ...elements(node.props.children)] : [];
+const rio = { platform: "tiktok" as const, handle: "Rio_Clips", url: "https://www.tiktok.com/@Rio_Clips" };
+const rioVideo = "https://www.tiktok.com/@Rio_Clips/video/7434518829301427478";
+type Add = Parameters<typeof AddVideo>[0]["add"];
+const adding = (error: unknown = null) => ({ mutate: vi.fn(), reset: vi.fn(), error, isPending: false }) as unknown as Add & { mutate: ReturnType<typeof vi.fn>; reset: ReturnType<typeof vi.fn> };
+const asked: AddBox = { url: rioVideo, asking: rio, notMine: false };
+
+test("a video from an account that isn't on their profiles asks first, and Yes adds it with that account's key", () => {
+  const add = adding(new ApiError(409, "video_new_profile", "That video is from @Rio_Clips on TikTok.", undefined, rio)), onBox = vi.fn();
+  const card = words(createElement(AddVideo, { code: "RIO", box: asked, onBox, add }));
+  expect(card).toContain(copy.videos.ask.title("Rio_Clips", "TikTok"));
+  expect(card).toContain(copy.videos.ask.line("RIO"));
+  expect(card).toContain(copy.videos.ask.yes);
+  // Add video waits for the answer, and the question stands where the error line would.
+  expect(card).not.toContain(copy.videos.add);
+  expect(card).not.toContain("That video is from");
+  const question = elements(AddVideo({ code: "RIO", box: asked, onBox, add })).find((element) => "onYes" in element.props)!.props as { onYes: () => void };
+  question.onYes();
+  expect(add.mutate).toHaveBeenCalledExactlyOnceWith({ url: rioVideo, profile: "tiktok:rio_clips" }, expect.anything());
+  // Added: the box clears, and the card shows the video waiting.
+  (add.mutate.mock.calls[0][1] as { onSuccess: () => void }).onSuccess();
+  expect(onBox).toHaveBeenCalledWith({ url: "", asking: null, notMine: false });
+  // Yes shows the add's progress.
+  expect(words(createElement(AddVideo, { code: "RIO", box: asked, onBox, add: { ...add, error: null, isPending: true } }))).toContain(copy.videos.adding);
+});
+
+test("No clears the link and says which videos count, in grey, until they type", () => {
+  const add = adding(new ApiError(409, "video_new_profile", "That video is from @Rio_Clips on TikTok.", undefined, rio)), onBox = vi.fn();
+  const question = elements(AddVideo({ code: "RIO", box: asked, onBox, add })).find((element) => "onNo" in element.props)!.props as { onNo: () => void };
+  question.onNo();
+  expect(add.mutate).not.toHaveBeenCalled();
+  expect(add.reset).toHaveBeenCalled();
+  expect(onBox).toHaveBeenCalledWith({ url: "", asking: null, notMine: true });
+  const after: AddBox = { url: "", asking: null, notMine: true };
+  const card = markup(createElement(AddVideo, { code: "RIO", box: after, onBox, add: adding() }));
+  expect(card).toContain(`<p role="status" class="text-sm leading-5 text-dc-subtle">${copy.videos.ask.notMine}</p>`);
+  expect(card).not.toContain(copy.videos.ask.yes);
+  expect(card).toContain(copy.videos.add);
+  const input = elements(AddVideo({ code: "RIO", box: after, onBox, add: adding() })).find((element) => element.type === "input")!.props as { onChange: (event: { target: { value: string } }) => void };
+  input.onChange({ target: { value: "t" } });
+  expect(onBox).toHaveBeenLastCalledWith({ url: "t", asking: null, notMine: false });
+});
+
+test("an account another creator has is a red line that opens Get help", () => {
+  const taken = new ApiError(409, "profile_taken", "Someone else already claimed @Rio_Clips on TikTok.", undefined, rio);
+  const card = markup(createElement(AddVideo, { code: "RIO", box: { url: rioVideo, asking: null, notMine: false }, onBox: vi.fn(), add: adding(taken) }));
+  expect(card).toContain('role="alert"');
+  expect(card.replace(/<[^>]+>/g, "")).toContain(copy.profileTaken("Rio_Clips", "TikTok", copy.getHelp));
+  expect(card).toMatch(/<button type="button" aria-haspopup="dialog" aria-expanded="false" class="[^"]*">Get help<\/button>/);
+  expect(card).not.toContain("Someone else already claimed");
+  // Applying says the same.
+  expect(words(createElement(ApplyAnswer, { error: taken, added: null, rows: [], onAdd: vi.fn() }))).toContain(copy.profileTaken("Rio_Clips", "TikTok", copy.getHelp));
+});
+
+test("while a video that added an account waits, the card says we'll check that account", () => {
+  const waiting = { id: "3", url: rioVideo, addedAt: "2026-11-09T09:00:00Z", rejected: false, reason: null, state: "waiting" as const, note: null, author: "Rio_Clips", authorCheck: "link" as const, newProfile: rio };
+  const page = text({ ...base, ...live, status: "approved", videos: [waiting, ...videos] });
+  expect(page).toContain(copy.videos.checkAccount("Rio_Clips"));
+  expect(page).not.toContain(copy.videos.oneAtATime);
+  expect(text({ ...base, ...live, status: "approved", videos: [{ ...waiting, newProfile: null }, ...videos] })).toContain(copy.videos.oneAtATime);
+});
+
+test("applying with a video from an account not in the form offers to add it, then says it's added", () => {
+  const error = new ApiError(400, "video_not_yours", "That video is from @Rio_Clips on TikTok, not one of your profiles.", undefined, rio);
+  const rows = [{ platform: "youtube" as const, handle: "@rio_edits" }], onAdd = vi.fn();
+  expect(words(createElement(ApplyAnswer, { error, added: null, rows, onAdd }))).toBe(`${copy.form.notYours("TikTok", "Rio_Clips")} ${copy.form.addAccount("Rio_Clips")}`);
+  const button = elements(ApplyAnswer({ error, added: null, rows, onAdd })).find((element) => element.type === "button")!.props as { onClick: () => void };
+  button.onClick();
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith(rio);
+  // The account goes in the empty row, or in a new one: that app, and its @name.
+  expect(withAccount(rows, rio)).toEqual([...rows, { platform: "tiktok", handle: "@Rio_Clips" }]);
+  expect(withAccount([rows[0], { platform: "youtube", handle: " " }, { platform: "x", handle: "@rio" }], rio)).toEqual([rows[0], { platform: "tiktok", handle: "@Rio_Clips" }, { platform: "x", handle: "@rio" }]);
+  expect(markup(createElement(ApplyAnswer, { error: null, added: rio, rows: withAccount(rows, rio), onAdd }))).toBe(`<p role="status" class="text-sm leading-5 text-dc-green-text">${copy.form.accountAdded("TikTok", "Rio_Clips")}</p>`);
+});
+
+test("with three profiles filled, the refusal says to change one; an empty one of the three is room", () => {
+  const error = new ApiError(400, "video_not_yours", "That video is from @Rio_Clips on TikTok, not one of your profiles.", undefined, rio);
+  const full = [{ platform: "youtube" as const, handle: "@rio_edits" }, { platform: "instagram" as const, handle: "@rio.edits" }, { platform: "x" as const, handle: "@rio_edits" }];
+  expect(words(createElement(ApplyAnswer, { error, added: null, rows: full, onAdd: vi.fn() }))).toBe(copy.form.notYoursFull("TikTok", "Rio_Clips"));
+  expect(words(createElement(ApplyAnswer, { error, added: null, rows: [full[0], full[1], { platform: "x", handle: "" }], onAdd: vi.fn() }))).toContain(copy.form.addAccount("Rio_Clips"));
 });
 
 test("removed has no code and no form", () => {

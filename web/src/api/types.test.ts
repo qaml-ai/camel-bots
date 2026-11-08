@@ -66,7 +66,7 @@ it("reads a code on its way and a help request sent, and keeps a 429's wait", ()
 });
 
 it("API errors parse and preserve creator profiles without losing fallback text", () => {
-  const profile = { platform: "youtube", handle: "Wath_Clips", url: "https://www.youtube.com/@Wath_Clips" };
+  const profile = { platform: "youtube", handle: "Sky_Clips", url: "https://www.youtube.com/@Sky_Clips" };
   const error = new ApiError(409, "video_new_profile", "Add this profile.", undefined, { ...profile, key: "ignored" });
   expect(error.profile).toEqual(profile);
   expect(error.message).toBe("Add this profile.");

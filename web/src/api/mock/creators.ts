@@ -114,7 +114,7 @@ function refreshReport(report: OpsCreators, all: MockVideo[], now: number) {
 }
 function videoOwner(url: string, profiles: CreatorMe["profiles"]) {
   const account = videoAccount(url);
-  if (!account) return { author: null, authorCheck: "unchecked" as const };
+  if (!account || !creatorProfile(account.platform, account.handle)) return { author: account?.handle ?? null, authorCheck: "unchecked" as const };
   const claims = profiles.filter(p => p.platform === account.platform);
   if (claims.some(p => p.handle.includes("/"))) return { author: account.handle, authorCheck: "unchecked" as const };
   if (!claims.some(p => creatorProfile(p.platform, p.url)?.key === `${account.platform}:${account.handle.toLowerCase()}`))
@@ -185,7 +185,12 @@ export function mockApplyCreator(state: MockState, input: ApplyCreator): Creator
   }
   if (!profiles.length || profiles.length > CREATORS.maxProfiles) throw new ApiError(400, "bad_profiles", "Add 1 to 3 profiles.");
   const socialUrl = profiles[0].url, videoUrl = validateUrl(input.videoUrl, "video"); checkVideo(state, videoUrl);
-  videoOwner(videoUrl, profiles);
+  try { videoOwner(videoUrl, profiles); } catch (error) {
+    // As on the server: an account another creator has is taken, not "add it to your profiles".
+    const account = videoAccount(videoUrl), profile = account && creatorProfile(account.platform, account.handle);
+    if (profile && claimedProfiles(state).some(p => creatorProfile(p.platform, p.url)?.key === profile.key)) throw profileTaken(profileDetails(profile));
+    throw error;
+  }
   const code = creatorCode(input.code); checkCode(state, code);
   if (!input.disclosure) throw new ApiError(400, "no_disclosure", "Agree to disclose sponsorship.");
   const taken = claimedProfiles(state).find(p => profiles.some(claim => claim.key === creatorProfile(p.platform, p.url)?.key));
@@ -207,9 +212,9 @@ export function mockAddCreatorVideo(state: MockState, input: AddCreatorVideo): C
   if ([...(state.creatorVideos ?? reportVideos(state.opsCreators ?? mockOpsCreators())), ...current.videos].some(v => creatorVideoKey(v.url) === creatorVideoKey(url)))
     throw new ApiError(409, "video_used", "That video has already been added. Add a new one.");
   const account = videoAccount(url), claims = current.profiles.filter(p => p.platform === account?.platform);
+  const profile = account && creatorProfile(account.platform, account.handle);
   let addedProfile: string | null = null;
-  if (account && !claims.some(p => p.handle.includes("/") || creatorProfile(p.platform, p.url)?.key === `${account.platform}:${account.handle.toLowerCase()}`)) {
-    const profile = creatorProfile(account.platform, account.handle)!;
+  if (profile && !claims.some(p => p.handle.includes("/") || creatorProfile(p.platform, p.url)?.key === profile.key)) {
     if (claimedProfiles(state).some(p => creatorProfile(p.platform, p.url)?.key === profile.key)) throw profileTaken(profileDetails(profile));
     if (input.profile !== profile.key) throw new ApiError(409, "video_new_profile",
       `That video is from @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Add it to your profiles to use it.`, undefined, profileDetails(profile));

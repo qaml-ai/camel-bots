@@ -302,6 +302,8 @@ test("mock applications share profile parsing, dedupe claims, replace edits and 
     profile: { platform: "tiktok", handle: "Other", url: "https://www.tiktok.com/@Other" } }));
   expect(() => mockApplyCreator(state, { ...base, profiles: [{ platform: "youtube", handle: "mira" }], videoUrl: "https://youtube.com/@Mira/shorts/new" })).toThrow(expect.objectContaining({ code: "profile_taken",
     profile: { platform: "youtube", handle: "Mira", url: "https://www.youtube.com/@Mira" } }));
+  expect(() => mockApplyCreator(state, { ...base, profiles, videoUrl: "https://youtube.com/@Mira/shorts/other" })).toThrow(expect.objectContaining({ code: "profile_taken",
+    profile: { platform: "youtube", handle: "Mira", url: "https://www.youtube.com/@Mira" } }));
   state.creator = { ...applied, status: "declined" };
   expect(mockApplyCreator(state, { ...base, profiles }).profiles).toHaveLength(2);
   const edited = mockApplyCreator(state, { ...base, profiles: [profiles[0]] });
@@ -347,15 +349,15 @@ test("mock decline keeps claims and removal frees them; reports carry profiles a
 
 test("mock videos ask for the detected profile without writes and claim only the confirmed key", () => {
   const state = seedState("seeded"); state.creatorStatus = "approved";
-  const before = structuredClone(state), url = "https://youtube.com/@Wath_Clips/shorts/new";
-  const profile = { platform: "youtube", handle: "Wath_Clips", url: "https://www.youtube.com/@Wath_Clips" };
+  const before = structuredClone(state), url = "https://youtube.com/@Sky_Clips/shorts/new";
+  const profile = { platform: "youtube", handle: "Sky_Clips", url: "https://www.youtube.com/@Sky_Clips" };
   for (const confirmed of [undefined, "youtube:different"]) {
     expect(() => mockAddCreatorVideo(state, { url, profile: confirmed })).toThrow(expect.objectContaining({ status: 409, code: "video_new_profile", profile }));
     expect(state).toEqual(before);
   }
   const added = mockAddCreatorVideo(state, { url, profile: "youtube:sky_clips" });
   expect(added.profiles).toContainEqual(profile);
-  expect(added.videos[0]).toMatchObject({ state: "waiting", author: "Wath_Clips", authorCheck: "link" });
+  expect(added.videos[0]).toMatchObject({ state: "waiting", author: "Sky_Clips", authorCheck: "link" });
   expect(state.creatorVideos?.find(v => v.id === added.videos[0].id)?.newProfileKey).toBe("youtube:sky_clips");
   mockOpsCreator(state, "self", { action: "extend", days: 1 });
   const report = opsCreatorsSchema.parse(state.opsCreators);
@@ -363,7 +365,7 @@ test("mock videos ask for the detected profile without writes and claim only the
   expect(report.recent_videos.find(v => v.id === added.videos[0].id)?.new_profile).toEqual(profile);
   const creator = report.creators.find(c => c.id === "self")!;
   expect(creator.history[0].new_profile).toEqual(profile);
-  expect(creator.profiles.find(p => p.handle === "Wath_Clips")).toEqual({ ...profile, waiting: true });
+  expect(creator.profiles.find(p => p.handle === "Sky_Clips")).toEqual({ ...profile, waiting: true });
   expect(creator.profiles.find(p => p.handle === "sky")?.waiting).toBe(false);
 });
 

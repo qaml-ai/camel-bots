@@ -53,6 +53,8 @@ type VideoOwner = { account: ReturnType<typeof videoAccount>; check: VideoAuthor
 function checkVideoOwner(owner: VideoOwner, profiles: Array<{ key: string }>): VideoAuthorCheck | null {
   const { account } = owner;
   if (!account) return owner.check;
+  // A handle no profile can hold (e.g. "x.com" reads as a bare host) can't be claimed or compared: the team checks it.
+  if (!creatorProfile(account.platform, account.handle)) return "unchecked";
   const claims = profiles.filter(p => p.key.startsWith(`${account.platform}:`));
   // A YouTube channel/c/user alias can't be compared with an author handle without resolving the alias.
   if (claims.some(p => p.key.includes("/"))) return "unchecked";
@@ -133,7 +135,7 @@ export class Creators {
       live: !!account?.first_live, code: null as string | null, link: null as string | null, socialUrl: null as string | null, videoUrl: null as string | null,
       appliedAt: null as string | null, activeUntil: null as string | null, declineReason: null as DeclineReason | null, declineNote: null as string | null, suggestedCode: null as string | null,
       profiles: [] as Array<Pick<CreatorProfile, "platform" | "handle" | "url">>,
-      videos: [] as Array<{ id: string; url: string; addedAt: string; rejected: boolean; state: VideoState; note: string | null; reason: VideoReason | null; author: string | null; authorCheck: VideoAuthorCheck }>,
+      videos: [] as Array<{ id: string; url: string; addedAt: string; rejected: boolean; state: VideoState; note: string | null; reason: VideoReason | null; author: string | null; authorCheck: VideoAuthorCheck; newProfile: Pick<CreatorProfile, "platform" | "handle" | "url"> | null }>,
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS };
     if (!enabled || !account) return base;
     const { rows: [row] } = await db.query(`select c.*, ${creatorLimitsOnSql("c", "$2")} as on_now,
@@ -168,7 +170,11 @@ export class Creators {
     const video = validateUrl(input.videoUrl, "video"), owner = await this.videoOwner(video);
     const check = checkVideoOwner(owner, profiles);
     if (check === null) {
-      const profile = profileDetails(creatorProfile(owner.account!.platform, owner.account!.handle)!);
+      // Refuse for a reason adding the profile wouldn't fix first, so the form never offers "Add @x" in vain.
+      const detected = creatorProfile(owner.account!.platform, owner.account!.handle)!, { db } = this.options;
+      if ((await db.query("select 1 from creator_videos where url_key=$1", [creatorVideoKey(video)])).rowCount) throw videoUsed();
+      if ((await db.query("select 1 from creator_profiles where key=$1 and user_id<>$2", [detected.key, user])).rowCount) throw profileTaken(detected);
+      const profile = profileDetails(detected);
       throw new ApiError(400, "video_not_yours", `That video is from @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}, not one of your profiles.`, undefined, undefined, profile);
     }
     let application: { name: string; username: string | null; edited: boolean };

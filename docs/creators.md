@@ -216,8 +216,8 @@ tokens) show:
 
 Every person has `username` (their Discord @name) and `discord_url` (`https://discord.com/users/<id>`), to find them in
 Discord. The team emails carry the same. Applications and videos show `video_author`/`author` and their check: the CLI
-and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`. New profiles also appear in the CLI and team
-email, asking the team to check that the account is the same person.
+and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`. New profiles also appear in the Creators tab,
+CLI and team email, asking the team to check that the account is the same person and that the video says their code.
 
 Writes, on the operator's word only, each an ops event with the author:
 
@@ -229,8 +229,9 @@ Writes, on the operator's word only, each an ops event with the author:
 - `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]`: defaults to `other`
 
 `not_yours` is for videos only: "We couldn't tell that account is yours. Say your code in the video next time so we know
-it's you." The team checks a new profile by the creator's code spoken or shown in its video. Don't count frees the profile that video
-added if it was waiting or this reason is used. The ops event records `freed_profile` (the key, or null).
+it's you." A new profile counts only when its video says or shows the creator's code (founder's rule, 2026-11-07); without
+the code, Don't count it with `not_yours`. Don't count frees the profile that video added if it was waiting or this reason
+is used. The ops event records `freed_profile` (the key, or null).
 
 The operator API writes at `POST /ops/creators` with `{ user, action, author, code?, reason?, days?, video?, note? }` and the operator token.
 `user` is an id or unambiguous name. The web uses `POST /api/ops/creators/:user` with `{ action, code?, reason?, days?, video?, note? }`;

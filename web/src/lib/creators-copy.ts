@@ -45,7 +45,7 @@ export const CREATOR_WORDS = {
   form: {
     title: "Apply",
     profiles: "Where you post",
-    profilesHelp: "Pick the app and type your @name, or paste your profile's link. Each profile belongs to one creator, and your videos need to come from these.",
+    profilesHelp: "Pick the app and type your @name, or paste your profile's link. Each profile belongs to one creator, and your video needs to come from one of these.",
     platformLabel: (n: number) => `App for profile ${n}`,
     handleLabel: (n: number) => `Profile ${n}`,
     handleHint: "@yourname",
@@ -61,6 +61,13 @@ export const CREATOR_WORDS = {
     codeTaken: (code: string) => `Someone already has ${code}.`,
     useCode: (code: string) => `Use ${code}`,
     sponsored: "I'll say my videos are sponsored, with #ad or by saying I get free credits for them.",
+    /** The video is from an account that isn't in the form, with room for it: then a button adds it. */
+    notYours: (platform: string, handle: string) => `This video is from ${platform} @${handle}, which isn't in your profiles.`,
+    addAccount: (handle: string) => `Add @${handle}`,
+    /** Where the refusal was, once the button added the account: the new row may be far up the page. */
+    accountAdded: (platform: string, handle: string) => `Added ${platform} @${handle} to your profiles. Now press Apply.`,
+    /** The same with every row filled: no room for another. */
+    notYoursFull: (platform: string, handle: string) => `This video is from ${platform} @${handle}. You can have ${CREATORS.maxProfiles} profiles here, so change one to ${platform} @${handle}. You can add more once you're in.`,
     send: "Apply",
     sending: "Sending...",
     failed: "Couldn't send that. Try again.",
@@ -138,6 +145,17 @@ export const CREATOR_WORDS = {
     add: "Add video",
     /** In place of the form while a video waits: one at a time. */
     oneAtATime: "You can add your next video once we've watched this one.",
+    /** The same, while the waiting video added an account to their profiles. */
+    checkAccount: (handle: string) => `We'll check @${handle} is yours when we watch this one. You can add your next video after that.`,
+    /** A video from an account that isn't on their profiles: in place of the error line, until they answer. */
+    ask: {
+      title: (handle: string, platform: string) => `This video is from @${handle} on ${platform}`,
+      line: (code: string) => `Is that your account too? We'll check when we watch it. Saying your code, ${code}, in the video shows it's you.`,
+      yes: "Yes, it's mine",
+      no: "No",
+      /** After No, in grey: nothing went wrong. */
+      notMine: "Only videos from your own accounts count. Paste one of yours.",
+    },
     older: (n: number) => `Show ${n} older videos`,
     fewer: "Show fewer",
     adding: "Adding...",
@@ -153,6 +171,9 @@ export const CREATOR_WORDS = {
       rate_limited: "Too many tries. Wait a minute and try again.",
     } as Record<string, string>,
   },
+  /** Another creator has the account, when adding a video or applying. `help` is the Get help button, set in the sentence. */
+  profileTaken: (handle: string, platform: string, help: string) => `Another creator already has @${handle} on ${platform}. If it's really yours, tell us with ${help}.`,
+  getHelp: "Get help",
   footer: "Higher limits and free credits have no cash value. We can change or end this program at any time.",
   terms: "Terms",
   /** The card on the free credits page. */
@@ -200,12 +221,20 @@ export function useCreatorCopy() {
   words.form.codeFree = code => t("{code} is available.", { code });
   words.form.codeTaken = code => t("Someone already has {code}.", { code });
   words.form.useCode = code => t("Use {code}", { code });
+  words.form.notYours = (platform, handle) => t("This video is from {platform} @{handle}, which isn't in your profiles.", { platform, handle });
+  words.form.addAccount = handle => t("Add @{handle}", { handle });
+  words.form.accountAdded = (platform, handle) => t("Added {platform} @{handle} to your profiles. Now press Apply.", { platform, handle });
+  words.form.notYoursFull = (platform, handle) => t("This video is from {platform} @{handle}. You can have {max} profiles here, so change one to {platform} @{handle}. You can add more once you're in.", { platform, handle, max: number(CREATORS.maxProfiles) });
+  words.profileTaken = (handle, platform, help) => t("Another creator already has @{handle} on {platform}. If it's really yours, tell us with {help}.", { handle, platform, help });
   words.approved.lead = date => t("Your higher limits run until {date}. Add your next video by then to keep them.", { date });
   words.approved.waiting = date => t("Your higher limits run until {date}. We're watching your new video, and camelBot will DM you when we're done.", { date });
   words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
   words.numbers.invites = t("You still earn invite credits too. {credits} when someone signs up, up to 10 a month, and {botCredits} when they publish a bot, with no limit.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
   words.videos.line = t("Each approved video keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
   words.videos.older = n => t("Show {n} older videos", { n: number(n) });
+  words.videos.checkAccount = handle => t("We'll check @{handle} is yours when we watch this one. You can add your next video after that.", { handle });
+  words.videos.ask.title = (handle, platform) => t("This video is from @{handle} on {platform}", { handle, platform });
+  words.videos.ask.line = code => t("Is that your account too? We'll check when we watch it. Saying your code, {code}, in the video shows it's you.", { code });
   words.card.offer.tag = t("{credits} a day", { credits: number(DAILY) });
   words.card.offer.line = t("Post a video about camelBot each week and get {credits} credits a day for camel-builder and for each bot. You don't need a big following.", { credits: number(DAILY) });
   words.card.approved.tag = t("{credits} a day", { credits: number(DAILY) });
