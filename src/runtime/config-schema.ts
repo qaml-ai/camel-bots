@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { CONFIG_LIMITS, configValueProblem, type ConfigSchema } from "../shared/bot-config.ts";
+import { CONFIG_LIMITS, configValueProblem, isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 const key = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,63}$/, "Use a letter followed by letters, digits or _, up to 64 characters");
 const base = {
+  scope: z.enum(["bot", "guild"]).optional(),
   label: z.string().trim().min(1).max(200), description: z.string().max(1000).optional(), group: z.string().trim().min(1).max(200).optional(),
   showIf: z.strictObject({ key, equals: z.union([z.string(), z.number(), z.boolean()]) }).optional(),
 };
@@ -23,6 +24,7 @@ export const ConfigSchemaSchema: z.ZodType<ConfigSchema> = z.record(key, option)
       const dependency = Object.hasOwn(schema, field.showIf.key) ? schema[field.showIf.key] : undefined;
       if (!dependency) issue(name, "showIf must name an existing option");
       else if (configValueProblem(dependency, field.showIf.equals)) issue(name, "showIf equals must be valid for the named option");
+      else if (isServerField(field) && !isServerField(dependency)) issue(name, "A server option's showIf must name another server option");
       const visited = new Set([name]);
       let next: string | undefined = field.showIf.key;
       while (next && schema[next]) {
@@ -38,10 +40,14 @@ export const ConfigSchemaSchema: z.ZodType<ConfigSchema> = z.record(key, option)
 export const BotConfigViewSchema = z.object({
   schema: ConfigSchemaSchema, values: z.record(z.string(), ConfigValueSchema), resetKeys: z.array(z.string()),
   revision: z.number().int().nonnegative(), schemaVersion: z.string(),
+  guild: z.string().nullable(), guilds: z.array(z.object({ id: z.string(), name: z.string() })),
+  overrides: z.record(z.string(), ConfigValueSchema), inheritedValues: z.record(z.string(), ConfigValueSchema),
+  sources: z.record(z.string(), z.enum(["default", "bot", "guild"])), baseRevision: z.number().int().nonnegative(),
 });
 export type BotConfigView = z.infer<typeof BotConfigViewSchema>;
 export const ConfigPatchSchema = z.strictObject({
   resetAll: z.boolean().optional(),
+  baseRevision: z.number().int().nonnegative().optional(),
   values: z.record(key, z.union([z.string(), z.number(), z.boolean()]).nullable()), revision: z.number().int().nonnegative(), schemaVersion: z.string(),
 });
 export type ConfigPatch = z.infer<typeof ConfigPatchSchema>;

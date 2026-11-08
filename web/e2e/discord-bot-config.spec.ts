@@ -39,3 +39,92 @@ test("configuration controls save, hide dependent fields, reset defaults and iso
   expect(afterReset.revision).toBe(beforeReset.revision);
   await page.screenshot({ path: "/tmp/bot-config-settings.png", fullPage: true });
 });
+
+test("server settings inherit defaults, isolate overrides and keep separate preview choices", { tag: "@smoke" }, async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=looks&fast&tab=settings");
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
+  const config = page.getByRole("region", { name: "Configuration", exact: true });
+  const server = config.getByLabel("Configuration server", { exact: true });
+  const mode = config.getByLabel("Configuration mode", { exact: true });
+  const greeting = config.getByLabel("Greeting", { exact: true });
+  const override = config.getByLabel("Override Greeting for this server", { exact: true });
+  const save = config.getByRole("button", { name: "Save settings", exact: true });
+  await greeting.fill("Welcome everyone");
+  await save.click();
+  await expect(save).toBeDisabled();
+
+  await server.selectOption({ label: "Cozy Corner" });
+  await expect(greeting).toHaveValue("Welcome everyone");
+  await expect(greeting).toBeDisabled();
+  await expect(config.getByLabel("Owner note", { exact: true })).toHaveCount(0);
+  await override.check();
+  await greeting.fill("Hello Cozy Corner");
+  await save.click();
+  await expect(save).toBeDisabled();
+
+  await server.selectOption({ label: "Dice Goblins" });
+  await expect(greeting).toHaveValue("Welcome everyone");
+  await expect(override).not.toBeChecked();
+  await override.check();
+  await greeting.fill("Hello Dice Goblins");
+  await save.click();
+  await expect(save).toBeDisabled();
+  // Book Club is absent from the owner's usual server list; ownership still grants config access.
+  await server.selectOption({ label: "Book Club" });
+  await expect(greeting).toHaveValue("Welcome everyone");
+  await override.check();
+  await greeting.fill("Hello Book Club");
+  await save.click();
+  await expect(save).toBeDisabled();
+  const defaults = await page.evaluate(async () => (window as unknown as MockWindow).api.botConfig("bot_mochi"));
+  expect(defaults.values.greeting).toBe("Welcome everyone");
+  expect(defaults.guild).toBeNull();
+  await expect(config.getByText("These overrides affect only this server. Other servers and DMs keep using bot defaults.", { exact: true })).toBeVisible();
+
+  await server.selectOption({ label: "Cozy Corner" });
+  await expect(greeting).toHaveValue("Hello Cozy Corner");
+  await config.getByRole("button", { name: "Use bot default for Greeting", exact: true }).click();
+  await expect(greeting).toHaveValue("Welcome everyone");
+  await expect(override).not.toBeChecked();
+  await save.click();
+  await expect(save).toBeDisabled();
+  await server.selectOption({ label: "Bot defaults" });
+  await greeting.fill("A new welcome");
+  await save.click();
+  await expect(save).toBeDisabled();
+  await server.selectOption({ label: "Cozy Corner" });
+  await expect(greeting).toHaveValue("A new welcome");
+  await override.check();
+  await greeting.fill("Unsaved greeting");
+  await server.selectOption({ label: "Dice Goblins" });
+  const discard = page.getByRole("alertdialog", { name: "Discard unsaved settings?", exact: true });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Keep editing", exact: true }).click();
+  await expect(server).toHaveValue("900000000000000001");
+  await expect(greeting).toHaveValue("Unsaved greeting");
+  await mode.selectOption("preview");
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Discard changes", exact: true }).click();
+
+  await expect(mode).toHaveValue("preview");
+  await expect(server).toHaveValue("");
+  // The three-server fixture has a made-up preview server, not a guessed live guild.
+  await expect(server.locator("option")).toHaveText(["Bot defaults", "Test server"]);
+  await server.selectOption({ label: "Test server" });
+  await expect(greeting).toHaveValue("Hello!");
+  await override.check();
+  await greeting.fill("Preview server welcome");
+  const savePreview = config.getByRole("button", { name: "Save preview settings", exact: true });
+  await savePreview.click();
+  await expect(savePreview).toBeDisabled();
+  await mode.selectOption("live");
+  await expect(server).toHaveValue("900000000000000001");
+  await expect(greeting).toHaveValue("A new welcome");
+  await expect(override).not.toBeChecked();
+  await server.selectOption({ label: "Dice Goblins" });
+  await expect(greeting).toHaveValue("Hello Dice Goblins");
+  await mode.selectOption("preview");
+  await expect(server).toHaveValue("100000000000000000");
+  await expect(greeting).toHaveValue("Preview server welcome");
+  await page.screenshot({ path: "/tmp/bot-guild-config-settings.png", fullPage: true });
+});

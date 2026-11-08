@@ -600,6 +600,8 @@ export type ConfigValue = string | number | boolean;
 export type ConfigValues = Record<string, ConfigValue>;
 interface ConfigOptionBase {
   label: string;
+  /** Omitted means "guild": a server setting, whose server value falls back to the owner's bot-wide one. */
+  scope?: "bot" | "guild";
   description?: string;
   group?: string;
   showIf?: { key: string; equals: ConfigValue };
@@ -614,7 +616,8 @@ export type ConfigSchema = Record<string, ConfigOption>;
 export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value: ConfigValue }>;
 
   export interface ConfigChangedEvent {
-    kind: "configChanged"; bot: string; guild: null; channel: null; user: { id: string; name: string }; at: number;
+    kind: "configChanged"; bot: string; guild: Snowflake | null; channel: null; user: { id: string; name: string }; at: number;
+    scope: "bot" | "guild"; baseRevision: number;
     revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
   }
 

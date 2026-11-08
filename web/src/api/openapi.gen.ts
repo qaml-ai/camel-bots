@@ -2197,6 +2197,8 @@ export interface components {
         Manifest: {
             config?: {
                 [key: string]: {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2208,6 +2210,8 @@ export interface components {
                     type: "boolean";
                     default: boolean;
                 } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2220,6 +2224,8 @@ export interface components {
                     default: string;
                     multiline?: boolean;
                 } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2233,6 +2239,8 @@ export interface components {
                     min?: number;
                     max?: number;
                 } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2924,6 +2932,8 @@ export interface components {
         BotConfig: {
             schema: {
                 [key: string]: {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2935,6 +2945,8 @@ export interface components {
                     type: "boolean";
                     default: boolean;
                 } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2947,6 +2959,8 @@ export interface components {
                     default: string;
                     multiline?: boolean;
                 } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2960,6 +2974,8 @@ export interface components {
                     min?: number;
                     max?: number;
                 } | {
+                    /** @enum {string} */
+                    scope?: "bot" | "guild";
                     label: string;
                     description?: string;
                     group?: string;
@@ -2982,9 +2998,25 @@ export interface components {
             resetKeys: string[];
             revision: number;
             schemaVersion: string;
+            guild: string | null;
+            guilds: {
+                id: string;
+                name: string;
+            }[];
+            overrides: {
+                [key: string]: string | number | boolean;
+            };
+            inheritedValues: {
+                [key: string]: string | number | boolean;
+            };
+            sources: {
+                [key: string]: "default" | "bot" | "guild";
+            };
+            baseRevision: number;
         };
         SetBotConfig: {
             resetAll?: boolean;
+            baseRevision?: number;
             values: {
                 [key: string]: (string | number | boolean) | null;
             };

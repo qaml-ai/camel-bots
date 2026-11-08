@@ -133,6 +133,26 @@ test("a voice bot typechecks: Discord and Voice interfaces keep speech, audio an
   assert.deepEqual(await typecheck({ "bot.ts": source }), []);
 });
 
+test("server configuration declarations and scoped change notifications typecheck against the SDK", async () => {
+  const source = `
+    import type { Bot, Manifest } from "camel-bots";
+    export const manifest = { config: {
+      greeting: { type: "text", label: "Greeting", default: "Hello", scope: "guild" },
+      enabled: { type: "boolean", label: "Enabled", default: true, scope: "bot" }
+    } } satisfies Manifest;
+    export default {
+      configChanged(event, ctx) {
+        const scope: "bot" | "guild" = event.scope;
+        const guild: string | null = event.guild;
+        const revision: number = event.baseRevision;
+        const value: string | number | boolean = ctx.config.greeting;
+        ctx.log(scope, guild, revision, value);
+      }
+    } satisfies Bot;
+  `;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+});
+
 test("check typechecks a bot against the SDK, quickly, with no DOM and no Node", async () => {
   assert.deepEqual(await typecheck({ "bot.ts": TEMPLATE }), []);
   const source = `

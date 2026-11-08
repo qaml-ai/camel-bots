@@ -1,9 +1,8 @@
 # Bot configuration
 
-Status: the owner-only, bot-wide slice is implemented in draft PR #664. The per-server design below is
-proposed work, not implemented by this documentation change. Miguel approved owner-only settings for
-the first slice and wants per-server settings next. A complete agent-written bot page is the broader
-interface; see [Bot UI](bot-ui.md).
+Status: bot-wide settings are in PR #664. The next slice implements owner-only per-server scalar
+settings on top of it. Neither PR is a production rollout. Server-manager access and Discord entity
+pickers remain proposed. A complete agent-written bot page is the broader interface; see [Bot UI](bot-ui.md).
 
 ## Recommended interface
 
@@ -34,16 +33,17 @@ validation dependencies. Reject missing references, self references and cycles. 
 values and remain in `ctx.config`; visibility is presentation, never authorization.
 
 Multi-select, time and duration can follow if needed (string arrays, local HH:mm and milliseconds).
-Channel, role and user pickers need a guild scope and server-side membership validation; the existing
-channel-selection UI is for bot installation, not a reusable config control. Defer these together.
+Channel, role and user pickers need server-side membership validation; the existing channel-selection
+UI is for bot installation, not a reusable config control. These remain deferred.
 Secrets remain in the existing encrypted Secrets section and `ctx.secrets`, never this map or its audit.
 
 ## Scope, storage and permissions
 
-The implemented slice is per bot, editable and readable only by its owner using existing owner
-authorization. It applies in every server and DM. Server administrators do not gain access to the
-owner's settings. The next design adds explicit guild fields and overrides; it does not silently
-expose existing fields to administrators. Do not add per-channel/user overrides yet.
+Settings remain editable and readable only by the bot owner. Bot-wide values apply in every server
+and DM; fields are server settings unless declared `scope: "bot"`, so a bot-wide value is the fallback
+an installed server may override. Ownership does not require the owner to be a member of that server.
+Server administrators and ordinary members gain no access from this slice. Per-channel and per-user
+overrides remain deferred.
 
 Keep a Postgres config row separate from bot versions and SQLite/`ctx.kv`. Store override values with
 their declared types and a revision. A save locks the row and the current release, checks the caller's
@@ -52,7 +52,8 @@ in one transaction. Concurrent/stale saves get a conflict and must reload. Audit
 time, release, revision and old/new effective values; bot deletion removes them with the bot.
 
 A live edit enqueues `configChanged` through the existing durable event inbox. It includes old/new
-snapshots, changed keys, revision and the owner's identity, with null guild/channel. Its `ctx.config`
+snapshots, changed keys, revision, scope, base revision and the owner's identity. Bot-wide changes have
+null guild/channel; a server change names its guild and has a null channel. Its `ctx.config`
 is the notification's new snapshot, even if another edit happened meanwhile. Other events use the
 latest committed values at their start. Throwing or timing out follows normal handler rules (logs,
 transaction rollback, no retry of code errors), never rolls back settings or blocks the HTTP response.
@@ -76,9 +77,11 @@ values in a future extension. Preview message/command runs use those values now.
 
 ## API, builder and UI
 
-GET/PATCH `/api/bots/:id/config` (optional `?preview=true`) returns schema, effective values, reset keys,
-revision and schema version (live release number or draft source hash). PATCH supplies a values map,
-expected revision and schema version; null resets a key to its default and `resetAll` clears all overrides. Errors name the field and reason;
+GET/PATCH `/api/bots/:id/config` accepts optional `preview=true` and `guild` query parameters. It returns
+schema, effective and inherited values, explicit overrides, per-key sources, installed server choices,
+reset keys, revision, base revision and schema version (live release number or draft source hash).
+PATCH supplies a values map, expected revision and schema version; server writes also require the
+expected base revision. Null removes an override and `resetAll` clears only the selected layer. Errors name the field and reason;
 unknown fields, invalid types, out-of-range numbers and unknown choices are rejected server-side.
 
 The existing bot tools edit `manifest.config` in `/bot/bot.ts`; `check`, `preview`, `save` and owner
@@ -106,18 +109,20 @@ edits record `limitHit` and explain how to shorten values; use bot storage for d
 
 The manifest map keeps one checked contract and reuses versioning, owner auth, previews and event delivery.
 
-## Next: bot defaults and per-server overrides
+## Bot defaults and per-server overrides
 
 Keep one declaration and one resolved `ctx.config`. Add optional `scope: "bot" | "guild"` to each
-field. Omitted means `"bot"`, preserving every existing bot and its owner-only controls. A guild field
-has a bot-wide fallback chosen by the owner and an optional override in each installed server.
+field. Omitted means `"guild"`: fields are server settings unless declared `scope: "bot"`. A guild field
+has a bot-wide value chosen by the owner and an optional override in each installed server.
 
 ```ts
 config: {
   enabled: { type: "boolean", label: "Enabled", default: true, scope: "guild" },
   greeting: { type: "text", label: "Greeting", default: "Hello!", scope: "guild" },
-  // No scope: stays owner-only and cannot be overridden by a server administrator.
-  ownerNote: { type: "text", label: "Owner note", default: "" },
+  // No scope: a server setting too, as if it said "guild".
+  welcome: { type: "text", label: "Welcome", default: "Hi!" },
+  // scope: "bot": stays owner-only and cannot be overridden by a server administrator.
+  ownerNote: { type: "text", label: "Owner note", default: "", scope: "bot" },
 }
 ```
 
@@ -125,7 +130,7 @@ For an event in guild G, resolve each field in this order:
 
 1. The released manifest's default.
 2. A valid owner-set bot-wide value.
-3. A valid override for G, only for fields declared `scope: "guild"`.
+3. A valid override for G, only for server fields (every field without `scope: "bot"`).
 
 A missing, removed, retyped or otherwise invalid override falls through to the preceding layer;
 retain it for compatible rollback and report it in `resetKeys`. An override equal to the inherited
@@ -150,12 +155,16 @@ the current deterministic fallback behavior if new defaults make a snapshot too 
 affected keys instead of failing an event. Apply fallback from guild overrides to bot values, then to
 schema defaults. No extra setting-count or installed-guild limit is proposed.
 
-Changing a field from bot to guild scope deliberately makes its fallback visible to that server's
-managers on the next release; warn the owner at release review. Changing guild to bot stops reading
+Changing a field from bot to guild scope allows server overrides but remains owner-only. A future
+manager-access slice must make any new disclosure explicit at release review. Changing guild to bot stops reading
 and exposing old guild overrides while retaining them for rollback. Never infer a scope migration
 from existing rows or silently copy owner-only values into new guild rows.
 
 ### Who can see and edit
+
+The current scalar slice authorizes only the bot owner, including owners outside the selected
+server. It checks that the bot is still installed there. The following manager/member policy is a
+future proposal, not access granted by this implementation.
 
 | Caller | Bot-wide settings | A server's guild fields | Source, release, secrets, other servers |
 | --- | --- | --- | --- |
@@ -190,8 +199,8 @@ authorization service for the future custom UI.
 
 ### Guild pickers
 
-After primitive guild fields work, add `channel`, `role` and `user` field types, restricted to
-`scope: "guild"`. Store Discord snowflake strings, never labels. Their declaration default is `""`
+After primitive guild fields work, add `channel`, `role` and `user` field types, always server fields
+(never `scope: "bot"`). Store Discord snowflake strings, never labels. Their declaration default is `""`
 (not configured), so bot-wide defaults and DMs remain meaningful; these types cannot store a
 bot-wide guild-specific id. The form offers Clear, while Reset removes the override and inherits.
 
@@ -230,7 +239,7 @@ the caller cannot submit an arbitrary storage scope.
 Extend GET/PATCH `/api/bots/:id/config` with an optional `guild` query parameter alongside `preview`.
 No guild preserves #664's owner-only response and revision behavior. A guild response includes
 authorized schema/values, explicit overrides, per-key source (`default`, `bot`, `guild`), `revision`
-(the guild row), `baseRevision` (bot defaults), and `schemaVersion`. A manager receives only guild
+(the guild row), `baseRevision` (bot defaults), and `schemaVersion`. Future manager access would expose only guild
 fields and their inherited values. PATCH supplies both expected revisions and the schema version;
 stale defaults must cause a conflict just like a stale guild edit. Reuse field validation and the
 existing atomic config/audit/inbox transaction. A narrow page endpoint lists the caller's permitted
@@ -252,13 +261,13 @@ It does not fan out one event per server in the first implementation. This may c
 values in many servers; handlers needing per-server reconciliation must handle the bot-scope event
 explicitly. `configChanged` remains a notification, never a requirement for effective settings.
 Schema-only changes still do not emit it. Saves that only change inheritance, without changing
-effective values, are audited but do not emit a value-change notification. Guild managers cannot
-read event logs/audits containing bot-only fields; their UI receives only its authorized projection.
+effective values, are audited but do not emit a value-change notification. Any future manager access must not expose
+event logs/audits containing bot-only fields; its UI must receive only its authorized projection.
 
 ### Bot page and preview
 
 Keep Live/Preview separate from a server switcher. The owner sees "Bot defaults" plus installed
-servers. A server manager sees only eligible servers and guild controls. Show inherited values with
+servers. The current slice has no server-manager view. Show inherited values with
 "Using bot default", an explicit "Override for this server" action, and "Use bot default" to clear
 one. Guild resets say "Reset this server's settings". Scope changes discard no edits silently: save
 or confirm discard first. A selector is navigation, not an authorization boundary.
@@ -272,6 +281,9 @@ form; a custom page can extend or replace that form while retaining the host's f
 entry, validation, scope checks, audit and reset controls. See [Bot UI](bot-ui.md).
 
 ### Migration, order and estimates
+
+The scalar slice adds guild tables with its own timestamped migration. Existing `bot_config` rows
+and revisions stay the bot-wide fallback; no backfill or change to #664's migration is needed.
 
 Use a new timestamped additive migration; do not edit #664's migration after merge. No value or
 revision backfill is needed: old rows already are the bot-wide fallback. Old declarations retain

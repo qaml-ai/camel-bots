@@ -274,8 +274,8 @@ export const realApi: Api = {
     await request("DELETE", `/api/apps/${enc(appId)}`);
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
-  botConfig: (id, preview = false) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}`),
-  setBotConfig: (id, patch, preview = false) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}`, patch),
+  botConfig: (id, preview = false, guild) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`),
+  setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),
   async removeBotSecret(id, name) {

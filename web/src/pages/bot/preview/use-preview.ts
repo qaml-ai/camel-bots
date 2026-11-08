@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, type PreviewFile, type PreviewPlace, type PreviewRequest, type PreviewRun } from "@/api";
 import { errorText } from "@/api/queries";
@@ -70,6 +71,7 @@ let counter = 0;
 const nextClientId = () => `c${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export function usePreview(botId: string, words: EntryWords) {
+  const client = useQueryClient();
   const target = store(botId, words);
   if (target.words.address !== words.address) {
     target.words = words;
@@ -155,6 +157,7 @@ export function usePreview(botId: string, words: EntryWords) {
     async reset() {
       try {
         await api.resetPreview(botId);
+        void client.invalidateQueries({ queryKey: ["bots", botId, "config", true] });
         take(target, (await api.previewRuns(botId, target.rev)).runs);
       } catch (error) {
         toast.error(errorText(error));

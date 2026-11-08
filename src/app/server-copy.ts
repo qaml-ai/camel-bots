@@ -1,6 +1,6 @@
 import { COMMAND_PERMISSIONS, type ChannelInfo, type CommandPermission, type GuildRole, type ServerInfo, type Snowflake } from "../types.ts";
 import { ApiError, notFound } from "../api/http.ts";
-import type { Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { appInstallUrl, type DiscordApps } from "../discord/apps.ts";
 import type { BotDirectory } from "../discord/directory.ts";
 import { highestAppRole, sortedRoles, unviewableChannels, visibleChannels, type RawChannel, type RawRole } from "../discord/host.ts";
@@ -94,6 +94,22 @@ type Cached<T> = { until: number; pending: Promise<T> };
 type OwnedBot = { app: Snowflake | null; generation: number };
 const absent = (error: unknown) => error instanceof DiscordApiError && (error.status === 403 || error.status === 404);
 
+/** The persisted choice and its automatic fallback, read without Discord or a second database connection. */
+export async function previewCopySelection(sql: Pick<Sql, "query">, owner: string, bot: string, lock = false): Promise<{ app: string | null; guild: string | null; chosen: boolean } | null> {
+  const { rows: [row] } = await sql.query<{ app: string | null; guild: string | null; chosen: boolean }>(`
+    select d.app, p.bot is not null as chosen,
+      case when p.bot is not null then p.guild
+        when cardinality(own.guilds) > 0 then case when cardinality(own.guilds) = 1 then own.guilds[1] end
+        else case when cardinality(others.guilds) = 1 then others.guilds[1] end end as guild
+    from app_bots a join discord_bots d on d.bot = a.bot left join preview_copies p on p.bot = a.bot
+    cross join lateral (select array_agg(g.guild order by g.guild) as guilds from discord_bindings g where g.bot = a.bot) own
+    cross join lateral (select array_agg(distinct g.guild order by g.guild) as guilds
+      from discord_bindings g join app_bots sibling on sibling.bot = g.bot join discord_bots sd on sd.bot = sibling.bot
+      where sibling.owner = a.owner and sibling.bot <> a.bot and sd.app is not distinct from d.app) others
+    where a.bot = $1 and a.owner = $2 ${lock ? "for share of d" : ""}`, [bot, owner]);
+  return row ?? null;
+}
+
 // A member read or an unusable app must not be mistaken for an app that left the server.
 class GuildReadError extends Error {
   constructor(cause: unknown) { super("Server copy read failed", { cause }); }
@@ -177,14 +193,19 @@ export class PgServerCopies implements ServerCopies {
       const names = await this.#names(owned.app, guild);
       throw new NotAddedError(`${names.app} isn't in ${names.guild} yet`, this.#addUrl(owned.app, guild));
     }
-    const before = await this.#resolve(owner, bot, owned.app);
-    await this.#options.db.query(`
-      insert into preview_copies (bot, guild) values ($1, $2)
-      on conflict (bot) do update set guild = excluded.guild, chosen_at = now()`, [bot, guild]);
-    const after = await this.#resolve(owner, bot, owned.app);
-    if (before.guild !== after.guild) {
-      await this.#options.server.drop(bot, owned.generation);
-    }
+    await transaction(this.#options.db, async sql => {
+      // Configuration saves take this same per-bot lock. Network checks above never hold it.
+      const { rows: [current] } = await sql.query<{ preview_generation: number }>(
+        "select preview_generation from app_bots where bot = $1 and owner = $2 for update", [bot, owner]);
+      if (!current) throw notFound("No such bot");
+      const before = await previewCopySelection(sql, owner, bot, true);
+      if (!before || current.preview_generation !== owned.generation || before.app !== owned.app) {
+        throw new ApiError(409, "preview_changed", "The bot or its test data changed. Reload the test server choices and try again.");
+      }
+      await sql.query(`insert into preview_copies (bot, guild) values ($1, $2)
+        on conflict (bot) do update set guild = excluded.guild, chosen_at = now()`, [bot, guild]);
+      if (before.guild !== guild) await sql.query("delete from preview_server where bot = $1 and generation = $2", [bot, owned.generation]);
+    });
     return this.source(owner, bot);
   }
 

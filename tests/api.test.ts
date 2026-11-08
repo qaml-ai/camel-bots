@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { crc32, inflateRawSync } from "node:zlib";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { definitionKey, draftKey, userAgentKey } from "../src/api/builder.ts";
-import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
+import { PREVIEW_CHANNEL, PREVIEW_CHANNELS, PREVIEW_GUILD, PREVIEW_PEOPLE, PREVIEW_VOICE, sourceHash, TEMPLATE } from "../src/api/bots.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import type { CommandEvent } from "../src/types.ts";
@@ -1317,7 +1317,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
  * signed-in users. Nothing on it runs bot code: no v8-exec process starts, so tests on it run without v8-exec too.
  * `member`: how each user is in GUILD, as Discord's guild list says when asked (else its owner, with Administrator).
  */
-async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } } = {}) {
+async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { apps?: boolean; databasePoolSize?: number; member?: (user: keyof typeof USERS) => { owner: boolean; permissions: bigint } | null } = {}) {
   const discord = await new FakeRest().start();
   const camelRun = await fakeCamelRun();
   const v8 = new V8Exec({ prespawn: 0 });
@@ -1335,7 +1335,9 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as keyof typeof USERS | undefined;
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
     if (req.path === "/users/@me/guilds" && user) {
-      const { owner, permissions } = options.member?.(user) ?? { owner: true, permissions: Permissions.ADMINISTRATOR };
+      const membership = options.member?.(user);
+      if (membership === null) return { body: [] };
+      const { owner, permissions } = membership ?? { owner: true, permissions: Permissions.ADMINISTRATOR };
       return { body: [{ id: GUILD, name: "Test server", icon: null, owner, permissions: String(permissions) }] };
     }
     if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: CHANNEL, name: "general", type: 0, position: 0 }] };
@@ -1367,7 +1369,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
-  return { node, discord, apps, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
+  return { node, discord, apps, camelRun, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
 }
 
 /** An API answer's status and error code. */
@@ -2016,6 +2018,11 @@ test("bot configuration: owner controls, durable notification failure, live snap
   assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot=$1", [bot])).rows[0].n, 2);
   const reset = await call(ana, "DELETE", `/api/bots/${bot}/preview`);
   assert.equal(reset.status, 204);
+  const freshPreview = await call(ana, "GET", `${path}?preview=true`);
+  assert.equal(freshPreview.body.values.greeting, "hello");
+  assert.notEqual(freshPreview.body.schemaVersion, preview.body.schemaVersion, "a reset must invalidate a form even when code and revision zero match");
+  const stalePreview = await call(ana, "PATCH", `${path}?preview=true`, { revision: 0, schemaVersion: preview.body.schemaVersion, values: { greeting: "stale form" } });
+  assert.deepEqual(code(stalePreview), [409, "config_conflict"]);
   assert.equal((await call(ana, "GET", `${path}?preview=true`)).body.values.greeting, "hello");
   const retyped = await import("../src/runtime/index.ts").then(m => m.bundleBot({ "bot.ts": files["bot.ts"].replace('type: "text", label: "Greeting", default: "hello"', 'type: "number", label: "Greeting", default: 7') }, "bot.ts", { pool: configPool }));
   const next = await node.versions.create(bot, retyped.script, retyped.manifest, { handlers: retyped.handlers });
@@ -2028,12 +2035,9 @@ test("bot configuration: owner controls, durable notification failure, live snap
   assert.equal((await call(ana, "GET", path)).body.values.greeting, "live value", "returning to a compatible schema restores the override");
 });
 
-test("preview configuration rejects a draft changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
-  const { node, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
-  const previousTimeout = node.db.options.connectionTimeoutMillis;
-  node.db.options.connectionTimeoutMillis = 1_000;
-  t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
-  const bot = await create(ana, "config-race");
+test("preview configuration refuses a save whose draft changed before it, and a draft camelRun can't read is a 503", { skip, timeout: 30_000 }, async t => {
+  const { camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "config-stale-draft");
   const { Drafts } = await import("../src/api/drafts.ts");
   const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
   const volume = await drafts.volume(bot);
@@ -2044,12 +2048,71 @@ test("preview configuration rejects a draft changed while its save waits for the
   const path = `/api/bots/${bot}/config?preview=true`;
   const initial = await call(ana, "GET", path);
   assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  // The builder saves the draft between the person's form loading and its save: the form's schema is stale.
+  await volume.write("bot.ts", source(5));
+  const stale = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
+  assert.deepEqual(code(stale), [409, "config_conflict"]);
+  // The schema the form sent is no longer the draft's: BotConfig.update's version check.
+  assert.match(stale.body.error.message, /configuration or code changed/i);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
+  // camelRun down while the save reads the draft: a 503 that says so (reach), not a 500.
+  const current = await call(ana, "GET", path);
+  assert.equal(current.status, 200, JSON.stringify(current.body));
+  // Every attempt fails: the SDK retries a 5xx, so one fault (`fail`) would be retried into a successful save.
+  camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/, 500);
+  const unavailable = await call(ana, "PATCH", path, { revision: 0, schemaVersion: current.body.schemaVersion, values: { count: 4 } });
+  camelRun.heal();
+  assert.deepEqual([unavailable.status, unavailable.body.error.code], [503, "source_unavailable"]);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
+  // Once camelRun answers again, the same form saves.
+  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: current.body.schemaVersion, values: { count: 4 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.values.count, 4);
+});
+
+test("a preview draft too large to read is a 400 that says to fix the draft, not a raw 413", { skip, timeout: 30_000 }, async t => {
+  const { camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "config-huge-draft");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  await (await drafts.volume(bot)).write("bot.ts", `export const manifest = { config: {
+    count: { type: "number", label: "Count", default: 1, min: 0, max: 10 }
+  } }; export default { async message() {} };`);
+  const path = `/api/bots/${bot}/config?preview=true`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  // camelRun refuses the whole-draft read (413): Drafts.read makes that a draft with problems, so the save is the 400
+  // that says to fix the draft (reach leaves a 4xx as it is).
+  camelRun.fail("GET", /\/v1\/volumes\/vol_\w+\/files$/, 413);
+  const refused = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
+  assert.deepEqual([refused.status, refused.body.error.code], [400, "invalid_request"]);
+  assert.match(refused.body.error.message, /Fix the draft before configuring its preview/);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
+  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+});
+
+test("preview configuration reads the draft before its transaction, so no camelRun call runs under the bot lock", { skip, timeout: 30_000 }, async t => {
+  const { node, camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t, { databasePoolSize: 1 });
+  const previousTimeout = node.db.options.connectionTimeoutMillis;
+  node.db.options.connectionTimeoutMillis = 1_000;
+  t.after(() => { node.db.options.connectionTimeoutMillis = previousTimeout; });
+  const bot = await create(ana, "config-race");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const volume = await drafts.volume(bot);
+  await volume.write("bot.ts", `export const manifest = { config: {
+    count: { type: "number", label: "Count", default: 1, min: 0, max: 10 }
+  } }; export default { async message() {} };`);
+  const path = `/api/bots/${bot}/config?preview=true`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
 
   const lock = await db.connect();
   let saving: ReturnType<typeof call> | undefined;
   try {
     await lock.query("begin");
-    await lock.query("select bot from app_bots where bot = $1 for update", [bot]);
+    await lock.query("select bot from app_bots where bot = $1 for no key update", [bot]);
     const { rows: [{ pid }] } = await lock.query("select pg_backend_pid() as pid");
     saving = call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 8 } });
     // Wait for this PATCH's actual database lock, not an arbitrary delay or another test's query.
@@ -2057,26 +2120,187 @@ test("preview configuration rejects a draft changed while its save waits for the
     let waiting = false;
     while (!waiting && Date.now() < deadline) {
       waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
-        and query = 'select bot from app_bots where bot = $1 and owner = $2 for update'`, [pid])).rowCount === 1;
+        and query = 'select bot from app_bots where bot = $1 and owner = $2 for no key update'`, [pid])).rowCount === 1;
       if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
     }
-    assert.ok(waiting, "the save must have bundled the old draft and reached the bot lock");
-    await volume.write("bot.ts", source(5));
+    assert.ok(waiting, "the save must have read the draft and reached the bot lock");
+    // Its draft is read before the lock is taken, so camelRun going away now doesn't reach the save: nothing it does
+    // while holding the row (and a pool connection) is a network call. With one connection, a read under the lock
+    // would deadlock instead.
+    camelRun.down("GET", /\/v1\/volumes\/vol_\w+\/files$/);
+  } finally {
+    await lock.query("rollback");
+    lock.release();
+  }
+  const saved = await saving!;
+  camelRun.heal();
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.values.count, 8);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 1);
+});
+
+test("preview configuration rejects a server selection changed while its save waits for the bot lock", { skip, timeout: 30_000 }, async t => {
+  const { node, discord, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "config-copy-race");
+  const original = discord.handler;
+  discord.handler = async request => {
+    const path = request.path.split("?")[0];
+    if (path === "/users/@me" && request.headers.authorization === "Bot bot-token") return { body: { id: "500000000000000009" } };
+    const match = path?.match(/^\/guilds\/(\d+)(.*)$/);
+    if (match && [GUILD, OTHER_GUILD].includes(match[1]!)) {
+      const [, guild, suffix] = match;
+      if (!suffix) return { body: { id: guild, name: guild === GUILD ? "First" : "Second", owner_id: USERS.ana.id, icon: null } };
+      if (suffix === "/channels") return { body: [] };
+      if (suffix === "/roles") return { body: [{ id: guild, name: "@everyone", position: 0, permissions: "8" }] };
+      if (suffix?.startsWith("/members/")) return { body: { roles: [guild] } };
+    }
+    return original(request);
+  };
+  for (const guild of [GUILD, OTHER_GUILD]) await node.directory.bind(bot, guild, [CHANNEL]);
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  await (await drafts.volume(bot)).write("bot.ts", `export const manifest = { config: {
+    greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" }
+  } }; export default { async message() {} };`);
+  assert.equal((await node.copies.choose(USERS.ana.id, bot, GUILD)).kind, "copy");
+  const path = `/api/bots/${bot}/config?preview=true&guild=${GUILD}`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  const lock = await db.connect();
+  let saving: ReturnType<typeof call> | undefined;
+  try {
+    await lock.query("begin");
+    await lock.query("select bot from app_bots where bot=$1 for update", [bot]);
+    const { rows: [{ pid }] } = await lock.query("select pg_backend_pid() as pid");
+    saving = call(ana, "PATCH", path, { values: { greeting: "old server" }, revision: 0, baseRevision: 0, schemaVersion: initial.body.schemaVersion });
+    const deadline = Date.now() + 10_000;
+    let waiting = false;
+    while (!waiting && Date.now() < deadline) {
+      waiting = (await db.query(`select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+        and query = 'select bot from app_bots where bot = $1 and owner = $2 for no key update'`, [pid])).rowCount === 1;
+      if (!waiting) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.ok(waiting, "the save must capture the first server before waiting for its bot lock");
+    // The picker writes this row independently of a configuration save's transaction.
+    await db.query("update preview_copies set guild=$2, chosen_at=now() where bot=$1", [bot, OTHER_GUILD]);
   } finally {
     await lock.query("rollback");
     lock.release();
   }
   const refused = await saving!;
   assert.deepEqual(code(refused), [409, "config_conflict"]);
-  assert.match(refused.body.error.message, /draft changed/i);
-  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0);
-  const fresh = await call(ana, "GET", path);
-  assert.equal(fresh.body.revision, 0);
-  assert.equal(fresh.body.values.count, 1);
-  assert.notEqual(fresh.body.schemaVersion, initial.body.schemaVersion);
-  // A transaction must not borrow a second connection to resolve the draft volume. With a one-connection pool
-  // that would deadlock; the source recheck uses the handle resolved before the transaction instead.
-  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: fresh.body.schemaVersion, values: { count: 4 } });
-  assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  assert.equal(saved.body.values.count, 4);
+  assert.equal((await db.query("select count(*)::int n from bot_guild_config where bot=$1", [bot])).rows[0].n, 0);
+  const current = await call(ana, "GET", `/api/bots/${bot}/config?preview=true&guild=${OTHER_GUILD}`);
+  assert.equal(current.status, 200, JSON.stringify(current.body));
+  assert.equal(current.body.values.greeting, "hello");
+});
+
+test("owner server configuration resolves each event guild, preserves access outside the server, and isolates preview resets", { skip, timeout: 60_000 }, async t => {
+  const { node, apps, call, create, ana, bo, db, sourceRuntime } = await appsNode(t, {
+    member: user => user === "ana" ? null : { owner: true, permissions: Permissions.ADMINISTRATOR },
+  });
+  const bot = await create(ana, "server-config");
+  const third = "100000000000000004";
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'First', true), ($2, 'Second', true), ($3, 'Third', true)", [GUILD, OTHER_GUILD, third]);
+  for (const guild of [GUILD, OTHER_GUILD, third]) await node.directory.bind(bot, guild, [CHANNEL]);
+  const files = { "bot.ts": `
+    export const manifest = { config: {
+      greeting: { type: "text", label: "Greeting", default: "hello", scope: "guild" },
+      ownerNote: { type: "text", label: "Owner note", default: "private", scope: "bot" }
+    } };
+    export default {
+      message(event, ctx) { ctx.log(JSON.stringify({ kind: "message", guild: event.guild, greeting: ctx.config.greeting, ownerNote: ctx.config.ownerNote })); },
+      configChanged(event, ctx) {
+        if (!Object.isFrozen(ctx.config) || ctx.config.greeting !== event.newValues.greeting) throw new Error("wrong configuration snapshot");
+        ctx.log(JSON.stringify({ kind: "configChanged", guild: event.guild, scope: event.scope, baseRevision: event.baseRevision, greeting: ctx.config.greeting }));
+      }
+    };
+  ` };
+  const v8 = new V8Exec({ prespawn: 0 });
+  t.after(() => v8.close());
+  const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
+  const version = await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers });
+  await node.release(bot, version.version);
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  const snapshot = await drafts.pinRelease(bot, version.version, files);
+  await drafts.restore(bot, snapshot);
+  await db.query("update app_bots set saved_snapshot=$2 where bot=$1", [bot, snapshot]);
+  const path = `/api/bots/${bot}/config`;
+  const read = (guild?: string, preview = false) => call(ana, "GET", path + (guild || preview ? `?${new URLSearchParams({ ...(guild ? { guild } : {}), ...(preview ? { preview: "true" } : {}) })}` : ""));
+  const save = async (values: Record<string, string | null>, guild?: string, preview = false) => {
+    const current = await read(guild, preview);
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    return call(ana, "PATCH", path + (guild || preview ? `?${new URLSearchParams({ ...(guild ? { guild } : {}), ...(preview ? { preview: "true" } : {}) })}` : ""), {
+      values, revision: current.body.revision, schemaVersion: current.body.schemaVersion, ...(guild ? { baseRevision: current.body.baseRevision } : {}),
+    });
+  };
+  assert.deepEqual((await read()).body.guilds.map((guild: { id: string }) => guild.id).sort(), [GUILD, OTHER_GUILD, third]);
+  assert.equal((await call(bo, "GET", `${path}?guild=${GUILD}`)).status, 404, "being the server's owner does not grant bot settings access");
+  assert.equal((await save({ greeting: "base", ownerNote: "owner value" })).status, 200);
+  const first = await save({ greeting: "first" }, GUILD);
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal((await save({ greeting: "second" }, OTHER_GUILD)).status, 200);
+  assert.deepEqual((await read(GUILD)).body.schema, { greeting: built.manifest.config!.greeting });
+  assert.equal((await read(GUILD)).body.values.ownerNote, undefined, "the server form only edits server fields");
+  assert.equal((await read(third)).body.values.greeting, "base");
+  assert.equal((await save({ greeting: "latest" }, GUILD)).status, 200);
+  for (const [guild, expected] of [[GUILD, "latest"], [OTHER_GUILD, "second"], [third, "base"], [null, "base"]] as const) {
+    const ran = await node.dispatcher.dispatch({ kind: "message", bot, guild, channel: CHANNEL, user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), message: { id: snowflake(), content: "hello", mentionsBot: true } });
+    assert.equal(ran.ran, true, JSON.stringify(ran));
+    const logs = (await db.query("select message from bot_logs where bot=$1 and message like '{%'", [bot])).rows.map(row => JSON.parse(row.message));
+    assert.ok(logs.some(log => log.kind === "message" && log.guild === guild && log.greeting === expected && log.ownerNote === "owner value"), `${guild ?? "DM"} resolves ${expected}`);
+  }
+  const deadline = Date.now() + 5_000;
+  let changes: Array<Record<string, unknown>> = [];
+  do {
+    changes = (await db.query("select message from bot_logs where bot=$1 and message like '{%'", [bot])).rows.map(row => JSON.parse(row.message)).filter(log => log.kind === "configChanged");
+    if (changes.length >= 4) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  } while (Date.now() < deadline);
+  assert.ok(changes.some(log => log.scope === "bot" && log.guild === null && log.greeting === "base"));
+  assert.ok(changes.some(log => log.scope === "guild" && log.guild === GUILD && log.baseRevision === 1 && log.greeting === "first"), "queued notification keeps its saved snapshot after a later edit");
+  assert.ok(changes.some(log => log.scope === "guild" && log.guild === OTHER_GUILD && log.greeting === "second"));
+  assert.equal((await db.query("select count(*)::int n from bot_events where bot=$1 and kind='configChanged' and not ok", [bot])).rows[0].n, 0);
+
+  await db.query("update discord_guilds set installed=false where guild=$1", [GUILD]);
+  assert.deepEqual(code(await read(GUILD)), [404, "not_found"], "removed installation denies a stale server selection");
+  const removedSave = await call(ana, "PATCH", `${path}?guild=${GUILD}`, { values: { greeting: "must not save" }, revision: 2, baseRevision: 1, schemaVersion: String(version.version) });
+  assert.deepEqual(code(removedSave), [404, "not_found"]);
+  await db.query("update discord_guilds set installed=true where guild=$1", [GUILD]);
+  assert.equal((await read(GUILD)).body.values.greeting, "latest", "reinstallation restores the retained override");
+
+  assert.equal((await save({ greeting: "preview base" }, undefined, true)).status, 200);
+  assert.equal((await save({ greeting: "preview server" }, PREVIEW_GUILD, true)).status, 200);
+  const preview = await call(ana, "POST", `/api/bots/${bot}/preview`, { kind: "message", content: "hello" });
+  assert.equal(preview.body.outcome.ok, true, JSON.stringify(preview.body));
+  assert.ok(preview.body.outcome.logs.some((line: { message: string }) => line.message.includes('"greeting":"preview server"')));
+  assert.equal((await read(OTHER_GUILD)).body.values.greeting, "second");
+  assert.equal((await call(ana, "DELETE", `/api/bots/${bot}/preview`)).status, 204);
+  assert.equal((await read(PREVIEW_GUILD, true)).body.values.greeting, "hello");
+  assert.equal((await db.query("select count(*)::int n from bot_guild_config where bot=$1 and scope like 'preview:%'", [bot])).rows[0].n, 0);
+  assert.equal((await read(GUILD)).body.values.greeting, "latest");
+
+  // An own app's installation is independent of the shared app in the same server.
+  const own = apps.add({ username: "Config App" });
+  assert.equal((await call(ana, "POST", "/api/apps", { token: own.token })).status, 200);
+  const created = await call(ana, "POST", "/api/bots", { appId: own.id, description: "Server settings" });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const ownBot = created.body.id as string;
+  await node.directory.bind(ownBot, GUILD, [CHANNEL]);
+  await db.query("insert into app_guilds (app, guild, name, installed) values ($1, $2, 'Own server', true)", [own.id, GUILD]);
+  await db.query("update discord_guilds set installed=false where guild=$1", [GUILD]);
+  const ownVersion = await node.versions.create(ownBot, built.script, built.manifest, { handlers: built.handlers });
+  await node.release(ownBot, ownVersion.version);
+  const ownPath = `/api/bots/${ownBot}/config?guild=${GUILD}`;
+  const ownView = await call(ana, "GET", ownPath);
+  assert.equal(ownView.status, 200, JSON.stringify(ownView.body));
+  assert.deepEqual(ownView.body.guilds, [{ id: GUILD, name: "Own server" }]);
+  const ownSaved = await call(ana, "PATCH", ownPath, { revision: 0, baseRevision: 0, schemaVersion: ownView.body.schemaVersion, values: { greeting: "own app" } });
+  assert.equal(ownSaved.status, 200, JSON.stringify(ownSaved.body));
+  const { BotConfig } = await import("../src/app/bot-config.ts");
+  assert.equal((await new BotConfig(db).snapshot(ownBot, "live", built.manifest.config, GUILD, true)).greeting, "own app");
+  await db.query("update app_guilds set installed=false where app=$1 and guild=$2", [own.id, GUILD]);
+  assert.deepEqual(code(await call(ana, "GET", ownPath)), [404, "not_found"]);
+  assert.equal((await new BotConfig(db).snapshot(ownBot, "live", built.manifest.config, GUILD, true)).greeting, "hello");
 });

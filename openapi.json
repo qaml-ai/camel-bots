@@ -6500,6 +6500,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -6561,6 +6568,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -6626,6 +6640,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -6693,6 +6714,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -9042,6 +9070,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -9103,6 +9138,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -9168,6 +9210,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -9235,6 +9284,13 @@
                 {
                   "type": "object",
                   "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "bot",
+                        "guild"
+                      ]
+                    },
                     "label": {
                       "type": "string",
                       "minLength": 1,
@@ -9350,6 +9406,78 @@
           },
           "schemaVersion": {
             "type": "string"
+          },
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "guilds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ]
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 8000
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
+          "inheritedValues": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 8000
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "default",
+                "bot",
+                "guild"
+              ]
+            }
+          },
+          "baseRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -9357,7 +9485,13 @@
           "values",
           "resetKeys",
           "revision",
-          "schemaVersion"
+          "schemaVersion",
+          "guild",
+          "guilds",
+          "overrides",
+          "inheritedValues",
+          "sources",
+          "baseRevision"
         ]
       },
       "SetBotConfig": {
@@ -9365,6 +9499,11 @@
         "properties": {
           "resetAll": {
             "type": "boolean"
+          },
+          "baseRevision": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           },
           "values": {
             "type": "object",

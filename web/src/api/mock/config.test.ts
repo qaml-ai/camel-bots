@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Api } from "../contract";
 
 let api: Api;
-beforeEach(async () => {
+async function loadApi(scenario = "seeded") {
   vi.resetModules();
   const stored = new Map<string, string>();
   const storage = {
@@ -11,11 +11,12 @@ beforeEach(async () => {
     removeItem: (key: string) => { stored.delete(key); },
   };
   vi.stubGlobal("window", {
-    location: { origin: "http://localhost:5178", search: "?mock=seeded&fast" },
+    location: { origin: "http://localhost:5178", search: `?mock=${scenario}&fast` },
     sessionStorage: storage, localStorage: storage,
   });
   ({ mockApi: api } = await import("./index"));
-});
+}
+beforeEach(() => loadApi());
 afterEach(() => vi.unstubAllGlobals());
 
 test("config mock keeps no-op revisions and distinguishes explicit defaults from inheritance", async () => {
@@ -54,9 +55,55 @@ test("resetting preview data clears preview config and keeps live overrides", as
   await api.setBotConfig("bot_mochi", { revision: live.revision, schemaVersion: live.schemaVersion, values: { greeting: "Live greeting" } });
   const preview = await api.botConfig("bot_mochi", true);
   await api.setBotConfig("bot_mochi", { revision: preview.revision, schemaVersion: preview.schemaVersion, values: { greeting: "Preview greeting" } }, true);
+  const guild = preview.guilds[0]!.id;
+  const previewGuild = await api.botConfig("bot_mochi", true, guild);
+  await api.setBotConfig("bot_mochi", { revision: previewGuild.revision, baseRevision: previewGuild.baseRevision, schemaVersion: previewGuild.schemaVersion, values: { greeting: "Preview server greeting" } }, true, guild);
 
   await api.resetPreview("bot_mochi");
 
+  await expect(api.setBotConfig("bot_mochi", { revision: 0, schemaVersion: preview.schemaVersion, values: { greeting: "Stale edit" } }, true))
+    .rejects.toMatchObject({ status: 409, code: "config_conflict" });
   expect(await api.botConfig("bot_mochi", true)).toMatchObject({ revision: 0, values: { greeting: "Hello!" } });
+  expect(await api.botConfig("bot_mochi", true, guild)).toMatchObject({ revision: 0, values: { greeting: "Hello!" }, overrides: {} });
   expect(await api.botConfig("bot_mochi")).toMatchObject({ revision: 1, values: { greeting: "Live greeting" } });
+});
+
+test("server overrides inherit bot defaults, keep explicit equal values and stay isolated", async () => {
+  await loadApi("looks");
+  const initial = await api.botConfig("bot_mochi");
+  expect(initial.guilds.map(guild => guild.name)).toEqual(["Book Club", "Cozy Corner", "Dice Goblins"]);
+  const first = initial.guilds[0]!.id, second = initial.guilds[1]!.id;
+  let base = await api.setBotConfig("bot_mochi", { revision: initial.revision, schemaVersion: initial.schemaVersion, values: { greeting: "Everyone", ownerNote: "Shared note" } });
+  const inherited = await api.botConfig("bot_mochi", false, first);
+  expect(inherited).toMatchObject({ guild: first, baseRevision: base.revision, values: { greeting: "Everyone" }, sources: { greeting: "bot" }, overrides: {} });
+  expect(inherited.schema).not.toHaveProperty("ownerNote");
+  expect(inherited.values).not.toHaveProperty("ownerNote");
+  const patch = { revision: inherited.revision, baseRevision: inherited.baseRevision, schemaVersion: inherited.schemaVersion, values: { greeting: "Everyone" } };
+  const explicit = await api.setBotConfig("bot_mochi", patch, false, first);
+  expect(explicit).toMatchObject({ revision: inherited.revision + 1, overrides: { greeting: "Everyone" }, sources: { greeting: "guild" } });
+  expect((await api.setBotConfig("bot_mochi", { ...patch, revision: explicit.revision }, false, first)).revision).toBe(explicit.revision);
+
+  base = await api.setBotConfig("bot_mochi", { revision: base.revision, schemaVersion: base.schemaVersion, values: { greeting: "New default" } });
+  await expect(api.setBotConfig("bot_mochi", { ...patch, revision: explicit.revision, values: { greeting: null } }, false, first)).rejects.toMatchObject({ status: 409, code: "config_conflict" });
+  expect(await api.botConfig("bot_mochi", false, first)).toMatchObject({ values: { greeting: "Everyone" }, inheritedValues: { greeting: "New default" } });
+  expect(await api.botConfig("bot_mochi", false, second)).toMatchObject({ values: { greeting: "New default" }, overrides: {} });
+  const reset = await api.setBotConfig("bot_mochi", { revision: explicit.revision, baseRevision: base.revision, schemaVersion: explicit.schemaVersion, values: { greeting: null } }, false, first);
+  expect(reset).toMatchObject({ values: { greeting: "New default" }, sources: { greeting: "bot" }, overrides: {} });
+  expect((await api.setBotConfig("bot_mochi", { revision: reset.revision, baseRevision: base.revision, schemaVersion: reset.schemaVersion, values: {}, resetAll: true }, false, first)).revision).toBe(reset.revision);
+  // A read without a guild is also the defaults a DM event uses.
+  expect(await api.botConfig("bot_mochi")).toMatchObject({ guild: null, values: { greeting: "New default", ownerNote: "Shared note" } });
+  await expect(api.setBotConfig("bot_mochi", { revision: reset.revision, baseRevision: base.revision, schemaVersion: reset.schemaVersion, values: { ownerNote: "Not a guild field" } }, false, first)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+  await expect(api.botConfig("bot_mochi", false, "999000000000000001")).rejects.toMatchObject({ status: 404 });
+  await expect(api.botConfig("bot_mochi", false, "not-a-guild")).rejects.toMatchObject({ status: 400 });
+  // The bot owner's access is independent of the normal server-management list.
+  expect((await api.guilds()).some(guild => guild.name === "Book Club")).toBe(false);
+  expect(await api.botConfig("bot_mochi", false, initial.guilds[0]!.id)).toMatchObject({ values: { greeting: "New default" } });
+});
+
+test("preview server choices follow the actual copied or made-up server", async () => {
+  expect((await api.botConfig("bot_mochi", true)).guilds).toEqual([{ id: "900000000000000002", name: "Dice Goblins" }]);
+  await api.setPreviewServer("bot_mochi", null);
+  const preview = await api.botConfig("bot_mochi", true);
+  expect(preview.guilds).toEqual([{ id: "100000000000000000", name: "Test server" }]);
+  await expect(api.botConfig("bot_mochi", true, "900000000000000002")).rejects.toMatchObject({ status: 404 });
 });
