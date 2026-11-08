@@ -4,6 +4,7 @@ import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema 
 import type { Auth, Session } from "./auth.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
+import { botAccess } from "./sharing.ts";
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
@@ -49,13 +50,14 @@ export class GuildAccess {
   async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     if (!row) return "none";
-    return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild);
+    return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild, bot);
   }
 
   /** `rights` with what the caller already read: one bot owner, one list of the bot's servers, no second query. */
-  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string): Promise<GuildRights> {
+  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string, bot?: string): Promise<GuildRights> {
     if (!installed.some(choice => choice.id === guild)) return "none";
-    if (owner === session.user.id) return "owner";
+    // A shared bot's collaborators count as its owners here (src/api/sharing.ts).
+    if (owner === session.user.id || (bot && await botAccess(this.db, session.user.id, bot))) return "owner";
     return (await this.managedGuilds(session)).some(managed => managed.id === guild) ? "manager" : "none";
   }
 
@@ -70,7 +72,7 @@ export class GuildAccess {
     const installed = row ? await configGuilds(this.db, bot) : [];
     const choice = installed.find(candidate => candidate.id === guild);
     if (!row || !choice) throw notFound("No such bot in that server");
-    const rights = await this.#rightsAmong(session, row.owner, installed, guild);
+    const rights = await this.#rightsAmong(session, row.owner, installed, guild, bot);
     if (rights === "none") throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
     return { actor: { kind: "camel", id: session.user.id, rights }, guildName: choice.name };
   }

@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ChevronRight, Download, ExternalLink, Info, Loader2, MoreHorizontal, Trash2, Upload } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, type ActivityType, type AppPatch, type Bot, type BotPatch, type DiscordApp, type PresenceStatus } from "@/api";
+import { ACTIVITY_TYPES, PRESENCE_STATUSES, api, collaborates, type ActivityType, type AppPatch, type Bot, type BotPatch, type DiscordApp, type PresenceStatus } from "@/api";
 import { appsUnavailable, errorText, keys, storeApp, storeBot, useApp, useApps, useBots, useCamelBot, useCheck, useServerProfile, useUpdateBot } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelBotFace } from "@/components/discord/camel-bot-face";
@@ -81,7 +81,20 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
  * app) or More profile options (on its own), its voice and secrets, and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
  */
 export function SettingsPanel({ bot, onSwitchApp, onInvite, secret }: { bot: Bot; onSwitchApp: () => void; onInvite?: () => void; secret?: string | undefined }) {
-  const app = useApp(bot.app?.id ?? null);
+  // A shared bot's collaborator (src/api/sharing.ts) changes its settings, but not its Discord app, its secrets or
+  // webhooks, nor deletes it: those are its owner's.
+  const collaborator = collaborates(bot);
+  const app = useApp(collaborator ? null : bot.app?.id ?? null);
+  if (collaborator) return (
+    <div className="rounded-xl border bg-card">
+      {bot.app ? null : <NameRow key={bot.name} bot={bot} />}
+      {bot.app ? null : <PictureRow bot={bot} />}
+      {bot.app ? null : <ServerProfileRow bot={bot} onSwitchApp={onSwitchApp} />}
+      <VoiceRow bot={bot} />
+      <ConfigRow bot={bot} />
+      <SafetyRow bot={bot} />
+    </div>
+  );
   return (
     <div className="rounded-xl border bg-card">
       <AppRow bot={bot} app={app.data} onSwitchApp={onSwitchApp} />

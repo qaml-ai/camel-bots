@@ -4,7 +4,7 @@ import { type BotRef, partBot } from "./current-bot";
 import { NO_ANSWER_MESSAGE, REFUSAL_MESSAGE, providerRefusal } from "./refusal";
 import { shownReply } from "./reply-text";
 import { toolName } from "./steps";
-import { isWorkerCall, workerAgent } from "./workers";
+import { isManagerCall, isWorkerCall, managerNotice, workerAgent } from "./workers";
 
 /**
  * camel-builder's chat laid out as Discord does (docs/discord-ui.md): messages from one author a few minutes apart
@@ -106,7 +106,7 @@ export type Row =
    * A bot handed to its worker (work_on_bot): `bot`, its name; `agentId`, the worker; `notice`, its notification once it
    * ended (folded in here, not a row of its own).
    */
-  | { kind: "worker"; key: string; at: number; part: ToolPart; bot: string | null; agentId: string | null; notice: UserChatMessage | null }
+  | { kind: "worker"; key: string; at: number; part: ToolPart; bot: string | null; agentId: string | null; notice: UserChatMessage | null; manager?: true }
   /** A worker's notification or message no worker row above is for. */
   | { kind: "notice"; key: string; at: number; message: UserChatMessage };
 
@@ -179,6 +179,14 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
     const at = message.createdAt;
     if (lastAt === null || day(lastAt) !== day(at)) rows.push({ kind: "day", key: `day-${message.id}`, at });
     lastAt = at;
+    // A shared bot's manager agent's answer (camel-bots', not the person's) ends its brief's row, as a notification would.
+    const managed = message.role === "user" && !message.agent ? managerNotice(message) : null;
+    if (managed) {
+      const row = rows.findLast((entry): entry is Extract<Row, { kind: "worker" }> => entry.kind === "worker" && entry.agentId === managed.agent!.agentId && !entry.notice);
+      if (row) row.notice = managed;
+      else rows.push({ kind: "notice", key: message.id, at, message: managed });
+      continue;
+    }
     if (message.role === "user" && message.agent) {
       // The runtime's, not the person's: a worker's notification ends its row.
       const notice = message.agent;
@@ -218,7 +226,7 @@ export function chatRows(messages: readonly ChatMessage[], bots: readonly BotRef
         work = null;
         const ref = typeof part.args?.bot === "string" ? part.args.bot.replace(/^@/, "").toLowerCase() : null;
         const bot = bots.find((entry) => entry.id === part.args?.bot || entry.name.toLowerCase() === ref)?.name ?? (ref || null);
-        rows.push({ kind: "worker", key: part.id, at, part, bot, agentId: workerAgent(part), notice: null });
+        rows.push({ kind: "worker", key: part.id, at, part, bot, agentId: workerAgent(part), notice: null, ...(isManagerCall(part) ? { manager: true as const } : {}) });
         continue;
       }
       current = partBot(part, bots) ?? current;

@@ -31,13 +31,14 @@ import { ActivityPanel } from "./activity";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
 import { SettingsPanel } from "./settings";
+import { SharingPanel } from "./sharing";
 import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
 import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "channels" | "settings";
+type Section = "activity" | "versions" | "channels" | "settings" | "sharing";
 
 /**
  * A bot's page in the Discord-style UI (docs/discord-ui.md): the page is its dashboard, with no Build | Dashboard tabs.
@@ -115,7 +116,7 @@ function Page({ bot }: { bot: Bot }) {
   const usage = poolUsage(useCreditsToday(!!me?.credits).data, botPool(bot.id), Date.now(), locale);
   const ringed = usage && usage.state !== "free" ? usage : null;
   // Versions only matter from the second one.
-  const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["channels", "Channels"], ["settings", "Settings"]];
+  const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["channels", "Channels"], ["settings", "Settings"], ["sharing", "Sharing"]];
   const shown = sections.some(([id]) => id === section) ? section : "activity";
 
   return (
@@ -214,6 +215,9 @@ function Page({ bot }: { bot: Bot }) {
           </TabsContent>
           <TabsContent value="channels">
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
+          </TabsContent>
+          <TabsContent value="sharing">
+            <SharingPanel bot={bot} />
           </TabsContent>
           <TabsContent value="settings">
             <SettingsPanel

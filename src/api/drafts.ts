@@ -41,7 +41,7 @@ export type MountsApi = Pick<AgentRuntime, "mounts" | "setMounts">;
 export async function mountDraft(runtime: MountsApi, agentId: string, volume: { id: string }, { replace = true, mode = "rw" }: { replace?: boolean; mode?: "rw" | "ro" } = {}): Promise<boolean> {
   const mounts = await runtime.mounts(agentId);
   const current = mounts.find(mount => mount.path === DRAFT_MOUNT);
-  // The same volume in another mode is mounted again in `mode` (`ro`: a front-desk camel-builder, OWNER_AGENTS), even with replace false.
+  // The same volume in another mode is mounted again in `mode` (`ro`: a shared bot's draft in a camel-builder, src/api/bot-managers.ts), even with replace false.
   if (current && (current.volumeId === volume.id ? (current.mode ?? "rw") === mode : !replace)) return false;
   await runtime.setMounts(agentId, [{ volumeId: volume.id, path: DRAFT_MOUNT, mode }, ...mounts.filter(mount => mount.path !== DRAFT_MOUNT)]);
   return true;

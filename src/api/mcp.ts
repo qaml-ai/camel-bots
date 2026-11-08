@@ -12,6 +12,7 @@ import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
+import type { Brief } from "./bot-managers.ts";
 import { ApiError } from "./http.ts";
 import { nameFromApp, nameFromWords, uniqueName } from "./names.ts";
 import type { FirstBuild, OAuth } from "./oauth.ts";
@@ -381,17 +382,27 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
     };
   };
 
-  /** Follow a turn (and the runs that resume it) until it ends, asks the person, or `deadline` passes. */
+  /**
+   * Follow a turn (and the runs that resume it) until it ends, asks the person, or `deadline` passes. A run that sent
+   * briefs to shared bots' manager agents (src/api/bot-managers.ts) goes on to camel-builder's run with each brief's
+   * answer (its notice), in order, and the reply is all of theirs: else ChatGPT would only ever hear "its manager is on it".
+   */
   const follow = async (owner: Owner, agent: string, requestId: string, deadline: number) => {
     let current = requestId;
+    /** The replies of the runs followed before the one now (a chain through briefs' answers). */
+    const replies: string[] = [];
+    const briefs: Brief[] = [];
+    const seen = new Set<string>();
     for (;;) {
       const left = deadline - Date.now();
       const record = await camelRun.request(agent, current, Math.max(0, Math.min(25, Math.floor(left / 1000))));
-      const reply = typeof record.outcome?.result?.reply === "string" && record.outcome.result.reply.trim() ? record.outcome.result.reply : undefined;
+      const own = typeof record.outcome?.result?.reply === "string" && record.outcome.result.reply.trim() ? record.outcome.result.reply : undefined;
+      const reply = [...replies, ...(own ? [own] : [])].join("\n\n") || undefined;
       if (record.state === "running") {
-        if (deadline - Date.now() < 1000) return { requestId, status: "working", next: "camel-builder is still working: call get_builder_reply with this requestId." };
+        if (deadline - Date.now() < 1000) return { requestId, status: "working", ...(replies.length ? { reply: replies.join("\n\n") } : {}), next: "camel-builder is still working: call get_builder_reply with this requestId." };
         continue;
       }
+      for (const brief of await builder.managers.sentBy([current])) if (!seen.has(brief.id)) { seen.add(brief.id); briefs.push(brief); }
       if (record.status === "input_required") {
         const all = (await builder.pendingInputs(agent)).filter(input => input.requestId === current);
         // An approval about a bot the person doesn't have is declined, not relayed: camel-builder looks again.
@@ -427,8 +438,37 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const failed = record.status === "failed" || record.outcome?.error || record.outcome?.result?.error;
       if (failed && providerRefusal(record.outcome?.result?.error)) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: REFUSAL_MESSAGE, [ENDED]: { reason: "provider_refusal" } };
       if (failed) return { requestId, status: "failed", ...(reply ? { reply } : {}), error: String(record.outcome?.result?.error ?? record.outcome?.error ?? record.error ?? "camel-builder's turn failed"), [ENDED]: { reason: failureReason(record) } };
+      // Briefs it sent: on to camel-builder's run with the first one's answer, once it is there.
+      const next = briefs.length ? await managerAnswerRun(agent, briefs, deadline) : null;
+      if (next === "working") return { requestId, status: "working", ...(reply ? { reply } : {}), next: "The bot's manager agent is still on it: call get_builder_reply with this requestId." };
+      if (next) {
+        if (own) replies.push(own);
+        current = next;
+        continue;
+      }
       return { requestId, status: "done", reply: reply ?? "", ...await presentedFiles(agent, record.outcome?.result) };
     }
+  };
+
+  /**
+   * camel-builder's run with the answer to the first of `briefs` (taken off the list) once it is there; null when none
+   * is left (one that was never answered is let go); "working" when `deadline` comes first.
+   */
+  const managerAnswerRun = async (agent: string, briefs: Brief[], deadline: number): Promise<string | null | "working"> => {
+    while (briefs.length) {
+      const [brief] = briefs;
+      const notice = await camelRun.requestOrNull(agent, brief.notice);
+      if (notice) { briefs.shift(); return notice.id; }
+      const { rows: [row] } = await db.query<{ state: string }>("select state from manager_briefs where id = $1", [brief.id]);
+      if (!row || row.state === "undelivered" || row.state === "delivered") { briefs.shift(); continue; }
+      const left = deadline - Date.now();
+      if (left < 1000) return "working";
+      // The manager agent's run settling (its answer is delivered at once), or a moment.
+      const run = await camelRun.requestOrNull(brief.agent, brief.request);
+      if (run?.state === "running") await camelRun.request(brief.agent, brief.request, Math.min(20, Math.floor(left / 1000))).catch(() => {});
+      else await new Promise(resolve => setTimeout(resolve, Math.min(1000, left)));
+    }
+    return null;
   };
 
   /** A message to the person's camel-builder, as the web chat and DMs send one: within their limits. */

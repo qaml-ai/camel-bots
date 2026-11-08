@@ -190,7 +190,7 @@ const botSearch = z.object({
   /** A secret camel-builder asked for (request_bot_secret's card: `tab=settings&secret=NAME`): Secrets opens on it. */
   secret: z.string().max(40).optional().catch(undefined),
   /** The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. */
-  tab: z.enum(["activity", "versions", "channels", "settings"]).optional().catch(undefined),
+  tab: z.enum(["activity", "versions", "channels", "settings", "sharing"]).optional().catch(undefined),
   /**
    * Open the chat about it instead, with "@name <ask>" in the box for the person to finish (a hello's DM card: Ask
    * camel-builder, src/api/first-users.ts).
@@ -275,6 +275,25 @@ const tokenRequest = createRoute({
         {() => (
           <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
             <TokenRequestPage requestId={requestId} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
+// A shared bot's invite link (src/api/sharing.ts): signed in, join it.
+const JoinBotPage = lazy(() => import("@/pages/join-bot-page").then((module) => ({ default: module.JoinBotPage })));
+const joinBot = createRoute({
+  getParentRoute: () => root,
+  path: "/join/$token",
+  component: function JoinBot() {
+    const { token } = joinBot.useParams();
+    return (
+      <RequireMe>
+        {() => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <JoinBotPage token={token} />
           </Suspense>
         )}
       </RequireMe>
@@ -399,7 +418,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

@@ -1,7 +1,8 @@
 import type { AssistantChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
 import { chatRows } from "./chat-rows";
-import { stepOf, workerAgent, workerLine, workerOutput } from "./workers";
+import { managerAnswerBlock } from "@shared/manager-answer";
+import { isManagerCall, managerNotice, stepOf, workerAgent, workerLine, workerOutput } from "./workers";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -54,5 +55,36 @@ describe("workers in the chat", () => {
     expect(stepOf([call("bot__save", {}), { role: "user", content: "next task" }])).toBeNull();
     // The sub-agent's end seen live, before the notification is in the history.
     expect(workerLine({ ...part, subagent: { ...part.subagent!, status: "completed" } }, null, "mochi")).toMatchObject({ state: "done", text: "Updated mochi" });
+  });
+});
+
+describe("a shared bot's manager agent in the chat", () => {
+  const brief = (id: string, bot: string, agentId: string) =>
+    tool(id, "bot__work_on_bot", { bot, task: "Add /roll" }, { result: { text: "", content: [], data: { bot: { id: "b1", name: bot }, sentTo: "manager", agentId, brief: "mb_1" } } });
+  const answer = (id: string, agentId: string, value: Record<string, unknown>, when: number): UserChatMessage => ({
+    id, role: "user", parts: [], text: managerAnswerBlock("mochi", agentId, value), createdAt: when, status: "sent", from: { id: "u1", name: "@mochi's manager" },
+  });
+
+  it("folds its answer into the brief's line, never as the person's words", () => {
+    const rows = chatRows([
+      builder("a1", [brief("t1", "mochi", "m1")], at),
+      answer("u2", "m1", { status: "completed", summary: "Added /roll", checks: "passed", saved: true, questions: ["Which dice?"] }, at + 60_000),
+    ], bots);
+    const worker = rows.find((row) => row.kind === "worker");
+    expect(worker).toMatchObject({ bot: "mochi", agentId: "m1", manager: true });
+    expect(rows.some((row) => row.kind === "user")).toBe(false);
+    if (worker?.kind !== "worker") throw new Error("no line");
+    expect(workerLine(worker.part, worker.notice, "mochi")).toMatchObject({ state: "done", text: "Updated mochi · checks passed · saved" });
+    expect(workerOutput(worker.notice)?.questions).toEqual(["Which dice?"]);
+  });
+
+  it("says its manager is on it while it works, and how it stopped", () => {
+    const part = brief("t1", "mochi", "m1");
+    expect(isManagerCall(part)).toBe(true);
+    expect(isManagerCall(handed("t2", "mochi", "w1"))).toBe(false);
+    expect(workerLine(part, null, "mochi")).toMatchObject({ state: "live", text: "mochi's manager is on it…" });
+    expect(workerLine(part, managerNotice(answer("u3", "m1", { status: "stopped" }, at)), "mochi").state).toBe("stopped");
+    // Anything else a person wrote stays theirs.
+    expect(managerNotice({ id: "u4", role: "user", parts: [], text: "‹bot-manager>\nhi\n{}\n</bot-manager>", createdAt: at, status: "sent" })).toBeNull();
   });
 });

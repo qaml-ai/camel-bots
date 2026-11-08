@@ -49,6 +49,8 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
     camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test", mcpTurnWaitMs: 2500 },
+    // The brief below is delivered by hand: no sweep of it.
+    managerSweepMs: 3_600_000,
   });
   const base = node.url;
   // The operator's account (scripts/reviewer-account.ts set): a user without Discord, and its password's hash.
@@ -208,6 +210,24 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   assert.match(camelRun.agent(agentKey)!.prompts.at(-1)!.text, /^@dice-roller Add a \/flip command too$/);
   camelRun.end(camelRun.agent(agentKey)!.id, requestId, { reply: "Added /dice-roller flip." });
   assert.deepEqual((await call("get_builder_reply", { requestId })).structuredContent.builder, { requestId, status: "done", reply: "Added /dice-roller flip." });
+
+  // A turn that sent a shared bot's manager agent a brief (src/api/bot-managers.ts): followed on to camel-builder's run
+  // with its answer, and the reply is both of theirs; until then, working.
+  const briefing = await call("message_builder", { bot: "dice-roller", message: "Add /coin" });
+  const briefTurn = briefing.structuredContent.builder.requestId;
+  const builderId = camelRun.agent(agentKey)!.id;
+  const diceId = (await db.query("select bot from discord_bots where name = 'dice-roller'")).rows[0].bot;
+  const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-dice-roller" }, body: "{}" })).json()).id as string;
+  camelRun.agent(manager)!.requests.set("mb_mcp1", { id: "mb_mcp1", state: "running" });
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task)
+    values ('mb_mcp1', $1, $2, $3, $4, $5, 'mb_mcp1', 'mb_mcp1_answer', 'Add /coin')`, [diceId, manager, REVIEWER.user, builderId, briefTurn]);
+  camelRun.end(builderId, briefTurn, { reply: "Its manager is on it." });
+  assert.deepEqual((await call("get_builder_reply", { requestId: briefTurn })).structuredContent.builder, { requestId: briefTurn, status: "working", reply: "Its manager is on it.", next: "The bot's manager agent is still on it: call get_builder_reply with this requestId." });
+  camelRun.end(manager, "mb_mcp1", { reply: "", output: { summary: "Added /coin", checks: "passed", saved: true, questions: [], objective: "Dice" } });
+  camelRun.agent(builderId)!.requests.set("mb_mcp1_answer", { id: "mb_mcp1_answer", state: "running" });
+  await db.query("update manager_briefs set state = 'delivered' where id = 'mb_mcp1'");
+  camelRun.end(builderId, "mb_mcp1_answer", { reply: "Added /dice-roller coin: try it in its test channel." });
+  assert.deepEqual((await call("get_builder_reply", { requestId: briefTurn })).structuredContent.builder, { requestId: briefTurn, status: "done", reply: "Its manager is on it.\n\nAdded /dice-roller coin: try it in its test channel." });
 
   // The files a turn presented come with links the client can open (#349); one camelRun has no file for, without.
   const drawing = await call("message_builder", { bot: "dice-roller", message: "Draw it a picture" });
