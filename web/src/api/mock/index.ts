@@ -28,6 +28,7 @@ import { teamMessageBlock } from "@/lib/preview-news";
 import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
+import { mockPages } from "./pages";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
@@ -878,6 +879,26 @@ export const mockApi: Api = {
     // Adding it to a channel answers that channel's unheard messages, as the server's join does.
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
+  },
+  async botPages(id) {
+    await latency();
+    find(id);
+    return mockPages.list(id);
+  },
+  async botPage(id, page, scope) {
+    await latency();
+    find(id);
+    return mockPages.page(id, page, scope);
+  },
+  async botPageData(id, request) {
+    await latency();
+    find(id);
+    return mockPages.data(request);
+  },
+  async botPageCall(id, request) {
+    await latency();
+    find(id);
+    return mockPages.call(id, request);
   },
   async botConfig(id, preview = false, guild = null) {
     return configView(id, preview, guild);

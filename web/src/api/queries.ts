@@ -33,6 +33,10 @@ export const keys = {
   /** Today's usage (GET /api/credits/today), per person: every key starting with it. */
   creditsToday: ["credits-today"] as const,
   previewSchedules: (id: string) => ["bots", id, "preview", "schedules"] as const,
+  pages: (id: string, guild: string | null, preview: boolean) => ["bots", id, "pages", guild, preview] as const,
+  page: (id: string, page: string, guild: string | null, preview: boolean) => ["bots", id, "pages", guild, preview, page] as const,
+  /** Every data result of a bot's pages (a method call refetches them all). */
+  pageData: (id: string) => ["bots", id, "page-data"] as const,
   previewServer: (id: string) => ["bots", id, "preview", "server"] as const,
 };
 

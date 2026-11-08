@@ -1,0 +1,272 @@
+import { describe, expect, it } from "vitest";
+import { LEADERBOARD_TREE, TICKETS_TREE } from "@/api/mock/pages-trees";
+import type { PageNode } from "@shared/pages";
+import { missingFields } from "./render";
+import { html, lit, ready, testHost, treeOf } from "./test-host";
+
+const row = (...path: Array<string | number>) => ({ row: path });
+const data = (index: number, ...path: Array<string | number>) => ({ data: index, path });
+const node = (t: PageNode["t"], p: PageNode["p"] = {}, c?: PageNode["c"], extra: Partial<PageNode> = {}): PageNode => ({ t, p, ...(c ? { c } : {}), ...extra });
+const one = (n: PageNode, state?: Parameters<typeof html>[0]["data"], more: Partial<Parameters<typeof html>[0]> = {}) =>
+  html({ tree: treeOf([n], [{ name: "d", args: {} }]), data: state, ...more });
+
+describe("the two example pages", () => {
+  const week = ready({ players: 5, total: 1234, days: [{ day: "Mon", points: 10 }, { day: "Tue", points: 30 }] });
+  const top = ready([{ user_id: "@mika", points: 148 }, { user_id: "@<b>sneaky</b>", points: 64 }]);
+
+  it("renders the leaderboard: stats, numbered table, chart, and the first tab only", () => {
+    const out = html({ tree: LEADERBOARD_TREE, data: { 0: week, 1: top }, config: { weekStart: "mon" } });
+    expect(out).toContain("Leaderboard");
+    expect(out).toContain("This week");
+    expect(out).toContain("Players");
+    expect(out).toContain(">1,234<");
+    expect(out).toContain(">mon<"); // Stat hint = config.weekStart
+    expect(out).toContain("Player");
+    expect(out).toContain(">@mika<");
+    expect(out).toContain(">148<");
+    expect(out).toContain('role="img"'); // the chart
+    expect(out).toContain('aria-label="Points per day"');
+    // The Manage tab (Button and Settings) is not mounted until it opens.
+    expect(out).not.toContain("Reset this week");
+    expect(out).not.toContain("settings form");
+  });
+
+  it("shows bot text as text: HTML in a result is escaped, never parsed", () => {
+    const out = html({ tree: LEADERBOARD_TREE, data: { 0: week, 1: top } });
+    expect(out).toContain("&lt;b&gt;sneaky&lt;/b&gt;");
+    expect(out).not.toContain("<b>sneaky");
+  });
+
+  it("renders the tickets: stat tiles, a card per ticket, its Form, and Settings", () => {
+    const tickets = ready([{ id: "t-1", title: "Role <i>missing</i>", user_id: "@ada", opened_at: Date.now() - 3 * 3600_000 }]);
+    const out = html({ tree: TICKETS_TREE, data: { 0: ready({ open: 3, closedToday: 4, medianCloseMs: 47 * 60_000 }), 1: tickets } });
+    expect(out).toContain("Open tickets");
+    expect(out).toContain("Median time to close");
+    expect(out).toContain(">47m<");
+    expect(out).toContain("Role &lt;i&gt;missing&lt;/i&gt;");
+    expect(out).toContain("3 hours ago");
+    expect(out).toContain("Reason");
+    expect(out).toContain(">Close<");
+    expect(out).toContain('data-settings="all"');
+  });
+
+  it("shows each component's skeleton while its own data is loading", () => {
+    const out = html({ tree: TICKETS_TREE, data: { 0: ready({ open: 1, closedToday: 0, medianCloseMs: 0 }) } });
+    expect(out).toContain(">1<"); // the stats are in
+    expect(out).toContain('aria-busy="true"'); // the list is still loading
+    expect(out).not.toContain("No open tickets");
+  });
+});
+
+describe("Text", () => {
+  it("joins its children, formats values and keeps newlines (whitespace-pre-wrap)", () => {
+    const out = html({ tree: treeOf([node("Text", { format: lit("number") }, [lit("n="), data(0, "n")])], [{ name: "d", args: {} }]), data: { 0: ready({ n: 1500 }) } });
+    expect(out).toContain("n=1,500");
+    expect(out).toContain("whitespace-pre-wrap");
+  });
+  it("renders HTML-looking literals and data as text", () => {
+    const out = html({ tree: treeOf([node("Text", {}, [lit('<img src=x onerror="alert(1)">')])]) });
+    expect(out).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(out).not.toContain("<img");
+  });
+  it("shows — for a field that isn't there", () => {
+    const out = one(node("Stat", { label: lit("L"), value: data(0, "nope") }), { 0: ready({ other: 1 }) });
+    expect(out).toContain(">—<");
+  });
+  it("ignores unknown tones and sizes instead of passing them through", () => {
+    const out = html({ tree: treeOf([node("Text", { tone: lit("x-evil"), size: lit("huge") }, [lit("hi")])]) });
+    expect(out).not.toContain("x-evil");
+    expect(out).not.toContain("huge");
+  });
+});
+
+describe("missing fields", () => {
+  const host = testHost({ tree: treeOf([], [{ name: "top", args: {} }]), preview: true });
+  it("names the data and row fields a node reads that aren't there (for the builder's notes)", () => {
+    const n = node("Stat", { label: lit("L"), value: data(0, "rank"), hint: { config: "k" } });
+    expect(missingFields(n, { data: [{ points: 1 }], config: {} }, host)).toEqual(['bot.data("top").rank']);
+    expect(missingFields(node("Text", {}, [row("title")]), { row: {} }, host)).toEqual(["row.title"]);
+    expect(missingFields(n, { data: [{ rank: 1 }], config: {} }, host)).toEqual([]);
+  });
+});
+
+describe("Section and Stat", () => {
+  it("lays out columns on md and above (one column on a phone)", () => {
+    const out = html({ tree: treeOf([node("Section", { title: lit("S"), description: lit("About"), columns: lit(3) }, [node("Text", {}, [lit("a")])])]) });
+    expect(out).toContain("md:grid-cols-3");
+    expect(out).toContain("About");
+  });
+  it("formats a Stat's value and shows its hint", () => {
+    const out = one(node("Stat", { label: lit("Rate"), value: data(0, "r"), format: lit("percent"), hint: lit("last week") }), { 0: ready({ r: 0.256 }) });
+    expect(out).toContain(">25.6%<");
+    expect(out).toContain("last week");
+  });
+});
+
+describe("Table and List", () => {
+  const columns = lit([{ key: "who.name", label: "Who", align: "end" }, { key: "n", label: "N", format: "number" }]);
+  it("draws labelled cells (the stacked card on a phone), numbered, with dotted keys", () => {
+    const out = one(node("Table", { of: data(0), columns, numbered: lit(true) }), { 0: ready([{ who: { name: "Ann" }, n: 2000 }]) });
+    expect(out).toContain('data-label="Who"');
+    expect(out).toContain(">Ann<");
+    expect(out).toContain(">2,000<");
+    expect(out).toContain(">1<");
+    expect(out).toContain('scope="col"');
+  });
+  it("shows a — for a cell whose key isn't in the row", () => {
+    const out = one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) });
+    expect(out).toContain(">—<");
+  });
+  it("shows the empty text for [] and null, or ours by default", () => {
+    expect(one(node("Table", { of: data(0), columns, empty: lit("No points yet") }), { 0: ready([]) })).toContain("No points yet");
+    expect(one(node("List", { of: data(0) }, undefined, { row: node("Text", {}, [row("x")]) }), { 0: ready(null) })).toContain("Nothing here yet");
+  });
+  it("stops at limit, and at 200 whatever the limit", () => {
+    const rows = Array.from({ length: 300 }, (_, i) => ({ n: i }));
+    const small = one(node("List", { of: data(0), limit: lit(2) }, undefined, { row: node("Text", {}, [row("n")]) }), { 0: ready(rows) });
+    expect(small.match(/<li /g)).toHaveLength(2);
+    const big = one(node("List", { of: data(0), limit: lit(5000) }, undefined, { row: node("Text", {}, [row("n")]) }), { 0: ready(rows) });
+    expect(big.match(/<li /g)).toHaveLength(200);
+    const dflt = one(node("List", { of: data(0) }, undefined, { row: node("Text", {}, [row("n")]) }), { 0: ready(rows) });
+    expect(dflt.match(/<li /g)).toHaveLength(50);
+  });
+  it("adds one actions column from the row template", () => {
+    const out = one(node("Table", { of: data(0), columns }, undefined, { row: node("Button", { action: lit("close"), label: lit("Close"), args: { args: { id: row("n") } } }) }), { 0: ready([{ n: 1 }]) });
+    expect(out).toContain("Actions");
+    expect(out).toContain(">Close<");
+  });
+});
+
+describe("Chart", () => {
+  const rows = ready([{ d: "Mon", a: 1, b: 4 }, { d: "Tue", a: 3, b: 2 }]);
+  it("draws one rect per bar and a legend for several series", () => {
+    const out = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]), label: lit("Both") }), { 0: rows });
+    expect(out.match(/<rect /g)).toHaveLength(4);
+    expect(out).toContain('aria-label="Both"');
+  });
+  it("draws a line per series and uses at most 4 series", () => {
+    const out = one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit(["a", "b", "a", "b", "a"]) }), { 0: rows });
+    expect(out.match(/<polyline /g)).toHaveLength(4);
+  });
+  it("shows the empty text with no points", () => {
+    expect(one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("a"), empty: lit("No data") }), { 0: ready([]) })).toContain("No data");
+    expect(one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("a") }), { 0: ready(null) })).toContain("Nothing here yet");
+  });
+});
+
+describe("Form and Button", () => {
+  const field = (p: Record<string, unknown>) => node("Field", Object.fromEntries(Object.entries(p).map(([k, v]) => [k, lit(v)])));
+  it("renders typed fields with labels bound to their controls", () => {
+    const out = html({ tree: treeOf([node("Form", { action: lit("go"), submit: lit("Send") }, [
+      field({ name: "a", label: "Name", type: "text", required: true }),
+      field({ name: "b", label: "Count", type: "number", min: 1, max: 9, default: 3 }),
+      field({ name: "c", label: "On", type: "boolean" }),
+      field({ name: "d", label: "Kind", type: "select", choices: [{ label: "One", value: "1" }, { label: "Two", value: "2" }], default: "2" }),
+      field({ name: "e", label: "Notes", type: "text", multiline: true }),
+    ])]) });
+    for (const label of ["Name", "Count", "On", "Kind", "Notes"]) expect(out).toContain(label);
+    expect(out).toContain('type="number"');
+    expect(out).toContain('type="checkbox"');
+    expect(out).toContain("<textarea");
+    expect(out).toContain('min="1"');
+    expect(out).toMatch(/<option value="2" selected|<option selected="" value="2"/);
+    expect(out).toContain(">Send<");
+  });
+  it("labels the submit with our word when the page has none", () => {
+    expect(html({ tree: treeOf([node("Form", { action: lit("go") }, [field({ name: "a", label: "A", type: "text" })])]), catalog: { Submit: "Enviar" } })).toContain(">Enviar<");
+  });
+  it("renders a Button's label as text", () => {
+    const out = html({ tree: treeOf([node("Button", { action: lit("m"), label: lit("<script>x</script>") })]) });
+    expect(out).toContain("&lt;script&gt;x&lt;/script&gt;");
+    expect(out).not.toContain("<script>");
+  });
+});
+
+describe("Image", () => {
+  const img = (src: unknown) => html({ tree: treeOf([node("Image", { src: lit(src), alt: lit("An <b>alt</b>"), width: lit(64) })]) });
+  it("loads an allowed https source through the image proxy only", () => {
+    const out = img("https://cdn.discordapp.com/avatars/1/2.png");
+    expect(out).toContain('src="/api/pages/img?u=https%3A%2F%2Fcdn.discordapp.com%2Favatars%2F1%2F2.png"');
+    expect(out).toContain('referrerPolicy="no-referrer"'); // React 19 static markup keeps the camel case
+    expect(out).toContain('alt="An &lt;b&gt;alt&lt;/b&gt;"');
+  });
+  it.each(["http://cdn.discordapp.com/a.png", "https://evil.example/a.png", "javascript:alert(1)", "data:image/png;base64,AAAA", "https://cdn.discordapp.com@evil.example/a.png", "//cdn.discordapp.com/a.png", 42])("draws no <img> for %s", src => {
+    const out = img(src);
+    expect(out).not.toContain("<img");
+    expect(out).toContain("An &lt;b&gt;alt&lt;/b&gt;");
+  });
+});
+
+describe("Tabs", () => {
+  it("mounts only the first tab, so data in the others loads when they open", () => {
+    const asked: number[][] = [];
+    html({
+      tree: treeOf([node("Tabs", {}, [
+        node("Tab", { title: lit("One") }, [node("Text", {}, [lit("first")])]),
+        node("Tab", { title: lit("Two") }, [node("Stat", { label: lit("L"), value: data(1, "x") })]),
+      ])], [{ name: "a", args: {} }, { name: "b", args: {} }]),
+      asked,
+    });
+    expect(asked.flat()).not.toContain(1);
+  });
+  it("lists every tab title as a tab", () => {
+    const out = html({ tree: treeOf([node("Tabs", {}, [node("Tab", { title: lit("One") }, [node("Text", {}, [lit("a")])]), node("Tab", { title: lit("<Two>") }, [node("Text", {}, [lit("b")])])])]) });
+    expect(out.match(/role="tab"/g)).toHaveLength(2);
+    expect(out).toContain("&lt;Two&gt;");
+  });
+});
+
+describe("Settings", () => {
+  it("hands its fields to the settings form", () => {
+    expect(html({ tree: treeOf([node("Settings", { fields: lit(["a", "b"]) })]) })).toContain('data-settings="a,b"');
+    expect(html({ tree: treeOf([node("Settings")]) })).toContain('data-settings="all"');
+  });
+});
+
+describe("states", () => {
+  const failed = (status: number, code: string, extra: Record<string, unknown> = {}) => ({ status: "error" as const, error: { status, code, message: "boom: TypeError at line 3", ...extra } });
+  const out = (state: ReturnType<typeof failed>, owner = true) => one(node("Stat", { label: lit("L"), value: data(0, "x") }), { 0: state }, { isOwner: owner });
+
+  it("an inline error with Retry; the owner also sees what the bot said and the run id", () => {
+    const o = out(failed(500, "handler_error", { runId: "run_9" }));
+    expect(o).toContain("Couldn&#x27;t load this. Try again");
+    expect(o).toContain(">Retry<");
+    expect(o).toContain("boom: TypeError at line 3");
+    expect(o).toContain("Run run_9");
+    expect(o).toContain("Open in Activity");
+  });
+  it("hides the bot's message and the run from anyone who isn't the owner", () => {
+    const o = out(failed(500, "handler_error", { runId: "run_9" }), false);
+    expect(o).not.toContain("boom");
+    expect(o).not.toContain("run_9");
+    expect(o).not.toContain("Activity");
+  });
+  it("403 says access is gone, with no retry", () => {
+    const o = out(failed(403, "forbidden"));
+    expect(o).toContain("You no longer have access");
+    expect(o).not.toContain(">Retry<");
+  });
+  it("409 version_changed asks for a reload", () => {
+    const o = out(failed(409, "version_changed"));
+    expect(o).toContain("This page was updated. Reload");
+    expect(o).toContain(">Reload<");
+  });
+  it("429 says when it tries again", () => {
+    expect(out(failed(429, "rate_limited", { retryAfterMs: 4200 }))).toContain("trying again in 5 s");
+  });
+  it("our words go through the catalog", () => {
+    expect(one(node("Table", { of: data(0), columns: lit([]) }), { 0: ready([]) }, { catalog: { "Nothing here yet": "Aún no hay nada aquí" } })).toContain("Aún no hay nada aquí");
+  });
+});
+
+describe("what the tree can't do", () => {
+  it("draws an unknown component as nothing", () => {
+    const out = html({ tree: treeOf([node("Marquee" as never, {}, [lit("x")])]) });
+    expect(out).not.toContain("Marquee");
+  });
+  it("never passes a className or style prop through", () => {
+    const out = html({ tree: treeOf([node("Text", { className: lit("evil"), style: lit("color:red") } as never, [lit("hi")])]) });
+    expect(out).not.toContain("evil");
+    expect(out).not.toContain("color:red");
+  });
+});
