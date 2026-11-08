@@ -1,0 +1,909 @@
+/**
+ * The pages compiler (docs/design/pages.md §2): `ui/<id>.tsx` in, a page's JSON tree out, never executing the file.
+ * It walks the TypeScript syntax tree, accepts only `@camel/ui`'s components with their declared props and the binding
+ * grammar (`config.KEY`, `bot.data(...)` and its fields, the row inside a List's or Table's template, `bot.method`),
+ * and rejects the rest with a problem that says what to do instead. Pure: no I/O, no typechecking, no bot code run.
+ *
+ * The tree's value union is the doc's; additions it needs are noted where they are:
+ * - a Button's or a Form's `action` is a method's name as `{lit: name}`, with `tree.methods` the list a viewer may call
+ *   (the doc's value union has no method case, and a page has no other use for the name);
+ * - an `args` prop is `{args: {key: value}}`, because an argument can be the row (`args={{ id: t.id }}`), which a plain
+ *   literal can't hold.
+ *
+ * It fails fast, with the first problem: later ones are often guesses about code that won't be written once the first
+ * is fixed. `sourceHash` is a local FNV-1a hash of the page's source (no `node:crypto` in `src/shared`), enough to tell
+ * one version of a page from another.
+ */
+import ts from "typescript";
+import {
+  PAGE_LIMITS, PAGE_TREE_VERSION, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
+  type PagePath, type PageProp, type PageRefresh, type PageTree, type PageValue,
+} from "./tree.ts";
+
+/** `ui/<id>.tsx`: the id names the page, `index` the default one. */
+export const PAGE_ID = /^ui\/([a-z][a-z0-9-]{0,31})\.tsx$/;
+
+/** A page's id from its path, or null when the path isn't a page's. */
+export function pageIdOf(path: string): string | null {
+  return PAGE_ID.exec(path)?.[1] ?? null;
+}
+
+/** `manifest.config` and the described `ui` export, as `bot.ts` declares them (the described export is P2's). */
+export type PageSchema = Record<string, unknown>;
+export interface PageDataItem { access?: PageAccess; input?: PageSchema; output?: PageSchema }
+export interface PageMethodItem { access?: PageAccess; input?: PageSchema; output?: PageSchema }
+export interface PageContext {
+  /** `manifest.config`'s keys: what `config.KEY` may name. */
+  config?: readonly string[];
+  /** `ui.data`: what `bot.data` may name, and the fields its `output` declares. */
+  data?: Readonly<Record<string, PageDataItem>>;
+  /** `ui.methods`: what `bot.method` may name. */
+  methods?: Readonly<Record<string, PageMethodItem>>;
+}
+
+/** A problem in a page: where (1-based line and column) and what to do instead. */
+export interface PageProblem { path: string; line: number; column: number; message: string }
+/** Something a page does that checks only in a preview: today, a field of a data result with no `output` declared. */
+export type PageWarning = PageProblem;
+
+export type PageCompileResult =
+  | { ok: true; tree: PageTree; warnings: PageWarning[] }
+  | { ok: false; problems: PageProblem[]; warnings: PageWarning[] };
+
+const COMPONENTS = ["Page", "Section", "Text", "Stat", "Table", "List", "Chart", "Form", "Field", "Button", "Tabs", "Tab",
+  "Image", "Settings"] as const;
+type Component = (typeof COMPONENTS)[number];
+const isComponent = (name: string): name is Component => (COMPONENTS as readonly string[]).includes(name);
+
+type Check = (value: PageLiteral) => string | null;
+interface PropRule { form: "value" | "data" | "method" | "literal" | "args"; required?: boolean; check?: Check }
+/** What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template. */
+type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table";
+
+const ACCESSES = ["owner", "guildAdmin", "member"] as const;
+const REFRESHES = ["live", "off"] as const;
+const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime", "relative", "duration", "user"];
+const TONES = ["default", "muted", "success", "warning", "danger"] as const;
+const SIZES = ["sm", "md", "lg"] as const;
+const ALIGNS = ["start", "end"] as const;
+const FIELD_TYPES = ["text", "number", "boolean", "select"] as const;
+const CHART_KINDS = ["line", "bar"] as const;
+const BUTTON_TONES = ["default", "danger"] as const;
+
+const list = (values: readonly string[]) => values.map(value => JSON.stringify(value)).join(", ");
+const show = (value: unknown) => JSON.stringify(value) ?? String(value);
+
+const oneOf = (what: string, values: readonly string[]): Check => value =>
+  typeof value === "string" && (values as readonly string[]).includes(value) ? null : `${what} is one of ${list(values)}; not ${show(value)}`;
+const textOf = (what: string): Check => value => typeof value === "string" ? null : `${what} is text, in quotes; not ${show(value)}`;
+const numberOf = (what: string, min?: number, max?: number): Check => value => {
+  if (typeof value !== "number" || !Number.isFinite(value)) return `${what} is a number; not ${show(value)}`;
+  if (min !== undefined && value < min) return `${what} is ${min} or more; not ${show(value)}`;
+  if (max !== undefined && value > max) return `${what} is ${max} or less; not ${show(value)}`;
+  return null;
+};
+const integerOf = (what: string, min: number, max: number): Check => value =>
+  typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? null : `${what} is a whole number from ${min} to ${max}; not ${show(value)}`;
+
+const COLUMNS: Check = value => {
+  if (!Array.isArray(value) || !value.length) return "columns is a list like [{ key: \"points\", label: \"Points\" }]";
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "each column is { key, label, format?, align? }";
+    const extra = Object.keys(entry).find(key => !["key", "label", "format", "align"].includes(key));
+    if (extra) return `a column is { key, label, format?, align? }; not "${extra}"`;
+    const column = entry as Record<string, PageLiteral>;
+    if (typeof column.key !== "string" || !column.key) return "a column's key is a field's name, in quotes";
+    if (!column.key.split(".").every(part => part)) return "a column's key is a field's name, like \"points\" or \"user.id\"";
+    if (typeof column.label !== "string") return "a column's label is text, in quotes";
+    if (column.format !== undefined && (typeof column.format !== "string" || !(FORMATS as readonly string[]).includes(column.format))) {
+      return `a column's format is one of ${list(FORMATS)}; not ${show(column.format)}`;
+    }
+    if (column.align !== undefined && (typeof column.align !== "string" || !(ALIGNS as readonly string[]).includes(column.align))) {
+      return `a column's align is one of ${list(ALIGNS)}; not ${show(column.align)}`;
+    }
+  }
+  return null;
+};
+
+const CHOICES: Check = value => {
+  if (!Array.isArray(value)) return "choices is a list like [{ label: \"First\", value: \"first\" }]";
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "each choice is { label, value }";
+    const extra = Object.keys(entry).find(key => key !== "label" && key !== "value");
+    if (extra) return `a choice is { label, value }; not "${extra}"`;
+    const choice = entry as Record<string, PageLiteral>;
+    if (typeof choice.label !== "string") return "a choice's label is text, in quotes";
+    if (typeof choice.value !== "string" && typeof choice.value !== "number") return "a choice's value is text or a number";
+  }
+  return null;
+};
+
+const FIELD_LIST: Check = value => {
+  if (!Array.isArray(value) || value.some(entry => typeof entry !== "string" || !entry)) return "fields is a list of config keys, in quotes, like [\"welcome\", \"channel\"]";
+  return null;
+};
+
+const SERIES: Check = value => {
+  const series = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(series) || !series.length || series.some(entry => typeof entry !== "string" || !entry || !entry.split(".").every(part => part))) return "y is a field's name or a list of them";
+  if (series.length > PAGE_LIMITS.series) return `a chart has ${PAGE_LIMITS.series} series at most; not ${series.length}`;
+  return null;
+};
+
+const ACCESS_RULE: PropRule = { form: "literal", check: oneOf("access", ACCESSES) };
+const REFRESH_RULE: PropRule = { form: "literal", check: oneOf("refresh", REFRESHES) };
+const FORMAT_RULE: PropRule = { form: "literal", check: oneOf("format", FORMATS) };
+const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
+const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : `it is true or false; not ${show(value)}` };
+
+const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
+  Page: { children: "content", props: { title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE } },
+  Section: {
+    children: "content",
+    props: { title: { form: "value" }, description: { form: "value" }, columns: { form: "literal", check: value => value === 1 || value === 2 || value === 3 ? null : `columns is 1, 2 or 3; not ${show(value)}` } },
+  },
+  Text: {
+    children: "text",
+    props: { tone: { form: "literal", check: oneOf("tone", TONES) }, size: { form: "literal", check: oneOf("size", SIZES) }, format: FORMAT_RULE },
+  },
+  Stat: {
+    children: "none",
+    props: { label: { form: "value", required: true }, value: { form: "value", required: true }, format: FORMAT_RULE, hint: { form: "value" } },
+  },
+  Table: {
+    children: "table",
+    props: {
+      of: { form: "data", required: true },
+      columns: { form: "literal", required: true, check: COLUMNS },
+      numbered: FLAG_RULE,
+      empty: TEXT_RULE,
+      limit: { form: "literal", check: integerOf("limit", 1, PAGE_LIMITS.rows) },
+    },
+  },
+  List: {
+    children: "list",
+    props: { of: { form: "data", required: true }, empty: TEXT_RULE, limit: { form: "literal", check: integerOf("limit", 1, PAGE_LIMITS.rows) } },
+  },
+  Chart: {
+    children: "none",
+    props: {
+      of: { form: "data", required: true },
+      kind: { form: "literal", required: true, check: oneOf("kind", CHART_KINDS) },
+      x: { form: "literal", required: true, check: textOf("x") },
+      y: { form: "literal", required: true, check: SERIES },
+      label: TEXT_RULE,
+      format: FORMAT_RULE,
+    },
+  },
+  Form: {
+    children: "fields",
+    props: { action: { form: "method", required: true }, submit: TEXT_RULE, confirm: TEXT_RULE, args: { form: "args" } },
+  },
+  Field: {
+    children: "none",
+    props: {
+      name: { form: "literal", required: true, check: textOf("name") },
+      label: { form: "literal", required: true, check: textOf("label") },
+      type: { form: "literal", required: true, check: oneOf("type", FIELD_TYPES) },
+      default: { form: "value" },
+      choices: { form: "literal", check: CHOICES },
+      min: { form: "literal", check: numberOf("min") },
+      max: { form: "literal", check: numberOf("max") },
+      multiline: FLAG_RULE,
+      required: FLAG_RULE,
+    },
+  },
+  Button: {
+    children: "none",
+    props: {
+      action: { form: "method", required: true },
+      label: { form: "literal", required: true, check: textOf("label") },
+      args: { form: "args" },
+      confirm: TEXT_RULE,
+      tone: { form: "literal", check: oneOf("tone", BUTTON_TONES) },
+    },
+  },
+  Tabs: { children: "tabs", props: {} },
+  Tab: { children: "content", props: { title: { form: "literal", required: true, check: textOf("title") } } },
+  Image: {
+    children: "none",
+    props: {
+      src: { form: "value", required: true },
+      alt: { form: "literal", required: true, check: textOf("alt") },
+      width: { form: "literal", check: numberOf("width", 1) },
+      height: { form: "literal", check: numberOf("height", 1) },
+    },
+  },
+  Settings: {
+    children: "none",
+    props: { fields: { form: "literal", check: FIELD_LIST } },
+  },
+};
+
+const IMPORT_ONLY = "pages import only from \"@camel/ui\"; put what else it needs in bot.ts (or a data handler)";
+const TOP_LEVEL = "a page's top level is imports from \"@camel/ui\" and export default (<Page>…</Page>); move anything else into bot.ts";
+const COMPUTE = "expressions can't compute; return the value from a data handler in bot.ts (and format it with format=\"…\"), or show the row inside a List's or Table's template";
+const TEMPLATES = "template strings aren't allowed; write plain text, or return the text from a data handler";
+const TEMPLATE_ONLY = "a (row) => <…> template is only a List's or Table's child; put the row inside <List of={bot.data(\"name\")}>…</List> or a Table's child";
+const NO_SPREAD = "spread (…) isn't allowed; write each prop or item out";
+const CONFIG_ONE_KEY = "config.KEY names one setting from manifest.config; not a field of one";
+
+interface RowScope {
+  /** The template's parameter (usually `row`). */
+  param: string;
+  /** The data it is a row of, for messages, and that data's declared row schema when known. */
+  name: string;
+  output?: PageSchema;
+}
+
+/** What a data reference names: the fetch's index, its `ui.data` name and the path into its result. */
+interface DataRef { index: number; path: PagePath }
+
+class PageFailure {
+  readonly start: number;
+  readonly message: string;
+  constructor(start: number, message: string) { this.start = start; this.message = message; }
+}
+
+/** JSX text as written, without the indentation of the lines around it; newlines are kept (Text keeps them). */
+function cleanText(raw: string): string {
+  const lines = raw.split(/\r\n|\n|\r/);
+  const kept = lines.map((line, index) => {
+    let text = line;
+    if (index !== 0) text = text.replace(/^[ \t]+/, "");
+    if (index !== lines.length - 1) text = text.replace(/[ \t]+$/, "");
+    return text;
+  });
+  while (kept.length && kept[0] === "") kept.shift();
+  while (kept.length && kept[kept.length - 1] === "") kept.pop();
+  return kept.join("\n");
+}
+
+const isSchema = (value: unknown): value is PageSchema => !!value && typeof value === "object" && !Array.isArray(value);
+const schemaOf = (value: unknown): PageSchema | undefined => isSchema(value) ? value : undefined;
+
+/** The schema one path step goes into, when the declared output says. */
+function stepSchema(schema: PageSchema | undefined, key: string | number): PageSchema | undefined {
+  if (!schema) return undefined;
+  if (schema.type === "array") return typeof key === "number" ? schemaOf(schema.items) : undefined;
+  const properties = schemaOf(schema.properties);
+  if (!properties) return undefined;
+  return schemaOf(properties[String(key)]);
+}
+
+/** The first field a path lacks in a declared output, and the fields there are; null when it checks out or can't check. */
+function missingField(schema: PageSchema | undefined, path: PagePath): { missing: string; fields: string[] } | null {
+  let at = schema;
+  for (const key of path) {
+    if (!at) return null;
+    if (at.type === "array") {
+      if (typeof key !== "number") return { missing: String(key), fields: [] };
+      at = schemaOf(at.items);
+      continue;
+    }
+    const properties = schemaOf(at.properties);
+    // No properties listed: the output doesn't say what the result has, so there is nothing to check against.
+    if (!properties) return null;
+    const name = String(key);
+    if (!Object.hasOwn(properties, name)) return { missing: name, fields: Object.keys(properties) };
+    at = schemaOf(properties[name]);
+  }
+  return null;
+}
+
+/** A page's source hash: FNV-1a, so `src/shared` needs no crypto import; it changes whenever the source does. */
+function sourceHash(text: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(text)) {
+    hash ^= BigInt(byte);
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+/** Keeps values in a stable order, so the same `bot.data` call written twice is one fetch. */
+function canonical(value: PageValue): string {
+  if ("lit" in value) return `L${JSON.stringify(sortLiteral(value.lit))}`;
+  if ("config" in value) return `C${value.config}`;
+  if ("data" in value) return `D${value.data}:${JSON.stringify(value.path)}`;
+  return `R${JSON.stringify(value.row)}`;
+}
+function sortLiteral(value: PageLiteral): PageLiteral {
+  if (Array.isArray(value)) return value.map(sortLiteral);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, sortLiteral(value[key]!)]));
+  }
+  return value;
+}
+
+const unwrap = (node: ts.Expression): ts.Expression =>
+  ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+
+/** The position of a node as a problem's (1-based line and column). */
+function position(file: ts.SourceFile, start: number) {
+  const { line, character } = file.getLineAndCharacterOfPosition(Math.max(0, Math.min(start, file.text.length)));
+  return { line: line + 1, column: character + 1 };
+}
+
+class Compiler {
+  private readonly file: ts.SourceFile;
+  private readonly context: PageContext;
+  private readonly path: string;
+  private readonly imported = new Set<string>();
+  private readonly data: PageDataFetch[] = [];
+  private readonly meta: Array<{ name: string; output?: PageSchema }> = [];
+  private readonly indexes = new Map<string, number>();
+  private readonly methods: string[] = [];
+  private readonly configKeys: string[] = [];
+  private readonly warnings: PageWarning[] = [];
+
+  constructor(file: ts.SourceFile, context: PageContext, path: string) {
+    this.file = file;
+    this.context = context;
+    this.path = path;
+  }
+
+  get treeWarnings(): PageWarning[] { return this.warnings; }
+
+  compile(): PageTree {
+    let root: PageNode | undefined;
+    for (const statement of this.file.statements) {
+      if (ts.isImportDeclaration(statement)) { this.readImport(statement); continue; }
+      if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
+        if (root) this.fail(statement, "a page has one default export");
+        root = this.readRoot(statement.expression);
+        continue;
+      }
+      this.fail(statement, TOP_LEVEL);
+    }
+    if (!root) this.fail(0, "a page is export default (<Page>…</Page>); this file has no default export");
+    const page = root;
+    const id = pageIdOf(this.path)!;
+    const title = page.p?.title;
+    if (!title || "args" in title) this.fail(0, "Page's title is a value: text, config.KEY or bot.data(\"name\")");
+    const access = this.literalProp(page, "access") ?? "owner";
+    const refresh = this.literalProp(page, "refresh") ?? "live";
+    const tree: PageTree = {
+      v: PAGE_TREE_VERSION, id, title, access: access as PageAccess, refresh: refresh as PageRefresh,
+      data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
+    };
+    this.checkLimits(tree, page);
+    return tree;
+  }
+
+  private readRoot(expression: ts.Expression): PageNode {
+    const node = unwrap(expression);
+    if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) {
+      this.fail(node, "a page is the page itself: export default (<Page>…</Page>)");
+    }
+    const root = this.readElement(node, undefined, []);
+    if (root.t !== "Page") this.fail(node, "a page's root is <Page>…</Page>, which sets its title and who may open it");
+    return root;
+  }
+
+  private readImport(statement: ts.ImportDeclaration): void {
+    const module = ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : "?";
+    if (module !== "@camel/ui") this.fail(statement, `${IMPORT_ONLY}; not from ${show(module)}`);
+    const clause = statement.importClause;
+    if (!clause || clause.isTypeOnly || clause.name) {
+      this.fail(statement, "import the components by name: import { Page, Text } from \"@camel/ui\"");
+    }
+    const bindings = clause.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) this.fail(statement, "import the components by name: import { Page, Text } from \"@camel/ui\" (not * as ui)");
+    for (const element of bindings.elements) {
+      if (element.isTypeOnly) this.fail(element, "a page imports components, not types");
+      if (element.propertyName) this.fail(element, `import ${element.propertyName.getText(this.file)} without a second name (no "as")`);
+      const name = element.name.text;
+      if (!isComponent(name) && name !== "bot" && name !== "config") {
+        this.fail(element, `${show(name)} isn't part of @camel/ui (${COMPONENTS.join(", ")}, bot, config)`);
+      }
+      this.imported.add(name);
+    }
+  }
+
+  private requireImport(name: string, node: ts.Node): void {
+    if (!this.imported.has(name)) this.fail(node, `${name} isn't imported; add it to the import from "@camel/ui"`);
+  }
+
+  private fail(node: ts.Node | number, message: string): never {
+    throw new PageFailure(typeof node === "number" ? node : node.getStart(this.file), message);
+  }
+
+  private warn(node: ts.Node, message: string): void {
+    this.warnings.push({ path: this.path, ...position(this.file, node.getStart(this.file)), message });
+  }
+
+  private tag(tag: ts.JsxTagNameExpression): Component {
+    if (!ts.isIdentifier(tag)) this.fail(tag, `only @camel/ui components can be used here; <${tag.getText(this.file)}> isn't one`);
+    const name = tag.text;
+    if (!isComponent(name)) {
+      if (/^[a-z]/.test(name)) this.fail(tag, `only @camel/ui components can be used here; <${name}> → use Section or Text`);
+      this.fail(tag, `only @camel/ui components can be used here; ${name} isn't one (they are ${COMPONENTS.join(", ")})`);
+    }
+    this.requireImport(name, tag);
+    return name;
+  }
+
+  private unknownProp(component: Component, name: string): string {
+    if (name === "style" || name === "className") return `<${component}> takes no ${name}: pages have no styling of their own (use tone, size, format, and Section's columns)`;
+    if (name === "dangerouslySetInnerHTML") return `<${component}> takes no dangerouslySetInnerHTML: a page shows plain text only (a Text's children)`;
+    const props = Object.keys(RULES[component].props);
+    return props.length ? `<${component}> takes ${props.join(", ")}; not "${name}"` : `<${component}> takes no props; not "${name}"`;
+  }
+
+  private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[]): PageNode {
+    const opening = ts.isJsxElement(element) ? element.openingElement : element;
+    const name = this.tag(opening.tagName);
+    if (name === "Page" && parent !== undefined) this.fail(opening, "Page must be the root and appear exactly once");
+    if (name === "Field" && parent !== "Form") this.fail(opening, "Field is only allowed inside a Form");
+    if (name === "Tab" && parent !== "Tabs") this.fail(opening, "Tab is only allowed inside Tabs");
+    if (parent === "Tabs" && name !== "Tab") this.fail(opening, `Tabs holds only Tab; <${name}> goes inside a <Tab>`);
+    if (parent === "Form" && name !== "Field") this.fail(opening, `Form holds only Field; <${name}> goes next to the Form`);
+    const rule = RULES[name];
+    const props: Record<string, PageProp> = {};
+    const at = new Map<string, ts.Node>();
+    const given = new Set<string>();
+    for (const attribute of opening.attributes.properties) {
+      if (ts.isJsxSpreadAttribute(attribute)) this.fail(attribute, `spread props aren't allowed; write each prop out, as ${name} takes them`);
+      const propName = ts.isIdentifier(attribute.name) ? attribute.name.text : this.fail(attribute.name, "a prop's name is a plain name");
+      const spec = rule.props[propName];
+      if (!spec) this.fail(attribute, this.unknownProp(name, propName));
+      if (given.has(propName)) this.fail(attribute, `${name}'s ${propName} is written twice`);
+      given.add(propName);
+      at.set(propName, attribute);
+      props[propName] = this.readProp(name, propName, spec, attribute, rows);
+    }
+    for (const [propName, spec] of Object.entries(rule.props)) {
+      if (spec.required && !given.has(propName)) this.fail(opening, `<${name}> needs ${propName}=${requiredForm(spec)}`);
+    }
+    const node: PageNode = { t: name, p: props };
+    const of = this.dataRefOf(props.of);
+    const rowSchema = of ? this.rowSchema(of) : undefined;
+    if ((name === "Table" || name === "Chart" || name === "List") && of) this.warnUnchecked(name, of, at.get("of")!);
+    this.readChildren(element, name, rule.children, node, rows, of, rowSchema);
+    if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
+    if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
+    if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
+    return node;
+  }
+
+  private readProp(component: Component, name: string, spec: PropRule, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageProp {
+    const initializer = attribute.initializer;
+    if (!initializer) {
+      // A bare prop is `true`: <Table numbered />.
+      if (spec.form !== "literal") this.fail(attribute, `<${component}>'s ${name} needs a value: ${requiredForm(spec)}`);
+      const check = spec.check?.(true);
+      if (check) this.fail(attribute, check);
+      return { lit: true };
+    }
+    if (ts.isStringLiteral(initializer)) {
+      if (spec.form === "data" || spec.form === "method" || spec.form === "args") {
+        this.fail(initializer, `<${component}>'s ${name} is ${requiredForm(spec)}, not text in quotes`);
+      }
+      const check = spec.check?.(initializer.text);
+      if (check) this.fail(initializer, check);
+      return { lit: initializer.text };
+    }
+    if (ts.isJsxElement(initializer) || ts.isJsxSelfClosingElement(initializer) || ts.isJsxFragment(initializer)) {
+      this.fail(initializer, `<${component}>'s ${name} is a value, not a component; a component goes among the page's children`);
+    }
+    const expression = initializer.expression;
+    if (!expression) this.fail(initializer, `<${component}>'s ${name} needs a value: ${requiredForm(spec)}`);
+    if (ts.isSpreadElement(expression)) this.fail(expression, NO_SPREAD);
+    switch (spec.form) {
+      case "value":
+        return this.value(expression, rows);
+      case "data": {
+        const value = this.value(expression, rows);
+        if (!("data" in value)) this.fail(expression, `<${component}>'s ${name} is a data result: bot.data("name"); not ${show(expression.getText(this.file))}`);
+        return value;
+      }
+      case "method":
+        return { lit: this.method(expression) };
+      case "args":
+        return { args: this.args(expression, rows) };
+      case "literal": {
+        const literal = this.literal(expression);
+        if (literal === undefined) this.fail(expression, `<${component}>'s ${name} is a literal (text, a number, true, false, null, a list or an object); not an expression`);
+        const check = spec.check?.(literal);
+        if (check) this.fail(expression, check);
+        return { lit: literal };
+      }
+    }
+  }
+
+  private readChildren(element: ts.JsxElement | ts.JsxSelfClosingElement, name: Component, children: Children, node: PageNode, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined): void {
+    const items: Array<PageNode | PageValue> = [];
+    for (const child of ts.isJsxElement(element) ? element.children : []) {
+      if (ts.isJsxText(child)) {
+        const value = cleanText(child.text);
+        if (!value) continue;
+        if (children !== "text") this.fail(child, `text belongs inside <Text>…</Text>; <${name}> holds components`);
+        items.push({ lit: value });
+        continue;
+      }
+      if (ts.isJsxExpression(child)) {
+        if (!child.expression) continue;
+        if (ts.isSpreadElement(child.expression)) this.fail(child, NO_SPREAD);
+        if (ts.isArrowFunction(unwrap(child.expression))) {
+          if (children !== "list" && children !== "table") this.fail(child, TEMPLATE_ONLY);
+          if (node.row) this.fail(child, `<${name}> has one (row) => <…> template`);
+          node.row = this.readTemplate(child.expression, rows, of, rowSchema, name);
+          continue;
+        }
+        if (children !== "text") this.fail(child, `a value belongs inside <Text>…</Text>; <${name}> holds components`);
+        items.push(this.value(child.expression, rows));
+        continue;
+      }
+      if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) {
+        if (children === "text") this.fail(child, "Text shows text and values only; a component goes in a Section");
+        if (children !== "content" && children !== "fields" && children !== "tabs") this.fail(child, `<${name}> holds no components; ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}`);
+        items.push(this.readElement(child, name, rows));
+        continue;
+      }
+      if (ts.isJsxFragment(child)) this.fail(child, "a fragment (<>) isn't a @camel/ui component; wrap its children in <Section> or <Tabs>");
+    }
+    if (items.length) node.c = items;
+  }
+
+  private readTemplate(expression: ts.Expression, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, container: Component): PageNode {
+    const arrow = unwrap(expression);
+    if (!ts.isArrowFunction(arrow)) this.fail(arrow, TEMPLATE_ONLY);
+    if (arrow.modifiers?.length) this.fail(arrow, "a template isn't async: write (row) => <…>");
+    if (arrow.parameters.length !== 1) this.fail(arrow, "a template has one row: (row) => <…>");
+    const parameter = arrow.parameters[0]!;
+    if (!ts.isIdentifier(parameter.name)) this.fail(parameter.name, "a template's row is a plain name: (row) => <…>");
+    if (parameter.type || parameter.questionToken || parameter.dotDotDotToken || parameter.initializer) {
+      this.fail(parameter, "a template's row is a plain name, without a type or a default: (row) => <…>");
+    }
+    if (arrow.type) this.fail(arrow.type, "a template writes (row) => <…>, without a return type");
+    if (ts.isBlock(arrow.body)) this.fail(arrow.body, "a template is one component: (row) => <Section>…</Section>");
+    const body = unwrap(arrow.body);
+    if (!ts.isJsxElement(body) && !ts.isJsxSelfClosingElement(body)) this.fail(body, "a template is one component: (row) => <Section>…</Section>");
+    return this.readElement(body, container, [...rows, { param: parameter.name.text, name: of ? this.meta[of.index]!.name : "", output: rowSchema }]);
+  }
+
+  /** A value: a literal, `config.KEY`, `bot.data(...)` and its fields, or the row and its fields. */
+  private value(expression: ts.Expression, rows: readonly RowScope[]): PageValue {
+    const node = unwrap(expression);
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) this.fail(node, TEMPLATE_ONLY);
+    const literal = this.literal(node);
+    if (literal !== undefined) return { lit: literal };
+    const chain = this.chain(node);
+    if (!chain) {
+      if (ts.isIdentifier(node)) {
+        if (node.text === "config") {
+          this.requireImport("config", node);
+          this.fail(node, CONFIG_ONE_KEY);
+        }
+        if (this.rowOf(rows, node.text)) return { row: [] };
+      }
+      if (ts.isCallExpression(node)) return { data: this.dataCall(node, rows), path: [] };
+      this.fail(node, COMPUTE);
+    }
+    const { base, path } = chain;
+    if (ts.isIdentifier(base)) {
+      if (base.text === "config") {
+        this.requireImport("config", base);
+        if (path.length !== 1 || typeof path[0] !== "string") this.fail(base, CONFIG_ONE_KEY);
+        return { config: this.configKey(path[0]!, base) };
+      }
+      const row = this.rowOf(rows, base.text);
+      if (row) {
+        this.checkRowPath(row, path, base);
+        return { row: path };
+      }
+      // A variable, an operator's result, a hook: the page can't compute.
+      this.fail(base, COMPUTE);
+    }
+    if (ts.isCallExpression(base)) {
+      const index = this.dataCall(base, rows);
+      this.checkDataPath(index, path, base);
+      return { data: index, path };
+    }
+    this.fail(base, COMPUTE);
+  }
+
+  private rowOf(rows: readonly RowScope[], name: string): RowScope | undefined {
+    for (let index = rows.length - 1; index >= 0; index--) if (rows[index]!.param === name) return rows[index];
+    return undefined;
+  }
+
+  /** The base and field path of an access chain (`bot.data("x").a.b[0]`), or null when the expression isn't one. */
+  private chain(expression: ts.Expression): { base: ts.Expression; path: PagePath } | null {
+    const path: Array<string | number> = [];
+    let node = unwrap(expression);
+    for (;;) {
+      if (ts.isPropertyAccessExpression(node)) {
+        if (!ts.isIdentifier(node.name)) this.fail(node.name, "a field is written .name");
+        path.unshift(node.name.text);
+        node = unwrap(node.expression);
+        continue;
+      }
+      if (ts.isElementAccessExpression(node)) {
+        const argument = unwrap(node.argumentExpression);
+        if (!ts.isNumericLiteral(argument) || !/^\d+$/.test(argument.text)) this.fail(argument, "a list item is read with a whole number ([0]); a field with .name");
+        path.unshift(Number(argument.text));
+        node = unwrap(node.expression);
+        continue;
+      }
+      break;
+    }
+    return path.length ? { base: node, path } : null;
+  }
+
+  /** A `bot.data(...)` call: its name and args, checked against the described `ui` export, registered as a fetch. */
+  private dataCall(call: ts.CallExpression, rows: readonly RowScope[]): number {
+    const { name, args } = this.botCall(call, "data", rows);
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(name)) this.fail(call, "a data name is letters, digits and _ (up to 64, starting with a letter)");
+    if (this.context.data && !Object.hasOwn(this.context.data, name)) {
+      const have = Object.keys(this.context.data);
+      this.fail(call, `bot.data("${name}") isn't in ui.data (have: ${have.length ? have.join(", ") : "none"})`);
+    }
+    const key = `${name}\u0000${Object.keys(args).sort().map(argument => `${argument}=${canonical(args[argument]!)}`).join("\u0000")}`;
+    const found = this.indexes.get(key);
+    if (found !== undefined) return found;
+    if (this.data.length >= PAGE_LIMITS.fetches) {
+      this.fail(call, `a page fetches ${PAGE_LIMITS.fetches} data entries at most; the same name and args is fetched once, so reuse one or split the page`);
+    }
+    const index = this.data.length;
+    this.indexes.set(key, index);
+    this.data.push({ name, args });
+    this.meta.push({ name, output: this.context.data?.[name]?.output });
+    this.checkDataPath(index, [], call);
+    return index;
+  }
+
+  private botCall(call: ts.CallExpression, kind: "data" | "method", rows: readonly RowScope[]): { name: string; args: Record<string, PageValue> } {
+    const callee = unwrap(call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression) || callee.expression.text !== "bot") this.fail(call, COMPUTE);
+    this.requireImport("bot", callee.expression);
+    if (callee.name.text !== "data" && callee.name.text !== "method") this.fail(call, COMPUTE);
+    if (callee.name.text !== kind) {
+      this.fail(call, kind === "data"
+        ? "bot.method(...) is a Button's or a Form's action, not a value; use bot.data(\"name\") for what a page shows"
+        : "a Button's or a Form's action is bot.method(\"name\")");
+    }
+    const args = call.arguments;
+    if (!args.length) this.fail(call, `${kind === "data" ? "bot.data" : "bot.method"} names an entry: ${kind}(\"name\")`);
+    const first = unwrap(args[0]!);
+    if (!ts.isStringLiteral(first)) this.fail(first, `the name is text in quotes: bot.${kind}("name")`);
+    if (kind === "method") {
+      if (args.length !== 1) this.fail(call, "bot.method takes its name only; a method's args are the Button's or the Form's args");
+      return { name: first.text, args: {} };
+    }
+    if (args.length > 2) this.fail(call, "bot.data takes a name and its args: bot.data(\"name\", { limit: 10 })");
+    const given: Record<string, PageValue> = {};
+    if (args.length === 2) {
+      const object = unwrap(args[1]!);
+      if (!ts.isObjectLiteralExpression(object)) this.fail(object, "a data entry's args are an object: { limit: 10 }");
+      for (const property of object.properties) {
+        if (ts.isSpreadAssignment(property)) this.fail(property, NO_SPREAD);
+        if (!ts.isPropertyAssignment(property)) this.fail(property, "an argument has a name and a value: { limit: 10 }");
+        const argument = this.propertyName(property.name);
+        if (Object.hasOwn(given, argument)) this.fail(property, `the argument "${argument}" is written twice`);
+        const value = this.value(property.initializer, rows);
+        if ("row" in value) this.fail(property, "bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template");
+        if ("data" in value) this.fail(property, "bot.data's args can't come from another data result; fetch both in one handler");
+        given[argument] = value;
+      }
+    }
+    return { name: first.text, args: given };
+  }
+
+  private method(expression: ts.Expression): string {
+    const node = unwrap(expression);
+    if (!ts.isCallExpression(node)) this.fail(node, "a Button's or a Form's action is bot.method(\"name\")");
+    const { name } = this.botCall(node, "method", []);
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(name)) this.fail(node, "a method name is letters, digits and _ (up to 64, starting with a letter)");
+    if (this.context.methods && !Object.hasOwn(this.context.methods, name)) {
+      const have = Object.keys(this.context.methods);
+      this.fail(node, `bot.method("${name}") isn't in ui.methods (have: ${have.length ? have.join(", ") : "none"})`);
+    }
+    if (!this.methods.includes(name)) this.methods.push(name);
+    return name;
+  }
+
+  private configKey(key: string, node: ts.Node): string {
+    if (this.context.config && !this.context.config.includes(key)) {
+      this.fail(node, `config.${key} isn't in manifest.config (have: ${this.context.config.length ? this.context.config.join(", ") : "none"}); add it to the manifest or use one of those`);
+    }
+    if (!this.configKeys.includes(key)) this.configKeys.push(key);
+    return key;
+  }
+
+  private args(expression: ts.Expression, rows: readonly RowScope[]): Record<string, PageValue> {
+    const node = unwrap(expression);
+    if (!ts.isObjectLiteralExpression(node)) this.fail(node, "args is an object: { key: value }");
+    const args: Record<string, PageValue> = {};
+    for (const property of node.properties) {
+      if (ts.isSpreadAssignment(property)) this.fail(property, NO_SPREAD);
+      if (!ts.isPropertyAssignment(property)) this.fail(property, "an argument has a name and a value: { id: row.id }");
+      const name = this.propertyName(property.name);
+      if (Object.hasOwn(args, name)) this.fail(property, `the argument "${name}" is written twice`);
+      args[name] = this.value(property.initializer, rows);
+    }
+    return args;
+  }
+
+  private propertyName(name: ts.PropertyName): string {
+    if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+    if (ts.isComputedPropertyName(name)) this.fail(name, "a computed key ([…]) isn't allowed; write the key out");
+    this.fail(name, "an argument or a key has a plain name");
+  }
+
+  /** A literal: text, a number, true, false, null, a list or an object of them. Undefined when it isn't a literal. */
+  private literal(expression: ts.Expression): PageLiteral | undefined {
+    const node = unwrap(expression);
+    if (ts.isTemplateExpression(node) || ts.isNoSubstitutionTemplateLiteral(node)) this.fail(node, TEMPLATES);
+    if (ts.isStringLiteral(node)) return node.text;
+    if (ts.isNumericLiteral(node)) return Number(node.text);
+    if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
+    if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
+    if (node.kind === ts.SyntaxKind.NullKeyword) return null;
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) {
+      const operand = unwrap(node.operand);
+      if (!ts.isNumericLiteral(operand)) this.fail(node, COMPUTE);
+      return -Number(operand.text);
+    }
+    if (ts.isArrayLiteralExpression(node)) {
+      return node.elements.map(element => {
+        if (ts.isSpreadElement(element)) this.fail(element, NO_SPREAD);
+        const value = this.literal(element);
+        if (value === undefined) this.fail(element, "a list holds literals: text, numbers, true, false, null, lists and objects");
+        return value;
+      });
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      const object: Record<string, PageLiteral> = {};
+      for (const property of node.properties) {
+        if (ts.isSpreadAssignment(property)) this.fail(property, NO_SPREAD);
+        if (!ts.isPropertyAssignment(property)) this.fail(property, "a key has a plain name and a literal value");
+        const key = this.propertyName(property.name);
+        if (Object.hasOwn(object, key)) this.fail(property, `the key "${key}" is written twice`);
+        const value = this.literal(property.initializer);
+        if (value === undefined) this.fail(property.initializer, "a literal's value is text, a number, true, false, null, a list or an object");
+        object[key] = value;
+      }
+      return object;
+    }
+    return undefined;
+  }
+
+  private dataRefOf(prop: PageProp | undefined): DataRef | undefined {
+    return prop && !("args" in prop) && "data" in prop ? { index: prop.data, path: prop.path } : undefined;
+  }
+
+  private literalProp(node: PageNode, name: string): PageLiteral | undefined {
+    const prop = node.p?.[name];
+    return prop && !("args" in prop) && "lit" in prop ? prop.lit : undefined;
+  }
+
+  /** The row schema a List's or Table's `of` names: its output's list items, when the output declares them. */
+  private rowSchema(of: DataRef): PageSchema | undefined {
+    const output = this.meta[of.index]?.output;
+    let at = output;
+    for (const key of of.path) at = stepSchema(at, key);
+    if (!at || at.type !== "array") return undefined;
+    return schemaOf(at.items);
+  }
+
+  private warnUnchecked(component: Component, of: DataRef, node: ts.Node): void {
+    const meta = this.meta[of.index]!;
+    if (this.context.data && Object.hasOwn(this.context.data, meta.name) && !meta.output) {
+      this.warn(node, `${component}'s fields aren't checked: give bot.data("${meta.name}") an output in ui.data, then check it again`);
+    }
+  }
+
+  private checkDataPath(index: number, path: PagePath, node: ts.Node): void {
+    const meta = this.meta[index]!;
+    const declared = this.context.data ? Object.hasOwn(this.context.data, meta.name) : false;
+    if (!declared) return;
+    if (!meta.output) {
+      if (path.length) this.warn(node, `"${String(path[0])}" isn't checked: give bot.data("${meta.name}") an output in ui.data`);
+      return;
+    }
+    this.reportMissing(meta.output, path, meta.name, node);
+  }
+
+  private checkRowPath(row: RowScope, path: PagePath, node: ts.Node): void {
+    if (!row.output) return;
+    this.reportMissing(row.output, path, row.name, node);
+  }
+
+  private reportMissing(schema: PageSchema, path: PagePath, dataName: string, node: ts.Node): void {
+    const problem = missingField(schema, path);
+    if (!problem) return;
+    const fields = problem.fields.length ? problem.fields.join(", ") : "none";
+    this.fail(node, `"${problem.missing}" isn't a field of bot.data("${dataName}") (fields: ${fields}); add it to the data's output or use one of those`);
+  }
+
+  private checkTableKeys(props: Record<string, PageProp>, columns: ts.Node, row: PageSchema | undefined): void {
+    if (!row) return;
+    const prop = props.columns;
+    if (!prop || "args" in prop || !("lit" in prop) || !Array.isArray(prop.lit)) return;
+    for (const entry of prop.lit) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const key = (entry as Record<string, PageLiteral>).key;
+      if (typeof key !== "string") continue;
+      this.reportMissing(row, key.split("."), this.dataNameOf(props.of), columns);
+    }
+  }
+
+  private checkChartKeys(props: Record<string, PageProp>, at: ReadonlyMap<string, ts.Node>, row: PageSchema | undefined): void {
+    if (!row) return;
+    const dataName = this.dataNameOf(props.of);
+    for (const name of ["x", "y"] as const) {
+      const prop = props[name];
+      if (!prop || "args" in prop || !("lit" in prop)) continue;
+      const fields: PageLiteral[] = typeof prop.lit === "string" ? [prop.lit] : Array.isArray(prop.lit) ? prop.lit : [];
+      for (const field of fields) {
+        if (typeof field !== "string") continue;
+        this.reportMissing(row, field.split("."), dataName, at.get(name)!);
+      }
+    }
+  }
+
+  private dataNameOf(prop: PageProp | undefined): string {
+    return prop && !("args" in prop) && "data" in prop ? this.meta[prop.data]!.name : "";
+  }
+
+  private checkLimits(tree: PageTree, root: PageNode): void {
+    const nodes = countNodes(root);
+    if (nodes > PAGE_LIMITS.nodes) this.fail(0, `the page has ${nodes} components (at most ${PAGE_LIMITS.nodes}): split it into more pages (ui/<id>.tsx)`);
+    const depth = depthOf(root);
+    if (depth > PAGE_LIMITS.depth) this.fail(0, `the page nests ${depth} components deep (at most ${PAGE_LIMITS.depth}): put parts of it in a Section at the top, or in more pages`);
+    const bytes = new TextEncoder().encode(JSON.stringify(tree)).length;
+    if (bytes > PAGE_LIMITS.treeBytes) this.fail(0, `the page's tree is ${bytes} bytes (at most ${PAGE_LIMITS.treeBytes / 1024} KiB): split it into more pages`);
+  }
+}
+
+function requiredForm(spec: PropRule): string {
+  if (spec.form === "data") return "bot.data(\"name\")";
+  if (spec.form === "method") return "bot.method(\"name\")";
+  if (spec.form === "args") return "{ key: value }";
+  return "a value (text, config.KEY, bot.data(\"name\") or the row)";
+}
+
+function countNodes(node: PageNode): number {
+  let count = 1;
+  for (const child of node.c ?? []) if ("t" in child) count += countNodes(child);
+  if (node.row) count += countNodes(node.row);
+  return count;
+}
+
+function depthOf(node: PageNode): number {
+  let deepest = 0;
+  for (const child of node.c ?? []) if ("t" in child) deepest = Math.max(deepest, depthOf(child));
+  if (node.row) deepest = Math.max(deepest, depthOf(node.row));
+  return deepest + 1;
+}
+
+/**
+ * Compile one page: `ui/<id>.tsx`'s source to its tree, or the problem that stops it. `context` is what `bot.ts`
+ * declares (the config keys and the described `ui` export); without it, names and fields can only be checked for
+ * shape, not against the bot.
+ */
+export function compilePage(path: string, source: string, context: PageContext = {}): PageCompileResult {
+  const id = pageIdOf(path);
+  if (!id) {
+    return { ok: false, problems: [{ path, line: 1, column: 1, message: "a page is ui/<id>.tsx (ui/index.tsx is the default), with an id of lowercase letters, digits and - (up to 32, starting with a letter); rename this file" }], warnings: [] };
+  }
+  const bytes = new TextEncoder().encode(source).length;
+  if (bytes > PAGE_LIMITS.sourceBytes) {
+    return { ok: false, problems: [{ path, line: 1, column: 1, message: `a page is ${PAGE_LIMITS.sourceBytes / 1024} KiB at most (this is ${bytes} bytes): split it into more pages (ui/<id>.tsx, up to ${PAGE_LIMITS.pages})` }], warnings: [] };
+  }
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.ES2023, true, ts.ScriptKind.TSX);
+  const broken = (file as unknown as { parseDiagnostics?: readonly ts.Diagnostic[] }).parseDiagnostics;
+  if (broken?.length) {
+    const first = broken[0]!;
+    return { ok: false, problems: [{ path, ...position(file, first.start ?? 0), message: `this page doesn't parse: ${ts.flattenDiagnosticMessageText(first.messageText, " ")}` }], warnings: [] };
+  }
+  const compiler = new Compiler(file, context, path);
+  try {
+    return { ok: true, tree: compiler.compile(), warnings: compiler.treeWarnings };
+  } catch (error) {
+    if (!(error instanceof PageFailure)) throw error;
+    return { ok: false, problems: [{ path, ...position(file, error.start), message: error.message }], warnings: compiler.treeWarnings };
+  }
+}

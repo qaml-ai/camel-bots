@@ -1,0 +1,305 @@
+// The pages compiler (docs/design/pages.md §1–§2): both example pages compile to their trees, and every construct the
+// doc rejects gets the problem that says what to do instead. The trees are snapshots in tests/fixtures/pages/.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { compilePage, pageIdOf, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
+import { PAGE_LIMITS, type PageNode, type PageTree } from "../src/shared/pages/tree.ts";
+import { filePath } from "../src/api/bots.ts";
+
+const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Leaderboard" access="member">
+    <Tabs>
+      <Tab title="This week">
+        <Section columns={2}>
+          <Stat label="Players" value={bot.data("week").players} format="number" />
+          <Stat label="Points" value={bot.data("week").total} format="number" hint={config.weekStart} />
+        </Section>
+        <Table of={bot.data("top", { limit: 25 })} numbered empty="No points yet"
+          columns={[{ key: "user_id", label: "Player", format: "user" }, { key: "points", label: "Points", format: "number", align: "end" }]} />
+        <Chart of={bot.data("week").days} kind="bar" x="day" y="points" label="Points per day" />
+      </Tab>
+      <Tab title="Manage">
+        <Button action={bot.method("resetWeek")} label="Reset this week" tone="danger" confirm="Clear every score in this server?" />
+        <Settings />
+      </Tab>
+    </Tabs>
+  </Page>
+);
+`;
+
+const TICKETS = `import { Page, Section, Stat, List, Text, Button, Form, Field, Settings, bot } from "@camel/ui";
+
+export default (
+  <Page title="Tickets" access="guildAdmin">
+    <Section columns={3}>
+      <Stat label="Open" value={bot.data("stats").open} />
+      <Stat label="Closed today" value={bot.data("stats").closedToday} />
+      <Stat label="Median time to close" value={bot.data("stats").medianCloseMs} format="duration" />
+    </Section>
+    <Section title="Open tickets">
+      <List of={bot.data("openTickets")} empty="No open tickets">
+        {(t) => (
+          <Section>
+            <Text size="md">{t.title}</Text>
+            <Text tone="muted">by </Text><Text format="user">{t.user_id}</Text>
+            <Text tone="muted" format="relative">{t.opened_at}</Text>
+            <Form action={bot.method("close")} args={{ id: t.id }} submit="Close" confirm="Close this ticket?">
+              <Field name="reason" label="Reason" type="text" />
+            </Form>
+          </Section>
+        )}
+      </List>
+    </Section>
+    <Section title="Settings"><Settings /></Section>
+  </Page>
+);
+`;
+
+/** The described `ui` export and config these pages use (P2 compiles them; here they are given). */
+const CONTEXT: PageContext = {
+  config: ["weekStart"],
+  data: {
+    top: { access: "member", output: { type: "array", items: { type: "object", properties: { user_id: { type: "string" }, points: { type: "integer" } } } } },
+    week: { access: "member", output: { type: "object", properties: { players: { type: "integer" }, total: { type: "integer" }, days: { type: "array", items: { type: "object", properties: { day: { type: "string" }, points: { type: "integer" } } } } } } },
+    stats: { access: "guildAdmin", output: { type: "object", properties: { open: {}, closedToday: {}, medianCloseMs: {} } } },
+    openTickets: { access: "guildAdmin", output: { type: "array", items: { type: "object", properties: { id: {}, title: {}, user_id: {}, opened_at: {}, channel_id: {} } } } },
+  },
+  methods: { resetWeek: { access: "guildAdmin" }, close: { access: "guildAdmin" }, reopen: { access: "guildAdmin" } },
+};
+
+function compiled(source: string, context: PageContext = {}, path = "ui/index.tsx"): PageCompileResult & { ok: true } {
+  const result = compilePage(path, source, context);
+  if (!result.ok) throw new Error(`didn't compile: ${JSON.stringify(result.problems)}`);
+  return result;
+}
+
+function problem(source: string, context: PageContext = {}, path = "ui/index.tsx"): { path: string; line: number; column: number; message: string } {
+  const result = compilePage(path, source, context);
+  if (result.ok) throw new Error("compiled, and it should not have");
+  return result.problems[0]!;
+}
+
+/** A page with every `@camel/ui` name imported, so a case writes only the component it is about. */
+const page = (body: string, attributes = `title="Test"`) =>
+  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, bot, config } from "@camel/ui";
+
+export default (
+  <Page ${attributes}>
+${body}
+  </Page>
+);
+`;
+
+/** A tree without its hash (the snapshot, which changes only with the source). */
+const withoutHash = (tree: PageTree) => {
+  const { sourceHash, ...rest } = tree;
+  return rest;
+};
+const snapshot = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/pages/${name}.json`, import.meta.url), "utf8")) as unknown;
+
+const childrenOf = (node: PageNode) => node.c as PageNode[];
+
+test("the doc's leaderboard page compiles to its tree", () => {
+  const result = compiled(LEADERBOARD, CONTEXT);
+  assert.equal(result.tree.v, 1);
+  assert.equal(result.tree.id, "index");
+  assert.equal(result.tree.access, "member");
+  assert.equal(result.tree.refresh, "live");
+  assert.deepEqual(result.tree.data.map(fetch => fetch.name), ["week", "top"]);
+  assert.deepEqual(result.tree.data[1]!.args, { limit: { lit: 25 } });
+  assert.deepEqual(result.tree.methods, ["resetWeek"]);
+  assert.deepEqual(result.tree.configKeys, ["weekStart"]);
+  assert.match(result.tree.sourceHash, /^[0-9a-f]{16}$/);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(withoutHash(result.tree), snapshot("leaderboard"));
+});
+
+test("the doc's ticket page compiles to its tree", () => {
+  const result = compiled(TICKETS, CONTEXT);
+  assert.equal(result.tree.access, "guildAdmin");
+  assert.deepEqual(result.tree.data.map(fetch => fetch.name), ["stats", "openTickets"]);
+  assert.deepEqual(result.tree.methods, ["close"]);
+  assert.deepEqual(result.tree.configKeys, []);
+  // The template's Form carries the row in its args: {"args":{"id":{"row":["id"]}}}.
+  const list = childrenOf(childrenOf(result.tree.root)[1]!)[0]!;
+  assert.equal(list.t, "List");
+  const form = childrenOf(list.row!).find(child => child.t === "Form")!;
+  assert.deepEqual(form.p!.args, { args: { id: { row: ["id"] } } });
+  assert.deepEqual(withoutHash(result.tree), snapshot("tickets"));
+});
+
+test("the same bot.data name and args is one fetch; other args are another", () => {
+  const tree = compiled(page(`<Stat label="a" value={bot.data("top", { limit: 25 }).a} />
+<Stat label="b" value={bot.data("top", { limit: 25 }).b} />
+<Stat label="c" value={bot.data("top", { limit: 5 }).c} />`)).tree;
+  assert.deepEqual(tree.data, [{ name: "top", args: { limit: { lit: 25 } } }, { name: "top", args: { limit: { lit: 5 } } }]);
+  assert.deepEqual(childrenOf(tree.root).map(stat => stat.p!.value), [{ data: 0, path: ["a"] }, { data: 0, path: ["b"] }, { data: 1, path: ["c"] }]);
+});
+
+test("every component and prop in the doc compiles", () => {
+  const source = page(`<Section title={config.weekStart} description="d" columns={3}>
+  <Text tone="warning" size="lg" format="percent">{bot.data("x").rate}</Text>
+  <Stat label="s" value={1} format="number" hint="h" />
+  <Table of={bot.data("rows")} numbered empty="empty" limit={200} columns={[{ key: "a", label: "A", format: "date", align: "start" }]}>
+    {(r) => <Button action={bot.method("m")} label="Act" args={{ id: r.id }} confirm="Sure?" tone="danger" />}
+  </Table>
+  <List of={bot.data("rows")} empty="none" limit={1}>{(r) => <Text>{r.a}</Text>}</List>
+  <Chart of={bot.data("rows")} kind="line" x="a" y={["a", "b"]} label="c" format="number" />
+  <Form action={bot.method("m")} submit="Go" confirm="Sure?" args={{ id: bot.data("rows")[0].id }}>
+    <Field name="f" label="F" type="select" default="x" choices={[{ label: "X", value: "x" }]} min={0} max={10} multiline required />
+  </Form>
+  <Tabs><Tab title="T"><Image src="https://cdn.discordapp.com/a.png" alt="a" width={10} height={10} /><Settings fields={["weekStart"]} /></Tab></Tabs>
+</Section>`);
+  const tree = compiled(source, { config: ["weekStart"], methods: { m: {} } }).tree;
+  assert.deepEqual(tree.methods, ["m"]);
+  assert.deepEqual(tree.configKeys, ["weekStart"]);
+});
+
+test("missing required props say what the component needs", () => {
+  assert.match(problem(`import { Page } from "@camel/ui";\nexport default (<Page />);\n`).message, /<Page> needs title=/);
+  assert.match(problem(page(`<Table of={bot.data("rows")} />`)).message, /<Table> needs columns=/);
+  assert.match(problem(page(`<Stat label="a" />`)).message, /<Stat> needs value=/);
+  assert.match(problem(page(`<Button label="a" />`)).message, /<Button> needs action=/);
+});
+
+test("names are checked against the bot's config and described ui export", () => {
+  assert.equal(problem(page(`<Stat label="x" value={bot.data("stats").open} />`), { data: { top: {} } }).message,
+    "bot.data(\"stats\") isn't in ui.data (have: top)");
+  assert.equal(problem(page(`<Button action={bot.method("closee")} label="x" />`), { methods: { close: {}, reopen: {} } }).message,
+    "bot.method(\"closee\") isn't in ui.methods (have: close, reopen)");
+  assert.equal(problem(page(`<Stat label="x" value={config.weeks} />`), { config: ["weekStart"] }).message,
+    "config.weeks isn't in manifest.config (have: weekStart); add it to the manifest or use one of those");
+});
+
+test("data fields are checked against a declared output, and warned about without one", () => {
+  const top = { output: { type: "array", items: { type: "object", properties: { user_id: {}, points: {} } } } };
+  assert.equal(problem(page(`<Stat label="x" value={bot.data("top")[0].rank} />`), { data: { top } }).message,
+    "\"rank\" isn't a field of bot.data(\"top\") (fields: user_id, points); add it to the data's output or use one of those");
+  assert.equal(problem(page(`<Table of={bot.data("top")} columns={[{ key: "rank", label: "Rank" }]} />`), { data: { top } }).message,
+    "\"rank\" isn't a field of bot.data(\"top\") (fields: user_id, points); add it to the data's output or use one of those");
+  // The ticket page's template rows are checked against openTickets' output.
+  assert.match(problem(TICKETS.replace("{t.title}", "{t.titel}"), CONTEXT).message, /"titel" isn't a field of bot\.data\("openTickets"\)/);
+  // No output declared: a warning (a preview checks it), not a problem.
+  const warned = compiled(page(`<Stat label="x" value={bot.data("top").rank} />`), { data: { top: {} } });
+  assert.equal(warned.warnings.length, 1);
+  assert.match(warned.warnings[0]!.message, /give bot\.data\("top"\) an output/);
+});
+
+test("expressions that compute are refused", () => {
+  for (const body of [
+    `<Stat label="x" value={bot.data("top").points / 2} />`,
+    `<Stat label="x" value={bot.data("top").points > 0 ? 1 : 0} />`,
+    `<Text>{bot.data("top").a && bot.data("top").b}</Text>`,
+    `<Stat label="x" value={Math.max(1, 2)} />`,
+    `<Stat label="x" value={bot.other("top")} />`,
+    `<Text>{rows.map((row) => row.name)}</Text>`,
+    `<Text>{value}</Text>`,
+    `<Text>{"a".toUpperCase()}</Text>`,
+  ]) assert.match(problem(page(body)).message, /expressions can't compute/, body);
+  assert.match(problem(page("<Text>{`hi ${1}`}</Text>")).message, /template strings aren't allowed/);
+});
+
+test("only @camel/ui imports and export default belong at a page's top level", () => {
+  const cases: Array<[string, RegExp]> = [
+    [`import { useState } from "react";\nimport { Page } from "@camel/ui";\nexport default (<Page title="x" />);\n`, /pages import only from "@camel\/ui".*"react"/],
+    [`import { Card, Page } from "@camel/ui";\nexport default (<Page title="x" />);\n`, /"Card" isn't part of @camel\/ui/],
+    [`import { Page as P } from "@camel/ui";\nexport default (<P title="x" />);\n`, /without a second name \(no "as"\)/],
+    [`import * as ui from "@camel/ui";\nexport default (<ui.Page title="x" />);\n`, /import the components by name/],
+    [`import { Page } from "@camel/ui";\nconst x = 1;\nexport default (<Page title="x" />);\n`, /top level/],
+    [`import { Page } from "./lib.ts";\nexport default (<Page title="x" />);\n`, /pages import only from "@camel\/ui"/],
+    [`const x = 1;\n`, /top level/],
+    [`import { Page } from "@camel/ui";\n`, /has no default export/],
+  ];
+  for (const [source, expected] of cases) assert.match(problem(source).message, expected, source);
+});
+
+test("only @camel/ui components and their props can be written", () => {
+  const cases: Array<[string, RegExp]> = [
+    [`<div>hi</div>`, /only @camel\/ui components can be used here; <div> → use Section or Text/],
+    [`<Card />`, /only @camel\/ui components can be used here; Card isn't one/],
+    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint; not "colour"/],
+    [`<Text style="color: red">a</Text>`, /<Text> takes no style/],
+    [`<Section className="row"><Text>a</Text></Section>`, /<Section> takes no className/],
+    [`<Text dangerouslySetInnerHTML={{ __html: "a" }} />`, /<Text> takes no dangerouslySetInnerHTML/],
+    [`<Stat {...props} />`, /spread props aren't allowed/],
+    [`<Section columns={4}><Text>a</Text></Section>`, /columns is 1, 2 or 3/],
+    [`<Text tone="loud">a</Text>`, /tone is one of/],
+    [`<Table of={bot.data("rows")} columns={[]} />`, /columns is a list/],
+    [`<Table of={bot.data("rows")} limit={201} columns={[{ key: "a", label: "A" }]} />`, /limit is a whole number from 1 to 200/],
+    [`<Chart of={bot.data("rows")} kind="pie" x="a" y="b" />`, /kind is one of/],
+    [`<Chart of={bot.data("rows")} kind="bar" x="a" y={["a", "b", "c", "d", "e"]} />`, /a chart has 4 series at most/],
+    [`<Image src={1} alt="a" width={0} />`, /width is 1 or more/],
+  ];
+  for (const [body, expected] of cases) assert.match(problem(page(body)).message, expected, body);
+});
+
+test("templates, Field, Tab and Page are only where they belong", () => {
+  const cases: Array<[string, RegExp]> = [
+    [`<Section>{(row) => <Text>{row.a}</Text>}</Section>`, /template is only a List's or Table's child/],
+    [`<Field name="a" label="A" type="text" />`, /Field is only allowed inside a Form/],
+    [`<Tab title="T"><Text>a</Text></Tab>`, /Tab is only allowed inside Tabs/],
+    [`<Tabs><Text>a</Text></Tabs>`, /Tabs holds only Tab/],
+    [`<Page title="inner" />`, /Page must be the root and appear exactly once/],
+    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds only Field/],
+    [`<List of={bot.data("rows")} />`, /<List> needs a \(row\) => <…> template/],
+  ];
+  for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
+});
+
+test("a data fetch's args can hold config, but not the row or another fetch", () => {
+  const list = page(`<List of={bot.data("rows")}>{(row) => <Stat label="a" value={bot.data("week", { id: row.id }).total} />}</List>`);
+  assert.match(problem(list).message, /bot\.data's args can't use the row/);
+  const nested = page(`<List of={bot.data("rows")}>{(row) => <Stat label="a" value={bot.data("week", { id: bot.data("rows")[0].id }).total} />}</List>`);
+  assert.match(problem(nested).message, /bot\.data's args can't come from another data result/);
+});
+
+test("a table's actions column is its template, and keeps the row's values", () => {
+  const tree = compiled(page(`<Table of={bot.data("rows")} columns={[{ key: "user_id", label: "User", format: "user" }]}>
+    {(row) => <Button action={bot.method("m")} label="Boost" args={{ id: row.user_id }} />}
+  </Table>`), { methods: { m: {} } }).tree;
+  const table = childrenOf(tree.root)[0]!;
+  assert.equal(table.t, "Table");
+  assert.deepEqual(table.row, { t: "Button", p: { action: { lit: "m" }, label: { lit: "Boost" }, args: { args: { id: { row: ["user_id"] } } } } });
+});
+
+test("the size limits are transport bounds", () => {
+  assert.match(problem("x".repeat(PAGE_LIMITS.sourceBytes + 1)).message, /64 KiB at most/);
+  assert.match(problem(page(Array.from({ length: PAGE_LIMITS.nodes }, () => "<Text>a</Text>").join(""))).message, /components \(at most 600\)/);
+  let deep = "<Text>a</Text>";
+  for (let index = 0; index < PAGE_LIMITS.depth; index++) deep = `<Section>${deep}</Section>`;
+  assert.match(problem(page(deep)).message, /nest.*components deep \(at most 24\)/);
+  const fetches = Array.from({ length: PAGE_LIMITS.fetches + 1 }, (_, index) => `<Stat label="a" value={bot.data("d${index}")} />`).join("");
+  assert.match(problem(page(fetches)).message, /fetches 30 data entries at most/);
+});
+
+test("a page's path and text are the page's", () => {
+  assert.equal(pageIdOf("ui/index.tsx"), "index");
+  assert.equal(pageIdOf("ui/leaderboard-2.tsx"), "leaderboard-2");
+  assert.equal(pageIdOf("ui/Board.tsx"), null);
+  assert.equal(pageIdOf("pages/index.tsx"), null);
+  assert.match(problem("export default null;", {}, "pages/index.tsx").message, /a page is ui\/<id>\.tsx/);
+});
+
+test("a .tsx file is a page, and only under ui/", () => {
+  assert.equal(filePath("ui/index.tsx"), "ui/index.tsx");
+  assert.equal(filePath("ui/leaderboard-2.tsx"), "ui/leaderboard-2.tsx");
+  for (const path of ["pages/index.tsx", "ui/Page.tsx", "ui/x.jsx", "ui/inner/index.tsx", "src/ui/index.tsx"]) {
+    assert.throws(() => filePath(path), path);
+  }
+});
+
+test("JSX text keeps its newlines and drops the indentation around them", () => {
+  const tree = compiled(page(`<Section>
+  <Text>
+    Hello
+    world
+  </Text>
+</Section>`)).tree;
+  const text = childrenOf(childrenOf(tree.root)[0]!)[0]!;
+  assert.deepEqual(text.c, [{ lit: "Hello\nworld" }]);
+  // A comment in an expression is no child at all.
+  assert.deepEqual(childrenOf(childrenOf(compiled(page(`<Section>{/* a note */}<Text>a</Text></Section>`)).tree.root)[0]!)[0]!.c, [{ lit: "a" }]);
+});
