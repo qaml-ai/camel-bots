@@ -47,12 +47,19 @@ export class GuildAccess {
     catch (error) { throw failClosed(error); }
   }
 
+  /** Whether the person is in `guild` now, as Discord says; false when Discord can't say (only ever a message's detail). */
+  async inServer(session: Session, guild: string): Promise<boolean> {
+    try { return (await this.memberGuilds(session)).some(entry => entry.id === guild); }
+    catch { return false; }
+  }
+
   /**
    * Whether the person may browse `guild`'s channels and roles for `bot`'s settings (docs/design/bot-config.md, "Guild
    * pickers"): its managers there, and its owner only while a member of that server, as Discord says now. An owner
    * outside it can still save the other fields, or an id they paste (checked at save). 403 not_in_server otherwise.
    */
   private async pickerAccess(session: Session, guild: string, bot: string): Promise<ConfigTargets> {
+    // Decided 2026-11-08: a manager lists every channel the bot can see there, private ones too (names only), as MEE6's and Carl-bot's dashboards do.
     const { actor } = await this.authorize(session, bot, guild);
     if (!this.targets) throw new ApiError(503, "server_settings_unavailable", "Channel and role lists are not configured on this server");
     if (actor.rights === "owner" && !(await this.memberGuilds(session)).some(entry => entry.id === guild)) {
@@ -158,7 +165,8 @@ export class GuildAccess {
   async setSettings(session: Session, guild: string, bot: string, patch: ConfigPatch): Promise<BotConfigView> {
     const { actor, guildName } = await this.authorize(session, bot, guild);
     // Channel and role ids are checked with Discord here, before the transaction (no Discord call holds its lock).
-    await this.targets?.checkLiveConfigTargets(bot, guild, patch);
+    // A refusal names a channel only to someone who may browse that server's channels (a manager, or an owner in it).
+    await this.targets?.checkLiveConfigTargets(bot, guild, patch, async () => actor.rights === "manager" || await this.inServer(session, guild));
     const saved = await new BotConfig(this.db).update({ bot, actor, scope: "live", patch, guild, declaration: sql => liveConfigDeclaration(sql, bot) });
     return { ...saved, guilds: [{ id: guild, name: guildName }] };
   }
