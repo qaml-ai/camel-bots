@@ -283,7 +283,7 @@ export const realApi: Api = {
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
-  setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),
+  setBotSecret: (id, name, value, hosts) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts }),
   async removeBotSecret(id, name) {
     await request("DELETE", `/api/bots/${enc(id)}/secrets/${enc(name)}`);
   },

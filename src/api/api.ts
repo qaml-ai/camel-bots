@@ -1198,7 +1198,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
     const owner = signedIn(context).user.id;
-    const saved = await bots.setSecret(owner, params.id, params.name, (await body(request, S.SetBotSecret)).value);
+    const input = await body(request, S.SetBotSecret);
+    const saved = await bots.setSecret(owner, params.id, params.name, input.value, input.hosts);
     // camel-builder waiting on it (request_bot_secret) goes on.
     await config.builder?.secretAdded(owner, params.id, saved.name).catch(error => console.error(JSON.stringify({ type: "builder_secret_resume_failed", bot: params.id, error: (error as Error).message })));
     return ok(S.BotSecret, saved);

@@ -918,9 +918,9 @@ export class Bots {
   }
 
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
-  async setSecret(user: string, bot: string, name: string, value: string): Promise<SecretListing> {
+  async setSecret(user: string, bot: string, name: string, value: string | undefined, hosts: string[]): Promise<SecretListing> {
     await this.owned(user, bot);
-    try { return await this.secretsOn().set(bot, name, value); }
+    try { return await this.secretsOn().set(bot, name, value, hosts); }
     catch (error) {
       if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
       throw error;

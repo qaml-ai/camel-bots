@@ -2110,6 +2110,8 @@ test("ctx.secrets: the bot gets stand-ins; ctx.fetch alone sends the values, and
         });
         console.log("key", key, echoed.body, echoed.headers["x-echo"]);
         await ctx.kv.set("key", key);
+        await ctx.sql.exec("CREATE TABLE secret_test (value TEXT)");
+        await ctx.sql.exec("INSERT INTO secret_test (value) VALUES (?)", key);
         await ctx.reply("my key is " + key + " " + Object.keys(ctx.secrets).join(","));
       },
     };
@@ -2132,7 +2134,7 @@ test("ctx.secrets: the bot gets stand-ins; ctx.fetch alone sends the values, and
   assert.deepEqual(asked.flat().sort(), ["CLIENT_ID", "CLIENT_SECRET", "STRIPE_KEY"]);
   // Nothing else ever held a value: the reply, the logs, the database, what the API echoed.
   const reply = calls.find(call => call[0] === "reply")!;
-  const elsewhere = JSON.stringify([reply, logs, outcome.logs, db.prepare("select * from kv").all()]);
+  const elsewhere = JSON.stringify([reply, logs, outcome.logs, db.prepare("select * from kv").all(), db.prepare("select * from secret_test").all()]);
   for (const value of Object.values(values)) assert.ok(!elsewhere.includes(value), `${value} leaked: ${elsewhere}`);
   assert.match(String(reply[2]), /^my key is camel-secret-STRIPE_KEY-[0-9a-f]{24} CLIENT_ID,CLIENT_SECRET,STRIPE_KEY$/);
   assert.match(logs[0]!, /\[hidden: secret STRIPE_KEY\]/);

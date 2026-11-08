@@ -2847,5 +2847,9 @@
   "Search roles": "Rollen suchen",
   "Type a time like 30s, 10m, 2h or 1d.": "Gib eine Zeit wie 30s, 10m, 2h oder 1d ein.",
   "Unavailable ({id})": "Nicht verfügbar ({id})",
-  "Up to {count}.": "Bis zu {count}."
+  "Up to {count}.": "Bis zu {count}.",
+  "Add the hosts this secret is for": "Füge die Hosts hinzu, für die dieses Geheimnis bestimmt ist",
+  "Hosts (comma-separated)": "Hosts (durch Kommas getrennt)",
+  "Use hostnames like api.stripe.com or *.example.com": "Verwende Hostnamen wie api.stripe.com oder *.example.com",
+  "Leave the value blank to keep it": "Lass den Wert leer, um ihn beizubehalten"
 }

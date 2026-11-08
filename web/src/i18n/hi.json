@@ -2847,5 +2847,9 @@
   "Search roles": "रोल खोजें",
   "Type a time like 30s, 10m, 2h or 1d.": "30s, 10m, 2h या 1d जैसा समय लिखें।",
   "Unavailable ({id})": "उपलब्ध नहीं ({id})",
-  "Up to {count}.": "अधिकतम {count}।"
+  "Up to {count}.": "अधिकतम {count}।",
+  "Add the hosts this secret is for": "वे होस्ट जोड़ें जिनके लिए यह सीक्रेट है",
+  "Hosts (comma-separated)": "होस्ट (कॉमा से अलग करें)",
+  "Use hostnames like api.stripe.com or *.example.com": "api.stripe.com या *.example.com जैसे होस्टनाम इस्तेमाल करें",
+  "Leave the value blank to keep it": "मौजूदा मान रखने के लिए मान खाली छोड़ें"
 }

@@ -101,11 +101,11 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   assert.deepEqual((await api(ana, "GET", `/api/bots/${bot}/secrets`)).body, { secrets: [], max: 25, available: true });
 
   // Added on its page: checked, sealed, and only its name comes back.
-  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/stripe-key`, { value: KEY })).body.error.code, "invalid_name");
-  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { value: "ab" })).body.error.code, "invalid_value");
-  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { value: "one\ntwo" })).body.error.code, "invalid_value");
-  assert.equal((await api(bo, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { value: KEY })).status, 404);
-  const saved = await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { value: ` ${KEY}\n` });
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/stripe-key`, { hosts: ["127.0.0.1"], value: KEY })).body.error.code, "invalid_name");
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["127.0.0.1"], value: "ab" })).body.error.code, "invalid_value");
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["127.0.0.1"], value: "one\ntwo" })).body.error.code, "invalid_value");
+  assert.equal((await api(bo, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["127.0.0.1"], value: KEY })).status, 404);
+  const saved = await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["127.0.0.1"], value: ` ${KEY}\n` });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.name, "STRIPE_KEY");
   assert.ok(!JSON.stringify(saved.body).includes(KEY));
@@ -120,11 +120,31 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   await assert.rejects(store.values(bot, ["OTHER"]), /does not open/);
   await pool().query("delete from bot_secrets where bot = $1 and name = 'OTHER'", [bot]);
   assert.deepEqual(await store.values(bot, ["STRIPE_KEY", "NOPE"]), { STRIPE_KEY: KEY });
+  assert.deepEqual(saved.body.hosts, ["127.0.0.1"]);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["*"] })).status, 400);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: [] })).status, 400);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["127.0.0.1", "api.stripe.com"] })).status, 200);
+  assert.equal((await store.values(bot, ["STRIPE_KEY"])).STRIPE_KEY, KEY);
+  // NULL is the migration default for legacy rows; warn once per bot across events.
+  await pool().query("update bot_secrets set hosts = null where bot = $1", [bot]);
+  const warnings: unknown[][] = [];
+  const warn = console.warn;
+  console.warn = (...args) => { warnings.push(args); };
+  try {
+    for (let n = 0; n < 2; n++) {
+      const event = new EventSecrets(store.host(bot));
+      const standIns = await event.load();
+      await event.fill({ url: "https://legacy.example", body: standIns.STRIPE_KEY });
+    }
+  } finally { console.warn = warn; }
+  assert.equal(warnings.length, 1);
+  assert.ok(!JSON.stringify(warnings).includes(KEY));
+  await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["127.0.0.1"] });
   // At most 25.
-  for (let index = 1; index < 25; index++) assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_${index}`, { value: `value-${index}` })).status, 200);
-  assert.deepEqual([(await api(ana, "PUT", `/api/bots/${bot}/secrets/ONE_TOO_MANY`, { value: "value-26" })).status], [409]);
+  for (let index = 1; index < 25; index++) assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_${index}`, { hosts: ["127.0.0.1"], value: `value-${index}` })).status, 200);
+  assert.deepEqual([(await api(ana, "PUT", `/api/bots/${bot}/secrets/ONE_TOO_MANY`, { hosts: ["127.0.0.1"], value: "value-26" })).status], [409]);
   // A new value for one set is no new secret.
-  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_1`, { value: "value-1b" })).status, 200);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/KEY_1`, { hosts: ["127.0.0.1"], value: "value-1b" })).status, 200);
   for (let index = 1; index < 25; index++) assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/secrets/KEY_${index}`)).status, 204);
   assert.equal((await api(ana, "DELETE", `/api/bots/${bot}/secrets/KEY_1`)).status, 404);
 
@@ -132,23 +152,23 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   const bots = (await call("list_bots", {})).value.bots as Array<{ id: string; secrets?: string[] }>;
   assert.deepEqual(bots.find(entry => entry.id === bot)?.secrets, ["STRIPE_KEY"]);
   // One set already is done at once; another is asked for with a card to the bot's page.
-  assert.deepEqual((await call("request_bot_secret", { bot, name: "STRIPE_KEY" }, { key: "s-0" })).value, { done: true, name: "STRIPE_KEY" });
-  assert.match(String((await call("request_bot_secret", { bot, name: "twitch key" }, { key: "s-1" })).value), /upper-case/);
-  const { asked } = await call("request_bot_secret", { bot, name: "TWITCH_CLIENT_SECRET" }, { key: "s-2" });
-  assert.equal(asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=TWITCH_CLIENT_SECRET`);
+  assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["127.0.0.1"], name: "STRIPE_KEY" }, { key: "s-0" })).value, { done: true, name: "STRIPE_KEY" });
+  assert.match(String((await call("request_bot_secret", { bot, hosts: ["127.0.0.1"], name: "twitch key" }, { key: "s-1" })).value), /upper-case/);
+  const { asked } = await call("request_bot_secret", { bot, hosts: ["127.0.0.1"], name: "TWITCH_CLIENT_SECRET" }, { key: "s-2" });
+  assert.equal(asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=TWITCH_CLIENT_SECRET&hosts=127.0.0.1`);
   assert.equal(asked?.message, "Add TWITCH_CLIENT_SECRET for @payments");
   const input = camelRun.ask(identity.agent, { kind: "url", message: asked!.message, detail: { url: asked!.url!, origin: publicUrl }, audience: [USERS.ana.id] });
   // Another secret saved answers nothing; this one answers the card, as the owner, with nothing in it.
-  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/OTHER_KEY`, { value: "other-value" })).status, 200);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/OTHER_KEY`, { hosts: ["127.0.0.1"], value: "other-value" })).status, 200);
   assert.equal(input.state, "pending");
-  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/TWITCH_CLIENT_SECRET`, { value: "twitch-secret-value" })).status, 200);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/TWITCH_CLIENT_SECRET`, { hosts: ["127.0.0.1"], value: "twitch-secret-value" })).status, 200);
   assert.equal(input.state, "answered");
   assert.deepEqual(input.answer?.by, { via: "api", from: { id: USERS.ana.id } });
   assert.equal(input.answer?.content, undefined);
-  assert.deepEqual((await call("request_bot_secret", { bot, name: "TWITCH_CLIENT_SECRET" }, { key: "s-2", answer: { action: "accept" } })).value, { done: true, name: "TWITCH_CLIENT_SECRET" });
+  assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["127.0.0.1"], name: "TWITCH_CLIENT_SECRET" }, { key: "s-2", answer: { action: "accept" } })).value, { done: true, name: "TWITCH_CLIENT_SECRET" });
   // Declined: done false.
-  assert.ok((await call("request_bot_secret", { bot, name: "GEMINI_KEY" }, { key: "s-3" })).asked);
-  assert.deepEqual((await call("request_bot_secret", { bot, name: "GEMINI_KEY" }, { key: "s-3", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
+  assert.ok((await call("request_bot_secret", { bot, hosts: ["127.0.0.1"], name: "GEMINI_KEY" }, { key: "s-3" })).asked);
+  assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["127.0.0.1"], name: "GEMINI_KEY" }, { key: "s-3", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
   // No value ever reached camelRun.
   for (const value of [KEY, "twitch-secret-value", "other-value"]) assert.ok(!JSON.stringify(camelRun.calls).includes(value));
 

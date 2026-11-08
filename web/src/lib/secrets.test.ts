@@ -9,3 +9,9 @@ describe("secretName", () => {
     expect(secretName("x".repeat(50))).toHaveLength(40);
   });
 });
+
+import { normalizeSecretHosts } from "@shared/secret-hosts";
+it("validates comma-separated hosts for the secret form", () => {
+  expect(normalizeSecretHosts("api.stripe.com, *.example.com".split(","))).toEqual(["api.stripe.com", "*.example.com"]);
+  for (const text of ["", "*", "api.stripe.com,", "https://api.stripe.com", "api.stripe.com:443"]) expect(() => normalizeSecretHosts(text.split(","))).toThrow();
+});

@@ -224,6 +224,7 @@ function Page({ bot }: { bot: Bot }) {
                 setAdding(true);
               }}
               secret={search.secret}
+              secretHosts={search.hosts}
             />
           </TabsContent>
         </Tabs>

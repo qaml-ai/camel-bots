@@ -45,6 +45,7 @@ export interface MockBot {
   helloTold?: HelloAction[];
   /** Its secrets: name → when set (the mock keeps no value). */
   secrets?: Record<string, string>;
+  secretHosts?: Record<string, string[]>;
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */

@@ -1,7 +1,7 @@
 /**
  * Bots' secrets (ctx.secrets): API keys and tokens an owner adds on the bot's page, for its code to send in ctx.fetch.
  * Each value is sealed by the vault (src/discord/vault.ts: KMS in production), bound to its bot and name, in
- * bot_secrets (migrations/140). Only names leave here for the web app and camel-builder; a value is opened only for an
+ * bot_secrets (migrations/140). Only names and hosts leave here for the web app and camel-builder; a value is opened only for an
  * event's ctx.fetch that carries its stand-in (src/runtime/secrets.ts), and never enters the sandbox.
  *
  * Nothing else keeps them: not the bot's database, its versions, its exports, its logs or camel-builder's chat.
@@ -11,6 +11,7 @@
 import type { Db } from "../db.ts";
 import type { TokenVault } from "../discord/vault.ts";
 import type { BotHost } from "../types.ts";
+import { normalizeSecretHosts } from "../shared/secret-hosts.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
 export const SECRET_LIMITS = Object.freeze({
@@ -44,17 +45,21 @@ export function secretNameProblem(name: string): string | null {
   return null;
 }
 
-export interface SecretListing { name: string; updatedAt: string }
+export interface SecretListing { name: string; hosts: string[] | null; updatedAt: string }
 
 /** The bot's page with its Secrets open on `name` (web/src/router.tsx: `tab=settings&secret=`), where the owner adds it. */
-export const secretPageUrl = (publicUrl: string, bot: string, name: string) =>
-  new URL(`/bots/${encodeURIComponent(bot)}?tab=settings&secret=${encodeURIComponent(name)}`, publicUrl).toString();
+export const secretPageUrl = (publicUrl: string, bot: string, name: string, hosts?: string[]) => {
+  const url = new URL(`/bots/${encodeURIComponent(bot)}?tab=settings&secret=${encodeURIComponent(name)}`, publicUrl);
+  if (hosts) url.searchParams.set("hosts", hosts.join(","));
+  return url.toString();
+};
 
 const sealKey = (bot: string, name: string) => `secret:${bot}:${name}`;
 
 export class BotSecrets {
   readonly #db: Db;
   readonly #vault: TokenVault;
+  readonly #warned = new Set<string>();
 
   constructor(options: { db: Db; vault: TokenVault }) {
     this.#db = options.db;
@@ -76,10 +81,10 @@ export class BotSecrets {
     return found;
   }
 
-  /** Names and when each was last set, for the bot's page. */
+  /** Names, allowed hosts and when each was last set, for the bot's page. */
   async list(bot: string): Promise<SecretListing[]> {
-    const { rows } = await this.#db.query("select name, updated_at from bot_secrets where bot = $1 order by name", [bot]);
-    return rows.map(row => ({ name: row.name, updatedAt: (row.updated_at as Date).toISOString() }));
+    const { rows } = await this.#db.query("select name, hosts, updated_at from bot_secrets where bot = $1 order by name", [bot]);
+    return rows.map(row => ({ name: row.name, hosts: row.hosts, updatedAt: (row.updated_at as Date).toISOString() }));
   }
 
   /** The values of these names that are set; others are left out. */
@@ -90,10 +95,16 @@ export class BotSecrets {
     return Object.fromEntries(opened);
   }
 
-  /** Add a secret, or replace its value. */
-  async set(bot: string, name: string, value: string): Promise<SecretListing> {
+  /** Add a bound secret, replace its value, or update only its hosts. */
+  async set(bot: string, name: string, value: string | undefined, hosts: string[]): Promise<SecretListing> {
     const problem = secretNameProblem(name);
     if (problem) throw new SecretError("invalid_name", problem);
+    try { hosts = normalizeSecretHosts(hosts); } catch (error) { throw new SecretError("invalid_hosts", (error as Error).message); }
+    if (value === undefined) {
+      const { rows: [row] } = await this.#db.query("update bot_secrets set hosts = $3, updated_at = now() where bot = $1 and name = $2 returning name, hosts, updated_at", [bot, name, hosts]);
+      if (!row) throw new SecretError("invalid_value", "Give the new secret a value");
+      return { name: row.name, hosts: row.hosts, updatedAt: (row.updated_at as Date).toISOString() };
+    }
     // Pasted keys often carry a newline or spaces at an end; none belongs in a header.
     const clean = value.trim();
     if (clean.length < SECRET_LIMITS.valueMinLength) throw new SecretError("invalid_value", `A secret's value is at least ${SECRET_LIMITS.valueMinLength} characters`);
@@ -102,16 +113,16 @@ export class BotSecrets {
     const sealed = await this.#vault.seal(sealKey(bot, name), clean);
     // A new name only while there is room; a set one is replaced.
     const { rows: [row] } = await this.#db.query(`
-      insert into bot_secrets (bot, name, sealed)
-      select $1, $2, $3 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
+      insert into bot_secrets (bot, name, sealed, hosts)
+      select $1, $2, $3, $5 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
         or (select count(*) from bot_secrets where bot = $1) < $4
-      on conflict (bot, name) do update set sealed = excluded.sealed, updated_at = now()
-      returning name, updated_at`, [bot, name, sealed, SECRET_LIMITS.count]);
+      on conflict (bot, name) do update set sealed = excluded.sealed, hosts = excluded.hosts, updated_at = now()
+      returning name, hosts, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts]);
     if (!row) {
       limitHit("secrets", bot, null, SECRET_LIMITS.count);
       throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);
     }
-    return { name: row.name, updatedAt: (row.updated_at as Date).toISOString() };
+    return { name: row.name, hosts: row.hosts, updatedAt: (row.updated_at as Date).toISOString() };
   }
 
   /** Whether there was one to remove. */
@@ -126,6 +137,14 @@ export class BotSecrets {
 
   /** BotHost.secrets for one bot. */
   host(bot: string): NonNullable<BotHost["secrets"]> {
-    return { names: () => this.names(bot), values: names => this.values(bot, names) };
+    return {
+      names: () => this.names(bot), values: names => this.values(bot, names),
+      hosts: async () => Object.fromEntries((await this.list(bot)).map(secret => [secret.name, secret.hosts])),
+      warnUnbound: () => {
+        if (this.#warned.has(bot)) return;
+        this.#warned.add(bot);
+        console.warn(`Bot ${bot} used an unbound secret. Add the hosts this secret is for in Settings → Secrets.`);
+      },
+    };
   }
 }

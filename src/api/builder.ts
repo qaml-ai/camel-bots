@@ -53,6 +53,7 @@ import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { recordBuilderSpend } from "../ops/spend.ts";
 import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
+import { normalizeSecretHosts } from "../shared/secret-hosts.ts";
 import { SECRET_LIMITS, secretNameProblem, secretPageUrl } from "../app/bot-secrets.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
@@ -1871,7 +1872,7 @@ export class Builder {
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
     if (!row) return false;
     const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && typeof entry.detail?.url === "string" && entry.detail.url.split("&hosts=")[0] === page);
     if (!input) return false;
     await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
     return true;
@@ -1882,8 +1883,9 @@ export class Builder {
    * camel bots only (sealed), never the chat or the model. The page answers the call once it is set (secretAdded); the
    * call made again says so. One set already is done at once, unless `replace` asks for a new value.
    */
-  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; replace?: boolean | undefined }, context: ToolContext) {
+  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; hosts: string[]; replace?: boolean | undefined }, context: ToolContext) {
     const { bots } = this.config;
+    const hosts = normalizeSecretHosts(args.hosts);
     const problem = secretNameProblem(args.name);
     if (problem) throw new Error(problem);
     const found = await this.botFor(caller.owner, args.bot);
@@ -1894,7 +1896,7 @@ export class Builder {
     if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
       throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
     }
-    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name), `Add ${args.name} for @${found.name}`);
+    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name, hosts), `Add ${args.name} for @${found.name}`);
     if (await set()) return { done: true, name: args.name };
     if (!accepted) return { done: false, reason: "The person chose not to add it now" };
     throw new Error(`${args.name} wasn't added: the person closed the card first`);
@@ -3386,6 +3388,7 @@ export class Builder {
         input: schema.Object({
           bot,
           name: schema.String({ description: "As the code reads it: ctx.secrets.NAME" }),
+          hosts: schema.Array(schema.String(), { minItems: 1, description: "Hostnames this secret is for, such as api.stripe.com or *.example.com; ctx.fetch refuses other hosts." }),
           replace: schema.Optional(schema.Boolean({ description: "Ask for a new value of one already set (it was wrong, or reset)" })),
         }),
         timeoutMs: 60_000,

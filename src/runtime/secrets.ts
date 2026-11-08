@@ -12,6 +12,7 @@
  * (ctx.crypto.hmac, which returns the digest alone), once each in the event.
  */
 
+import { secretHostMatches } from "../shared/secret-hosts.ts";
 import { randomBytes } from "node:crypto";
 import type { BotHost } from "../types.ts";
 
@@ -88,6 +89,14 @@ export class EventSecrets {
       if (basic) this.#found(basic.decoded, wanted);
     }
     if (!wanted.size) return request;
+    const hostname = new URL(request.url).hostname;
+    const rules = await this.#host.hosts?.();
+    for (const name of wanted) {
+      if (rules && !Object.hasOwn(rules, name)) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);
+      const hosts = rules?.[name];
+      if (hosts == null) this.#host.warnUnbound?.();
+      else if (!hosts.some(rule => secretHostMatches(hostname, rule))) throw new Error(`secret ${name} is only for ${hosts.join(", ")}`);
+    }
     const missing = [...wanted].filter(name => !this.#values.has(name));
     if (missing.length) {
       const opened = await this.#host.values(missing);
