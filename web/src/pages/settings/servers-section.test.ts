@@ -30,8 +30,8 @@ const PIXEL = { id: "900000000000000004", name: "Pixel Pals" };
 test("mock: a managed server lists every bot there, with why the person may change it, and only server fields", async () => {
   const listed = await api.serverBots(DICE.id);
   expect(listed.guild).toEqual(DICE);
-  expect(listed.bots).toContainEqual(expect.objectContaining({ id: "bot_mochi", rights: "owner", hasServerSettings: true }));
-  expect(listed.bots).toContainEqual(expect.objectContaining({ name: "goblin-gm", rights: "manager", hasServerSettings: false }));
+  expect(listed.bots).toContainEqual(expect.objectContaining({ id: "bot_mochi", rights: "owner", hasPage: true }));
+  expect(listed.bots).toContainEqual(expect.objectContaining({ name: "goblin-gm", rights: "manager", hasPage: true }));
   const view = await api.serverBotSettings(DICE.id, "bot_mochi");
   expect(view.guild).toBe(DICE.id);
   expect(view.guilds).toEqual([{ id: DICE.id, name: DICE.name }]);
@@ -66,14 +66,47 @@ test("the view lists the servers they manage, the bots in one, and opens a bot's
   expect(list).toContain("Bots in Dice Goblins");
   expect(list).toContain("mochi");
   expect(list).toContain("Your bot");
-  expect(list).toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*goblin-gm(?:(?!<\/button>).)*No server settings/);
+  expect(list).toContain("goblin-gm");
+  expect(list).not.toMatch(/<button[^>]* disabled(?:=|>)/);
 
   const settings: BotConfigView = await api.serverBotSettings(DICE.id, "bot_mochi");
   const mochi = bots.bots.find(bot => bot.id === "bot_mochi")!;
-  const form = render(createElement(BotServerSettings, { guild: DICE, bot: mochi, onBack: () => {} }), client => client.setQueryData(keys.serverSettings(DICE.id, "bot_mochi"), settings));
+  const form = render(createElement(BotServerSettings, { guild: DICE, bot: mochi, onBack: () => {} }), client => {
+    client.setQueryData(keys.serverSettings(DICE.id, "bot_mochi"), settings);
+    client.setQueryData(keys.pages("bot_mochi", DICE.id, false), [{ id: "index", title: "Settings" }]);
+    client.setQueryData(keys.page("bot_mochi", "index", DICE.id, false), { tree: { v: 1, id: "index", title: { lit: "Settings" }, access: "guildAdmin", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "test", root: { t: "Page", c: [{ t: "Settings" }] } }, version: 1, config: {} });
+  });
   expect(form).toContain("mochi in Dice Goblins");
   expect(form).toContain("Greeting");
   expect(form).toContain("Override Greeting for this server");
   expect(form).not.toContain("Owner note");
   expect(form).not.toContain("Preview");
+});
+
+
+test("a manager opens member pages, gets manager methods, and cannot change server context", async () => {
+  const scope = { guild: DICE.id, preview: false };
+  const pages = await api.botPages("b00000000000000aa", scope);
+  expect(pages.map(page => page.id)).toEqual(["index", "tickets"]);
+  const page = await api.botPage("b00000000000000aa", "index", scope);
+  expect(page.tree.methods).toContain("resetWeek");
+  expect(page.tree.data).toHaveLength(2);
+  await expect(api.botPages("b00000000000000aa", { ...scope, guild: PIXEL.id })).rejects.toMatchObject({ status: 404 });
+  await expect(api.botPages("b00000000000000aa", { ...scope, preview: true })).rejects.toMatchObject({ status: 404 });
+});
+
+test("someone without server management cannot open even the member page from settings", async () => {
+  await loadApi("looks&mockPageViewer=member");
+  await expect(api.botPage("b00000000000000aa", "index", { guild: DICE.id, preview: false })).rejects.toMatchObject({ status: 403 });
+  expect((await api.serverBots(DICE.id)).bots.some(bot => bot.id === "b00000000000000aa")).toBe(false);
+});
+
+test("a bot without ui has the generated Settings tree", async () => {
+  const scope = { guild: DICE.id, preview: false };
+  const bots = await api.serverBots("900000000000000001");
+  const plain = bots.bots.find(bot => bot.id !== "bot_mochi" && bot.rights === "owner");
+  expect(plain).toBeDefined();
+  const page = await api.botPage(plain!.id, "index", { ...scope, guild: "900000000000000001" });
+  expect(page.tree.root.c).toEqual([{ t: "Settings" }]);
+  expect(page.tree.access).toBe("guildAdmin");
 });

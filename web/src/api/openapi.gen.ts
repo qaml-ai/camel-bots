@@ -3297,8 +3297,8 @@ export interface components {
              * @enum {string}
              */
             rights: "owner" | "manager";
-            /** @description Whether its released manifest has server fields (config fields without scope "bot") */
-            hasServerSettings: boolean;
+            /** @description Whether the viewer can open a released page in this server */
+            hasPage: boolean;
         };
         ServerBots: {
             guild: {

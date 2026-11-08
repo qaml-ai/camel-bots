@@ -1,4 +1,4 @@
-import { prunePage, type PageTree } from "@shared/pages";
+import { prunePage, type PageTree, type PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
@@ -10,6 +10,8 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  * Live and preview keep separate data, as the server's do. `?pagesFail=top` (or `week`, a comma list) makes those
  * data fail the way a throwing handler does, and `?pagesFail=*` every one, for the error states.
  */
+
+const ITEM_ACCESS = { data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin" }, methods: { resetWeek: "guildAdmin", close: "guildAdmin" } } as const;
 
 const MINUTE = 60_000;
 interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
@@ -39,13 +41,13 @@ const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const SETTINGS_ONLY: PageTree = {
-  v: 1, id: "index", title: { lit: "Settings" }, access: "owner", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-generated",
+  v: 1, id: "index", title: { lit: "Settings" }, access: "guildAdmin", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-generated",
   root: { t: "Page", p: { title: { lit: "Settings" } }, c: [{ t: "Settings" }] },
 };
 
 /** The pages a bot has. */
 function pagesOf(bot: string): Array<{ id: string; title: string; tree: PageTree }> {
-  if (bot !== "bot_mochi") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
+  if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   return [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -85,24 +87,25 @@ function checkVersion(scope: PageScope, version: number) {
 }
 
 export const mockPages = {
-  list(bot: string): BotPageSummary[] {
-    return pagesOf(bot).map(({ id, title }) => ({ id, title }));
+  list(bot: string, viewer: PageViewer = "owner"): BotPageSummary[] {
+    return pagesOf(bot).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS)).map(({ id, title }) => ({ id, title }));
   },
-  page(bot: string, id: string, scope: PageScope): BotPageView {
+  page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
     const found = pagesOf(bot).find(page => page.id === id);
     if (!found) throw new ApiError(404, "not_found", "That page isn't here anymore.");
-    const tree = prunePage(found.tree, "owner");
+    const tree = prunePage(found.tree, viewer, ITEM_ACCESS);
     if (!tree) throw new ApiError(403, "forbidden", "You no longer have access");
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
       ...(scope.preview ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
     };
   },
-  data(request: PageDataRequest): PageDataResult[] {
+  data(request: PageDataRequest, viewer: PageViewer = "owner"): PageDataResult[] {
     checkVersion(request, request.version);
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
+        if (viewer === "member" && !["top", "week"].includes(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
@@ -110,16 +113,17 @@ export const mockPages = {
       }
     });
   },
-  call(bot: string, request: PageCallRequest): PageCallResponse {
+  call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
     checkVersion(request, request.version);
+    if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
     if (done) return done;
     let result: unknown;
-    if (bot === "bot_mochi" && request.method === "resetWeek") {
+    if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };
-    } else if (bot === "bot_mochi" && request.method === "close") {
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "close") {
       if (typeof request.args.id !== "string") throw new ApiError(400, "invalid_request", 'close: "id" must be a string');
       if (!book.tickets.some(ticket => ticket.id === request.args.id)) throw new ApiError(404, "not_found", `No open ticket ${request.args.id}`);
       book.tickets = book.tickets.filter(ticket => ticket.id !== request.args.id);

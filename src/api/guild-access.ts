@@ -1,3 +1,4 @@
+import { mayAccess, type PageTree } from "../shared/pages/tree.ts";
 import { BotConfig, configGuilds, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
 import type { Db } from "../db.ts";
 import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -16,7 +17,7 @@ import { managesGuild, type ListedGuild } from "./signup-context.ts";
 export type GuildRights = "owner" | "manager" | "none";
 
 /** A bot in a server, as that server's managers see it: never its code, logs, secrets, billing or other servers. */
-export interface ServerBot { id: string; name: string; avatarEmoji: string | null; rights: "owner" | "manager"; hasServerSettings: boolean }
+export interface ServerBot { id: string; name: string; avatarEmoji: string | null; rights: "owner" | "manager"; hasPage: boolean }
 
 const GUILD_ID = /^\d{15,21}$/;
 /** Seconds to wait before asking again when Discord could not say what the person manages. */
@@ -136,8 +137,8 @@ export class GuildAccess {
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
     const visible = managing ? installed : owned;
     if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
-    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null }>(`
-      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config
+    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null }>(`
+      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages
       from app_bots o join discord_bots d on d.bot = o.bot
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot)]);
@@ -146,7 +147,9 @@ export class GuildAccess {
       bots: rows.map(row => ({
         id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
         rights: visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "manager",
-        hasServerSettings: Object.values(row.config ?? {}).some(isServerField),
+        hasPage: row.pages?.length
+          ? row.pages.some(page => mayAccess(visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "guildAdmin", page.access))
+          : Object.values(row.config ?? {}).some(isServerField),
       })),
     };
   }

@@ -13,14 +13,14 @@ async function load(search = "?mock=seeded&fast") {
 beforeEach(() => load());
 afterEach(() => vi.unstubAllGlobals());
 
-const live = { guild: "900000000000000001", preview: false };
+const live = { guild: "900000000000000002", preview: false };
 const rows = (results: PageDataResult[]) => { const r = results[0]!; if (!r.ok) throw new Error(r.error.message); return r.value as Array<{ user_id: string; points: number }>; };
 const fetchTop = async (scope = live, version = 1, limit?: number) => rows(await api.botPageData("bot_mochi", { ...scope, version, fetches: [{ name: "top", args: limit ? { limit } : {} }] }));
 
 describe("the mock's pages", () => {
   test("bot_mochi has the doc's two pages; any other bot has only its Settings", async () => {
     expect(await api.botPages("bot_mochi", live)).toEqual([{ id: "index", title: "Leaderboard" }, { id: "tickets", title: "Tickets" }]);
-    const generated = await api.botPage("bot_quizzy", "index", live);
+    const generated = await api.botPage("bot_quizzy", "index", { ...live, guild: "900000000000000001" });
     expect(generated.tree.root.c).toEqual([{ t: "Settings" }]);
   });
 

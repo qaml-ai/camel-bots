@@ -12,7 +12,7 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     problems.push({ file: entries[PAGE_LIMITS.pages][0], line: 1, message: `A bot can have at most ${PAGE_LIMITS.pages} pages; combine or remove pages.` });
     return { pages, problems, warnings };
   }
-  if (!entries.length) entries.push(["ui/index.tsx", 'import { Page, Settings } from "@camel/ui"; export default (<Page title="Settings"><Settings /></Page>);']);
+  if (!entries.length) entries.push(["ui/index.tsx", 'import { Page, Settings } from "@camel/ui"; export default (<Page title="Settings" access="guildAdmin"><Settings /></Page>);']);
   for (const [path, source] of entries) {
     // P2 has already validated these closed JSON schemas. The compiler accepts an open schema record.
     const result = compilePage(path, source, {

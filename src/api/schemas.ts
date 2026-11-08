@@ -616,7 +616,7 @@ export const SetBotConfig = ConfigPatchSchema.meta({ id: "SetBotConfig" });
 export const ConfigurableBot = z.object({
   id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(),
   rights: z.enum(["owner", "manager"]).describe("owner: the caller owns the bot; manager: they manage this server"),
-  hasServerSettings: z.boolean().describe("Whether its released manifest has server fields (config fields without scope \"bot\")"),
+  hasPage: z.boolean().describe("Whether the viewer can open a released page in this server"),
 }).meta({ id: "ConfigurableBot" });
 export const ServerBots = z.object({ guild: z.object({ id: snowflake, name: z.string() }), bots: z.array(ConfigurableBot) }).meta({ id: "ServerBots" });
 export const ConfigChannel = z.object({

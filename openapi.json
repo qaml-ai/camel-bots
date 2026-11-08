@@ -10828,9 +10828,9 @@
             ],
             "description": "owner: the caller owns the bot; manager: they manage this server"
           },
-          "hasServerSettings": {
+          "hasPage": {
             "type": "boolean",
-            "description": "Whether its released manifest has server fields (config fields without scope \"bot\")"
+            "description": "Whether the viewer can open a released page in this server"
           }
         },
         "required": [
@@ -10838,7 +10838,7 @@
           "name",
           "avatarEmoji",
           "rights",
-          "hasServerSettings"
+          "hasPage"
         ]
       },
       "ServerBots": {

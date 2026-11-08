@@ -572,6 +572,13 @@ problems use the existing bundle problem's `file` field internally; the builder'
 not a page uses it.
 
 `bot_versions.pages` stores an array of compiled trees, ordered by source path. A bot without page files gets an
-owner-only `index` page titled "Settings", containing `Settings`. Older versions have NULL pages; rollback copies
+manager-accessible `index` page titled "Settings", containing `Settings`. Older versions have NULL pages; rollback copies
 that absence without recompiling historical sources. Rendering that legacy fallback belongs to the page API slice.
 The full source hash includes page files and excludes Markdown notes.
+
+### P6 server settings
+
+Server settings opens the released pages with a fixed server and the viewer’s current rights.
+The list uses `hasPage` for pages accessible to that viewer, including generated Settings pages.
+The generated page has `guildAdmin` access; Settings nodes use the server settings APIs.
+Discord Activities are on hold; this surface adds no Activity integration.

@@ -103,6 +103,7 @@ import { BOOK_CLUB, botView, camelIn, CHANNELS, countCall, fast, fitsRequest, GU
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+const pageViewerMode = new URLSearchParams(window.location.search).get("mockPageViewer");
 for (const id of state.dmTokenRequests ?? []) waitInDm(id);
 /** Ideas from links (`/new?idea=<id>`): the server's bot_ideas. `mockIdea` adds one. */
 const ideas = new Map<string, { prompt: string; botId: string | null }>();
@@ -157,23 +158,39 @@ function find(id: string): MockBot {
   return entry;
 }
 
+/** The mock enforces the same installed-server and management boundary as the page routes. */
+function pageViewer(id: string, scope: { guild: string | null; preview: boolean }): "owner" | "guildAdmin" {
+  if (scope.preview) { find(id); return "owner"; }
+  const guild = scope.guild;
+  const own = state.bots.find(entry => entry.bot.id === id);
+  if (own) {
+    if (!own.bot.bindings.some(binding => binding.guildId === guild)) throw new ApiError(404, "not_found", "This bot is not in that server");
+    return "owner";
+  }
+  if (!guild || !OTHER_BOTS[guild]?.some(bot => bot.id === id)) throw new ApiError(404, "not_found", "This bot is not in that server");
+  if (!GUILDS.some(server => server.id === guild && server.canManage) || pageViewerMode === "member")
+    throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
+  return "guildAdmin";
+}
+
 const configKey = (id: string, preview: boolean, guild: string | null = null) => `${id}:${preview}:${guild ?? "defaults"}`;
 function configRow(id: string, preview: boolean, guild: string | null = null): ConfigState {
   const key = configKey(id, preview, guild);
   let row = configViews.get(key);
   if (!row) {
-    row = { schema: id === "bot_mochi" ? exampleConfig : {}, overrides: {}, revision: 0, schemaVersion: preview ? `preview:${configGenerations.get(id) ?? 0}` : "1" };
+    row = { schema: id === "bot_mochi" || id === "b00000000000000aa" ? exampleConfig : {}, overrides: {}, revision: 0, schemaVersion: preview ? `preview:${configGenerations.get(id) ?? 0}` : "1" };
     configViews.set(key, row);
   }
   return row;
 }
 function configView(id: string, preview: boolean, guild: string | null = null): BotConfigView {
-  const entry = find(id);
-  const copy = preview ? mockServerCopy.view(state, entry).copying : null;
+  const entry = state.bots.find(entry => entry.bot.id === id);
+  if (!entry) pageViewer(id, { guild, preview });
+  const copy = preview ? mockServerCopy.view(state, entry!).copying : null;
   const guilds = preview
     ? [{ id: copy?.guild ?? "100000000000000000", name: copy?.name ?? "Test server" }]
-    : [...new Map(entry.bot.bindings.filter(binding => entry.bot.app ? appInServer(entry.bot.app.id, binding.guildId) : camelIn(state, binding.guildId))
-      .map(binding => [binding.guildId, { id: binding.guildId, name: binding.guildName }])).values()].sort((a, b) => a.name.localeCompare(b.name));
+    : entry ? [...new Map(entry.bot.bindings.filter(binding => entry.bot.app ? appInServer(entry.bot.app.id, binding.guildId) : camelIn(state, binding.guildId))
+      .map(binding => [binding.guildId, { id: binding.guildId, name: binding.guildName }])).values()].sort((a, b) => a.name.localeCompare(b.name)) : [{ id: guild!, name: GUILDS.find(server => server.id === guild)?.name ?? guild! }];
   if (guild !== null && !/^\d{15,21}$/.test(guild)) throw new ApiError(400, "invalid_request", "Choose a valid server for these settings");
   if (guild !== null && !guilds.some(server => server.id === guild)) throw new ApiError(404, "not_found", "This bot is not in that server");
   const base = configRow(id, preview), selected = guild === null ? base : configRow(id, preview, guild);
@@ -923,25 +940,21 @@ export const mockApi: Api = {
     const bound = new Set(find(id).bot.bindings.map((binding) => binding.channelId));
     return { ...reach, unheard: reach.unheard.filter((channel) => !bound.has(channel.channelId)) };
   },
-  async botPages(id) {
+  async botPages(id, scope) {
     await latency();
-    find(id);
-    return mockPages.list(id);
+    return mockPages.list(id, pageViewer(id, scope));
   },
   async botPage(id, page, scope) {
     await latency();
-    find(id);
-    return mockPages.page(id, page, scope);
+    return mockPages.page(id, page, scope, pageViewer(id, scope));
   },
   async botPageData(id, request) {
     await latency();
-    find(id);
-    return mockPages.data(request);
+    return mockPages.data(request, pageViewer(id, request));
   },
   async botPageCall(id, request) {
     await latency();
-    find(id);
-    return mockPages.call(id, request);
+    return mockPages.call(id, request, pageViewer(id, request));
   },
   async botConfig(id, preview = false, guild = null) {
     return configView(id, preview, guild);
@@ -975,11 +988,11 @@ export const mockApi: Api = {
   // Server managers' view (src/api/guild-access.ts): Rowan manages GUILDS with canManage; elsewhere, only their own bots.
   async serverBots(guildId) {
     await latency();
-    const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage);
+    const manages = GUILDS.some((guild) => guild.id === guildId && guild.canManage) && pageViewerMode !== "member";
     const guildName = [...GUILDS, BOOK_CLUB].find((guild) => guild.id === guildId)?.name ?? guildId;
     const own = state.bots.filter((entry) => entry.bot.bindings.some((binding) => binding.guildId === guildId) && configView(entry.bot.id, false).guilds.some((guild) => guild.id === guildId))
-      .map((entry) => ({ id: entry.bot.id, name: entry.bot.name, avatarEmoji: entry.bot.avatarEmoji, rights: "owner" as const, hasServerSettings: Object.values(configRow(entry.bot.id, false).schema).some(isServerField) }));
-    const others = manages ? (OTHER_BOTS[guildId] ?? []).map((other) => ({ id: other.id, name: other.name, avatarEmoji: other.emoji, rights: "manager" as const, hasServerSettings: false })) : [];
+      .map((entry) => ({ id: entry.bot.id, name: entry.bot.name, avatarEmoji: entry.bot.avatarEmoji, rights: "owner" as const, hasPage: mockPages.list(entry.bot.id).length > 0 }));
+    const others = manages ? (OTHER_BOTS[guildId] ?? []).map((other) => ({ id: other.id, name: other.name, avatarEmoji: other.emoji, rights: "manager" as const, hasPage: mockPages.list(other.id, "guildAdmin").length > 0 })) : [];
     if (!manages && !own.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
     return { guild: { id: guildId, name: guildName }, bots: [...own, ...others].sort((a, b) => a.name.localeCompare(b.name)) };
   },
