@@ -21,6 +21,8 @@ export const keys = {
   config: (id: string, preview: boolean, guild: string | null = null) => ["bots", id, "config", preview, guild] as const,
   serverBots: (guildId: string) => ["servers", guildId, "bots"] as const,
   serverSettings: (guildId: string, botId: string) => ["servers", guildId, "bots", botId, "settings"] as const,
+  /** A server's channels or roles for a bot's settings pickers (the test server's, for previews: `preview`). */
+  configTargets: (botId: string, guild: string, kind: "channels" | "roles" | "preview") => ["bots", botId, "config-targets", guild, kind] as const,
   secrets: (id: string) => ["bots", id, "secrets"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */

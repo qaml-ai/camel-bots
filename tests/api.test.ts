@@ -453,6 +453,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Its handlers are kept with it: routing reads the released version's.
   const handlersOf = async (version: number) => (await db.query("select handlers from bot_versions where bot = $1 and version = $2", [bot.id, version])).rows[0].handlers;
   assert.deepEqual(await handlersOf(1), ["command"]);
+  const v1Pages = (await db.query("select pages from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].pages;
+  assert.equal(v1Pages[0].id, "index");
+  assert.equal(v1Pages[0].root.c[0].t, "Settings");
   // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
   const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
   assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
@@ -826,6 +829,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     version: 3, label: null, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
   });
+  assert.deepEqual((await db.query("select pages from bot_versions where bot = $1 and version = 3", [bot.id])).rows[0].pages, v1Pages);
   const afterRollback = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.deepEqual([afterRollback.releasedVersion, afterRollback.draftChanged], [3, false]);
   const filesOf = async (path: string) => Object.fromEntries(await Promise.all((await call(ana, "GET", path)).body.map(async (file: { path: string }) =>
@@ -2443,4 +2447,183 @@ test("server managers read and change one server's settings of a bot installed t
   assert.equal(byOwner.status, 200, JSON.stringify(byOwner.body));
   assert.deepEqual((await audits()).at(-1), { actor: USERS.ana.id, actor_kind: "camel", actor_rights: "owner" });
   assert.equal((await call(ana, "GET", `/api/bots/${bot}/config?guild=${GUILD}`)).body.values.greeting, "from the owner", "one store behind both views");
+});
+
+test("channel and role settings: listing for the server's managers and its owner while in it, ids checked at save, deleted ones kept", { skip, timeout: 60_000 }, async t => {
+  // Ana owns the bot; she is in the server or not (`anaIn`). Bo's rights there are what Discord says now.
+  let anaIn = true;
+  let bo: { owner: boolean; permissions: bigint } | null = { owner: false, permissions: Permissions.MANAGE_GUILD };
+  const { node, discord, call, create, ana, bo: boCookie, db } = await appsNode(t, { member: user => user === "ana" ? anaIn ? { owner: false, permissions: 0n } : null : bo });
+  const FORUM = "200000000000000031", CATEGORY = "200000000000000032", VOICE = "200000000000000033", HIDDEN = "200000000000000034", NEWS = "200000000000000035", ELSEWHERE = "200000000000000099";
+  const STAFF = "800000000000000011", MEMBERS = "800000000000000012", BOT_ROLE = "800000000000000013";
+  // A private channel: @everyone can't view it, the app's role can. BOT_USER is the shared app's own Discord user.
+  const PRIVATE = "200000000000000036", BOT_USER = "700000000000000001";
+  let channelsDown = false, rolesDown = false, memberDown = false, generalGone = false;
+  const original = discord.handler;
+  discord.handler = async request => {
+    if (request.path === `/guilds/${GUILD}/channels` && request.headers.authorization === "Bot bot-token") {
+      if (channelsDown) return { status: 500, body: { message: "Internal Server Error" } };
+      return { body: [
+        ...(generalGone ? [] : [{ id: CHANNEL, name: "general", type: 0, position: 1, parent_id: CATEGORY }]),
+        { id: CATEGORY, name: "Chat", type: 4, position: 0 },
+        { id: NEWS, name: "news", type: 5, position: 2, parent_id: CATEGORY },
+        { id: FORUM, name: "ideas", type: 15, position: 3 },
+        { id: VOICE, name: "Lounge", type: 2, position: 4 },
+        // A channel the app can't view, as the gateway and (until 2026-11-16) REST sent one: never offered.
+        { id: HIDDEN, name: "___hidden___", type: 0, position: 5, flags: 1 << 17 },
+        { id: PRIVATE, name: "staff-only", type: 0, position: 6, permission_overwrites: [
+          { id: GUILD, type: 0, allow: "0", deny: String(Permissions.VIEW_CHANNEL) }, { id: BOT_ROLE, type: 0, allow: String(Permissions.VIEW_CHANNEL), deny: "0" },
+        ] },
+      ] };
+    }
+    if (request.path === "/users/@me" && request.headers.authorization === "Bot bot-token") return { body: { id: BOT_USER, username: "camel" } };
+    if (request.path === `/guilds/${GUILD}/members/${BOT_USER}` && request.headers.authorization === "Bot bot-token") {
+      return memberDown ? { status: 503, body: { message: "Service Unavailable" } } : { body: { roles: [BOT_ROLE] } };
+    }
+    if (request.path === `/guilds/${GUILD}/roles` && request.headers.authorization === "Bot bot-token") {
+      if (rolesDown) return { status: 503, body: { message: "Service Unavailable" } };
+      return { body: [
+        { id: GUILD, name: "@everyone", position: 0, permissions: "0" },
+        { id: MEMBERS, name: "Members", position: 1, permissions: "0", color: 0 },
+        { id: STAFF, name: "<b>Staff</b>", position: 3, permissions: "0", color: 0x3498db },
+        { id: BOT_ROLE, name: "camel", position: 2, permissions: "0", managed: true },
+      ] };
+    }
+    return original(request);
+  };
+  await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
+  const files = { "bot.ts": `export const manifest = { config: {
+    logChannel: { type: "channel", label: "Log channel", default: "", channelTypes: ["text", "announcement"] },
+    watched: { type: "channels", label: "Watched", default: [] },
+    staff: { type: "role", label: "Staff", default: "" },
+    pinged: { type: "roles", label: "Pinged", default: [] },
+    cooldown: { type: "duration", label: "Cooldown", default: 60000 },
+    greeting: { type: "text", label: "Greeting", default: "hello" }
+  } }; export default { async message() {} };` };
+  const v8 = new V8Exec({ prespawn: 0 });
+  t.after(() => v8.close());
+  const built = await import("../src/runtime/index.ts").then(m => m.bundleBot(files, "bot.ts", { pool: v8 }));
+  const bot = await create(ana, "pickers");
+  await node.release(bot, (await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers })).version);
+  await node.directory.bind(bot, GUILD, [CHANNEL]);
+  const base = `/api/servers/${GUILD}/bots/${bot}`;
+  const save = async (cookie: string, values: Record<string, unknown>) => {
+    const current = await call(cookie, "GET", `${base}/settings`);
+    assert.equal(current.status, 200, JSON.stringify(current.body));
+    return call(cookie, "PATCH", `${base}/settings`, { values, revision: current.body.revision, baseRevision: current.body.baseRevision, schemaVersion: current.body.schemaVersion });
+  };
+  t.mock.method(console, "error", () => {});
+
+  // Discord failing to list fails closed, with what happened; nothing is made up.
+  channelsDown = true;
+  assert.deepEqual(code(await call(ana, "GET", `${base}/channels`)), [502, "discord_error"]);
+  channelsDown = false;
+  rolesDown = true;
+  assert.deepEqual(code(await call(ana, "GET", `${base}/roles`)), [502, "discord_error"]);
+  // A save that names a new id can't be checked either: refused, not saved unchecked.
+  assert.deepEqual(code(await save(ana, { staff: STAFF })), [502, "discord_error"]);
+  // The view check failing (the app's roles, or its member, unread) hides a channel that denies View Channel to
+  // @everyone, rather than offering it; and that listing isn't kept, so the next read asks again.
+  const listedIds = async () => ((await call(ana, "GET", `${base}/channels`)).body.channels as Array<{ id: string }>).map(channel => channel.id);
+  assert.ok(!(await listedIds()).includes(PRIVATE), "roles unread: hidden");
+  assert.deepEqual(code(await save(ana, { logChannel: PRIVATE })), [400, "invalid_request"], "and not accepted at save");
+  rolesDown = false;
+  memberDown = true;
+  assert.ok(!(await listedIds()).includes(PRIVATE), "member unread: hidden");
+  assert.deepEqual(code(await save(ana, { logChannel: PRIVATE })), [400, "invalid_request"]);
+  memberDown = false;
+
+  // The owner in the server: every kind but threads, what the app can't view left out; roles without @everyone or managed ones.
+  const channels = await call(ana, "GET", `${base}/channels`);
+  assert.equal(channels.status, 200, JSON.stringify(channels.body));
+  // In Discord's order: uncategorized first (the category among them), then under each category.
+  assert.deepEqual(channels.body.channels, [
+    { id: CATEGORY, name: "Chat", kind: "category", category: null },
+    { id: FORUM, name: "ideas", kind: "forum", category: null },
+    { id: VOICE, name: "Lounge", kind: "voice", category: null },
+    { id: PRIVATE, name: "staff-only", kind: "text", category: null },
+    { id: CHANNEL, name: "general", kind: "text", category: "Chat" },
+    { id: NEWS, name: "news", kind: "announcement", category: "Chat" },
+  ]);
+  assert.ok(!channels.body.channels.some((channel: { id: string }) => channel.id === HIDDEN));
+  const roles = await call(ana, "GET", `${base}/roles`);
+  assert.deepEqual(roles.body, { roles: [{ id: STAFF, name: "<b>Staff</b>", color: 0x3498db }, { id: MEMBERS, name: "Members", color: 0 }] });
+  // A manager who doesn't own it; anyone else is refused, as for the settings themselves.
+  assert.equal((await call(boCookie, "GET", `${base}/channels`)).status, 200);
+  bo = { owner: false, permissions: Permissions.MANAGE_CHANNELS };
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/channels`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
+  bo = null;
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
+  bo = { owner: false, permissions: Permissions.MANAGE_GUILD };
+  assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots/bot_absent/channels`)), [404, "not_found"]);
+
+  // Save-time checks: the id is that server's, of a kind the setting takes, and one the bot can see or choose.
+  for (const [values, why] of [
+    [{ logChannel: ELSEWHERE }, /isn't a channel of that server/],
+    [{ logChannel: FORUM }, /forum channel; choose a text or announcement/],
+    [{ logChannel: HIDDEN }, /isn't a channel of that server the bot can see/],
+    [{ watched: [CHANNEL, ELSEWHERE] }, /isn't a channel/],
+    [{ staff: GUILD }, /@everyone/],
+    [{ pinged: [BOT_ROLE] }, /isn't a role/],
+    [{ staff: "#staff" }, /id/],
+  ] as const) {
+    const refused = await save(ana, values);
+    assert.deepEqual(code(refused), [400, "invalid_request"], JSON.stringify(values));
+    assert.match(refused.body.error.message, why);
+  }
+  assert.equal((await db.query("select count(*)::int n from bot_guild_config_audit where bot = $1", [bot])).rows[0].n, 0);
+  const saved = await save(boCookie, { logChannel: CHANNEL, watched: [CHANNEL, VOICE], staff: STAFF, pinged: [MEMBERS, STAFF], cooldown: 7_200_000 });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.values, { logChannel: CHANNEL, watched: [CHANNEL, VOICE], staff: STAFF, pinged: [MEMBERS, STAFF], cooldown: 7_200_000, greeting: "hello" });
+  // The bot-wide layer can't hold one server's ids.
+  const defaults = await call(ana, "GET", `/api/bots/${bot}/config`);
+  assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${bot}/config`, { values: { logChannel: CHANNEL }, revision: defaults.body.revision, schemaVersion: defaults.body.schemaVersion })), [400, "invalid_request"]);
+
+  // The owner outside the server: no browsing, but non-picker fields and a pasted id the server checks still save.
+  anaIn = false;
+  assert.deepEqual(code(await call(ana, "GET", `${base}/channels`)), [403, "not_in_server"]);
+  assert.deepEqual(code(await call(ana, "GET", `${base}/roles`)), [403, "not_in_server"]);
+  assert.equal((await save(ana, { greeting: "from outside" })).status, 200);
+  assert.equal((await save(ana, { logChannel: NEWS })).status, 200, "a pasted id of that server");
+  assert.deepEqual(code(await save(ana, { logChannel: ELSEWHERE })), [400, "invalid_request"]);
+  // A channel of the wrong kind is refused without its name or kind: they can't browse that server's channels.
+  const wrongKind = await save(ana, { logChannel: FORUM });
+  assert.deepEqual(code(wrongKind), [400, "invalid_request"]);
+  assert.match(wrongKind.body.error.message, /isn't a text or announcement channel of that server/);
+  assert.ok(!/ideas|forum/.test(wrongKind.body.error.message), wrongKind.body.error.message);
+  const outsideView = await call(ana, "GET", `/api/bots/${bot}/config?guild=${GUILD}`);
+  const ownRoute = await call(ana, "PATCH", `/api/bots/${bot}/config?guild=${GUILD}`, { values: { logChannel: FORUM }, revision: outsideView.body.revision, baseRevision: outsideView.body.baseRevision, schemaVersion: outsideView.body.schemaVersion });
+  assert.ok(!/ideas|forum/.test(ownRoute.body.error.message), ownRoute.body.error.message);
+  // The owner's own route checks the same way.
+  const ownView = await call(ana, "GET", `/api/bots/${bot}/config?guild=${GUILD}`);
+  assert.deepEqual(code(await call(ana, "PATCH", `/api/bots/${bot}/config?guild=${GUILD}`, { values: { staff: BOT_ROLE }, revision: ownView.body.revision, baseRevision: ownView.body.baseRevision, schemaVersion: ownView.body.schemaVersion })), [400, "invalid_request"]);
+  anaIn = true;
+  // In the server, the owner's own route names it, as the manager's view does.
+  const insideView = await call(ana, "GET", `/api/bots/${bot}/config?guild=${GUILD}`);
+  const named = await call(ana, "PATCH", `/api/bots/${bot}/config?guild=${GUILD}`, { values: { logChannel: FORUM }, revision: insideView.body.revision, baseRevision: insideView.body.baseRevision, schemaVersion: insideView.body.schemaVersion });
+  assert.match(named.body.error.message, /#ideas is a forum channel/);
+
+  // The test server's channels and roles are the owner's alone.
+  assert.deepEqual(code(await call(boCookie, "GET", `/api/bots/${bot}/config/preview-targets`)), [404, "not_found"]);
+  const previewTargets = await call(ana, "GET", `/api/bots/${bot}/config/preview-targets`);
+  assert.equal(previewTargets.status, 200, JSON.stringify(previewTargets.body));
+  assert.ok(previewTargets.body.channels.some((entry: { name: string }) => entry.name === "try"));
+
+  // A channel deleted later keeps its stored id (the form shows it as unavailable); adding another id beside it still saves.
+  generalGone = true;
+  const kept = await call(ana, "GET", `${base}/settings`);
+  assert.deepEqual(kept.body.values.watched, [CHANNEL, VOICE]);
+  const added = await save(ana, { watched: [CHANNEL, VOICE, NEWS] });
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  assert.deepEqual(added.body.values.watched, [CHANNEL, VOICE, NEWS]);
+  // But a deleted channel is never newly chosen: a save asks Discord, whatever the pickers' copy still says.
+  assert.deepEqual(code(await save(ana, { logChannel: CHANNEL })), [400, "invalid_request"]);
+  // Listing is the bot's view, read once per app and server for a short while: names only, never rights.
+  const listings = discord.requests.filter(request => request.path === `/guilds/${GUILD}/channels`).length;
+  await call(ana, "GET", `${base}/channels`);
+  await call(boCookie, "GET", `${base}/channels`);
+  assert.ok(discord.requests.filter(request => request.path === `/guilds/${GUILD}/channels`).length - listings <= 1, "kept briefly per app and server");
+  bo = null;
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/channels`)), [403, "not_a_manager"], "a kept listing grants nothing");
 });

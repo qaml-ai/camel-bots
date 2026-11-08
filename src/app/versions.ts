@@ -1,9 +1,11 @@
 import type pg from "pg";
+import { transaction } from "../db.ts";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
 
 /** What a version was built from, and what its code has (all optional: scripts/release.ts keeps no source). */
 export interface VersionSource {
   sourceHash?: string;
+  pages?: BotVersion["pages"];
   /** The pinned camelRun snapshot of its sources (src/api/drafts.ts). */
   snapshot?: string;
   releasedBy?: string;
@@ -51,7 +53,7 @@ export class Versions {
     const load = this.get(bot, version).then(value => {
       if (!value) return null;
       freeze(value);
-      const bytes = 2 * (value.script.length + JSON.stringify(value.manifest).length);
+      const bytes = 2 * (value.script.length + JSON.stringify(value.manifest).length + (value.pages ? JSON.stringify(value.pages).length : 0));
       if (bytes <= this.maxBytes) {
         while (this.bundles.size && (this.bytes + bytes > this.maxBytes || this.bundles.size >= 256)) {
           const [oldest, entry] = this.bundles.entries().next().value!;
@@ -71,13 +73,32 @@ export class Versions {
    * Store a new version (the next number for the bot), with what it was built from when known: the hash of its sources,
    * their snapshot, who released it, the version a rollback copied, and its handlers.
    */
-  async create(bot: string, script: string, manifest: BotManifest, from: VersionSource = {}): Promise<BotVersion> {
-    const { rows } = await this.db.query(`
-      insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
-      values ($1, (select coalesce(max(version), 0) + 1 from bot_versions where bot = $1), $2, $3, $4, $5, $6, $7, $8, (select version from bot_releases where bot = $1), $9)
-      returning version, extract(epoch from created_at) * 1000 as created_at`,
-      [bot, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
-    return { bot, version: rows[0].version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+  async create(bot: string, script: string, manifest: BotManifest,
+    source: VersionSource | ((version: number) => Promise<VersionSource>) = {}): Promise<BotVersion> {
+    // Source preparation may call camelRun. Do it with no checked-out connection, and retry it with the
+    // actual number if another publisher wins. The source callback must reuse its snapshot on retries.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const version = (await this.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+      const from = typeof source === "function" ? await source(version) : source;
+      try {
+        const made = await transaction(this.db, async sql => {
+          await sql.query("select pg_advisory_xact_lock(hashtext('bot-versions:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
+          const next = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+          if (next !== version) return null;
+          const { rows } = await sql.query(`
+            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label, pages)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10, $11)
+            returning extract(epoch from created_at) * 1000 as created_at`,
+            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null, from.pages ? JSON.stringify(from.pages) : null]);
+          return { bot, version, script, manifest, ...(from.pages ? { pages: from.pages } : {}), ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+        });
+        if (made) return made;
+      } catch (error) {
+        const conflict = error as { code?: string; constraint?: string };
+        if (conflict.code !== "23505" || conflict.constraint !== "bot_versions_pkey" || attempt === 4) throw error;
+      }
+    }
+    throw new Error("The bot's version changed during all five publish attempts. Try publishing again.");
   }
 
   /**
@@ -113,9 +134,9 @@ export class Versions {
 
   async get(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db): Promise<BotVersion | null> {
     const { rows } = await client.query(`
-      select version, script, manifest, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
+      select version, script, manifest, pages, handlers, extract(epoch from created_at) * 1000 as created_at from bot_versions where bot = $1 and version = $2`, [bot, version]);
     const row = rows[0];
-    return row ? { bot, version: row.version, script: row.script, manifest: row.manifest, ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
+    return row ? { bot, version: row.version, script: row.script, manifest: row.manifest, ...(row.pages ? { pages: row.pages } : {}), ...(row.handlers ? { handlers: row.handlers } : {}), createdAt: Math.round(Number(row.created_at)) } : null;
   }
 
   /** The version the bot runs, or null when it has none released. */

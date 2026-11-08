@@ -333,6 +333,8 @@ the normal event limits.
 
 ## 5. Discord Activities
 
+**Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.
+
 ### What Discord gives us
 
 Researched 2026-11-08 at docs.discord.com/developers. discord.com/developers/docs now redirects there.
@@ -446,6 +448,9 @@ and closing after 10 min with a client reconnect.
   read results per instance, presence and cursors, optimistic updates, push without polling (Postgres `NOTIFY`), and a
   per-instance shared state API.
 
+
+**Decided (Miguel, 2026-11-08):** server members may call a write method in v1 only when the bot declares it `access: "member"`; `check` warns about each such method.
+
 ## 6. Builder
 
 - **The always-loaded prompt** is at its 18,500-character guard (tests/builder.test.ts:169). The only change there is to
@@ -558,3 +563,15 @@ in Discord with /camel page.
 
 Run P1, P2, P5 (on mocks) and A1 at the same time. Then P3 → P4. P6, P7, P8 and I1 can then run in parallel. A2–A4 come
 last.
+
+### P3 storage and validation notes
+
+P3 uses the same page compilation after bundling for draft checks, saved and draft previews, and releases. Page
+problems use the existing bundle problem's `file` field internally; the builder's existing mapping exposes it as
+`path`. Compiler warnings include the page path and line. Each member-access method adds one warning, whether or
+not a page uses it.
+
+`bot_versions.pages` stores an array of compiled trees, ordered by source path. A bot without page files gets an
+owner-only `index` page titled "Settings", containing `Settings`. Older versions have NULL pages; rollback copies
+that absence without recompiling historical sources. Rendering that legacy fallback belongs to the page API slice.
+The full source hash includes page files and excludes Markdown notes.

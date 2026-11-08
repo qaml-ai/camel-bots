@@ -6,13 +6,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
  * `closing`: while it says so (a draining node), every response says `Connection: close`, so the load balancer opens no
  * more requests on that socket, and the node closes it once the response is written rather than resetting it later.
  */
-export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20, closing }: { maxBodyBytes?: number | ((url: string) => number); closing?: () => boolean } = {}) {
+export function nodeListener(handler: (request: Request) => Promise<Response>, { maxBodyBytes = 1 << 20, closing }: { maxBodyBytes?: number | ((url: string, headers: Headers) => number); closing?: () => boolean } = {}) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
+      const headers = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
       const chunks: Buffer[] = [];
       let size = 0;
       // A route that takes files may take more.
-      const limit = typeof maxBodyBytes === "function" ? maxBodyBytes(req.url ?? "/") : maxBodyBytes;
+      const limit = typeof maxBodyBytes === "function" ? maxBodyBytes(req.url ?? "/", headers) : maxBodyBytes;
       for await (const chunk of req) {
         size += (chunk as Buffer).length;
         if (size > limit) {
@@ -22,8 +24,6 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
         }
         chunks.push(chunk as Buffer);
       }
-      const headers = new Headers();
-      for (const [k, v] of Object.entries(req.headers)) if (typeof v === "string") headers.set(k, v);
       const method = req.method ?? "GET";
       // Aborted when the client goes away, so a stream (server-sent events) stops.
       const closed = new AbortController();

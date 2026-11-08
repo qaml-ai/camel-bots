@@ -596,21 +596,40 @@ declare module "camel-bots" {
     user: { id: Snowflake; name: string } | null;
   }
 
-export type ConfigValue = string | number | boolean;
+/** A setting's value: channel and role settings hold Discord ids ("" when none is set), `channels` and `roles` arrays of them. */
+export type ConfigValue = string | number | boolean | string[];
 export type ConfigValues = Record<string, ConfigValue>;
+/** The kinds of channel a channel setting offers (no threads). */
+export type ConfigChannelKind = "text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category";
 interface ConfigOptionBase {
   label: string;
   /** Omitted means "guild": a server setting, whose server value falls back to the owner's bot-wide one. */
   scope?: "bot" | "guild";
   description?: string;
   group?: string;
-  showIf?: { key: string; equals: ConfigValue };
+  /** Shown while another option equals this one value (never a channels or roles option). */
+  showIf?: { key: string; equals: string | number | boolean };
 }
 export type ConfigOption = ConfigOptionBase & (
   | { type: "boolean"; default: boolean }
-  | { type: "text"; default: string; multiline?: boolean }
+  | { type: "text"; default: string; multiline?: boolean; /** Characters, at most 8,000. */ max?: number }
   | { type: "number"; default: number; min?: number; max?: number }
   | { type: "select"; default: string; choices: Array<{ label: string; value: string }> }
+  /**
+   * A channel of the server, chosen there: its id, "" until chosen. Server settings only (never `scope: "bot"`), with no
+   * bot-wide value: `default` is always "". `channelTypes` limits the kinds offered (omitted: any kind).
+   * A chosen channel deleted later keeps its id, so handle Discord's unknown-channel error.
+   */
+  | { type: "channel"; default: ""; channelTypes?: ConfigChannelKind[]; /** What none chosen means, shown in the picker. */ empty?: string }
+  /** Several channels: their ids, [] until chosen (`default` is always []). As `channel`; `max` caps how many. */
+  | { type: "channels"; default: string[]; channelTypes?: ConfigChannelKind[]; max?: number }
+  /** A role of the server (not @everyone, not a bot's or integration's own): its id, "" until chosen. As `channel`. */
+  | { type: "role"; default: ""; empty?: string }
+  | { type: "roles"; default: string[]; max?: number }
+  /** A length of time in milliseconds; people type "10m", "2h" or "1d". */
+  | { type: "duration"; default: number; min?: number; max?: number }
+  /** An IANA time zone name ("Europe/London", "UTC"). */
+  | { type: "timezone"; default: string }
 );
 export type ConfigSchema = Record<string, ConfigOption>;
 export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value: ConfigValue }>;

@@ -1,6 +1,6 @@
 # Writing a bot
 
-Declare editable settings in `manifest.config` and read `ctx.config`; owners change them in Settings (defaults, scope and `configChanged`: `read_guide` storage).
+Per-server setup (channels, roles) goes in `manifest.config` (`ctx.config`); server admins set it in Settings: no hand-written setup commands or hard-coded ids (`read_guide` storage).
 
 ## The API
 
@@ -75,7 +75,7 @@ who used it (`requires`, or their roles by `fetchMember`); never open it to ever
 `ctx.discord.dm(user, message, { guild }?)` needs `messages`, except Chat in DMs clicks and server owners (`read_guide` replies).
 
 - 30 actions a minute, each in the audit log with its reason. Discord's refusals throw: catch them, tell the user.
-  Only the owner raises limits: `bots.camelai.com/bots/<id>?tab=settings`.
+  Only the owner raises limits, in the bot's Settings.
 - Pings users; roles with `mentionRoles: true`, @everyone/@here with `mentionEveryone: true` (3/channel/hour).
 - `reactions: true` with a `reaction` handler (both or neither); never bots' reactions. Reaction roles: keep message
   and emoji → role in `ctx.kv`.

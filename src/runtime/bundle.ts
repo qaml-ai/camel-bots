@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ConfigSchemaSchema } from "./config-schema.ts";
+import { uiFromDescribed } from "../shared/bot-ui.ts";
 import { modalProblems } from "../discord/modals.ts";
 import { COMMAND_NAME_RULE, MODAL_NAME, isCommandName } from "../discord/validate.ts";
 import { CHANNEL_KINDS, Limits } from "../discord/api.ts";
@@ -222,6 +223,9 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   const known = new Set(tools.tools.map(tool => tool.name));
   const unknown = Object.entries(manifest.data.agents ?? {}).flatMap(([agent, config]) => (config.tools ?? []).filter(tool => !known.has(tool)).map(tool => `manifest.agents.${agent}.tools: the bot has no tool ${tool}`));
   if (unknown.length) throw new BundleError("Invalid manifest", unknown.map(message => ({ message })));
+  // Its pages' data and methods (docs/design/pages.md §3), as the prelude described them.
+  const ui = uiFromDescribed(result.ui);
+  if ("problems" in ui) throw new BundleError("Invalid ui", ui.problems.map(message => ({ message })));
   if (manifest.data.feeds?.length && !handlers.includes("feed")) throw problem("Missing feed handler", "manifest.feeds needs a feed handler");
   // Reactions, voice and boosts reach a bot only when its manifest asks, and run its handler for them: both or neither.
   const paired = ([["reaction", "reactions"], ["voice", "voice"], ["boost", "boosts"]] as const).flatMap(([handler, flag]) =>
@@ -265,5 +269,5 @@ export async function loadScript(script: string, options: { pool?: CodeExecutor 
   // So do people's DMs with the shared app.
   if (manifest.data.dmChat && !handlers.includes("message")) paired.push("manifest.dmChat needs a message handler (it is people's DMs to the bot)");
   if (paired.length) throw new BundleError("Invalid manifest", paired.map(message => ({ message })));
-  return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}) }, handlers };
+  return { manifest: { ...manifest.data, ...(tools.tools.length ? { tools: tools.tools } : {}), ...(ui.ui ? { ui: ui.ui } : {}) }, handlers };
 }

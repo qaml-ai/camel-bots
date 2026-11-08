@@ -1,7 +1,7 @@
 /*
  * A SQLite extension that bounds what a bot's SQL can do on one connection, for the limits node:sqlite (Node 22) cannot
  * set itself: a progress handler that interrupts a statement past its deadline, and an authorizer that refuses
- * ATTACH/DETACH, transaction control, PRAGMAs off a read-only allowlist, virtual and temporary objects, ANALYZE and
+ * ATTACH/DETACH, transaction control, writes to camel's own tables, PRAGMAs off a read-only allowlist, virtual and temporary objects, ANALYZE and
  * load_extension. It also turns on defensive mode, caps lengths and attached databases, and lets the host turn triggers
  * off while it replays changesets (their effects are already in them).
  *
@@ -50,10 +50,22 @@ static int listed(const char *const *list, const char *name) {
   return 0;
 }
 
+/* camel's own tables in a bot's database (src/storage/local-db.ts): its SQL may read them, never write or shape them. */
+static const char *const HOST_TABLES[] = { "_camel_deliveries", "_camel_page_calls", 0 };
+
 static int authorize(void *arg, int action, const char *a1, const char *a2, const char *db, const char *trigger) {
   Guard *g = arg;
   (void)db; (void)trigger;
   if (g->trusted) return SQLITE_OK;
+  switch (action) {
+    case SQLITE_INSERT: case SQLITE_DELETE: case SQLITE_DROP_TABLE: case SQLITE_CREATE_TABLE: case SQLITE_CREATE_VIEW:
+      if (listed(HOST_TABLES, a1)) return SQLITE_DENY;
+      break;
+    case SQLITE_UPDATE: case SQLITE_ALTER_TABLE: case SQLITE_CREATE_TRIGGER: case SQLITE_CREATE_INDEX: case SQLITE_DROP_TRIGGER: case SQLITE_DROP_INDEX:
+      /* UPDATE: (table, column); ALTER TABLE: (database, table); triggers and indexes: (name, table). */
+      if (listed(HOST_TABLES, action == SQLITE_UPDATE ? a1 : a2) || (action != SQLITE_UPDATE && action != SQLITE_ALTER_TABLE && listed(HOST_TABLES, a1))) return SQLITE_DENY;
+      break;
+  }
   switch (action) {
     case SQLITE_ATTACH: case SQLITE_DETACH: case SQLITE_TRANSACTION: case SQLITE_SAVEPOINT:
     case SQLITE_CREATE_VTABLE: case SQLITE_DROP_VTABLE: case SQLITE_ANALYZE:
