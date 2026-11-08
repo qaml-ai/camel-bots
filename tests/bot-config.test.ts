@@ -451,7 +451,7 @@ test("picker, duration and time zone kinds validate their declarations and value
   // What people type in the form.
   assert.deepEqual(["10m", "2h", "1d", "90s", "2h 30m", "1 week", "5", "soon", ""].map(parseDuration), [600_000, 7_200_000, 86_400_000, 90_000, 9_000_000, 604_800_000, 300_000, null, null]);
   assert.deepEqual([600_000, 9_000_000, 86_400_000, 0, 250].map(formatDuration), ["10m", "2h 30m", "1d", "0s", "250ms"]);
-  assert.deepEqual(["europe/london", "utc", "GMT", "America/New_York", "+05:00", "Nowhere"].map(canonicalTimeZone), ["Europe/London", "UTC", "UTC", "America/New_York", null, null]);
+  assert.deepEqual(["europe/london", "utc", "GMT", "America/New_York", "+05:00", "Nowhere", "tokyo", "New York"].map(canonicalTimeZone), ["Europe/London", "UTC", "UTC", "America/New_York", null, null, "Asia/Tokyo", "America/New_York"]);
   for (const [zone] of COMMON_TIME_ZONES) assert.equal(canonicalTimeZone(zone), zone, zone);
 });
 

@@ -1,4 +1,4 @@
-import { configValueProblem, configValuesTooLarge, isServerField, resolveConfigLayers, type ConfigOverrides, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
+import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
@@ -14,7 +14,7 @@ import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { TERMS_VERSION } from "@/lib/legal";
 import { signInReturn } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
-import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
+import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ConfigChannel, type ConfigRole, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { mockSetMadeWith, mockPurchaseArrives } from "./made-with";
 import { CREDIT_OFFERS } from "@shared/paywall";
@@ -38,7 +38,50 @@ const exampleConfig: ConfigSchema = {
   tone: { type: "select", scope: "guild", label: "Tone", default: "friendly", group: "Messages", choices: [{ label: "Friendly", value: "friendly" }, { label: "Formal", value: "formal" }] },
   cooldown: { type: "number", scope: "guild", label: "Cooldown (seconds)", default: 30, min: 0, max: 3600 },
   ownerNote: { type: "text", scope: "bot", label: "Owner note", default: "", description: "A bot-wide note, shared by all servers and DMs." },
+  announceChannel: { type: "channel", label: "Announcement channel", default: "", channelTypes: ["text", "announcement"], group: "Server", empty: "The channel the command ran in" },
+  watchedChannels: { type: "channels", label: "Watched channels", default: [], group: "Server" },
+  helperRole: { type: "role", label: "Helper role", default: "", group: "Server" },
+  pingRoles: { type: "roles", label: "Roles to ping", default: [], group: "Server", max: 3 },
+  reminderEvery: { type: "duration", label: "Reminder every", default: 3_600_000, min: 60_000, max: 7 * 86_400_000, group: "Server" },
+  zone: { type: "timezone", label: "Time zone", default: "UTC", group: "Server" },
 };
+/** Each server's roles, as the bot's app sees them (@everyone and bots' own roles already left out). */
+const MOCK_ROLES: Record<string, ConfigRole[]> = {
+  "900000000000000001": [{ id: "915000000000000001", name: "Mods", color: 0x3498db }, { id: "915000000000000002", name: "Regulars", color: 0x2ecc71 }, { id: "915000000000000003", name: "Members", color: 0 }],
+  "900000000000000002": [{ id: "925000000000000001", name: "Game Master", color: 0x9b59b6 }, { id: "925000000000000002", name: "Players", color: 0 }],
+};
+/** Each server's channels for a channel setting: CHANNELS' text ones, and a voice channel and a forum here and there. */
+const MOCK_OTHER_CHANNELS: Record<string, ConfigChannel[]> = {
+  "900000000000000001": [{ id: "910000000000000011", name: "Lounge", kind: "voice", category: null }, { id: "910000000000000012", name: "ideas", kind: "forum", category: null }],
+};
+const configChannelsOf = (guildId: string): ConfigChannel[] => [
+  ...(CHANNELS[guildId] ?? []).map((channel) => ({ ...channel, kind: channel.name === "announcements" ? "announcement" as const : "text" as const })),
+  ...(MOCK_OTHER_CHANNELS[guildId] ?? []),
+];
+/** `?mockPickers=outside|down` (this page load): the person isn't in the server (403 not_in_server), or Discord can't say (503). */
+const pickersMode = new URLSearchParams(window.location.search).get("mockPickers");
+function pickerAccess(guildId: string, botId: string) {
+  configView(botId, false, guildId);
+  if (pickersMode === "outside") throw new ApiError(403, "not_in_server", "Join that server in Discord to browse its channels and roles. You can still paste an id; it's checked when you save.");
+  if (pickersMode === "down") throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord; try again");
+}
+/** As the server's save-time check (Bots.checkConfigTargets): new ids must be that server's, of the kinds the setting takes. */
+function checkTargets(schema: ConfigSchema, guildId: string, values: ConfigPatch["values"], stored: ConfigOverrides) {
+  for (const [name, value] of Object.entries(values)) {
+    const field = schema[name];
+    if (!field || !isPickerField(field) || value === null || configValueProblem(field, value)) continue;
+    const kept = stored[name]?.type === field.type ? pickedIds(stored[name]!.value) : [];
+    for (const id of pickedIds(value).filter((id) => !kept.includes(id))) {
+      if (field.type === "channel" || field.type === "channels") {
+        const found = configChannelsOf(guildId).find((channel) => channel.id === id);
+        if (!found) throw new ApiError(400, "invalid_request", `Configuration ${name}: ${id} isn't a channel of that server the bot can see. Pick one from the list, or let the bot view that channel in Discord`);
+        if (field.channelTypes && !field.channelTypes.includes(found.kind)) throw new ApiError(400, "invalid_request", `Configuration ${name}: #${found.name} is a ${found.kind} channel; choose a ${field.channelTypes.join(" or ")} channel`);
+      } else if (!(MOCK_ROLES[guildId] ?? []).some((role) => role.id === id)) {
+        throw new ApiError(400, "invalid_request", `Configuration ${name}: ${id} isn't a role of that server that can be chosen (not @everyone, nor a bot's or integration's own role)`);
+      }
+    }
+  }
+}
 
 /** Half a second of a soft tone at `hz`, as a WAV (24 kHz mono 16-bit, as camelRun's previews are). */
 function chime(hz: number): Blob {
@@ -889,11 +932,12 @@ export const mockApi: Api = {
     if (guild !== null && patch.baseRevision === undefined) throw new ApiError(400, "invalid_request", "Server settings need baseRevision. Reload the settings and try again.");
     if (patch.revision !== old.revision || patch.schemaVersion !== base.schemaVersion || (guild !== null && patch.baseRevision !== base.revision)) throw new ApiError(409, "config_conflict", "Configuration changed. Reload settings.");
     const overrides: ConfigOverrides = patch.resetAll ? {} : { ...old.overrides };
+    if (guild !== null && !preview) checkTargets(view.schema, guild, patch.values, patch.resetAll ? {} : old.overrides);
     for (const [name, value] of Object.entries(patch.values)) {
       if (!Object.hasOwn(view.schema, name)) throw new ApiError(400, "invalid_request", `Configuration ${name}: no such option`);
       if (value === null) { delete overrides[name]; continue; }
       const field = view.schema[name]!;
-      const problem = configValueProblem(field, value);
+      const problem = layerValueProblem(field, value, guild !== null);
       if (problem) throw new ApiError(400, "invalid_request", `Configuration ${name}: ${problem}`);
       overrides[name] = { type: field.type, value };
     }
@@ -926,6 +970,25 @@ export const mockApi: Api = {
   async setServerBotSettings(guildId, botId, patch) {
     const view = await mockApi.setBotConfig(botId, patch, false, guildId);
     return { ...view, guilds: view.guilds.filter((guild) => guild.id === guildId) };
+  },
+  async serverBotChannels(guildId, botId) {
+    await latency();
+    pickerAccess(guildId, botId);
+    return configChannelsOf(guildId);
+  },
+  async serverBotRoles(guildId, botId) {
+    await latency();
+    pickerAccess(guildId, botId);
+    return clone(MOCK_ROLES[guildId] ?? []);
+  },
+  async previewConfigTargets(botId) {
+    await latency();
+    find(botId);
+    return {
+      channels: [{ id: "100000000000000001", name: "try", kind: "text", category: null }, { id: "100000000000000002", name: "general", kind: "text", category: null },
+        { id: "100000000000000003", name: "lounge", kind: "voice", category: null }, { id: "100000000000000004", name: "games", kind: "voice", category: null }],
+      roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }],
+    };
   },
   async botSecrets(id) {
     await latency();

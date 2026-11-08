@@ -84,22 +84,31 @@ export function layerValueProblem(option: ConfigOption, value: unknown, guildLay
   return "Channels and roles are chosen per server: choose a server first";
 }
 
-/** The IANA name for what a person typed ("europe/london", "UTC", "GMT"), as Intl names it; null when it isn't a zone. */
+/**
+ * The IANA name for what a person typed ("europe/london", "UTC", "GMT", or a city: "tokyo", "New York"), as Intl names
+ * it; null when it isn't a zone. A value is valid when it is its own name here (configValueProblem).
+ */
 export function canonicalTimeZone(typed: string): string | null {
   const text = typed.trim();
   if (!text) return null;
   if (/^(utc|gmt|z|etc\/utc|etc\/gmt)$/i.test(text)) return "UTC";
-  // Names only: Intl also takes offsets like "+05:00", which aren't zones and don't follow daylight saving.
-  if (!/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(text)) return null;
-  let resolved: string;
-  try { resolved = new Intl.DateTimeFormat("en-US", { timeZone: text }).resolvedOptions().timeZone; }
-  catch { return null; }
-  if (resolved.toLowerCase() === text.toLowerCase()) return resolved;
-  // An alias (engines differ on which name of a zone is "canonical": America/Argentina/Buenos_Aires is
-  // America/Buenos_Aires to Node's ICU), kept as written, in the zone list's case when it lists it.
+  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
   const lower = text.toLowerCase();
-  const listed = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone").find(zone => zone.toLowerCase() === lower) : undefined;
-  return listed ?? text;
+  // Names only: Intl also takes offsets like "+05:00", which aren't zones and don't follow daylight saving.
+  if (/^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+)*$/.test(text)) {
+    let resolved: string | undefined;
+    try { resolved = new Intl.DateTimeFormat("en-US", { timeZone: text }).resolvedOptions().timeZone; }
+    catch { /* not a zone's name: maybe a city */ }
+    if (resolved) {
+      if (resolved.toLowerCase() === lower) return resolved;
+      // An alias. Engines differ on which name is "canonical" (America/Argentina/Buenos_Aires is America/Buenos_Aires
+      // to Node's ICU), so it is kept as written, in the zone list's case when the list has it.
+      return zones.find(zone => zone.toLowerCase() === lower) ?? text;
+    }
+  }
+  // A city alone: the zone it names.
+  const city = `/${lower.replace(/\s+/g, "_")}`;
+  return zones.find(zone => zone.toLowerCase().endsWith(city)) ?? null;
 }
 /** Common zones for a time zone picker, labelled with places people know (the template core's /settings list). */
 export const COMMON_TIME_ZONES: ReadonlyArray<readonly [string, string]> = [
