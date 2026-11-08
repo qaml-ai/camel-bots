@@ -9,7 +9,7 @@ export type PickerTarget = { id: string; name: string; detail: string | null; co
 export function editOf(option: ConfigOption, value: ConfigValue): ConfigEdit {
   if (option.type === "duration" && typeof value === "number") return formatDuration(value);
   if (option.type === "number" && typeof value === "number") return String(value);
-  return Array.isArray(value) ? [...value] : value;
+  return Array.isArray(value) ? [...value] : typeof value === "number" ? String(value) : value;
 }
 
 /** What an edit saves as; NaN for a number or duration that doesn't read as one (configValueProblem names it). */
