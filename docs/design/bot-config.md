@@ -152,13 +152,13 @@ Validate the complete effective values as well as the edited layer against the e
 transport bound. A bot-default write validates the defaults themselves, never their merge with a
 server's overrides: refusing it there would let a server's manager block the owner. The servers whose
 merge would overflow are named in the save's answer (`overflowingGuilds`), and reads there fall back,
-as a schema release's new defaults do: reporting the
-affected keys instead of failing an event. Apply fallback from guild overrides to bot values, then to
-schema defaults. A manager's save counts server fields only, so a refusal can't measure bot-only
-values. No extra setting-count or installed-guild limit is proposed.
+reporting the affected keys instead of failing an event, as a schema release's new defaults already
+do. Apply fallback from guild overrides to bot values, then to schema defaults. A manager's save
+counts server fields only, so a refusal can't measure the owner's bot-only values. No extra
+setting-count or installed-guild limit is proposed.
 
-Changing a field from bot to guild scope allows server overrides but remains owner-only. A future
-manager-access slice must make any new disclosure explicit at release review. Changing guild to bot stops reading
+Changing a field from bot to guild scope allows server overrides, and that server's managers then see
+its value and default; say so at release review. Changing guild to bot stops reading
 and exposing old guild overrides while retaining them for rollback. Never infer a scope migration
 from existing rows or silently copy owner-only values into new guild rows.
 
