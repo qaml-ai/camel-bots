@@ -208,7 +208,7 @@ function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: Pa
 
 function ImageBlock({ src, alt, width, height }: { src: unknown; alt: string; width: unknown; height: unknown }): ReactNode {
   const { t } = usePageHost();
-  const url = imageUrl(src);
+  const url = imageUrl(src, usePageHost().imageHost);
   const w = typeof width === "number" && width > 0 ? Math.min(width, 2000) : undefined;
   const h = typeof height === "number" && height > 0 ? Math.min(height, 2000) : undefined;
   if (!url) return <div role="img" aria-label={alt || t("Image unavailable")} className="grid min-h-16 place-items-center rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground">{alt || t("Image unavailable")}</div>;

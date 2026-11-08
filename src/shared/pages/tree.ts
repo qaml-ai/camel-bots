@@ -263,7 +263,7 @@ export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAc
   });
   const methods = tree.methods.filter(name => mayAccess(viewer, access.methods?.[name] ?? "owner"));
   const root = pruneNode(tree.root, { viewer, data: indexes, methods: new Set(methods) });
-  if (!root) return null;
+  if (!root || ((tree.root.c?.length ?? 0) > 0 && !root.c?.length)) return null;
   // The title's own data index moved with the fetches that stayed: take it from the pruned root, not the old tree.
   const title = root.p?.title;
   return { ...tree, ...(title && !("args" in title) ? { title } : {}), data, methods, root };

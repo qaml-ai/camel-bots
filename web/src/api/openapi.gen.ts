@@ -1779,6 +1779,7 @@ export interface components {
                 [key: string]: unknown;
             };
             warnings?: string[];
+            imageHost?: string;
         };
         PageDataResult: {
             /** @enum {boolean} */

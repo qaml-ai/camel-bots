@@ -5,6 +5,7 @@ import { createNode } from "../src/app/index.ts";
 import { Bots } from "../src/api/bots.ts";
 import { createApi } from "../src/api/api.ts";
 import { GuildAccess } from "../src/api/guild-access.ts";
+import { ApiError } from "../src/api/http.ts";
 import { PageGuard } from "../src/api/page-routes.ts";
 import { pageImage } from "../src/api/page-image.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
@@ -49,9 +50,9 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.ok(build.ok);
   const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: build.pages });
   await node.release("pages", version);
-  let who = U, member = true, manager = false, removeAt = Infinity, asks = 0;
+  let who = U, member = true, manager = false, removeAt = Infinity, asks = 0, discordError = 0;
   const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
-    discord: async () => { asks++; return member && !(asks >= removeAt) ? [{ id: G, name: "Server", permissions: manager ? "32" : "0" }] : []; } };
+    discord: async () => { asks++; if (discordError) throw new ApiError(discordError, "discord_error", "Try again", undefined, 5); return member && !(asks >= removeAt) ? [{ id: G, name: "Server", permissions: manager ? "32" : "0" }] : []; } };
   const access = new GuildAccess({ db: node.db, auth: auth as any });
   const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
   const request = async (path: string, input?: unknown) => {
@@ -87,12 +88,19 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   member = false;
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = 2;
-  assert.equal((await call("removed-add-1")).status, 403);
-  asks = 0; removeAt = 3;
-  assert.equal((await call("removed-queued-add")).status, 403);
-  asks = 0; removeAt = 4;
-  assert.equal((await call("removed-second-wait")).status, 403);
-  removeAt = Infinity;
+  assert.equal((await call("shared-answer-add")).status, 200);
+  assert.equal(asks, 1, "load, recheck, and both method turns share one Discord answer");
+  removeAt = Infinity; asks = 0;
+  const batch = await request("/data", { ...scope, fetches: [{ name: "rows", args: {} }, { name: "admin", args: {} }] });
+  assert.ok(batch.value.every((result: any) => result.ok));
+  assert.equal(asks, 1, "the whole batch shares one Discord answer");
+  for (const status of [429, 503]) {
+    discordError = status;
+    const failed = await read("rows");
+    assert.equal(failed.value[0].error.code, "page_unavailable");
+    assert.equal(failed.value[0].error.status, status);
+  }
+  discordError = 0;
   assert.equal((await request("?preview=true")).status, 404);
   who = U;
   const preview = await request("/index?preview=true");
@@ -100,7 +108,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const previewScope = { preview: true, guild: null, version: preview.value.version };
   assert.equal((await call("preview-add-1", "add", previewScope)).status, 200);
   assert.deepEqual((await read("rows", previewScope)).value[0].value, [{ v: "owner" }]);
-  assert.equal((await read("rows")).value[0].value.length, 2);
+  assert.equal((await read("rows")).value[0].value.length, 3);
   files = { ...files, "ui/index.tsx": page + "\n" };
   assert.equal((await call("preview-stale-1", "add", previewScope)).status, 409);
   const disabled = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access, pagesEnabled: false } as any);
@@ -133,6 +141,7 @@ test("image proxy exact hosts, sniffing, bounds and no credential forwarding", a
   const req = (url: string) => new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`, { headers: { cookie: "secret", authorization: "secret" } });
   for (const host of ["cdn.discordapp.com", "media.discordapp.net", "images.example.test"]) {
     const res = await pageImage(req(`https://${host}/x`), "images.example.test", fetcher);
+    assert.equal(res.headers.get("cache-control"), "private, max-age=300");
     assert.equal(res.headers.get("content-type"), "image/png"); assert.equal(res.headers.get("set-cookie"), null);
   }
   for (const url of ["http://cdn.discordapp.com/a", "https://cdn.discordapp.com.evil.test/a", "https://user:pass@cdn.discordapp.com/a", "https://127.0.0.1/a", "https://cdn.discordapp.com:8443/a"]) await assert.rejects(pageImage(req(url), undefined, fetcher));
@@ -158,4 +167,27 @@ test("user formatting resolves table fields on the server, caps lookups and keep
   assert.equal(result[1].id, rows[1].id);
   assert.equal(asks, 100);
   assert.equal(rows[0].id, U, "formatting never mutates the handler result");
+});
+
+
+test("image proxy requires sign-in and charges the viewer before fetching", async () => {
+  let signed = false;
+  const api = createApi({ publicUrl: "https://example.test", auth: { session: async () => signed ? { id: "s", user: { id: U } } : null }, bots: {} } as any);
+  const req = () => new Request("https://example.test/api/pages/img?u=invalid");
+  assert.equal((await api(req()))?.status, 401);
+  signed = true;
+  for (let i = 0; i < 60; i++) assert.equal((await api(req()))?.status, 400);
+  assert.equal((await api(req()))?.status, 429);
+});
+
+test("image proxy caps concurrent fetches and releases slots after failure", async () => {
+  const { MAX_PAGE_IMAGES } = await import("../src/api/page-image.ts");
+  const req = new Request("https://example.test/api/pages/img?u=https://cdn.discordapp.com/a");
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const fetcher = (async () => { await wait; throw new Error("fetch failed"); }) as typeof fetch;
+  const pending = Array.from({ length: MAX_PAGE_IMAGES }, () => pageImage(req, undefined, fetcher).catch(() => {}));
+  await assert.rejects(pageImage(req, undefined, fetcher), (e: any) => e.status === 503);
+  release(); await Promise.all(pending);
+  await assert.rejects(pageImage(req, undefined, fetcher), /fetch failed/);
 });

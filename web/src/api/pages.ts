@@ -25,12 +25,14 @@ export interface BotPageView {
   config: Record<string, unknown>;
   /** Preview only: what the builder should fix (a missing field, a member method). */
   warnings?: string[];
+  imageHost?: string;
 }
 export const botPageViewSchema = z.object({
   tree: z.custom<PageTree>(value => typeof value === "object" && value !== null && (value as PageTree).v === 1),
   version: z.number(),
   config: z.record(z.string(), z.unknown()),
   warnings: z.array(z.string()).optional(),
+  imageHost: z.string().optional(),
 });
 
 /** What a failed fetch or method says. The bot's own message and the run id are for the owner. */

@@ -587,8 +587,7 @@ Discord Activities are on hold; this surface adds no Activity integration.
 
 The web routes are implemented in `src/api/page-routes.ts` and registered in `src/api/api.ts`. Lists and data batches
 are plain arrays; a tree is `{tree, version, config, warnings?}`; a successful call is `{ok:true, result}`. The
-`claude/pages-p5` client's route shapes match. Its `PAGE_IMAGE_HOSTS` currently lists only the two Discord hosts;
-add the configured `PAGES_IMAGE_HOST` there when using object-store URLs. `guild:null` is accepted only for previews, where it selects the test
+`claude/pages-p5` client's route shapes match. The tree response includes the configured `PAGES_IMAGE_HOST` as `imageHost`, so the renderer and proxy accept the same object-store host. `guild:null` is accepted only for previews, where it selects the test
 server. A live request must choose an installed server. Preview versions are numeric fingerprints of the source and
 preview generation, rather than live release numbers. Errors use the existing API envelope; batch errors carry
 `status`, `code`, `message` and optional `retryAfterMs` individually.
@@ -596,7 +595,7 @@ preview generation, rather than live release numbers. Errors use the existing AP
 The P4 request explicitly admits verified ordinary server members on web pages, extending §3's Activity-only member
 rule. They receive only `member` pages, nodes and handlers. Managers still need Manage Server and an installed bot;
 an owner may be outside the selected server. The request and the executor both check access, including before replay
-of a method result. The executor's internal session identity is stripped before crossing into the sandbox.
+of a method result. The executor receives a session hash and the request's guild snapshot, stripped before crossing into the sandbox. Discord is fetched once per HTTP request; in-turn method checks use that answer and current installation and ownership metadata. Preview checks compare saved-source and reset metadata without reading or bundling source.
 
 `format="user"` is resolved server-side, through the bot's Discord host. Lookups share a 100-id budget across a
 viewer's data batches for the same bot, server and version for 60 seconds. Unresolved ids remain ids. Config values
@@ -612,3 +611,8 @@ formats are PNG, JPEG, GIF, WebP and AVIF. Activities remain on hold; SSE belong
 P2's result limit supersedes the earlier 256 KiB proposal: a page data or method result is at most 64,000 JSON
 characters, matching tools. v8-exec allows 128,000 output characters for the result and logs together. P4 keeps
 those limits and rejects 70,000-character results. Chunked returns are deferred.
+
+
+Page admission permits at most 2,000 queued or running page calls per bot per node, shared by live and preview calls.
+Excess calls return `page_calls_queued` and record `limitHit`. The image proxy requires sign-in, charges the viewer's
+300/minute guard (burst 60), and permits 16 concurrent fetches per node. Image responses are cached privately.

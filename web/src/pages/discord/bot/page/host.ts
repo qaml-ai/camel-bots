@@ -24,6 +24,7 @@ export type DataState =
   | { status: "ready"; value: unknown };
 
 export interface PageHost {
+  imageHost?: string;
   tree: PageTree;
   /** The settings the tree reads (`config.KEY`). */
   config: Readonly<Record<string, unknown>>;

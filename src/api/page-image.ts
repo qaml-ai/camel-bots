@@ -1,4 +1,8 @@
+import { limitHit } from "../ops/limit-hits.ts";
 import { ApiError, badRequest } from "./http.ts";
+
+let active = 0;
+export const MAX_PAGE_IMAGES = 16;
 
 const MAX_IMAGE = 5 * 1024 * 1024;
 /** Only raster formats whose signature we recognize. SVG is active content, even with an image MIME type. */
@@ -13,6 +17,16 @@ function imageType(bytes: Buffer): string | null {
 
 /** An independent fetch: never forwards the viewer's cookies, Authorization, Referer, or other headers. */
 export async function pageImage(request: Request, objectHost?: string, fetcher: typeof fetch = fetch): Promise<Response> {
+  if (active >= MAX_PAGE_IMAGES) {
+    limitHit("page_images_concurrent", null, null, MAX_PAGE_IMAGES);
+    throw new ApiError(503, "page_unavailable", "Too many images are loading; try again shortly", undefined, 1);
+  }
+  active++;
+  try { return await fetchImage(request, objectHost, fetcher); }
+  finally { active--; }
+}
+
+async function fetchImage(request: Request, objectHost: string | undefined, fetcher: typeof fetch): Promise<Response> {
   let url: URL;
   try { url = new URL(new URL(request.url).searchParams.get("u") ?? ""); }
   catch { throw badRequest("Choose an allowed HTTPS image URL"); }
@@ -38,5 +52,5 @@ export async function pageImage(request: Request, objectHost?: string, fetcher: 
   const bytes = Buffer.concat(parts);
   const type = imageType(bytes);
   if (!type) throw new ApiError(400, "invalid_image", "Use a PNG, JPEG, GIF, WebP or AVIF image");
-  return new Response(bytes, { headers: { "content-type": type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "public, max-age=300" } });
+  return new Response(bytes, { headers: { "content-type": type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=300" } });
 }

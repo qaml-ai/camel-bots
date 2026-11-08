@@ -163,9 +163,7 @@ test("a node bound to data above the viewer's rights goes, with a Section left e
   assert.deepEqual(nodes(nodes(pruned.root.c)[0]!.c)[0]!.p!.value, { data: 0, path: ["total"] });
 
   const onlySecret = node(`<Stat label="Members" value={bot.data("members").count} />`);
-  const empty = prunePage(onlySecret, "member", { data: { members: "guildAdmin" } })!;
-  assert.deepEqual(empty.data, []);
-  assert.equal(children(empty).length, 0);
+  assert.equal(prunePage(onlySecret, "member", { data: { members: "guildAdmin" } }), null);
 });
 
 test("a method above the viewer's rights goes with its Button and Form", () => {
@@ -177,9 +175,7 @@ test("a method above the viewer's rights goes with its Button and Form", () => {
     const owner = prunePage(page, "owner", { methods: { reset: "guildAdmin" } })!;
     assert.deepEqual(owner.methods, ["reset"]);
     assert.equal(inside(owner).length, 1);
-    const member = prunePage(page, "member", { methods: { reset: "guildAdmin" } })!;
-    assert.deepEqual(member.methods, []);
-    assert.equal(children(member).length, 0);
+    assert.equal(prunePage(page, "member", { methods: { reset: "guildAdmin" } }), null);
   }
 });
 
@@ -204,7 +200,7 @@ test("Settings is only for a manager", () => {
 
 test("data and methods with no declared access are the owner's", () => {
   const page = node(`<Stat label="a" value={bot.data("secret").a} /><Button action={bot.method("wipe")} label="Wipe" />`);
-  assert.equal(children(prunePage(page, "guildAdmin", {})!).length, 0);
+  assert.equal(prunePage(page, "guildAdmin", {}), null);
   const owner = prunePage(page, "owner", {})!;
   assert.deepEqual(owner.methods, ["wipe"]);
   assert.deepEqual(owner.data.map(fetch => fetch.name), ["secret"]);
@@ -240,6 +236,5 @@ export default (<Page title="t" access="member"><Section /><Section><Stat label=
 
 test("a Text with a forbidden binding is removed as a whole, including its config and literal siblings", () => {
   const page = node(`<Text>Private {bot.data("secret")}{config.name}</Text>`);
-  const pruned = prunePage(page, "member", { data: { secret: "owner" } })!;
-  assert.doesNotMatch(JSON.stringify(pruned.root), /Private|config|secret/);
+  assert.equal(prunePage(page, "member", { data: { secret: "owner" } }), null);
 });

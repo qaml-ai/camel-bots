@@ -81,6 +81,6 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     }
   }, [botId, guild, preview, version, client, t, isOwner]);
 
-  return useMemo(() => ({ tree: tree as PageTree, config, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing }),
-    [tree, config, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing]);
+  return useMemo(() => ({ tree: tree as PageTree, config, imageHost: view.imageHost, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing }),
+    [tree, config, view.imageHost, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing]);
 }

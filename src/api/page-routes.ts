@@ -1,5 +1,5 @@
 import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -49,19 +49,41 @@ export class PageRoutes {
   constructor(bots: Bots, access: GuildAccess) {
     this.bots = bots; this.access = access;
     bots.setPageAuthorizer(async event => {
-      const session: Session = { id: event.pageAuth!.session, user: { ...event.call.user, avatarUrl: null } };
-      const current = await this.load(session, event.bot, { guild: event.guild, preview: event.call.preview });
-      if (current.build.version !== event.pageAuth!.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
-      const spec = (event.op === "data" ? current.build.manifest.ui?.data : current.build.manifest.ui?.methods)?.[event.name];
-      if (!spec || !mayAccess(current.level, spec.access)) throw new ApiError(403, "page_forbidden", "You no longer have access");
-      event.call.rights = current.rights;
+      const proof = event.pageAuth!;
+      const current = await this.bots.pageRevision(event.bot);
+      if (!current || (event.call.preview
+        ? current.generation !== proof.generation || current.savedHash !== proof.savedHash
+        : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
+      if (event.op !== "method") return;
+      const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
+      const rights = event.call.preview ? (await this.bots.owned(session.user.id, event.bot), "owner" as const)
+        : (await this.access.pageRights(session, event.bot, event.guild, async () => proof.guilds)).rights;
+      if (!mayAccess(rights === "manager" ? "guildAdmin" : rights, proof.access)) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      event.call.rights = rights;
     });
+  }
+
+  private readonly guilds = new WeakMap<Session, Promise<import("./signup-context.ts").ListedGuild[]>>();
+  private snapshot(session: Session) {
+    let pending = this.guilds.get(session);
+    if (!pending) {
+      pending = this.access.memberGuilds(session);
+      this.guilds.set(session, pending);
+    }
+    return pending;
+  }
+  private async rights(session: Session, bot: string, guild: string) {
+    try { return await this.access.pageRights(session, bot, guild, () => this.snapshot(session)); }
+    catch (error) {
+      if (error instanceof ApiError && [429, 503].includes(error.status)) throw new ApiError(error.status, "page_unavailable", "Couldn't check Discord permissions. Try again shortly", undefined, error.retryAfter ?? 5);
+      throw error;
+    }
   }
 
   private async load(session: Session, bot: string, scope: Scope) {
     // Authorize before reading source/config. A preview is always the owner's isolated test server.
     const actor = scope.preview ? (await this.bots.owned(session.user.id, bot), null)
-      : await this.access.pageRights(session, bot, scope.guild ?? "");
+      : await this.rights(session, bot, scope.guild ?? "");
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
     const rights = actor?.rights ?? "owner";
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
@@ -75,6 +97,7 @@ export class PageRoutes {
   }
 
   async list(session: Session, bot: string, scope: Scope) {
+    session = { ...session };
     this.guard.take(bot, session.user.id);
     const { pages, build } = await this.load(session, bot, scope);
     return Promise.all(pages.map(async tree => {
@@ -83,13 +106,14 @@ export class PageRoutes {
         const fetch = tree.data[tree.title.data];
         const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
         this.guard.take(bot, session.user.id);
-        data[tree.title.data] = await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID());
+        data[tree.title.data] = await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version));
       }
       return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—") };
     }));
   }
 
   async tree(session: Session, bot: string, page: string, scope: Scope) {
+    session = { ...session };
     this.guard.take(bot, session.user.id);
     const { pages, build, rights, guild } = await this.load(session, bot, scope);
     const tree = pages.find(tree => tree.id === page);
@@ -116,7 +140,7 @@ export class PageRoutes {
     if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     // A fresh check after loading/compiling and immediately before submitting every call, including dedupe retries.
     if (!scope.preview) {
-      const current = await this.access.pageRights(session, bot, loaded.guild.id);
+      const current = await this.rights(session, bot, loaded.guild.id);
       if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       loaded.rights = current.rights;
     } else await this.bots.owned(session.user.id, bot);
@@ -124,7 +148,9 @@ export class PageRoutes {
       user: { id: session.user.id, name: session.user.name }, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,
     });
-    event.pageAuth = { session: session.id, version };
+    event.pageAuth = { session: createHash("sha256").update(session.id).digest("hex"), version,
+      guilds: await (this.guilds.get(session) ?? Promise.resolve([])), access: spec.access ?? "owner",
+      ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}) };
     const start = Date.now();
     let outcome;
     try { outcome = await this.bots.runPage(bot, session.user.id, loaded.build, event); }
@@ -134,12 +160,14 @@ export class PageRoutes {
     }
     console.info(JSON.stringify({ type: "page_call", bot, method: name, rights: event.call.rights, durationMs: Date.now() - start,
       bytes: Buffer.byteLength(JSON.stringify(outcome.result ?? null)), outcome: outcome.ok ? "ok" : outcome.reason }));
-    if (!outcome.ok) throw new ApiError(outcome.reason === "outcome_unknown" || outcome.reason === "version_changed" ? 409 : outcome.reason === "page_forbidden" ? 403 : 400, outcome.reason ?? "page_failed",
-      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again" : "Couldn't load this. Try again");
+    if (!outcome.ok) throw new ApiError(outcome.reason === "outcome_unknown" || outcome.reason === "version_changed" ? 409 : outcome.reason === "page_forbidden" ? 403 : outcome.reason === "page_unavailable" ? 503 : outcome.reason === "page_calls_queued" ? 429 : 400, outcome.reason ?? "page_failed",
+      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again" : "Couldn't load this. Try again", undefined,
+      outcome.reason === "page_unavailable" ? 5 : outcome.reason === "page_calls_queued" ? 1 : undefined);
     return op === "data" ? formatPageUsers(loaded.pages, name, outcome.result ?? null, names, id => this.bots.pageMember(event, loaded.build.manifest, id)) : outcome.result ?? null;
   }
 
   async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
+    session = { ...session };
     this.guard.take(bot, session.user.id, input.fetches.length);
     const names = this.userNames(session, bot, input, input.version);
     return Promise.all(input.fetches.map(async fetch => {
@@ -152,6 +180,7 @@ export class PageRoutes {
     }));
   }
   async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
+    session = { ...session };
     this.guard.take(bot, session.user.id);
     return { ok: true, result: await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id) };
   }
@@ -165,7 +194,7 @@ export function pageScope(request: Request): Scope {
 }
 
 export const PageSummary = z.object({ id: z.string(), title: z.string() }).meta({ id: "PageSummary" });
-export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional() }).meta({ id: "PageView" });
+export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional() }).meta({ id: "PageView" });
 export const PageDataResult = z.union([
   z.object({ ok: z.literal(true), value: z.unknown() }),
   z.object({ ok: z.literal(false), error: z.object({ status: z.number(), code: z.string(), message: z.string(), retryAfterMs: z.number().optional() }) }),

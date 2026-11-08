@@ -330,3 +330,18 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   assert.deepEqual(rows.map(row => [row.kind, row.name, row.ok]), [["page", "add", true], ["page", "add", false], ["page", "sneaky", false]]);
   assert.equal(JSON.stringify(rows).includes("throw\""), false, JSON.stringify(rows));
 });
+
+
+test("page admission caps live and preview calls together and frees completed slots", async () => {
+  const { Dispatcher } = await import("../src/app/dispatcher.ts");
+  const dispatcher = Object.create(Dispatcher.prototype) as any;
+  dispatcher.pageQueue = new Map();
+  const event = method("queue-test");
+  const releases = Array.from({ length: PAGE_LIMITS.queuedPerBot }, () => dispatcher.reservePage(event));
+  assert.ok(releases.every(Boolean));
+  assert.equal(dispatcher.reservePage(event), null);
+  assert.equal((await dispatcher.runHere(event)).reason, "page_calls_queued");
+  assert.equal((await dispatcher.previewHere({ bot: event.bot, event })).outcome.reason, "page_calls_queued");
+  releases.pop()!();
+  assert.equal(typeof dispatcher.reservePage(event), "function");
+});

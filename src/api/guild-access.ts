@@ -1,4 +1,4 @@
-import { mayAccess, type PageTree } from "../shared/pages/tree.ts";
+import { prunePage, type PageTree } from "../shared/pages/tree.ts";
 import { BotConfig, configGuilds, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
 import type { Db } from "../db.ts";
 import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -37,7 +37,7 @@ export class GuildAccess {
   }
 
   /** The servers the person is in now (any member), from the same Discord call as `managedGuilds`, failing closed the same way. */
-  private async memberGuilds(session: Session): Promise<Array<{ id: string }>> {
+  async memberGuilds(session: Session): Promise<Array<{ id: string }>> {
     let token: string;
     try { token = await this.auth.accessToken(session); }
     catch (error) {
@@ -96,14 +96,14 @@ export class GuildAccess {
   }
 
   /** Pages admit ordinary members only to explicitly member-access handlers. No Discord failure grants access. */
-  async pageRights(session: Session, bot: string, guild: string) {
+  async pageRights(session: Session, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     const installed = row ? await configGuilds(this.db, bot) : [];
     const choice = installed.find(entry => entry.id === guild);
     if (!row || !choice) throw notFound("No such bot in that server");
     if (row.owner === session.user.id) return { rights: "owner" as const, guild: choice };
-    const guilds = await this.memberGuilds(session) as ListedGuild[];
+    const guilds = await (snapshot ? snapshot() : this.memberGuilds(session)) as ListedGuild[];
     const member = guilds.find(entry => entry.id === guild);
     if (!member) throw new ApiError(403, "page_forbidden", "You no longer have access");
     return { rights: managesGuild(member) ? "manager" as const : "member" as const, guild: choice };
@@ -151,8 +151,8 @@ export class GuildAccess {
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
     const visible = managing ? installed : owned;
     if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
-    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null }>(`
-      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages
+    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null; ui: import("../shared/bot-ui.ts").BotUi | null }>(`
+      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages, v.manifest->'ui' as ui
       from app_bots o join discord_bots d on d.bot = o.bot
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot)]);
@@ -162,7 +162,7 @@ export class GuildAccess {
         id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
         rights: visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "manager",
         hasPage: row.pages?.length
-          ? row.pages.some(page => mayAccess(visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "guildAdmin", page.access))
+          ? row.pages.some(page => prunePage(page, visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "guildAdmin", { data: Object.fromEntries(Object.entries(row.ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(row.ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
           : Object.values(row.config ?? {}).some(isServerField),
       })),
     };

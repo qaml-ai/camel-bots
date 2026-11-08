@@ -62,3 +62,9 @@ describe("imageUrl", () => {
     expect(imageUrl(src)).toBeNull();
   });
 });
+
+
+it("accepts the image host from the running server", () => {
+  expect(imageUrl("https://runtime.example.test/a.png", "runtime.example.test")).toContain("/api/pages/img?u=");
+  expect(imageUrl("https://runtime.example.test.evil/a.png", "runtime.example.test")).toBeNull();
+});

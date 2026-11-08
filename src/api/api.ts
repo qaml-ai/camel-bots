@@ -1,4 +1,4 @@
-import { PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
+import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
@@ -1207,9 +1207,12 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/pages", async (request, params, context) => json(await pageApi().list(signedIn(context), params.id, pageScope(request))));
   route("POST", "/api/bots/:id/pages/data", async (request, params, context) => json(await pageApi().data(signedIn(context), params.id, await body(request, PageDataInput))));
   route("POST", "/api/bots/:id/pages/call", async (request, params, context) => json(await pageApi().call(signedIn(context), params.id, await body(request, PageCallInput))));
-  route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json(await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request))));
-  route("GET", "/api/pages/img", async request => {
+  route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json({ ...await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request)), ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}) }));
+  const imageGuard = new PageGuard();
+  route("GET", "/api/pages/img", async (request, _params, context) => {
     if (config.pagesEnabled === false) throw notFound("Pages are disabled");
+    const session = signedIn(context);
+    imageGuard.take("page-images", session.user.id);
     return pageImage(request, config.pageImageHost);
   });
 

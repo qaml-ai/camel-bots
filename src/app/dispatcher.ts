@@ -478,7 +478,10 @@ export class Dispatcher {
       return null;
     } catch (error) {
       const code = (error as { code?: string }).code;
-      return { ok: false, reason: code === "version_changed" ? code : "page_forbidden", error: "You no longer have access; reload the page", wallMs: 0, logs: [] };
+      const status = (error as { status?: number }).status;
+      const unavailable = !status || status === 429 || status >= 500;
+      return { ok: false, reason: code === "version_changed" ? code : unavailable ? "page_unavailable" : "page_forbidden",
+        error: unavailable ? "Couldn't check page access; try again shortly" : "You no longer have access; reload the page", wallMs: 0, logs: [] };
     }
   }
 
@@ -694,7 +697,29 @@ export class Dispatcher {
     return run;
   }
 
+  private readonly pageQueue = new Map<string, number>();
+  private reservePage(event: BotEvent): (() => void) | null {
+    if (event.kind !== "page") return () => {};
+    const count = this.pageQueue.get(event.bot) ?? 0;
+    if (count >= PAGE_LIMITS.queuedPerBot) {
+      limitHit("page_calls_queued", event.bot, event.user.id, PAGE_LIMITS.queuedPerBot);
+      return null;
+    }
+    this.pageQueue.set(event.bot, count + 1);
+    return () => {
+      const remaining = this.pageQueue.get(event.bot)! - 1;
+      if (remaining) this.pageQueue.set(event.bot, remaining);
+      else this.pageQueue.delete(event.bot);
+    };
+  }
+
   private async runHere(event: BotEvent, place?: Place): Promise<Dispatched> {
+    const release = this.reservePage(event);
+    if (!release) { place?.go(); return { ran: false, reason: "page_calls_queued" }; }
+    try { return await this.runUncapped(event, place); } finally { release(); }
+  }
+
+  private async runUncapped(event: BotEvent, place?: Place): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
     const database = await store.open(event.bot);
     if (shedAtBacklog(event, database.backlog, database.waitingIn("interactive"))) {
@@ -1070,7 +1095,9 @@ export class Dispatcher {
   }
 
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
-    return this.previewRun(request);
+    const release = this.reservePage(request.event);
+    if (!release) return { outcome: { ok: false, reason: "page_calls_queued", error: "Too many page calls are waiting; try again shortly", wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
+    try { return await this.previewRun(request); } finally { release(); }
   }
 
   private async previewRun(request: PreviewRequest): Promise<PreviewResult> {

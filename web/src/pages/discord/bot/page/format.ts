@@ -83,14 +83,13 @@ export const PAGE_IMAGE_HOSTS: readonly string[] = ["cdn.discordapp.com", "media
 
 /**
  * The URL an Image loads: always through our proxy (`/api/pages/img?u=`, which validates again), and only for an
- * allowed source. null for anything else. The design also allows our object-store image host; it is named in the
- * server's config, not in the doc, so it is not in this list yet.
+ * allowed source. null for anything else. The configured object-store image host is supplied by the running server.
  */
-export function imageUrl(src: unknown): string | null {
+export function imageUrl(src: unknown, objectHost?: string): string | null {
   if (typeof src !== "string") return null;
   let url: URL;
   try { url = new URL(src); } catch { return null; }
   if (url.protocol !== "https:" || url.username || url.password || url.port) return null;
-  if (!PAGE_IMAGE_HOSTS.includes(url.hostname)) return null;
+  if (!PAGE_IMAGE_HOSTS.includes(url.hostname) && url.hostname !== objectHost) return null;
   return `/api/pages/img?u=${encodeURIComponent(url.href)}`;
 }
