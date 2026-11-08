@@ -172,8 +172,16 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
 
   // A preview database on node A, destroyed from node B: B forwards the destroy to A, which deletes its file too.
   const store = "counter--preview-0";
-  const previewed = await a.dispatcher.preview({ bot: "counter", store, script, manifest, event: { kind: "command", bot: "counter", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "ana" }, at: Date.now(), name: "add", options: { amount: 2 }, interaction: { id: snowflake(), token: "preview" } } });
+  // #589/#628: the first preview claims its database locally; the next node must forward the entire
+  // script. A legal large bundle, including JSON escaping, must fit that internal HTTP request.
+  const largeScript = script + "\n/*" + "\t".repeat(4 * 1024 * 1024 - Buffer.byteLength(script) - 5) + "*/";
+  const previewRequest = { bot: "counter", store, script: largeScript, manifest, event: { kind: "command" as const, bot: "counter", guild: GUILD, channel: CHANNEL, user: { id: USER.id, name: "ana" }, at: Date.now(), name: "add", options: { amount: 2 }, interaction: { id: snowflake(), token: "preview" } } };
+  const previewed = await a.dispatcher.preview(previewRequest);
   assert.ok(previewed.outcome.ok, JSON.stringify(previewed));
+  const forwardedPreview = await b.dispatcher.preview(previewRequest);
+  assert.ok(forwardedPreview.outcome.ok, JSON.stringify(forwardedPreview));
+  const previewData = await b.dispatcher.previewQuery({ store, sql: "select * from counter" });
+  assert.ok(previewData.rows.length > 0, "both previews used the same test database");
   const owned = async () => (await a.db.query("select node from bot_owners where bot = $1", [store])).rows.map(row => row.node);
   assert.deepEqual(await owned(), ["node-a"]);
   assert.ok(existsSync(join(dirs.get("node-a")!, `${store}.sqlite`)));
