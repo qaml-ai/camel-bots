@@ -558,3 +558,15 @@ in Discord with /camel page.
 
 Run P1, P2, P5 (on mocks) and A1 at the same time. Then P3 → P4. P6, P7, P8 and I1 can then run in parallel. A2–A4 come
 last.
+
+### P3 storage and validation notes
+
+P3 uses the same page compilation after bundling for draft checks, saved and draft previews, and releases. Page
+problems use the existing bundle problem's `file` field internally; the builder's existing mapping exposes it as
+`path`. Compiler warnings include the page path and line. Each member-access method adds one warning, whether or
+not a page uses it.
+
+`bot_versions.pages` stores an array of compiled trees, ordered by source path. A bot without page files gets an
+owner-only `index` page titled "Settings", containing `Settings`. Older versions have NULL pages; rollback copies
+that absence without recompiling historical sources. Rendering that legacy fallback belongs to the page API slice.
+The full source hash includes page files and excludes Markdown notes.

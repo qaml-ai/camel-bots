@@ -1535,6 +1535,8 @@ export interface BotVersion {
    */
   script: string;
   manifest: BotManifest;
+  /** Compiled pages; absent on versions released before pages were stored. */
+  pages?: import("./shared/pages/tree.ts").PageTree[];
   /**
    * Which of the runtime's handlers its code has (`loadScript`): left out for a version made before they were kept, until
    * its first message works them out (bot_versions.handlers).
