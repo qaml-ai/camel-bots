@@ -1,8 +1,9 @@
 import { ChevronDown, ExternalLink, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
-import { ApiError, videoState, type CreatorMe } from "@/api";
+import { type Dispatch, type FormEvent, type ReactNode, type SetStateAction, useEffect, useId, useRef, useState } from "react";
+import { ApiError, videoState, type AddCreatorVideo, type CreatorMe } from "@/api";
 import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
 import { modalContent, modalFooter } from "@/components/discord/modal";
+import { useGetHelp } from "@/components/discord/use-get-help";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -216,8 +217,8 @@ function CodeCheck({ code, onUse }: { code: string; onUse: (code: string) => voi
     </p>
   );
 }
-/** The server names the profile or the video's account in these, which no fixed words could. */
-const NAMED = ["profile_taken", "video_not_yours"];
+/** The server names the profile or the video's account in these: our words need its `profile`, which an older node doesn't send. */
+const NAMED = ["profile_taken", "video_not_yours", "video_new_profile"];
 const refusedWords = (error: unknown, words: Record<string, string>, failed: string) =>
   error instanceof ApiError ? words[error.code] ?? (NAMED.includes(error.code) ? error.message : failed) : failed;
 
@@ -226,7 +227,42 @@ function Refused({ children }: { children: ReactNode }) {
   return <p role="alert" className="text-sm leading-5 text-dc-red-soft">{children}</p>;
 }
 
+/** An account a refusal names: its app, the @name as the server spelled it, and its link. */
+type Account = NonNullable<ApiError["profile"]>;
+/** The account a refusal with this code names, when the server sent one. */
+const accountOf = (error: unknown, code: string): Account | null => (error instanceof ApiError && error.code === code && error.profile ? error.profile : null);
+/** An app's name as the page shows it: "Other" in their language. */
+const appName = (platform: CreatorPlatform, t: (source: string) => string) => (platform === "other" ? t(CREATOR_PLATFORM_NAMES.other) : CREATOR_PLATFORM_NAMES[platform]);
+
+/** Another creator has the account. If it's really theirs, the team sorts it out: Get help opens right here, as from the rail. */
+function Taken({ account }: { account: Account }) {
+  const copy = useCreatorCopy();
+  const { t } = useI18n();
+  const help = useGetHelp(null);
+  // The button sits where the sentence names it, in any language.
+  const [before, after] = copy.profileTaken(account.handle, appName(account.platform, t), "\u0000").split("\u0000");
+  return (
+    <>
+      <Refused>
+        {before}
+        <button type="button" {...help.trigger} className={cn(LINK, "font-medium")}>{copy.getHelp}</button>
+        {after}
+      </Refused>
+      {help.dialog}
+    </>
+  );
+}
+
 type ProfileRow = { platform: CreatorPlatform; handle: string };
+/** A profile as a row of the form: the @name, or the link where a handle can't say it (another site, a YouTube channel/ link). */
+const rowOf = ({ platform, handle, url }: Account): ProfileRow => ({ platform, handle: platform === "other" || handle.includes("/") ? url : `@${handle}` });
+/** Room in the form for one more profile: an empty row, or a row still to add. */
+const roomFor = (rows: ProfileRow[]) => rows.some((row) => !row.handle.trim()) || rows.length < CREATORS.maxProfiles;
+/** The rows with the account in: the first empty row takes it, else a new row at the end. */
+export function withAccount(rows: ProfileRow[], account: Account): ProfileRow[] {
+  const empty = rows.findIndex((row) => !row.handle.trim());
+  return empty < 0 ? [...rows, rowOf(account)] : rows.map((row, at) => (at === empty ? rowOf(account) : row));
+}
 /** Handles are typed, not links: no url keyboard, and no capitals or corrections added to them. */
 const HANDLE = { type: "text", autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
@@ -244,8 +280,9 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
       <legend className={cn(EYEBROW, "pb-2")}>{copy.form.profiles}</legend>
       {rows.map((row, index) => (
         <div key={index} className="flex gap-2">
-          <Select aria-label={copy.form.platformLabel(index + 1)} className="w-[132px] max-sm:w-[116px]" value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
-            {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{platform === "other" ? t(CREATOR_PLATFORM_NAMES[platform]) : CREATOR_PLATFORM_NAMES[platform]}</option>)}
+          {/* 132px on phones too: narrower cuts "Instagram". */}
+          <Select aria-label={copy.form.platformLabel(index + 1)} className="w-[132px]" value={row.platform} onChange={(event) => set(index, { platform: event.target.value as CreatorPlatform })}>
+            {CREATOR_PLATFORMS.map((platform) => <option key={platform} value={platform}>{appName(platform, t)}</option>)}
           </Select>
           <Input
             {...HANDLE}
@@ -272,8 +309,30 @@ function Profiles({ rows, onChange }: { rows: ProfileRow[]; onChange: (rows: Pro
 }
 
 /** Their claimed profiles as rows to edit, or one empty TikTok row to start. */
-const profileRows = (creator: CreatorMe): ProfileRow[] =>
-  creator.profiles.length ? creator.profiles.map(({ platform, handle, url }) => ({ platform, handle: platform === "other" || handle.includes("/") ? url : `@${handle}` })) : [{ platform: "tiktok", handle: "" }];
+const profileRows = (creator: CreatorMe): ProfileRow[] => (creator.profiles.length ? creator.profiles.map(rowOf) : [{ platform: "tiktok", handle: "" }]);
+
+/**
+ * What refused the form, over Apply. A video from an account that isn't in the form comes with a button that adds it
+ * while there's room; once pressed, a green line says so where the refusal was, as the new row can be far up the page.
+ */
+export function ApplyAnswer({ error, added, rows, onAdd }: { error: unknown; added: Account | null; rows: ProfileRow[]; onAdd: (account: Account) => void }) {
+  const words = useCreatorCopy().form;
+  const { t } = useI18n();
+  if (added) return <p role="status" className="text-sm leading-5 text-dc-green-text">{words.accountAdded(appName(added.platform, t), added.handle)}</p>;
+  const other = accountOf(error, "video_not_yours"), taken = accountOf(error, "profile_taken");
+  if (other) {
+    const app = appName(other.platform, t);
+    if (!roomFor(rows)) return <Refused>{words.notYoursFull(app, other.handle)}</Refused>;
+    return (
+      <Refused>
+        {words.notYours(app, other.handle)}{" "}
+        <button type="button" className={cn(LINK, "font-medium")} onClick={() => onAdd(other)}>{words.addAccount(other.handle)}</button>
+      </Refused>
+    );
+  }
+  if (taken) return <Taken account={taken} />;
+  return error ? <Refused>{refusedWords(error, words.refused, words.failed)}</Refused> : null;
+}
 
 /**
  * The form, to apply or, with onDone, to change an application still waiting: the same request either way. The offer
@@ -286,13 +345,25 @@ function Apply({ creator, onDone, code: shared, onCode }: { creator: CreatorMe; 
   const [profiles, setProfiles] = useState(() => profileRows(creator));
   const [videoUrl, setVideo] = useState(editing ? creator.videoUrl ?? "" : "");
   const [own, setOwn] = useState(creator.code ?? creator.suggestedCode ?? "");
-  const code = shared ?? own, setCode = onCode ?? setOwn;
   const [disclosure, setDisclosure] = useState(editing);
+  // The account "Add @name" just put in the form: its green line goes once they change anything or apply.
+  const [added, setAdded] = useState<Account | null>(null);
+  const send = useRef<HTMLButtonElement>(null);
+  const code = shared ?? own;
+  const setCode = (value: string) => { (onCode ?? setOwn)(value); setAdded(null); };
   const filled = profiles.filter((row) => row.handle.trim());
   const ready = filled.length && videoUrl.trim() && code.length >= 3 && disclosure;
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    setAdded(null);
     if (ready) apply.mutate({ profiles: filled.map((row) => ({ platform: row.platform, handle: row.handle.trim() })), videoUrl: videoUrl.trim(), code, disclosure }, { onSuccess: onDone });
+  };
+  const addAccount = (account: Account) => {
+    setProfiles(withAccount(profiles, account));
+    apply.reset();
+    setAdded(account);
+    // The button that said it is gone: Apply is what comes next.
+    send.current?.focus();
   };
   return (
     <section aria-labelledby={APPLY}>
@@ -303,9 +374,9 @@ function Apply({ creator, onDone, code: shared, onCode }: { creator: CreatorMe; 
         */}
         <h2 id={APPLY} tabIndex={-1} className={cn(CARD_TITLE, "scroll-mt-8 outline-none")}>{editing ? copy.pending.sent : copy.form.title}</h2>
         <form onSubmit={submit} className="grid gap-6">
-          <Profiles rows={profiles} onChange={(rows) => { setProfiles(rows); apply.reset(); }} />
+          <Profiles rows={profiles} onChange={(rows) => { setProfiles(rows); apply.reset(); setAdded(null); }} />
           <Field id="creator-video" label={copy.form.video}>
-            <Input id="creator-video" {...LINK_BOX} autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => setVideo(event.target.value)} className={BOX} />
+            <Input id="creator-video" {...LINK_BOX} autoComplete="off" placeholder={copy.form.videoHint} value={videoUrl} onChange={(event) => { setVideo(event.target.value); setAdded(null); }} className={BOX} />
           </Field>
           <Field id="creator-code" label={copy.form.code}>
             <Input
@@ -323,10 +394,10 @@ function Apply({ creator, onDone, code: shared, onCode }: { creator: CreatorMe; 
             <p id="creator-code-help" className="text-sm leading-5 wrap-anywhere text-dc-subtle">{copy.form.codeHelp(linkOf(code || copy.form.codeHint))}</p>
             <CodeCheck code={code} onUse={setCode} />
           </Field>
-          <Checkbox checked={disclosure} onChange={setDisclosure}>{copy.form.sponsored}</Checkbox>
-          {apply.error ? <Refused>{refusedWords(apply.error, copy.form.refused, copy.form.failed)}</Refused> : null}
+          <Checkbox checked={disclosure} onChange={(value) => { setDisclosure(value); setAdded(null); }}>{copy.form.sponsored}</Checkbox>
+          <ApplyAnswer error={apply.error} added={added} rows={profiles} onAdd={addAccount} />
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="blurple" className="h-10 min-w-24 rounded-lg px-5" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>
+            <Button ref={send} type="submit" variant="blurple" className="h-10 min-w-24 rounded-lg px-5" disabled={!ready || apply.isPending}>{apply.isPending ? copy.form.sending : editing ? copy.pending.save : copy.form.send}</Button>
             {editing ? <Button type="button" variant="grey" className="h-10 min-w-24 rounded-lg px-5" onClick={onDone}>{copy.pending.cancel}</Button> : null}
           </div>
         </form>
@@ -476,52 +547,127 @@ const shortLink = (url: string) => url.replace(/^https?:\/\//, "").replace(/^www
 /** Videos shown before "Show older videos": the newest, where the news is. */
 const NEWEST = 3;
 
+/** The add box: the link as typed, the account we're asking about, and whether they just said it isn't theirs. */
+export type AddBox = { url: string; asking: Account | null; notMine: boolean };
+const EMPTY_BOX: AddBox = { url: "", asking: null, notMine: false };
+/** The add box's link field, which No gives the focus back to. */
+const ADD_LINK = "creator-video-link";
+/** Add video's size, which Yes and No match: 32px in the box, 40px and rounder where it stands under the box. */
+const ADD_BUTTON = "min-w-24 rounded-md px-4 @max-[360px]:h-10 @max-[360px]:rounded-lg";
+
+/**
+ * A video from an account that isn't on their profiles: is it theirs too? It stands where the error line would, and
+ * takes the focus when it opens, so a screen reader reads the question. Yes shows the add's progress.
+ */
+function NewAccount({ account, code, busy, onYes, onNo }: { account: Account; code: string; busy: boolean; onYes: () => void; onNo: () => void }) {
+  const words = useCreatorCopy().videos;
+  const { t } = useI18n();
+  const id = useId();
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus({ preventScroll: true }), []);
+  return (
+    <div ref={box} tabIndex={-1} role="group" aria-labelledby={`${id}-title`} aria-describedby={`${id}-line`} className="grid gap-1 rounded-lg border border-input bg-dc-embed p-3 outline-none">
+      <p id={`${id}-title`} className="text-base leading-5 font-semibold wrap-anywhere text-dc-strong">{words.ask.title(account.handle, appName(account.platform, t))}</p>
+      <p id={`${id}-line`} className="text-sm leading-5 text-dc-text">{words.ask.line(code)}</p>
+      <div className="flex flex-wrap gap-2 pt-2">
+        <Button type="button" variant="blurple" size="sm" className={ADD_BUTTON} disabled={busy} onClick={onYes}>{busy ? words.adding : words.ask.yes}</Button>
+        <Button type="button" variant="grey" size="sm" className={ADD_BUTTON} disabled={busy} onClick={onNo}>{words.ask.no}</Button>
+      </div>
+    </div>
+  );
+}
+
+/** After No: which videos count, in grey, as nothing went wrong. The link box takes the focus for the next paste. */
+function NotMine() {
+  const words = useCreatorCopy().videos;
+  useEffect(() => document.getElementById(ADD_LINK)?.focus({ preventScroll: true }), []);
+  return <p role="status" className="text-sm leading-5 text-dc-subtle">{words.ask.notMine}</p>;
+}
+
+/**
+ * Adding this week's video. One from an account that isn't on their profiles asks first: Yes claims the account and
+ * adds the video in one request (its key in `profile`), No clears the box. The card keeps the state (box, onBox).
+ */
+export function AddVideo({ code, box, onBox, add }: {
+  code: string;
+  box: AddBox;
+  onBox: Dispatch<SetStateAction<AddBox>>;
+  add: Pick<ReturnType<typeof useAddCreatorVideo>, "mutate" | "reset" | "error" | "isPending">;
+}) {
+  const words = useCreatorCopy().videos;
+  const send = (body: AddCreatorVideo) => add.mutate(body, {
+    onSuccess: () => onBox(EMPTY_BOX),
+    // Only an account they haven't claimed asks; any other refusal shows as a refusal.
+    onError: (error) => onBox((now) => ({ ...now, asking: accountOf(error, "video_new_profile") })),
+  });
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (box.url.trim() && !box.asking) send({ url: box.url.trim() });
+  };
+  const asking = box.asking, taken = accountOf(add.error, "profile_taken");
+  return (
+    <>
+      {/*
+        Discord's add-a-friend box: the button sits inside the box. Where there's no room, the box stands alone and the
+        button goes under it, full width. While the question is open, Add video is hidden and the box closes up.
+      */}
+      <form onSubmit={submit} className="@container">
+        <div className={cn("flex items-center gap-2 rounded-lg border border-input bg-dc-field py-1 pl-3 transition-colors focus-within:border-brand @max-[360px]:flex-col @max-[360px]:items-stretch @max-[360px]:border-0 @max-[360px]:bg-transparent @max-[360px]:p-0", asking ? "pr-3" : "pr-1")}>
+          <input
+            {...LINK_BOX}
+            id={ADD_LINK}
+            autoComplete="off"
+            aria-label={words.label}
+            placeholder={words.hint}
+            value={box.url}
+            onChange={(event) => { onBox({ url: event.target.value, asking: null, notMine: false }); add.reset(); }}
+            className="h-8 min-w-0 flex-1 bg-transparent text-base text-dc-text outline-none placeholder:text-muted-foreground @max-[360px]:h-10 @max-[360px]:flex-none @max-[360px]:rounded-lg @max-[360px]:border @max-[360px]:border-input @max-[360px]:bg-dc-field @max-[360px]:px-3 @max-[360px]:transition-colors @max-[360px]:focus:border-brand"
+          />
+          {asking ? null : <Button type="submit" variant="blurple" size="sm" className={ADD_BUTTON} disabled={!box.url.trim() || add.isPending}>{add.isPending ? words.adding : words.add}</Button>}
+        </div>
+      </form>
+      {asking ? (
+        <NewAccount
+          account={asking}
+          code={code}
+          busy={add.isPending}
+          onYes={() => send({ url: box.url.trim(), profile: creatorProfile(asking.platform, asking.handle)!.key })}
+          onNo={() => { add.reset(); onBox({ ...EMPTY_BOX, notMine: true }); }}
+        />
+      ) : box.notMine ? <NotMine />
+        : taken ? <Taken account={taken} />
+        : add.error ? <Refused>{refusedWords(add.error, words.refused, words.failed)}</Refused> : null}
+    </>
+  );
+}
+
 /** The weekly part: add this week's video, and see what we thought of each. */
 function Videos({ creator }: { creator: CreatorMe }) {
   const copy = useCreatorCopy();
   const { t, date } = useI18n();
   const add = useAddCreatorVideo();
-  const [url, setUrl] = useState("");
+  const [box, setBox] = useState(EMPTY_BOX);
   const [all, setAll] = useState(false);
   const words = copy.videos;
   // One video waits at a time: until we've watched it, there's nothing to add.
-  const waiting = creator.videos.some((video) => videoState(video) === "waiting");
+  const waiting = creator.videos.find((video) => videoState(video) === "waiting");
   // One more than the newest isn't worth a click: show them all.
   const folds = creator.videos.length > NEWEST + 1;
   const shown = all || !folds ? creator.videos : creator.videos.slice(0, NEWEST);
   const running = creator.status === "approved" && !!creator.activeUntil && Date.parse(creator.activeUntil) > Date.now();
   const tags: Record<State, string> = { approved: words.approved, rejected: words.notCounted, waiting: words.waiting };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (url.trim()) add.mutate({ url: url.trim() }, { onSuccess: () => setUrl("") });
-  };
 
   return (
     <Section title={words.title} line={`${words.line}${running && !waiting ? ` ${words.early}` : ""}`}>
       <Card className={ROWS}>
-        <div className="grid gap-2 px-4 py-3">
+        {/* A container, so the question's buttons stand 40px tall where Add video does. */}
+        <div className="@container grid gap-2 px-4 py-3">
           {waiting ? (
-            // In place of the box while a video waits: one at a time.
-            <p className="text-sm leading-5 text-dc-subtle">{words.oneAtATime}</p>
+            // In place of the box while a video waits: one at a time, and the account it added is checked with it.
+            <p className="text-sm leading-5 text-dc-subtle">{waiting.newProfile ? words.checkAccount(waiting.newProfile.handle) : words.oneAtATime}</p>
           ) : (
-            // Discord's add-a-friend box: the button sits inside the box. Where there's no room, the box stands alone
-            // and the button goes under it, full width.
-            <form onSubmit={submit} className="@container">
-              <div className="flex items-center gap-2 rounded-lg border border-input bg-dc-field py-1 pr-1 pl-3 transition-colors focus-within:border-brand @max-[360px]:flex-col @max-[360px]:items-stretch @max-[360px]:border-0 @max-[360px]:bg-transparent @max-[360px]:p-0">
-                <input
-                  {...LINK_BOX}
-                  autoComplete="off"
-                  aria-label={words.label}
-                  placeholder={words.hint}
-                  value={url}
-                  onChange={(event) => { setUrl(event.target.value); add.reset(); }}
-                  className="h-8 min-w-0 flex-1 bg-transparent text-base text-dc-text outline-none placeholder:text-muted-foreground @max-[360px]:h-10 @max-[360px]:flex-none @max-[360px]:rounded-lg @max-[360px]:border @max-[360px]:border-input @max-[360px]:bg-dc-field @max-[360px]:px-3 @max-[360px]:transition-colors @max-[360px]:focus:border-brand"
-                />
-                <Button type="submit" variant="blurple" size="sm" className="min-w-24 rounded-md px-4 @max-[360px]:h-10 @max-[360px]:rounded-lg" disabled={!url.trim() || add.isPending}>{add.isPending ? words.adding : words.add}</Button>
-              </div>
-            </form>
+            <AddVideo code={creator.code!} box={box} onBox={setBox} add={add} />
           )}
-          {add.error ? <Refused>{refusedWords(add.error, words.refused, words.failed)}</Refused> : null}
         </div>
         {creator.videos.length ? (
           <ul className={ROWS}>

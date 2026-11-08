@@ -24,6 +24,7 @@ export const ApiErrorBody = z.object({
     code: z.string(), message: z.string(), problems: z.array(Problem).optional().describe("draft_invalid: what check found"),
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
     addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
+    profile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).optional(),
   }),
 }).meta({ id: "Error" });
 
@@ -755,7 +756,8 @@ export const CreatorMe = z.object({
   appliedAt: z.string().nullable(), activeUntil: z.string().nullable(), declineReason: z.enum(DECLINE_REASONS).nullable(), declineNote: z.string().nullable(), suggestedCode: z.string().nullable(),
   profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() })),
   videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), state: z.enum(VIDEO_STATES), note: z.string().nullable(), reason: z.enum(VIDEO_REASONS).nullable(),
-    author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS) })),
+    author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS),
+    newProfile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).nullable() })),
   stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
 }).meta({ id: "CreatorMe" });
 export const CreatorCodeCheck = z.object({
@@ -765,7 +767,7 @@ export const ApplyCreator = z.object({
   profiles: z.array(z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string().max(300) })).max(10).optional(),
   socialUrl: z.string().optional(), videoUrl: z.string(), code: z.string(), disclosure: z.boolean(),
 }).refine(input => input.profiles !== undefined || input.socialUrl !== undefined, { message: "Add 1 to 3 profiles." }).meta({ id: "ApplyCreator" });
-export const AddCreatorVideo = z.object({ url: z.string() }).meta({ id: "AddCreatorVideo" });
+export const AddCreatorVideo = z.object({ url: z.string(), profile: z.string().max(120).optional() }).meta({ id: "AddCreatorVideo" });
 export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video", "approve_video"]), code: z.string().optional(), video: z.string().optional(),
   reason: z.string().max(1000).optional(), note: z.string().max(CREATOR_NOTE_MAX).optional(), days: z.number().int().positive().optional(),
 }).meta({ id: "OpsCreator" });

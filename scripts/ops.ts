@@ -300,7 +300,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     const [action, user, ...extra] = rest;
     if (!["approve", "decline", "remove", "extend", "approve-video", "reject-video"].includes(action) || !user
       || (action === "extend" || action === "approve-video" || action === "reject-video" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
-      die("usage: scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT] | decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT] | extend <user> <days> | remove <user> [reason...] | approve-video <user> <videoId> [--note TEXT] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other] [--note TEXT]");
+      die("usage: scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT] | decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT] | extend <user> <days> | remove <user> [reason...] | approve-video <user> <videoId> [--note TEXT] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]");
     const result = await get("creators", { method: "POST", body: { action: action.replace("-", "_"), user, author: author(),
       ...(creatorCode !== undefined ? { code: creatorCode } : {}),
       ...(action === "extend" ? { days: Number(extra[0]) } : {}),

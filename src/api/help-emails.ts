@@ -1,4 +1,4 @@
-import { discordProfileUrl } from "../shared/creators.ts";
+import { CREATOR_PLATFORM_NAMES, discordProfileUrl, type CreatorProfile } from "../shared/creators.ts";
 import { escapeHtml } from "./http.ts";
 import type { HELP_BLOCKING, HELP_TOPICS } from "./schemas.ts";
 import { COLORS, button, codeBlock, embed, heading, note, paragraph, strong, subheading, userEmail } from "./user-email.ts";
@@ -295,12 +295,19 @@ export function creatorApplicationEmail(application: { id: string; name: string;
   return { subject, text: `${subject}\n\n${textRows(rows)}\n`, html: page(subject, subject, htmlRows(rows)) };
 }
 
+/** A profile a weekly video added: which, its link, and what the team checks before approving. */
+function addedProfile(profile: Pick<CreatorProfile, "platform" | "handle" | "url">): Cell {
+  const name = `${CREATOR_PLATFORM_NAMES[profile.platform]} @${profile.handle}`, check = "Check it's the same person, and that the video says their code.";
+  return { text: `${name} (${profile.url}). ${check}`, html: `${escapeHtml(name)} (${link(profile.url).html}). ${escapeHtml(check)}` };
+}
+
 /** A weekly video waiting for review, to the team only. */
-export function creatorVideoEmail(video: { id: string; name: string; username: string | null; url: string; previousUrl: string | null }, publicUrl: string): Email {
-  const subject = `New creator video: ${oneLine(video.name)}`;
+export function creatorVideoEmail(video: { id: string; name: string; username: string | null; url: string; previousUrl: string | null; newProfile?: Pick<CreatorProfile, "platform" | "handle" | "url"> | null }, publicUrl: string): Email {
+  const subject = `New creator video: ${oneLine(video.name)}${video.newProfile ? " (new profile)" : ""}`;
   const discord = discordProfileUrl(video.id), username = video.username ? `@${video.username}` : null;
   const rows: Rows = [["Discord", discord ? { ...link(discord, username ?? discord), text: username ? `${username} (${discord})` : discord } : null],
-    ["Video", link(video.url)], ["Last approved video", video.previousUrl ? link(video.previousUrl) : null],
+    ["Video", link(video.url)], ["New profile", video.newProfile ? addedProfile(video.newProfile) : null],
+    ["Last approved video", video.previousUrl ? link(video.previousUrl) : null],
     ["Review", link(new URL("/ops?tab=creators", publicUrl).toString())]];
   return { subject, text: `${subject}\n\n${textRows(rows)}\n`, html: page(subject, subject, htmlRows(rows)) };
 }

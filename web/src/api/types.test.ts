@@ -64,3 +64,12 @@ it("reads a code on its way and a help request sent, and keeps a 429's wait", ()
   expect(new ApiError(429, "code_cooldown", "You can ask for another code in 42 s.", 42).retryAfter).toBe(42);
   expect(new ApiError(400, "code_wrong", "That code isn't right.").retryAfter).toBeUndefined();
 });
+
+it("API errors parse and preserve creator profiles without losing fallback text", () => {
+  const profile = { platform: "youtube", handle: "Sky_Clips", url: "https://www.youtube.com/@Sky_Clips" };
+  const error = new ApiError(409, "video_new_profile", "Add this profile.", undefined, { ...profile, key: "ignored" });
+  expect(error.profile).toEqual(profile);
+  expect(error.message).toBe("Add this profile.");
+  expect(new ApiError(409, "profile_taken", "Taken.", undefined, { ...profile, platform: "unknown" }).profile).toBeUndefined();
+  expect(new ApiError(409, "video_new_profile", "Older server.").profile).toBeUndefined();
+});

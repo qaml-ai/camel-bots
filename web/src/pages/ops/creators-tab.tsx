@@ -8,7 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Textarea } from "@/components/ui/textarea";
 import { count, money, shortDay } from "@/lib/ops";
 import { cn } from "@/lib/utils";
-import { CREATORS, CREATOR_NOTE_MAX, CREATOR_PLATFORM_NAMES, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS, type VideoReason } from "@shared/creators";
+import { CREATORS, CREATOR_NOTE_MAX, CREATOR_PLATFORM_NAMES, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS, creatorProfile, type VideoReason } from "@shared/creators";
 import { Stat } from "./charts";
 import { Card, Empty, FOCUS, Figure, Hint, OPS_OPTIONS, SectionHead, Table, opsKey } from "./parts";
 
@@ -36,6 +36,11 @@ const weekFrom = (from: number, until: string | null) => day(new Date(Math.max(f
 const approvedUntil = (until: string | null) => day(new Date(Math.max(Date.now() + CREATORS.weekDays * DAY, until ? Date.parse(until) : 0)).toISOString());
 /** The catch-all reason last. */
 const ordered = (reasons: readonly VideoReason[]) => [...reasons.filter((reason) => reason !== "other"), ...(reasons.includes("other") ? ["other" as const] : [])];
+/** A menu of camelBot's words: long ones wrap, so it stays on a phone's screen. */
+const REASON_MENU = "max-w-[19rem] sm:max-w-[22rem]";
+/** A video's reasons: "not yours" only where whose it is is in question (it added a profile, or its owner wasn't checked). */
+const videoReasons = (video: { new_profile: unknown; author_check: OpsCreatorVideo["author_check"] }) =>
+  VIDEO_REASONS.filter((reason) => reason !== "not_yours" || !!video.new_profile || video.author_check === "unchecked");
 /** "1 live bot", "2 live bots": the number stands out from its words. */
 const counted = (value: number, one: string, many: string) => (
   <>
@@ -145,12 +150,46 @@ function Owner({ author, check }: { author: string | null; check: OpsCreatorVide
   );
 }
 
-/** The video, and whose it is. */
-function Video({ url, author, check }: { url: string; author: string | null; check: OpsCreatorVideo["author_check"] }) {
+/** The video, and whose it is. One that added a profile says by whom, for the New profile row to check. */
+function Video({ url, author, check, added }: { url: string; author: string | null; check: OpsCreatorVideo["author_check"]; added?: Profile | null }) {
   return (
     <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <Out href={url} className="font-medium">{host(url)}</Out>
-      <Owner author={author} check={check} />
+      {added ? (
+        <span className="inline-flex flex-wrap items-baseline gap-x-1.5 text-xs text-muted-foreground">
+          <Tag tone="warn">New profile</Tag>
+          By @{added.handle}
+        </span>
+      ) : (
+        <Owner author={author} check={check} />
+      )}
+    </span>
+  );
+}
+
+const profileKey = (profile: Profile) => creatorProfile(profile.platform, profile.url)?.key;
+/**
+ * The profile a waiting video added, held while it waits: the same person as their other profiles, or not. Saying
+ * their code in the video is what shows it.
+ */
+function AddedProfile({ profile, profiles, code }: { profile: Profile; profiles: Profile[]; code: string }) {
+  const others = profiles.filter((other) => profileKey(other) !== profileKey(profile));
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+      <Out href={profile.url}>{profileName(profile)}</Out>
+      <span className="text-xs text-muted-foreground">
+        Added with this video.{" "}
+        {others.length ? (
+          <>
+            Check it's the same person as{" "}
+            {others.map((other, index) => (
+              <Fragment key={other.url}>{index ? (index === others.length - 1 ? " or " : ", ") : ""}<Out href={other.url}>{profileName(other)}</Out></Fragment>
+            ))}
+            .{" "}
+          </>
+        ) : null}
+        It counts only if the video says their code, {code}.
+      </span>
     </span>
   );
 }
@@ -205,7 +244,7 @@ function Decide({ yes, no, menu, reasons, effects, busy, onYes, onNo }: {
           <DropdownMenuTrigger asChild>
             <Button size="sm" variant="grey" disabled={busy} aria-describedby={`${id}-no`} className="max-sm:flex-1">{no}<ChevronDown aria-hidden /></Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" className={REASON_MENU}>
             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{menu}</DropdownMenuLabel>
             <DropdownMenuSeparator />
             {ordered(reasons).map((reason) => (
@@ -268,10 +307,14 @@ function Application({ row }: { row: OpsCreatorApplication }) {
   );
 }
 
-/** A weekly video waiting for us, beside their last ones to compare. Approving keeps their limits on a week from now. */
-function WaitingVideo({ row }: { row: OpsCreatorWaitingVideo }) {
+/**
+ * A weekly video waiting for us, beside their last ones to compare. Approving keeps their limits on a week from now. A
+ * profile it added stays theirs with Approve and comes off with Don't count.
+ */
+function WaitingVideo({ row, profiles }: { row: OpsCreatorWaitingVideo; profiles: Profile[] }) {
   const act = useAct();
   const running = !!row.active_until && Date.parse(row.active_until) > Date.now();
+  const added = row.new_profile;
   return (
     <Item>
       <div className="grid min-w-0 content-start gap-2.5">
@@ -279,7 +322,8 @@ function WaitingVideo({ row }: { row: OpsCreatorWaitingVideo }) {
           <span className="text-xs text-muted-foreground">code <span className="font-medium text-foreground">{row.code}</span></span>
         </Who>
         <Facts>
-          <Fact label="New video"><Video url={row.url} author={row.author} check={row.author_check} /></Fact>
+          <Fact label="New video"><Video url={row.url} author={row.author} check={row.author_check} added={added} /></Fact>
+          {added ? <Fact label="New profile"><AddedProfile profile={added} profiles={profiles} code={row.code} /></Fact> : null}
           <Fact label="Last videos">
             {row.previous.length ? (
               <span className="flex flex-wrap gap-x-3 gap-y-0.5">{row.previous.map((video) => <Out key={video.id} href={video.url}>{day(video.added_at)}</Out>)}</span>
@@ -301,10 +345,10 @@ function WaitingVideo({ row }: { row: OpsCreatorWaitingVideo }) {
         yes="Approve"
         no="Don't count"
         menu="Don't count it, and DM them this reason:"
-        reasons={VIDEO_REASONS}
+        reasons={videoReasons(row)}
         effects={{
-          yes: `Limits on until ${approvedUntil(row.active_until)}. camelBot DMs them.`,
-          no: `${row.held ? "Their limits end now." : "Their date stays the same."} camelBot DMs them.`,
+          yes: `Limits on until ${approvedUntil(row.active_until)}.${added ? ` @${added.handle} stays on their profiles.` : ""} camelBot DMs them.`,
+          no: `${row.held ? "Their limits end now." : "Their date stays the same."}${added ? ` @${added.handle} comes off their profiles.` : ""} camelBot DMs them.`,
         }}
         busy={act.isPending}
         onYes={(note) => act.mutate({ user: row.creator, action: "approve_video", video: row.id, note, done: `Approved ${row.name}'s video.` })}
@@ -361,10 +405,10 @@ function Undo({ row }: { row: OpsCreatorVideo }) {
         <DropdownMenuTrigger asChild>
           <Button size="xs" variant="grey" disabled={act.isPending}>Undo approval<ChevronDown aria-hidden /></Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className={REASON_MENU}>
           <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground">Undo it. Their date moves back to a week after their approval before this one, which can end their limits now. camelBot DMs them this reason:</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {ordered(VIDEO_REASONS).map((reason) => (
+          {ordered(videoReasons(row)).map((reason) => (
             <DropdownMenuItem key={reason} onSelect={() => act.mutate({ user: row.creator, action: "reject_video", video: row.id, reason, done: `Undid the approval of ${row.name}'s video.` })}>{DECLINE_WORDS[reason]}</DropdownMenuItem>
           ))}
         </DropdownMenuContent>
@@ -586,7 +630,7 @@ export function CreatorsTab() {
         {data?.pending.length ? <Queue label="Applications" rows={data.pending} item={(row) => <Application row={row} />} /> : <Empty>Nobody's waiting. Each new application emails the team.</Empty>}
       </Card>
       <Card title="New videos" query={query} figure={data ? <Figure value={count(data.waiting_videos.length)}>waiting</Figure> : null} note={`Is it a new video about camelBot? Compare it with their last ones. Approving keeps their limits on ${CREATORS.weekDays} days from now. If they added it before their date, their limits stay on while it waits.`}>
-        {data?.waiting_videos.length ? <Queue label="New videos" rows={data.waiting_videos} item={(row) => <WaitingVideo row={row} />} /> : <Empty>No videos waiting. Each new video emails the team.</Empty>}
+        {data?.waiting_videos.length ? <Queue label="New videos" rows={data.waiting_videos} item={(row) => <WaitingVideo row={row} profiles={data.creators.find((creator) => creator.id === row.creator)?.profiles ?? []} />} /> : <Empty>No videos waiting. Each new video emails the team.</Empty>}
       </Card>
 
       <SectionHead title="Creators">What each creator's code brought in, and what their AI cost.</SectionHead>

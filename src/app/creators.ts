@@ -10,7 +10,7 @@ import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, CREATOR_NO
 import { CREATOR_ACTIVE_DAYS_SQL, creatorLimitsOnSql } from "./creator-sql.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import type { EndUserCredits } from "./credits.ts";
-import { CREATOR_PLATFORM_NAMES, creatorProfile, videoAccount, type CreatorPlatform, type CreatorProfile, type VideoAuthorCheck } from "../shared/creators.ts";
+import { CREATOR_PLATFORM_NAMES, creatorProfile, videoAccount, videoNewProfile, type CreatorPlatform, type CreatorProfile, type VideoAuthorCheck } from "../shared/creators.ts";
 export { CREATOR_QUALIFIES_SQL, CREATOR_STATUS_SQL, CREATOR_OFFER_SQL } from "./creator-sql.ts";
 
 export interface CreatorInput { profiles?: Array<{ platform: CreatorPlatform; handle: string }>; socialUrl?: string; videoUrl: string; code: string; disclosure: boolean }
@@ -20,7 +20,7 @@ export interface CreatorsOptions {
   notices?: { publicUrl: string; dm: (user: string, text: string) => Promise<void> };
   /** The camelCreator role (CREATOR_ROLE): its server and name, through the shared camel app. Absent: no role. */
   role?: { rest: Pick<DiscordRest, "get" | "put" | "delete">; guild: string; name: string };
-  onVideo?: (video: { id: string; creator: string; name: string; username: string | null; url: string; previousUrl: string | null }) => Promise<void>;
+  onVideo?: (video: { id: string; creator: string; name: string; username: string | null; url: string; previousUrl: string | null; newProfile: Pick<CreatorProfile, "platform" | "handle" | "url"> | null }) => Promise<void>;
   onApplied?: (application: { id: string; name: string; username: string | null; socialUrl: string; videoUrl: string }) => Promise<void>;
 }
 const DAY = 86_400_000;
@@ -43,17 +43,23 @@ const codeTaken = () => new ApiError(409, "code_taken", "That code is taken. Cho
 const videoUsed = () => new ApiError(409, "video_used", "That video has already been added. Add a new one.");
 const notOpen = () => new ApiError(403, "not_eligible", "Creator accounts aren't open yet.");
 const creatorState = () => new ApiError(409, "creator_state", "That action is not available for this creator's current status.");
-const profileTaken = (profile: Pick<CreatorProfile, "platform" | "handle">) => new ApiError(409, "profile_taken",
-  `Someone else already claimed @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Use Get help if it's yours.`);
+const profileDetails = ({ platform, handle, url }: Pick<CreatorProfile, "platform" | "handle" | "url">) => ({ platform, handle, url });
+const profileTaken = (profile: Pick<CreatorProfile, "platform" | "handle" | "url">, account?: ReturnType<typeof videoAccount>) => {
+  const detected = account && creatorProfile(account.platform, account.handle);
+  const details = detected && detected.key === creatorProfile(profile.platform, profile.url)?.key ? detected : profile;
+  return new ApiError(409, "profile_taken", `Someone else already claimed @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Use Get help if it's yours.`, undefined, undefined, profileDetails(details));
+};
 type VideoOwner = { account: ReturnType<typeof videoAccount>; check: VideoAuthorCheck };
-function checkVideoOwner(owner: VideoOwner, profiles: Array<{ key: string }>) {
+function checkVideoOwner(owner: VideoOwner, profiles: Array<{ key: string }>): VideoAuthorCheck | null {
   const { account } = owner;
   if (!account) return owner.check;
+  // A handle no profile can hold (e.g. "x.com" reads as a bare host) can't be claimed or compared: the team checks it.
+  if (!creatorProfile(account.platform, account.handle)) return "unchecked";
   const claims = profiles.filter(p => p.key.startsWith(`${account.platform}:`));
   // A YouTube channel/c/user alias can't be compared with an author handle without resolving the alias.
   if (claims.some(p => p.key.includes("/"))) return "unchecked";
   if (!claims.some(p => p.key === `${account.platform}:${account.handle.toLowerCase()}`))
-    throw new ApiError(400, "video_not_yours", `That video is from @${account.handle} on ${CREATOR_PLATFORM_NAMES[account.platform]}, not one of your profiles.`);
+    return null;
   return owner.check;
 }
 const validateUrl = (value: string, kind: "social" | "video") => {
@@ -129,7 +135,7 @@ export class Creators {
       live: !!account?.first_live, code: null as string | null, link: null as string | null, socialUrl: null as string | null, videoUrl: null as string | null,
       appliedAt: null as string | null, activeUntil: null as string | null, declineReason: null as DeclineReason | null, declineNote: null as string | null, suggestedCode: null as string | null,
       profiles: [] as Array<Pick<CreatorProfile, "platform" | "handle" | "url">>,
-      videos: [] as Array<{ id: string; url: string; addedAt: string; rejected: boolean; state: VideoState; note: string | null; reason: VideoReason | null; author: string | null; authorCheck: VideoAuthorCheck }>,
+      videos: [] as Array<{ id: string; url: string; addedAt: string; rejected: boolean; state: VideoState; note: string | null; reason: VideoReason | null; author: string | null; authorCheck: VideoAuthorCheck; newProfile: Pick<CreatorProfile, "platform" | "handle" | "url"> | null }>,
       stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS };
     if (!enabled || !account) return base;
     const { rows: [row] } = await db.query(`select c.*, ${creatorLimitsOnSql("c", "$2")} as on_now,
@@ -148,7 +154,7 @@ export class Creators {
       profiles,
       videos: videos.map(v => ({ id: String(v.id), url: v.url as string, addedAt: v.added_at.toISOString() as string, rejected: !!v.rejected_at,
         state: (v.rejected_at ? "rejected" : v.approved_at ? "approved" : "waiting") as VideoState, note: v.note as string | null, reason: v.reject_reason as VideoReason | null,
-        author: v.author as string | null, authorCheck: (v.author_check ?? "unchecked") as VideoAuthorCheck })) };
+        author: v.author as string | null, authorCheck: (v.author_check ?? "unchecked") as VideoAuthorCheck, newProfile: videoNewProfile(v.new_profile, v.author) })) };
   }
   async apply(user: string, input: CreatorInput) {
     const profiles: CreatorProfile[] = [];
@@ -163,6 +169,14 @@ export class Creators {
     if (!profiles.length || profiles.length > CREATORS.maxProfiles) throw new ApiError(400, "bad_profiles", "Add 1 to 3 profiles.");
     const video = validateUrl(input.videoUrl, "video"), owner = await this.videoOwner(video);
     const check = checkVideoOwner(owner, profiles);
+    if (check === null) {
+      // Refuse for a reason adding the profile wouldn't fix first, so the form never offers "Add @x" in vain.
+      const detected = creatorProfile(owner.account!.platform, owner.account!.handle)!, { db } = this.options;
+      if ((await db.query("select 1 from creator_videos where url_key=$1", [creatorVideoKey(video)])).rowCount) throw videoUsed();
+      if ((await db.query("select 1 from creator_profiles where key=$1 and user_id<>$2", [detected.key, user])).rowCount) throw profileTaken(detected);
+      const profile = profileDetails(detected);
+      throw new ApiError(400, "video_not_yours", `That video is from @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}, not one of your profiles.`, undefined, undefined, profile);
+    }
     let application: { name: string; username: string | null; edited: boolean };
     let insertingProfile: CreatorProfile | undefined;
     try {
@@ -179,8 +193,8 @@ export class Creators {
         if (!validCreatorCode(code)) throw badCode();
         if (await creatorCodeTaken(sql, code, user)) throw codeTaken();
         if (!input.disclosure) throw new ApiError(400, "no_disclosure", "Agree to disclose that your video is sponsored.");
-        const { rows: [taken] } = await sql.query<CreatorProfile>("select platform,handle from creator_profiles where key=any($1::text[]) and user_id<>$2 limit 1", [profiles.map(p => p.key), user]);
-        if (taken) throw profileTaken(taken);
+        const { rows: [taken] } = await sql.query<CreatorProfile>("select platform,handle,url from creator_profiles where key=any($1::text[]) and user_id<>$2 limit 1", [profiles.map(p => p.key), user]);
+        if (taken) throw profileTaken(taken, owner.account);
         await sql.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,applied_at,video_author,video_check)
           values($1,'pending',$2,$3,$4,$5,$5,$6,$7) on conflict(user_id) do update set status='pending', code=$2, social_url=$3,
           video_url=$4, disclosure_agreed_at=$5, applied_at=case when creators.status='pending' then creators.applied_at else $5 end,
@@ -197,7 +211,7 @@ export class Creators {
       });
     } catch (error) {
       const conflict = error as { code?: string; constraint?: string };
-      if (conflict.code === "23505" && conflict.constraint === "creator_profiles_key_key" && insertingProfile) throw profileTaken(insertingProfile);
+      if (conflict.code === "23505" && conflict.constraint === "creator_profiles_key_key" && insertingProfile) throw profileTaken(insertingProfile, owner.account);
       if (conflict.code === "23505" && conflict.constraint === "creators_code_key") throw codeTaken();
       throw error;
     }
@@ -210,26 +224,49 @@ export class Creators {
     if (!deleted.rowCount) throw creatorState();
     return this.status(user);
   }
-  async addVideo(user: string, value: string) {
+  async addVideo(user: string, value: string, confirmedProfile?: string) {
     const url = validateUrl(value, "video"), owner = await this.videoOwner(url);
-    const video = await transaction(this.options.db, async sql => {
-      const { rows: [row] } = await sql.query("select * from creators where user_id=$1 for update", [user]);
-      if (!this.covered(user) || row?.status !== "approved") throw creatorState();
-      const { rows: profiles } = await sql.query<{ key: string }>("select key from creator_profiles where user_id=$1", [user]);
-      const check = checkVideoOwner(owner, profiles);
-      if ((await sql.query("select 1 from creator_videos where creator=$1 and approved_at is null and rejected_at is null", [user])).rowCount) {
-        limitHit("creator_video_waiting", null, user, 1);
-        throw new ApiError(409, "video_waiting", "Your last video is still waiting for us. You can add the next one once we've watched it.");
-      }
-      const inserted = await sql.query(`insert into creator_videos(creator,url,url_key,added_at,author,author_check) values($1,$2,$3,$4,$5,$6)
-        on conflict(url_key) do nothing returning id`, [user, url, creatorVideoKey(url), this.now(), owner.account?.handle ?? null, check]);
-      if (!inserted.rowCount) throw videoUsed();
-      const { rows: [account] } = await sql.query("select name,username from users where id=$1", [user]);
-      const { rows: [previous] } = await sql.query(`select url from creator_videos where creator=$1 and approved_at is not null and rejected_at is null
-        order by added_at desc,id desc limit 1`, [user]);
-      return { id: String(inserted.rows[0].id), creator: user, name: account.name as string, username: account.username as string | null,
-        url, previousUrl: (previous?.url ?? null) as string | null };
-    });
+    let insertingProfile: CreatorProfile | undefined;
+    let video: Parameters<NonNullable<CreatorsOptions["onVideo"]>>[0];
+    try {
+      video = await transaction(this.options.db, async sql => {
+        const { rows: [row] } = await sql.query("select * from creators where user_id=$1 for update", [user]);
+        if (!this.covered(user) || row?.status !== "approved") throw creatorState();
+        if ((await sql.query("select 1 from creator_videos where creator=$1 and approved_at is null and rejected_at is null", [user])).rowCount) {
+          limitHit("creator_video_waiting", null, user, 1);
+          throw new ApiError(409, "video_waiting", "Your last video is still waiting for us. You can add the next one once we've watched it.");
+        }
+        const key = creatorVideoKey(url);
+        if ((await sql.query("select 1 from creator_videos where url_key=$1", [key])).rowCount) throw videoUsed();
+        const { rows: profiles } = await sql.query<{ key: string }>("select key from creator_profiles where user_id=$1", [user]);
+        let check = checkVideoOwner(owner, profiles);
+        const now = this.now();
+        if (check === null) {
+          const profile = creatorProfile(owner.account!.platform, owner.account!.handle)!;
+          if ((await sql.query("select 1 from creator_profiles where key=$1 and user_id<>$2", [profile.key, user])).rowCount)
+            throw profileTaken(profile);
+          if (confirmedProfile !== profile.key) throw new ApiError(409, "video_new_profile",
+            `That video is from @${profile.handle} on ${CREATOR_PLATFORM_NAMES[profile.platform]}. Add it to your profiles to use it.`, undefined, undefined, profileDetails(profile));
+          insertingProfile = profile;
+          await sql.query(`insert into creator_profiles(user_id,platform,handle,url,key,added_at) values($1,$2,$3,$4,$5,$6)`,
+            [user, profile.platform, profile.handle, profile.url, profile.key, now]);
+          check = owner.check;
+        }
+        const inserted = await sql.query(`insert into creator_videos(creator,url,url_key,added_at,author,author_check,new_profile) values($1,$2,$3,$4,$5,$6,$7)
+          on conflict(url_key) do nothing returning id`, [user, url, key, now, owner.account?.handle ?? null, check, insertingProfile?.key ?? null]);
+        if (!inserted.rowCount) throw videoUsed();
+        const { rows: [account] } = await sql.query("select name,username from users where id=$1", [user]);
+        const { rows: [previous] } = await sql.query(`select url from creator_videos where creator=$1 and approved_at is not null and rejected_at is null
+          order by added_at desc,id desc limit 1`, [user]);
+        return { id: String(inserted.rows[0].id), creator: user, name: account.name as string, username: account.username as string | null,
+          url, previousUrl: (previous?.url ?? null) as string | null, newProfile: insertingProfile ? profileDetails(insertingProfile) : null };
+      });
+    } catch (error) {
+      const conflict = error as { code?: string; constraint?: string };
+      if (conflict.code === "23505" && conflict.constraint === "creator_profiles_key_key" && insertingProfile) throw profileTaken(insertingProfile, owner.account);
+      throw error;
+    }
+    if (insertingProfile) console.log(JSON.stringify({ type: "creator_profile_added", owner: user, key: insertingProfile.key, video: video.id }));
     try { await this.options.onVideo?.(video); }
     catch (error) { console.error(JSON.stringify({ type: "creator_email_failed", owner: user, error: clip(error) })); }
     await this.reconcile(user);
@@ -285,10 +322,16 @@ export class Creators {
         else if (next instanceof Date && next.getTime() - now.getTime() <= CREATORS.endingNoticeDays * DAY)
           await sql.query("update creators set ending_notified_for=active_until where user_id=$1", [user]);
       }
+      let freedProfile: string | null = null;
+      if (video.new_profile && (!video.approved_at || reason === "not_yours")) {
+        const freed = await sql.query("delete from creator_profiles where user_id=$1 and key=$2", [user, video.new_profile]);
+        if (freed.rowCount) freedProfile = video.new_profile;
+      }
       await sql.query("insert into ops_events(kind,subject,detail) values('creator_video_rejected',$1,$2)",
-        [user, { author: input.author, video: input.video, url: video.url, reason, note, activeUntil: iso(updated.active_until) }]);
-      return { url: video.url as string, approved: creator.status === "approved", next };
+        [user, { author: input.author, video: input.video, url: video.url, reason, note, freed_profile: freedProfile, activeUntil: iso(updated.active_until) }]);
+      return { url: video.url as string, approved: creator.status === "approved", next, freedProfile };
     });
+    if (rejected.freedProfile) console.log(JSON.stringify({ type: "creator_profile_freed", owner: user, key: rejected.freedProfile, video: input.video }));
     await this.reconcile(user);
     // A removed creator has no limits to keep: the DM would ask them for a video that can't count.
     if (rejected.approved) await this.dm(user, CREATOR_COPY.videoRejected(rejected.url, reason, rejected.next, this.link(), note));

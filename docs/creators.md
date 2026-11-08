@@ -43,7 +43,8 @@ A weekly video is waiting (`creator_videos.approved_at` and `rejected_at` both n
   never moves the date (so a team extension stays). Not counting an approved one moves the date back to the earlier of
   its current value and the newest remaining approved video's approval plus 7 days (now if none remain). It never
   extends the date. The DM says the next date to add one by, or that limits ended. Rejected links stay recorded and
-  cannot be used again by anyone.
+  cannot be used again by anyone. If the video added a profile, Don't count frees it while the video waits, or later
+  with reason `not_yours`. Any other reason on an already-approved video keeps the profile.
 
 "One rule for limits on" is `creatorLimitsOnSql` in `src/app/creator-sql.ts`: approved, and the date is ahead or a
 video added before it waits. Allowances, the role, the minute check, `/api/creators/me` and the report all use it.
@@ -65,17 +66,22 @@ An applicant claims 1 to 3 profiles. Each profile belongs to one person, across 
 applications. Handles compare without case; links are cleaned and known hosts select the platform. Duplicate rows
 count once. Pending edits replace the claims. Withdrawal and removal free them; declining keeps them for a re-apply.
 The three-profile limit keeps claims focused on the accounts used for the program; pick up to three to continue.
-After approval, profile changes go through Get help. Claims live in `creator_profiles`; `creators.social_url` keeps
-the first profile link for old readers. Older clients can still apply with `socialUrl` alone.
+After approval, a creator can add a profile with a weekly video from it. They confirm the detected account before
+anything is saved. It is held while the video waits. Approving keeps it. Don't count frees it while waiting, or later
+with `not_yours`. There is no profile cap after approval: each added profile comes with a video the team reviews, and
+only one video waits at a time. Applications still take 1 to 3.
+Claims live in `creator_profiles`; `creators.social_url` keeps the first profile link for old readers. Older clients
+can still apply with `socialUrl` alone.
 
-The application video and every weekly video must match a claimed profile when its owner is known. We first read
-the handle from the link (`link`). Otherwise YouTube and TikTok links use the platform's public oEmbed endpoint
+The application video must match a claimed profile when its owner is known. A weekly video can also add its profile.
+We first read the handle from the link (`link`). Otherwise YouTube and TikTok links use the platform's public oEmbed endpoint
 (`lookup`), with a 4-second timeout before opening a transaction. Only a YouTube author URL with an `@handle` or
 TikTok's `author_unique_id` counts. Failed lookups, channel IDs and links that do not name an account are accepted
 as `unchecked` and shown to the team. If any claim on the video's platform is a YouTube `channel/`, `c/` or `user/`
 alias, a known author is also `unchecked`: aliases cannot be compared with handles. Otherwise a known author must
-match a claimed handle on that platform. This compares handles; it does not prove control of a profile. Remove an
-impostor to free their claims. The author handle and check are kept with the application and each video.
+match a claimed handle on that platform, or the creator must confirm adding that profile with the weekly video.
+A profile claimed by someone else answers `profile_taken`. This compares handles; it does not prove control of a
+profile. Remove an impostor to free their claims. The author handle and check are kept with the application and each video.
 
 ## Discord role
 
@@ -127,6 +133,7 @@ link becomes the code's. The old link still works.
 | Creator free AI | $5 a day for camel-builder, $5 for each bot | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
 | Ending DM (`endingNoticeDays`) | 2 days before, every 15-minute round | Time to post the next video. Not sent while one waits |
+| Profiles (`maxProfiles` on applications) | 1 to 3 when applying; no cap after approval | Each later profile comes with a video for the team to review; one video waits at a time |
 | Videos waiting at once | 1 | Extra videos never added days; each is the team's time |
 | A note with a decision (`CREATOR_NOTE_MAX`) | 1,000 characters | The longest DM with one stays under Discord's 2,000 |
 | Typing a code | 14 days after sign-up | Typed codes are for new accounts |
@@ -203,11 +210,14 @@ tokens) show:
 - `recent_videos`: videos added in the last 14 days, newest first, at most 200, with `state`, `reason`, `note`,
   `decided_at` and `decided_by`.
 - `declined`: every declined application, newest first, with `reason`, `note`, `decided_at` and `decided_by`.
+- `new_profile` on waiting videos, recent videos and history: the platform, author handle and profile URL the video
+  added, or null. Each creator profile has `waiting`: true while a waiting video of theirs added it.
 - The summary: totals, `videos_waiting`, `declined` and `usd_per_maker`.
 
 Every person has `username` (their Discord @name) and `discord_url` (`https://discord.com/users/<id>`), to find them in
 Discord. The team emails carry the same. Applications and videos show `video_author`/`author` and their check: the CLI
-and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`.
+and MCP show `by @handle (link)` or `(lookup)`, or `owner not checked`. New profiles also appear in the Creators tab,
+CLI and team email, asking the team to check that the account is the same person and that the video says their code.
 
 Writes, on the operator's word only, each an ops event with the author:
 
@@ -216,7 +226,12 @@ Writes, on the operator's word only, each an ops event with the author:
 - `scripts/ops.ts creator extend <user> <days>`: adds days from the later of now and the current date; refuses removed accounts
 - `scripts/ops.ts creator remove <user> [reason...]`: final; frees their profile claims
 - `scripts/ops.ts creator approve-video <user> <videoId> [--note TEXT]`: a waiting video of an approved creator
-- `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|other] [--note TEXT]`: defaults to `other`
+- `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]`: defaults to `other`
+
+`not_yours` is for videos only: "We couldn't tell that account is yours. Say your code in the video next time so we know
+it's you." A new profile counts only when its video says or shows the creator's code (founder's rule, 2026-11-07); without
+the code, Don't count it with `not_yours`. Don't count frees the profile that video added if it was waiting or this reason
+is used. The ops event records `freed_profile` (the key, or null).
 
 The operator API writes at `POST /ops/creators` with `{ user, action, author, code?, reason?, days?, video?, note? }` and the operator token.
 `user` is an id or unambiguous name. The web uses `POST /api/ops/creators/:user` with `{ action, code?, reason?, days?, video?, note? }`;
@@ -227,7 +242,12 @@ Both return the creator's current account shape. Reads are `GET /ops/creators` a
 
 People read their application and 10 newest videos at `GET /api/creators/me`. They apply or edit a pending application
 at `POST /api/creators/apply`, withdraw it at `DELETE /api/creators/apply`, and add a video at
-`POST /api/creators/videos` with `{ url }`. Applying and adding videos each allow 10 attempts per user per minute.
+`POST /api/creators/videos` with `{ url, profile? }`. `profile` is the confirmed key, such as `tiktok:sky_clips`.
+An unclaimed account answers `video_new_profile` until its key is confirmed. Both that error and `profile_taken`
+carry `error.profile` (platform, handle and URL); application `video_not_yours` does too. State, a waiting video and
+a used video are checked before the new-profile question. A failed owner lookup accepts an unchecked video and
+claims nothing, even with a confirmed key. The profile and video are saved together, with the key in
+`creator_videos.new_profile`. Applying and adding videos each allow 10 attempts per user per minute.
 A video added while one waits answers `video_waiting`. Approved creators, including those whose limits ended, cannot apply again. Declined applicants can reapply with a
 fresh queue date and team email. Withdrawal deletes only a pending application and returns their eligibility state.
 
