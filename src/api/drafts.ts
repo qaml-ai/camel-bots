@@ -246,6 +246,27 @@ export class Drafts {
     return snapshot.id;
   }
 
+  /** Pin once, relabel on allocation retries, and remove a newly made snapshot if no version kept it. */
+  async withReleaseSnapshot<T>(bot: string, files: Record<string, string>,
+    savedSnapshot: string | null | { baseSnapshot: string; removed?: readonly string[] } | undefined,
+    work: (pin: (version: number) => Promise<string>) => Promise<T>): Promise<T> {
+    const volume = await this.volume(bot);
+    let snapshot: string | undefined;
+    try {
+      return await work(async version => {
+        snapshot = await this.pinRelease(bot, version, files, snapshot ?? savedSnapshot, volume);
+        return snapshot;
+      });
+    } catch (error) {
+      if (snapshot && typeof savedSnapshot !== "string") {
+        // A lost commit response can still have stored this snapshot. Never delete sources a version uses.
+        const kept = (await this.db.query("select 1 from bot_versions where bot = $1 and snapshot = $2", [bot, snapshot])).rowCount;
+        if (!kept) await reach(() => volume.deleteSnapshot(snapshot!));
+      }
+      throw error;
+    }
+  }
+
   /**
    * Make the draft a version's code (a rollback): camelRun restores the snapshot in place. Its seq after, which is then
    * the saved code's.

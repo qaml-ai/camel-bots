@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type pg from "pg";
+import { Drafts } from "../src/api/drafts.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
 import type { BotVersion } from "../src/types.ts";
@@ -104,4 +105,101 @@ test("failed version preparation or a duplicate label rolls back and releases th
   assert.equal((await versions.create("retry", "first", {}, { label: "stable" })).version, 1);
   await assert.rejects(versions.create("retry", "duplicate", {}, { label: "stable" }), /duplicate key/);
   assert.equal((await new Versions(db).create("retry", "second", {})).version, 2);
+});
+
+
+test("a stalled source pin holds neither the version lock nor a pool connection", { timeout: 10_000 }, async () => {
+  const single = pool();
+  single.options.max = 1;
+  let entered!: () => void;
+  const pinEntered = new Promise<void>(resolve => { entered = resolve; });
+  let resume!: () => void;
+  const stalled = new Promise<void>(resolve => { resume = resolve; });
+  let firstPin = true;
+  const first = new Versions(single).create("slow-pin", "first", {}, async version => {
+    if (firstPin) {
+      firstPin = false;
+      entered();
+      await stalled;
+    }
+    return { snapshot: `first-v${version}` };
+  });
+  let second: ReturnType<Versions["create"]> | undefined;
+  try {
+    await pinEntered;
+    assert.equal(single.idleCount, 1, "pinning must return the only connection to the pool");
+    second = new Versions(single).create("slow-pin", "second", {}, async version => ({ snapshot: `second-v${version}` }));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const made = await Promise.race([
+      second,
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("second publish blocked by first pin")), 2_000); }),
+    ]).finally(() => clearTimeout(timer));
+    assert.equal(made.version, 1);
+    resume();
+    assert.equal((await first).version, 2);
+    const rows = (await single.query("select version, snapshot from bot_versions where bot = 'slow-pin' order by version")).rows;
+    assert.deepEqual(rows, [{ version: 1, snapshot: "second-v1" }, { version: 2, snapshot: "first-v2" }]);
+  } finally {
+    resume();
+    await Promise.allSettled([first, ...(second ? [second] : [])]);
+  }
+});
+
+
+function snapshotDrafts(id: string) {
+  const created: string[] = [], relabelled: string[] = [], deleted: string[] = [];
+  const volume = {
+    snapshot: async (input: { labels: { release: string } }) => { created.push(input.labels.release); return { id }; },
+    updateSnapshot: async (_id: string, input: { labels: { release: string } }) => { assert.equal(_id, id); relabelled.push(input.labels.release); },
+    deleteSnapshot: async (snapshot: string) => { deleted.push(snapshot); },
+  };
+  const drafts = new Drafts(db, {} as ConstructorParameters<typeof Drafts>[1], () => "test");
+  drafts.volume = async () => volume as unknown as Awaited<ReturnType<Drafts["volume"]>>;
+  return { drafts, created, relabelled, deleted };
+}
+
+test("an allocation mismatch relabels and reuses the snapshot", async () => {
+  const f = snapshotDrafts("reused-snapshot");
+  let first = true;
+  const made = await f.drafts.withReleaseSnapshot("relabel", { "bot.ts": "code" }, null, pin =>
+    new Versions(db).create("relabel", "code", {}, async version => {
+      const snapshot = await pin(version);
+      if (first) {
+        first = false;
+        await new Versions(db).create("relabel", "winner", {});
+      }
+      return { snapshot };
+    }));
+  assert.equal(made.version, 2);
+  assert.deepEqual(f.created, ["v1"]);
+  assert.deepEqual(f.relabelled, ["v2"]);
+  assert.deepEqual(f.deleted, []);
+  assert.equal((await db.query("select snapshot from bot_versions where bot = 'relabel' and version = 2")).rows[0].snapshot, "reused-snapshot");
+});
+
+test("allocation retries are bounded and unused new snapshots are deleted", async () => {
+  const f = snapshotDrafts("unused-snapshot");
+  let attempts = 0;
+  await assert.rejects(f.drafts.withReleaseSnapshot("exhausted", { "bot.ts": "code" }, null, pin =>
+    new Versions(db).create("exhausted", "code", {}, async version => {
+      attempts++;
+      const snapshot = await pin(version);
+      await new Versions(db).create("exhausted", "winner", {});
+      return { snapshot };
+    })), /five publish attempts/);
+  assert.equal(attempts, 5);
+  assert.deepEqual(f.created, ["v1"]);
+  assert.deepEqual(f.relabelled, ["v2", "v3", "v4", "v5"]);
+  assert.deepEqual(f.deleted, ["unused-snapshot"]);
+});
+
+test("unique violations retry five times without deleting an existing saved snapshot", async () => {
+  await new Versions(db).create("label-conflict", "winner", {}, { label: "taken" });
+  const f = snapshotDrafts("saved-snapshot");
+  await assert.rejects(f.drafts.withReleaseSnapshot("label-conflict", {}, "saved-snapshot", pin =>
+    new Versions(db).create("label-conflict", "code", {}, async version => ({ snapshot: await pin(version), label: "taken" }))),
+  /duplicate key/);
+  assert.deepEqual(f.created, []);
+  assert.deepEqual(f.relabelled, Array(5).fill("v2"));
+  assert.deepEqual(f.deleted, []);
 });

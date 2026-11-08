@@ -2320,12 +2320,11 @@ export class Bots {
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
     options.beforePin?.(bundled.manifest);
-    // Resolve the volume before reserving a database connection for version allocation.
-    const volume = await this.deps.drafts.volume(bot);
-    const made = await labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
-      sourceHash: sourceHash(sources), snapshot: await this.deps.drafts.pinRelease(bot, version, files, options.snapshot, volume), handlers: bundled.handlers,
-      ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
-    })));
+    const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
+      labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
+        sourceHash: sourceHash(sources), snapshot: await pin(version), handlers: bundled.handlers,
+        ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
+      }))));
     return { version: made.version, warnings: modelWarnings(bundled.manifest, sources) };
   }
 

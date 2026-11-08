@@ -74,19 +74,29 @@ export class Versions {
    */
   async create(bot: string, script: string, manifest: BotManifest,
     source: VersionSource | ((version: number) => Promise<VersionSource>) = {}): Promise<BotVersion> {
-    return transaction(this.db, async sql => {
-      // Separate statements: after waiting for the lock, READ COMMITTED sees the previous creator's insert.
-      // Lock by bot across nodes, including its first version (there need not be a row to lock yet).
-      await sql.query("select pg_advisory_xact_lock(hashtext('bot-versions:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
-      const version = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+    // Source preparation may call camelRun. Do it with no checked-out connection, and retry it with the
+    // actual number if another publisher wins. The source callback must reuse its snapshot on retries.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const version = (await this.db.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
       const from = typeof source === "function" ? await source(version) : source;
-      const { rows } = await sql.query(`
-        insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
-        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10)
-        returning extract(epoch from created_at) * 1000 as created_at`,
-        [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
-      return { bot, version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
-    });
+      try {
+        const made = await transaction(this.db, async sql => {
+          await sql.query("select pg_advisory_xact_lock(hashtext('bot-versions:' || coalesce(current_schema(), '')), hashtext($1))", [bot]);
+          const next = (await sql.query("select coalesce(max(version), 0) + 1 as next from bot_versions where bot = $1", [bot])).rows[0].next as number;
+          if (next !== version) return null;
+          const { rows } = await sql.query(`
+            insert into bot_versions (bot, version, script, manifest, source_hash, snapshot, released_by, rolled_back_from, handlers, parent_version, label)
+            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, (select version from bot_releases where bot = $1), $10)
+            returning extract(epoch from created_at) * 1000 as created_at`,
+            [bot, version, script, JSON.stringify(manifest), from.sourceHash ?? null, from.snapshot ?? null, from.releasedBy ?? null, from.rolledBackFrom ?? null, from.handlers ?? null, from.label ?? null]);
+          return { bot, version, script, manifest, ...(from.handlers ? { handlers: from.handlers } : {}), createdAt: Math.round(Number(rows[0].created_at)) };
+        });
+        if (made) return made;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "23505" || attempt === 4) throw error;
+      }
+    }
+    throw new Error("The bot's version changed during all five publish attempts. Try publishing again.");
   }
 
   /**
