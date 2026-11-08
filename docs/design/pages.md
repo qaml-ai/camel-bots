@@ -333,6 +333,8 @@ the normal event limits.
 
 ## 5. Discord Activities
 
+**Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.
+
 ### What Discord gives us
 
 Researched 2026-11-08 at docs.discord.com/developers. discord.com/developers/docs now redirects there.
