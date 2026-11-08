@@ -158,12 +158,21 @@ export default {
 
 const FILE_PATH = /^[A-Za-z0-9_-][A-Za-z0-9_.\/-]{0,199}$/;
 const FILE_TYPES = /\.(m?[tj]s|json|md)$/;
+/** A page: `ui/<id>.tsx` (docs/design/pages.md), the one place a .tsx file is a bot's. */
+const PAGE_FILE = /^ui\/[a-z][a-z0-9-]{0,31}\.tsx$/;
 
 /** A draft file's path: relative, normalized, and one of the kinds a bot is made of. */
 export function filePath(path: string): string {
   const normal = posix.normalize(path);
   if (!FILE_PATH.test(path) || normal !== path || normal.startsWith("..") || normal.includes("/../") || normal.includes("//")) throw badRequest(`Invalid file path: ${path}`);
-  if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md");
+  // ui/ holds pages and nothing else: a page's file is ui/<id>.tsx, and the backend bundle and typecheck never see
+  // anything under ui/ (codeOf leaves it out), so another file there would be saved and silently not run.
+  if (path.startsWith("ui/")) {
+    if (PAGE_FILE.test(path)) return path;
+    throw badRequest("ui/ holds pages only: a page is ui/<id>.tsx, with an id of lowercase letters, digits and - (up to 32, starting with a letter), like ui/index.tsx; move this file out of ui/ (a page can't import it)");
+  }
+  if (path.endsWith(".tsx")) throw badRequest("A .tsx file is a page, and pages live in ui/: ui/<id>.tsx");
+  if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md; a page is ui/<id>.tsx");
   return path;
 }
 
@@ -275,8 +284,9 @@ const USER_INSTALL_SHARED = "userInstall: \"Add to my apps\" is only for a bot o
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
-/** A draft's code: its files but its notes. */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+/** A draft's code: its files but its notes and its pages (the pages' trees are compiled from them, and the bundle and
+ * typecheck never see JSX). */
+const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
 
 /** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
 function manifestChanges(before: BotManifest, manifest: BotManifest) {

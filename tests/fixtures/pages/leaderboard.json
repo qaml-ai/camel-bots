@@ -1,0 +1,189 @@
+{
+  "v": 1,
+  "id": "index",
+  "title": {
+    "lit": "Leaderboard"
+  },
+  "access": "member",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "week",
+      "args": {}
+    },
+    {
+      "name": "top",
+      "args": {
+        "limit": {
+          "lit": 25
+        }
+      }
+    }
+  ],
+  "methods": [
+    "resetWeek"
+  ],
+  "configKeys": [
+    "weekStart"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Leaderboard"
+      },
+      "access": {
+        "lit": "member"
+      }
+    },
+    "c": [
+      {
+        "t": "Tabs",
+        "p": {},
+        "c": [
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "This week"
+              }
+            },
+            "c": [
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 2
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Players"
+                      },
+                      "value": {
+                        "data": 0,
+                        "path": [
+                          "players"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      }
+                    }
+                  },
+                  {
+                    "t": "Stat",
+                    "p": {
+                      "label": {
+                        "lit": "Points"
+                      },
+                      "value": {
+                        "data": 0,
+                        "path": [
+                          "total"
+                        ]
+                      },
+                      "format": {
+                        "lit": "number"
+                      },
+                      "hint": {
+                        "config": "weekStart"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "t": "Table",
+                "p": {
+                  "of": {
+                    "data": 1,
+                    "path": []
+                  },
+                  "numbered": {
+                    "lit": true
+                  },
+                  "empty": {
+                    "lit": "No points yet"
+                  },
+                  "columns": {
+                    "lit": [
+                      {
+                        "key": "user_id",
+                        "label": "Player",
+                        "format": "user"
+                      },
+                      {
+                        "key": "points",
+                        "label": "Points",
+                        "format": "number",
+                        "align": "end"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Chart",
+                "p": {
+                  "of": {
+                    "data": 0,
+                    "path": [
+                      "days"
+                    ]
+                  },
+                  "kind": {
+                    "lit": "bar"
+                  },
+                  "x": {
+                    "lit": "day"
+                  },
+                  "y": {
+                    "lit": "points"
+                  },
+                  "label": {
+                    "lit": "Points per day"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Manage"
+              }
+            },
+            "c": [
+              {
+                "t": "Button",
+                "p": {
+                  "action": {
+                    "lit": "resetWeek"
+                  },
+                  "label": {
+                    "lit": "Reset this week"
+                  },
+                  "tone": {
+                    "lit": "danger"
+                  },
+                  "confirm": {
+                    "lit": "Clear every score in this server?"
+                  }
+                }
+              },
+              {
+                "t": "Settings",
+                "p": {}
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
