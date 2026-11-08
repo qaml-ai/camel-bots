@@ -2052,6 +2052,8 @@ test("preview configuration refuses a save whose draft changed before it, and a 
   await volume.write("bot.ts", source(5));
   const stale = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
   assert.deepEqual(code(stale), [409, "config_conflict"]);
+  // The schema the form sent is no longer the draft's: BotConfig.update's version check.
+  assert.match(stale.body.error.message, /configuration or code changed/i);
   assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
   // camelRun down while the save reads the draft: a 503 that says so (reach), not a 500.
   const current = await call(ana, "GET", path);
@@ -2066,6 +2068,28 @@ test("preview configuration refuses a save whose draft changed before it, and a 
   const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: current.body.schemaVersion, values: { count: 4 } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.values.count, 4);
+});
+
+test("a preview draft too large to read is a 400 that says to fix the draft, not a raw 413", { skip, timeout: 30_000 }, async t => {
+  const { camelRun, call, create, ana, db, sourceRuntime } = await appsNode(t);
+  const bot = await create(ana, "config-huge-draft");
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const drafts = new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id));
+  await (await drafts.volume(bot)).write("bot.ts", `export const manifest = { config: {
+    count: { type: "number", label: "Count", default: 1, min: 0, max: 10 }
+  } }; export default { async message() {} };`);
+  const path = `/api/bots/${bot}/config?preview=true`;
+  const initial = await call(ana, "GET", path);
+  assert.equal(initial.status, 200, JSON.stringify(initial.body));
+  // camelRun refuses the whole-draft read (413): Drafts.read makes that a draft with problems, so the save is the 400
+  // that says to fix the draft (reach leaves a 4xx as it is).
+  camelRun.fail("GET", /\/v1\/volumes\/vol_\w+\/files$/, 413);
+  const refused = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
+  assert.deepEqual([refused.status, refused.body.error.code], [400, "invalid_request"]);
+  assert.match(refused.body.error.message, /Fix the draft before configuring its preview/);
+  assert.equal((await db.query("select count(*)::int n from bot_config_audit where bot = $1", [bot])).rows[0].n, 0, "nothing is saved");
+  const saved = await call(ana, "PATCH", path, { revision: 0, schemaVersion: initial.body.schemaVersion, values: { count: 4 } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
 });
 
 test("preview configuration reads the draft before its transaction, so no camelRun call runs under the bot lock", { skip, timeout: 30_000 }, async t => {

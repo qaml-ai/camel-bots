@@ -27,7 +27,7 @@ import type { Versions } from "../app/versions.ts";
 import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from "../app/bot-secrets.ts";
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
-import { draftOf, reach, type Draft, type Drafts } from "./drafts.ts";
+import { reach, type Draft, type Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
@@ -852,7 +852,8 @@ export class Bots {
   }
 
   private async previewConfigDeclaration(bot: string, generation: number) {
-    const draft = await this.deps.drafts.read(bot);
+    // camelRun failing is reach's 503; Drafts.read keeps its own 413 as problems, which is the 400 below.
+    const draft = await reach(() => this.deps.drafts.read(bot));
     if (draft.problems.length) throw badRequest("Fix the draft before configuring its preview");
     const bundled = await this.bundle(bot, codeOf(draft.files));
     if (!bundled.ok) throw badRequest(bundled.problems.map(problem => problem.message).join("; "));
@@ -864,12 +865,8 @@ export class Bots {
     const { previewGeneration } = await this.owned(user, bot);
     let { guilds, selection } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
-    // Resolve the handle before entering the transaction: Drafts.volume reads Postgres, so resolving it while
-    // holding a connection could exhaust the pool when several bots save their previews together.
-    const volume = preview ? await this.deps.drafts.volume(bot) : null;
-    // The draft's source is read here, before the transaction: camelRun called under the bot's row lock would hold a pool
-    // connection and the row across a network call, and a camelRun outage there would be a 500 rather than reach's 503.
-    const source = preview ? await reach(async () => draftOf((await volume!.readAll()).files)) : null;
+    // The draft is read once before the transaction, so an edit after that read is not detected (mounted-volume
+    // writes never took the bot lock).
     const draft = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : null;
     const saved = await new BotConfig(this.deps.db).update({
       bot, actor: user, scope: preview ? previewConfigScope(previewGeneration) : "live", patch, guild,
@@ -884,12 +881,6 @@ export class Bots {
         if (current.preview_generation !== previewGeneration) throw new ApiError(409, "config_conflict", "Preview data was reset. Reload settings.");
         if (selection !== null && JSON.stringify(await previewCopySelection(sql, user, bot, true)) !== selection) {
           throw new ApiError(409, "config_conflict", "The preview server changed. Reload the settings and try again.");
-        }
-        // Only database work from here: the source was read above, so compare its hash with the declaration's (a draft
-        // edited between those two reads). A draft edit after them and before this commit is not caught: mounted-volume
-        // writes never took the bot's row lock, so that window is no wider than the one the lock's recheck closed.
-        if (!source || source.problems.length || sourceHash(codeOf(source.files)) !== draft.sourceHash) {
-          throw new ApiError(409, "config_conflict", "The draft changed. Reload the settings and try again.");
         }
         return { ...draft, activeGuilds: guilds.map(choice => choice.id) };
       },
