@@ -214,7 +214,8 @@ test("blocked SQL: attach, pragmas off the allowlist, transaction control, vacuu
     await db.exec("create table pairs (a text, b text, primary key (a, b)) without rowid");
   });
   const tables = new DatabaseSync(file(a.dir, "bot"), { readOnly: true }).prepare("select name from sqlite_schema where type = 'table' order by name").all().map(row => row.name);
-  assert.deepEqual(tables, ["named", "pairs", "t"]);
+  // With camel's own two, there from the start.
+  assert.deepEqual(tables, ["_camel_deliveries", "_camel_page_calls", "named", "pairs", "t"]);
 });
 
 test("quotas: statement time, database size, result rows and bytes, event size", async () => {

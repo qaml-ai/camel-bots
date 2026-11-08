@@ -525,7 +525,7 @@ export class DiscordBotHost implements DiscordHost {
    * again (Discord keeps nonces a few minutes; all bots of the shared app post as one user, so the bot is in it too).
    */
   #nonce(): { nonce?: string; enforce_nonce?: true } {
-    const delivery = this.#event.kind === "tool" ? undefined : this.#event.delivery;
+    const delivery = this.#event.kind === "tool" || this.#event.kind === "page" ? undefined : this.#event.delivery;
     if (!delivery) return {};
     return { nonce: createHash("sha256").update(`${this.#bot}\n${delivery}\n${this.#actions}`).digest("base64url").slice(0, 25), enforce_nonce: true };
   }
@@ -772,6 +772,7 @@ export class DiscordBotHost implements DiscordHost {
     if (e.kind === "agent") throw new HostError("an agent event has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "webhook") throw new HostError("a webhook has nothing to reply to; use ctx.discord.send(channel, message)");
     if (e.kind === "tool") throw new HostError("a tool call answers its agent with what run returns, not with ctx.reply");
+    if (e.kind === "page") throw new HostError("a page call answers its page with what run returns, not with ctx.reply; post with ctx.discord.send(channel, message)");
     if (e.kind === "member") throw new HostError("a member event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
     if (e.kind === "messageDeleted") throw new HostError("a deleted message has nothing to reply to; use ctx.discord.send(event.channel, message)");
     if (e.kind === "voice") throw new HostError("a voice event has nothing to reply to; use ctx.discord.send(channel, message) in one of the bot's channels");
@@ -1168,7 +1169,7 @@ export class DiscordBotHost implements DiscordHost {
    */
   #createKey(): string {
     const e = this.#event;
-    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.delivery;
+    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.kind === "page" ? `page:${e.call.id}:${e.call.user.id}:${e.at}` : e.delivery;
     const place = ++this.#creates;
     return id ? createHash("sha256").update(`${this.#bot}\n${id}\ncreate ${place}`).digest("base64url") : randomUUID();
   }
@@ -1584,7 +1585,7 @@ export class DiscordBotHost implements DiscordHost {
   /** An action's idempotency key: as a create's (#createKey), from its place among the handler's actions. */
   #actionKey(): string {
     const e = this.#event;
-    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.delivery;
+    const id = e.kind === "tool" ? `tool:${e.call.id}` : e.kind === "page" ? `page:${e.call.id}:${e.call.user.id}:${e.at}` : e.delivery;
     const place = ++this.#moderations;
     return id ? createHash("sha256").update(`${this.#bot}\n${id}\naction ${place}`).digest("base64url") : randomUUID();
   }

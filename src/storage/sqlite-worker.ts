@@ -26,14 +26,15 @@ function run({ handle, op, args }: Request): unknown {
   }
   if (!database) throw new Error("The database is not open on its SQLite worker");
   switch (op) {
-    case "begin": return database.begin();
+    case "begin": return database.begin(args[0] === true);
     case "exec": return database.exec(args[0] as string, args[1] as never);
     case "query": return database.query(args[0] as string, args[1] as never);
     case "beginTransaction": return database.beginTransaction();
     case "commitTransaction": return database.commitTransaction(args[0] as number | undefined);
     case "rollbackTransaction": return database.rollbackTransaction(args[0] as number | undefined);
     case "delivered": return database.delivered(args[0] as string);
-    case "prepareCommit": return database.prepareCommit(args[0] as string | undefined);
+    case "prepareCommit": return database.prepareCommit(args[0] as string | undefined, args[1] as never);
+    case "pageCall": return database.pageCall(args[0] as string);
     case "finishCommit": return database.finishCommit(args[0] as never);
     case "abort": return database.abort();
     case "snapshot": return database.snapshot(args[0] as number);
