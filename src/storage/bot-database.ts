@@ -2,13 +2,13 @@ import { join } from "node:path";
 import type pg from "pg";
 import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
 import { LostClaim } from "./errors.ts";
-import { DEFAULT_LIMITS, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
+import { DEFAULT_LIMITS, type PageCallRecord, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
 import { appendRecord, readLog, recordSnapshot } from "./log.ts";
 import type { ObjectStore } from "./object-store.ts";
 import type { Claim, Ownership } from "./ownership.ts";
 import type { SqliteWorkers, WorkerSlot } from "./worker-pool.ts";
 
-export { DEFAULT_LIMITS, type StorageLimits };
+export { DEFAULT_LIMITS, type PageCallRecord, type StorageLimits };
 
 type BotSql = BotHost["sql"];
 
@@ -145,7 +145,7 @@ export class BotDatabase implements BotStorage, BotSql {
   }
 
   /** Interactive events pass background work, but never pass an agent/tool or other default caller. */
-  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier"): Promise<void> {
+  async beginEvent(lane: "interactive" | "background" | "barrier" = "barrier", options: { readOnly?: boolean } = {}): Promise<void> {
     const previous = this.turns++;
     if (previous) await new Promise<void>(start => { this.waiting.push({ lane, start }); });
     this.endTurn = () => {
@@ -161,7 +161,8 @@ export class BotDatabase implements BotStorage, BotSql {
       if (await this.slot.isolate()) this.stale = true;
       if (this.stale) await this.restore();
       this.event = {};
-      await this.slot.call("begin");
+      // A page's data handler reads only (LocalDatabase.begin): it is rolled back, never committed.
+      await this.slot.call("begin", options.readOnly === true);
     } catch (error) {
       this.finish();
       throw error;
@@ -177,7 +178,7 @@ export class BotDatabase implements BotStorage, BotSql {
    * kept, the delivery's row aside (LocalDatabase.prepareCommit; bot_events.worked): told with the commit, at no cost of
    * its own.
    */
-  async commitEvent(options: { delivery?: string } = {}): Promise<{ seq: number | null; wrote: boolean }> {
+  async commitEvent(options: { delivery?: string; page?: PageCallRecord } = {}): Promise<{ seq: number | null; wrote: boolean }> {
     const event = this.event;
     if (!event) throw new Error("No event is open");
     if (event.busy === "commit") throw new Error("The event cannot commit while it is already committing");
@@ -187,7 +188,7 @@ export class BotDatabase implements BotStorage, BotSql {
     try {
       if (running) throw new Error("The event cannot commit while a statement runs");
       if (event.lost) throw event.lost;
-      const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null>("prepareCommit", options.delivery);
+      const prepared = await this.slot.call<{ record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null>("prepareCommit", options.delivery, options.page);
       if (!prepared) { done = true; return { seq: null, wrote: false }; }
       const { record, seq, hash, wrote } = prepared;
       if (event.lost) throw event.lost;
@@ -252,6 +253,9 @@ export class BotDatabase implements BotStorage, BotSql {
    * event. Events run one at a time, so once one has committed with it, every later event sees it.
    */
   delivered(delivery: string): Promise<boolean> { return this.call("delivered", delivery); }
+
+  /** Page method call `id`'s record in the bot's committed events (`commitEvent`'s `page`), read in the open event. */
+  pageCall(id: string): Promise<PageCallRecord | null> { return this.call("pageCall", id); }
 
   exec(sql: string, params: SqlValue[] = []): Promise<{ changes: number; lastInsertRowid: number | null }> { return this.call("exec", sql, params); }
   query(sql: string, params: SqlValue[] = []): Promise<SqlRow[]> { return this.call("query", sql, params); }

@@ -1,11 +1,13 @@
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import type { BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
+import type { PageEvent, BotEvent, BotHost, BotManifest, BotVersion, EventOutcome, RobloxHost, FetchOptions, FetchedMessage, SqlRow, SqlValue, VoiceRecording, VoiceAudioState } from "../types.ts";
 import { DiscordBotHost, HostError, addressedOnly, commandPath, hearsMessages, isSnowflake, nameLine, snowflakeTime, type BotDirectory, type BreakerLimits, type DiscordApps, type DiscordRest, type DmChat, type DmCounter, type DmKind, type DiscordHostOptions, type Personas, type SendLimiter, type ThreadMap } from "../discord/index.ts";
+import { PAGE_LIMITS } from "../shared/bot-ui.ts";
+import type { BotDatabase, PageCallRecord } from "../storage/bot-database.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { decisionLines, type Ai } from "./ai.ts";
@@ -93,7 +95,7 @@ export const BACKLOGGED_RATE_WAIT_MS = 2_000;
  * work; an agent turn's or a tool's keeps its place.
  */
 export function eventLane(event: BotEvent): "interactive" | "background" | "barrier" {
-  if (event.kind === "agent" || event.kind === "tool") return "barrier";
+  if (event.kind === "agent" || event.kind === "tool" || event.kind === "page") return "barrier";
   return event.kind === "command" || event.kind === "interaction" || event.kind === "authorized" || ("interaction" in event && !!event.interaction)
     || (event.kind === "message" && event.message?.mentionsBot === true)
     ? "interactive" : "background";
@@ -274,6 +276,62 @@ export function commitReason(error: unknown): "code" | "host" {
 export function toolLimits(manifest: BotManifest, name: string) {
   const tool = manifest.tools?.find(entry => entry.name === name);
   return { wallMs: tool?.timeoutMs ?? AGENT_LIMITS.toolTimeoutMs.default, ...(tool?.cpuMs ? { cpuMs: tool.cpuMs } : {}) };
+}
+
+/** A page's data call: run read-only (LocalDatabase.begin) and rolled back, never committed. */
+const pageRead = (event: BotEvent) => event.kind === "page" && event.op === "data";
+
+/**
+ * A page method's call id, claimed in the bot's database before the method runs (docs/design/pages.md §3, #677's
+ * bot_ui_calls moved into the bot's SQLite as bot-ui.md asks), in the open event `database` began. A record already
+ * there ends that event and answers: its known result or error, `call_reused` for other args, or `outcome_unknown`
+ * when it started but no result was saved (still running, or its node died, or its commit's answer was lost): a retry
+ * never runs it twice. Else "started" is committed in an event of its own, which survives whatever the method's event
+ * does, and the method's event begins.
+ */
+export async function pageClaim(database: BotDatabase, event: PageEvent): Promise<{ outcome: EventOutcome } | { claimed: PageCallRecord }> {
+  const args = createHash("sha256").update(JSON.stringify([event.op, event.name, event.args])).digest("base64url");
+  const answer = (fields: Omit<EventOutcome, "wallMs" | "logs">): { outcome: EventOutcome } => ({ outcome: { ...fields, wallMs: 0, logs: [] } });
+  let known: PageCallRecord | null;
+  try { known = await database.pageCall(event.call.id); }
+  catch (error) { database.abortEvent(); throw error; }
+  if (known) {
+    database.abortEvent();
+    if (known.args !== args) return answer({ ok: false, reason: "call_reused", error: "This call id was already used for another method or other args: use a new id for a new call" });
+    if (known.state === "ok") return answer({ ok: true, result: JSON.parse(known.result ?? "null"), replayed: true });
+    if (known.state === "failed") return answer({ ok: false, reason: "code", error: known.result ?? "The method failed", replayed: true });
+    return answer({ ok: false, reason: "outcome_unknown", error: "This call started but its result was not saved (it may still be running, or it was cut off): check the page's data before trying it again" });
+  }
+  const claimed: PageCallRecord = { id: event.call.id, args, state: "started", result: null };
+  try { await database.commitEvent({ page: claimed }); }
+  catch (error) {
+    // Nothing ran. If the record landed after all, a retry finds it started: outcome_unknown, never a second run.
+    return answer({ ok: false, reason: "host", error: `The call could not be recorded, so it did not run: ${(error as Error).message}` });
+  }
+  await database.beginEvent("barrier");
+  return { claimed };
+}
+
+/**
+ * End a page method's event: its writes and its result commit together; a failed method's writes are rolled back and
+ * its error recorded by itself. A commit whose answer was lost records nothing more: its call stays "started" (or is
+ * "ok" when it landed), so a retry gets outcome_unknown or the result, never "failed" for writes that were kept.
+ */
+export async function pageFinish(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome, worked: boolean): Promise<{ outcome: EventOutcome; worked: boolean }> {
+  if (outcome.ok) {
+    try {
+      const { wrote } = await database.commitEvent({ page: { ...claimed, state: "ok", result: JSON.stringify(outcome.result ?? null) } });
+      return { outcome, worked: worked || wrote };
+    } catch (error) {
+      return { outcome: { ...outcome, ok: false, reason: "outcome_unknown", error: `The method's writes may not have been saved: ${(error as Error).message}` }, worked };
+    }
+  }
+  database.abortEvent();
+  try {
+    await database.beginEvent("barrier");
+    await database.commitEvent({ page: { ...claimed, state: "failed", result: (outcome.error ?? "The method failed").slice(0, 2000) } });
+  } catch (error) { console.error(JSON.stringify({ type: "page_call_record_failed", bot: database.bot, error: (error as Error).message })); }
+  return { outcome, worked };
 }
 
 export function sameSecret(given: string | null, secret: string) {
@@ -568,7 +626,7 @@ export class Dispatcher {
    * them, to find it delivered already, and the bot's queue grew with every round of retries.
    */
   private runOnce(event: BotEvent, place?: Place): Promise<Dispatched> {
-    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    const delivery = "delivery" in event ? event.delivery : undefined;
     if (!delivery) return this.runHere(event, place);
     const key = `${event.bot}\n${delivery}`;
     const running = this.delivering.get(key);
@@ -598,6 +656,8 @@ export class Dispatcher {
     // Read again here: a release may have landed since routing, and the owner runs what is current.
     const metadata = await versions.releasedMetadata(event.bot);
     if (!metadata) return { ran: false, reason: "the bot has no released version" };
+    // A page loaded from another version calls what that version declared: it reloads instead (409 version_changed).
+    if (event.kind === "page" && event.version !== undefined && event.version !== metadata.version) return { ran: false, reason: "version_changed" };
     if (event.kind === "message" && !hearsMessages(metadata)) {
       await this.countDm(event, "skipped");
       return { ran: false, reason: "the bot has no message handler", skipped: true };
@@ -617,8 +677,9 @@ export class Dispatcher {
     // Discord calls do on a rate limit: a flood's events go by at the usual pace. So does any event on a draining node,
     // which Fargate stops 120 s after the drain began.
     const clock = new EventClock({
-      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : EVENT_LIMITS.defaults.wallMs, maxMs: EVENT_LIMITS.defaults.waitingWallMs,
-      mayWait: () => !this.draining && (eventLane(event) !== "background" || database.backlog < BACKLOGGED),
+      wallMs: event.kind === "tool" ? toolLimits(version.manifest, event.name).wallMs : event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.wallMs,
+      maxMs: event.kind === "page" ? PAGE_LIMITS.wallMs : EVENT_LIMITS.defaults.waitingWallMs,
+      mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || database.backlog < BACKLOGGED),
     });
     const moderationWaitMs = () => moderationWaitAllowed(database.backlog, database.waitingIn("background"));
     const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs);
@@ -678,14 +739,21 @@ export class Dispatcher {
     const asked = Date.now();
     if (place) await place.ready;
     const waiting = database.queued;
-    const turn = database.beginEvent(eventLane(event));
+    const turn = database.beginEvent(eventLane(event), { readOnly: pageRead(event) });
     place?.go();
     await turn;
     const turnStarted = performance.now();
     this.noteWait(event, Date.now() - asked, waiting);
     // A delivery (an inbox key, an agent turn's) runs its handler once: the bot's database records it as the event
     // commits (BotDatabase.commitEvent), and events of a bot run one at a time, so a retry finds it once the first has.
-    const delivery = event.kind === "tool" ? undefined : event.delivery;
+    const delivery = "delivery" in event ? event.delivery : undefined;
+    // A page method runs once per call id: a retry gets the known result, or outcome_unknown (pageClaim).
+    let claimed: PageCallRecord | undefined;
+    if (event.kind === "page" && event.op === "method") {
+      const claim = await pageClaim(database, event);
+      if ("outcome" in claim) return { ran: true, node: this.options.node, outcome: claim.outcome };
+      claimed = claim.claimed;
+    }
     if (delivery) {
       let seen: boolean;
       try { seen = await database.delivered(delivery); }
@@ -712,7 +780,9 @@ export class Dispatcher {
       database.abortEvent();
       throw error;
     }
-    if (outcome.ok) {
+    if (pageRead(event)) database.abortEvent();
+    else if (claimed) ({ outcome, worked } = await pageFinish(database, claimed, outcome, worked));
+    else if (outcome.ok) {
       // It ends the event, saved or not. Whether the handler changed rows it kept (bot_events.worked) is the commit's
       // own word, read before the delivery's row goes in.
       try {
@@ -735,7 +805,8 @@ export class Dispatcher {
     await done();
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     const acted = discord.acted || startedTurn || joinedVoice;
-    await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    // A page's reads come at page-load and refresh rates: only a failed one is recorded, as every method call is.
+    if (!pageRead(event) || !outcome.ok) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     // A person's DM it ran on: failed, or nothing posted (heard).
     if (!outcome.ok) await this.countDm(event, "failed", shared);
     else if (!acted) await this.countDm(event, "heard", shared);
@@ -1135,7 +1206,14 @@ export class Dispatcher {
       log: () => {},
     };
     const version: BotVersion = { bot, version: 0, script: request.script, manifest: request.manifest, createdAt: Date.now() };
-    await database.beginEvent();
+    await database.beginEvent("barrier", { readOnly: pageRead(event) });
+    // A page method runs once per call id in a preview too, against the preview's database.
+    let claimed: PageCallRecord | undefined;
+    if (event.kind === "page" && event.op === "method") {
+      const claim = await pageClaim(database, event);
+      if ("outcome" in claim) return { outcome: claim.outcome, actions: [], costUsd: 0 };
+      claimed = claim.claimed;
+    }
     let outcome: EventOutcome;
     try {
       outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
@@ -1143,7 +1221,9 @@ export class Dispatcher {
       database.abortEvent();
       throw error;
     }
-    if (outcome.ok) {
+    if (pageRead(event)) database.abortEvent();
+    else if (claimed) ({ outcome } = await pageFinish(database, claimed, outcome, false));
+    else if (outcome.ok) {
       try { await database.commitEvent(); }
       catch (error) { outcome = { ...outcome, ok: false, reason: commitReason(error), error: `The event's writes were not saved: ${(error as Error).message}` }; }
     } else database.abortEvent();
@@ -1216,7 +1296,7 @@ export class Dispatcher {
       select id from e`,
       [event.bot, version.version, event.kind, outcome.ok, outcome.reason ?? null, outcome.error ?? null, outcome.wallMs, outcome.cpuMs ?? null, node,
         // A command by its group and name (`giveaway create`): two groups may each have one of the same name.
-        event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "schedule" || event.kind === "webhook" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
+        event.kind === "command" ? commandPath(event) : event.kind === "tool" || event.kind === "page" || event.kind === "schedule" || event.kind === "webhook" ? event.name : event.kind === "interaction" ? event.customId : event.kind === "agent" ? event.agent.name
           : event.kind === "reaction" ? `${event.action} ${event.emoji}` : event.kind === "member" || event.kind === "voice" ? event.action
           : event.kind === "messageDeleted" ? `${event.messages.length}` : event.kind === "audit" ? event.entry.action : event.kind === "boost" ? `${event.boost.count}`
           // A presence event's: "offline", "online", or "status" (its custom status changed).

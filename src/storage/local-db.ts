@@ -40,6 +40,18 @@ export interface Position { seq: number; hash: Uint8Array }
 /** The table in each bot's database of the events (inbox keys, agent turns) delivered to it, kept 30 days. */
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
 const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
+/**
+ * The table of page method calls by call id (docs/design/pages.md §3), written with the event's own writes: "started"
+ * by an event of its own before the method runs, then its result ("ok", "failed") with the method's writes. Bot SQL may
+ * read these two tables but not write them (native/sqlite-guard/guard.c).
+ */
+const PAGE_CALLS_TABLE = "create table if not exists _camel_page_calls (id text primary key not null, args text not null, state text not null, result text, at integer not null)";
+const PAGE_CALLS_KEPT_MS = 24 * 3600_000;
+/** What SQLite says to a write under `pragma query_only`, and what a data handler is told instead. */
+const READ_ONLY_REFUSAL = "data handlers only read; do this in a method";
+
+/** A page method call's record: `args` its op, name and args' hash; `result` the JSON it returned, or its error. */
+export interface PageCallRecord { id: string; args: string; state: "started" | "ok" | "failed"; result: string | null }
 /** How deep a bot's transactions nest (lib/core runs each module's part of an event in one, and modules nest theirs). */
 const MAX_TRANSACTIONS = 16;
 /** Why an event whose transactions ended out of order can only abort: what it wrote may be in the wrong one. */
@@ -58,6 +70,8 @@ interface EventState {
   transactions: number[];
   /** Set once SQLite rolled the event's transaction back by itself (an interrupt, a full disk): it can only abort. */
   broken?: Error;
+  /** A page's data handler: `pragma query_only` is on, so nothing it runs writes. */
+  readOnly?: boolean;
 }
 
 /**
@@ -130,10 +144,15 @@ export class LocalDatabase {
     return this.connection;
   }
 
-  begin() {
+  /**
+   * `readOnly`: a page's data handler, under `pragma query_only` (#677's read-only mode), which the bot's SQL cannot
+   * turn off (the guard's PRAGMA allowlist), so even a write passed to query() is refused. Every way the event ends
+   * turns it off again.
+   */
+  begin(readOnly = false) {
     if (this.event) throw new Error("An event is already open");
-    this.open.trusted(db => db.exec("begin immediate"));
-    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [] };
+    this.open.trusted(db => db.exec(readOnly ? "pragma query_only = on; begin" : "pragma query_only = off; begin immediate"));
+    this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [], ...(readOnly ? { readOnly: true } : {}) };
   }
 
   /**
@@ -142,8 +161,9 @@ export class LocalDatabase {
    * `wrote`: whether the handler itself changed rows the commit keeps (bot_events.worked, src/app/dispatcher.ts), not
    * counting the delivery's row, which is camel's.
    */
-  prepareCommit(delivery?: string): { record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null {
+  prepareCommit(delivery?: string, page?: PageCallRecord): { record: Uint8Array; seq: number; hash: Uint8Array; wrote: boolean } | null {
     const event = this.current();
+    if (event.readOnly) throw new Error("A read-only event cannot commit");
     // A transaction the handler left open is rolled back, as closing a connection would; the delivery is written after,
     // so that rollback never takes it.
     while (event.transactions.length) this.undo(event);
@@ -157,10 +177,21 @@ export class LocalDatabase {
       // Without a session the delivery's row would go unlogged: then the event can only abort.
       try { event.session = this.open.db.createSession(); }
       catch (error) { event.broken = error as Error; throw error; }
-      this.exec(DELIVERIES_TABLE, []);
+      this.hostTable(event, DELIVERIES_TABLE);
       // Already there when an earlier commit's append landed though it seemed to fail (BotDatabase.commitEvent).
-      this.exec("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", [delivery, Date.now()]);
-      this.exec("delete from _camel_deliveries where at < ?", [Date.now() - DELIVERIES_KEPT_MS]);
+      this.hostWrite("insert into _camel_deliveries (id, at) values (?, ?) on conflict (id) do nothing", [delivery, Date.now()]);
+      this.hostWrite("delete from _camel_deliveries where at < ?", [Date.now() - DELIVERIES_KEPT_MS]);
+      this.cut(event);
+    }
+    if (page !== undefined) {
+      // As a delivery's: after the handler's own rows, in a step of its own, so the rollback of a transaction it left
+      // open never takes it, and `wrote` stays the handler's word.
+      try { event.session ??= this.open.db.createSession(); }
+      catch (error) { event.broken = error as Error; throw error; }
+      this.hostTable(event, PAGE_CALLS_TABLE);
+      this.hostWrite(`insert into _camel_page_calls (id, args, state, result, at) values (?, ?, ?, ?, ?)
+        on conflict (id) do update set state = excluded.state, result = excluded.result`, [page.id, page.args, page.state, page.result, Date.now()]);
+      this.hostWrite("delete from _camel_page_calls where at < ?", [Date.now() - PAGE_CALLS_KEPT_MS]);
       this.cut(event);
     }
     const sequences = this.sequences();
@@ -186,8 +217,19 @@ export class LocalDatabase {
 
   /** Whether an event that committed recorded `delivery` (`prepareCommit`). */
   delivered(delivery: string): boolean {
-    this.exec(DELIVERIES_TABLE, []);
-    return this.query("select 1 from _camel_deliveries where id = ?", [delivery]).length > 0;
+    this.current();
+    return this.open.trusted(db => !!db.prepare("select 1 from sqlite_schema where type = 'table' and name = '_camel_deliveries'").get()
+      && !!db.prepare("select 1 from _camel_deliveries where id = ?").get(delivery));
+  }
+
+  /** The record of page method call `id` the bot's committed events hold, read in the open event (null: none). */
+  pageCall(id: string): PageCallRecord | null {
+    this.current();
+    return this.open.trusted(db => {
+      if (!db.prepare("select 1 from sqlite_schema where type = 'table' and name = '_camel_page_calls'").get()) return null;
+      const row = db.prepare("select id, args, state, result from _camel_page_calls where id = ?").get(id) as PageCallRecord | undefined;
+      return row ? { id: row.id, args: row.args, state: row.state, result: row.result } : null;
+    });
   }
 
   /** Roll the event back, if one is open. */
@@ -196,6 +238,27 @@ export class LocalDatabase {
     this.event = undefined;
     event?.session?.close();
     if (this.connection?.db.isOpen && this.connection.db.isTransaction) this.connection.trusted(db => db.exec("rollback"));
+    if (this.connection?.db.isOpen) this.connection.trusted(db => db.exec("pragma query_only = off"));
+  }
+
+  /** One of camel's own tables, made in the event when missing: logged as a schema change, as the bot's are. */
+  private hostTable(event: EventState, sql: string) {
+    const before = this.schemaVersion!.get()?.schema_version;
+    this.cut(event);
+    this.open.trusted(db => db.exec(sql));
+    if (this.schemaVersion!.get()?.schema_version !== before) event.steps.push({ type: "schema", sql });
+    event.session = this.open.db.createSession();
+  }
+
+  /** A write of camel's own (its tables, which the bot's SQL can't write), under the statement deadline. */
+  private hostWrite(sql: string, params: SqlValue[]) {
+    this.open.deadline(this.limits.statementMs);
+    try { this.open.trusted(db => db.prepare(sql).run(...params)); }
+    catch (error) {
+      const translated = translate(error, this.limits);
+      if (this.event && !this.open.db.isTransaction) this.event.broken = translated;
+      throw translated;
+    } finally { this.open.deadline(0); }
   }
 
   private current(): EventState {
@@ -341,7 +404,7 @@ export class LocalDatabase {
     this.open.deadline(this.limits.statementMs);
     try { return work(); }
     catch (error) {
-      const translated = translate(error, this.limits);
+      const translated = event.readOnly && /attempt to write a readonly database/.test((error as Error)?.message ?? "") ? new SqlRefused(READ_ONLY_REFUSAL) : translate(error, this.limits);
       // An interrupt or a full disk can roll the whole transaction back: then the event can only abort.
       if (!this.open.db.isTransaction) event.broken = translated;
       throw translated;
