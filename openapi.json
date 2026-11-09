@@ -12092,6 +12092,9 @@
               "type": "string"
             }
           },
+          "inBody": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string",
             "description": "As the bot's code reads it: ctx.secrets.NAME"
@@ -12103,6 +12106,7 @@
         },
         "required": [
           "hosts",
+          "inBody",
           "name",
           "updatedAt"
         ]
@@ -12138,11 +12142,13 @@
         "type": "object",
         "properties": {
           "hosts": {
-            "minItems": 1,
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "inBody": {
+            "type": "boolean"
           },
           "value": {
             "description": "The API key or token; omit to update only hosts",
@@ -12150,10 +12156,7 @@
             "minLength": 1,
             "maxLength": 2000
           }
-        },
-        "required": [
-          "hosts"
-        ]
+        }
       },
       "AppClientSecret": {
         "type": "object",

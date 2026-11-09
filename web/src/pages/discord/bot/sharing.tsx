@@ -9,6 +9,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ago } from "@/lib/time";
+import { UnboundSecretsWarning } from "./secrets";
 import { small } from "./problems";
 import { T, useI18n } from "@/i18n";
 
@@ -24,6 +25,7 @@ export function SharingRow({ bot }: { bot: Bot }) {
   const me = useMe().data;
   const sharing = useQuery({ queryKey: ["bots", bot.id, "sharing"], queryFn: () => api.sharing(bot.id) });
   const shared = sharing.data?.shared ?? false;
+  const secrets = useQuery({ queryKey: keys.secrets(bot.id), queryFn: () => api.botSecrets(bot.id), enabled: sharing.data?.role === "owner" });
   const [link, setLink] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"unshare" | "leave" | null>(null);
   const settle = (next?: BotSharing) => {
@@ -53,11 +55,16 @@ export function SharingRow({ bot }: { bot: Bot }) {
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <b className="text-sm font-semibold text-dc-strong"><T source={"Sharing"} /></b>
+      {owner && secrets.data ? <>
+        <p className="text-sm text-muted-foreground">{t("Secrets this bot can use: {secrets}", { secrets: secrets.data.secrets.map(secret => `${secret.name} (${secret.hosts?.length ? secret.hosts.join(", ") : secret.hosts === null ? t("Add the hosts this secret is for") : t("HMAC or platform use only")})`).join("; ") || "—" })}</p>
+        <UnboundSecretsWarning secrets={secrets.data.secrets} />
+      </> : null}
+      {owner && secrets.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(secrets.error)}</p> : null}
       {!shared ? (
         <>
           <p className="text-sm text-muted-foreground"><T source={"Share this bot to work on it with other people. Each person keeps their own camel-builder chat, and the bot's manager agent writes its code."} /></p>
           <p className="text-sm text-warning"><T source={"People you share this bot with can change its code, and their code can use the bot's secrets and its data. Only share it with people you trust."} /></p>
-          <div><Button variant="blurple" className={small} disabled={share.isPending} onClick={() => share.mutate(true)}><T source={"Share this bot"} /></Button></div>
+          <div><Button variant="blurple" className={small} disabled={share.isPending || !secrets.data} onClick={() => share.mutate(true)}><T source={"Share this bot"} /></Button></div>
         </>
       ) : owner ? (
         <>

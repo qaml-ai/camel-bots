@@ -32,8 +32,14 @@ export class EventSecrets {
   readonly #host: SecretsHost;
   /** This event's stand-ins: stand-in → name. */
   readonly #names = new Map<string, string>();
-  /** The values opened so far this event. */
-  readonly #values = new Map<string, string>();
+  /** Values seen this event, only for response redaction; never reused to fill a request. */
+  readonly #values = new Map<string, Set<string>>();
+
+  #remember(name: string, value: string) {
+    const values = this.#values.get(name) ?? new Set<string>();
+    values.add(value);
+    this.#values.set(name, values);
+  }
 
   constructor(host: SecretsHost) {
     this.#host = host;
@@ -67,10 +73,10 @@ export class EventSecrets {
     return HAS_STAND_IN.test(decoded) ? { decoded, before: match[1]!, after: match[3]! } : null;
   }
 
-  #fill(text: string): string {
+  #fill(text: string, values: Record<string, { value: string }>): string {
     return text.replace(STAND_IN, standIn => {
       const name = this.#names.get(standIn);
-      return name && this.#values.has(name) ? this.#values.get(name)! : standIn;
+      return name && values[name] ? values[name]!.value : standIn;
     });
   }
 
@@ -89,7 +95,12 @@ export class EventSecrets {
       if (basic) this.#found(basic.decoded, wanted);
     }
     if (!wanted.size) return request;
-    const hostname = new URL(request.url).hostname;
+    const parsedUrl = new URL(request.url);
+    const outsidePathQuery = new Set<string>();
+    this.#found(request.url.match(/^\s*[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i)?.[1] ?? "", outsidePathQuery);
+    this.#found(parsedUrl.hash, outsidePathQuery);
+    if (outsidePathQuery.size) throw new Error("Secrets may be used only in URL paths or queries, not in the hostname, credentials or fragment");
+    const hostname = parsedUrl.hostname;
     const bodyNames = new Set<string>();
     if (request.body !== undefined) this.#found(request.body, bodyNames);
     const opened = this.#host.load ? await this.#host.load([...wanted]) : Object.fromEntries(
@@ -104,15 +115,15 @@ export class EventSecrets {
     for (const name of wanted) {
       checkHost(name, hostname);
       if (bodyNames.has(name) && !opened[name]!.inBody) throw new Error(`secret ${name} is not allowed in the request body; its owner must enable Allow in request body in Settings → Secrets`);
-      this.#values.set(name, opened[name]!.value);
+      this.#remember(name, opened[name]!.value);
     }
     const headers = request.headers && Object.fromEntries(Object.entries(request.headers).map(([key, value]) => {
       const basic = this.#basic(value);
-      return [key, basic ? `${basic.before}${Buffer.from(this.#fill(basic.decoded), "utf8").toString("base64")}${basic.after}` : this.#fill(value)];
+      return [key, basic ? `${basic.before}${Buffer.from(this.#fill(basic.decoded, opened), "utf8").toString("base64")}${basic.after}` : this.#fill(value, opened)];
     }));
-    const url = this.#fill(request.url);
+    const url = this.#fill(request.url, opened);
     for (const name of wanted) checkHost(name, new URL(url).hostname);
-    return { url, ...(headers ? { headers } : {}), ...(request.body !== undefined ? { body: this.#fill(request.body) } : {}) };
+    return { url, ...(headers ? { headers } : {}), ...(request.body !== undefined ? { body: this.#fill(request.body, opened) } : {}) };
   }
 
   /**
@@ -128,15 +139,15 @@ export class EventSecrets {
     {
       const opened = await this.#host.values([name]);
       if (opened[name] === undefined) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);
-      this.#values.set(name, opened[name]);
+      this.#remember(name, opened[name]);
+      return opened[name];
     }
-    return this.#values.get(name)!;
   }
 
   /** `text` with every value opened this event (as it is, and URL-encoded) replaced by `[hidden: secret NAME]`. */
   hide(text: string): string {
     let hidden = text;
-    for (const [name, value] of this.#values) {
+    for (const [name, values] of this.#values) for (const value of values) {
       // A value this short would hide ordinary text; the store refuses one under 4 characters.
       if (value.length < 4) continue;
       for (const form of new Set([value, encodeURIComponent(value)])) hidden = hidden.split(form).join(`[hidden: secret ${name}]`);

@@ -7,10 +7,11 @@ import { normalizeSecretHosts } from "../src/shared/secret-hosts.ts";
 
 test("secret hosts validate and normalize", () => {
   assert.deepEqual(normalizeSecretHosts([" API.Stripe.COM. ", "api.stripe.com", "*.example.com"]), ["api.stripe.com", "*.example.com"]);
-  for (const invalid of [["*"], ["https://api.stripe.com"], ["api.stripe.com:443"], ["a..com"], ["foo.*.com"], [""], ["com"], ["*.com"], ["co.uk"], ["*.co.uk"], ["localhost"], ["127.0.0.1"], ["127.1"], ["0x7f.1"], ["[::1]"]]) assert.throws(() => normalizeSecretHosts(invalid));
+  assert.deepEqual(normalizeSecretHosts(["8.8.8.8", "[2001:4860:4860::8888]"]), ["8.8.8.8", "[2001:4860:4860::8888]"]);
+  for (const invalid of [["*"], ["https://api.stripe.com"], ["api.stripe.com:443"], ["a..com"], ["foo.*.com"], [""], ["com"], ["*.com"], ["co.uk"], ["*.co.uk"], ["localhost"], ["127.0.0.1"], ["127.1"], ["0x7f.1"], ["[::1]"], ["[fc00::1]"], ["[fe80::1]"], ["[::ffff:127.0.0.1]"], ["[2002:7f00:1::]"]]) assert.throws(() => normalizeSecretHosts(invalid));
 });
 
-test("secrets check every request before opening, including Basic credentials and wildcard boundaries", async () => {
+test("secrets check every request, including Basic credentials and wildcard boundaries", async () => {
   let opened = 0;
   const event = new EventSecrets({ names: async () => ["STRIPE_KEY"], values: async () => ({}), load: async () => (opened++, { STRIPE_KEY: { value: "test-private-key", hosts: ["api.stripe.com", "*.example.com"], inBody: true, shared: false } }) });
   const { STRIPE_KEY: key } = await event.load();
@@ -71,13 +72,15 @@ test("body substitution is opt-in and every fetch reads current value and policy
   policy.hosts = ["other.example"];
   await assert.rejects(event.fill({ url: "https://api.example/", body: KEY }), /only for other.example/);
   assert.equal(reads, 4);
+  assert.equal(event.hide("private-key rotated-key"), "[hidden: secret KEY] [hidden: secret KEY]");
 });
 
-test("filled URL hostname is checked again", async () => {
+test("secrets cannot alter URL authority or fragments", async () => {
   const policy = { value: "safe@evil", hosts: [] as string[], inBody: false, shared: false };
   const event = new EventSecrets({ names: async () => ["KEY"], values: async () => ({}), load: async () => ({ KEY: policy }) });
   const { KEY } = await event.load();
   const url = `https://${KEY}.example.com/path`;
   policy.hosts = [new URL(url).hostname];
-  await assert.rejects(event.fill({ url }), /only for/);
+  await assert.rejects(event.fill({ url }), /only in URL paths or queries/);
+  await assert.rejects(event.fill({ url: `https://api.example/#${KEY}` }), /only in URL paths or queries/);
 });

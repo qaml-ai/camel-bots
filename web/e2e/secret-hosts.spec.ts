@@ -25,3 +25,32 @@ test("secret hosts: builder prefill, validation, saved hosts and host-only edits
   await expect(item).toContainText("api.stripe.com");
   await expect(item).not.toContainText("*.example.com");
 });
+
+
+test("unbound secrets warn in Secrets and Sharing before sharing is allowed", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings");
+  await expect(page.getByRole("button", { name: "Share this bot", exact: true })).toBeEnabled();
+  await page.evaluate(() => {
+    const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
+    const bot = state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi");
+    bot.secrets = { LEGACY_KEY: new Date().toISOString(), API_KEY: new Date().toISOString(), GITHUB_WEBHOOK_SECRET: new Date().toISOString() };
+    bot.secretHosts = { API_KEY: ["api.example.com"], GITHUB_WEBHOOK_SECRET: [] };
+    sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
+  });
+  await page.goto("/bots/bot_mochi?fast&tab=settings");
+  const warning = "These secrets have no hosts yet and won't work while the bot is shared: LEGACY_KEY";
+  await expect(page.getByText(warning, { exact: true })).toHaveCount(2);
+  await expect(page.getByText(/Secrets this bot can use:/)).toContainText("API_KEY (api.example.com)");
+  await expect(page.getByText(/Secrets this bot can use:/)).toContainText("GITHUB_WEBHOOK_SECRET (HMAC or platform use only)");
+  await page.getByRole("button", { name: "Share this bot", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Stop sharing", exact: true })).toBeVisible();
+  await expect(page.getByText(warning, { exact: true })).toHaveCount(2);
+});
+
+test("custom HMAC secrets can be saved without hosts", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings&secret=CUSTOM_HMAC");
+  await page.getByLabel("Value", { exact: true }).fill("private-signing-key");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const item = page.locator("li").filter({ has: page.locator("code", { hasText: "CUSTOM_HMAC" }) });
+  await expect(item).toContainText("HMAC or platform use only");
+});

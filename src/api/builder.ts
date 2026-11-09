@@ -1936,7 +1936,8 @@ export class Builder {
     if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
     const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
     if (!args.replace && secrets.some(secret => secret.name === args.name)) {
-      await bots.setSecret(caller.owner, found.id, args.name, undefined, hosts, args.inBody ?? false);
+      const existing = secrets.find(secret => secret.name === args.name)!;
+      await bots.setSecret(caller.owner, found.id, args.name, undefined, args.hosts === undefined ? existing.hosts ?? [] : hosts, args.inBody ?? existing.inBody);
       return { done: true, name: args.name };
     }
     if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {

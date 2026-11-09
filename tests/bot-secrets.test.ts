@@ -134,9 +134,21 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
     for (let n = 0; n < 2; n++) {
       const event = new EventSecrets(store.host(bot));
       const standIns = await event.load();
-      await event.fill({ url: "https://legacy.example", body: standIns.STRIPE_KEY });
+      await event.fill({ url: "https://legacy.example", headers: { key: standIns.STRIPE_KEY! } });
     }
   } finally { console.warn = warn; }
+  // The same event re-reads policy and sharing from the value query on every fetch.
+  const sharedEvent = new EventSecrets(store.host(bot));
+  const sharedStandIns = await sharedEvent.load();
+  const sharedRequest = { url: "https://api.example/", headers: { key: sharedStandIns.STRIPE_KEY! } };
+  await sharedEvent.fill(sharedRequest);
+  await pool().query("insert into bot_shares (bot) values ($1)", [bot]);
+  await sharedEvent.fill(sharedRequest); // No collaborators yet.
+  await pool().query("insert into bot_collaborators (bot, person) values ($1, $2)", [bot, USERS.bo.id]);
+  await assert.rejects(sharedEvent.fill(sharedRequest), /owner must add its hosts.*shared bot/);
+  await store.set(bot, "STRIPE_KEY", undefined, ["api.example"]);
+  assert.equal((await sharedEvent.fill(sharedRequest)).headers!.key, KEY);
+  await pool().query("delete from bot_shares where bot = $1", [bot]);
   assert.equal(warnings.length, 0);
   assert.ok(!JSON.stringify(warnings).includes(KEY));
   await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: ["api.example"] });
