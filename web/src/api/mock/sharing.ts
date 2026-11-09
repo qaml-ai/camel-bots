@@ -3,9 +3,10 @@ import { ApiError, type BotInvitation, type BotSharing } from "../types";
 import { ME } from "./db";
 
 /**
- * Named, one-use editor invites, kept in this tab. `?mockShared=<bot id>` starts shared, with Sam and some activity.
- * `?mockInvites=pending` adds an invite for leo_builds there (or on mochi). `?mockInvite=<status>` previews any of the
- * six invitation states with mochi's details, for any token; Join works for ok.
+ * Named, one-use editor invites, kept in this tab. `?mockShared=<bot id>` starts shared, with Sam and some activity;
+ * with `&mockRole=collaborator` it's Sam's bot instead, and you and Leo are its editors. `?mockInvites=pending` adds an
+ * invite for leo_builds there (or on mochi). `?mockInvite=<status>` previews any of the six invitation states with
+ * mochi's details, for any token; Join works for ok. As on the server, the last editor leaving unshares the bot.
  */
 interface MockShare { shared: boolean; owner: BotSharing["owner"]; collaborators: BotSharing["collaborators"] }
 interface MockInvite { bot: string; invite: BotSharing["invites"][number]; revoked: boolean; used: boolean }
@@ -24,7 +25,14 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{
   const screenshot = params.get("mockInvite");
   let screenshotJoined = false;
   const invites = new Map<string, MockInvite>();
-  if (seeded) shares.set(seeded, { shared: true, owner: { id: ME.id, name: ME.name }, collaborators: PEOPLE.map(person => ({ ...person })) });
+  if (seeded && params.get("mockRole") === "collaborator") shares.set(seeded, {
+    shared: true, owner: { id: PEOPLE[0]!.id, name: PEOPLE[0]!.name },
+    collaborators: [
+      { id: "200000000000000003", name: "Leo", username: "leo_builds", avatarUrl: null, joinedAt: new Date(Date.now() - 3 * 86_400_000).toISOString() },
+      { id: ME.id, name: ME.name, username: ME.username, avatarUrl: ME.avatarUrl ?? null, joinedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() },
+    ],
+  });
+  else if (seeded) shares.set(seeded, { shared: true, owner: { id: ME.id, name: ME.name }, collaborators: PEOPLE.map(person => ({ ...person })) });
   if (screenshot === "ok" || screenshot === "joined") shares.set("bot_mochi", {
     shared: screenshot === "joined", owner: { id: PEOPLE[0]!.id, name: "Sam" },
     collaborators: screenshot === "joined" ? [{ id: ME.id, name: ME.name, username: ME.username, avatarUrl: ME.avatarUrl ?? null, joinedAt: new Date().toISOString() }] : [],
@@ -100,6 +108,8 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{
       const share = state(id);
       if (!share.collaborators.some(person => person.id === user)) throw new ApiError(404, "not_found", "They aren't working on this bot");
       share.collaborators = share.collaborators.filter(person => person.id !== user);
+      // The last one out unshares it; pending invites stay.
+      if (!share.collaborators.length) share.shared = false;
     },
     async botActivity(id) {
       await latency();

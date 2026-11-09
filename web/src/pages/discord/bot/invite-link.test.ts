@@ -1,14 +1,15 @@
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { discordAppSchema, type Bot } from "@/api/types";
-import { CopyButton } from "@/components/discord/copy-button";
-import { InviteLink } from "./invite-link";
+import { LinkField, UseRow } from "./invite-link";
 
-// Exercise the Copy button's click handler without a DOM; state updates are inert here.
+// Exercise the Copy button's click handler without a DOM; state updates and effects are inert here.
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => [initial, vi.fn()],
+  useRef: (initial: unknown) => ({ current: initial }),
+  useEffect: () => {},
 }));
 
 const url = "https://discord.com/oauth2/authorize?client_id=123&scope=bot";
@@ -22,52 +23,96 @@ const app = discordAppSchema.parse({
   createdAt: "2026-10-21T00:00:00Z", updatedAt: "2026-10-21T00:00:00Z",
 });
 const bot: Pick<Bot, "name" | "app"> = { name: "mochi", app: { id: app.id, name: app.name, status: "ready", avatarUrl: null } };
-const render = (currentBot = bot, currentApp: typeof app | undefined = app) => renderToStaticMarkup(createElement(InviteLink, { bot: currentBot, app: currentApp }));
+const camel: Pick<Bot, "name" | "app"> = { name: "mochi", app: null };
+type Props = Parameters<typeof UseRow>[0];
+const render = (props: Partial<Props> = {}) => renderToStaticMarkup(createElement(UseRow, { bot, app, onOpen: () => {}, ...props }));
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Invite link", () => {
-  it("shows the public link and Copy button for a ready own app", () => {
+describe("Let people use it, own app", () => {
+  it("shows the public link on one line with Copy link, and says it's safe to post", () => {
     const html = render();
-    expect(html).toContain("Invite link");
-    expect(html).toContain("Anyone with this link can add Mochi to a server they manage.");
+    expect(html).toContain("Let people use mochi");
+    expect(html).toContain("Anyone with this link can add Mochi to a server they manage. It&#x27;s safe to post anywhere.");
     expect(html).toContain(url.replaceAll("&", "&amp;"));
-    expect(html).toContain('aria-label="Copy invite link"');
+    expect(html).toContain("truncate");
+    expect(html).toContain(">Copy link<");
+    // Never the words of the editor side.
+    expect(html).not.toMatch(/invite link|editor|share/i);
   });
 
-  it("says to come back after adding it", () => {
+  it("says to come back after adding it only when following the link opens the picker", () => {
     expect(render()).toContain("After you add it, come back to this tab.");
+    expect(render({ onOpen: undefined })).not.toContain("come back to this tab");
   });
 
-  it("shows the Add to my apps link only when the app has one (its live release has a userInstall command)", () => {
-    expect(render()).not.toContain("Add to my apps");
+  it("puts Add to my apps behind More ways to use it, only when the app has that link", () => {
+    expect(render()).not.toContain("More ways to use it");
     const userUrl = "https://discord.com/oauth2/authorize?client_id=123&integration_type=1&scope=applications.commands";
-    const html = render(bot, { ...app, userInstallUrl: userUrl });
-    expect(html).toContain("Add to my apps");
-    expect(html).toContain("Anyone with this link can add Mochi to their own Discord account");
-    expect(html).toContain(userUrl.replaceAll("&", "&amp;"));
-    expect(html).toContain('aria-label="Copy Add to my apps link"');
+    const html = render({ app: { ...app, userInstallUrl: userUrl } });
+    expect(html).toContain("More ways to use it");
+    expect(html).toMatch(/aria-expanded="false"/);
   });
 
-  it("hides for the shared app, missing app, or an app that is not ready", () => {
-    expect(render({ ...bot, app: null })).toBe("");
-    expect(renderToStaticMarkup(createElement(InviteLink, { bot, app: undefined }))).toBe("");
+  it("hides for a missing app, or an own app that is not ready", () => {
+    expect(render({ app: undefined })).toBe("");
     for (const status of ["needs_token", "disabled", "deleted"] as const) {
-      expect(render(bot, { ...app, status })).toBe("");
-      expect(render({ ...bot, app: { ...bot.app!, status } })).toBe("");
+      expect(render({ app: { ...app, status } })).toBe("");
+      expect(render({ bot: { ...bot, app: { ...bot.app!, status } } })).toBe("");
     }
-    expect(render(bot, { ...app, id: "another-app" })).toBe("");
-    expect(render(bot, { ...app, installUrl: "" })).toBe("");
+    expect(render({ app: { ...app, id: "another-app" } })).toBe("");
+    expect(render({ app: { ...app, installUrl: "" } })).toBe("");
+  });
+});
+
+describe("Let people use it, Camel's app", () => {
+  it("says only the owner adds it, with Add to a server", () => {
+    const html = render({ bot: camel, app: undefined, onAdd: () => {} });
+    expect(html).toContain("Let people use mochi");
+    expect(html).toContain("People can use mochi in the servers you add it to. Only you can add it.");
+    expect(html).toContain(">Add to a server<");
+    expect(html).not.toContain("Ready to add once");
   });
 
-  it("copies the exact public invite URL", async () => {
+  it("waits for a command before Add to a server works, as the header's button does", () => {
+    const html = render({ bot: camel, app: undefined, onAdd: () => {}, addReady: false });
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>.*Add to a server/);
+    expect(html).toContain("Ready to add once camel-builder gives it a command");
+  });
+
+  it("offers its own app for a public link, only where own apps are offered", () => {
+    expect(render({ bot: camel, app: undefined, onSwitchApp: () => {} })).toContain("Want a link anyone can use?");
+    expect(render({ bot: camel, app: undefined })).not.toContain("Want a link anyone can use?");
+  });
+});
+
+/** The element whose props pass `match`, anywhere under `node`. */
+function find(node: ReactNode, match: (props: Record<string, unknown>) => boolean): ReactElement<Record<string, unknown>> | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = find(child, match);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isValidElement<Record<string, unknown>>(node)) return undefined;
+  if (match(node.props)) return node;
+  return find(node.props.children as ReactNode, match);
+}
+
+describe("LinkField", () => {
+  it("copies the exact link and says so", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
+    const copied = vi.fn();
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    vi.stubGlobal("window", { setTimeout: vi.fn() });
-    const button = CopyButton({ text: url, label: "invite link" });
-    button.props.onClick();
+    vi.stubGlobal("window", { setTimeout: vi.fn(), clearTimeout: vi.fn() });
+    const field = LinkField({ url, label: "Mochi's link", copyText: "Copy link", follow: true, onCopied: copied });
+    const button = find(field, (props) => typeof props.onClick === "function" && props.type === "button");
+    (button!.props.onClick as () => void)();
+    await Promise.resolve();
     await Promise.resolve();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
+    expect(copied).toHaveBeenCalledOnce();
   });
 });
 

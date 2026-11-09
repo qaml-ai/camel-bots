@@ -338,6 +338,8 @@ function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
     portalUrl: `https://discord.com/developers/applications/${app.id}/bot`, ...oauthFields(app.id), createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
+    // `?mockUserInstall`: as if its live release had a command people add to their own account (Settings' More ways).
+    ...(new URLSearchParams(window.location.search).has("mockUserInstall") ? { userInstallUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&integration_type=1&scope=applications.commands` } : {}),
   };
   return { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] };
 }

@@ -82,3 +82,23 @@ it("uses the same username check and one-use state when the mock's signed-in acc
     await expect(api.joinBot(token)).rejects.toMatchObject({ status: 410 });
   } finally { Object.assign(ME, original); }
 });
+
+it("unshares when the last editor is removed, keeping pending invites, as the server does", async () => {
+  const api = await setup("?mockShared=bot_mochi&mockInvites=pending");
+  const before = await api.sharing("bot_mochi");
+  expect(before.shared).toBe(true);
+  await api.removeCollaborator("bot_mochi", before.collaborators[0]!.id);
+  const after = await api.sharing("bot_mochi");
+  expect(after.shared).toBe(false);
+  expect(after.collaborators).toEqual([]);
+  expect(after.invites.map(invite => invite.username)).toEqual(["leo_builds"]);
+});
+
+it("previews an editor's own view with mockRole=collaborator", async () => {
+  const api = await setup("?mockShared=bot_mochi&mockRole=collaborator");
+  const view = botSharingSchema.parse(await api.sharing("bot_mochi"));
+  expect(view.role).toBe("collaborator");
+  expect(view.owner.name).toBe("Sam");
+  expect(view.collaborators.map(person => person.username)).toEqual(["leo_builds", "rowan"]);
+  expect(view.invites).toEqual([]);
+});

@@ -1,31 +1,176 @@
+import { Check, ChevronRight, Plug } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import type { Bot, DiscordApp } from "@/api";
-import { CopyButton } from "@/components/discord/copy-button";
+import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
 
-import {T, useI18n} from "@/i18n";
+import { useI18n } from "@/i18n";
 
-/** `onOpen`: its server invite link was followed, here (not copied for someone else). */
-export function InviteLink({ bot, app, onOpen }: { bot: Pick<Bot, "name" | "app">; app: DiscordApp | undefined; onOpen?: (() => void) | undefined }) {
+/** A row's small button, as problems.tsx's `small` (not imported: this file stays light for its test). */
+const small = "h-7 gap-1.5 px-2.5 text-[13px]";
+
+/** The use row's id: Editors' "Let people use it" scrolls to it. */
+export const USE_ROW_ID = "let-people-use";
+
+/** Scrolls to "Let people use {name}" and moves the focus to its title, so a screen reader reads it next. */
+export function showUseRow() {
+  const row = document.getElementById(USE_ROW_ID);
+  if (!row) return;
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  row.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+  row.querySelector<HTMLElement>("[data-use-title]")?.focus({ preventScroll: true });
+}
+
+/**
+ * Settings, right under "Discord app" (docs/discord-ui.md): how other people get to use the bot, for both apps. Its own
+ * app has a link anyone can follow to add it to their server (safe to post: it only adds the bot). On Camel's app only
+ * its owner adds it, with the header's Add to Discord flow (`onAdd`), and a bot gets a public link by moving to its own
+ * app (`onSwitchApp`). Collaborators never see it.
+ * `onOpen`: its server link was followed here (not copied for someone else), so the picker watches for the app to join.
+ */
+export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = false, onSwitchApp }: {
+  bot: Pick<Bot, "name" | "app">;
+  app: DiscordApp | undefined;
+  onOpen?: (() => void) | undefined;
+  onAdd?: (() => void) | undefined;
+  /** Whether Add to Discord can start yet: it needs a command or a release, as the header's button does. */
+  addReady?: boolean;
+  adding?: boolean;
+  /** Absent where people's own apps aren't offered: then there's nothing to move to. */
+  onSwitchApp?: (() => void) | undefined;
+}) {
   const { t } = useI18n();
-  if (!bot.app || bot.app.status !== "ready" || app?.id !== bot.app.id || app.status !== "ready" || !app.installUrl) return null;
+  const title = t("Let people use {name}", { name: bot.name });
+  if (!bot.app) {
+    return (
+      <UseRowFrame
+        title={title}
+        line={t("People can use {name} in the servers you add it to. Only you can add it.", { name: bot.name })}
+        action={onAdd ? (
+          <Button variant="blurple" className={cn(small, "self-start sm:self-auto")} disabled={!addReady || adding} onClick={onAdd}>
+            <Plug aria-hidden />
+            {t("Add to a server")}
+          </Button>
+        ) : null}
+      >
+        {onAdd && !addReady ? <p className="text-[13px] text-muted-foreground">{t("Ready to add once camel-builder gives it a command")}</p> : null}
+        {onSwitchApp ? (
+          <Disclosure label={t("Want a link anyone can use?")}>
+            <p className="text-[13px] text-muted-foreground">{t("Give {name} its own Discord app. Then anyone with its link can add it to their server.", { name: bot.name })}</p>
+            <div>
+              <Button variant="grey" className={small} onClick={onSwitchApp}>{t("Set it up")}</Button>
+            </div>
+          </Disclosure>
+        ) : null}
+      </UseRowFrame>
+    );
+  }
+  if (bot.app.status !== "ready" || app?.id !== bot.app.id || app.status !== "ready" || !app.installUrl) return null;
   return (
-    <div className="grid gap-2 border-t px-4 py-3.5 text-sm">
-      <b className="font-semibold text-dc-strong"><T source={"Invite link"} /></b>
-      <p className="text-[13px] text-muted-foreground">{t("Anyone with this link can add {name} to a server they manage.", { name: bot.app.name })}</p>
-      <div className="flex items-center gap-3">
-        <a href={app.installUrl} target="_blank" rel="noreferrer" onClick={onOpen} className="min-w-0 flex-1 break-all text-dc-link hover:underline">{app.installUrl}</a>
-        <CopyButton text={app.installUrl} label={t("invite link")} />
+    <UseRowFrame title={title} line={t("Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.", { app: bot.app.name })}>
+      <div className="grid gap-1.5">
+        <LinkField url={app.installUrl} label={t("{app}'s link", { app: bot.app.name })} copyText={t("Copy link")} follow onOpen={onOpen} onCopied={() => toast.success(t("Link copied"))} />
+        {onOpen ? <p className="text-[13px] text-muted-foreground">{t("After you add it, come back to this tab.")}</p> : null}
       </div>
-      <p className="text-[13px] text-muted-foreground"><T source={"After you add it, come back to this tab."} /></p>
-      {app.userInstallUrl && (
-        <>
-          <b className="mt-2 font-semibold text-dc-strong"><T source={"Add to my apps"} /></b>
-          <p className="text-[13px] text-muted-foreground">{t("Anyone with this link can add {name} to their own Discord account and use its commands in any server or DM.", { name: bot.app.name })}</p>
-          <div className="flex items-center gap-3">
-            <a href={app.userInstallUrl} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-all text-dc-link hover:underline">{app.userInstallUrl}</a>
-            <CopyButton text={app.userInstallUrl} label={t("Add to my apps link")} />
+      {app.userInstallUrl ? (
+        <Disclosure label={t("More ways to use it")}>
+          <div className="grid gap-0.5 text-sm">
+            <b className="font-semibold text-dc-strong">{t("Add to my apps")}</b>
+            <p className="text-[13px] text-muted-foreground">{t("Anyone with this link can add {name} to their own Discord account and use its commands in any server or DM.", { name: bot.app.name })}</p>
           </div>
-        </>
+          <LinkField url={app.userInstallUrl} label={t("Add to my apps link")} copyText={t("Copy link")} copyLabel={t("Copy {value1}", { value1: t("Add to my apps link") })} follow onCopied={() => toast.success(t("Link copied"))} />
+        </Disclosure>
+      ) : null}
+    </UseRowFrame>
+  );
+}
+
+/** The row as Settings' others: its title and line (and its button on the right, under them on phones), then the rest. */
+function UseRowFrame({ title, line, action, children }: { title: string; line: string; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <div id={USE_ROW_ID} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
+          <h3 data-use-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{title}</h3>
+          <p className="text-[13px] text-muted-foreground">{line}</p>
+        </div>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** A "›" link that opens what's rarely needed under it, as Settings' other disclosures do. */
+export function Disclosure({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <Collapsible className={className}>
+      <CollapsibleTrigger className="group -my-1 inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        {label}
+        <ChevronRight aria-hidden className="size-3.5 transition-transform group-data-[state=open]:rotate-90" />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2.5 pt-2">{children}</CollapsibleContent>
+    </Collapsible>
+  );
+}
+
+/**
+ * Discord's invite-link field: the link on one line (cut short with "…", never wrapping), and Copy inside its right
+ * end, which turns green and says Copied for a moment. `follow`: the link opens (in a new tab) rather than being a
+ * read-only box to select.
+ */
+export function LinkField({ url, label, copyText, copyLabel, follow = false, autoFocusCopy = false, onOpen, onCopied }: {
+  url: string;
+  /** What the link is, for screen readers. */
+  label: string;
+  copyText: string;
+  /** The Copy button's name for screen readers, when its words alone would be ambiguous on the page. */
+  copyLabel?: string;
+  follow?: boolean;
+  /** Copy takes the focus as it appears (the link just made), so Enter copies it. */
+  autoFocusCopy?: boolean;
+  onOpen?: (() => void) | undefined;
+  onCopied?: () => void;
+}) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = () =>
+    void navigator.clipboard.writeText(url).then(
+      () => {
+        setCopied(true);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setCopied(false), 2000);
+        onCopied?.();
+      },
+      () => toast.error(t("Couldn't copy: select the link and copy it.")),
+    );
+  return (
+    <div className="flex h-10 min-w-0 items-center gap-2 rounded-[8px] border border-input bg-dc-field pr-1 pl-3 has-[input:focus]:border-ring">
+      {follow ? (
+        <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} title={url} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. */}
+          {url.replace(/^https:\/\//, "")}
+        </a>
+      ) : (
+        <input readOnly value={url} aria-label={label} onFocus={(event) => event.target.select()} className="h-full min-w-0 flex-1 truncate bg-transparent text-sm text-dc-strong outline-none" />
       )}
+      <Button
+        type="button"
+        variant={copied ? "green" : "blurple"}
+        className="h-8 min-w-[84px] flex-none rounded-[6px] px-3 text-[13px]"
+        aria-label={copyLabel}
+        autoFocus={autoFocusCopy}
+        onClick={copy}
+      >
+        {copied ? <Check aria-hidden className="size-3.5" strokeWidth={3} /> : null}
+        {copied ? t("Copied") : copyText}
+      </Button>
+      {/* A toast (`onCopied`) says it already. */}
+      {onCopied ? null : <span role="status" className="sr-only">{copied ? t("Link copied") : ""}</span>}
     </div>
   );
 }

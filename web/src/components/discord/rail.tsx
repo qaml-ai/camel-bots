@@ -86,7 +86,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
       </div>
       <div className="flex flex-none flex-col items-center gap-2 pt-2.5 pb-3.5">
         {me.referrals === true || me.rewards === true ? (
-          <RailItem tip="Get free credits" sub="Invite friends, share your bots" active={!!match({ to: "/free-credits", ...onPage })}>
+          <RailItem tip="Get free credits" sub="Invite friends, get your bots used" active={!!match({ to: "/free-credits", ...onPage })}>
             <Link to="/free-credits" aria-label={t("Get free credits")} className={cn(icon, "text-brand group-hover/item:bg-brand group-hover/item:text-white")}>
               <Gift aria-hidden className="size-[22px]" />
             </Link>
