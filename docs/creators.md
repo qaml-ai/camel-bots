@@ -11,7 +11,7 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
    This is a soft limit (founder, 2026-11-03): it decides only who is shown the links. `/creators` takes an application
    from anyone signed in, so the team can send a new person who asks straight there, and review decides as for anyone.
 2. **Applying.** `/creators` asks for 1 to 3 social profiles (platform and handle or link), a link to one video already posted, a code and an
-   agreement to say the video is sponsored. There is no follower minimum. While pending, they can edit or withdraw
+   agreement to the [video basics](#video-basics), #ad or #sponsored among them. There is no follower minimum. While pending, they can edit or withdraw
    the application. Edits keep its place in the queue and do not send another team email.
 3. **Review.** The team approves or declines on `/ops` (Creators tab) or with `scripts/ops.ts creator`. Each application
    emails the team, with the applicant's Discord profile. Nothing is approved by itself: approvals are what bound the
@@ -27,6 +27,28 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
    approves it, with no new application. Only `creator remove` stops a code.
 7. **The camelCreator role.** While limits run, the creator has the camelCreator role in the camelAI Discord. It goes when
    they end: losing it is meant to be felt (founder, 2026-11-05). See [Discord role](#discord-role).
+
+## Video basics
+
+The founder found (2026-11-09) that creators' videos rarely tagged us or said what camelBot is, and many were still
+pictures under a filter with no story. So every video now has four basics (founder, 2026-11-09):
+
+1. Say camelBot is a Discord bot builder, out loud or on screen, in the language they post in.
+2. Tag @usecamelAI in the caption (our name on TikTok, YouTube, Instagram and X).
+3. #ad or #sponsored, at the start of the caption so it isn't hidden behind "more".
+4. Once approved, their code in the caption (the `/r/CODE` link). The application video is posted before applying,
+   when no code works yet, so it doesn't need one.
+
+The creator page lists them, with a Copy caption button that covers 2 to 4 (`#ad Made with camelBot, the Discord bot
+builder by @usecamelAI 🐫` plus the code and link once approved). Applying means agreeing to the first three: the form's
+checkbox, recorded as `disclosure_agreed_at`. The approved DM repeats all four. The team checks them on every review
+(the Creators tab says what to check) and can decline an application or not count a weekly video with
+`missing_basics`: "It's missing some of the basics every video needs. Your creator page lists them."
+
+Under the basics the page gives tips, not rules: a short story in four beats (open with the best moment, show how you
+made it, show it working, end with your code or link), explaining as you go, and no slideshows of screenshots, with an
+example script and video ideas one tap away. Approved creators see the basics compactly beside Add video and the tips
+folded, since they come back each week. The free credits card stays one line.
 
 ## Weekly videos
 
@@ -172,8 +194,8 @@ limits, and the ending notice when the date is within 2 days: its own DM already
 ## Disclosure
 
 Credits are payment: the [FTC's endorsement rules](https://www.ftc.gov/business-guidance/resources/ftcs-endorsement-guides-what-people-are-asking)
-count anything of value. So the form asks them to agree to say the video is sponsored, the page says how, and
-`creators.disclosure_agreed_at` records it. The Free Credits Terms on the sales site cover the program.
+count anything of value. So the form asks them to agree to the [video basics](#video-basics), #ad or #sponsored among
+them, the page says how, and `creators.disclosure_agreed_at` records it. The Free Credits Terms on the sales site cover the program.
 
 ## States
 
@@ -222,11 +244,11 @@ CLI and team email, asking the team to check that the account is the same person
 Writes, on the operator's word only, each an ops event with the author:
 
 - `scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT]`: refuses removed accounts
-- `scripts/ops.ts creator decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT]`
+- `scripts/ops.ts creator decline <user> [--reason not_about_camelbot|missing_basics|not_found|other] [--note TEXT]`
 - `scripts/ops.ts creator extend <user> <days>`: adds days from the later of now and the current date; refuses removed accounts
 - `scripts/ops.ts creator remove <user> [reason...]`: final; frees their profile claims
 - `scripts/ops.ts creator approve-video <user> <videoId> [--note TEXT]`: a waiting video of an approved creator
-- `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]`: defaults to `other`
+- `scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]`: defaults to `other`
 
 `not_yours` is for videos only: "We couldn't tell that account is yours. Say your code in the video next time so we know
 it's you." A new profile counts only when its video says or shows the creator's code (founder's rule, 2026-11-07); without

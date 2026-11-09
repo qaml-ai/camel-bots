@@ -123,13 +123,14 @@ export function creatorVideoKey(value: string): string {
 /** "locked": nothing links to the offer yet, though the page still takes an application. */
 export const CREATOR_STATUSES = ["locked", "offer", "pending", "approved", "ended", "declined", "removed"] as const;
 export type CreatorStatus = (typeof CREATOR_STATUSES)[number];
-export const DECLINE_REASONS = ["not_about_camelbot", "not_found", "other"] as const;
+export const DECLINE_REASONS = ["not_about_camelbot", "missing_basics", "not_found", "other"] as const;
 export type DeclineReason = (typeof DECLINE_REASONS)[number];
 /** Why the team didn't count a creator's weekly video. */
 export const VIDEO_REASONS = [...DECLINE_REASONS, "not_new", "not_yours"] as const;
 export type VideoReason = (typeof VIDEO_REASONS)[number];
 export const DECLINE_WORDS: Record<VideoReason, string> = {
   not_about_camelbot: "That video isn't about camelBot.",
+  missing_basics: "It's missing some of the basics every video needs. Your creator page lists them.",
   not_found: "We couldn't open that video. Check that it's public.",
   not_new: "That isn't a new video.",
   not_yours: "We couldn't tell that account is yours. Say your code in the video next time so we know it's you.",
@@ -156,7 +157,7 @@ const withNote = (text: string, note?: string | null) => note ? `${text}\n**A no
 const because = (reason: VideoReason, note?: string | null) => reason === "other" && note ? "" : `${DECLINE_WORDS[reason]} `;
 /** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string, note?: string | null) => withNote(`**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`, note),
+  approved: (until: Date, code: string, link: string, note?: string | null) => withNote(`**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. In every video, say camelBot is a Discord bot builder, tag @usecamelAI, add #ad or #sponsored and put your code in the caption. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`, note),
   declined: (reason: DeclineReason, link: string, note?: string | null) => withNote(`**We couldn't approve your creator application yet.** ${because(reason, note)}You can post another video and apply again. ${link}`, note),
   ending: (until: Date, link: string) => `**Your creator limits and camelCreator role end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
   ended: (code: string, link: string) => `**Your creator limits and camelCreator role ended.** Add a new video and they come back once we approve it. Your code ${code} still works. ${link}`,

@@ -9,7 +9,7 @@ import { PreviewRuns } from "../src/app/preview-runs.ts";
 import type { BotEvent } from "../src/types.ts";
 import { botDailyUsd } from "../src/app/ai.ts";
 import { Referrals } from "../src/app/referrals.ts";
-import { CREATORS, CREATOR_COPY, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, RESERVED_CREATOR_CODES, creatorVideoKey, discordProfileUrl } from "../src/shared/creators.ts";
+import { CREATORS, CREATOR_COPY, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, DECLINE_REASONS, DECLINE_WORDS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorVideoKey, discordProfileUrl } from "../src/shared/creators.ts";
 import { REFERRAL_CREDITS } from "../src/shared/referral-copy.ts";
 import { CREATOR_ANNOUNCEMENT, announcementsFor } from "../src/shared/announcements.ts";
 import { announcements } from "../src/api/announcements.ts";
@@ -1376,6 +1376,44 @@ test("rejecting an approved video while another holds limits sends no next deadl
   const count = f.messages.length; await f.service.expire(); await f.service.round(); assert.equal(f.messages.length, count);
 });
 
+test("the approval DM lists the video basics after the code and fits with a full team note", () => {
+  const code = "X".repeat(20), note = "x".repeat(CREATOR_NOTE_MAX);
+  const text = CREATOR_COPY.approved(new Date("2026-09-30T00:00:00Z"), code, "https://bots.camelai.com/creators", note);
+  assert.ok(text.includes(`Your code is **${code}**. In every video, say camelBot is a Discord bot builder, tag @usecamelAI, add #ad or #sponsored and put your code in the caption.`));
+  assert.ok(text.endsWith(`**A note from the team:**\n>>> ${note}`));
+  assert.ok(text.length < 2000, `Approval DM with a full note is ${text.length} characters`);
+});
+
+test("both ops APIs accept missing_basics for applications and weekly videos and DM the listed words", async () => {
+  assert.deepEqual(DECLINE_REASONS, ["not_about_camelbot", "missing_basics", "not_found", "other"]);
+  assert.deepEqual(VIDEO_REASONS, [...DECLINE_REASONS, "not_new", "not_yours"]);
+  const words = "It's missing some of the basics every video needs. Your creator page lists them.";
+  assert.equal(DECLINE_WORDS.missing_basics, words);
+  const f = await fixture(), api = apiFor(f), ops = opsHandler({ db, token: "test-token", creators: f.service });
+  const operator = async (body: object) => (await ops(new Request("https://test/ops/creators", { method: "POST", headers: { authorization: "Bearer test-token" },
+    body: JSON.stringify({ user: f.user, author: "Operator", ...body }) })))!;
+  const web = (body: object) => api.call(`/api/ops/creators/${f.user}`, body);
+  for (const decide of [web, operator]) {
+    await f.apply();
+    const declined = await decide({ action: "decline", reason: "missing_basics" });
+    assert.equal(declined.status, 200);
+    assert.equal((await declined.json()).declineReason, "missing_basics");
+    assert.equal((await creatorRow(f.user)).decline_reason, "missing_basics");
+    assert.ok(f.messages.at(-1)?.text.includes(words));
+    assert.equal((await db.query("select detail from ops_events where kind='creator_declined' order by id desc limit 1")).rows[0].detail.reason, "missing_basics");
+  }
+  await f.approve();
+  for (const [index, decide] of [web, operator].entries()) {
+    const added = await f.service.addVideo(f.user, `https://youtu.be/missing-basics-${index}`), video = added.videos[0].id;
+    const rejected = await decide({ action: "reject_video", video, reason: "missing_basics" });
+    assert.equal(rejected.status, 200);
+    assert.equal((await rejected.json()).videos[0].reason, "missing_basics");
+    assert.equal((await db.query("select reject_reason from creator_videos where id=$1", [video])).rows[0].reject_reason, "missing_basics");
+    assert.ok(f.messages.at(-1)?.text.includes(words));
+    assert.equal((await db.query("select detail from ops_events where kind='creator_video_rejected' order by id desc limit 1")).rows[0].detail.reason, "missing_basics");
+  }
+});
+
 test("application notes are stored, sent, cleared on reapply, and left alone by extensions and removal", async () => {
   let application: Parameters<NonNullable<CreatorsOptions["onApplied"]>>[0] | undefined;
   const f = await fixture({ onApplied: async value => { application = value; } });
@@ -1689,7 +1727,7 @@ test("Don't count frees a waiting video's profile and records the event and log"
 
 test("approval keeps a new profile; only not_yours frees it after approval", async () => {
   const f = await fixture(); await f.approve();
-  for (const reason of ["not_new", "not_yours"] as const) {
+  for (const reason of ["not_new", "missing_basics", "not_yours"] as const) {
     const handle = `New_${reason}`, key = `tiktok:${handle.toLowerCase()}`;
     const added = await f.service.addVideo(f.user, `https://tiktok.com/@${handle}/video/1`, key), id = added.videos[0].id;
     const approved = await f.service.approveVideo(f.user, { video: id, author: "Reviewer" });

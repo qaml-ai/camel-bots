@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink, X } from "lucide-react";
+import { AtSign, ChevronDown, ExternalLink, Hash, ImageOff, Link as LinkIcon, Megaphone, Mic, X, type LucideIcon } from "lucide-react";
 import { type Dispatch, type FormEvent, type ReactNode, type SetStateAction, useEffect, useId, useRef, useState } from "react";
 import { ApiError, videoState, type AddCreatorVideo, type CreatorMe } from "@/api";
 import { useAddCreatorVideo, useApplyCreator, useCreatorCodeCheck, useCreatorMe, useWithdrawCreator } from "@/api/queries";
@@ -11,7 +11,7 @@ import { useCreatorCopy } from "@/lib/creators-copy";
 import { useI18n } from "@/i18n";
 import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { cn } from "@/lib/utils";
-import { BOX, CARD_TITLE, Card, Checkbox, EYEBROW, LINK, Quote, ROWS, RowText, Section, Select, StatusTag } from "@/pages/creators/parts";
+import { BOX, CARD_TITLE, Card, Checkbox, Disc, EYEBROW, Fold, Item, LINK, LaterTag, Quote, ROWS, RowText, Section, Select, StatusTag, StepNumber } from "@/pages/creators/parts";
 import { CREATORS, CREATOR_PLATFORMS, CREATOR_PLATFORM_NAMES, DECLINE_WORDS, creatorProfile, type CreatorPlatform, type DeclineReason, type VideoState as State } from "@shared/creators";
 
 /**
@@ -51,7 +51,7 @@ export function CreatorsView({ creator }: { creator: CreatorMe }) {
         <Videos creator={creator} />
         <YourCode code={creator.code!} link={creator.link!} />
         <Numbers creator={creator} />
-        <Ideas code={creator.code!} />
+        <Recipe live={liveOf(creator)} folded />
       </Page>
     );
   }
@@ -59,19 +59,19 @@ export function CreatorsView({ creator }: { creator: CreatorMe }) {
 }
 
 /**
- * The offer, and the same again after a decline. The code in the form is theirs to change, and the words to say in "In
- * every video" follow it as they type, so the link they'd say is the one they're applying with.
+ * The offer, and the same again after a decline. Their first video is posted before they apply, so nothing here asks
+ * for a code yet: it's theirs once they're in.
  */
 function Offer({ creator }: { creator: CreatorMe }) {
   const words = useCreatorCopy();
-  const [code, setCode] = useState(creator.code ?? creator.suggestedCode ?? "");
   return (
     // After a decline, the notice comes before the button, so "Post another video and apply again" leads into it.
     <Page title={words.offer.title} lead={words.offer.lead} notice={creator.status === "declined" ? <Declined creator={creator} /> : null} action={<ToApply />}>
       <Tiles />
       <How />
-      <Ideas code={code || words.form.codeHint} />
-      <Apply creator={creator} code={code} onCode={setCode} />
+      <Basics />
+      <Recipe live={null} />
+      <Apply creator={creator} />
     </Page>
   );
 }
@@ -134,7 +134,7 @@ function How() {
         <ol className={ROWS}>
           {copy.how.steps.map((step, i) => (
             <li key={i} className="flex items-start gap-3 px-4 py-3">
-              <span aria-hidden className="grid size-6 flex-none place-items-center rounded-full bg-secondary text-xs font-bold text-dc-strong tabular-nums">{number(i + 1)}</span>
+              <StepNumber className="mt-px">{number(i + 1)}</StepNumber>
               <span className="pt-0.5 text-sm leading-5 text-dc-text">{step}</span>
             </li>
           ))}
@@ -147,35 +147,217 @@ function How() {
 /** A code's link as someone would say it: this site, no https. */
 const linkOf = (code: string) => `${window.location.host}/r/${code}`;
 
-/** Most people who see the offer haven't posted yet, and these are what gets them started: never folded away. */
-function Ideas({ code }: { code: string }) {
-  const copy = useCreatorCopy();
-  // The words to say, with the link in them set apart: it's the part they need to get right.
-  const [before, after] = copy.ideas.quote("\u0000").split("\u0000");
+/** Words set apart where they stand in a sentence: the parts someone needs to get right. */
+function Marked({ text, marks }: { text: string; marks: string[] }) {
+  // An emoji at the end never takes a line of its own (shown only: what's copied keeps its plain space).
+  text = text.replace(/ (\p{Extended_Pictographic})/gu, "\u00a0$1");
+  const found = marks.filter(Boolean).sort((a, b) => b.length - a.length).map((mark) => mark.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!found.length) return <>{text}</>;
+  return <>{text.split(new RegExp(`(${found.join("|")})`)).map((part, i) => (i % 2 ? <span key={i} className="font-semibold text-dc-strong">{part}</span> : part))}</>;
+}
+
+/**
+ * Their code and link once the code works (approved, and still after their limits end), the link as the server gives
+ * it and the Your code box shows it; null before approval, when nothing here asks for a code.
+ */
+type Live = { code: string; link: string } | null;
+const liveOf = (creator: CreatorMe): Live =>
+  (creator.status === "approved" || creator.status === "ended") && creator.code && creator.link ? { code: creator.code, link: shortLink(creator.link) } : null;
+
+/** The caption to copy: the tag and #ad, then their code and link once the code works. */
+function useCaption(live: Live) {
+  const words = useCreatorCopy().basics.caption;
+  return live ? words.live(live.code, live.link) : words.before;
+}
+
+/** In the caption, what it's there for: the tag, #ad, and their code and link. */
+const captionMarks = (live: Live) => ["#ad", "@usecamelAI", ...(live ? [live.code, live.link] : [])];
+
+/** One of the basics, as Discord's server setup checklist draws a row: the icon's disc, the title, one line. */
+function BasicRow({ icon, title, line, later = false }: { icon: LucideIcon; title: ReactNode; line: ReactNode; later?: boolean }) {
   return (
-    <>
-      <Section title={copy.ideas.title}>
-        <Card>
-          <ul className={ROWS}>
-            {copy.ideas.list.map((idea) => <li key={idea.title} className="px-4 py-3"><RowText title={idea.title} line={idea.line} /></li>)}
+    <li className="flex items-start gap-3 px-4 py-3">
+      <Disc icon={icon} tone={later ? "grey" : "solid"} className="mt-1" />
+      <RowText title={title} line={line} />
+    </li>
+  );
+}
+
+/** The four basics in full. Before approval the code is greyed and "Once you're in": the first video can't have one. */
+function BasicRows({ live }: { live: Live }) {
+  const words = useCreatorCopy().basics;
+  const [before, after] = words.code.line("\u0000").split("\u0000");
+  // Once they're in, their code set apart in the line, as their link is everywhere else.
+  return (
+    <ul className={ROWS}>
+      <BasicRow icon={Megaphone} title={words.say.title} line={words.say.line} />
+      <BasicRow icon={AtSign} title={words.tag.title} line={words.tag.line} />
+      <BasicRow icon={Hash} title={words.ad.title} line={words.ad.line} />
+      {live ? (
+        <BasicRow icon={LinkIcon} title={words.code.title} line={<>{before}<span className="font-semibold wrap-anywhere text-dc-strong">{live.code}</span>{after}</>} />
+      ) : (
+        <BasicRow later icon={LinkIcon} title={<>{words.code.title}{" "}<LaterTag className="ml-1 -translate-y-px align-middle">{words.later.tag}</LaterTag></>} line={words.later.line} />
+      )}
+    </ul>
+  );
+}
+
+/**
+ * The caption, ready to paste, in Discord's invite box: the words in the box, Copy at its end. Under it, what it covers
+ * and the basic it can't, which they say in the video. Shown wherever Copy is, so nobody copies words they can't see.
+ * `titled` puts Discord's small capitals over it (the offer's card); in the weekly strip the box and its note say it.
+ */
+function CaptionRow({ live, titled = false }: { live: Live; titled?: boolean }) {
+  const copy = useCreatorCopy();
+  const words = copy.basics.caption;
+  const caption = useCaption(live);
+  const copier = useCopy(caption);
+  return (
+    <div className="@container grid gap-2 px-4 py-3">
+      {titled ? <h3 className={EYEBROW}>{words.title}</h3> : null}
+      {/* The button at the box's end; where a phone leaves the words too narrow, under them. */}
+      <div className="flex items-start gap-3 rounded-lg border border-input bg-dc-field py-1 pr-1 pl-3 @max-[400px]:flex-col @max-[400px]:items-stretch @max-[400px]:gap-1 @max-[400px]:pr-2 @max-[400px]:pb-2">
+        <p className="min-w-0 flex-1 py-1.5 text-sm leading-5 wrap-anywhere text-dc-text"><Marked text={caption} marks={captionMarks(live)} /></p>
+        <CopyButton copier={copier} label={words.copy} className="@max-[400px]:self-start" />
+      </div>
+      {copier.state === "failed" ? <Refused>{copy.code.copyFailed}</Refused> : null}
+      <p className="text-sm leading-5 text-pretty text-dc-subtle">{live ? words.coversLive : words.covers}</p>
+    </div>
+  );
+}
+
+/** The offer's basics: the four rows and the caption, all in view, as they're what the team checks. */
+function Basics() {
+  const words = useCreatorCopy().basics;
+  return (
+    <Section title={words.title} line={words.line}>
+      <Card className={ROWS}>
+        <BasicRows live={null} />
+        <CaptionRow live={null} titled />
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * The basics for someone who comes back each week, as rows of a card: Discord's small capitals with "What these mean"
+ * at the row's end, then the four in a few words each (two columns, one on a phone), or once opened the four full rows
+ * in their place; and the caption with Copy under them either way. Before approval the code isn't asked for yet, so
+ * three, and its full row says when. `level`: the heading's level where it stands.
+ */
+function BasicsStrip({ live, level = "h3" }: { live: Live; level?: "h2" | "h3" }) {
+  const words = useCreatorCopy().basics;
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const Heading = level;
+  return (
+    <div className={ROWS}>
+      <div className="@container grid gap-3 px-4 py-3">
+        {/* The toggle at the row's end, always: a longer translation of the label wraps beside it. */}
+        <div className="flex items-center gap-3">
+          <Heading id={`${id}-title`} className={cn(EYEBROW, "min-w-0")}>{words.title}</Heading>
+          <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)} className={cn(LINK, "ml-auto flex flex-none items-center gap-1 text-sm font-medium whitespace-nowrap")}>
+            {open ? words.less : words.more}
+            <ChevronDown aria-hidden className={cn("size-4 transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+          </button>
+        </div>
+        {open ? null : (
+          // One column, as a checklist: two squeezed the second into broken lines in longer languages (Spanish, German).
+          <ul aria-labelledby={`${id}-title`} className="grid gap-y-2">
+            <Item icon={Megaphone}>{words.say.item}</Item>
+            <Item icon={AtSign}>{words.tag.item}</Item>
+            <Item icon={Hash}>{words.ad.item}</Item>
+            {live ? <Item icon={LinkIcon}>{words.code.item}</Item> : null}
           </ul>
-        </Card>
-      </Section>
-      <Section title={copy.ideas.every}>
-        <Card>
-          <ul className={ROWS}>
-            <li className="px-4 py-3">
-              <RowText title={copy.ideas.say.title} line={copy.ideas.say.line}>
-                <Quote className="mt-2">
-                  <p className="text-sm leading-5 wrap-anywhere text-dc-text">{before}<span className="font-semibold text-dc-strong">{linkOf(code)}</span>{after}</p>
-                </Quote>
-              </RowText>
-            </li>
-            <li className="px-4 py-3"><RowText title={copy.ideas.sponsored.title} line={copy.ideas.sponsored.line} /></li>
+        )}
+      </div>
+      {/* Hidden, not left out, so the toggle always has what it controls. */}
+      <div id={id} hidden={!open}><BasicRows live={live} /></div>
+      <CaptionRow live={live} />
+    </div>
+  );
+}
+
+/** The four beats, then the two habits: rows of a card, the beats a step under the basics as they're tips. */
+function Tips({ live }: { live: Live }) {
+  const words = useCreatorCopy().recipe;
+  const { number } = useI18n();
+  // Once they're in, the last beat says their code, set apart as in the code row.
+  const last = live ? { title: words.last.title, line: <Marked text={words.last.line(live.code)} marks={[live.code]} /> } : words.lastBefore;
+  return (
+    <div className={ROWS}>
+      <ol className={ROWS}>
+        {[...words.beats, last].map((beat, i) => (
+          <li key={i} className="flex items-start gap-3 px-4 py-2.5">
+            <StepNumber className="-mt-0.5">{number(i + 1)}</StepNumber>
+            <RowText small title={beat.title} line={beat.line} />
+          </li>
+        ))}
+      </ol>
+      {/* One compact row: side by side, as they're two of a kind; one over the other on a phone. No line between. The icons
+          in the steps' 32px column, so the words start on the steps' edge. */}
+      <div className="@container px-4 py-3">
+        <ul className="grid grid-cols-2 gap-x-4 gap-y-2 @max-[440px]:grid-cols-1">
+          {words.habits.map((habit, i) => (
+            <Item key={habit.lead} aligned icon={i ? ImageOff : Mic} tone="grey">
+              <span className="font-semibold text-dc-strong">{habit.lead}</span> <span className="text-dc-subtle">{habit.line}</span>
+            </Item>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * How to make one worth watching. On the offer the beats and habits are in view, with an example script and video
+ * ideas a press away. `folded`, for someone who comes back each week: the tips are a press away too.
+ */
+function Recipe({ live, folded = false }: { live: Live; folded?: boolean }) {
+  const copy = useCreatorCopy();
+  const words = copy.recipe;
+  return (
+    <Section title={words.title} line={words.line}>
+      <Card className={ROWS}>
+        {folded ? <Fold flush title={words.tips}><Tips live={live} /></Fold> : <Tips live={live} />}
+        <Fold title={words.script.title}><Script live={live} /></Fold>
+        <Fold title={copy.ideas.title}>
+          {/* Under the fold's own 16px title, each idea a step down: 14px, its title bold. */}
+          <ul className="grid gap-3">
+            {copy.ideas.list.map((idea) => (
+              <li key={idea.title} className="text-sm leading-5">
+                <p className="font-semibold text-dc-strong">{idea.title}</p>
+                <p className="text-pretty text-dc-subtle">{idea.line}</p>
+              </li>
+            ))}
           </ul>
-        </Card>
-      </Section>
-    </>
+        </Fold>
+      </Card>
+    </Section>
+  );
+}
+
+/**
+ * The example script, as Discord's compact mode lays out messages: the time small in its own column, then what to say
+ * in quotes and what to show under it, on one left edge. The end says their link once it works, else the site.
+ */
+function Script({ live }: { live: Live }) {
+  const words = useCreatorCopy().recipe.script;
+  const end = live ? words.sayLive(live.link) : words.sayBefore(window.location.host);
+  const lines = [...words.lines, { at: words.end, say: end, show: undefined }];
+  return (
+    <ol className="grid gap-3">
+      {lines.map((line) => (
+        // The time in the 32px the steps' numbers take, so the words start on the steps' edge.
+        <li key={line.at} className="grid grid-cols-[32px_minmax(0,1fr)] items-start gap-x-3">
+          <span className="pt-0.5 text-xs leading-4 text-muted-foreground tabular-nums">{line.at}</span>
+          <div className="grid gap-0.5 text-sm leading-5">
+            {line.say ? <p className="wrap-anywhere text-dc-strong">“<Marked text={line.say} marks={[live ? live.link : window.location.host]} />”</p> : null}
+            {line.show ? <p className="text-pretty text-dc-subtle">{line.show}</p> : null}
+          </div>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -334,23 +516,19 @@ export function ApplyAnswer({ error, added, rows, onAdd }: { error: unknown; add
   return error ? <Refused>{refusedWords(error, words.refused, words.failed)}</Refused> : null;
 }
 
-/**
- * The form, to apply or, with onDone, to change an application still waiting: the same request either way. The offer
- * passes its code in (code, onCode), so the page's words to say follow it; changing an application keeps its own.
- */
-function Apply({ creator, onDone, code: shared, onCode }: { creator: CreatorMe; onDone?: () => void; code?: string; onCode?: (code: string) => void }) {
+/** The form, to apply or, with onDone, to change an application still waiting: the same request either way. */
+function Apply({ creator, onDone }: { creator: CreatorMe; onDone?: () => void }) {
   const copy = useCreatorCopy();
   const apply = useApplyCreator();
   const editing = !!onDone;
   const [profiles, setProfiles] = useState(() => profileRows(creator));
   const [videoUrl, setVideo] = useState(editing ? creator.videoUrl ?? "" : "");
-  const [own, setOwn] = useState(creator.code ?? creator.suggestedCode ?? "");
+  const [code, setOwn] = useState(creator.code ?? creator.suggestedCode ?? "");
   const [disclosure, setDisclosure] = useState(editing);
   // The account "Add @name" just put in the form: its green line goes once they change anything or apply.
   const [added, setAdded] = useState<Account | null>(null);
   const send = useRef<HTMLButtonElement>(null);
-  const code = shared ?? own;
-  const setCode = (value: string) => { (onCode ?? setOwn)(value); setAdded(null); };
+  const setCode = (value: string) => { setOwn(value); setAdded(null); };
   const filled = profiles.filter((row) => row.handle.trim());
   const ready = filled.length && videoUrl.trim() && code.length >= 3 && disclosure;
   const submit = (event: FormEvent) => {
@@ -478,6 +656,11 @@ function Pending({ creator }: { creator: CreatorMe }) {
           </div>
         </Card>
       </section>
+      {/* Light, as nothing's needed now: their next video needs these, and the code only once they're in. */}
+      <section aria-label={copy.basics.title}>
+        <Card><BasicsStrip live={null} level="h2" /></Card>
+      </section>
+      <Recipe live={null} folded />
     </Page>
   );
 }
@@ -658,8 +841,10 @@ function Videos({ creator }: { creator: CreatorMe }) {
   const tags: Record<State, string> = { approved: words.approved, rejected: words.notCounted, waiting: words.waiting };
 
   return (
-    <Section title={words.title} line={`${words.line}${running && !waiting ? ` ${words.early}` : ""}`}>
+    // While their limits run: what adding the next one early does, or, with one waiting, that it's doing it. The header has the date.
+    <Section title={words.title} line={`${words.line}${running ? ` ${waiting ? words.held : words.early}` : ""}`}>
       <Card className={ROWS}>
+        <BasicsStrip live={liveOf(creator)} />
         {/* A container, so the question's buttons stand 40px tall where Add video does. */}
         <div className="@container grid gap-2 px-4 py-3">
           {waiting ? (
@@ -701,39 +886,48 @@ function Videos({ creator }: { creator: CreatorMe }) {
   );
 }
 
-/** A thing to copy, as Discord's invite box offers one: the value, and a button that turns green once it's copied. */
-function CopyRow({ value, label, children }: { value: string; label: string; children: ReactNode }) {
-  const copy = useCreatorCopy();
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+type Copier = { state: "idle" | "copied" | "failed"; copy: () => void };
+/** Copying a value, as Discord's invite box does: "Copied" for two seconds, or a failure to say so. */
+function useCopy(value: string): Copier {
+  const [state, setState] = useState<Copier["state"]>("idle");
   useEffect(() => {
     if (state !== "copied") return;
     const timer = setTimeout(() => setState("idle"), 2000);
     return () => clearTimeout(timer);
   }, [state]);
+  // No clipboard at all (an http page, some in-app browsers) throws before a promise exists: that's a failure too.
+  const copy = () => {
+    try {
+      navigator.clipboard.writeText(value).then(() => setState("copied"), () => setState("failed"));
+    } catch {
+      setState("failed");
+    }
+  };
+  return { state, copy };
+}
+
+/** The invite box's button: grey, green once copied. `label` is what a screen reader hears where "Copy" alone says less. */
+function CopyButton({ copier, label, children, className }: { copier: Copier; label?: string; children?: ReactNode; className?: string }) {
+  const words = useCreatorCopy().code;
+  return (
+    <Button type="button" variant={copier.state === "copied" ? "green" : "grey"} size="sm" aria-label={copier.state === "copied" ? undefined : label} className={cn("min-w-[76px] flex-none rounded-lg px-3", className)} onClick={copier.copy}>
+      {copier.state === "copied" ? words.copied : children ?? words.button}
+    </Button>
+  );
+}
+
+/** A thing to copy, as Discord's invite box offers one: the value, and a button that turns green once it's copied. */
+function CopyRow({ value, label, children }: { value: string; label: string; children: ReactNode }) {
+  const copy = useCreatorCopy();
+  const copier = useCopy(value);
   return (
     <div className="grid gap-1.5 px-4 py-3">
       {/* The button always at the end of the row; a long value wraps beside it rather than being cut. */}
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1 wrap-anywhere">{children}</div>
-        <Button
-          type="button"
-          variant={state === "copied" ? "green" : "grey"}
-          size="sm"
-          aria-label={state === "copied" ? undefined : label}
-          className="min-w-[76px] flex-none rounded-lg px-3"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(value);
-              setState("copied");
-            } catch {
-              setState("failed");
-            }
-          }}
-        >
-          {state === "copied" ? copy.code.copied : copy.code.button}
-        </Button>
+        <CopyButton copier={copier} label={label} />
       </div>
-      {state === "failed" ? <Refused>{copy.code.copyFailed}</Refused> : null}
+      {copier.state === "failed" ? <Refused>{copy.code.copyFailed}</Refused> : null}
     </div>
   );
 }
