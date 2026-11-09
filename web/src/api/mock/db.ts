@@ -665,6 +665,14 @@ export function load(): MockState {
     state.copies = { ...state.copies, bot_mochi: GUILDS[2].id };
     save(state);
   }
+  // `?mockSecrets`: mochi has two secrets, one from before hosts (none), which stops working once mochi has editors.
+  const mochi = params.has("mockSecrets") ? state.bots.find((entry) => entry.bot.id === "bot_mochi") : undefined;
+  if (mochi) {
+    const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    mochi.secrets = { STRIPE_KEY: at, WEATHER_KEY: at };
+    mochi.secretHosts = { STRIPE_KEY: ["api.stripe.com"] };
+    save(state);
+  }
   return state;
 }
 

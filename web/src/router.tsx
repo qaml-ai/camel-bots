@@ -192,7 +192,7 @@ const botSearch = z.object({
   hosts: z.string().optional().catch(undefined),
   inBody: z.string().optional().catch(undefined),
   /** The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. */
-  tab: z.enum(["activity", "versions", "page", "channels", "settings"]).optional().catch(undefined),
+  tab: z.enum(["activity", "versions", "page", "channels", "settings", "editors"]).optional().catch(undefined),
   /**
    * Open the chat about it instead, with "@name <ask>" in the box for the person to finish (a hello's DM card: Ask
    * camel-builder, src/api/first-users.ts).

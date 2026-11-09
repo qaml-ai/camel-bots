@@ -38,7 +38,6 @@ import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
-import { EditorsSection } from "./sharing";
 import { UseRow } from "./invite-link";
 import { ConfigRow } from "./config";
 import { SecretsRow } from "./secrets";
@@ -79,12 +78,11 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
 
 /**
  * Only settings (docs/discord-ui.md): the Discord app it runs on, how other people get to use it, its name and picture,
- * its look in Discord (on Camel's app) or More profile options (on its own), its voice and secrets, its editors, and
- * Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
- * `onInvite`: its own app's link was followed here; `onAdd`: the header's Add to Discord; `editors`: false while
- * Editors is its own tab (the bot page's `?editorsTab`).
+ * its look in Discord (on Camel's app) or More profile options (on its own), its voice and secrets, and Pause, download
+ * or delete. What stops it answering shows above the tabs instead, with its fix. Its editors have their own tab.
+ * `onInvite`: its own app's link was followed here; `onAdd`: the header's Add to Discord.
  */
-export function SettingsPanel({ bot, onSwitchApp, onInvite, onAdd, adding, editors = true, secret, secretHosts, secretInBody }: { bot: Bot; onSwitchApp: () => void; onInvite?: () => void; onAdd?: () => void; adding?: boolean; editors?: boolean; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean }) {
+export function SettingsPanel({ bot, onSwitchApp, onInvite, onAdd, adding, secret, secretHosts, secretInBody }: { bot: Bot; onSwitchApp: () => void; onInvite?: () => void; onAdd?: () => void; adding?: boolean; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean }) {
   // A shared bot's collaborator (src/api/sharing.ts) changes its settings, but not its Discord app, its secrets or
   // webhooks, nor deletes it: those are its owner's.
   const collaborator = collaborates(bot);
@@ -97,7 +95,6 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, onAdd, adding, edito
       <VoiceRow bot={bot} />
       <ConfigRow bot={bot} />
       <SafetyRow bot={bot} />
-      {editors ? <EditorsSection bot={bot} /> : null}
     </div>
   );
 
@@ -114,7 +111,6 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, onAdd, adding, edito
       <SecretsRow bot={bot} asked={secret} askedHosts={secretHosts} askedInBody={secretInBody} />
       <SafetyRow bot={bot} />
       <WebhooksRow bot={bot} />
-      {editors ? <EditorsSection bot={bot} /> : null}
       <MoreRow bot={bot} />
     </div>
   );

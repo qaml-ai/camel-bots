@@ -267,14 +267,14 @@ test("username validation refuses the owner and existing editors; expired, malfo
     assert.deepEqual([invalid.status, invalid.body.error.code, invalid.body.error.message], [400, "invalid_username", "That doesn't look like a Discord username. It's the @name on their profile, with no spaces."]);
   }
   const own = await api("ana", "POST", `/api/bots/${mochi}/invites`, { username: " @ANA " });
-  assert.deepEqual([own.status, own.body.error.code, own.body.error.message], [400, "invalid_username", "That's your own username. Type your friend's."]);
+  assert.deepEqual([own.status, own.body.error.code, own.body.error.message], [400, "invalid_username", "That's your username. Type theirs."]);
   const existing = await api("ana", "POST", `/api/bots/${mochi}/invites`, { username: "@BO" });
   assert.deepEqual([existing.status, existing.body.error.code, existing.body.error.message], [409, "already_editor", "@bo is already an editor."]);
   assert.equal((await api("ana", "POST", `/api/bots/${mochi}/invites`, { username: "dee", days: 31 })).status, 400);
   const expired = await namedInvite(mochi, "dee");
   await db.query("update bot_invites set expires_at = now() - interval '1 second' where id = $1", [expired.invite.id]);
-  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body.invites, []);
-  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${expired.invite.id}`)).status, 404);
+  // An expired, unused invite stays listed as ended for a week, so its owner can make a new one or clear it.
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body.invites.map((invite: { id: string; ended: boolean }) => [invite.id, invite.ended]), [[expired.invite.id, true]]);
   const legacy = randomBytes(32).toString("base64url");
   await db.query(`insert into bot_invites (id, bot, token_hash, created_by, expires_at)
     values ('legacy', $1, $2, $3, now() + interval '7 days')`, [mochi, createHash("sha256").update(legacy).digest("hex"), USERS.ana.id]);
@@ -286,6 +286,8 @@ test("username validation refuses the owner and existing editors; expired, malfo
   // Existing access wins even for an expired invite.
   assert.equal((await api("ana", "GET", `/api/bot-invites/${expired.token}`)).body.status, "yours");
   assert.equal((await api("bo", "GET", `/api/bot-invites/${expired.token}`)).body.status, "joined");
+  assert.deepEqual((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${expired.invite.id}`)).body.invites, []);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${expired.invite.id}`)).status, 404);
 });
 
 test("unsharing a bot that has only pending invites cancels them too", async () => {

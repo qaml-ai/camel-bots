@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Lock } from "lucide-react";
+import { Link2Off, Lock } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api, ApiError, type BotInvitation } from "@/api";
 import { errorText, keys } from "@/api/queries";
@@ -83,24 +83,25 @@ export function JoinBotPage({ token }: { token: string }) {
   } else if (found.status === "not_for_you") {
     card = (
       <>
-        <span aria-hidden className="grid size-16 place-items-center rounded-full bg-secondary text-dc-subtle">
-          <Lock className="size-7" />
-        </span>
+        <StateIcon><Lock className="size-7" /></StateIcon>
         <Words title={t("This invite isn't for you")}>
-          {found.you ? t("It's for @{username}. You're signed in as @{you}.", { username: found.username, you: found.you }) : t("It's for @{username}.", { username: found.username })}
+          {found.you ? t("It's for @{username}. You're signed in as @{you}.", { username: found.username, you: found.you })
+            : t("It's for @{username}. Sign out and back in, then open this link again.", { username: found.username })}
         </Words>
+        {/* Most people here are strangers to it: going home is the main way out, and signing out takes a deliberate tap. */}
         <div className="grid w-full gap-2">
-          <Button variant="blurple" className={wide} disabled={signOut.isPending} onClick={() => signOut.mutate()}>{t("Sign out")}</Button>
+          {myBots}
+          <Button variant="text-link" className="h-9 text-muted-foreground hover:text-dc-strong" disabled={signOut.isPending} onClick={() => signOut.mutate()}>{t("Wrong account? Sign out")}</Button>
           {signOut.isError ? <p role="alert" className="text-[13px] text-dc-red-text">{errorText(signOut.error)}</p> : null}
-          <Button variant="text-link" className="h-9 text-muted-foreground hover:text-dc-strong" onClick={home}>{t("Go to my bots")}</Button>
         </div>
       </>
     );
   } else if (found.status === "used" || found.status === "ended") {
     card = (
       <>
+        <StateIcon><Link2Off className="size-7" /></StateIcon>
         <Words title={found.status === "used" ? t("This invite was already used") : t("This invite has ended")}>
-          {t("Each invite works once. Ask whoever sent it for a new one.")}
+          {found.status === "used" ? t("Each invite works once. Ask whoever sent it for a new one.") : t("Ask whoever sent it for a new one.")}
         </Words>
         {myBots}
       </>
@@ -128,6 +129,11 @@ export function JoinBotPage({ token }: { token: string }) {
 
 const wide = "h-11 w-full text-[15px]";
 const eyebrow = "text-xs font-bold tracking-[0.02em] text-muted-foreground uppercase";
+
+/** What a state without the bot shows in its place: a round icon. */
+function StateIcon({ children }: { children: ReactNode }) {
+  return <span aria-hidden className="grid size-16 place-items-center rounded-full bg-secondary text-dc-subtle">{children}</span>;
+}
 
 /** A state's title, and the line under it when it has one. */
 function Words({ title, children }: { title: string; children?: ReactNode }) {

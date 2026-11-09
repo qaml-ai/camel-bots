@@ -60,15 +60,18 @@ export async function worksOnShared(db: Db | Sql, person: string): Promise<boole
 /** A refusal of what only the owner may do: 403 owner_only, saying who can. */
 export const ownerOnly = (what: string) => new ApiError(403, "owner_only", `Only the bot's owner can ${what}`);
 
-/** A pending invite's dates and username, never its token (shown only when made). */
-export interface PendingInvite { id: string; username: string; createdAt: string; expiresAt: string }
+/**
+ * An unused invite's dates and username, never its token (shown only when made). `ended`: it expired within the last
+ * INVITE_DAYS.default days, kept so the owner sees it ran out and can make a new one.
+ */
+export interface PendingInvite { id: string; username: string; createdAt: string; expiresAt: string; ended: boolean }
 
 /** What a bot's page shows of its sharing and pending invites, even before the first editor joins. */
 export interface SharingView {
   bot: string;
   shared: boolean;
   role: BotRole;
-  owner: { id: string; name: string | null };
+  owner: { id: string; name: string | null; username: string | null; avatarUrl: string | null };
   collaborators: Array<{ id: string; name: string | null; username: string | null; avatarUrl: string | null; joinedAt: string }>;
   /** Pending invites, oldest first: the owner's only; empty for collaborators. */
   invites: PendingInvite[];
@@ -128,17 +131,19 @@ export class Sharing {
   async view(person: string, bot: string): Promise<SharingView> {
     const access = await this.access(person, bot);
     const [{ rows: [owner] }, { rows: collaborators }, { rows: invites }] = await Promise.all([
-      this.db.query("select id, name from users where id = $1", [access.owner]),
+      this.db.query("select id, name, username, avatar_url from users where id = $1", [access.owner]),
       this.db.query(`select c.person, u.name, u.username, u.avatar_url, c.joined_at from bot_collaborators c left join users u on u.id = c.person
         where c.bot = $1 order by c.joined_at, c.person`, [bot]),
       access.role === "owner"
-        ? this.db.query("select id, for_username, created_at, expires_at from bot_invites where bot = $1 and revoked_at is null and used_at is null and expires_at > now() and for_username is not null order by created_at, id", [bot])
+        ? this.db.query(`select id, for_username, created_at, expires_at, expires_at <= now() as ended from bot_invites
+          where bot = $1 and revoked_at is null and used_at is null and for_username is not null
+            and expires_at > now() - make_interval(days => $2) order by created_at, id`, [bot, INVITE_DAYS.default])
         : Promise.resolve({ rows: [] as any[] }),
     ]);
     return {
-      bot, shared: access.shared, role: access.role, owner: { id: access.owner, name: owner?.name ?? null },
+      bot, shared: access.shared, role: access.role, owner: { id: access.owner, name: owner?.name ?? null, username: owner?.username ?? null, avatarUrl: owner?.avatar_url ?? null },
       collaborators: collaborators.map(row => ({ id: row.person, name: row.name ?? null, username: row.username ?? null, avatarUrl: row.avatar_url ?? null, joinedAt: row.joined_at.toISOString() })),
-      invites: invites.map(row => ({ id: row.id, username: row.for_username, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString() })),
+      invites: invites.map(row => ({ id: row.id, username: row.for_username, createdAt: row.created_at.toISOString(), expiresAt: row.expires_at.toISOString(), ended: row.ended })),
     };
   }
 
@@ -186,7 +191,7 @@ export class Sharing {
       const username = input.username.trim().replace(/^@/, "").toLowerCase();
       if (!/^(?!.*\.\.)[a-z0-9_.]{2,32}$/.test(username)) throw new ApiError(400, "invalid_username", "That doesn't look like a Discord username. It's the @name on their profile, with no spaces.");
       if (!Number.isInteger(days) || days < 1 || days > INVITE_DAYS.max) throw new ApiError(400, "invalid_request", `days: 1 to ${INVITE_DAYS.max}`);
-      if ((await this.username(person, sql))?.toLowerCase() === username) throw new ApiError(400, "invalid_username", "That's your own username. Type your friend's.");
+      if ((await this.username(person, sql))?.toLowerCase() === username) throw new ApiError(400, "invalid_username", "That's your username. Type theirs.");
       const { rowCount } = await sql.query(`select 1 from bot_collaborators c join users u on u.id = c.person
         where c.bot = $1 and lower(u.username) = $2`, [bot, username]);
       if (rowCount) throw new ApiError(409, "already_editor", `@${username} is already an editor.`);
@@ -196,18 +201,18 @@ export class Sharing {
         insert into bot_invites (id, bot, token_hash, created_by, for_username, expires_at)
         values ($1, $2, $3, $4, $5, now() + make_interval(days => $6)) returning id, created_at, expires_at`,
       [`inv_${randomBytes(12).toString("hex")}`, bot, tokenHash(token), person, username, days]);
-      return { id: row!.id, username, createdAt: row!.created_at.toISOString(), expiresAt: row!.expires_at.toISOString() };
+      return { id: row!.id, username, createdAt: row!.created_at.toISOString(), expiresAt: row!.expires_at.toISOString(), ended: false };
     });
     console.log(JSON.stringify({ type: "bot_invite_made", bot, owner: person, days }));
     return { url: new URL(`${INVITE_PATH}${token}`, this.publicUrl).toString(), expiresAt: invite.expiresAt, invite };
   }
 
-  /** Cancel one pending invite (its owner). Other invites and people who joined stay. */
+  /** Cancel one unused invite (its owner), live or ended: it leaves the list. Other invites and people who joined stay. */
   async cancelInvite(person: string, bot: string, inviteId: string): Promise<SharingView> {
     await transaction(this.db, async sql => {
       await this.owner(person, bot, "cancel invites", sql);
       const { rowCount } = await sql.query(`update bot_invites set revoked_at = now()
-        where bot = $1 and id = $2 and revoked_at is null and used_at is null and expires_at > now()`, [bot, inviteId]);
+        where bot = $1 and id = $2 and revoked_at is null and used_at is null`, [bot, inviteId]);
       if (!rowCount) throw notFound("No such invite");
     });
     return this.view(person, bot);

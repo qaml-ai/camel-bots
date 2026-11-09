@@ -620,10 +620,10 @@ export type Bot = z.output<typeof botSchema>;
 export const collaborates = (bot: Pick<Bot, "sharing">) => bot.sharing?.role === "collaborator";
 
 /** A bot's sharing and pending named invites (GET /api/bots/:id/sharing). */
-const pendingBotInviteSchema = z.object({ id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string() });
+const pendingBotInviteSchema = z.object({ id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string(), ended: z.boolean() });
 export const botSharingSchema = z.object({
   bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
-  owner: z.object({ id: z.string(), name: z.string().nullable() }),
+  owner: z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() }),
   collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
   invites: z.array(pendingBotInviteSchema),
 });

@@ -106,7 +106,7 @@ test("validation, replacement, cancellation, expiry and unsharing preserve the o
   for (const username of ["x", "a..b", "@@foo", "has spaces", "a".repeat(33)]) {
     await assert.rejects(sharing.invite("owner", "mochi", { username }), { status: 400, code: "invalid_username" });
   }
-  await assert.rejects(sharing.invite("owner", "mochi", { username: " @ROWAN " }), { status: 400, code: "invalid_username", message: "That's your own username. Type your friend's." });
+  await assert.rejects(sharing.invite("owner", "mochi", { username: " @ROWAN " }), { status: 400, code: "invalid_username", message: "That's your username. Type theirs." });
   const first = await sharing.invite("owner", "mochi", { username: "leo_builds" });
   const second = await sharing.invite("owner", "mochi", { username: "kai_plays" });
   const replacement = await sharing.invite("owner", "mochi", { username: "@LEO_BUILDS", days: 1 });

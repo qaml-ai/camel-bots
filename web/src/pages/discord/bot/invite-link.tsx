@@ -42,12 +42,13 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
   onSwitchApp?: (() => void) | undefined;
 }) {
   const { t } = useI18n();
-  const title = t("Let people use {name}", { name: bot.name });
+  // Its own app's name on its own app: that's the name people see when they add it.
+  const title = t("Let people use {name}", { name: bot.app?.name ?? bot.name });
   if (!bot.app) {
     return (
       <UseRowFrame
         title={title}
-        line={t("People can use {name} in the servers you add it to. Only you can add it.", { name: bot.name })}
+        line={t("Add {name} to your servers. Everyone there can use it.", { name: bot.name })}
         action={onAdd ? (
           <Button variant="blurple" className={cn(small, "self-start sm:self-auto")} disabled={!addReady || adding} onClick={onAdd}>
             <Plug aria-hidden />
@@ -57,10 +58,10 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
       >
         {onAdd && !addReady ? <p className="text-[13px] text-muted-foreground">{t("Ready to add once camel-builder gives it a command")}</p> : null}
         {onSwitchApp ? (
-          <Disclosure label={t("Want a link anyone can use?")}>
-            <p className="text-[13px] text-muted-foreground">{t("Give {name} its own Discord app. Then anyone with its link can add it to their server.", { name: bot.name })}</p>
+          <Disclosure label={t("Want a link anyone can post?")}>
+            <p className="text-[13px] text-muted-foreground">{t("Only you can add {name} while it's on Camel's app. Give it its own Discord app to get a link anyone can post. It's free.", { name: bot.name })}</p>
             <div>
-              <Button variant="grey" className={small} onClick={onSwitchApp}>{t("Set it up")}</Button>
+              <Button variant="grey" className={small} onClick={onSwitchApp}>{t("Set up its own app")}</Button>
             </div>
           </Disclosure>
         ) : null}
@@ -121,7 +122,7 @@ export function Disclosure({ label, children, className }: { label: string; chil
  * end, which turns green and says Copied for a moment. `follow`: the link opens (in a new tab) rather than being a
  * read-only box to select.
  */
-export function LinkField({ url, label, copyText, copyLabel, follow = false, autoFocusCopy = false, onOpen, onCopied }: {
+export function LinkField({ url, label, copyText, copyLabel, follow = false, icon, autoFocusCopy = false, onOpen, onCopied }: {
   url: string;
   /** What the link is, for screen readers. */
   label: string;
@@ -129,6 +130,8 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, aut
   /** The Copy button's name for screen readers, when its words alone would be ambiguous on the page. */
   copyLabel?: string;
   follow?: boolean;
+  /** At the field's left: the editor link's lock, so it never looks like a link to post. */
+  icon?: ReactNode;
   /** Copy takes the focus as it appears (the link just made), so Enter copies it. */
   autoFocusCopy?: boolean;
   onOpen?: (() => void) | undefined;
@@ -150,6 +153,7 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, aut
     );
   return (
     <div className="flex h-10 min-w-0 items-center gap-2 rounded-[8px] border border-input bg-dc-field pr-1 pl-3 has-[input:focus]:border-ring">
+      {icon}
       {follow ? (
         <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} title={url} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
           {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. */}

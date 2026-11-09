@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Plus, TriangleAlert, X } from "lucide-react";
+import { Lock, Plus, TriangleAlert, X } from "lucide-react";
 import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
+import { unboundSecret } from "@shared/secret-hosts";
 import { api, type Bot } from "@/api";
-import type { BotActivity, BotInvite, BotSharing } from "@/api/types";
+import type { BotActivity, BotInvite, BotSecret, BotSharing } from "@/api/types";
 import { errorText, keys, useMe } from "@/api/queries";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -13,62 +14,79 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
-import { Disclosure, LinkField, showUseRow } from "./invite-link";
+import { Disclosure, LinkField } from "./invite-link";
 import { small } from "./problems";
 import { T, useI18n } from "@/i18n";
 
-type Person = BotSharing["collaborators"][number];
-type Pending = BotSharing["invites"][number];
-type Confirm = { kind: "remove"; person: Person } | { kind: "all" } | { kind: "leave" };
+type Person = Pick<BotSharing["collaborators"][number], "id" | "name" | "username">;
+type Editor = BotSharing["collaborators"][number];
+type Link = BotSharing["invites"][number];
+type Confirm = { kind: "remove"; person: Editor } | { kind: "all" } | { kind: "leave" };
+type Translate = ReturnType<typeof useI18n>["t"];
 
 /** A Discord username as the server takes it (src/api/sharing.ts): lowercase letters, digits, _ and ., 2 to 32. */
 const USERNAME = /^(?!.*\.\.)[a-z0-9_.]{2,32}$/;
 /** What no Discord username can have, whatever comes next: said at once, before Create link is pressed. */
 const neverAUsername = (name: string) => /[^a-z0-9_.]/.test(name) || name.includes("..") || name.length > 32;
 
-const nameOf = (person: Pick<Person, "id" | "name" | "username">) => person.name ?? (person.username ? `@${person.username}` : person.id);
+/** Their display name, else their @username, else "Discord user": never a raw id. */
+const nameOf = (person: Person, t: Translate) => person.name ?? (person.username ? `@${person.username}` : t("Discord user"));
+
+/** The sharing query, which the bot page also reads for the Editors tab's count. */
+export const sharingKey = (bot: string) => ["bots", bot, "sharing"] as const;
 
 /**
- * Editors (src/api/sharing.ts), near the bottom of Settings or in its own tab: the one list of who can change the bot.
- * Its owner adds an editor by Discord username (a link that works once, for them alone), cancels a link nobody used,
- * removes one editor or all of them; an editor sees whose bot it is and who else edits it, and can leave. Each person
- * keeps their own camel-builder chat, and one shared agent makes the changes. Never "share" or "invite" here: those
- * words mean letting people use the bot ("Let people use {name}", `onUse`).
+ * The Editors tab (src/api/sharing.ts): the one list of who can change the bot. Its owner adds an editor by Discord
+ * username (a link that works once, for them alone), makes a new link or cancels one nobody used, removes one editor
+ * or all of them; an editor sees whose bot it is and who else edits it, and can leave. Each person keeps their own
+ * camel-builder chat, and one shared agent makes the changes. Never "share" or "invite" here: those words mean letting
+ * people use the bot (Settings' "Let people use {name}", `onUse`).
  */
-export function EditorsSection({ bot, onUse }: { bot: Bot; onUse?: () => void }) {
+export function EditorsSection({ bot, onUse }: { bot: Bot; onUse: () => void }) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const navigate = useNavigate();
   const me = useMe().data;
-  const titleId = useId();
-  const sharing = useQuery({ queryKey: ["bots", bot.id, "sharing"], queryFn: () => api.sharing(bot.id) });
+  const listId = useId();
+  const sharing = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id) });
   const owner = sharing.data?.role === "owner";
   const secrets = useQuery({ queryKey: keys.secrets(bot.id), queryFn: () => api.botSecrets(bot.id), enabled: owner });
-  const [adding, setAdding] = useState(false);
+  // The add dialog: closed (null), at step 1, or at step 2 with a link made from a row's New link.
+  const [dialog, setDialog] = useState<{ made?: BotInvite } | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   // Once someone's row is gone, the focus goes to Add an editor rather than nowhere.
   const addButton = useRef<HTMLButtonElement>(null);
   const removed = useRef(false);
   const settle = (next?: BotSharing) => {
-    if (next) client.setQueryData(["bots", bot.id, "sharing"], next);
-    else void client.invalidateQueries({ queryKey: ["bots", bot.id, "sharing"] });
+    if (next) client.setQueryData(sharingKey(bot.id), next);
+    else void client.invalidateQueries({ queryKey: sharingKey(bot.id) });
     void client.invalidateQueries({ queryKey: keys.bot(bot.id) });
     void client.invalidateQueries({ queryKey: keys.bots, exact: true });
     void client.invalidateQueries({ queryKey: ["bots", bot.id, "activity"] });
   };
   const cancel = useMutation({
-    mutationFn: (invite: Pending) => api.cancelInvite(bot.id, invite.id),
-    onSuccess: (next, invite) => {
+    mutationFn: (link: Link) => api.cancelInvite(bot.id, link.id),
+    onSuccess: (next, link) => {
       settle(next);
       addButton.current?.focus();
-      toast(t("@{username} can't use the link any more", { username: invite.username }));
+      toast(t("Link for @{username} canceled", { username: link.username }));
+    },
+    onError: (error) => toast.error(errorText(error)),
+  });
+  // The server cancels their old link as it makes the new one.
+  const renew = useMutation({
+    mutationFn: (link: Link) => api.invite(bot.id, link.username),
+    onSuccess: (made) => {
+      settle();
+      setDialog({ made });
     },
     onError: (error) => toast.error(errorText(error)),
   });
   const remove = useMutation({
-    mutationFn: (person: Pick<Person, "id" | "name" | "username">) => api.removeCollaborator(bot.id, person.id),
+    mutationFn: (person: Person) => api.removeCollaborator(bot.id, person.id),
     onSuccess: (_done, person) => {
       if (person.id === me?.id) {
+        toast(t("You left {name}", { name: bot.name }));
         void client.invalidateQueries({ queryKey: keys.bots, exact: true });
         void navigate({ to: "/" });
         return;
@@ -76,7 +94,7 @@ export function EditorsSection({ bot, onUse }: { bot: Bot; onUse?: () => void })
       removed.current = true;
       setConfirm(null);
       settle();
-      toast(t("{name} removed", { name: nameOf(person) }));
+      toast(t("{name} removed", { name: nameOf(person, t) }));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -86,6 +104,7 @@ export function EditorsSection({ bot, onUse }: { bot: Bot; onUse?: () => void })
       removed.current = true;
       setConfirm(null);
       settle(next);
+      toast(t("Editors removed"));
     },
     onError: (error) => toast.error(errorText(error)),
   });
@@ -95,90 +114,101 @@ export function EditorsSection({ bot, onUse }: { bot: Bot; onUse?: () => void })
   const asked = confirm ?? lastConfirm.current;
   if (!sharing.data) return null;
   const view = sharing.data;
-  const ownerName = view.owner.name ?? t("Its owner");
-  const people = view.collaborators.length + view.invites.length > 0;
-  // "Let people use {name}" shows for Camel's app and a ready own app (UseRow): only then is there somewhere to go.
-  const useShown = !bot.app || bot.app.status === "ready";
+  const ownerName = nameOf(view.owner, t);
   const busy = remove.isPending || removeAll.isPending;
+  const handle = (person: Person) => (person.username && person.name ? `@${person.username}` : null);
   const list = (
-    <ul aria-labelledby={titleId} className="-mx-2 grid">
-      <PersonRow face={<Face id={view.owner.id} name={ownerName} url={owner ? me?.avatarUrl : null} />} name={ownerName} tag={t("Owner")} />
-      {view.collaborators.map((person) => (
-        <PersonRow
-          key={person.id}
-          face={<Face id={person.id} name={nameOf(person)} url={person.avatarUrl} />}
-          name={nameOf(person)}
-          tag={t("Editor")}
-          note={[person.username && person.name ? `@${person.username}` : null, t("joined {time}", { time: ago(Date.parse(person.joinedAt), Date.now(), locale) })].filter(Boolean).join(" · ")}
-          action={owner ? (
-            <Button variant="grey" className={small} aria-label={t("Remove {name}", { name: nameOf(person) })} onClick={() => setConfirm({ kind: "remove", person })}>
-              {t("Remove")}
-            </Button>
-          ) : null}
-        />
-      ))}
-      {owner ? view.invites.map((invite) => (
-        <PersonRow
-          key={invite.id}
-          face={<span aria-hidden className="grid size-8 flex-none place-items-center rounded-full border border-dashed border-dc-faint text-sm font-semibold text-muted-foreground">@</span>}
-          name={`@${invite.username}`}
-          note={t("Waiting for them · link ends {time}", { time: ago(Date.parse(invite.expiresAt), Date.now(), locale) })}
-          action={(
-            <Button variant="grey" className={small} aria-label={t("Cancel the link for @{username}", { username: invite.username })} disabled={cancel.isPending && cancel.variables?.id === invite.id} onClick={() => cancel.mutate(invite)}>
-              {t("Cancel")}
-            </Button>
-          )}
-        />
-      )) : null}
-    </ul>
+    <div className="grid gap-1">
+      {/* Discord's member-list header: everyone with access, the owner included. Not who's still waiting. */}
+      <h3 id={listId} className="text-xs font-bold tracking-[0.02em] text-muted-foreground uppercase">
+        {t("Editors — {count}", { count: view.collaborators.length + 1 })}
+      </h3>
+      <ul aria-labelledby={listId} className="-mx-2 grid">
+        <PersonRow face={<Face id={view.owner.id} name={ownerName} url={view.owner.avatarUrl} />} name={ownerName} tag={t("Owner")} note={handle(view.owner)} />
+        {view.collaborators.map((person) => (
+          <PersonRow
+            key={person.id}
+            face={<Face id={person.id} name={nameOf(person, t)} url={person.avatarUrl} />}
+            name={nameOf(person, t)}
+            tag={t("Editor")}
+            note={[handle(person), t("joined {time}", { time: ago(Date.parse(person.joinedAt), Date.now(), locale) })].filter(Boolean).join(" · ")}
+            actions={owner ? (
+              <Button variant="grey" className={small} aria-label={t("Remove {name}", { name: nameOf(person, t) })} onClick={() => setConfirm({ kind: "remove", person })}>
+                {t("Remove")}
+              </Button>
+            ) : null}
+          />
+        ))}
+        {owner ? view.invites.map((link) => (
+          <PersonRow
+            key={link.id}
+            face={<span aria-hidden className="grid size-8 flex-none place-items-center rounded-full border border-dashed border-dc-faint text-sm font-semibold text-muted-foreground">@</span>}
+            name={`@${link.username}`}
+            tag={link.ended ? t("Link ended") : t("Waiting")}
+            ended={link.ended}
+            note={link.ended
+              ? t("Ended {date}", { date: new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(Date.parse(link.expiresAt)) })
+              : t("Link ends {time}", { time: ago(Date.parse(link.expiresAt), Date.now(), locale) })}
+            actions={(
+              <>
+                <Button variant="grey" className={small} aria-label={t("New link for @{username}", { username: link.username })} disabled={renew.isPending} onClick={() => renew.mutate(link)}>
+                  {t("New link")}
+                </Button>
+                <Button variant="text-link" className={cn(small, "px-2 text-muted-foreground hover:text-dc-strong")} aria-label={t("Cancel the link for @{username}", { username: link.username })} disabled={cancel.isPending && cancel.variables?.id === link.id} onClick={() => cancel.mutate(link)}>
+                  {t("Cancel link")}
+                </Button>
+              </>
+            )}
+          />
+        )) : null}
+      </ul>
+    </div>
   );
   const add = (
-    <Button ref={addButton} variant="grey" className={small} onClick={() => setAdding(true)}>
+    <Button ref={addButton} variant="grey" className={small} onClick={() => setDialog({})}>
       <Plus aria-hidden />
       {t("Add an editor")}
     </Button>
   );
   return (
-    <div className="grid gap-3 border-t px-4 py-3.5 first:border-t-0">
-      <h3 id={titleId} className="text-sm font-semibold text-dc-strong">{t("Editors")}</h3>
+    <div className="grid gap-4 px-4 py-4">
       {!owner ? (
         <>
-          <p className="-mt-1.5 text-[13px] text-muted-foreground">{t("{owner} added you as an editor of {name}.", { owner: ownerName, name: bot.name })}</p>
+          <p className="text-sm text-muted-foreground">{t("{owner} added you as an editor of {name}.", { owner: ownerName, name: bot.name })}</p>
           {list}
           <div>
             <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "leave" })}>{t("Leave {name}", { name: bot.name })}</Button>
           </div>
         </>
-      ) : people ? (
+      ) : view.collaborators.length + view.invites.length > 0 ? (
         <>
           {list}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {add}
-            {view.collaborators.length ? (
-              <Button variant="text-link" className={cn(small, "ml-auto px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "all" })}>{t("Remove all editors")}</Button>
-            ) : null}
-          </div>
-          <Disclosure label={t("How editing together works")}>
-            <p className="text-[13px] text-muted-foreground">{t("Each editor asks for changes in their own camel-builder chat. One shared agent makes them, so editors can see what the others asked for.")}</p>
-            <p className="text-[13px] text-muted-foreground">{t("Only you can delete {name}, add or remove editors, or change its Discord app, token or secrets.", { name: bot.name })}</p>
-          </Disclosure>
-        </>
-      ) : (
-        <>
-          <p className="-mt-1.5 text-[13px] text-muted-foreground">{t("Build {name} together with a friend. Editors can change its code, name and picture, and publish it.", { name: bot.name })}</p>
           <div>{add}</div>
-          {useShown ? (
-            <p className="text-[13px] text-muted-foreground">
-              {t("Want people to use {name} instead?", { name: bot.name })}{" "}
-              <button type="button" onClick={onUse ?? showUseRow} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                {t("Let people use it")}
-              </button>
-            </p>
+          <Disclosure label={t("How editing together works")}>
+            <p className="text-[13px] text-muted-foreground">{t("Each editor asks camel-builder for changes in their own chat. Everyone can see what the others asked for.")}</p>
+            <p className="text-[13px] text-muted-foreground">{t("Only you can delete {name}, manage editors, or change its Discord app, token or secrets.", { name: bot.name })}</p>
+          </Disclosure>
+          {/* With one editor, their own Remove says the same. */}
+          {view.collaborators.length >= 2 ? (
+            <div className="-mt-2 flex justify-end">
+              <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "all" })}>{t("Remove all editors")}</Button>
+            </div>
           ) : null}
         </>
+      ) : (
+        <div className="grid gap-3">
+          <p className="text-sm text-muted-foreground">{t("Editors help you build {name}. They can change its code and publish it.", { name: bot.name })}</p>
+          <div>{add}</div>
+          <p className="text-[13px] text-muted-foreground">
+            {t("Want people to use {name} instead?", { name: bot.name })}{" "}
+            <button type="button" onClick={onUse} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              {t("Let people use it")}
+            </button>
+          </p>
+        </div>
       )}
       {owner ? (
-        <AddEditorDialog bot={bot} open={adding} onOpenChange={setAdding} hasSecrets={!!secrets.data?.secrets.length} onMade={() => settle()} />
+        <AddEditorDialog bot={bot} open={dialog !== null} made={dialog?.made} onOpenChange={(open) => !open && setDialog(null)} secrets={secrets.data?.secrets ?? []} onMade={() => settle()} />
       ) : null}
       <ConfirmDialog
         open={confirm !== null}
@@ -186,12 +216,12 @@ export function EditorsSection({ bot, onUse }: { bot: Bot; onUse?: () => void })
         onClose={() => setConfirm(null)}
         returnFocus={removed}
         fallbackFocus={addButton}
-        title={asked?.kind === "remove" ? t("Remove {person} from {name}?", { person: nameOf(asked.person), name: bot.name })
+        title={asked?.kind === "remove" ? t("Remove {person} from {name}?", { person: nameOf(asked.person, t), name: bot.name })
           : asked?.kind === "all" ? t("Remove all editors from {name}?", { name: bot.name })
           : t("Leave {name}?", { name: bot.name })}
-        line={asked?.kind === "remove" ? t("They lose access right away. Changes they already made stay.")
-          : asked?.kind === "all" ? t("They lose access now. Its code and versions stay.")
-          : t("You won't see it or work on it any more, unless its owner invites you again.")}
+        line={asked?.kind === "remove" ? t("They lose access now. Their changes stay. To undo them, publish an older version from Versions.")
+          : asked?.kind === "all" ? t("They lose access now, and unused links stop working. You stay the owner.")
+          : t("You lose access now. {owner} can add you again later.", { owner: ownerName })}
         action={asked?.kind === "remove" ? t("Remove") : asked?.kind === "all" ? t("Remove all") : t("Leave")}
         onConfirm={() => {
           if (!asked) return;
@@ -204,19 +234,22 @@ export function EditorsSection({ bot, onUse }: { bot: Bot; onUse?: () => void })
   );
 }
 
-/** A row of Discord's member list: picture, name and a small role tag, a muted line under them, and its button. */
-function PersonRow({ face, name, tag, note, action }: { face: ReactNode; name: string; tag?: string; note?: string; action?: ReactNode }) {
+/**
+ * A row of Discord's member list: picture, name and a small role tag, a muted line under them, and its buttons (on a
+ * phone, under the line). `ended`: the tag says something ran out, in Discord's warning colour.
+ */
+function PersonRow({ face, name, tag, note, ended = false, actions }: { face: ReactNode; name: string; tag: string; note?: string | null; ended?: boolean; actions?: ReactNode }) {
   return (
-    <li className="flex min-h-12 items-center gap-3 rounded-md px-2 py-1.5">
+    <li className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md px-2 py-1.5">
       {face}
       <div className="grid min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[15px] leading-5 font-medium text-dc-strong">{name}</span>
-          {tag ? <span className="flex-none rounded-[4px] bg-dc-tile px-1.5 text-xs leading-[18px] font-medium text-dc-subtle">{tag}</span> : null}
+          <span className={cn("flex-none rounded-[4px] px-1.5 text-xs leading-[18px] font-medium", ended ? "bg-warning/15 text-warning" : "bg-dc-tile text-dc-subtle")}>{tag}</span>
         </span>
         {note ? <span className="text-xs leading-4 text-pretty text-muted-foreground">{note}</span> : null}
       </div>
-      {action}
+      {actions ? <div className="flex flex-none items-center gap-1 max-sm:basis-full max-sm:pl-11">{actions}</div> : null}
     </li>
   );
 }
@@ -247,15 +280,23 @@ function ModalX() {
 }
 
 /**
- * Add an editor, Discord's modal (full screen on phones): their Discord username, then the link for them. The link is
- * shown once (the server keeps only its hash); closed without copying, its row's Cancel and a new one fix it.
+ * Add an editor, Discord's modal: their Discord username, then the link for them (`made`: a row's New link opens it
+ * there). The link is shown once (the server keeps only its hash); closed without copying, the row's New link makes
+ * another. On a phone it sits near the top, so its buttons stay above the keyboard.
  */
-function AddEditorDialog({ bot, open, onOpenChange, hasSecrets, onMade }: { bot: Bot; open: boolean; onOpenChange: (open: boolean) => void; hasSecrets: boolean; onMade: () => void }) {
+function AddEditorDialog({ bot, open, made, onOpenChange, secrets, onMade }: {
+  bot: Bot;
+  open: boolean;
+  made: BotInvite | undefined;
+  onOpenChange: (open: boolean) => void;
+  secrets: BotSecret[];
+  onMade: () => void;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent showCloseButton={false} className={modalContent(true)}>
-        {/* Inside the content, so each opening starts on an empty step 1. */}
-        <AddEditorSteps bot={bot} hasSecrets={hasSecrets} onMade={onMade} onDone={() => onOpenChange(false)} />
+      <DialogContent showCloseButton={false} className={cn(modalContent(false), "max-sm:top-4 max-sm:translate-y-0")}>
+        {/* Inside the content, so each opening starts afresh. */}
+        <AddEditorSteps bot={bot} start={made} secrets={secrets} onMade={onMade} onDone={() => onOpenChange(false)} />
         <ModalX />
       </DialogContent>
     </Dialog>
@@ -264,11 +305,11 @@ function AddEditorDialog({ bot, open, onOpenChange, hasSecrets, onMade }: { bot:
 
 const modalHead = "px-6 pt-[22px] pr-[52px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12";
 
-function AddEditorSteps({ bot, hasSecrets, onMade, onDone }: { bot: Bot; hasSecrets: boolean; onMade: () => void; onDone: () => void }) {
+function AddEditorSteps({ bot, start, secrets, onMade, onDone }: { bot: Bot; start: BotInvite | undefined; secrets: BotSecret[]; onMade: () => void; onDone: () => void }) {
   const { t, locale } = useI18n();
   const id = useId();
   const [typed, setTyped] = useState("");
-  const [made, setMade] = useState<BotInvite | null>(null);
+  const [made, setMade] = useState<BotInvite | null>(start ?? null);
   const invite = useMutation({
     mutationFn: (username: string) => api.invite(bot.id, username),
     onSuccess: (next) => {
@@ -278,6 +319,7 @@ function AddEditorSteps({ bot, hasSecrets, onMade, onDone }: { bot: Bot; hasSecr
   });
   if (made) {
     const username = made.invite.username;
+    const days = Math.max(1, Math.round((Date.parse(made.expiresAt) - Date.now()) / 86_400_000));
     return (
       <>
         <div className={modalHead}>
@@ -285,9 +327,11 @@ function AddEditorSteps({ bot, hasSecrets, onMade, onDone }: { bot: Bot; hasSecr
         </div>
         <div className={modalBody}>
           <div className="grid gap-2">
-            <LinkField url={made.url} label={t("The link for @{username}", { username })} copyText={t("Copy")} autoFocusCopy />
+            <LinkField url={made.url} label={t("The link for @{username}", { username })} copyText={t("Copy")} icon={<Lock aria-hidden className="size-4 flex-none text-dc-subtle" />} autoFocusCopy />
             <DialogDescription className="text-sm text-muted-foreground">
-              {t("Only @{username} can use it, and only once. It ends {time}.", { username, time: ago(Date.parse(made.expiresAt), Date.now(), locale) })}
+              {t("It makes @{username} an editor of {name}. It works once, only for them, and ends in {days}.", {
+                username, name: bot.name, days: new Intl.NumberFormat(locale, { style: "unit", unit: "day", unitDisplay: "long" }).format(days),
+              })}
             </DialogDescription>
           </div>
         </div>
@@ -302,6 +346,7 @@ function AddEditorSteps({ bot, hasSecrets, onMade, onDone }: { bot: Bot; hasSecr
   const error = username && neverAUsername(username) ? t("That doesn't look like a Discord username. It's the @name on their profile, with no spaces.")
     : invite.isError ? errorText(invite.error)
     : null;
+  const unbound = secrets.filter(unboundSecret).map((secret) => secret.name);
   return (
     <form
       noValidate
@@ -343,14 +388,17 @@ function AddEditorSteps({ bot, hasSecrets, onMade, onDone }: { bot: Bot; hasSecr
           </div>
           {/* The error says where to look too, so it takes the hint's place. */}
           {error ? <p id={`${id}-error`} role="alert" className="text-[13px] text-dc-red-text">{error}</p>
-            : <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">{t("It's on their Discord profile, under their display name.")}</p>}
+            : <p id={`${id}-hint`} className="text-[13px] text-muted-foreground">{t("Their @name, not the name shown in chat. It's on their Discord profile.")}</p>}
         </div>
         <div className="flex gap-2.5 rounded-[8px] border border-warning/40 bg-warning/10 px-3 py-2.5 text-sm text-dc-text">
           <TriangleAlert aria-hidden className="mt-px size-[18px] flex-none text-warning" />
-          <p>
-            {t("Only add someone you know.")}
-            {hasSecrets ? ` ${t("Their changes can use {name}'s secrets.", { name: bot.name })}` : null}
-          </p>
+          <div className="grid gap-1">
+            <p>{t("Only add someone you know.")}</p>
+            {secrets.length ? <p>{t("Editors can't see {name}'s secrets, but their changes can use them.", { name: bot.name })}</p> : null}
+            {unbound.length === 1 ? <p>{t("{secret} stops working once an editor joins, until you give it hosts.", { secret: unbound[0]! })}</p>
+              : unbound.length ? <p>{t("{secrets} stop working once an editor joins, until you give them hosts.", { secrets: new Intl.ListFormat(locale, { type: "conjunction" }).format(unbound) })}</p>
+              : null}
+          </div>
         </div>
       </div>
       <div className={modalFooter}>

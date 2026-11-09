@@ -32,7 +32,8 @@ afterEach(() => vi.unstubAllGlobals());
 describe("Let people use it, own app", () => {
   it("shows the public link on one line with Copy link, and says it's safe to post", () => {
     const html = render();
-    expect(html).toContain("Let people use mochi");
+    // The app's name: the one people see when they add it.
+    expect(html).toContain("Let people use Mochi");
     expect(html).toContain("Anyone with this link can add Mochi to a server they manage. It&#x27;s safe to post anywhere.");
     expect(html).toContain(url.replaceAll("&", "&amp;"));
     expect(html).toContain("truncate");
@@ -66,10 +67,10 @@ describe("Let people use it, own app", () => {
 });
 
 describe("Let people use it, Camel's app", () => {
-  it("says only the owner adds it, with Add to a server", () => {
+  it("says to add it to your servers, with Add to a server", () => {
     const html = render({ bot: camel, app: undefined, onAdd: () => {} });
     expect(html).toContain("Let people use mochi");
-    expect(html).toContain("People can use mochi in the servers you add it to. Only you can add it.");
+    expect(html).toContain("Add mochi to your servers. Everyone there can use it.");
     expect(html).toContain(">Add to a server<");
     expect(html).not.toContain("Ready to add once");
   });
@@ -80,9 +81,9 @@ describe("Let people use it, Camel's app", () => {
     expect(html).toContain("Ready to add once camel-builder gives it a command");
   });
 
-  it("offers its own app for a public link, only where own apps are offered", () => {
-    expect(render({ bot: camel, app: undefined, onSwitchApp: () => {} })).toContain("Want a link anyone can use?");
-    expect(render({ bot: camel, app: undefined })).not.toContain("Want a link anyone can use?");
+  it("offers its own app for a link anyone can post, only where own apps are offered", () => {
+    expect(render({ bot: camel, app: undefined, onSwitchApp: () => {} })).toContain("Want a link anyone can post?");
+    expect(render({ bot: camel, app: undefined })).not.toContain("Want a link anyone can post?");
   });
 });
 

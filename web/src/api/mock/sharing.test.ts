@@ -102,3 +102,15 @@ it("previews an editor's own view with mockRole=collaborator", async () => {
   expect(view.collaborators.map(person => person.username)).toEqual(["leo_builds", "rowan"]);
   expect(view.invites).toEqual([]);
 });
+
+it("lists a link that ran out as ended for its owner, and cancels it", async () => {
+  const api = await setup("?mockInvites=pending,ended");
+  const view = botSharingSchema.parse(await api.sharing("bot_mochi"));
+  expect(view.owner).toMatchObject({ name: "Rowan", username: "rowan" });
+  expect(view.invites.map(invite => [invite.username, invite.ended])).toEqual([["kit_rolls", true], ["leo_builds", false]]);
+  const ended = view.invites[0]!;
+  expect((await api.cancelInvite("bot_mochi", ended.id)).invites.map(invite => invite.username)).toEqual(["leo_builds"]);
+  // A new link for the same person replaces their old one, ended or not.
+  await api.invite("bot_mochi", "leo_builds");
+  expect((await api.sharing("bot_mochi")).invites.filter(invite => invite.username === "leo_builds")).toHaveLength(1);
+});

@@ -1,7 +1,7 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
-import { Check, Coins, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Check, Coins, Info, Loader2, MessageSquare, Plug, Rocket, Users } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
@@ -34,21 +34,16 @@ import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
 import { showUseRow } from "./invite-link";
 import { SettingsPanel } from "./settings";
-import { EditorsSection } from "./sharing";
+import { EditorsSection, sharingKey } from "./sharing";
 import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
 import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "page" | "channels" | "editors" | "settings";
-
-/**
- * TEMPORARY (2026-11-09), for the founder's pick between two places for Editors: `?editorsTab` puts it in its own tab
- * (variant B) instead of a row near the bottom of Settings (variant A). Remove this, and the variant not picked, once
- * the founder picks.
- */
-const editorsTab = () => new URLSearchParams(window.location.search).has("editorsTab");
+type Section = "activity" | "versions" | "page" | "channels" | "settings" | "editors";
+/** Discord's small grey count, as beside a list's name. */
+const count = "min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-[11px] leading-4 font-bold text-dc-strong tabular-nums";
 
 /**
  * A bot's page in the Discord-style UI (docs/discord-ui.md): the page is its dashboard, with no Build | Dashboard tabs.
@@ -115,8 +110,8 @@ function Page({ bot }: { bot: Bot }) {
   }, [search.ask, bot.id, bot.name, navigate]);
   const [switching, setSwitching] = useState(false);
   const [section, setSection] = useState<Section>(search.tab ?? "activity");
-  // Read once: the router may drop the param from the address later.
-  const [ownEditorsTab] = useState(editorsTab);
+  // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
+  const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id) }).data?.collaborators.length ?? 0;
   // Settings' "Add to a server" (Camel's app) starts what the header's Add to Discord does.
   const addToDiscord = useAddToDiscord(bot, () => setAdding(true));
   const { servers, waiting, waitFor } = useAppServers(bot);
@@ -132,7 +127,7 @@ function Page({ bot }: { bot: Bot }) {
   // Versions only matter from the second one.
   const sections: Array<[Section, string]> = [
     ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["page", "Page"], ["channels", "Channels"],
-    ...(ownEditorsTab ? [["editors", "Editors"] as [Section, string]] : []), ["settings", "Settings"],
+    ["settings", "Settings"], ["editors", "Editors"],
   ];
   const shown = sections.some(([id]) => id === section) ? section : "activity";
 
@@ -216,16 +211,21 @@ function Page({ bot }: { bot: Bot }) {
           </div>
         ) : null}
         <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
-          <TabsList
-            variant="underline"
-            aria-label={translateMessage("{value1}'s sections", { value1: bot.name })}
-            // Six tabs (Editors as its own) don't fit a phone: they scroll sideways there, as Discord's own do.
-            className={cn("max-md:gap-0", ownEditorsTab && "max-md:gap-4 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:[scrollbar-width:none]")}
-          >
-            {/* On a phone the tabs share the width with no gap, so the focus ring keeps to its tab. */}
+          <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })} className="max-md:gap-0">
+            {/* On a phone the tabs share the width with no gap, so the focus ring keeps to its tab. Six labels don't fit
+                there, so Editors is Discord's member-list icon, its count on its corner (its name stays for screen readers). */}
             {sections.map(([id, label]) => (
-              <TabsTrigger key={id} value={id} className={cn("max-md:before:inset-x-0!", !ownEditorsTab && "max-md:flex-auto!")}>
-                {t(label)}
+              <TabsTrigger key={id} value={id} className="max-md:flex-auto! max-md:text-[13px] max-md:before:inset-x-0!">
+                {id === "editors" ? (
+                  <>
+                    <span className="relative md:hidden">
+                      <Users aria-hidden className="size-[18px]" />
+                      {editors ? <span aria-hidden className={cn(count, "absolute -top-1.5 -right-2.5 ring-2 ring-background")}>{editors}</span> : null}
+                    </span>
+                    <span className="max-md:sr-only">{t(label)}</span>
+                    {editors ? <span className={cn(count, "max-md:sr-only")}>{editors}</span> : null}
+                  </>
+                ) : t(label)}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -263,7 +263,6 @@ function Page({ bot }: { bot: Bot }) {
               }}
               onAdd={addToDiscord.start}
               adding={addToDiscord.go.isPending}
-              editors={!ownEditorsTab}
               secret={search.secret}
               secretHosts={search.hosts}
               secretInBody={search.inBody === undefined ? undefined : search.inBody === "true"}

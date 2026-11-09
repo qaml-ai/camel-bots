@@ -7309,11 +7309,21 @@
               "name": {
                 "nullable": true,
                 "type": "string"
+              },
+              "username": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatarUrl": {
+                "nullable": true,
+                "type": "string"
               }
             },
             "required": [
               "id",
-              "name"
+              "name",
+              "username",
+              "avatarUrl"
             ]
           },
           "collaborators": {
@@ -7365,16 +7375,21 @@
                 },
                 "expiresAt": {
                   "type": "string"
+                },
+                "ended": {
+                  "type": "boolean",
+                  "description": "It expired unused in the last 7 days: shown so its owner can make a new one"
                 }
               },
               "required": [
                 "id",
                 "username",
                 "createdAt",
-                "expiresAt"
+                "expiresAt",
+                "ended"
               ]
             },
-            "description": "Pending invites, oldest first (never their tokens): the owner's only; empty for collaborators"
+            "description": "Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators"
           }
         },
         "required": [
@@ -7428,13 +7443,18 @@
               },
               "expiresAt": {
                 "type": "string"
+              },
+              "ended": {
+                "type": "boolean",
+                "description": "It expired unused in the last 7 days: shown so its owner can make a new one"
               }
             },
             "required": [
               "id",
               "username",
               "createdAt",
-              "expiresAt"
+              "expiresAt",
+              "ended"
             ]
           }
         },

@@ -44,7 +44,7 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
           {errorText(secrets.error)}
         </p>
       ) : null}
-      <UnboundSecretsWarning secrets={list} />
+      <UnboundSecretsWarning name={bot.name} secrets={list} />
       {list.length ? (
         <ul className="grid gap-1.5">
           {list.map((secret) => (
@@ -189,9 +189,9 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
   );
 }
 
-/** The same warning is shown in Secrets and before the owner shares a bot. */
-export function UnboundSecretsWarning({ secrets }: { secrets: BotSecret[] }) {
+/** Secrets with no hosts, which stop working once the bot has editors (Add an editor says it too). */
+export function UnboundSecretsWarning({ name, secrets }: { name: string; secrets: BotSecret[] }) {
   const { t } = useI18n();
   const names = secrets.filter(unboundSecret).map(secret => secret.name);
-  return names.length ? <p role="alert" className="text-sm text-warning">{t("These secrets have no hosts yet and won't work while the bot is shared: {secrets}", { secrets: names.join(", ") })}</p> : null;
+  return names.length ? <p role="alert" className="text-sm text-warning">{t("These secrets have no hosts yet and won't work while {name} has editors: {secrets}", { name, secrets: names.join(", ") })}</p> : null;
 }

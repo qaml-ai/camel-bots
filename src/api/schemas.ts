@@ -256,12 +256,15 @@ export const Bot = z.object({
 }).meta({ id: "Bot" });
 
 /** A bot's sharing and pending named invites, including before its first editor joins. */
-const PendingBotInvite = z.object({ id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string() });
+const PendingBotInvite = z.object({
+  id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string(),
+  ended: z.boolean().describe("It expired unused in the last 7 days: shown so its owner can make a new one"),
+});
 export const BotSharing = z.object({
   bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
-  owner: z.object({ id: z.string(), name: z.string().nullable() }),
+  owner: z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable() }),
   collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
-  invites: z.array(PendingBotInvite).describe("Pending invites, oldest first (never their tokens): the owner's only; empty for collaborators"),
+  invites: z.array(PendingBotInvite).describe("Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators"),
 }).meta({ id: "BotSharing" });
 export const BotInviteInput = z.object({
   username: z.string().describe("The editor's Discord username (@handle)"),

@@ -2468,6 +2468,8 @@ export interface components {
             owner: {
                 id: string;
                 name: string | null;
+                username: string | null;
+                avatarUrl: string | null;
             };
             collaborators: {
                 id: string;
@@ -2476,12 +2478,14 @@ export interface components {
                 avatarUrl: string | null;
                 joinedAt: string;
             }[];
-            /** @description Pending invites, oldest first (never their tokens): the owner's only; empty for collaborators */
+            /** @description Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators */
             invites: {
                 id: string;
                 username: string;
                 createdAt: string;
                 expiresAt: string;
+                /** @description It expired unused in the last 7 days: shown so its owner can make a new one */
+                ended: boolean;
             }[];
         };
         BotInviteInput: {
@@ -2499,6 +2503,8 @@ export interface components {
                 username: string;
                 createdAt: string;
                 expiresAt: string;
+                /** @description It expired unused in the last 7 days: shown so its owner can make a new one */
+                ended: boolean;
             };
         };
         BotInvitation: {
