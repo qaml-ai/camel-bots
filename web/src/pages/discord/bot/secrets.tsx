@@ -24,7 +24,7 @@ const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text
 export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; asked?: string | undefined; askedHosts?: string | undefined; askedInBody?: boolean | undefined }) {
   const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
-  const [editing, setEditing] = useState<{ name: string; fixed: boolean } | null>(asked ? { name: secretName(asked), fixed: true } : null);
+  const [editing, setEditing] = useState<{ name: string; fixed: boolean; requested?: boolean } | null>(asked ? { name: secretName(asked), fixed: true, requested: true } : null);
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (asked) row.current?.scrollIntoView({ block: "center" });
@@ -53,7 +53,7 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
         </ul>
       ) : null}
       {editing ? (
-        secrets.data ? <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} preserveUnboundHosts={list.some(secret => secret.name === editing.name && secret.hosts === null) && !(asked === editing.name && askedHosts !== undefined)} initialInBody={(asked === editing.name ? askedInBody : undefined) ?? list.find(secret => secret.name === editing.name)?.inBody ?? false} initialHosts={(asked === editing.name ? askedHosts : undefined) ?? list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? ""} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} /> : null
+        secrets.data ? <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} preserveUnboundHosts={list.some(secret => secret.name === editing.name && secret.hosts === null) && !(editing.requested && askedHosts !== undefined)} initialInBody={(editing.requested ? askedInBody : undefined) ?? list.find(secret => secret.name === editing.name)?.inBody ?? false} initialHosts={(editing.requested ? askedHosts : undefined) ?? list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? ""} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} /> : null
       ) : (
         <div>
           <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>

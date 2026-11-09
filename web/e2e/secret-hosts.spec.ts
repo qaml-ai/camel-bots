@@ -73,6 +73,7 @@ test("an existing secret's requested policy is shown and only saved by its owner
   await page.goto("/bots/bot_mochi?fast&tab=settings&secret=STRIPE_KEY&hosts=api.example.com&inBody=false");
   await expect(hosts).toHaveValue("api.example.com");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   expect((await stored()).secretHosts.STRIPE_KEY).toEqual(["api.example.com"]);
   expect((await stored()).secretInBody.STRIPE_KEY).toBe(false);
 });
