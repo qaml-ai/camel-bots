@@ -88,3 +88,34 @@ test("a shared bot's Activity: who asked for what and how it's going, with each 
   await page.getByRole("tab", { name: /^Editors/ }).click();
   await expect(page.getByRole("tabpanel").getByRole("list", { name: "Editors — 1" })).toContainText("Sam");
 });
+
+test("who changed what: a layer under the Editors tab, newest first by name and @username, older changes on asking", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&mockShared=bot_mochi&mockHistory=busy");
+  await page.getByRole("tab", { name: /^Editors/ }).click();
+  const panel = page.getByRole("tabpanel");
+  // Not on the tab itself: one row that opens it.
+  await expect(panel.getByText("renamed it")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Who changed what" }).click();
+  const dialog = page.getByRole("dialog", { name: "Who changed what" });
+  await expect(dialog.getByRole("listitem").first()).toContainText("Rowan added it to #general in Cozy Corner");
+  await expect(dialog).toContainText("Sam renamed it from mochi to mochi-dice");
+  // The stranger, by name and @username, and who removed them.
+  await expect(dialog).toContainText("nova ✦ renamed it from mochi to raided-by-nova");
+  await expect(dialog).toContainText("@nova_tt");
+  await expect(dialog).toContainText("Rowan removed nova ✦ as an editor");
+  const rows = await dialog.getByRole("listitem").count();
+  await dialog.getByRole("button", { name: "Show older changes" }).click();
+  await expect.poll(() => dialog.getByRole("listitem").count()).toBeGreaterThan(rows);
+  await page.keyboard.press("Escape");
+  await expect(panel.getByRole("button", { name: "Who changed what" })).toBeFocused();
+});
+
+test("who changed what, as an editor: no owner's editor links, no secret names", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&mockShared=bot_mochi&mockRole=collaborator");
+  await page.getByRole("tab", { name: /^Editors/ }).click();
+  await page.getByRole("tabpanel").getByRole("button", { name: "Who changed what" }).click();
+  const dialog = page.getByRole("dialog", { name: "Who changed what" });
+  await expect(dialog).toContainText("Sam saved a secret");
+  await expect(dialog).not.toContainText("DICE_API_KEY");
+  await expect(dialog).not.toContainText("editor link");
+});

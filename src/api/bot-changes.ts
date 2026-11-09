@@ -3,7 +3,7 @@ import type { Db } from "../db.ts";
 
 /**
  * Who changed what on a bot (bot_changes, migrations/202611091807_bot_changes.sql), for the team's investigations of
- * bugs and abuse. Each path that changes a bot calls recordChange once the change is made, with the person who made it:
+ * bugs and abuse, and for its owner and editors (botHistory: the Editors tab's "See who changed what"). Each path that changes a bot calls recordChange once the change is made, with the person who made it:
  * the signed-in user, or, for camel-builder and a shared bot's manager agent, the person it worked for. How it was made
  * (via) is set once where requests come in (changesVia): the web app's API, camel-builder's tools, the MCP endpoint and
  * Discord's commands. A detail is small: ids, and old and new values only when short (a name, an emoji, a voice).
@@ -136,4 +136,145 @@ export function summarize(detail: Record<string, unknown>, names: { guild?: stri
     if (value === true) return key;
     return `${key}: ${typeof value === "object" ? JSON.stringify(value) : quoted(value)}`;
   }).join("; ");
+}
+
+/**
+ * The people a bot's history names: their display name, @username and picture, whether it's the viewer, and their
+ * part in the bot now (its owner, an editor, or neither: someone who left, or who manages a server it's in). Never an id.
+ */
+export interface HistoryPerson { name: string | null; username: string | null; avatarUrl: string | null; you: boolean; role: "owner" | "editor" | null }
+
+/**
+ * One change as the people who work on the bot see it (GET /api/bots/:id/history): who, how, what, and the detail its
+ * row keeps in words' terms: names for servers, channels and editors (never their ids), a setting's label for its key.
+ * Codes' hashes, invite and app ids are left out.
+ */
+export interface HistoryChange {
+  id: string;
+  at: string;
+  /** null: nobody (an automatic template update). */
+  by: HistoryPerson | null;
+  via: ChangeVia | null;
+  kind: BotChangeKind;
+  detail: Record<string, unknown>;
+}
+
+/** A page of a bot's history: 50 by default. */
+export const HISTORY_PAGE = 50;
+
+/**
+ * A bot's changes for the people who work on it, newest first, a page at a time (`cursor`: the last id a page had).
+ * Rows that repeat another are left out (the first join shares the bot and the last editor leaving unshares it: the
+ * join and leave say it), and so is start-up's cleanup of empty shares. An editor (`access.role` collaborator) sees
+ * neither the owner's invites nor secret names, as on the Editors tab and in Settings.
+ */
+export async function botHistory(db: Db, viewer: string, access: { bot: string; owner: string; role: "owner" | "collaborator" }, options: { cursor?: string | undefined; limit?: number } = {}): Promise<{ items: HistoryChange[]; nextCursor: string | null }> {
+  const limit = Math.min(Math.max(options.limit ?? HISTORY_PAGE, 1), 200);
+  const before = options.cursor && /^\d{1,18}$/.test(options.cursor) ? options.cursor : null;
+  const owner = access.role === "owner";
+  const [{ rows }, labels] = await Promise.all([
+    db.query(`
+      select c.id, c.at, c.person, c.via, c.kind, c.detail,
+        u.name as person_name, u.username as person_username, u.avatar_url as person_avatar,
+        exists (select 1 from bot_collaborators k where k.bot = c.bot and k.person = c.person) as person_editor,
+        g.name as guild_name, ch.name as channel_name,
+        c.detail->>'editor' as editor, e.name as editor_name, e.username as editor_username, e.avatar_url as editor_avatar,
+        exists (select 1 from bot_collaborators k where k.bot = c.bot and k.person = c.detail->>'editor') as editor_editor,
+        made.username as invite_username
+      from bot_changes c
+        left join users u on u.id = c.person
+        left join discord_guilds g on g.guild = c.detail->>'guild'
+        left join bot_channels ch on ch.channel = c.detail->>'channel'
+        left join users e on e.id = c.detail->>'editor'
+        -- A canceled invite's username, from the row that made it (an invite itself goes when the bot is unshared).
+        left join lateral (select m.detail->>'username' as username from bot_changes m
+          where c.kind = 'invite_cancelled' and m.bot = c.bot and m.kind = 'invite_made' and m.detail->>'invite' = c.detail->>'invite' limit 1) made on true
+      where c.bot = $1 and ($2::bigint is null or c.id < $2)
+        and not (c.kind = 'shared' and c.detail ? 'firstJoin')
+        and not (c.kind = 'unshared' and (c.detail ? 'lastEditorLeft' or c.detail ? 'why'))
+        and ($3 or c.kind not in ('invite_made', 'invite_cancelled'))
+      order by c.id desc limit $4`, [access.bot, before, owner, limit + 1]),
+    settingLabels(db, access.bot),
+  ]);
+  const person = (id: string | null, name: string | null, username: string | null, avatar: string | null, editor: boolean): HistoryPerson | null => id === null ? null : {
+    name: name ?? null, username: username ?? null, avatarUrl: avatar ?? null, you: id === viewer,
+    role: id === access.owner ? "owner" : editor ? "editor" : null,
+  };
+  const items = rows.slice(0, limit).map((row): HistoryChange => ({
+    id: String(row.id), at: (row.at as Date).toISOString(),
+    by: person(row.person, row.person_name, row.person_username, row.person_avatar, row.person_editor),
+    via: row.via ?? null, kind: row.kind,
+    detail: historyDetail(row.kind, row.detail ?? {}, {
+      server: row.guild_name ?? null, channel: row.channel_name ?? null, labels, owner,
+      editor: row.editor ? person(row.editor, row.editor_name, row.editor_username, row.editor_avatar, row.editor_editor) : null,
+      invited: row.invite_username ?? null,
+    }),
+  }));
+  return { items, nextCursor: rows.length > limit ? items.at(-1)!.id : null };
+}
+
+/** The live version's settings by key, with their labels (a setting's key is the bot's code's word, its label the person's). */
+async function settingLabels(db: Db, bot: string): Promise<Record<string, string>> {
+  const { rows: [row] } = await db.query(`select v.manifest->'config' as config from bot_releases r
+    join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
+  const config = row?.config;
+  if (!config || typeof config !== "object") return {};
+  return Object.fromEntries(Object.entries(config as Record<string, { label?: unknown }>)
+    .flatMap(([key, field]) => typeof field?.label === "string" && field.label.trim() ? [[key, field.label]] : []));
+}
+
+const changed = (value: unknown): value is { from: unknown; to: unknown } => !!value && typeof value === "object" && !Array.isArray(value) && "from" in value && "to" in value;
+const strings = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+/** Only what is set: no undefined keys, so the detail says exactly what the row did. */
+const only = (detail: Record<string, unknown>) => Object.fromEntries(Object.entries(detail).filter(([, value]) => value !== undefined));
+const on = (value: unknown) => value === true ? true : undefined;
+
+/** A row's detail as `botHistory` gives it: per kind, what its words need and nothing else. */
+function historyDetail(kind: BotChangeKind, detail: Record<string, unknown>, names: {
+  server: string | null; channel: string | null; editor: HistoryPerson | null; invited: string | null; labels: Record<string, string>; owner: boolean;
+}): Record<string, unknown> {
+  const where = () => ({ server: typeof detail.guild === "string" ? names.server : undefined });
+  switch (kind) {
+    case "created": return only({ name: typeof detail.name === "string" ? detail.name : undefined });
+    case "renamed": case "app_removed": return only({ name: changed(detail.name) ? detail.name : undefined });
+    case "picture": {
+      const uploaded = changed(detail.uploaded) ? (detail.uploaded.from === null ? "added" : detail.uploaded.to === null ? "removed" : "changed") : undefined;
+      return only({ emoji: changed(detail.emoji) ? detail.emoji : undefined, color: changed(detail.color) ? detail.color : undefined, uploaded });
+    }
+    case "voice": return only({ voice: changed(detail.voice) ? detail.voice : undefined });
+    case "schedule_resumed": return only({ schedule: typeof detail.schedule === "string" ? detail.schedule : undefined });
+    case "look": return only({ fields: detail.fields === undefined ? undefined : strings(detail.fields), displayName: changed(detail.displayName) ? detail.displayName : undefined, cleared: on(detail.cleared) });
+    case "app_moved": {
+      const side = (app: unknown) => app === "camel" ? "camel" : "own";
+      return only({ app: changed(detail.app) ? { from: side(detail.app.from), to: side(detail.app.to) } : undefined, name: changed(detail.name) ? detail.name : undefined });
+    }
+    case "app_profile": return { fields: strings(detail.fields) };
+    case "app_settings": return only({
+      clientSecret: detail.clientSecret === "set" || detail.clientSecret === "removed" ? detail.clientSecret : undefined,
+      messageContent: detail.messageContent === "on" ? "on" : undefined, serverMembers: detail.serverMembers === "on" ? "on" : undefined,
+    });
+    // `manager`: someone who manages that server changed it there (Server settings), not its owner or an editor.
+    case "settings": return only({ ...where(), fields: strings(detail.fields).map(key => names.labels[key] ?? key), reset: on(detail.reset), manager: on(detail.rights === "manager") });
+    case "safety_limits": return only({ raised: typeof detail.raised === "string" ? detail.raised : undefined });
+    // Secret names are the owner's alone, as in Settings.
+    case "secret_set": case "secret_removed": return only({ secret: names.owner && typeof detail.name === "string" ? detail.name : undefined });
+    case "webhook_added": case "webhook_rotated": case "webhook_removed": return only({ webhook: typeof detail.name === "string" ? detail.name : undefined });
+    case "made_with": return only({ shown: typeof detail.shown === "boolean" ? detail.shown : undefined });
+    case "channel_added": case "channel_removed": return only({
+      ...where(), channel: typeof detail.channel === "string" ? names.channel : undefined,
+      channels: Array.isArray(detail.channels) ? detail.channels.length : undefined, all: on(detail.all), leftServer: on(detail.leftServer),
+    });
+    case "released": return only({
+      version: typeof detail.version === "number" ? detail.version : undefined, label: typeof detail.label === "string" ? detail.label : undefined,
+      again: on(detail.again), heal: on(detail.heal), templateUpdate: on(detail.templateUpdate),
+    });
+    case "rolled_back": return only({ version: typeof detail.version === "number" ? detail.version : undefined, copyOf: typeof detail.copyOf === "number" ? detail.copyOf : undefined });
+    // A label of null: its name was removed.
+    case "version_label": return only({ version: typeof detail.version === "number" ? detail.version : undefined, label: typeof detail.label === "string" ? detail.label : null });
+    case "unshared": return only({ editors: typeof detail.editors === "number" ? detail.editors : undefined });
+    case "invite_made": return only({ username: typeof detail.username === "string" ? detail.username : undefined });
+    case "invite_cancelled": return only({ username: names.invited ?? undefined });
+    case "editor_removed": return { editor: names.editor };
+    default: return {};
+  }
 }

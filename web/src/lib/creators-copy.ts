@@ -28,7 +28,70 @@ export const CREATOR_WORDS = {
       `Once you're in, add a new video each week. We watch each one, and approving it keeps your higher limits on for ${CREATORS.weekDays} more days.`,
     ],
   },
-  /** Each idea a short title and one line, as rows: the titles are what someone skims. */
+  /**
+   * What every video needs: the team checks them when it watches. Each a title and one line, as rows; `item` is the
+   * same in a few words, for a creator who comes back each week. The code is theirs only once they're in (`later`).
+   */
+  basics: {
+    title: "Every video needs",
+    line: "We check these when we watch. A video without them may not count.",
+    say: { item: "Say camelBot is a Discord bot builder", title: "Say camelBot is a Discord bot builder", line: "Out loud or on screen, in the language you post in." },
+    tag: { item: "Tag @usecamelAI", title: "Tag @usecamelAI", line: "In your caption. We're @usecamelAI on TikTok, YouTube, Instagram and X." },
+    ad: { item: "#ad or #sponsored", title: "Add #ad or #sponsored", line: "At the start of your caption, so it isn't hidden behind “more”. If the app you post on has a paid partnership label, turn it on too." },
+    code: { item: "Your code in the caption", title: "Put your code in your caption", line: (code: string) => `Use your code, ${code}, or your link. The ready-made caption has both. You earn credits when people sign up with it.` },
+    /** Before approval: the code only works once they're in, and the first video is posted before they apply. */
+    later: { tag: "Once you're in", line: "Your code works once we approve you. Your first video doesn't need it." },
+    caption: {
+      title: "Ready-made caption",
+      /** Before approval there's no code that works yet. */
+      before: "#ad Made with camelBot, the Discord bot builder by @usecamelAI 🐫",
+      live: (code: string, link: string) => `#ad Made with camelBot, the Discord bot builder by @usecamelAI 🐫 Use code ${code} for ${REFERRAL_CREDITS} free credits: ${link}`,
+      /** Under the caption: what it covers, and the one basic it can't. */
+      covers: "It has @usecamelAI and #ad. You still need to say camelBot is a Discord bot builder in your video.",
+      coversLive: "It has @usecamelAI, #ad and your code. You still need to say camelBot is a Discord bot builder in your video.",
+      /** What a screen reader hears for the box's Copy. */
+      copy: "Copy caption",
+    },
+    /** Opens the four rows in place of the short list, and closes them. */
+    more: "Details",
+    less: "Hide",
+  },
+  /** How to make a video worth watching: tips, not rules. The beats in order, then two habits. */
+  recipe: {
+    title: "Make it worth watching",
+    line: "Tips, not rules. The best videos show a bot, how you made it and what it does.",
+    /** Where the tips are folded (a creator who comes back each week), the row that opens them. */
+    tips: "See the tips",
+    /** The beats before the last, which depends on whether they're in. */
+    beats: [
+      { title: "Open with the best moment", line: "In the first 2 seconds, show your bot doing its funniest or most useful thing." },
+      { title: "Show how you made it", line: "Record your screen while you tell camelBot your idea. Speed up the part where it builds." },
+      { title: "Show it working", line: "Use it in your server, with real messages and replies." },
+    ],
+    /** The last beat once they're in, with their code. */
+    last: { title: "End with your code", line: (code: string) => `Say camelBot is a Discord bot builder. Then say your code, ${code}, or your link.` },
+    /** The last beat before approval, with no code to say yet. */
+    lastBefore: { title: "End with camelBot", line: "Say camelBot is a Discord bot builder. Once you're in, say your code too." },
+    /** Two habits, each a short lead and the rest of its sentence, in one compact row. */
+    habits: [
+      { lead: "Explain as you go.", line: "Talk, or add words on screen." },
+      { lead: "Skip slideshows of screenshots.", line: "They don't show camelBot working." },
+    ],
+    /** An example, the beats as a 30-second video: what to say (quoted) and what to show, at each time. */
+    script: {
+      title: "See an example script",
+      lines: [
+        { at: "0:00", say: "I made a Discord bot that roasts my friends when they're late.", show: "Show a roast landing in chat." },
+        { at: "0:03", say: "I just told camelBot what I wanted.", show: "Record your screen as you type the idea. Speed up the part where it builds." },
+        { at: "0:15", show: "Show your friends trying it in your server." },
+      ] as { at: string; say?: string; show: string }[],
+      end: "0:25",
+      /** The last line: with their link once they're in, else the site. */
+      sayLive: (link: string) => `camelBot is a Discord bot builder. Go to ${link} for ${REFERRAL_CREDITS} free credits.`,
+      sayBefore: (host: string) => `camelBot is a Discord bot builder. Make your own at ${host}.`,
+    },
+  },
+  /** Each idea a short title and one line: the titles are what someone skims. */
   ideas: {
     title: "Need a video idea?",
     list: [
@@ -36,31 +99,28 @@ export const CREATOR_WORDS = {
       { title: "Prank your friends", line: "Make a bot that roasts them or joins voice chat, and film what happens." },
       { title: "Let viewers choose", line: "Ask what you should make next, then make it in your next video." },
     ],
-    every: "In every video",
-    say: { title: "Say your link out loud", line: "People can type it, even where you can't post one." },
-    /** The words to say, quoted under "Say your link out loud". */
-    quote: (link: string) => `Go to ${link} for ${REFERRAL_CREDITS} free credits.`,
-    sponsored: { title: "Say it's sponsored", line: "Add #ad, or say you get free credits for posting." },
   },
   form: {
     title: "Apply",
     profiles: "Where you post",
-    profilesHelp: "Pick the app and type your @name, or paste your profile's link. Each profile belongs to one creator, and your video needs to come from one of these.",
+    profilesHelp: "Pick the app and type your @name, or paste your profile's link. Post your video from one of these profiles. Only one creator can use each profile.",
     platformLabel: (n: number) => `App for profile ${n}`,
     handleLabel: (n: number) => `Profile ${n}`,
-    handleHint: "@yourname",
+    /** Short, so it isn't cut beside the app on a phone. */
+    handleHint: "@name",
     otherHint: "Link to your profile",
     addProfile: "Add another profile",
     removeProfile: (n: number) => `Remove profile ${n}`,
     video: "Your video about camelBot",
-    videoHint: "tiktok.com/@yourname/video/...",
+    videoHint: "tiktok.com/@you/video/…",
     code: "Pick your code",
     codeHint: "YOURCODE",
     codeHelp: (link: string) => `3 to 20 letters and numbers. New people type it, or go to ${link}, and get ${REFERRAL_CREDITS} free credits.`,
     codeFree: (code: string) => `${code} is available.`,
     codeTaken: (code: string) => `Someone already has ${code}.`,
     useCode: (code: string) => `Use ${code}`,
-    sponsored: "I'll say my videos are sponsored, with #ad or by saying I get free credits for them.",
+    /** The agreement to the basics: our record that they'll say it's sponsored (`disclosure`). */
+    sponsored: "In every video, I'll say camelBot is a Discord bot builder, tag @usecamelAI and add #ad or #sponsored.",
     /** The video is from an account that isn't in the form, with room for it: then a button adds it. */
     notYours: (platform: string, handle: string) => `This video is from ${platform} @${handle}, which isn't in your profiles.`,
     addAccount: (handle: string) => `Add @${handle}`,
@@ -78,7 +138,7 @@ export const CREATOR_WORDS = {
       bad_video_url: "That video link doesn't look right. Copy the video's link and paste it here.",
       bad_code: "Pick another code. It needs 3 to 20 letters and numbers, and can't sound like it's from us.",
       code_taken: "Someone already has that code. Pick another.",
-      no_disclosure: "Please agree to say your videos are sponsored.",
+      no_disclosure: "Please agree to the basics every video needs.",
       video_used: "That video is already in. Post a new one.",
       already_applied: "We already have your application. Refresh to see it.",
       not_eligible: "Creator accounts aren't open yet.",
@@ -133,13 +193,17 @@ export const CREATOR_WORDS = {
     views: "Views of your link",
     signups: "Signed up",
     makers: "Made a bot",
-    invites: `You still earn invite credits too. ${REFERRAL_CREDITS} when someone signs up, up to 10 a month, and ${REWARDS.friend_bot.credits} when they publish a bot, with no limit.`,
+    invites: `You still earn invite credits too. You get ${REFERRAL_CREDITS} for each person who signs up, for up to 10 people a month. You get ${REWARDS.friend_bot.credits} more when they publish a bot.`,
   },
   videos: {
     title: "Your videos",
     line: `Each approved video keeps your higher limits on for ${CREATORS.weekDays} more days.`,
-    /** Only while their limits run with nothing waiting: then "before your date" is something they can still do. */
-    early: "Add your next one before your date and your limits stay on while we watch it.",
+    /**
+     * After the line, only while their limits run: with nothing waiting, what adding the next one early does; with a
+     * video waiting (added before the date, so it holds them), that it does. The header has the date.
+     */
+    early: "If you add the next one before they end, they stay on while we watch it.",
+    held: "Your limits stay on while we watch it.",
     label: "Link to your new video",
     hint: "Paste your video's link",
     add: "Add video",
@@ -213,7 +277,11 @@ export function useCreatorCopy() {
     ended: t("You get {credits} for now", { credits: number(Math.round(creditsOfCostUsd(1))) }),
   }));
   words.how.steps[2] = t("Once you're in, add a new video each week. We watch each one, and approving it keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
-  words.ideas.quote = link => t("Go to {link} for {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
+  words.basics.code.line = code => t("Use your code, {code}, or your link. The ready-made caption has both. You earn credits when people sign up with it.", { code });
+  words.recipe.last.line = code => t("Say camelBot is a Discord bot builder. Then say your code, {code}, or your link.", { code });
+  words.basics.caption.live = (code, link) => t("#ad Made with camelBot, the Discord bot builder by @usecamelAI 🐫 Use code {code} for {credits} free credits: {link}", { code, link, credits: number(REFERRAL_CREDITS) });
+  words.recipe.script.sayLive = link => t("camelBot is a Discord bot builder. Go to {link} for {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
+  words.recipe.script.sayBefore = host => t("camelBot is a Discord bot builder. Make your own at {host}.", { host });
   words.form.platformLabel = n => t("App for profile {n}", { n });
   words.form.handleLabel = n => t("Profile {n}", { n });
   words.form.removeProfile = n => t("Remove profile {n}", { n });
@@ -229,7 +297,7 @@ export function useCreatorCopy() {
   words.approved.lead = date => t("Your higher limits run until {date}. Add your next video by then to keep them.", { date });
   words.approved.waiting = date => t("Your higher limits run until {date}. We're watching your new video, and camelBot will DM you when we're done.", { date });
   words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
-  words.numbers.invites = t("You still earn invite credits too. {credits} when someone signs up, up to 10 a month, and {botCredits} when they publish a bot, with no limit.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
+  words.numbers.invites = t("You still earn invite credits too. You get {credits} for each person who signs up, for up to 10 people a month. You get {botCredits} more when they publish a bot.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
   words.videos.line = t("Each approved video keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
   words.videos.older = n => t("Show {n} older videos", { n: number(n) });
   words.videos.checkAccount = handle => t("We'll check @{handle} is yours when we watch this one. You can add your next video after that.", { handle });

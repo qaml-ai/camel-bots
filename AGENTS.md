@@ -111,9 +111,9 @@ npm test                    # every tests/*.test.ts, four files at a time; prefe
   (changes their spend), `referral void <friend> [reason...]` (removes referral credits), `reward block <user> [reason...]`
   and `reward unblock <user>` (stop/resume earned credits), `reward code new <CODE> [options]` (creates free-credit codes),
   and `reward code disable <CODE>` (stops redemptions), `creator approve <user> [--code CODE] [--note TEXT]`,
-  `creator decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT]`, `creator extend <user> <days>`,
+  `creator decline <user> [--reason not_about_camelbot|missing_basics|not_found|other] [--note TEXT]`, `creator extend <user> <days>`,
   `creator remove <user> [reason...]`, `creator approve-video <user> <videoId> [--note TEXT]`,
-  `creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]` (creator decisions and limits), `public off <bot> [--remove] [reason...]` (turns off a public link and optionally removes and blocks its other servers), and `definitions --apply` (deletes unused agent definitions). Run those only with the
+  `creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]` (creator decisions and limits), `public off <bot> [--remove] [reason...]` (turns off a public link and optionally removes and blocks its other servers), and `definitions --apply` (deletes unused agent definitions). Run those only with the
   operator's own words, when they ask.
 - **New limits**: default to none. Ship one only for an observed problem or real platform risk, with `limitHit`, words saying what to do next, and a way past it or why there is none ([rule](docs/operations/README.md#budgets-and-limits)).
 - Code and docs in this repo are written plainly: short sentences, the facts and the numbers, no marketing. Match the

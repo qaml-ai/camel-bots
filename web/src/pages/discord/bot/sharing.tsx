@@ -9,14 +9,14 @@ import { api, type Bot } from "@/api";
 import type { BotActivity, BotInvite, BotSecret, BotSharing } from "@/api/types";
 import { errorText, keys, useMe } from "@/api/queries";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
-import { ModalX, modalHead } from "@/components/discord/modal-x";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ago } from "@/lib/time";
 import { cn } from "@/lib/utils";
+import { HistoryRow } from "./history";
 import { Disclosure, LinkField } from "./invite-link";
+import { Face, ModalX } from "./people";
 import { small } from "./problems";
 import { T, useI18n } from "@/i18n";
 
@@ -129,14 +129,14 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
   const lists = (
     <div className="grid gap-5">
       <Group title={t("Owner")}>
-        <PersonRow face={<Face id={view.owner.id} name={ownerName} url={view.owner.avatarUrl} />} name={ownerName} role="owner" tag={t("Owner")} note={handle(view.owner)} />
+        <PersonRow face={<Face id={view.owner.username ?? view.owner.id} name={ownerName} url={view.owner.avatarUrl} />} name={ownerName} role="owner" tag={t("Owner")} note={handle(view.owner)} />
       </Group>
       {view.collaborators.length ? (
         <Group title={t("Editors — {count}", { count: view.collaborators.length })}>
           {view.collaborators.map((person) => (
             <PersonRow
               key={person.id}
-              face={<Face id={person.id} name={nameOf(person, t)} url={person.avatarUrl} />}
+              face={<Face id={person.username ?? person.id} name={nameOf(person, t)} url={person.avatarUrl} />}
               name={nameOf(person, t)}
               role="editor"
               tag={t("Editor")}
@@ -189,87 +189,91 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
     </div>
   );
   return (
-    <div className="grid gap-4 px-4 py-4">
-      {!owner ? (
-        <div className="grid gap-4">
-          <div className="grid gap-1">
-            <p className="text-sm text-dc-text">{t("{owner} added you as an editor of {name}.", { owner: ownerName, name: bot.name })}</p>
-            <p className="text-[13px] text-muted-foreground">{t("Only {owner} can delete {name}, manage editors, or change its Discord app, token or secrets.", { owner: ownerName, name: bot.name })}</p>
-          </div>
-          {lists}
-        </div>
-      ) : people ? lists : (
-        <p className="text-sm text-muted-foreground">{t("Editors help you build {name}. They can change its code and publish it.", { name: bot.name })}</p>
-      )}
-      {/* The tab's main action, in the same place whatever the list shows. */}
-      {owner ? (
-        <div>
-          <Button ref={addButton} variant="blurple" className={small} onClick={() => setDialog({})}>
-            <Plus aria-hidden />
-            {t("Add an editor")}
-          </Button>
-        </div>
-      ) : null}
-      {!owner ? (
-        <div>
-          <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "leave" })}>{t("Leave {name}", { name: bot.name })}</Button>
-        </div>
-      ) : people ? (
-        <>
-          <Disclosure label={t("How editing together works")}>
-            <p className="text-[13px] text-muted-foreground">{t("Each editor asks camel-builder for changes in their own chat. Everyone can see what the others asked for.")}</p>
-            <p className="text-[13px] text-muted-foreground">{t("Only you can delete {name}, manage editors, or change its Discord app, token or secrets.", { name: bot.name })}</p>
-          </Disclosure>
-          {/* With one editor, their own Remove says the same. */}
-          {view.collaborators.length >= 2 ? (
-            <div className="-mt-2 flex justify-end max-sm:justify-start">
-              <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "all" })}>{t("Remove all editors")}</Button>
+    <>
+      <div className="grid gap-4 px-4 py-4">
+        {!owner ? (
+          <div className="grid gap-4">
+            <div className="grid gap-1">
+              <p className="text-sm text-dc-text">{t("{owner} added you as an editor of {name}.", { owner: ownerName, name: bot.name })}</p>
+              <p className="text-[13px] text-muted-foreground">{t("Only {owner} can delete {name}, manage editors, or change its Discord app, token or secrets.", { owner: ownerName, name: bot.name })}</p>
             </div>
-          ) : null}
-        </>
-      ) : (
-        <p className="text-[13px] text-muted-foreground">
-          {t("Want people to use {name} instead?", { name: bot.name })}{" "}
-          <button type="button" onClick={onUse} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            {t("Let people use it")}
-          </button>
-        </p>
-      )}
-      {owner ? (
-        <AddEditorDialog
-          bot={bot}
-          adding={dialog}
-          onClose={() => setDialog(null)}
-          returnFocus={addButton}
-          secrets={secrets.data?.secrets ?? []}
-          onMade={() => settle()}
-          onSecrets={() => {
-            setDialog(null);
-            onSecrets();
+            {lists}
+          </div>
+        ) : people ? lists : (
+          <p className="text-sm text-muted-foreground">{t("Editors help you build {name}. They can change its code and publish it.", { name: bot.name })}</p>
+        )}
+        {/* The tab's main action, in the same place whatever the list shows. */}
+        {owner ? (
+          <div>
+            <Button ref={addButton} variant="blurple" className={small} onClick={() => setDialog({})}>
+              <Plus aria-hidden />
+              {t("Add an editor")}
+            </Button>
+          </div>
+        ) : null}
+        {!owner ? (
+          <div>
+            <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "leave" })}>{t("Leave {name}", { name: bot.name })}</Button>
+          </div>
+        ) : people ? (
+          <>
+            <Disclosure label={t("How editing together works")}>
+              <p className="text-[13px] text-muted-foreground">{t("Each editor asks camel-builder for changes in their own chat. Everyone can see what the others asked for.")}</p>
+              <p className="text-[13px] text-muted-foreground">{t("Only you can delete {name}, manage editors, or change its Discord app, token or secrets.", { name: bot.name })}</p>
+            </Disclosure>
+            {/* With one editor, their own Remove says the same. */}
+            {view.collaborators.length >= 2 ? (
+              <div className="-mt-2 flex justify-end max-sm:justify-start">
+                <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "all" })}>{t("Remove all editors")}</Button>
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <p className="text-[13px] text-muted-foreground">
+            {t("Want people to use {name} instead?", { name: bot.name })}{" "}
+            <button type="button" onClick={onUse} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+              {t("Let people use it")}
+            </button>
+          </p>
+        )}
+        {owner ? (
+          <AddEditorDialog
+            bot={bot}
+            adding={dialog}
+            onClose={() => setDialog(null)}
+            returnFocus={addButton}
+            secrets={secrets.data?.secrets ?? []}
+            onMade={() => settle()}
+            onSecrets={() => {
+              setDialog(null);
+              onSecrets();
+            }}
+          />
+        ) : null}
+        <ConfirmDialog
+          open={confirm !== null}
+          busy={busy}
+          onClose={() => setConfirm(null)}
+          returnFocus={removed}
+          fallbackFocus={addButton}
+          title={asked?.kind === "remove" ? t("Remove {person} from {name}?", { person: nameOf(asked.person, t), name: bot.name })
+            : asked?.kind === "all" ? t("Remove all editors from {name}?", { name: bot.name })
+            : t("Leave {name}?", { name: bot.name })}
+          line={asked?.kind === "remove" ? t("They lose access now. Their changes stay. To undo them, publish an older version from Versions.")
+            : asked?.kind === "all" ? t("They lose access now, and unused links stop working. You stay the owner.")
+            : t("You lose access now. {owner} can add you again later.", { owner: ownerName })}
+          action={asked?.kind === "remove" ? t("Remove") : asked?.kind === "all" ? t("Remove all") : t("Leave")}
+          onConfirm={() => {
+            if (!asked) return;
+            if (asked.kind === "remove") remove.mutate(asked.person);
+            else if (asked.kind === "all") removeAll.mutate();
+            else if (me) remove.mutate({ id: me.id, name: me.name, username: null });
           }}
         />
-      ) : null}
-      <ConfirmDialog
-        open={confirm !== null}
-        busy={busy}
-        onClose={() => setConfirm(null)}
-        returnFocus={removed}
-        fallbackFocus={addButton}
-        title={asked?.kind === "remove" ? t("Remove {person} from {name}?", { person: nameOf(asked.person, t), name: bot.name })
-          : asked?.kind === "all" ? t("Remove all editors from {name}?", { name: bot.name })
-          : t("Leave {name}?", { name: bot.name })}
-        line={asked?.kind === "remove" ? t("They lose access now. Their changes stay. To undo them, publish an older version from Versions.")
-          : asked?.kind === "all" ? t("They lose access now, and unused links stop working. You stay the owner.")
-          : t("You lose access now. {owner} can add you again later.", { owner: ownerName })}
-        action={asked?.kind === "remove" ? t("Remove") : asked?.kind === "all" ? t("Remove all") : t("Leave")}
-        onConfirm={() => {
-          if (!asked) return;
-          if (asked.kind === "remove") remove.mutate(asked.person);
-          else if (asked.kind === "all") removeAll.mutate();
-          else if (me) remove.mutate({ id: me.id, name: me.name, username: null });
-        }}
-      />
-    </div>
+      </div>
+      {/* Who changed what: a layer deeper, in its own modal, not in this list of people. */}
+      <HistoryRow bot={bot} />
+    </>
   );
 }
 
@@ -319,23 +323,6 @@ function PersonRow({ face, name, role, tag, note, muted = false, actions }: {
 }
 
 /**
- * Discord's default pictures for people without one: their initial on one of its colours, the same each time.
- * `muted`: Discord's grey, for someone who isn't in yet.
- */
-const DEFAULT_COLORS = ["#5865f2", "#757e8a", "#3ba55c", "#faa61a", "#ed4245", "#eb459f"];
-function Face({ id, name, url, muted = false }: { id: string; name: string; url?: string | null | undefined; muted?: boolean }) {
-  const color = muted ? "#80848e" : DEFAULT_COLORS[[...id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % DEFAULT_COLORS.length];
-  return (
-    <Avatar aria-hidden className="size-8">
-      {url ? <AvatarImage src={url} alt="" className="object-cover" /> : null}
-      <AvatarFallback className={cn("text-sm font-semibold", muted ? "text-white/80" : "text-white")} style={{ background: color }}>
-        {name.replace(/^@/, "").slice(0, 1).toUpperCase()}
-      </AvatarFallback>
-    </Avatar>
-  );
-}
-
-/**
  * Add an editor, Discord's small modal: their Discord username, then the link for them (`adding.made`: a row's New
  * link opens it there). The link is shown once (the server keeps only its hash); closed without copying, the row's New
  * link makes another. Closing puts the focus back on Add an editor (what opened it may be a row that's gone). On a
@@ -380,6 +367,8 @@ function AddEditorDialog({ bot, adding, onClose, returnFocus, secrets, onMade, o
     </Dialog>
   );
 }
+
+const modalHead = "px-6 pt-[22px] pr-[56px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12";
 
 function AddEditorSteps({ bot, start, secrets, onMade, onDone, onSecrets }: { bot: Bot; start: Adding; secrets: BotSecret[]; onMade: () => void; onDone: () => void; onSecrets: () => void }) {
   const { t, locale } = useI18n();

@@ -292,6 +292,7 @@ function Application({ row }: { row: OpsCreatorApplication }) {
             <Fact label="Discord"><span className="text-muted-foreground">Account {counted(row.discord_account_days, "day", "days")} old</span></Fact>
           )}
         </Facts>
+        <p className="text-xs text-muted-foreground">Check it says camelBot is a Discord bot builder, tags @usecamelAI and has #ad or #sponsored.</p>
       </div>
       <Decide
         yes="Approve"
@@ -340,6 +341,7 @@ function WaitingVideo({ row, profiles }: { row: OpsCreatorWaitingVideo; profiles
             ) : running ? `On until ${day(row.active_until!)}.` : `Ended${row.active_until ? ` ${day(row.active_until)}` : ""}.`}
           </Fact>
         </Facts>
+        <p className="text-xs text-muted-foreground">Check it says camelBot is a Discord bot builder, tags @usecamelAI, has #ad or #sponsored and shows their code.</p>
       </div>
       <Decide
         yes="Approve"

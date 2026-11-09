@@ -23,34 +23,87 @@ const videos = [
 ];
 const live = { ...applied, link: "https://bots.camelai.com/r/SKY", activeUntil: "2026-12-20T12:00:00Z", videos, stats: { views: 41, signups: 6, makers: 2 } };
 const html = (creator: CreatorMe) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(CreatorsView, { creator }))).replaceAll("&#x27;", "'");
-/** What the page says, without its markup: a date set apart in the lead still reads as one sentence. */
-const text = (creator: CreatorMe) => html(creator).replace(/<[^>]+>/g, "");
+/** What the page says, without its markup: a date set apart in the lead still reads as one sentence, a kept-together emoji as written. */
+const text = (creator: CreatorMe) => html(creator).replace(/<[^>]+>/g, "").replaceAll("\u00a0", " ");
 
-test("the offer has the numbers, how it works, ideas and the form", () => {
+test("the offer has the numbers, how it works, the basics, the recipe and the form", () => {
   const page = html(base);
   expect(page).toContain(copy.offer.title);
   expect(page).toContain("875");
   expect(page).toContain(copy.how.title);
-  expect(page).toContain(copy.ideas.title);
+  expect(page).toContain(copy.basics.title);
+  expect(page).toContain(copy.recipe.title);
   expect(page).toContain(copy.form.sponsored);
   expect(page).toContain('value="ROWAN"');
+  const at = text(base);
+  expect(at.indexOf(copy.how.title)).toBeLessThan(at.indexOf(copy.basics.title));
+  expect(at.indexOf(copy.basics.title)).toBeLessThan(at.indexOf(copy.recipe.title));
+  expect(at.indexOf(copy.recipe.title)).toBeLessThan(at.indexOf(copy.form.sponsored));
 });
 
-test("each idea is a title and a line, and the words to say carry their own link", () => {
+test("the offer shows every basic in full, and the code is for once they're in", () => {
   const offer = text(base);
-  for (const idea of copy.ideas.list) expect(offer).toContain(idea.title + idea.line);
-  expect(offer).toContain(copy.ideas.say.title);
-  expect(offer).toContain(copy.ideas.quote("bots.test/r/ROWAN"));
-  expect(text({ ...base, ...live, status: "approved" })).toContain(copy.ideas.quote("bots.test/r/SKY"));
+  for (const basic of [copy.basics.say, copy.basics.tag, copy.basics.ad]) expect(offer).toContain(basic.title + basic.line);
+  // A space between the title and its badge, so a screen reader doesn't run them together.
+  expect(offer).toContain(`${copy.basics.code.title} ${copy.basics.later.tag}${copy.basics.later.line}`);
+  // The caption has the tag and #ad, and no code: theirs only works once they're approved.
+  expect(offer).toContain(copy.basics.caption.before);
+  expect(offer).toContain(copy.basics.caption.covers);
+  expect(offer).not.toContain("Use code");
 });
 
-test("after a decline, the words to say carry the code the form starts with, not a suggested one", () => {
-  const again = { ...base, ...applied, status: "declined" as const, declineReason: "not_found" as const };
+/** A fold's button, closed: its title and nothing open under it. */
+const closedFold = (title: string) => new RegExp(`<button type="button" aria-expanded="false" aria-controls="[^"]+"[^>]*><span[^>]*>${title.replace("?", "\\?")}</span>`);
+
+test("on the offer the beats and habits show; the script and ideas are one press away, with no code before approval", () => {
+  const offer = html(base);
+  for (const beat of copy.recipe.beats) expect(text(base)).toContain(beat.title + beat.line);
+  for (const habit of copy.recipe.habits) expect(text(base)).toContain(`${habit.lead} ${habit.line}`);
+  // Before approval the last beat and the script's end have no code to say.
+  expect(text(base)).toContain(copy.recipe.lastBefore.title + copy.recipe.lastBefore.line);
+  expect(text(base)).not.toContain(copy.recipe.last.title);
+  expect(text(base)).toContain(copy.recipe.script.sayBefore("bots.test"));
+  expect(offer).not.toMatch(closedFold(copy.recipe.tips));
+  for (const title of [copy.recipe.script.title, copy.ideas.title]) expect(offer).toMatch(closedFold(title));
+  for (const idea of copy.ideas.list) expect(text(base)).toContain(idea.title + idea.line);
+});
+
+test("for a creator the recipe is folded, its last beat and script ending with the link the server gave them", () => {
+  const page = html({ ...base, ...live, status: "approved" });
+  for (const title of [copy.recipe.tips, copy.recipe.script.title, copy.ideas.title]) expect(page).toMatch(closedFold(title));
+  const approved = text({ ...base, ...live, status: "approved" });
+  expect(approved).toContain(copy.recipe.last.title + copy.recipe.last.line("SKY"));
+  expect(approved).toContain(copy.recipe.script.sayLive("bots.camelai.com/r/SKY"));
+  expect(approved.indexOf(copy.numbers.title)).toBeLessThan(approved.indexOf(copy.recipe.title));
+  // Their link is the server's, never this page's host.
+  expect(approved).not.toContain("bots.test/r/");
+});
+
+test("the caption starts with #ad and tags us; once they're in it has their code and link", () => {
+  expect(copy.basics.caption.before.startsWith("#ad ")).toBe(true);
+  expect(copy.basics.caption.before).toContain("@usecamelAI");
+  const live = copy.basics.caption.live("SKY", "bots.test/r/SKY");
+  expect(live.startsWith(copy.basics.caption.before)).toBe(true);
+  expect(live).toContain("code SKY");
+  expect(live).toContain("bots.test/r/SKY");
+});
+
+test("the form's agreement is to the basics, and a declined applicant sees no code in the words to say", () => {
+  expect(copy.form.sponsored).toContain("Discord bot builder");
+  expect(copy.form.sponsored).toContain("@usecamelAI");
+  expect(copy.form.sponsored).toContain("#ad or #sponsored");
+  // With a link set as well, so it's the status that keeps the code out, not a missing link.
+  const again = { ...base, ...applied, link: "https://bots.camelai.com/r/SKY", status: "declined" as const, declineReason: "not_found" as const };
   expect(html(again)).toContain('value="SKY"');
-  expect(text(again)).toContain(copy.ideas.quote("bots.test/r/SKY"));
-  expect(text(again)).not.toContain("r/ROWAN");
-  // With no code yet, nor one suggested, the words to say show the box's hint.
-  expect(text({ ...base, suggestedCode: null })).toContain(copy.ideas.quote(`bots.test/r/${copy.form.codeHint}`));
+  expect(text(again)).toContain(copy.basics.later.line);
+  expect(text(again)).toContain(copy.recipe.script.sayBefore("bots.test"));
+  for (const live of ["Use code", copy.recipe.last.title, copy.basics.code.item]) expect(text(again)).not.toContain(live);
+});
+
+test("a pending applicant sees no code in the caption, the basics or the tips, even with a link set", () => {
+  const pending = text({ ...base, ...applied, link: "https://bots.camelai.com/r/SKY", status: "pending" });
+  expect(pending).toContain(copy.basics.caption.before);
+  for (const live of ["Use code", copy.recipe.last.title, copy.basics.code.item]) expect(pending).not.toContain(live);
 });
 
 test("after a decline, the reason comes before the Apply button that takes them to the form", () => {
@@ -126,6 +179,36 @@ test("a creator sees their date, code, link and numbers", () => {
   expect(page).toContain(">41<");
   expect(page).toContain("875");
   expect(page).toContain(copy.code.line);
+});
+
+test("a creator sees the basics right above where they add a video: four short lines, the caption they copy, the rows a press away", () => {
+  const page = html({ ...base, ...live, status: "approved" });
+  for (const item of [copy.basics.say.item, copy.basics.tag.item, copy.basics.ad.item, copy.basics.code.item]) expect(page).toContain(`${item}</span></li>`);
+  expect(page).toMatch(new RegExp(`aria-expanded="false"[^>]*>${copy.basics.more}`));
+  expect(page.indexOf(copy.basics.title)).toBeLessThan(page.indexOf(copy.videos.add));
+  // The caption is in view where its Copy is, once, with their code and the server's link; the box says what it is.
+  const words = text({ ...base, ...live, status: "approved" });
+  expect(words.split(copy.basics.caption.live("SKY", "bots.camelai.com/r/SKY")).length).toBe(2);
+  expect(words).toContain(copy.basics.caption.coversLive);
+  expect(page).not.toContain(`>${copy.basics.caption.title}<`);
+  expect(html(base)).toContain(`>${copy.basics.caption.title}<`);
+  expect(page).toContain(`aria-label="${copy.basics.caption.copy}"`);
+  // Ended creators' code still works, so the same.
+  expect(html({ ...base, ...live, status: "ended", activeUntil: "2026-10-20T12:00:00Z" })).toContain(`${copy.basics.code.item}</span></li>`);
+  // While their limits run, what adding the next one early does; with one waiting, that it holds them. The header has the date.
+  expect(words).toContain(`${copy.videos.line} ${copy.videos.early}`);
+  const waiting = { id: "3", url: "https://www.tiktok.com/@sky/video/3", addedAt: "2026-11-09T09:00:00Z", rejected: false, reason: null, state: "waiting" as const, note: null, author: "sky", authorCheck: "link" as const };
+  expect(text({ ...base, ...live, status: "approved", videos: [waiting, ...videos] })).toContain(`${copy.videos.line} ${copy.videos.held}`);
+  expect(text({ ...base, ...live, status: "ended", activeUntil: "2026-10-20T12:00:00Z" })).not.toContain(copy.videos.early);
+});
+
+test("pending keeps it light: three short lines, as the code isn't asked for until they're in, and the recipe folded", () => {
+  const page = html({ ...base, ...applied, status: "pending" });
+  expect(page).toContain(copy.basics.title);
+  for (const item of [copy.basics.say.item, copy.basics.tag.item, copy.basics.ad.item]) expect(page).toContain(`${item}</span></li>`);
+  expect(page).not.toContain(`${copy.basics.code.item}</span></li>`);
+  expect(text({ ...base, ...applied, status: "pending" })).toContain(copy.basics.caption.before);
+  expect(page).toMatch(closedFold(copy.recipe.tips));
 });
 
 test("a creator adds this week's video and sees what we thought of each, with the team's note", () => {

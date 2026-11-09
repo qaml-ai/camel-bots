@@ -291,6 +291,21 @@ export const BotActivity = z.object({
   })).describe("Who asked for what, newest first (50 at most): never anyone's words or brief"),
 }).meta({ id: "BotActivity" });
 
+const HistoryPerson = z.object({
+  name: z.string().nullable().describe("Their display name"), username: z.string().nullable().describe("Their Discord @username"), avatarUrl: z.string().nullable(),
+  you: z.boolean().describe("The signed-in person"), role: z.enum(["owner", "editor"]).nullable().describe("Their part in the bot now; null: neither (they left, or manage a server it's in)"),
+});
+export const BotHistory = z.object({
+  items: z.array(z.object({
+    id: z.string(), at: z.string(),
+    by: HistoryPerson.nullable().describe("Who made it; null: nobody (an automatic template update)"),
+    via: z.enum(["web", "camel-builder", "manager", "mcp", "discord"]).nullable().describe("How: the web app, camel-builder, a shared bot's manager agent, the MCP endpoint (the ChatGPT app) or Discord; null: not known"),
+    kind: z.string().describe("What: created, renamed, picture, voice, settings, channel_added, released, editor_joined… (src/api/bot-changes.ts, BotChangeKind)"),
+    detail: z.record(z.string(), z.unknown()).describe("What the words need, per kind: old and new values (a name, an emoji, a voice), setting labels, server and channel names (null: not known), version numbers, an editor as a person; never an id"),
+  })).describe("Newest first"),
+  nextCursor: z.string().nullable().describe("Pass as ?cursor for older ones"),
+}).meta({ id: "BotHistory" });
+
 /** A voice of src/shared/voices.ts, by its id (River and Daniel, from before, too: they are Rachel and George). */
 const botVoice = z.string().refine(id => isBotVoice(id), `one of ${VOICE_LIST}`);
 

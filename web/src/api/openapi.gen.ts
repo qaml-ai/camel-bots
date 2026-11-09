@@ -1609,6 +1609,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who changed what on the bot, newest first, 50 at a time (?cursor for older ones), kept 90 days: who (display name, @username, picture; never an id), how and what, with names for servers, channels and editors. For its owner and editors; an editor sees neither the owner's invites nor secret names */
+        get: operations["getApiBotsBy_idHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/activity": {
         parameters: {
             query?: never;
@@ -2680,6 +2697,41 @@ export interface components {
                 createdAt: string;
                 endedAt: string | null;
             }[];
+        };
+        BotHistory: {
+            /** @description Newest first */
+            items: {
+                id: string;
+                at: string;
+                /** @description Who made it; null: nobody (an automatic template update) */
+                by: {
+                    /** @description Their display name */
+                    name: string | null;
+                    /** @description Their Discord @username */
+                    username: string | null;
+                    avatarUrl: string | null;
+                    /** @description The signed-in person */
+                    you: boolean;
+                    /**
+                     * @description Their part in the bot now; null: neither (they left, or manage a server it's in)
+                     * @enum {string|null}
+                     */
+                    role: "owner" | "editor" | null;
+                } | null;
+                /**
+                 * @description How: the web app, camel-builder, a shared bot's manager agent, the MCP endpoint (the ChatGPT app) or Discord; null: not known
+                 * @enum {string|null}
+                 */
+                via: "web" | "camel-builder" | "manager" | "mcp" | "discord" | null;
+                /** @description What: created, renamed, picture, voice, settings, channel_added, released, editor_joined… (src/api/bot-changes.ts, BotChangeKind) */
+                kind: string;
+                /** @description What the words need, per kind: old and new values (a name, an emoji, a voice), setting labels, server and channel names (null: not known), version numbers, an editor as a person; never an id */
+                detail: {
+                    [key: string]: unknown;
+                };
+            }[];
+            /** @description Pass as ?cursor for older ones */
+            nextCursor: string | null;
         };
         /** @description Exactly one of name and appId */
         CreateBot: {
@@ -4186,7 +4238,7 @@ export interface components {
             appliedAt: string | null;
             activeUntil: string | null;
             /** @enum {string|null} */
-            declineReason: "not_about_camelbot" | "not_found" | "other" | null;
+            declineReason: "not_about_camelbot" | "missing_basics" | "not_found" | "other" | null;
             declineNote: string | null;
             suggestedCode: string | null;
             profiles: {
@@ -4204,7 +4256,7 @@ export interface components {
                 state: "waiting" | "approved" | "rejected";
                 note: string | null;
                 /** @enum {string|null} */
-                reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | "not_yours" | null;
+                reason: "not_about_camelbot" | "missing_basics" | "not_found" | "other" | "not_new" | "not_yours" | null;
                 author: string | null;
                 /** @enum {string} */
                 authorCheck: "link" | "lookup" | "unchecked";
@@ -8103,6 +8155,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idHistory: {
+        parameters: {
+            query?: {
+                /** @description The previous page's nextCursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BotHistory"];
+                };
             };
             /** @description An error */
             default: {

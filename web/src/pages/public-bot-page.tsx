@@ -7,7 +7,8 @@ import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicReportReason } from "
 import { errorText } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
-import { ModalX, modalHead } from "@/components/discord/modal-x";
+import { modalHead } from "@/components/discord/modal-x";
+import { ModalX } from "@/pages/discord/bot/people";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";

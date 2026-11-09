@@ -3,7 +3,7 @@ import { botPageSummarySchema, botPageViewSchema, pageCallResponseSchema, pageDa
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
-import { botActivitySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicLinkSchema, publicServersSchema } from "./types";
+import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicLinkSchema, publicServersSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -116,6 +116,7 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}/collaborators/${enc(user)}`);
   },
   botActivity: id => json(botActivitySchema, "GET", `/api/bots/${enc(id)}/activity`),
+  botHistory: (id, cursor) => json(botHistorySchema, "GET", `/api/bots/${enc(id)}/history${cursor ? `?cursor=${enc(cursor)}` : ""}`),
   invitation: token => json(botInvitationSchema, "GET", `/api/bot-invites/${enc(token)}`),
   joinBot: token => json(botSharingSchema, "POST", `/api/bot-invites/${enc(token)}/join`),
   publicLink: id => json(publicLinkSchema, "GET", `/api/bots/${enc(id)}/public-link`),
