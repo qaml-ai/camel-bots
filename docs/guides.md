@@ -68,7 +68,7 @@ Without `messages`, owner DMs are limited to one per bot and owner every 10 minu
 throws a clear error. DMs still use the ordinary DM limit and must reach a member of the bot's servers.
 
 ## Previews
-<!-- index: drafts: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
+<!-- index: drafts: open_bot, check, save, preview kinds/options, preview_data, logs, versions -->
 
 Send only fields for the event you are testing. A preview runs the handler and records its actions; it does not
 open a Discord screen. Read the bot's manifest and previous preview actions for names and ids.
@@ -161,7 +161,7 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
-<!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, server info, voice, boosts, invites, audit log -->
+<!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, server info, boosts, invites, audit log -->
 
 `ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
 It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
@@ -377,7 +377,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
 - For a character voice or another realtime provider, `read_guide` voice-character.
 
 ## Voice characters
-<!-- index: voice-character: before choosing a realtime provider or character voice: IDs, previews, library ownership -->
+<!-- index: voice-character: before choosing a realtime provider or voice: IDs, previews, library ownership -->
 
 - Character voices: set `manifest.voiceCharacter: { provider: "elevenlabs", id: "<voice_id>", name: "<library name>", previewUrl: "<public HTTPS preview>" }`.
   Providers: `openai` (default), `gemini`, `grok`, `elevenlabs`. The ID is the provider's native voice: an ElevenLabs
@@ -393,7 +393,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   account access: check/save warn. Try a live voice test before publishing.
 
 ## Voice bots: characters, hosts, companions
-<!-- index: voice-bots: before voice bots (characters, companions, note takers, game hosts): questions, /join, /leave, tests -->
+<!-- index: voice-bots: before voice bots (characters, companions, note takers, game hosts): /join, /leave, tests -->
 
 - A voice bot people talk with (a character, a companion, a game host, a note taker) starts from the `voice` template (`use_template`).
 - It joins and answers aloud by itself: change who it is in `lib/voice/persona.ts`, and read the `voice` README first. Add `character` (`use_template`) for the same character in text. A recorder or audio player has no template: build it as below.
@@ -445,7 +445,7 @@ Other voice bots, the same way:
 - Can't: say set words at set times (an announcer, a timer read aloud): post in the voice chat instead.
 
 ## Templates: bots made of modules
-<!-- index: templates: before changing a bot made from templates (bot.ts composing lib/ modules): modules, core's helpers -->
+<!-- index: templates: before changing a template bot (bot.ts composing lib/ modules): modules, core's helpers -->
 
 - A bot made from templates is `bot.ts` composing modules (`compose([moderation, tickets, custom])`, from
   `lib/core/index.ts`), each `lib/<id>/` with an `index.ts` that default-exports `defineModule({ id, title, manifest,
@@ -630,3 +630,13 @@ Fields are server settings unless declared `scope: "bot"`: owners set bot-wide d
 Previews use separate values; `ctx.config` is fixed for each event.
 `configChanged` runs after a live Settings save (never in previews or when a release changes defaults) with `oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild`, `user` and `actor` (`kind` "camel" or "discord", `id`, `rights` "owner" or "manager": a server's managers edit its server settings too; `<@id>` only when `kind` is "discord"); failures do not undo settings, and incompatible overrides inherit their fallback.
 Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).
+
+## Pages
+<!-- index: pages: before a bot's web page: stats, tables, buttons, forms -->
+A page is `ui/<id>.tsx` (`ui/index.tsx` first): only `@camel/ui` imports and `export default (<Page>…</Page>)`.
+Components: Page, Section, Text, Stat, Table, List, Chart, Form+Field, Button, Tabs+Tab, Image, Settings.
+Values are literals, `config.KEY`, `bot.data("name", args)` and its fields, or the row in `(row) => …` under List or Table. No other code: no variables, operators, conditions or `.map`; compute in the data handler and format with `format`.
+Handlers: `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: { … } }`. `call` is trusted (`call.user`, `call.guild`, `call.rights`); filter every row by `call.guild.id`, and treat `args` as untrusted.
+`access`: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the server). A member method changes only `call.user.id`'s rows.
+Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make the changes and run once per click. A result is 64,000 characters at most.
+A bot without `ui/` gets a page of its Settings. After saving, check the page with preview_ui (as owner, then member), fix what it shows, and tell the person it's on the bot's page on bots.camelai.com and in its servers' Server settings for their admins.

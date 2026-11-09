@@ -1,6 +1,6 @@
 # Writing a bot
 
-Per-server setup (channels, roles) goes in `manifest.config` (`ctx.config`); server admins set it in Settings: no hand-written setup commands or hard-coded ids (`read_guide` storage).
+Per-server setup (channels, roles): `manifest.config` (`ctx.config`), set by admins in Settings; no setup commands or hard-coded ids (`read_guide` storage). Web pages: `read_guide` pages.
 
 ## The API
 

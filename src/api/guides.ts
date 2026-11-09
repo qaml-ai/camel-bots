@@ -80,6 +80,7 @@ const MODERATION = "Moderation, roles, reactions and members";
  * (INDEX_LINE) under one of its sections' headings. Index lines change no prompt but the index.
  */
 export const TOPICS = {
+  pages: { code: true, parts: [{ doc: "guides", section: "Pages" }] },
   drafts: { code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }, { doc: "authoring", section: MODERATION, bullets: ["Previews change nothing"] }] },
   conversation: { code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
   module: { code: true, parts: [B("The bot module"), { doc: "guides", section: "Module example" }, { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
