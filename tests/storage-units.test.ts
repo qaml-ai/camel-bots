@@ -57,7 +57,9 @@ test("log records round-trip every kind of step", () => {
 
 test("the commit says whether the handler wrote, the delivery's row aside, building the changeset once; the record replays the same", () => {
   const dir = tempDir();
-  const local = new LocalDatabase(join(dir, "once.sqlite"), DEFAULT_LIMITS);
+  // This checks changeset accounting, not statement speed; leave room for shared runners.
+  const limits = { ...DEFAULT_LIMITS, statementMs: 10_000 };
+  const local = new LocalDatabase(join(dir, "once.sqlite"), limits);
   local.restore({ rows: [] });
   const records: Array<{ seq: number; record: Uint8Array; hash: Uint8Array }> = [];
   const commit = (delivery?: string) => {
@@ -96,7 +98,7 @@ test("the commit says whether the handler wrote, the delivery's row aside, build
   assert.deepEqual(commit(), { wrote: true, steps: ["changeset"] });
 
   // Replaying the log gives the same database.
-  const copy = new LocalDatabase(join(dir, "copy.sqlite"), DEFAULT_LIMITS);
+  const copy = new LocalDatabase(join(dir, "copy.sqlite"), limits);
   copy.restore({ rows: records.map(({ seq, record, hash }) => ({ seq, record, hash })) });
   copy.close();
   local.close();
