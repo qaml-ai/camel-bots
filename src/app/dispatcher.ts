@@ -861,10 +861,10 @@ export class Dispatcher {
       games: { status: query => working(this.gameStatus(event.bot, query)) },
       feeds: this.feeds.host(event.bot),
       fetch: (url, init) => timed(outbound.fetch(event.bot, url, init)),
-      ai: (request, options) => timed(ai.run(event, request, options)),
-      transcribe: (audio, options) => timed(ai.transcribe(event, audio, options)),
-      images: { generate: (request, options) => timed(ai.image(event, request, options)) },
-      decide: (request, options) => timed(ai.decide(event, request, options)),
+      ai: (request, options) => timed(ai.run(event.bot, request, options)),
+      transcribe: (audio, options) => timed(ai.transcribe(event.bot, audio, options)),
+      images: { generate: (request, options) => timed(ai.image(event.bot, request, options)) },
+      decide: (request, options) => timed(ai.decide(event.bot, request, options)),
       schedule: {
         every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data, version.manifest.storage === "server" ? event.guild : null, version.manifest.storage === "server")),
         at: (name, when, data) => working(schedules.at(event.bot, name, when, data, version.manifest.storage === "server" ? event.guild : null, version.manifest.storage === "server")),
@@ -1068,8 +1068,8 @@ export class Dispatcher {
         started();
         return turn;
       },
-      stop: (name, key) => agents.stop(event.bot, name, key, event),
-      reset: (name, key) => agents.reset(event.bot, name, key, event),
+      stop: (name, key) => agents.stop(event.bot, name, key),
+      reset: (name, key) => agents.reset(event.bot, name, key),
     };
   }
 

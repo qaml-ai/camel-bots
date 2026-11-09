@@ -1,4 +1,3 @@
-import { guestBucket, bucketSpent, bucketAllowance, type EndUserCredits } from "../app/credits.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -199,7 +198,6 @@ export function filePath(path: string): string {
 }
 
 export interface BotsDeps {
-  credits?: EndUserCredits;
   copies?: ServerCopies;
   webhooks?: Webhooks;
   voiceLibrary?: Pick<import("../app/camelrun.ts").CamelRun, "searchVoices">;
@@ -765,9 +763,7 @@ export class Bots {
         a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
         v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
         sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at,
-        sh.bot is not null as shared, b.owner, ou.name as owner_name,
-        exists(select 1 from bot_public_servers g where g.bot = b.bot) as has_guests,
-        coalesce((select s.guest_usd from bot_ai_spend s where s.bot = b.bot and s.day = (now() at time zone 'utc')::date), 0) as guest_usd
+        sh.bot is not null as shared, b.owner, ou.name as owner_name
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
         left join bot_shares sh on sh.bot = b.bot left join users ou on ou.id = b.owner
@@ -782,21 +778,7 @@ export class Bots {
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
     const notAdded = await this.notAdded(ids);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
-    const guests = new Map<string, { usedUsd: number; dailyUsd: number }>();
-    for (const row of rows) if (row.has_guests) guests.set(row.bot, { usedUsd: Number(row.guest_usd), dailyUsd: this.deps.credits?.options.guestDailyUsd ?? 1 });
-    if (this.deps.credits) {
-      const owners = new Set(rows.filter(row => row.has_guests).map(row => row.owner as string));
-      for (const owner of owners) {
-        const owned = rows.filter(row => row.has_guests && row.owner === owner);
-        for (let at = 0; at < owned.length; at += 50) {
-          const bots = owned.slice(at, at + 50);
-          const credit = await this.deps.credits.today(owner, bots.map(row => guestBucket(row.bot))).catch(() => null);
-          if (credit) for (const row of bots) guests.set(row.bot, { usedUsd: bucketSpent(credit, guestBucket(row.bot)), dailyUsd: bucketAllowance(credit, guestBucket(row.bot)) ?? this.deps.credits.options.guestDailyUsd ?? 1 });
-        }
-      }
-    }
     return rows.map(row => ({
-      guest: guests.get(row.bot) ?? null,
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       // Its uploaded picture, on Camel's app (under its own app, the app's picture is its).
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),

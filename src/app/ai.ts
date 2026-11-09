@@ -5,8 +5,7 @@ import type { AiImage, AudioInput, BotHost, DecisionAnswer, DecisionRequest, Dec
 import { HostError } from "../discord/index.ts";
 import { EVENT_LIMITS } from "../runtime/run.ts";
 import { opsEvent } from "../ops/events.ts";
-import { BUILDER_BUCKET, botCreditNow, botBucket, guestBucket, decideBucket, creditRefused, creditStopped, noteCreditRefusal, type Credit } from "./credits.ts";
-import { isGuestServer } from "./guest-servers.ts";
+import { BUILDER_BUCKET, botCreditNow, decideBucket, creditRefused, creditStopped, noteCreditRefusal, type Credit } from "./credits.ts";
 import { DATA_POLICY } from "./camelrun.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -19,7 +18,7 @@ export type TranscribeOptions = Parameters<BotHost["transcribe"]>[1];
  * for the day, never the bot's; or a self-healing replay (src/ops/heal-replay.ts), from the team's: no end user's credit,
  * within what the attempt has `left` (src/ops/healer.ts). `spent` hears each cost.
  */
-export type AiPayer = string | { bot: string; guild?: string | null; preview?: { owner: string }; heal?: { left(): number }; spent?(usd: number): void };
+export type AiPayer = string | { bot: string; preview?: { owner: string }; heal?: { left(): number }; spent?(usd: number): void };
 
 /** `ctx.ai`, `ctx.transcribe`, `ctx.images` and `ctx.decide` for a bot: what the dispatcher calls. */
 export interface Ai {
@@ -136,7 +135,6 @@ export interface AiOptions {
   db: pg.Pool;
   /** Each bot's camelRun spend per UTC day, but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
-  guestDailyUsd?: number;
   /** Each person's camel-builder budget per UTC day, as previews' AI tells them it is used (BUILDER_LIMITS by default). */
   previewDailyUsd?: number;
   /** The model every run uses (BOT_MODEL), whatever the bot asks for; camelRun's default without it. */
@@ -322,9 +320,7 @@ export class CamelRunAi implements Ai {
         used: previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd),
       };
     }
-    const guest = typeof payer !== "string" && await isGuestServer(db, bot, payer.guild, payer);
-    const bucket = guest ? guestBucket(bot) : botBucket(bot);
-    const [{ credit, out, since }, daily] = await Promise.all([botCreditNow(db, bot, Date.now(), bucket), guest ? this.options.guestDailyUsd ?? 1 : botDailyUsd(db, bot, dailyUsd)]);
+    const [{ credit, out, since }, daily] = await Promise.all([botCreditNow(db, bot), botDailyUsd(db, bot, dailyUsd)]);
     return {
       bot,
       credit,
@@ -334,10 +330,9 @@ export class CamelRunAi implements Ai {
         if (!(usd > 0)) return;
         spent?.(usd);
         await db.query(`
-          insert into bot_ai_spend (bot, day, usd, decide_usd, guest_usd) values ($1, (now() at time zone 'utc')::date, $2, $3, $4)
+          insert into bot_ai_spend (bot, day, usd, decide_usd) values ($1, (now() at time zone 'utc')::date, $2, $3)
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd,
-            decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd,
-            guest_usd = bot_ai_spend.guest_usd + excluded.guest_usd`, [bot, usd, decide ? usd : 0, guest && !decide ? usd : 0]);
+            decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
       },
       used: "This bot has used today's AI budget; it resets at midnight UTC",
     };
@@ -352,7 +347,7 @@ export class CamelRunAi implements Ai {
 
   /** camelRun refused a bot's call for credit: the bot may be out for the day (noteCreditRefusal). */
   private async creditRefusal(wallet: Wallet, error: unknown): Promise<void> {
-    if (wallet.since !== undefined) await noteCreditRefusal(this.options.db, wallet.bot, wallet.since, error, wallet.credit.bucket);
+    if (wallet.since !== undefined) await noteCreditRefusal(this.options.db, wallet.bot, wallet.since, error);
   }
 
   /** `ctx.transcribe`: camelRun's transcription (`transcriptions.create`) of an attachment's URL, its cost on the bot's day. */

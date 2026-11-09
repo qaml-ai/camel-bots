@@ -15,7 +15,6 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } fr
 import { Switch } from "@/components/ui/switch";
 import { ago } from "@/lib/time";
 import { whole } from "@/lib/usage";
-import { creditsOfCostUsd } from "@shared/paywall";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../chat/chat-store";
@@ -31,7 +30,7 @@ const serversKey = (bot: string) => ["bots", bot, "public-servers"] as const;
  * yet); on, the link, the other servers it's in, and New link. `fallback`: what the row showed before links existed,
  * shown when the server doesn't offer them. Its owner turns it on and off; editors see it.
  */
-export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id" | "name" | "guest">; owner: boolean; fallback: ReactNode }) {
+export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id" | "name">; owner: boolean; fallback: ReactNode }) {
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -130,18 +129,13 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
                   <ChevronRight aria-hidden className="size-3.5" />
                 </button>
               )}
-              {bot.guest ? (
-                <p className="text-[13px] text-muted-foreground">
-                  {t("Other servers used {used} of their {limit} credits of free AI today.", { used: whole(creditsOfCostUsd(bot.guest.usedUsd), locale), limit: whole(creditsOfCostUsd(bot.guest.dailyUsd), locale) })}
-                </p>
-              ) : null}
               </div>
               {owner ? <Button variant="grey" className={cn(small, "sm:ml-auto sm:self-start")} disabled={code.isPending} onClick={() => setAsking("code")}>{t("Replace link")}</Button> : null}
             </div>
           </>
         ) : null}
       </div>
-      <TurnOnDialog name={bot.name} guestUsd={bot.guest?.dailyUsd} open={asking === "on"} busy={turn.isPending} onConfirm={() => turn.mutate({ on: true })} onClose={() => setAsking(null)} />
+      <TurnOnDialog name={bot.name} open={asking === "on"} busy={turn.isPending} onConfirm={() => turn.mutate({ on: true })} onClose={() => setAsking(null)} />
       <TurnOffDialog name={bot.name} servers={found.servers} open={asking === "off"} busy={turn.isPending} onConfirm={(remove) => turn.mutate({ on: false, remove })} onClose={() => setAsking(null)} />
       <Confirm
         open={asking === "code"}
@@ -171,11 +165,14 @@ function Block({ title, line, children }: { title: string; line: string; childre
 }
 
 /** Before the link goes on: what turning it on means, in five lines. */
-function TurnOnDialog({ name, guestUsd, open, busy, onConfirm, onClose }: { name: string; guestUsd: number | undefined; open: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
-  const { t, locale } = useI18n();
+function TurnOnDialog({ name, open, busy, onConfirm, onClose }: { name: string; open: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+  const { t } = useI18n();
+  // Who pays for AI there (founder, 2026-11-09): the bot's own free AI a day, shared by all its servers, then its owner's
+  // credits, as for a bot on its own app.
   const lines = [
     t("Anyone who manages a Discord server can add it with your link."),
-    `${guestUsd !== undefined ? t("Other servers share {limit} credits of free AI a day, separate from yours.", { limit: whole(creditsOfCostUsd(guestUsd), locale) }) : t("Other servers share their own free AI each day, separate from yours.")} ${t("They never use your credits. Once that's used up, {name}'s AI stops there until the next day.", { name })}`,
+    t("AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.", { name }),
+    t("A popular bot can use up its free AI fast. What it does without AI costs nothing."),
     t("It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours."),
     t("Changes you publish go there too."),
     t("You can take it out of any server, or turn the link off."),

@@ -12,9 +12,9 @@ create table bot_public_links (
   changed_at timestamptz not null default now()
 );
 
--- Servers a bot was added to through its link: "other servers". Their events spend from the bot's guest AI bucket
--- (`guest:<bot>`), never its owner's credits, and they get only the capabilities their managers agreed to: the
--- permissions Discord returned when they added it (or granted later through the link), `permissions`. A row goes when
+-- Servers a bot was added to through its link: "other servers". Their AI spends from the bot's own day and then its
+-- owner's credits, as anywhere; they get only the capabilities their managers agreed to: the permissions Discord
+-- returned when they added it (or granted later through the link), `permissions`. A row goes when
 -- the bot leaves that server, and when its owner or an editor adds it there themselves (then it is theirs).
 create table bot_public_servers (
   bot text not null references app_bots (bot) on delete cascade,

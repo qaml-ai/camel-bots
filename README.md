@@ -57,7 +57,6 @@ npm start
 | `DISCORD_APP_GATEWAYS` | `on` or `off`: whether this node holds bring-your-own apps' gateway connections (default: the node holding shard 0). One node only. |
 | `CAMELRUN_API_KEY` | For `ctx.ai`, `ctx.transcribe`, `ctx.images` and agents; `CAMELRUN_URL` (default https://run.camelai.com), `AI_DAILY_USD` per bot (default 1). camelRun's end-user credits keep the bots' and camel-builder's daily budgets, configured on the tenant as each node starts ([src/app/credits.ts](src/app/credits.ts)): run dev nodes on a tenant of their own. |
 | `DECIDE_DAILY_USD` | Each bot's `ctx.decide` allowance per UTC day (default 0.25), before its normal AI budget. No owner override; this bucket never spends paid credits. |
-| `GUEST_DAILY_USD` | Each bot's free AI per UTC day for other servers (default 1). No owner overrides or paid credits. |
 | `CREDIT_SKUS` | Paid credits sold in Discord ([docs/paid-credits.md](docs/paid-credits.md)): `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>` (the plan's subscription SKU, type 5, not its group). Set, camelRun gets paid credits' markup and limits, purchases become credit ([src/app/purchases.ts](src/app/purchases.ts)) and the app offers them. Unset (the default), nothing changes; a malformed value stops the node. |
 | `PORT`, `HOST` | The node's server (default `0.0.0.0:8080`): `POST /interactions`, `/internal/*`, `/healthz`. |
 | `INTERNAL_URL` | How other nodes reach this one (default on ECS the task's private IPv4 from its metadata endpoint, elsewhere `http://<hostname>:<port>`). |

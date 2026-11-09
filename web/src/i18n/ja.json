@@ -2978,13 +2978,9 @@
   "In 1 other server": "ほかの1サーバーに参加中",
   "In {count} other servers": "ほかの{count}サーバーに参加中",
   "Replace link": "リンクを置き換える",
-  "Other servers used {used} of their {limit} credits of free AI today.": "ほかのサーバーは今日、無料AIの{limit}クレジットのうち{used}を使いました。",
   "Replace {name}'s link?": "{name}のリンクを置き換えますか？",
   "The old link stops working now. Servers that have {name} keep it.": "古いリンクはすぐに使えなくなります。{name}がいるサーバーではそのまま使えます。",
   "Anyone who manages a Discord server can add it with your link.": "Discordサーバーを管理している人なら、誰でもあなたのリンクで追加できます。",
-  "Other servers share {limit} credits of free AI a day, separate from yours.": "ほかのサーバーは、あなたの分とは別に、毎日{limit}クレジット分の無料AIを共有します。",
-  "Other servers share their own free AI each day, separate from yours.": "ほかのサーバーは、あなたの分とは別に、毎日専用の無料AIを共有します。",
-  "They never use your credits. Once that's used up, {name}'s AI stops there until the next day.": "あなたのクレジットは使いません。無料AIを使い切ると、ほかのサーバーでは翌日まで{name}のAIが止まります。",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "そこでもAPIキーなどのシークレットを使います。そのキーの費用や利用制限は、あなたの負担になります。",
   "Changes you publish go there too.": "公開した変更は、ほかのサーバーにも反映されます。",
   "You can take it out of any server, or turn the link off.": "どのサーバーからでも削除でき、リンクを無効にすることもできます。",
@@ -3036,5 +3032,7 @@
   "What's wrong?": "どんな問題がありますか？",
   "Tell us more (optional)": "詳しく教えてください（任意）",
   "Send report": "通報を送信",
-  "It's free for your server. To take it out, use {command} in its channel.": "あなたのサーバーでは無料で使えます。削除するには、ボットのチャンネルで{command}を使ってください。"
+  "It's free for your server. To take it out, use {command} in its channel.": "あなたのサーバーでは無料で使えます。削除するには、ボットのチャンネルで{command}を使ってください。",
+  "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "ほかのサーバーで使うAIは、{name}の毎日の無料AIから使われます。あなたのサーバーと共有です。その後は、あなたのクレジットを使います。",
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "人気のボットは無料AIをすぐに使い切ることがあります。AIを使わない機能は無料です。"
 }

@@ -2978,13 +2978,9 @@
   "In 1 other server": "Em 1 outro servidor",
   "In {count} other servers": "Em {count} outros servidores",
   "Replace link": "Substituir link",
-  "Other servers used {used} of their {limit} credits of free AI today.": "Hoje, os outros servidores usaram {used} dos seus {limit} créditos de IA grátis.",
   "Replace {name}'s link?": "Substituir o link de {name}?",
   "The old link stops working now. Servers that have {name} keep it.": "O link antigo para de funcionar agora. Os servidores que têm {name} continuam com ele.",
   "Anyone who manages a Discord server can add it with your link.": "Qualquer pessoa que gerencia um servidor do Discord pode adicioná-lo com seu link.",
-  "Other servers share {limit} credits of free AI a day, separate from yours.": "Os outros servidores compartilham {limit} créditos de IA grátis por dia, separados dos seus.",
-  "Other servers share their own free AI each day, separate from yours.": "Os outros servidores compartilham sua própria IA grátis a cada dia, separada da sua.",
-  "They never use your credits. Once that's used up, {name}'s AI stops there until the next day.": "Eles nunca usam seus créditos. Quando a IA grátis acaba, a IA de {name} para lá até o dia seguinte.",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "Ele usa seus segredos, como chaves de API, lá também. Qualquer custo ou limite dessas chaves é sua responsabilidade.",
   "Changes you publish go there too.": "As mudanças que você publicar também valem lá.",
   "You can take it out of any server, or turn the link off.": "Você pode removê-lo de qualquer servidor ou desativar o link.",
@@ -3036,5 +3032,7 @@
   "What's wrong?": "Qual é o problema?",
   "Tell us more (optional)": "Conte mais (opcional)",
   "Send report": "Enviar denúncia",
-  "It's free for your server. To take it out, use {command} in its channel.": "É grátis para seu servidor. Para removê-lo, use {command} no canal dele."
+  "It's free for your server. To take it out, use {command} in its channel.": "É grátis para seu servidor. Para removê-lo, use {command} no canal dele.",
+  "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "A IA que ele usa em outros servidores sai da IA grátis diária de {name}, dividida com os seus servidores. Depois, ele usa seus créditos.",
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "Um bot popular pode gastar a IA grátis rápido. O que ele faz sem IA não custa nada."
 }

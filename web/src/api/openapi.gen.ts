@@ -2492,11 +2492,6 @@ export interface components {
             name: string;
         };
         Bot: {
-            /** @description AI used today and the free amount for other servers; null when the bot has none */
-            guest: {
-                usedUsd: number;
-                dailyUsd: number;
-            } | null;
             id: string;
             /** @description Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there) */
             name: string;

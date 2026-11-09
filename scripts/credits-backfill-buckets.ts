@@ -4,7 +4,7 @@
 // camelRun started itself (a queued run, a worker's result, an answered card) spent from `default` and was refused.
 //
 // Lists the tenant's agents (GET /v1/agents) and picks each one's bucket from its key (bucketOfAgent): camel-builder
-// and its workers "builder", bots' agents "bot:<id>", guest agents (`cbg-…`) "guest:<id>", previews' "builder", the triage agent "triage"; anything else is
+// and its workers "builder", bots' agents "bot:<id>", previews' "builder", the triage agent "triage"; anything else is
 // left alone. With --apply, sets it (PATCH /v1/agents/:id/configuration { bucket }): the same bucket again changes
 // nothing, so it is safe to run twice. A dry run (the default) only counts.
 //

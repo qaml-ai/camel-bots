@@ -107,7 +107,7 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
         kind: "tool", bot, at: Date.now(), name, args: args ?? {},
         call: { id: context.idempotencyKey, agent: { name: agent, key }, turn: origin?.id ?? null },
         // A voice call's agent (key voice-<guild>) runs no turn of the bot's: its server is in its key.
-        guild: origin?.guild ?? (typeof identity.context.guild === "string" ? identity.context.guild : undefined) ?? /^voice-(\d{17,20})$/.exec(key)?.[1] ?? null, channel: origin?.channel ?? null, user: origin?.user_id ? { id: origin.user_id, name: origin.user_name ?? "" } : null,
+        guild: origin?.guild ?? /^voice-(\d{17,20})$/.exec(key)?.[1] ?? null, channel: origin?.channel ?? null, user: origin?.user_id ? { id: origin.user_id, name: origin.user_name ?? "" } : null,
       };
       const result = await config.dispatch(event);
       if (!result.ran) return failure(`The tool did not run: ${result.reason}`);

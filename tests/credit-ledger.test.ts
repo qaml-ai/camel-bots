@@ -6,7 +6,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
 import { CreditLedger, historyKind, resourceOf } from "../src/app/credit-ledger.ts";
-import { EndUserCredits, decideBucket, guestBucket } from "../src/app/credits.ts";
+import { EndUserCredits, decideBucket } from "../src/app/credits.ts";
 import { migrate } from "../src/db.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -159,24 +159,4 @@ test("GET /api/credits: the signed-in person's own ledger; week by day; a bad ra
   user = "bo";
   assert.equal((await (await get("/api/credits")).json()).history.rows.length, 0, "Bo sees none of Ana's");
   assert.equal((await (await api({})(new Request("https://bots.example/api/credits")))!).status, 503);
-});
-
-
-test("guest pools stay with their bot, including hashed ids and owners whose buckets need several reads", async () => {
-  await db.query("insert into users (id, name) values ('many', 'Many bots')");
-  const ids = Array.from({ length: 18 }, (_, i) => i === 17 ? "b".repeat(128) : `many-${i}`);
-  for (const bot of ids) {
-    await db.query("insert into app_bots (bot, owner) values ($1, 'many')", [bot]);
-    await db.query("insert into discord_bots (bot, name) values ($1, $2)", [bot, bot === ids[17] ? "long" : bot]);
-    await db.query("insert into bot_public_servers (bot, guild) values ($1, 'guest')", [bot]);
-  }
-  const bucket = guestBucket(ids[17]!);
-  camelRun.charge("many", bucket, 100_000, Date.now(), "response");
-  const view = await ledger.view("many");
-  assert.equal(view.pools.length, 37);
-  assert.equal(view.today!.pools.length, 37, "all 55 buckets are read in batches of at most 50");
-  assert.equal(view.pools.find(pool => pool.id === bucket)?.name, "long in other servers");
-  assert.equal(view.today!.pools.find(pool => pool.pool === bucket)?.usedCredits, 17.5);
-  assert.ok(view.spend!.rows.some(row => row.pool === bucket && row.resource === "ai"));
-  assert.ok(view.days.some(row => row.pool === bucket));
 });

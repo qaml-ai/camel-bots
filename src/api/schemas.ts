@@ -226,10 +226,7 @@ export const BotSafetyLimits = SafetyLimitsInput.extend({
 export const Webhook = z.object({ name: z.string(), url: z.string() }).meta({ id: "Webhook" });
 export const NewWebhook = z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/) }).meta({ id: "NewWebhook" });
 
-export const GuestBudget = z.object({ usedUsd: z.number(), dailyUsd: z.number() }).nullable().describe("AI used today and the free amount for other servers; null when the bot has none");
-
 export const Bot = z.object({
-  guest: GuestBudget,
   id: z.string(),
   name: z.string().describe("Its handle, unique among the user's bots: on the camel app its slash command (`/mochi`), chosen by the user; under its own app made from the app's name (show `app.name` there)"),
   description: z.string(), avatarEmoji: z.string(),

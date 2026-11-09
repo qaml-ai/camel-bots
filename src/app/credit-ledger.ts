@@ -21,7 +21,7 @@
  */
 import type pg from "pg";
 import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
-import { BUILDER_BUCKET, botBucket, guestBucket, decideBucket, type EndUserCredits } from "./credits.ts";
+import { BUILDER_BUCKET, botBucket, decideBucket, type EndUserCredits } from "./credits.ts";
 import { CREDIT_MICRO_USD } from "./credit-skus.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
 import { creditsForecast, type CreditsForecast } from "../shared/credits-forecast.ts";
@@ -29,7 +29,7 @@ import { creditsForecast, type CreditsForecast } from "../shared/credits-forecas
 /** The web app's Credits page: where the Discord DMs that speak of credits send people. */
 export const creditsPageUrl = (publicUrl: string) => new URL("/credits", publicUrl).toString();
 
-/** Buckets camelRun reads in one GET /v1/end-users/{id}: camel-builder's, then each bot's, its decisions' and its other servers'. */
+/** Buckets camelRun reads in one GET /v1/end-users/{id}: camel-builder's, then each bot's and its decisions'. */
 const MAX_BUCKETS = 50;
 const TODAY_CACHE_MS = 30_000;
 const TODAY_CACHE_SIZE = 5_000;
@@ -71,7 +71,7 @@ const freeCredits = (raw: number) => Math.round(creditsOfCostUsd(raw / 1e6) * 10
 const paidCredits = (charged: number) => Math.round(charged / CREDIT_MICRO_USD * 100) / 100;
 const iso = (ms: number) => new Date(ms).toISOString();
 
-const bucketsOf = (bots: { bot: string; guest: boolean }[]) => [BUILDER_BUCKET, ...bots.flatMap(bot => [botBucket(bot.bot), decideBucket(bot.bot), ...(bot.guest ? [guestBucket(bot.bot)] : [])])];
+const bucketsOf = (bots: { bot: string }[]) => [BUILDER_BUCKET, ...bots.flatMap(bot => [botBucket(bot.bot), decideBucket(bot.bot)])].slice(0, MAX_BUCKETS);
 
 /** Today's free spend includes the amounts held by calls in flight. */
 function freeOf(user: EndUser, bucket: string) {
@@ -130,7 +130,7 @@ export function resourceOf(entry: Pick<EndUserLedgerEntry, "bucket" | "metadata"
 function poolOf(bucket: string | null | undefined, decides: ReadonlyMap<string, string>): string | null {
   if (!bucket) return null;
   if (bucket === BUILDER_BUCKET) return BUILDER_BUCKET;
-  if (bucket.startsWith("bot:") || bucket.startsWith("guest:")) return bucket;
+  if (bucket.startsWith("bot:")) return bucket;
   if (bucket.startsWith("decide:")) return decides.get(bucket) ?? null;
   return null;
 }
@@ -146,21 +146,12 @@ export class CreditLedger {
 
   /** The person's bots (deleted ones named by what camelRun still has), their agents, and their decisions' buckets. */
   private async owned(owner: string, withAgents = true) {
-    const { rows: bots } = await this.db.query<{ bot: string; name: string | null; guest: boolean }>(
-      "select b.bot, d.name, exists(select 1 from bot_public_servers g where g.bot = b.bot) as guest from app_bots b left join discord_bots d on d.bot = b.bot where b.owner = $1 order by b.created_at", [owner]);
+    const { rows: bots } = await this.db.query<{ bot: string; name: string | null }>(
+      "select b.bot, d.name from app_bots b left join discord_bots d on d.bot = b.bot where b.owner = $1 order by b.created_at", [owner]);
     const ids = bots.map(row => row.bot);
     const { rows: agents } = withAgents && ids.length ? await this.db.query<{ agent_id: string }>("select agent_id from bot_agents where bot = any($1)", [ids]) : { rows: [] };
     const decides = new Map(bots.map(row => [decideBucket(row.bot), botBucket(row.bot)]));
     return { bots, agents: new Set(agents.map(row => row.agent_id)), decides };
-  }
-
-  /** camelRun takes at most 50 buckets per read. Keep every bot's pools when an owner has more. */
-  private async readBuckets(owner: string, buckets: string[]): Promise<EndUser> {
-    const pages = [];
-    for (let at = 0; at < buckets.length; at += MAX_BUCKETS) pages.push(await this.credits.get(owner, buckets.slice(at, at + MAX_BUCKETS)));
-    const first = pages[0]!;
-    if (pages.some(page => page.today.day !== first.today.day)) throw new Error("Credit reads crossed midnight");
-    return { ...first, today: { ...first.today, buckets: pages.flatMap(page => page.today.buckets) } };
   }
 
   /** The rail, menu and low-credit DM share one read per owner for 30 seconds, never across midnight. */
@@ -184,14 +175,14 @@ export class CreditLedger {
     const { bots } = await this.owned(owner, false);
     const buckets = bucketsOf(bots);
     const [user, usage] = await Promise.all([
-      this.readBuckets(owner, buckets).catch(() => null),
+      this.credits.get(owner, buckets).catch(() => null),
       this.credits.camelRun.endUserUsage(owner, { from, to: now, step: "hour" }).catch(() => null),
     ]);
     // Missing data is unread, never a zero balance or a reassuring forecast.
     if (!user || user.today.day !== day) return { day, resetsAt, balance: null, pools: [], pace: null, forecast: null, low: false };
     const pools: CreditsToday["pools"] = [];
     for (const pool of buckets) {
-      if (pool !== BUILDER_BUCKET && !pool.startsWith("bot:") && !pool.startsWith("guest:")) continue;
+      if (pool !== BUILDER_BUCKET && !pool.startsWith("bot:")) continue;
       const free = freeOf(user, pool);
       if (free) pools.push({ pool, ...free });
     }
@@ -215,18 +206,14 @@ export class CreditLedger {
     const range = options.range ?? "day";
     const { bots, agents, decides } = await this.owned(owner);
     const pools = new Map<string, Pool>([[BUILDER_BUCKET, { id: BUILDER_BUCKET, kind: "builder", name: "camel-builder", deleted: false }]]);
-    const guestNames = new Map(bots.map(bot => [guestBucket(bot.bot), `${bot.name ?? bot.bot} in other servers`]));
-    for (const bot of bots) {
-      pools.set(botBucket(bot.bot), { id: botBucket(bot.bot), kind: "bot", name: bot.name ?? bot.bot, deleted: false });
-      if (bot.guest) pools.set(guestBucket(bot.bot), { id: guestBucket(bot.bot), kind: "bot", name: guestNames.get(guestBucket(bot.bot))!, deleted: false });
-    }
+    for (const bot of bots) pools.set(botBucket(bot.bot), { id: botBucket(bot.bot), kind: "bot", name: bot.name ?? bot.bot, deleted: false });
     const named = (pool: string) => {
-      if (!pools.has(pool)) pools.set(pool, { id: pool, kind: "bot", name: guestNames.get(pool) ?? (pool.startsWith("guest:") ? "A deleted bot in other servers" : "A deleted bot"), deleted: !guestNames.has(pool) });
+      if (!pools.has(pool)) pools.set(pool, { id: pool, kind: "bot", name: "A deleted bot", deleted: true });
     };
 
     const buckets = bucketsOf(bots);
     const [user, days, history, spend] = await Promise.all([
-      this.readBuckets(owner, buckets).catch(() => null),
+      this.credits.get(owner, buckets).catch(() => null),
       this.credits.days(owner, { limit: 31 }).catch(() => null),
       this.history(owner, options.before),
       this.spend(owner, range, now, agents, decides).catch(() => null),

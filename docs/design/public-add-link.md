@@ -3,8 +3,10 @@
 Status: approved by the founder on 2026-11-09 ("full steam ahead"), being built. Facts checked against main at
 `b78ff8e7` and PR #738 (merged since), which added the "Let people use {name}" row to Settings.
 
-Decided: option B below; other servers get $1 of free AI a day per bot (`GUEST_DAILY_USD`); the owner's name never
-shows to strangers; on for everyone at merge (a merged feature is on), with `PUBLIC_LINKS=off` as the rollback.
+Decided: option B below. AI in other servers spends like anywhere else: the bot's one $1 of free AI a day (`bot:<id>`),
+shared by all its servers, then its owner's credits, then refused, as for a bot on its own app; no separate budget
+for other servers (founder: "$1 period, no per server"; a guest bucket was built, then dropped). The owner's name
+never shows to strangers. On for everyone at merge (a merged feature is on), with `PUBLIC_LINKS=off` as the rollback.
 
 In usability tests every owner's real goal was "post one link so strangers add my bot". A bot on its own Discord app
 has that link. A bot on Camel's app doesn't, and the honest answer today is "set up your own app".
@@ -59,10 +61,11 @@ Afterwards the server's managers use what exists: `/camel remove`, server settin
   it, as with Editors.
 - **It needs a live bot**, a released version: a stranger's add binds, and never publishes the draft the way
   `bots.add` does. **It also needs per-server storage**, so one server's data never shows in another.
-- **Turning it on says, once:** other servers get their own free AI each day and never use your credits, your bot's
-  secrets (API keys) work there too, and publishing updates it there too.
+- **Turning it on says, once:** AI it uses in other servers comes out of its free AI each day, shared with your
+  servers, then your credits; a popular bot can use up its free AI fast, and what it does without AI costs nothing;
+  its secrets (API keys) work there too; and publishing updates it there too.
 - **Other servers** is a list with each server's picture, name, members, who added it (their Discord name) and when,
-  people who used it this week, and AI used today. **Remove** takes the bot out and keeps it out of that server.
+  and people who used it this week. **Remove** takes the bot out and keeps it out of that server.
 - **Notices.** "mochi was added to Cool Server (1,240 members)" comes as a DM for the first few servers, then as one
   line a day (owner notices). The publish card says "Goes live in 12 other servers too."
 - **Off again:** the link stops at once, and it asks whether to remove the bot from the other servers too (default:
@@ -71,23 +74,18 @@ Afterwards the server's managers use what exists: `/camel remove`, server settin
 
 ## 3. Abuse and cost limits
 
-**AI cost.** With one bucket, a public bot in a busy server would use the owner's $1 by morning, then their bought
-credits, and their own server would go quiet. So:
+**AI cost.** Decided: no budget of its own for other servers. A bot's AI spends from `bot:<id>` wherever it runs: its
+$1 of free AI a day, shared by all its servers, then its owner's credits, then refused, as a bot on its own app does
+today (docs/credits-handoff.md). So:
 
-- Events from servers the owner or an editor didn't add spend from a second bucket, `guest:<id>`. Its free amount is
-  `GUEST_DAILY_USD` (proposed: $1) and its paid limit is 0, so other servers never spend the owner's credits. The
-  owner's servers keep `bot:<id>`. This copies `decide:*` today ($0.25, paid limit 0) and is camelRun configuration
-  only (`allowances()`, `paidSettings()`).
-- What it costs us is at most the guest amount per public bot a day. A bot at that ceiling every day costs about $30 a
-  month, and 100 of them about $3,000. With the month projected at $6.8k, the $10k cap needs raising before many public
-  bots are busy. `camelrun_spend` already warns at 50% and alerts at 80%.
-- One catch: agents and voice sessions take their bucket when they are made, and runs camelRun starts itself use it.
-  A bot's agents and voice calls in other servers need their own, made with the guest bucket. Otherwise they bill
-  `bot:<id>`.
-- When guest AI runs out, AI calls in other servers fail as they do at any budget line. The owner notice says
-  "used today's free AI for other servers".
-- Later, if owners ask, a "Let other servers use my credits" switch. It needs a per-person paid limit per bucket in
-  camelRun (Miguel).
+- What it costs us is bounded as now: at most $1 of free AI a day per bot, however many servers it's in. Past that,
+  the owner pays, at cost +75%.
+- The owner carries the risk of a popular bot. The turn-on dialog says so: AI in other servers comes from the same
+  free AI, then their credits, and a popular bot can use it up fast. What a bot does without AI costs nothing.
+- Considered and dropped: a second bucket, `guest:<id>`, with its own free amount and paid limit 0, so other servers
+  could never spend the owner's credits or starve their own servers. It cost us up to $1 more a day per busy public
+  bot, and needed guest agents and voice sessions. The founder chose one $1 a bot ("If they use AI features, then
+  they should have to pay us for that").
 
 **Destructive bots.**
 
@@ -114,7 +112,7 @@ your server." Own-app bots are the same, but it should be said.
 
 **Load.** Big servers' messages share the gateway, the inbox (#552) and the shared app's 50 REST calls a second.
 There's no cap on servers per bot in v1 (AGENTS.md: a new limit only for an observed problem or a real platform
-risk). The guest bucket bounds the cost. Watch `events_7d` and `heard_7d` in the `servers` tool.
+risk). The bot's one daily free amount bounds our cost. Watch `events_7d` and `heard_7d` in the `servers` tool.
 
 ## 4. What changes server-side
 
@@ -124,10 +122,10 @@ risk). The guest bucket bounds the cost. Watch `events_7d` and `heard_7d` in the
 | Callback | A `use` branch in `/auth/install/callback`: exchange, the checks in step 4, `bots.bind` (never `bots.add`), `recordInstall` with via `public`, `directory.guildInstalled`, and the pick page with a `use` claim. |
 | Bindings | `discord_bindings` gets `added_by` (Discord id), `added_public` and `granted` (capabilities at add). New `bot_blocked_servers` (bot, guild) for Remove. |
 | Host | In public servers, the capability check also needs `granted`, and Safety limits stay at their defaults. |
-| Credits | A `guest:*` allowance and paid limit 0. The bucket is picked per event from the binding. Guest-keyed agents and voice sessions. `bot_ai_spend.guest_usd` for the dashboard. |
+| Credits | None: other servers spend from the bot's `bot:<id>` like its own. |
 | API | `PUT` and `DELETE /api/bots/:id/public` (owner only), `POST /api/bots/:id/public/code`, `GET /api/bots/:id/servers` with other servers, and Remove (unbind and block). |
 | Discord | `/camel add` autocomplete also lists bots already in the server. |
-| Notices, ops | Owner notices: added to a server, guest AI used. Funnel events `public_link` (view, add, done) and sign-ups with ref `bot-<id>`. The kill switch. |
+| Notices, ops | Owner notices: added to a server. Funnel events `public_link` (view, add, done) and sign-ups with ref `bot-<id>`. The kill switch. |
 | Web | The switch and link in "Let people use", Other servers, the publish card's line. On Camel's app the row stops saying "Only you can add". |
 
 ## 5. Options
@@ -135,11 +133,10 @@ risk). The guest bucket bounds the cost. Watch `events_7d` and `heard_7d` in the
 | Option | For | Against |
 |---|---|---|
 | **A. Keep "set up its own app"** (today) | Nothing to build. Discord holds the owner's app responsible, not camelBot. | Every tester's goal ends in Discord's Developer Portal. Most owners on Camel's app won't go there, so their bots don't spread. An own-app bot posted publicly already spends the owner's one bucket, so the cost problem is there too. |
-| **B. Public link on Camel's app, open to anyone** (this doc) | One link, one Discord screen, no account for strangers. Mostly reuse: the install callback, pick page, bindings, `/camel remove`, server settings, per-server storage, rewards. The page is the first tracked path from a bot to a new maker. | camelBot answers to Discord for every public bot. A new bucket and per-server consent to build. Up to the guest amount a day per public bot. About two PRs (server, web). |
+| **B. Public link on Camel's app, open to anyone** (this doc) | One link, one Discord screen, no account for strangers. Mostly reuse: the install callback, pick page, bindings, `/camel remove`, server settings, per-server storage, rewards. The page is the first tracked path from a bot to a new maker. | camelBot answers to Discord for every public bot. Per-server consent to build. A popular public bot uses its owner's free AI and credits. About two PRs (server, web). |
 | **C. B, with the owner approving each server** | Owners see every server first, and a bad bot spreads slower. | The stranger finishes Discord's screen, then waits. Owners at school answer hours later. More states (waiting, expired, refused). Not what testers asked for. It could be an "Ask me first" setting on B later. |
 | **D. Make own-app setup easier instead** (a guided "Get a public link" that checks each Developer Portal step) | No shared-app risk, and the bot has its own name everywhere. | Still about ten minutes in the Developer Portal and a token to handle, so it helps the few who start. Worth doing anyway for bots that outgrow Camel's app. |
 
-**Recommendation: B.** Put the guest bucket and per-server consent in the first version, not later, and set no cap
-on servers. (Proposed: team first behind a flag. Decided: on at merge, `PUBLIC_LINKS=off` to roll back.) Measure link
-views, adds, bots used within 7 days of an add, guest AI spend, reports, and new makers from `bot-<id>`. Later the
-same guest rule could cover own-app bots that joined servers through their public invite (`Binding.joined`).
+**Recommendation: B.** Put per-server consent in the first version, not later, and set no cap on servers. (Proposed: team first behind a flag. Decided: on at merge, `PUBLIC_LINKS=off` to roll back.) Measure link
+views, adds, bots used within 7 days of an add, public bots' AI spend and paid spend, reports, and new makers from
+`bot-<id>`.

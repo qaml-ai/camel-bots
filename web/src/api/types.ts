@@ -614,8 +614,6 @@ export const botSchema = z.object({
   madeWith: madeWithSchema.optional(),
   /** A shared bot: the signed-in person's (`owner`) or someone else's they work on (`collaborator`); absent when nobody shared it. */
   sharing: z.object({ role: z.enum(["owner", "collaborator"]), owner: z.string(), ownerName: z.string().nullable() }).optional(),
-  /** AI used today and the free amount for other servers (servers added through its link): null when it has none. */
-  guest: z.object({ usedUsd: z.number(), dailyUsd: z.number() }).nullable().optional(),
 });
 export type Bot = z.output<typeof botSchema>;
 /** Whether the signed-in person works on someone else's shared bot: what only its owner may do is hidden from them. */

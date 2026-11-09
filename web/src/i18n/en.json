@@ -2978,13 +2978,9 @@
   "In 1 other server": "In 1 other server",
   "In {count} other servers": "In {count} other servers",
   "Replace link": "Replace link",
-  "Other servers used {used} of their {limit} credits of free AI today.": "Other servers used {used} of their {limit} credits of free AI today.",
   "Replace {name}'s link?": "Replace {name}'s link?",
   "The old link stops working now. Servers that have {name} keep it.": "The old link stops working now. Servers that have {name} keep it.",
   "Anyone who manages a Discord server can add it with your link.": "Anyone who manages a Discord server can add it with your link.",
-  "Other servers share {limit} credits of free AI a day, separate from yours.": "Other servers share {limit} credits of free AI a day, separate from yours.",
-  "Other servers share their own free AI each day, separate from yours.": "Other servers share their own free AI each day, separate from yours.",
-  "They never use your credits. Once that's used up, {name}'s AI stops there until the next day.": "They never use your credits. Once that's used up, {name}'s AI stops there until the next day.",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.",
   "Changes you publish go there too.": "Changes you publish go there too.",
   "You can take it out of any server, or turn the link off.": "You can take it out of any server, or turn the link off.",
@@ -3036,5 +3032,7 @@
   "What's wrong?": "What's wrong?",
   "Tell us more (optional)": "Tell us more (optional)",
   "Send report": "Send report",
-  "It's free for your server. To take it out, use {command} in its channel.": "It's free for your server. To take it out, use {command} in its channel."
+  "It's free for your server. To take it out, use {command} in its channel.": "It's free for your server. To take it out, use {command} in its channel.",
+  "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.",
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "A popular bot can use up its free AI fast. What it does without AI costs nothing."
 }

@@ -2978,13 +2978,9 @@
   "In 1 other server": "1 दूसरे सर्वर में",
   "In {count} other servers": "{count} दूसरे सर्वरों में",
   "Replace link": "लिंक बदलें",
-  "Other servers used {used} of their {limit} credits of free AI today.": "दूसरे सर्वरों ने आज अपने {limit} क्रेडिट की मुफ़्त AI में से {used} इस्तेमाल किए।",
   "Replace {name}'s link?": "{name} का लिंक बदलें?",
   "The old link stops working now. Servers that have {name} keep it.": "पुराना लिंक अभी काम करना बंद कर देगा। जिन सर्वरों में {name} है, उनमें यह बना रहेगा।",
   "Anyone who manages a Discord server can add it with your link.": "जो भी Discord सर्वर मैनेज करता है, वह आपके लिंक से इसे जोड़ सकता है।",
-  "Other servers share {limit} credits of free AI a day, separate from yours.": "दूसरे सर्वर रोज़ {limit} क्रेडिट की मुफ़्त AI साझा करते हैं, जो आपकी मुफ़्त AI से अलग है।",
-  "Other servers share their own free AI each day, separate from yours.": "दूसरे सर्वर हर दिन अपनी मुफ़्त AI साझा करते हैं, जो आपकी मुफ़्त AI से अलग है।",
-  "They never use your credits. Once that's used up, {name}'s AI stops there until the next day.": "वे कभी आपके क्रेडिट इस्तेमाल नहीं करते। मुफ़्त AI खत्म होने पर, वहाँ {name} की AI अगले दिन तक रुक जाती है।",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "यह वहाँ भी अपने secrets, जैसे API key, इस्तेमाल करता है। उन key की कोई भी लागत या सीमा आपकी ज़िम्मेदारी है।",
   "Changes you publish go there too.": "आप जो बदलाव पब्लिश करते हैं, वे वहाँ भी लागू होते हैं।",
   "You can take it out of any server, or turn the link off.": "आप इसे किसी भी सर्वर से हटा सकते हैं या लिंक बंद कर सकते हैं।",
@@ -3036,5 +3032,7 @@
   "What's wrong?": "क्या समस्या है?",
   "Tell us more (optional)": "हमें और बताएँ (वैकल्पिक)",
   "Send report": "रिपोर्ट भेजें",
-  "It's free for your server. To take it out, use {command} in its channel.": "यह आपके सर्वर के लिए मुफ़्त है। इसे हटाने के लिए, इसके चैनल में {command} इस्तेमाल करें।"
+  "It's free for your server. To take it out, use {command} in its channel.": "यह आपके सर्वर के लिए मुफ़्त है। इसे हटाने के लिए, इसके चैनल में {command} इस्तेमाल करें।",
+  "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "दूसरे सर्वरों में यह जो AI इस्तेमाल करता है, वह {name} की रोज़ की मुफ़्त AI से आती है, जो आपके सर्वरों के साथ साझा है। उसके बाद, यह आपके क्रेडिट इस्तेमाल करता है।",
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "लोकप्रिय बॉट अपनी मुफ़्त AI जल्दी खत्म कर सकता है। AI के बिना यह जो करता है, उसकी कोई कीमत नहीं।"
 }

@@ -14,7 +14,7 @@ test("Settings: turn on mochi's link after reading what it means, copy it, then 
   await expect(toggle).not.toBeChecked();
   await toggle.click();
   const ask = page.getByRole("alertdialog", { name: "Let anyone add mochi?" });
-  await expect(ask).toContainText("They never use your credits");
+  await expect(ask).toContainText("After that, it uses your credits.");
   await expect(ask).toContainText("Any cost or limit on those keys is yours.");
   await ask.getByRole("button", { name: "Turn on" }).click();
   await expect(toggle).toBeChecked();
@@ -33,7 +33,6 @@ test("Settings: other servers are searchable and paged; Remove asks first; Repla
   await page.goto("/bots/bot_mochi?mock=seeded&fast&mockPublic=mochi&mockPublicServers=120");
   await page.getByRole("tab", { name: "Settings" }).click();
   const row = page.locator("#let-people-use");
-  await expect(row).toContainText("Other servers used 40 of their 175 credits of free AI today.");
   await row.getByRole("button", { name: "In 120 other servers" }).click();
   const list = page.getByRole("dialog", { name: "Other servers" });
   await expect(list.getByRole("listitem")).toHaveCount(50);

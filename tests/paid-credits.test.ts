@@ -73,7 +73,7 @@ test("CREDIT_SKUS: four products by SKU id, or off; anything malformed stops the
 
 test("paid on, camelRun gets the markup, no daily limit and bucket limits; with CREDIT_SKUS unset, those are left as they were", async () => {
   const settings = camelRun.credits.settings;
-  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0, "guest:*": 0 }]);
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);
   Object.assign(settings, { markupBps: 0, dailyLimit: 5_000_000, bucketLimits: {} });
   const calls = camelRun.calls.length;
   await creditsOf().configure();
@@ -81,7 +81,7 @@ test("paid on, camelRun gets the markup, no daily limit and bucket limits; with 
   assert.deepEqual(Object.keys(put.body).sort(), ["allowances", "enabled"]);
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [0, 5_000_000, {}]);
   await credits.configure();
-  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0, "guest:*": 0 }]);
+  assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);
 
   // The gateway: purchase events go to `purchases` when there is one, else nowhere.
   const seen: string[] = [];

@@ -7370,23 +7370,6 @@
       "Bot": {
         "type": "object",
         "properties": {
-          "guest": {
-            "nullable": true,
-            "description": "AI used today and the free amount for other servers; null when the bot has none",
-            "type": "object",
-            "properties": {
-              "usedUsd": {
-                "type": "number"
-              },
-              "dailyUsd": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "usedUsd",
-              "dailyUsd"
-            ]
-          },
           "id": {
             "type": "string"
           },
@@ -7612,7 +7595,6 @@
           }
         },
         "required": [
-          "guest",
           "id",
           "name",
           "description",
