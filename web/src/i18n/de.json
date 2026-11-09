@@ -2435,7 +2435,6 @@
   "Its profile": "Sein Profil",
   "Its own profile everywhere: picture, About me and status. Camel adds a short “Made with camelAI” line to its About me.": "Überall sein eigenes Profil: Bild, About me und Status. Camel fügt dem Bereich About me eine kurze Zeile „Made with camelAI“ hinzu.",
   "Letting others add it": "Anderen das Hinzufügen erlauben",
-  "Only you can add it to servers. It can't be listed in Discord's App Directory.": "Nur du kannst ihn zu Servern hinzufügen. Er kann nicht im Discord App Directory gelistet werden.",
   "Anyone with its link can add it to a server they manage (camel-builder can give you the link), unless you turn off Public Bot on Discord's developer site. You can also apply to list it in Discord's App Directory.": "Jeder mit dem Link kann ihn zu einem Server hinzufügen, den die Person verwaltet (camel-builder kann dir den Link geben), sofern du Public Bot nicht auf der Discord-Entwicklerseite deaktivierst. Du kannst auch beantragen, ihn im Discord App Directory zu listen.",
   "Setting it up": "Einrichtung",
   "Nothing to set up or look after.": "Nichts einzurichten oder zu warten.",

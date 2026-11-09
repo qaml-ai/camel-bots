@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Lock, Plus, TriangleAlert, X } from "lucide-react";
+import { Lock, Plus, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
@@ -9,6 +9,7 @@ import { api, type Bot } from "@/api";
 import type { BotActivity, BotInvite, BotSecret, BotSharing } from "@/api/types";
 import { errorText, keys, useMe } from "@/api/queries";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
+import { ModalX, modalHead } from "@/components/discord/modal-x";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -334,17 +335,6 @@ function Face({ id, name, url, muted = false }: { id: string; name: string; url?
   );
 }
 
-/** The modal's ×, as Discord's: 24px, in its softer grey, brighter on hover. */
-function ModalX() {
-  const { t } = useI18n();
-  return (
-    <DialogClose className="absolute top-4 right-4 grid size-8 place-items-center rounded-sm text-dc-subtle transition-colors hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-sm:top-3 max-sm:right-3">
-      <X aria-hidden className="size-6" />
-      <span className="sr-only">{t("Close")}</span>
-    </DialogClose>
-  );
-}
-
 /**
  * Add an editor, Discord's small modal: their Discord username, then the link for them (`adding.made`: a row's New
  * link opens it there). The link is shown once (the server keeps only its hash); closed without copying, the row's New
@@ -390,8 +380,6 @@ function AddEditorDialog({ bot, adding, onClose, returnFocus, secrets, onMade, o
     </Dialog>
   );
 }
-
-const modalHead = "px-6 pt-[22px] pr-[56px] max-sm:px-4 max-sm:pt-5 max-sm:pr-12";
 
 function AddEditorSteps({ bot, start, secrets, onMade, onDone, onSecrets }: { bot: Bot; start: Adding; secrets: BotSecret[]; onMade: () => void; onDone: () => void; onSecrets: () => void }) {
   const { t, locale } = useI18n();

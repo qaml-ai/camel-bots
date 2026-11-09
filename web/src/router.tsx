@@ -303,6 +303,21 @@ const joinBot = createRoute({
   },
 });
 
+// A bot's link anyone can post (docs/design/public-add-link.md): no sign-in, for whoever follows it.
+const PublicBotPage = lazy(() => import("@/pages/public-bot-page").then((module) => ({ default: module.PublicBotPage })));
+const publicBot = createRoute({
+  getParentRoute: () => root,
+  path: "/b/$code",
+  component: function PublicBot() {
+    const { code } = publicBot.useParams();
+    return (
+      <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+        <PublicBotPage code={code} />
+      </Suspense>
+    );
+  },
+});
+
 // The team's dashboard (OPS_MCP_USERS only): not in the app's navigation, only its address and the team's account menu.
 const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ default: module.OpsPage })));
 const ops = createRoute({
@@ -420,7 +435,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

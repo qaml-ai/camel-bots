@@ -1,7 +1,10 @@
 # A link anyone can post, for bots on Camel's app
 
-Status: proposal, 2026-11-09. Nothing here is built. Facts checked against main at `b78ff8e7` and PR #738 (open), which
-added the "Let people use {name}" row to Settings.
+Status: approved by the founder on 2026-11-09 ("full steam ahead"), being built. Facts checked against main at
+`b78ff8e7` and PR #738 (merged since), which added the "Let people use {name}" row to Settings.
+
+Decided: option B below; other servers get $1 of free AI a day per bot (`GUEST_DAILY_USD`); the owner's name never
+shows to strangers; on for everyone at merge (a merged feature is on), with `PUBLIC_LINKS=off` as the rollback.
 
 In usability tests every owner's real goal was "post one link so strangers add my bot". A bot on its own Discord app
 has that link. A bot on Camel's app doesn't, and the honest answer today is "set up your own app".
@@ -136,7 +139,7 @@ risk). The guest bucket bounds the cost. Watch `events_7d` and `heard_7d` in the
 | **C. B, with the owner approving each server** | Owners see every server first, and a bad bot spreads slower. | The stranger finishes Discord's screen, then waits. Owners at school answer hours later. More states (waiting, expired, refused). Not what testers asked for. It could be an "Ask me first" setting on B later. |
 | **D. Make own-app setup easier instead** (a guided "Get a public link" that checks each Developer Portal step) | No shared-app risk, and the bot has its own name everywhere. | Still about ten minutes in the Developer Portal and a token to handle, so it helps the few who start. Worth doing anyway for bots that outgrow Camel's app. |
 
-**Recommendation: B.** Ship it to the team first, behind a flag (docs/operations/staged-rollouts.md), then to everyone.
-Put the guest bucket and per-server consent in the first version, not later, and set no cap on servers. Measure link
+**Recommendation: B.** Put the guest bucket and per-server consent in the first version, not later, and set no cap
+on servers. (Proposed: team first behind a flag. Decided: on at merge, `PUBLIC_LINKS=off` to roll back.) Measure link
 views, adds, bots used within 7 days of an add, guest AI spend, reports, and new makers from `bot-<id>`. Later the
 same guest rule could cover own-app bots that joined servers through their public invite (`Binding.joined`).

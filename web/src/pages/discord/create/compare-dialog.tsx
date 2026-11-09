@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { Check, ChevronDown, KeyRound, Link as LinkIcon, Lock } from "lucide-react";
+import { Check, ChevronDown, KeyRound, Link as LinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CamelBotProfile } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -113,8 +113,8 @@ function rows(who: Who, kind: KindInfo): Row[] {
       label: "Letting others add it",
       camel: [
         <Chip>
-          <Lock />  <T source={"Only you"} /></Chip>,
-        "Only you can add it to servers. It can't be listed in Discord's App Directory.",
+          <LinkIcon />  <T source={"Its link"} /></Chip>,
+        "Turn on its link in Settings, and anyone can add it to a server they manage. It can't be listed in Discord's App Directory.",
       ],
       own: [
         <Chip>

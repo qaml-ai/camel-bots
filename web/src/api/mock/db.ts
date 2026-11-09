@@ -205,6 +205,8 @@ export function botView(state: MockState, bot: StoredBot): Bot {
     ...(mockMadeWith(bot.id) ? { madeWith: mockMadeWith(bot.id) } : {}),
     // Shared in the mock (./sharing): with ?mockShared=<id>, or once shared on its page.
     ...(mockSharingOf(bot.id) ? { sharing: mockSharingOf(bot.id) } : {}),
+    // In other servers through its link (./public-links): ?mockPublic=<name> shows a day's guest AI.
+    ...(new URLSearchParams(window.location.search).get("mockPublic") === bot.name ? { guest: { usedUsd: 0.23, dailyUsd: 1 } } : {}),
   });
 }
 export const CHANNELS: Record<string, Channel[]> = {

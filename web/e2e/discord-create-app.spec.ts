@@ -46,7 +46,7 @@ test("the preview plays the four scenes once, rests on Commands, and a clicked t
   await expect(carousel).toHaveAttribute("data-mode", "tour");
   await expect(stage(page)).toHaveAccessibleName("Commands, with Camel's app");
   // Four lines a card, who can add it last.
-  await expect(cards(page)).toContainText("Only you can add it to servers");
+  await expect(cards(page)).toContainText("Post its link and anyone can add it");
   await expect(cards(page)).toContainText("Anyone with its link can add it");
 
   await page.clock.runFor(7000);
@@ -184,7 +184,7 @@ test("See every difference: the four that matter, then the rest, with sticky hea
     "In its servers, replies show its own name and picture. In a server with several Camel bots that have a look, the one added there first shows its look, even if it's another person's bot. In DMs, it's camelBot.",
   );
   const others = dialog.getByRole("region", { name: "Letting others add it" });
-  await expect(others).toContainText("Only you can add it to servers.");
+  await expect(others).toContainText("Turn on its link in Settings, and anyone can add it to a server they manage.");
   await expect(others).toContainText("Anyone with its link can add it to a server they manage");
   // Each cell says which option it is, for screen readers too, under the column headers.
   await expect(others).toContainText("Camel's app");

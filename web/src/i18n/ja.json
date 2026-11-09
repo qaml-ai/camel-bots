@@ -2435,7 +2435,6 @@
   "Its profile": "プロフィール",
   "Its own profile everywhere: picture, About me and status. Camel adds a short “Made with camelAI” line to its About me.": "どこでも専用プロフィール（画像、自己紹介、ステータス）を表示します。自己紹介には「Made with camelAI」が短く追加されます。",
   "Letting others add it": "他の人による追加",
-  "Only you can add it to servers. It can't be listed in Discord's App Directory.": "サーバーに追加できるのはあなただけです。Discordのアプリディレクトリには掲載できません。",
   "Anyone with its link can add it to a server they manage (camel-builder can give you the link), unless you turn off Public Bot on Discord's developer site. You can also apply to list it in Discord's App Directory.": "リンクを知っている人は管理するサーバーに追加できます（リンクはcamel-builderから取得できます）。Discord開発者サイトでPublic Botをオフにすると制限できます。Discordのアプリディレクトリへの掲載も申請できます。",
   "Setting it up": "セットアップ",
   "Nothing to set up or look after.": "設定や管理は不要です。",
