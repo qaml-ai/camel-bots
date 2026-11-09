@@ -1001,7 +1001,7 @@ export class Bots {
   }
 
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
-  async setSecret(user: string, bot: string, name: string, value: string | undefined, hosts: string[] = [], inBody = false): Promise<SecretListing> {
+  async setSecret(user: string, bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<SecretListing> {
     await this.owned(user, bot);
     try { return await this.secretsOn().set(bot, name, value, hosts, inBody); }
     catch (error) {

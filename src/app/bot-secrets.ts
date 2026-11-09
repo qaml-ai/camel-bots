@@ -96,12 +96,12 @@ export class BotSecrets {
   }
 
   /** Add a bound secret, replace its value, or update only its hosts. */
-  async set(bot: string, name: string, value: string | undefined, hosts: string[] = [], inBody = false): Promise<SecretListing> {
+  async set(bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<SecretListing> {
     const problem = secretNameProblem(name);
     if (problem) throw new SecretError("invalid_name", problem);
-    try { hosts = normalizeSecretHosts(hosts); } catch (error) { throw new SecretError("invalid_hosts", (error as Error).message); }
+    try { if (hosts !== undefined) hosts = normalizeSecretHosts(hosts); } catch (error) { throw new SecretError("invalid_hosts", (error as Error).message); }
     if (value === undefined) {
-      const { rows: [row] } = await this.#db.query("update bot_secrets set hosts = $3, in_body = $4, updated_at = now() where bot = $1 and name = $2 returning name, hosts, in_body, updated_at", [bot, name, hosts, inBody]);
+      const { rows: [row] } = await this.#db.query("update bot_secrets set hosts = coalesce($3, hosts), in_body = coalesce($4, in_body), updated_at = now() where bot = $1 and name = $2 returning name, hosts, in_body, updated_at", [bot, name, hosts, inBody]);
       if (!row) throw new SecretError("invalid_value", "Give the new secret a value");
       return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
     }
@@ -117,7 +117,7 @@ export class BotSecrets {
       select $1, $2, $3, $5, $6 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
         or (select count(*) from bot_secrets where bot = $1) < $4
       on conflict (bot, name) do update set sealed = excluded.sealed, hosts = excluded.hosts, in_body = excluded.in_body, updated_at = now()
-      returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts, inBody]);
+      returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts ?? [], inBody ?? false]);
     if (!row) {
       limitHit("secrets", bot, null, SECRET_LIMITS.count);
       throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);

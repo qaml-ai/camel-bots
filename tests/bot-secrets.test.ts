@@ -164,6 +164,13 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   const bots = (await call("list_bots", {})).value.bots as Array<{ id: string; secrets?: string[] }>;
   assert.deepEqual(bots.find(entry => entry.id === bot)?.secrets, ["STRIPE_KEY"]);
   // One set already is done at once; another is asked for with a card to the bot's page.
+  // Omitted policy preserves a legacy binding, including when only body permission changes.
+  await pool().query("update bot_secrets set hosts = null where bot = $1 and name = 'STRIPE_KEY'", [bot]);
+  assert.deepEqual((await call("request_bot_secret", { bot, name: "STRIPE_KEY" }, { key: "s-legacy" })).value, { done: true, name: "STRIPE_KEY" });
+  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, null);
+  await call("request_bot_secret", { bot, name: "STRIPE_KEY", inBody: true }, { key: "s-body-only" });
+  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, null);
+  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.inBody, true);
   assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["api.example"], name: "STRIPE_KEY" }, { key: "s-0" })).value, { done: true, name: "STRIPE_KEY" });
   assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["api.example", "api.stripe.com"], inBody: true, name: "STRIPE_KEY" }, { key: "s-policy" })).value, { done: true, name: "STRIPE_KEY" });
   assert.deepEqual((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, ["api.example", "api.stripe.com"]);
