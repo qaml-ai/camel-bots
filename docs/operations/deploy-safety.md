@@ -120,8 +120,10 @@ replacement is kept, as its claim differs). An alarm taken and never done, becau
 dropped an hour after it was taken.
 
 An alarm whose handler failed on the platform's side is kept (`Schedules.retry`, logged `alarm_retry`): the sandbox or
-host failed (reason `host`), or Postgres refused a host call's statement (`EventOutcome.platform`). It fires again
-after 2, 4, 8 and 16 minutes, 5 runs in all, then is dropped (`alarm_dropped`, `failed: true`). A failure in the bot's
+host failed (reason `host`), or Postgres refused a host call's statement for a reason of ours
+(`EventOutcome.platform`; not SQLSTATE classes 22 and 23, which a bot's value can cause). It fires again after 2, 4, 8
+and 16 minutes, 5 runs in all, then is dropped (`alarm_dropped`, `failed: true`). The 5 are counted in `attempts`,
+which counts claims: a claim whose 30 s lease lapsed untaken uses one and doubles the next wait. A failure in the bot's
 own code deletes it, as before. On 2026-11-09 a deploy changed `bot_schedules`' key while old nodes still ran
 `on conflict (bot, name)`: every `ctx.schedule.at` failed for three minutes, the failed alarms were deleted, and the
 chains that set their next alarm in their handler ended (56 events on 21 bots). A key or constraint an upsert names
