@@ -545,6 +545,8 @@ test("a requester with no credit left hears so, as for a message, and no brief i
   assert.equal((await briefOf(late)).state, "pending");
   cy.spent.builder = 1e12; cy.balance = 0;
   try {
+    // Ana's brief may itself wait behind one an earlier step left running: end it once it is the one running.
+    await until(async () => (await briefOf(ahead)).state === "sent", "Ana's brief sent");
     endBrief(managerAgent, ahead, null);
     // Its answer can't reach Cy's camel-builder either while Cy has no credit (that run is Cy's too): it stays on record.
     await until(async () => ["delivered", "undelivered"].includes((await briefOf(late)).state), "the refused brief ended");
