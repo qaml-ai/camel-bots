@@ -1471,8 +1471,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await worked(context, params)).bot));
   route("GET", "/api/bots/:id/export", async (_request, params, context) => {
     const { bot } = await owned(context, params);
-    return new Response(await bots.exportDatabase(bot), {
-      headers: { "content-type": "application/vnd.sqlite3", "content-disposition": `attachment; filename="${bot}.sqlite"`, "cache-control": "no-store" },
+    const exported = await bots.exportData(bot);
+    // A bot with per-server storage: a zip of shared.sqlite and servers/<guild>.sqlite.
+    return new Response(exported.data, {
+      headers: { "content-type": exported.zip ? "application/zip" : "application/vnd.sqlite3", "content-disposition": `attachment; filename="${bot}.${exported.zip ? "zip" : "sqlite"}"`, "cache-control": "no-store" },
     });
   });
 

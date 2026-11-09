@@ -118,6 +118,10 @@ The limits are `HEAL_LIMITS` in src/ops/heal-verdict.ts.
    data a copy of the bot's database (`Dispatcher.exportDatabase`) on a SQLite worker thread with each event rolled
    back (including schema changes), `ctx.ai` real but paid by the attempt, `ctx.fetch` GET and HEAD through the
    outbound policy and any other method an empty 200, schedules, agents, voice and images doing nothing.
+   A bot with per-server storage (`storage: "server"`) runs each event in a copy of its server's database with the
+   shared copy as `ctx.shared` (the shared copy alone for an event with no server), and the version's `migrations`
+   and `sharedMigrations` are applied before the handler, as live, and rolled back with the event. A fix that
+   switches `manifest.storage` is `fix_failed`.
    Missing-schema attempts require that database copy: export failure ends the attempt as `error`, so an empty
    fallback cannot manufacture a missing-table failure. The worker repairs initialization in code
    (`create table if not exists`, or checking for and adding a column). See [storage.md](../storage.md) and

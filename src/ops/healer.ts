@@ -7,7 +7,7 @@ import type { CodeExecutor } from "../runtime/index.ts";
 import { SqliteWorkers } from "../storage/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
 import { healCandidates, type HealCandidate } from "./heal.ts";
-import { replayEvents } from "./heal-replay.ts";
+import { eventOf, replayEvents } from "./heal-replay.ts";
 import { HEAL_LIMITS, diffFiles, healDiffReason, failureSignature, healVerdict, type DiffStats, type HealLimits, type HealMode, type HealState, type ReplayResults, type ReplayRun } from "./heal-verdict.ts";
 
 /**
@@ -51,6 +51,8 @@ export interface HealerOptions {
   check(files: Record<string, string>): Promise<{ ok: boolean; problems: Problem[] }>;
   /** A copy of the bot's live database (Dispatcher.exportDatabase, read on its owner). */
   exportDatabase(bot: string): Promise<Uint8Array>;
+  /** A copy of one server's database of a bot with per-server storage (Dispatcher.exportServerDatabase); null when that server has none. */
+  exportServerDatabase?(bot: string, guild: string): Promise<Uint8Array | null>;
   /** ctx.ai for the replays, paid by the attempt (the team's); without it, ctx.ai fails in them. */
   ai?: Ai;
   /** The outbound policy's fetch, for a replay's GET and HEAD. */
@@ -283,6 +285,11 @@ export class Healer {
       const bundled = await this.options.bundle(fixed);
       if (!bundled.ok) return { ...base, state: "fix_failed", reason: `the fix doesn't build: ${problemText(bundled.problems).join("; ")}`, checkOk: true, replay: { check, notes } };
 
+      // A bot's data stays where its storage mode put it: a fix that switches mode would leave it behind.
+      const perServer = live.manifest?.storage === "server";
+      if (perServer !== (bundled.manifest.storage === "server")) return { ...base, state: "fix_failed", reason: "the fix changes manifest.storage, which would leave the bot's data behind", checkOk: true, replay: { check, notes } };
+      if (perServer && !this.options.exportServerDatabase) return { ...base, state: "not_reproduced", reason: "check passed; replay not run: per-server storage, and no copies of its servers' databases here", checkOk: true, replay: { check, notes } };
+
       const { rows: failedRows } = await db.query(`
         select p.event_id::text as id, p.payload from bot_event_payloads p
         where p.event_id = any($1::bigint[]) and not p.ok and not p.payload ? 'truncated' order by p.event_id desc limit $2`,
@@ -301,10 +308,23 @@ export class Healer {
       if (!successRows.length) notes.push("no sampled successes available");
       const events = failedRows.map(row => ({ id: row.id as string, payload: row.payload as Json }));
       const successes = successRows.map(row => ({ id: row.id as string, payload: row.payload as Json }));
+      // Per-server storage: a copy of each replayed event's server's database too. A server with none starts empty and
+      // gets the migrations, as its first live event does.
+      const servers: Record<string, Uint8Array | null> = {};
+      if (perServer) {
+        const guilds = new Set([...events, ...successes].map(({ payload }) => eventOf(payload)?.guild).filter((guild): guild is string => typeof guild === "string"));
+        for (const guild of guilds) {
+          servers[guild] = await this.options.exportServerDatabase!(bot, guild).catch(error => {
+            if (kind === "state:sql_schema") throw error;
+            notes.push(`no copy of server ${guild}'s data (${clip(error, 120)}): replayed against an empty database`);
+            return null;
+          });
+        }
+      }
       // Run the same payloads against the same snapshot on both versions. replayEvents rolls back each event,
       // including schema changes, so one replay cannot repair the baseline or poison a later sample.
       const replay = (script: string, manifest: BotManifest) => replayEvents({
-        bot, script, manifest, events: [...events, ...successes], database, signal, workers: this.workers,
+        bot, script, manifest, events: [...events, ...successes], database, ...(perServer ? { servers } : {}), signal, workers: this.workers,
         ...(this.options.pool ? { pool: this.options.pool } : {}),
         ...(this.options.ai ? {
           ai: (request, options) => this.options.ai!.run({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options),

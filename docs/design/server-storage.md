@@ -230,3 +230,25 @@ Drain snapshots groups and their stores in parallel. Ops totals group snapshots 
 Deferred: combined database export, event-store-aware heal/replay, builder preview-data server selection, and
 30-day retention/removal after a server uninstalls the bot. Existing export and heal tools still address the
 bot-wide store. T4 owns new-bot defaults and all builder instruction changes. Parallel servers remain T5.
+
+## T4 implementation, first part (2026-11-09)
+
+Still opt-in: nothing changes for a bot without `storage: "server"`.
+
+- **Builder tools.** `preview_data` takes `server` (a server's id) or `shared: true`. Without either it reads the shared
+  database, and its table list names the servers that have test data (`servers`). A server without test data is not
+  given a database by being asked about. `reset_test_data` takes `server` to empty one server's database (and the
+  preview schedules set there); without it everything is reset, as before. A bot with one database is told so.
+- **Self-healing.** The replay (`src/ops/heal-replay.ts`) runs each event as `EventStores` does: in a copy of its
+  server's database with the shared copy as `ctx.shared`, or in the shared copy when the event has no server. The
+  version's `migrations` and `sharedMigrations` are applied before the handler inside the event's transaction, so a
+  fix that appends a migration is verified, a failed migration is the event's failure, and nothing is kept. A server
+  with no database starts empty. Bots with one database get `migrations` the same way when they declare them. A fix
+  that switches `manifest.storage` is refused (`fix_failed`): it would leave the data behind.
+- **Export.** `GET /api/bots/:id/export` answers a zip of `shared.sqlite` and `servers/<guild>.sqlite` when the release
+  has `storage: "server"` or servers have databases; otherwise the SQLite file, unchanged. Copies are read one after
+  another, so no moment covers them all.
+- **Not done.** A save-time error for a missing `manifest.migrations` (a handler may make its tables itself, and a
+  kv-only bot needs none, so it can't be told reliably); the 30-day cleanup after a server removes the bot; the heal
+  worker's schema instructions still describe fixing tables in code, not appending a migration; the guide section and
+  new-bot default (the `storage` guide has no room: 3,995 of 4,000 characters).
