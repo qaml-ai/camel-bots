@@ -643,7 +643,7 @@ export class Builder {
     });
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
-      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(),
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -1095,7 +1095,13 @@ export class Builder {
       return this.operatorCall(method, path, body, deadlineMs, what, tries - 1);
     }
     // A redirect is never followed (the API key goes nowhere else), and is no answer.
-    if (!response.ok) throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`), { status: response.status });
+    // Its status, and camelRun's own code and words (`refusal`), for a caller to tell refusals apart by.
+    if (!response.ok) {
+      const refusal = value as { error?: unknown; code?: unknown } | null;
+      throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof refusal?.error === "string" ? `: ${refusal.error}` : ""})`), {
+        status: response.status, ...(typeof refusal?.code === "string" ? { code: refusal.code } : {}), ...(typeof refusal?.error === "string" ? { refusal: refusal.error } : {}),
+      });
+    }
     return value;
   }
 
@@ -2378,6 +2384,11 @@ export class Builder {
   private async briefManager(caller: { owner: string; agent: string }, found: { id: string; name: string }, access: BotAccess, task: string, context: ToolContext) {
     const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
     const request = context.identity?.requestId ?? null;
+    // Its manager agent's run is theirs to pay for (src/api/bot-managers.ts): with nothing left of their camel-builder
+    // day, they hear so, as for a message of theirs, rather than a brief that fails. Not counted as a message.
+    const known = key ? (await this.config.db.query("select 1 from manager_briefs where call_key = $1", [key])).rowCount : 0;
+    const refused = known ? null : await this.admit(caller.owner, caller.agent, "web", false);
+    if (refused?.credit) throw new Error(refused.text);
     const [words, { rows: [user] }] = await Promise.all([
       this.wordsOf(caller.agent, request),
       this.config.db.query<{ name: string | null }>("select name from users where id = $1", [caller.owner]),

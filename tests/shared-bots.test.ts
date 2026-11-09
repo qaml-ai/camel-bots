@@ -235,6 +235,8 @@ test("briefs from the owner and from a collaborator go to the bot's one manager 
   const [first] = manager.prompts as any[];
   assert.equal(first.text, managerBrief({ bot: "mochi", person: { id: USERS.ana.id, name: "Ana" }, owner: true, words: "make /roll take any number of sides", task: "Make /roll take a sides option (default 6); keep the rest." }));
   assert.deepEqual([first.from, first.bucket, first.output.schema.required, first.metadata, first.requestId], [{ id: USERS.ana.id, name: "Ana" }, "builder", ["summary", "checks", "saved", "questions", "objective"], { brief: anaBrief }, anaBrief]);
+  // The owner's brief bills the owner: its payer is Ana herself.
+  assert.equal(first.endUser, USERS.ana.id);
   // The same call again (camelRun's retry) is the same brief.
   assert.equal((await call("work_on_bot", { bot: "mochi", task: "Make /roll take a sides option (default 6); keep the rest." }, builders.ana, { run: anaRun, key: "ana-brief-1" })).value.brief, anaBrief);
   assert.equal(manager.prompts.length, 1);
@@ -273,6 +275,8 @@ test("each answer goes back to whoever asked, with their own questions; the acti
   await until(() => manager.prompts.length === 2, "Bo's brief given");
   const second = manager.prompts[1] as any;
   assert.deepEqual([second.requestId, second.from, second.bucket], [boBrief, { id: USERS.bo.id, name: "Bo" }, "builder"]);
+  // Bo's brief bills Bo (camelRun's per-prompt payer), not the bot's owner, the agent's subject.
+  assert.deepEqual([second.endUser, manager.body.subject], [USERS.bo.id, USERS.ana.id]);
   assert.match(second.text, /From Bo \(Discord user 300000000000000022, a collaborator on it\)/);
   assert.match(second.text, /Their words:\ncan it also say hi when someone joins\?\n\ncamel-builder's brief:\nGreet new members in #welcome\.$/);
   endBrief(managerAgent, boBrief, { summary: "Ready to greet new members.", checks: "passed", saved: false, questions: ["Which channel is #welcome?"], objective: "A dice bot that greets" }, 0.05);
@@ -515,6 +519,55 @@ test("giving a brief holds no lock or transaction across camelRun calls; a brief
   // The rest stop with the bot unshared.
   assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
   endBrief(managerAgent, after, null);
+});
+
+test("a requester with no credit left hears so, as for a message, and no brief is sent", async () => {
+  assert.equal((await api("ana", "PUT", `/api/bots/${mochi}/sharing`)).status, 200);
+  const token = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
+  assert.equal((await api("cy", "POST", `/api/bot-invites/${token}/join`)).status, 200);
+  const cy = camelRun.endUser(USERS.cy.id);
+  const [spent, balance] = [cy.spent.builder, cy.balance];
+  cy.spent.builder = 1e12; cy.balance = 0;
+  try {
+    const before = await db.query("select count(*)::int as n from manager_briefs where person = $1", [USERS.cy.id]);
+    const refused = await call("work_on_bot", { bot: "mochi", task: "Add /dice-reroll." }, builders.cy, { run: runOf("cy", "add a reroll") });
+    assert.equal(refused.error, true);
+    assert.match(refused.value, /used up/);
+    assert.equal((await db.query("select count(*)::int as n from manager_briefs where person = $1", [USERS.cy.id])).rows[0].n, before.rows[0].n);
+  } finally {
+    cy.spent.builder = spent; cy.balance = balance;
+  }
+  // Credit that runs out after that check, before its brief's turn: camelRun refuses the prompt for Cy's credit, and
+  // the brief fails with the words Cy hears for a message; the owner is never billed in Cy's place.
+  const prompts = () => camelRun.agent(managerAgent)!.prompts;
+  const ahead = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-median." }, builders.ana, { run: runOf("ana", "add a median") })).value.brief as string;
+  const late = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-mode." }, builders.cy, { run: runOf("cy", "add a mode") })).value.brief as string;
+  assert.equal((await briefOf(late)).state, "pending");
+  cy.spent.builder = 1e12; cy.balance = 0;
+  try {
+    // Ana's brief may itself wait behind one an earlier step left running: end it once it is the one running.
+    await until(async () => (await briefOf(ahead)).state === "sent", "Ana's brief sent");
+    endBrief(managerAgent, ahead, null);
+    // Its answer can't reach Cy's camel-builder either while Cy has no credit (that run is Cy's too): it stays on record.
+    await until(async () => ["delivered", "undelivered"].includes((await briefOf(late)).state), "the refused brief ended");
+    assert.equal((await briefOf(late)).status, "failed");
+    assert.match((await briefOf(late)).error, /used up/);
+    assert.equal(prompts().some(prompt => prompt.requestId === late), false);
+  } finally {
+    cy.spent.builder = spent; cy.balance = balance;
+  }
+  // Only an end user camelRun doesn't know bills the owner instead (and says so in the logs).
+  camelRun.unknownEndUsers.add(USERS.cy.id);
+  try {
+    const unknown = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-range." }, builders.cy, { run: runOf("cy", "add a range") })).value.brief as string;
+    await until(() => prompts().some(prompt => prompt.requestId === unknown), "the fallback prompt");
+    assert.equal(prompts().find(prompt => prompt.requestId === unknown)!.endUser, undefined);
+    endBrief(managerAgent, unknown, null);
+    await until(async () => (await briefOf(unknown)).state === "delivered", "its answer");
+  } finally {
+    camelRun.unknownEndUsers.delete(USERS.cy.id);
+  }
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
 });
 
 test("deleting a shared bot deletes its manager agent and closes it in everyone's camel-builder", async () => {

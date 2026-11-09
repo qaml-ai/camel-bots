@@ -55,7 +55,7 @@ export interface FakeInput {
   createdAt: number; expiresAt: number;
 }
 export interface FakePrompt {
-  text: string; requestId: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
+  text: string; requestId: string; endUser?: string; from?: { id: string; name?: string }; actor?: string; metadata?: Record<string, string>; whileRunning?: string;
   files?: Array<{ url?: string; data?: string; name?: string; contentType?: string }>;
 }
 /** A request's record, as GET /v1/agents/:id/requests/:id answers it. */
@@ -183,6 +183,8 @@ export function realtimeVoiceRefusal(body: any): { error: string } | null {
 export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
+  /** End users camelRun would not know as a prompt's payer (`endUser`): tests add to it. */
+  const unknownEndUsers = new Set<string>();
   /**
    * The stateless runs asked for (ctx.ai, the bot profiler), and what each costs. `runReply` (tests set it) answers a run
    * as camelRun would end it: its fields override the default answer's (`output`, `error`, `usage`, ...).
@@ -775,9 +777,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
         const known = agent.prompts.find(prompt => prompt.requestId === body.requestId);
         if (known) return [200, { id: known.requestId, state: "running" }];
         // Refused at accept when its end user has nothing left in the bucket it spends from.
+        // Its payer: the prompt's own (a tenant's per-prompt `endUser`, camelRun #758), else the agent's subject.
         const bucket = body.bucket ?? agent.bucket ?? agent.body?.bucket ?? "default";
-        const left = creditLeft(agent.body?.subject, bucket);
-        if (left !== null && left <= 0) return creditRefusal(agent.body.subject, bucket);
+        const payer = typeof body.endUser === "string" ? body.endUser : agent.body?.subject;
+        // A payer it has never seen: camelRun refuses it (src/end-user-credits.ts requireExisting). Tests mark them.
+        if (typeof body.endUser === "string" && unknownEndUsers.has(body.endUser)) refuse(404, "NOT_FOUND", "Unknown end user");
+        const left = creditLeft(payer, bucket);
+        if (left !== null && left <= 0) return creditRefusal(payer, bucket);
         supersede(agent);
         agent.prompts.push(body);
         // Its record keeps the prompt's text, as camelRun's does (RequestRecord.prompt).
@@ -1013,7 +1019,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
 
   return {
-    url, apiKey, calls, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
+    url, apiKey, calls, unknownEndUsers, toolCalls, definitions, agents, volumes, runtime, runs, voiceSessions, images, decisions, settings, model, credits, endUser,
     /** Charge `micro` (raw cost) to a person's bucket, as a model call would (on the day of `at`, now by default): its allowance first, then their balance at the markup. */
     charge: (subject: string, bucket: string, micro: number, at?: number, call = "test", agent?: string) => charge(subject, bucket, micro, call, at, agent),
     /** Refuse the next request of `method` to a path matching `path` with `status`. */
