@@ -1885,59 +1885,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        PageDataInput: {
-            guild: string | null;
-            preview: boolean;
-            version: number;
-            fetches: {
-                name: string;
-                args: {
-                    [key: string]: unknown;
-                };
-            }[];
-        };
-        PageCallInput: {
-            guild: string | null;
-            preview: boolean;
-            version: number;
-            id: string;
-            method: string;
-            args: {
-                [key: string]: unknown;
-            };
-        };
-        PageSummary: {
-            id: string;
-            title: string;
-        };
-        PageView: {
-            tree: unknown;
-            version: number;
-            config: {
-                [key: string]: unknown;
-            };
-            warnings?: string[];
-            imageHost?: string;
-        };
-        PageDataResult: {
-            /** @enum {boolean} */
-            ok: true;
-            value: unknown;
-        } | {
-            /** @enum {boolean} */
-            ok: false;
-            error: {
-                status: number;
-                code: string;
-                message: string;
-                retryAfterMs?: number;
-            };
-        };
-        PageCallResult: {
-            /** @enum {boolean} */
-            ok: true;
-            result?: unknown;
-        };
         Problem: {
             file?: string;
             line?: number;
@@ -4201,6 +4148,70 @@ export interface components {
             note?: string;
             days?: number;
         };
+        PageDataInput: {
+            guild: string | null;
+            preview: boolean;
+            /** @enum {string} */
+            as?: "owner" | "admin" | "member";
+            version: number;
+            fetches: {
+                name: string;
+                args: {
+                    [key: string]: unknown;
+                };
+            }[];
+        };
+        PageCallInput: {
+            guild: string | null;
+            preview: boolean;
+            /** @enum {string} */
+            as?: "owner" | "admin" | "member";
+            version: number;
+            id: string;
+            method: string;
+            args: {
+                [key: string]: unknown;
+            };
+        };
+        PageSummary: {
+            id: string;
+            title: string;
+            /**
+             * @description Who the page is for: the bot's owner, its servers' admins, or their members
+             * @enum {string}
+             */
+            access: "owner" | "guildAdmin" | "member";
+            /** @description true on the Settings page made from the bot's settings, when its code has no page of its own */
+            generated?: boolean;
+        };
+        PageView: {
+            tree: unknown;
+            version: number;
+            config: {
+                [key: string]: unknown;
+            };
+            warnings?: string[];
+            imageHost?: string;
+        };
+        PageDataResult: {
+            /** @enum {boolean} */
+            ok: true;
+            value: unknown;
+        } | {
+            /** @enum {boolean} */
+            ok: false;
+            error: {
+                status: number;
+                code: string;
+                message: string;
+                retryAfterMs?: number;
+            };
+        };
+        PageCallResult: {
+            /** @enum {boolean} */
+            ok: true;
+            result?: unknown;
+        };
     };
     responses: never;
     parameters: never;
@@ -6309,6 +6320,8 @@ export interface operations {
                 guild?: string;
                 /** @description true for isolated draft */
                 preview?: string;
+                /** @description With preview=true: owner (the default), admin or member, to see the draft as the test server's admin (Alex) or member (Sam) would. It only narrows what the owner sees. 400 without preview=true or on another value */
+                as?: string;
             };
             header?: never;
             path: {
@@ -6345,6 +6358,8 @@ export interface operations {
                 guild?: string;
                 /** @description true for isolated draft */
                 preview?: string;
+                /** @description With preview=true: owner (the default), admin or member, as on the list */
+                as?: string;
             };
             header?: never;
             path: {
