@@ -32,6 +32,7 @@ export type BotChangeKind =
   | "settings" | "safety_limits" | "secret_set" | "secret_removed" | "webhook_added" | "webhook_rotated" | "webhook_removed" | "made_with"
   // Where it runs.
   | "channel_added" | "channel_removed"
+  | "public_link_on" | "public_link_off" | "public_link_code" | "public_server_removed"
   // Its code: saved (its hash, never the code), released, rolled back, a version's label.
   | "code_saved" | "released" | "rolled_back" | "version_label"
   // Sharing (src/api/sharing.ts): on and off, named invites made and cancelled, editors joining, removed and leaving.

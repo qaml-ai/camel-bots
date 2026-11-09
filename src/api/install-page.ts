@@ -108,3 +108,14 @@ export function addLinkPreview(clientId: string): Response {
 </head><body></body></html>`;
   return new Response(html, { status: 200, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
 }
+
+/** Public bot previews use only the same look shown on its public page. */
+export function publicLinkPreview(bot: { name: string; picture: string | null; about: string | null }, publicUrl: string): Response {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<title>${escape(bot.name)}</title><meta property="og:title" content="${escape(bot.name)}">
+<meta property="og:site_name" content="camelBots">
+${bot.picture ? `<meta property="og:image" content="${escape(new URL(bot.picture, publicUrl).toString())}">` : ""}
+${bot.about ? `<meta property="og:description" content="${escape(bot.about)}">` : ""}
+</head><body></body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}

@@ -4303,6 +4303,337 @@
         }
       }
     },
+    "/api/bots/{id}/public-link": {
+      "get": {
+        "summary": "The public add link and other-server count, for the owner or an editor. PUBLIC_LINKS=off returns 404 public_links_off",
+        "operationId": "getApiBotsBy_idPubliclink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Turn on the public add link (owner only). Needs a live bot on Camel's app, server storage and an unreserved name; otherwise 409 with the reason",
+        "operationId": "putApiBotsBy_idPubliclink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Turn off the link (owner only). With remove=1 also unbind every other server, without blocking",
+        "operationId": "deleteApiBotsBy_idPubliclink",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "remove",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "1 to remove the bot from every other server too"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/public-link/code": {
+      "post": {
+        "summary": "Replace the code (owner only). The old link stops working at once",
+        "operationId": "postApiBotsBy_idPubliclinkCode",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/public-servers": {
+      "get": {
+        "summary": "Other servers, newest first, 50 a page (owner or editor). q matches the server name without case; cursor is the previous next",
+        "operationId": "getApiBotsBy_idPublicservers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Server name, case-insensitive"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The previous page’s next cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicServers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/public-servers/{guild}": {
+      "delete": {
+        "summary": "Remove the bot from this server and block public re-adds (owner or editor)",
+        "operationId": "deleteApiBotsBy_idPublicserversBy_guild",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}": {
+      "get": {
+        "summary": "Public bot look, released commands and permissions. No account needed; 404 link_off for an ended link",
+        "operationId": "getApiPublicbotsBy_code",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicBot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/report": {
+      "post": {
+        "summary": "Report a public bot. No account needed; usual mutation CSRF headers required. At most five reports per client per minute",
+        "operationId": "postApiPublicbotsBy_codeReport",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicBotReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/sharing": {
       "get": {
         "summary": "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else",
@@ -14057,6 +14388,250 @@
         },
         "required": [
           "action"
+        ]
+      },
+      "PublicLink": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean"
+              },
+              "url": {
+                "nullable": true,
+                "type": "string"
+              },
+              "canTurnOn": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "servers": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "on",
+              "url",
+              "canTurnOn",
+              "servers"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "on": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "url": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              },
+              "canTurnOn": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "why": {
+                "type": "string",
+                "enum": [
+                  "not_live",
+                  "own_app",
+                  "needs_server_storage",
+                  "name_reserved"
+                ]
+              },
+              "servers": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "on",
+              "url",
+              "canTurnOn",
+              "why",
+              "servers"
+            ]
+          }
+        ]
+      },
+      "PublicServer": {
+        "type": "object",
+        "properties": {
+          "guildId": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "nullable": true,
+            "type": "string"
+          },
+          "iconUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "members": {
+            "nullable": true,
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "addedBy": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "addedAt": {
+            "type": "string"
+          },
+          "people7d": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "guildId",
+          "name",
+          "iconUrl",
+          "members",
+          "addedBy",
+          "addedAt",
+          "people7d"
+        ]
+      },
+      "PublicServers": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicServer"
+            }
+          },
+          "next": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "servers",
+          "next"
+        ]
+      },
+      "PublicBot": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "bot": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "avatarEmoji": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatarColor": {
+                "nullable": true,
+                "type": "string"
+              },
+              "picture": {
+                "nullable": true,
+                "type": "string"
+              },
+              "about": {
+                "nullable": true,
+                "type": "string"
+              },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description"
+                  ]
+                }
+              },
+              "asks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "avatarEmoji",
+              "avatarColor",
+              "picture",
+              "about",
+              "commands",
+              "asks"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "bot"
+        ]
+      },
+      "PublicBotReport": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "spam",
+              "scam",
+              "harmful",
+              "impersonation",
+              "other"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "reason"
         ]
       }
     }

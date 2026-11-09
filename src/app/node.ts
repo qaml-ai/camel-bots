@@ -1,3 +1,4 @@
+import { PublicLinks } from "../api/public-links.ts";
 import { PgServerCopies, type ServerCopies } from "./server-copy.ts";
 import { PreviewServer } from "./preview-server.ts";
 import { TestServerCounts } from "./test-server-counts.ts";
@@ -299,6 +300,7 @@ export interface NodeConfig {
   /** The moderation breaker's limits (src/discord/breaker.ts; MODERATION_BREAKER_*): its defaults without it. */
   moderationBreaker?: BreakerLimits;
   /** Template-page onboarding rollout. */
+  publicLinks?: "on" | "off";
   templateStarts?: TemplateStartsMode;
   /** Referral rollout and the program-wide UTC monthly budget. */
   referrals?: { mode: ReferralMode; monthlyUsd: number };
@@ -619,7 +621,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   }) : undefined;
   const copies = new PgServerCopies({ db, directory, rest, ...(apps ? { apps } : {}), sharedAppId: config.discord.applicationId, server: new PreviewServer(db) });
   const dispatcher = new Dispatcher({
-    copies, testServers,
+    copies, testServers, ...(config.web ? { publicUrl: config.web.publicUrl } : {}),
     node: config.node, db, store, versions, schedules, webhooks, feeds, internalSecret: config.internalSecret, pool, dms, dmChat,
     ...(twitch ? { twitch } : {}),
     outbound, ...(secrets ? { secrets } : {}),
@@ -755,6 +757,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   let web: ((request: Request) => Promise<Response | null>) | undefined;
   let opsMcp: ((request: Request) => Promise<Response>) | undefined;
   // With the web API: what the team reads a bot's code with (src/ops/bot-code.ts).
+  let publicLinks: PublicLinks | undefined;
   let botFiles: BotFiles | undefined;
   // Made below, once the operator API's camelRun is: the ops tools read it when called (`triage`, `triage_problem`).
   let triage: Triage | undefined;
@@ -867,8 +870,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
+    publicLinks = new PublicLinks({ db, bots, publicUrl, mode: config.publicLinks ?? "on" });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
+      alreadyHere: (guild, user) => publicLinks!.alreadyHere(guild, user),
+      addPublic: (user, bot, guild, channel) => changesVia("discord", () => publicLinks!.bindHere(bot, guild, channel, user)),
       // /camel add and remove: changes made in Discord (src/api/bot-changes.ts).
       add: async (user, bot, guild, channel) => {
         await changesVia("discord", () => bots.add(user, bot, guild, channel));
@@ -933,7 +939,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost: process.env.PAGES_IMAGE_HOST, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    api = createApi({ publicLinks, pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost: process.env.PAGES_IMAGE_HOST, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -977,7 +983,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const categories = config.promptCategories
     ? new PromptCategorizer({ db, ownership, ...camelRunConfig, ...config.promptCategories })
     : undefined;
-  const ops = opsHandler({ db, token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
+  const ops = opsHandler({ db, ...(publicLinks ? { publicLinks } : {}), token: config.ops?.token, camelRun: opsCamelRun, node: config.node, ...(botFiles ? { code: botFiles } : {}), aiDailyUsd: dailyUsd, referrals, creators, referralSettings: referrals.options, rewardSettings: rewards.options, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, ...(ownerNotices ? { ownerNotices } : {}), ...(templateUpdates ? { templateUpdates } : {}), ...(triage ? { triage } : {}), credits,
     ...(categories ? { categories: (days: number) => categoryGraph(db, days) } : {}),
     definitions: apply => agents.sweepDefinitions({ apply }) });
   const route = async (request: Request): Promise<Response> => {

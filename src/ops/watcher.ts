@@ -115,6 +115,7 @@ export const CHECK_CLASS: Readonly<Record<string, FindingClass>> = Object.freeze
   heal_errors: "product_signal",
   referral_spike: "product_signal",
   reward_spike: "product_signal",
+  public_reports: "product_signal",
 });
 
 /**
@@ -381,7 +382,7 @@ export async function detect(db: Db, options: { camelRun?: CamelRun; now?: Date;
   if (options.camelRun) await recordBuilderTurnErrors(db, options.camelRun).catch(error =>
     console.error(JSON.stringify({ type: "ops_builder_turns_failed", error: (error as Error).message })));
   const now = options.now ?? new Date();
-  const results = await Promise.all([botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
+  const results = await Promise.all([publicReports(db, now), botFailures(db), botsFailingWide(db), aiCallsFailing(db), silentBots(db), ownApps(db), gateway(db, now), inbox(db), overloads(db), smoke(db), smokeSkipped(db), agentTurns(db), agentDefinitions(db), endUserCredits(db), builder(db), http5xx(db), funnel(db), signinFailures(db), signupsQuiet(db, now, options.team), budget(db), drains(db), massModeration(db), moderationBreakers(db), raisedSafetyLimits(db), discordInvalidRequests(db), missingPermissions(db), camelRunSpend(db, now), camelRunBusy(db, now), camelRunDefinitions(db), camelRunBusyRefused(db), payingPersonLimited(db), botStorage(db), guilds(db), reach(db), hiddenChannels(db), voiceLatency(db), voiceErrors(db), healErrors(db), referralSpike(db, options.referrals, now), rewardSpike(db, options.rewards, now)]);
   return results.flat();
 }
 
@@ -1986,4 +1987,12 @@ export async function sendDigest(db: Db, mail: WatcherMail | undefined, now = ne
     insert into ops_state (key, value, updated_at) values ('digest_at', $1, now())
     on conflict (key) do update set value = excluded.value, updated_at = excluded.updated_at`, [now.toISOString()]);
   return true;
+}
+
+/** Reports ask the team to review content; they never remove or block a bot automatically. */
+export async function publicReports(db: Db, now = new Date()): Promise<Finding[]> {
+  const { rows } = await db.query(`select r.bot, d.name, count(*)::int as reports from bot_public_reports r join discord_bots d using (bot)
+    where r.at > $1::timestamptz - interval '24 hours' group by r.bot, d.name having count(*) >= 3`, [now]);
+  return rows.map(row => ({ key: `public_reports:${row.bot}`, check: "public_reports", severity: "warn",
+    summary: `${row.name} has ${row.reports} public reports in 24 hours`, detail: { bot: row.bot, reports: row.reports } }));
 }

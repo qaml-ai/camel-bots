@@ -8,6 +8,7 @@
  */
 
 import type { Db, Sql } from "../db.ts";
+import { invalidatePublicServers } from "./public-consent.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type DmTalk, type GuildBot, type ModerationAction } from "./directory.ts";
@@ -241,8 +242,10 @@ export class PgBotDirectory implements BotDirectory {
   async unbind(bot: string, guild: Snowflake): Promise<void> {
     await transaction(this.#db, async (sql) => {
       const { rowCount } = await sql.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
+      await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       if (rowCount) await queueGuilds(sql, [guild]);
     });
+    invalidatePublicServers(this.#db, bot);
   }
 
   async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
@@ -416,6 +419,12 @@ export class PgBotDirectory implements BotDirectory {
 
   async guildRemoved(guild: Snowflake): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
+    // Public bots leave with camelBot; rejoining later must not silently grant them the owner's budget.
+    await transaction(this.#db, async sql => {
+      await sql.query("delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)", [guild]);
+      await sql.query("delete from bot_public_servers where guild = $1", [guild]);
+    });
+    invalidatePublicServers(this.#db);
     await forgetApplied(this.#db, guild);
   }
 

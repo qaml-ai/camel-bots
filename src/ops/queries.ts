@@ -138,6 +138,9 @@ export async function findBots(db: Db, query: string): Promise<string[]> {
 export async function bot(db: Db, id: string) {
   const { rows: [row] } = await db.query(`
     select d.bot, d.name, d.app, d.manifest, b.owner, u.name as owner_name, b.paused, b.created_at, r.version as released, r.released_at,
+      coalesce((select "on" from bot_public_links where bot = b.bot), false) as public_on,
+      (select count(*)::int from bot_public_servers where bot = b.bot) as public_servers,
+      (select count(*)::int from bot_public_reports where bot = b.bot) as public_reports,
       o.node as served_by, a.name as app_name, a.status as app_status, a.status_detail as app_status_detail, a.gateway_state, a.gateway_detail, a.gateway_since
     from discord_bots d left join app_bots b using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
       left join bot_owners o using (bot) left join discord_apps a on a.application_id = d.app
@@ -160,6 +163,7 @@ export async function bot(db: Db, id: string) {
   return {
     id: row.bot as string, name: row.name as string, owner: row.owner ? { id: row.owner as string, name: row.owner_name as string } : null,
     paused: Boolean(row.paused), createdAt: iso(row.created_at), released: row.released as number | null, releasedAt: iso(row.released_at),
+    public: { on: row.public_on as boolean, servers: row.public_servers as number, reports: row.public_reports as number },
     servedBy: row.served_by as string | null, manifest: manifestSummary(row.manifest),
     app: row.app ? {
       id: row.app as string, name: row.app_name as string, status: row.app_status as string, statusDetail: row.app_status_detail as string | null,
