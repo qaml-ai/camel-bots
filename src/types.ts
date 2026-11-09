@@ -5,6 +5,7 @@
  */
 
 import type { ConfigSchema, ConfigValues } from "./shared/bot-config.ts";
+import type { BotUi, PageCall } from "./shared/bot-ui.ts";
 export type { ConfigValue, ConfigValues, ConfigOption, ConfigSchema } from "./shared/bot-config.ts";
 
 import type { AvatarType, RankChange, RobloxGame, RobloxGroup, RobloxMembership, RobloxUser } from "./app/roblox.ts";
@@ -512,7 +513,22 @@ export interface ConfigChangedEvent {
   revision: number; oldValues: ConfigValues; newValues: ConfigValues; changedKeys: string[];
 }
 
-export type BotEvent = ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
+/**
+ * A call from one of the bot's pages (docs/design/pages.md §3): runs `ui[op][name].run(args, ctx, call)`. Built only by
+ * the server (src/app/page-calls.ts): `call` is who is asking and with what rights, never anything a browser sent.
+ * `version`, when set, is the version the page was loaded from: a different released version refuses the call.
+ */
+export interface PageEvent {
+  kind: "page"; bot: string; guild: Snowflake; channel: Snowflake | null; at: number;
+  /** `call.user`, for what reads any event's user (bot_events); bots get only `call`. */
+  user: { id: string; name: string };
+  op: "data" | "method"; name: string; args: Json; call: PageCall; version?: number;
+  /** Internal session hash and request-scoped authorization for checks after queueing. Never exposed to bot code. */
+  pageAuth?: { session: string; version: number; guilds: import("./api/signup-context.ts").ListedGuild[]; access: import("./shared/bot-ui.ts").PageAccess; generation?: number; savedHash?: string | null };
+}
+export type { PageAccess, PageCall, PageRights, BotUi, PageHandlerSpec, JsonSchema } from "./shared/bot-ui.ts";
+
+export type BotEvent = PageEvent | ConfigChangedEvent | MessageEvent | CommandEvent | InteractionEvent | ScheduleEvent | AgentEvent | ToolEvent | ReactionEvent | MemberEvent | AuthorizedEvent | MessageEditedEvent | MessageDeletedEvent
   | VoiceEvent | BoostEvent | AuditEvent | SpeechEvent | PresenceEvent | RecordingEvent | TwitchEvent | WebhookEvent | ErlcEvent | FeedEvent;
 
 /**
@@ -524,10 +540,10 @@ type WithoutToken<E> = E extends { interaction: { token: string } } ? Omit<E, "i
   : E extends ScheduleEvent ? Omit<E, "claim" | "delivery" | "chain"> : Omit<E, "delivery" | "chain">;
 /** The handlers the runtime calls on a bot's default export, in this order (what `check` reports). */
 export const HANDLERS = ["configChanged", "message", "command", "interaction", "schedule", "agent", "reaction", "member", "messageEdited", "messageDeleted", "voice", "boost", "audit", "speech", "authorized", "presence", "recording", "twitch", "webhook", "erlc", "feed"] as const;
-/** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler. */
-export type HandlerName = (typeof HANDLERS)[number] | "tool";
+/** And `tool`: a tool event runs its tool's `run` (the `tools` export), not a default-export handler; `page`, the `ui` export's. */
+export type HandlerName = (typeof HANDLERS)[number] | "tool" | "page";
 export const HANDLER_OF: Record<BotEvent["kind"], HandlerName> = {
-  configChanged: "configChanged",
+  configChanged: "configChanged", page: "page",
   message: "message", command: "command", interaction: "interaction", schedule: "schedule", agent: "agent", tool: "tool", reaction: "reaction", member: "member",
   messageEdited: "messageEdited", messageDeleted: "messageDeleted", voice: "voice", boost: "boost", audit: "audit", speech: "speech",
   authorized: "authorized", presence: "presence", recording: "recording", twitch: "twitch", webhook: "webhook", erlc: "erlc", feed: "feed",
@@ -1273,6 +1289,11 @@ export interface BotManifest {
    */
   tools?: BotToolSpec[];
   /**
+   * The bot's page data and methods, read from its `ui` export when it is bundled (never written in the manifest
+   * itself), without their functions (docs/design/pages.md §3).
+   */
+  ui?: BotUi;
+  /**
    * It creates and manages threads and channels (ctx.discord.createThread and the rest): its servers are asked for
    * Manage Channels and Manage Threads, and the owner sees that when publishing and adding it.
    */
@@ -1517,6 +1538,8 @@ export interface BotVersion {
    */
   script: string;
   manifest: BotManifest;
+  /** Compiled pages; absent on versions released before pages were stored. */
+  pages?: import("./shared/pages/tree.ts").PageTree[];
   /**
    * Which of the runtime's handlers its code has (`loadScript`): left out for a version made before they were kept, until
    * its first message works them out (bot_versions.handlers).
@@ -1533,8 +1556,10 @@ export interface EventOutcome {
   reason?: string;
   cpuMs?: number;
   wallMs: number;
-  /** A tool event's result: what its `run` returned. */
+  /** A tool or page event's result: what its `run` returned. */
   result?: unknown;
+  /** A page method's call id seen before: `result` (or `error`) is what that call returned, and nothing ran now. */
+  replayed?: true;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;
 }
 

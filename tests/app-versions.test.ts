@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type pg from "pg";
 import { Drafts } from "../src/api/drafts.ts";
+import { compilePages } from "../src/api/pages.ts";
 import { Versions } from "../src/app/versions.ts";
 import { Dispatcher } from "../src/app/dispatcher.ts";
 import type { BotVersion } from "../src/types.ts";
@@ -9,6 +10,7 @@ import { testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
+const pages = compilePages({}, {}).pages;
 
 test("routing selects only release metadata, without script or manifest bodies", async () => {
   const versions = new Versions(db);
@@ -83,14 +85,15 @@ test("concurrent version creation assigns distinct numbers across instances", as
       for each row execute function slow_version_insert()`);
   try {
     const results = await Promise.allSettled(Array.from({ length: 4 }, (_, i) =>
-      new Versions(db).create("concurrent", `script ${i}`, {}, i % 2 ? { sourceHash: `hash ${i}` }
-        : async version => ({ sourceHash: `hash ${i}`, snapshot: `snapshot-v${version}` }))));
+      new Versions(db).create("concurrent", `script ${i}`, {}, i % 2 ? { sourceHash: `hash ${i}`, pages }
+        : async version => ({ sourceHash: `hash ${i}`, snapshot: `snapshot-v${version}`, pages }))));
     assert.deepEqual(results.filter(result => result.status === "rejected"), [], "every concurrent publish succeeds");
-    const rows = (await db.query("select version, script, source_hash, snapshot from bot_versions where bot = 'concurrent' order by version")).rows;
+    const rows = (await db.query("select version, script, source_hash, snapshot, pages from bot_versions where bot = 'concurrent' order by version")).rows;
     assert.deepEqual(rows.map(row => row.version), [1, 2, 3, 4]);
     assert.equal(new Set(rows.map(row => row.script)).size, 4);
     for (const row of rows) {
       assert.equal(row.source_hash, row.script.replace("script", "hash"));
+      assert.deepEqual(row.pages, pages);
       if (row.snapshot) assert.equal(row.snapshot, `snapshot-v${row.version}`);
     }
   } finally {
@@ -168,9 +171,11 @@ test("an allocation mismatch relabels and reuses the snapshot", async () => {
         first = false;
         await new Versions(db).create("relabel", "winner", {});
       }
-      return { snapshot };
+      return { snapshot, pages };
     }));
   assert.equal(made.version, 2);
+  assert.deepEqual(made.pages, pages);
+  assert.deepEqual((await new Versions(db).get("relabel", 2))?.pages, pages);
   assert.deepEqual(f.created, ["v1"]);
   assert.deepEqual(f.relabelled, ["v2"]);
   assert.deepEqual(f.deleted, []);

@@ -73,11 +73,16 @@
   });
 
   let kvTable = false;
+  // A page's data handler (limits.readOnly) only reads: it can't create the kv table, so a bot without one reads none.
+  let kvMissing = false;
   // The innermost open ctx.sql.transaction's depth (0: none), and whether one is beginning now.
   let transactions = 0;
   let beginning = false;
   const kvReady = async () => {
-    if (!kvTable) await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
+    if (!kvTable) {
+      if (limits.readOnly) kvMissing = !(await sql.query("select name from sqlite_schema where type = 'table' and name = 'kv'")).length;
+      else await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
+    }
     kvTable = true;
   };
   const key = value => {
@@ -119,21 +124,25 @@
   const kv = Object.freeze({
     get: async name => {
       await kvReady();
+      if (kvMissing) return undefined;
       const [row] = await sql.query("select value from kv where key = ?", key(name));
       return row ? JSON.parse(row.value) : undefined;
     },
     set: async (name, value) => {
       const json = JSON.stringify(value);
       if (json === undefined) throw new TypeError("kv values are JSON: use kv.delete to remove a key");
+      if (limits.readOnly) throw new Error("ctx.kv.set: data handlers only read; do this in a method");
       await kvReady();
       await sql.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", key(name), json);
     },
     delete: async name => {
+      if (limits.readOnly) throw new Error("ctx.kv.delete: data handlers only read; do this in a method");
       await kvReady();
       await sql.exec("delete from kv where key = ?", key(name));
     },
     list: async (prefix = "", limit = 1000) => {
       await kvReady();
+      if (kvMissing) return [];
       const rows = await sql.query("select key, value from kv where key >= ?1 and substr(key, 1, length(?1)) = ?1 order by key limit ?2", key(prefix), limit);
       return rows.map(row => ({ key: row.key, value: JSON.parse(row.value) }));
     },
@@ -511,6 +520,51 @@
     return described;
   };
 
+  // The ui export as data: each page data's and method's access and schemas, never its function (src/shared/bot-ui.ts
+  // checks them).
+  const describeUi = ui => {
+    if (ui === undefined || ui === null) return null;
+    if (typeof ui !== "object" || Array.isArray(ui)) return { invalid: "ui: the export must be an object: export const ui = { data: {...}, methods: {...} }" };
+    const described = {};
+    for (const [op, items] of Object.entries(ui)) {
+      if (op !== "data" && op !== "methods") { described[op] = null; continue; }
+      if (!items || typeof items !== "object" || Array.isArray(items)) return { invalid: `ui.${op} must be an object of { access, input, output, run }` };
+      described[op] = {};
+      for (const [name, spec] of Object.entries(items)) {
+        if (!spec || typeof spec !== "object" || typeof spec.run !== "function") return { invalid: `ui.${op}.${name} must be an object with a run function` };
+        const entry = {};
+        for (const field of Object.keys(spec)) if (field !== "run" && spec[field] !== undefined) entry[field] = spec[field];
+        described[op][name] = entry;
+      }
+    }
+    return described;
+  };
+  // A page handler's result as plain JSON (#677's check): no cycles, getters, symbols, class instances or non-finite
+  // numbers, and at most 32 levels deep.
+  const plainJson = (value, depth = 0, seen = new Set()) => {
+    if (depth > 32) throw new Error("A page result must be at most 32 levels deep");
+    if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (!value || typeof value !== "object" || seen.has(value)) throw new Error("A page result must be finite, plain JSON without cycles");
+    if (!Array.isArray(value) && ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new Error("A page result must be plain JSON objects (no Dates or class instances: return their values)");
+    if (Object.getOwnPropertySymbols(value).length) throw new Error("A page result cannot contain symbol keys");
+    seen.add(value);
+    const descriptors = Object.getOwnPropertyDescriptors(value);
+    const read = key => {
+      const descriptor = descriptors[key];
+      if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new Error("A page result cannot contain getters or sparse arrays");
+      return plainJson(descriptor.value, depth + 1, seen);
+    };
+    const copy = Array.isArray(value) ? Array.from({ length: value.length }, (_, index) => read(index))
+      : Object.fromEntries(Object.keys(value).filter(key => !(Object.hasOwn(descriptors[key], "value") && descriptors[key].value === undefined)).map(key => [key, read(key)]));
+    seen.delete(value);
+    return copy;
+  };
+  const frozen = value => {
+    if (value && typeof value === "object") { for (const inner of Object.values(value)) frozen(inner); Object.freeze(value); }
+    return value;
+  };
+
   // Only the bot's frames: the prelude's and v8-exec's say nothing to its author.
   const failure = error => {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : show(error);
@@ -537,7 +591,7 @@
       // functions, which no event calls (so "No handlers" can say what it found).
       const functions = name => typeof handlers[name] === "function";
       const others = typeof handlers === "object" ? Object.keys(handlers).filter(name => functions(name) && !handlerNames.includes(name)).slice(0, 10) : [];
-      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: handlerNames.filter(functions), others, tools: describeTools(bot.tools) };
+      outcome = { ok: true, manifest: bot.manifest ?? null, handlers: handlerNames.filter(functions), others, tools: describeTools(bot.tools), ui: describeUi(bot.ui) };
     } else if (handlerName === "tool") {
       // A tool call: its result is what `run` returned, as JSON.
       const tool = bot.tools ? bot.tools[event.name] : undefined;
@@ -545,6 +599,14 @@
       outcome.handled = true;
       const result = await tool.run(event.args, ctx, Object.freeze({ ...event.call, guild: event.guild, channel: event.channel, user: event.user }));
       outcome.result = result === undefined ? null : JSON.parse(JSON.stringify(result));
+    } else if (handlerName === "page") {
+      // A page's data or method: its result is what `run` returned, as plain JSON. `call` is the server's, frozen.
+      const items = bot.ui && typeof bot.ui === "object" ? (event.op === "data" ? bot.ui.data : bot.ui.methods) : undefined;
+      const spec = items && typeof items === "object" && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
+      if (!spec || typeof spec.run !== "function") throw new Error(`This bot has no ui.${event.op === "data" ? "data" : "methods"}.${event.name}`);
+      outcome.handled = true;
+      const result = await spec.run(event.args, ctx, frozen(event.call));
+      outcome.result = result === undefined ? null : plainJson(result);
     } else if (typeof handlers[handlerName] === "function") {
       outcome.handled = true;
       await handlers[handlerName](event, ctx);

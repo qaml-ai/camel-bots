@@ -42,9 +42,12 @@ test("destroy deletes a bot's local file, log, snapshots and ownership, leaves o
   assert.deepEqual(await counts("bot"), { log: 0, snapshots: 0, owners: 0, objects: 0 });
   assert.deepEqual(await counts("never"), { log: 0, snapshots: 0, owners: 0, objects: 0 });
 
-  // Opened again, it starts empty.
+  // Opened again, it starts empty: camel's own tables alone, with no rows.
   const fresh = await a.store.open("bot");
-  await event(fresh, async () => assert.deepEqual(await fresh.query("select name from sqlite_schema", []), []));
+  await event(fresh, async () => {
+    assert.deepEqual((await fresh.query("select name from sqlite_schema where type = 'table' order by name", [])).map(row => row.name), ["_camel_deliveries", "_camel_page_calls"]);
+    assert.deepEqual(await fresh.query("select (select count(*) from _camel_deliveries) + (select count(*) from _camel_page_calls) as n", []), [{ n: 0 }]);
+  });
 });
 
 test("destroy on a node that does not own the bot: NotOwner while the owner lives, a takeover once it is dead", async () => {

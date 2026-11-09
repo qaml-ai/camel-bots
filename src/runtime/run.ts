@@ -1,6 +1,7 @@
 import { resolveConfig } from "../shared/bot-config.ts";
+import { PAGE_LIMITS, READ_ONLY_REFUSAL, accessAllows, jsonValueProblem, pageCallProblem, type PageHandlerSpec } from "../shared/bot-ui.ts";
 import { readFileSync } from "node:fs";
-import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type SqlRow, type SqlValue } from "../types.ts";
+import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type PageEvent, type SqlRow, type SqlValue } from "../types.ts";
 import { HostError, snowflake } from "../discord/manage.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
@@ -54,6 +55,7 @@ function eventLimits(limits: Partial<EventLimits> = {}): EventLimits {
 /** The bot's view of an event: without the interaction's token, which would let it answer Discord around the host, an alarm's claim, or the event's delivery id and chain depth. */
 function visible(event: BotEvent): BotVisibleEvent {
   const { delivery: _, chain: _chain, ...rest } = event as BotEvent & { delivery?: string; chain?: number };
+  if (rest.kind === "page") { const { pageAuth: _auth, ...shown } = rest; return shown; }
   if ("interaction" in rest) return { ...rest, interaction: { id: rest.interaction.id } } as BotVisibleEvent;
   if (rest.kind === "schedule") { const { claim: _claim, ...shown } = rest; return shown; }
   return rest as BotVisibleEvent;
@@ -66,7 +68,7 @@ function visible(event: BotEvent): BotVisibleEvent {
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 type Log = EventOutcome["logs"][number];
-type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown; tools?: unknown; result?: unknown } | { ok: false; error: { message: string; stack: string } };
+type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown; tools?: unknown; ui?: unknown; result?: unknown } | { ok: false; error: { message: string; stack: string } };
 
 /**
  * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
@@ -79,13 +81,15 @@ export async function execute(options: {
   secrets?: Record<string, string>;
   commandPrefix?: string;
   config?: import("../shared/bot-config.ts").ConfigValues;
+  /** A page's data handler: ctx.kv reads without creating its table (the host refuses everything but reads). */
+  readOnly?: boolean;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
-  const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
+  const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "page" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
   const run: CodeResult = await executeCode({
     code, bridge: options.bridge, timeoutMs: limits.wallMs, ...(options.clock ? { until: () => options.clock!.end(), maxTimeoutMs: options.clock.maxMs } : {}), cpuMs: limits.cpuMs, maxOutputCharacters: Math.min(MAX_OUTPUT_CHARACTERS, limits.logCharacters + room),
@@ -117,9 +121,27 @@ export async function execute(options: {
  */
 export async function runEvent(options: { version: BotVersion; event: BotEvent; host: BotHost; limits?: Partial<EventLimits>; pool?: CodeExecutor; clock?: EventClock }): Promise<EventOutcome> {
   const { event, host } = options;
-  const limits = eventLimits(options.limits);
-  const clock = options.clock ?? new EventClock({ wallMs: limits.wallMs, maxMs: limits.waitingWallMs });
+  // A page call has one deadline, its queue wait included (the caller's clock), and no slow-call extension past it.
+  const limits = eventLimits(event.kind === "page" ? {
+    ...options.limits, wallMs: Math.min(options.limits?.wallMs ?? PAGE_LIMITS.wallMs, PAGE_LIMITS.wallMs),
+    waitingWallMs: Math.min(options.limits?.waitingWallMs ?? PAGE_LIMITS.wallMs, PAGE_LIMITS.wallMs),
+  } : options.limits);
+  const clock = options.clock ?? new EventClock({ wallMs: limits.wallMs, maxMs: limits.waitingWallMs,
+    ...(event.kind === "page" ? { deadline: event.at + PAGE_LIMITS.wallMs, mayWait: () => false } : {}),
+  });
   clock.start();
+  if (event.kind === "page" && clock.end() <= Date.now()) {
+    clock.finish();
+    return { ok: false, reason: "page_call_expired", error: "The page call expired before its handler could run", wallMs: 0, logs: [] };
+  }
+  // A page call runs only what pageProblem lets through, checked here again whatever the caller checked.
+  let page: PageHandlerSpec | undefined;
+  if (event.kind === "page") {
+    const checked = pageProblem(options.version, event);
+    if ("problem" in checked) { clock.finish(); return { ok: false, reason: "request", error: checked.problem, wallMs: 0, logs: [] }; }
+    page = checked.spec;
+  }
+  const readOnly = event.kind === "page" && event.op === "data";
   const started = performance.now();
   const logs: Log[] = [];
   const log = (line: Log) => {
@@ -128,8 +150,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   };
   const transaction = { open: 0 };
   // Only a bot whose code names `secrets` has its secrets' names looked up.
-  const secrets = host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
-  const tools = bridge(host, event, transaction, clock, secrets);
+  // A data handler has none: it can't fetch, so a stand-in would be of no use to it.
+  const secrets = !readOnly && host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
+  const tools = bridge(host, event, transaction, clock, secrets, readOnly);
   const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
   try {
     const standIns = secrets ? await secrets.load() : undefined;
@@ -143,12 +166,21 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
-      commandPrefix,
+      commandPrefix, readOnly,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
     });
     const cpu = cpuMs !== undefined ? { cpuMs } : {};
+    if (result.ok && event.kind === "page") {
+      if (!result.handled) return outcome({ ok: false, reason: "code", error: `This bot has no page ${event.op === "data" ? "data" : "method"} ${event.name}`, ...cpu });
+      const value = result.result ?? null;
+      const json = JSON.stringify(value);
+      if (json.length > PAGE_LIMITS.resultCharacters) return outcome({ ok: false, reason: "code", error: `The result is ${json.length} characters of JSON; at most ${PAGE_LIMITS.resultCharacters}: return fewer rows (a limit) or fewer fields`, ...cpu });
+      const problem = page!.output ? jsonValueProblem(page!.output, value, Infinity) : null;
+      if (problem) return outcome({ ok: false, reason: "code", error: `The result doesn't match the declared output: ${problem}`, ...cpu });
+      return outcome({ ok: true, result: value, ...cpu });
+    }
     if (result.ok && event.kind === "tool") {
       const json = JSON.stringify(result.result ?? null);
       if (json.length > TOOL_RESULT_CHARACTERS) return outcome({ ok: false, reason: "code", error: `The tool's result is ${json.length} characters of JSON; at most ${TOOL_RESULT_CHARACTERS}`, ...cpu });
@@ -173,6 +205,23 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   }
 }
 
+/**
+ * Whether a page call may run, before anything of it is recorded or run: a declared handler, for a call the server
+ * built (pageCallProblem), by someone its access lets in, with args its input takes. The dispatcher asks before it
+ * claims a method's call id; runEvent asks again.
+ */
+export function pageProblem(version: Pick<BotVersion, "manifest">, event: PageEvent): { spec: PageHandlerSpec } | { problem: string } {
+  const items = event.op === "data" ? version.manifest.ui?.data : event.op === "method" ? version.manifest.ui?.methods : undefined;
+  const spec = items && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
+  const kind = event.op === "data" ? "data" : "method";
+  if (!spec) return { problem: `This bot has no page ${kind} ${String(event.name).slice(0, 64)}` };
+  const problem = pageCallProblem(event.call, event) ?? (event.user?.id !== event.call.user.id ? "the call is for another user than its event" : null)
+    ?? (!accessAllows(spec.access, event.call.rights) ? `This page ${kind} is for ${spec.access === "owner" ? "the bot's owner" : "server managers"} only` : null);
+  if (problem) return { problem };
+  const args = jsonValueProblem(spec.input, event.args);
+  return args ? { problem: `The ${kind}'s args: ${args}` } : { spec };
+}
+
 /** The names of the tools the prelude calls; `bridge` answers each from the host. */
 export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit", "discord_delete_message", "discord_delete_any_message", "discord_delete_messages", "discord_dm", "discord_react", "discord_create_thread", "discord_create_channel", "discord_add_member",
   "discord_remove_member", "discord_edit_thread", "discord_delete_channel", "discord_get_channel", "discord_edit_channel", "discord_channel_everyone", "discord_clone_channel", "discord_fetch_messages", "discord_set_permissions", "discord_kick", "discord_ban", "discord_unban",
@@ -183,6 +232,25 @@ export const TOOL_NAMES = ["error_info", "reply", "discord_send", "discord_edit"
   "twitch_channel", "twitch_stream", "twitch_clips", "twitch_videos", "twitch_follow", "twitch_unfollow", "twitch_following",
   "webhook_body", "webhook_create", "webhook_list", "webhook_rotate", "webhook_remove", "crypto_hmac", "crypto_equal", "roblox_erlc", "roblox_erlc_command",
   "feeds_watch", "feeds_unwatch", "feeds_list", "feeds_read"] as const;
+
+/**
+ * What a page's data handler may call: SQL (writes refused by SQLite), its event's own files, crypto, and Discord reads.
+ * A list of what is allowed, so a tool added later is refused in reads until someone decides it only reads.
+ */
+export const READ_TOOLS: ReadonlySet<string> = new Set<(typeof TOOL_NAMES)[number]>([
+  "error_info", "sql_exec", "sql_query", "sql_begin", "sql_commit", "sql_rollback", "file_put", "file_read", "file_info", "crypto_hmac", "crypto_equal",
+  "discord_get_channel", "discord_fetch_messages", "discord_list_roles", "discord_bot_role", "discord_get_role", "discord_fetch_member",
+  "discord_member_permissions", "discord_list_channels", "discord_get_server", "discord_list_members", "discord_get_presence", "discord_list_invites",
+  "discord_fetch_audit_log", "discord_list_pins", "discord_list_emojis", "discord_list_stickers", "discord_list_events",
+]);
+/** A refused tool as the bot called it. */
+const CTX_OF: Record<string, string> = {
+  reply: "ctx.reply", fetch: "ctx.fetch", ai: "ctx.ai", decide: "ctx.decide", transcribe: "ctx.transcribe", images_generate: "ctx.images.generate",
+  schedule_every: "ctx.schedule.every", schedule_at: "ctx.schedule.at", schedule_cancel: "ctx.schedule.cancel",
+  agent_send: "ctx.agent().send", agent_stop: "ctx.agent().stop", agent_reset: "ctx.agent().reset", games_status: "ctx.games.status",
+  ...Object.fromEntries(TOOL_NAMES.filter(name => name.startsWith("discord_")).map(name => [name, `ctx.discord.${name.slice(8).replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase())}`])),
+  ...Object.fromEntries(TOOL_NAMES.filter(name => /^(feeds|webhook|voice|twitch|roblox)_/.test(name)).map(name => [name, `ctx.${name.split("_")[0]!.replace(/^webhook$/, "webhooks")}`])),
+};
 
 const string = (value: unknown, name: string) => {
   if (typeof value !== "string") throw new TypeError(`${name} must be a string`);
@@ -397,7 +465,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, clock: EventClock, secrets?: EventSecrets): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
   // A model that hasn't answered by then fails the call, not the event.
   const aiDeadline = () => clock.callEnd() - EVENT_LIMITS.aiRoomMs;
@@ -905,6 +973,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
   return {
     names: [...TOOL_NAMES],
     async call(name, args) {
+      // A page's data handler reads: anything else is refused here, before the host sees it, whether the bot called it
+      // through ctx or the sandbox's `tools` directly. SQL writes are refused by SQLite too (query_only, local-db.ts).
+      if (readOnly && !READ_TOOLS.has(name)) throw new Error(`${CTX_OF[name] ?? name}: ${READ_ONLY_REFUSAL}`);
       // The host's errors reach the bot as their message alone.
       const call = () => tools[name as keyof typeof tools](args) as Promise<unknown>;
       try { return (await (waits(name) ? clock.slow(call) : call())) ?? null; }

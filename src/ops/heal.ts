@@ -40,6 +40,8 @@ const LIMITS = { chars: 2_000, items: 50, depth: 8, bytes: 32_000 } as const;
  */
 export function capturePayload(event: BotEvent): Json {
   if (event.kind === "webhook") return { kind: event.kind, bot: event.bot, name: event.name, at: event.at, truncated: true };
+  // A page call's args are a viewer's input: never kept (docs/design/pages.md §7).
+  if (event.kind === "page") return { kind: event.kind, bot: event.bot, op: event.op, name: event.name, at: event.at, rights: event.call.rights };
   const visible: Record<string, unknown> = { ...event };
   delete visible.delivery;
   delete visible.claim;

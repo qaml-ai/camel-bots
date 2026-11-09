@@ -30,6 +30,7 @@ import { CamelBot } from "./camel-bot.ts";
 import { reach, type Draft, type Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
+import { ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
@@ -55,6 +56,9 @@ import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
+import { compilePages } from "./pages.ts";
+import { uiWarnings } from "../shared/bot-ui.ts";
+import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
 
 export const ENTRY = "bot.ts";
@@ -158,12 +162,21 @@ export default {
 
 const FILE_PATH = /^[A-Za-z0-9_-][A-Za-z0-9_.\/-]{0,199}$/;
 const FILE_TYPES = /\.(m?[tj]s|json|md)$/;
+/** A page: `ui/<id>.tsx` (docs/design/pages.md), the one place a .tsx file is a bot's. */
+const PAGE_FILE = /^ui\/[a-z][a-z0-9-]{0,31}\.tsx$/;
 
 /** A draft file's path: relative, normalized, and one of the kinds a bot is made of. */
 export function filePath(path: string): string {
   const normal = posix.normalize(path);
   if (!FILE_PATH.test(path) || normal !== path || normal.startsWith("..") || normal.includes("/../") || normal.includes("//")) throw badRequest(`Invalid file path: ${path}`);
-  if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md");
+  // ui/ holds pages and nothing else: a page's file is ui/<id>.tsx, and the backend bundle and typecheck never see
+  // anything under ui/ (codeOf leaves it out), so another file there would be saved and silently not run.
+  if (path.startsWith("ui/")) {
+    if (PAGE_FILE.test(path)) return path;
+    throw badRequest("ui/ holds pages only: a page is ui/<id>.tsx, with an id of lowercase letters, digits and - (up to 32, starting with a letter), like ui/index.tsx; move this file out of ui/ (a page can't import it)");
+  }
+  if (path.endsWith(".tsx")) throw badRequest("A .tsx file is a page, and pages live in ui/: ui/<id>.tsx");
+  if (!FILE_TYPES.test(path)) throw badRequest("A bot's files are .ts, .js, .mjs, .mts, .json or .md; a page is ui/<id>.tsx");
   return path;
 }
 
@@ -212,7 +225,7 @@ export interface BotsDeps {
 const iso = (value: Date | string) => new Date(value).toISOString();
 
 /**
- * A hash of a draft's sources (what a release bundles: every file but notes), each as its path and content with their
+ * A hash of a draft's sources (what a release keeps: backend and page files, without notes), each as its path and content with their
  * byte lengths before them, in path order.
  */
 export function sourceHash(sources: Record<string, string>): string {
@@ -275,8 +288,9 @@ const USER_INSTALL_SHARED = "userInstall: \"Add to my apps\" is only for a bot o
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
 
-/** A draft's code: its files but its notes. */
-const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+/** A draft's code: its files but its notes and its pages (the pages' trees are compiled from them, and the bundle and
+ * typecheck never see JSX). */
+const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
 
 /** New manifest values, including entries added to lists and nested settings. Manifests are stored as JSON. */
 function manifestChanges(before: BotManifest, manifest: BotManifest) {
@@ -696,11 +710,22 @@ export class Bots {
     this.camelBot = new CamelBot(deps.rest);
   }
 
-  /** The bot, when `user` owns it; else not found (whether or not it exists). */
+  /**
+   * The bot, when `user` owns it; else not found (whether or not it exists), and for a shared bot's collaborator 403
+   * owner_only: what only its owner may do (src/api/sharing.ts OWNER_ONLY) goes through here.
+   */
   async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
-    const { rows } = await this.deps.db.query("select bot, preview_generation from app_bots where bot = $1 and owner = $2", [bot, user]);
+    const { rows } = await this.deps.db.query(`select bot, preview_generation, owner = $2 as mine from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, user]);
     if (!rows[0]) throw notFound("No such bot");
+    if (!rows[0].mine) throw ownerOnly("do that");
     return { bot, previewGeneration: rows[0].preview_generation };
+  }
+
+  /** The bot, when `user` may work on it: they own it, or it is shared and they collaborate on it; else not found. */
+  async worked(user: string, bot: string): Promise<{ bot: string; previewGeneration: number; owner: string }> {
+    const { rows } = await this.deps.db.query(`select bot, preview_generation, owner from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, user]);
+    if (!rows[0]) throw notFound("No such bot");
+    return { bot, previewGeneration: rows[0].preview_generation, owner: rows[0].owner };
   }
 
   async list(user: string, only?: string) {
@@ -720,10 +745,13 @@ export class Bots {
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
         a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
         v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
-        sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at
+        sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at,
+        sh.bot is not null as shared, b.owner, ou.name as owner_name
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
-      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
+        left join bot_shares sh on sh.bot = b.bot left join users ou on ou.id = b.owner
+      -- Theirs, and the shared bots they collaborate on (src/api/sharing.ts).
+      where ${workedBy("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
       select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
@@ -768,6 +796,8 @@ export class Bots {
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
+      // A shared bot: whether the person owns it or collaborates on it, and whose it is. Absent for one nobody shared.
+      ...(row.shared ? { sharing: { role: (row.owner === user ? "owner" : "collaborator") as BotRole, owner: row.owner as string, ownerName: (row.owner_name as string | null) ?? null } } : {}),
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -802,7 +832,7 @@ export class Bots {
   }
 
   async get(user: string, bot: string) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     return (await this.list(user, bot))[0];
   }
 
@@ -835,9 +865,62 @@ export class Bots {
     return this.withMadeWith(user, await this.get(user, bot));
   }
 
+  pageMember(event: import("../types.ts").PageEvent, manifest: BotManifest, user: string) {
+    return this.deps.dispatcher.pageMember(event, manifest, user);
+  }
+
+  setPageAuthorizer(authorize: (event: import("../types.ts").PageEvent, waitMs: number) => Promise<void>) {
+    this.deps.dispatcher.authorizePage = authorize;
+  }
+
+  /** Load a page build without allowing a preview to fall through to the release. */
+  async pageBuild(user: string, bot: string, preview: boolean, guild: string | null) {
+    if (preview) {
+      const { previewGeneration: generation } = await this.worked(user, bot);
+      const choices = await this.configGuildChoices(user, bot, true);
+      guild ??= choices.guilds[0].id;
+      this.checkConfigGuild(guild, choices.guilds);
+      const revision = await this.pageRevision(bot);
+      const draft = await reach(() => this.deps.drafts.read(bot));
+      if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
+      const build = await this.bundle(bot, draft.files);
+      if (!build.ok) throw badRequest("Fix the draft before opening its preview");
+      // Numeric on the wire for P5; include both draft content and reset generation.
+      const version = parseInt(createHash("sha256").update(`${generation}:${sourceHash(draft.files)}`).digest("hex").slice(0, 12), 16);
+      const config = await new BotConfig(this.deps.db).snapshot(bot, previewConfigScope(generation), build.manifest.config, guild);
+      return { ...build, version, config, guild: choices.guilds.find(choice => choice.id === guild)!, generation, savedHash: revision?.savedHash };
+    }
+    if (!guild) throw badRequest("Choose a server");
+    const build = await this.deps.versions.released(bot);
+    if (!build) throw notFound("This bot has no released page");
+    const config = await new BotConfig(this.deps.db).snapshot(bot, "live", build.manifest.config, guild, true);
+    return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
+  }
+
+  /** Only database metadata is read while a page owns a turn; never source or a bundle. */
+  async pageRevision(bot: string) {
+    const { rows: [row] } = await this.deps.db.query<{ generation: number; savedHash: string | null; version: number | null }>(
+      'select b.preview_generation as generation, b.saved_hash as "savedHash", r.version from app_bots b left join bot_releases r on r.bot = b.bot where b.bot = $1', [bot]);
+    return row;
+  }
+
+  async runPage(bot: string, user: string, build: Awaited<ReturnType<Bots["pageBuild"]>>, event: import("../types.ts").PageEvent) {
+    if (build.generation !== undefined) {
+      // Preview versions identify source + generation, not a released version number.
+      const { version: _version, ...previewEvent } = event;
+      return (await this.deps.dispatcher.preview({ bot, owner: user, store: previewStore(bot, build.generation),
+        script: build.script, manifest: build.manifest, event: previewEvent,
+        preview: { generation: build.generation, code: "draft", actor: "person" } })).outcome;
+    }
+    const result = await this.deps.dispatcher.dispatch(event);
+    if (!result.ran) throw new ApiError(result.reason === "version_changed" ? 409 : result.reason === "page_calls_queued" ? 429 : 503, ["version_changed", "page_calls_queued"].includes(result.reason) ? result.reason : "page_unavailable", "Reload the page and try again");
+    return result.outcome;
+  }
+
   /** Released controls, or the current draft's isolated preview controls. */
   async config(user: string, bot: string, preview = false, guild?: string) {
-    const { previewGeneration } = await this.owned(user, bot);
+    // Its owner's or a collaborator's (a shared bot: they count as owners for its settings).
+    const { previewGeneration } = await this.worked(user, bot);
     const { guilds } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     const declaration = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : await liveConfigDeclaration(this.deps.db, bot);
@@ -864,15 +947,15 @@ export class Bots {
     // camelRun failing is reach's 503; Drafts.read keeps its own 413 as problems, which is the 400 below.
     const draft = await reach(() => this.deps.drafts.read(bot));
     if (draft.problems.length) throw badRequest("Fix the draft before configuring its preview");
-    const bundled = await this.bundle(bot, codeOf(draft.files));
+    const bundled = await this.bundle(bot, draft.files);
     if (!bundled.ok) throw badRequest(bundled.problems.map(problem => problem.message).join("; "));
-    const hash = sourceHash(codeOf(draft.files));
+    const hash = sourceHash(draft.files);
     return { schema: bundled.manifest.config ?? {}, version: `preview:${generation}:${hash}`, sourceHash: hash, notify: false };
   }
 
   /** `inServer`: asked only for a refusal, whether the owner is in that server now (GuildAccess.inServer), so it may name its channels. */
   async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false, guild?: string, inServer?: () => Promise<boolean>) {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     let { guilds, selection } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     // The draft is read once before the transaction, so an edit after that read is not detected (mounted-volume
@@ -1000,7 +1083,8 @@ export class Bots {
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
-    await this.owned(user, bot);
+    // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
+    const { owner } = await this.worked(user, bot);
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -1014,7 +1098,7 @@ export class Bots {
       const current = (await this.deps.admin.directory.bot(bot))!;
       if (input.name !== undefined && input.name !== current.name) {
         if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
-        await this.nameFree(user, input.name, bot, current.name);
+        await this.nameFree(owner, input.name, bot, current.name);
       }
       try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
@@ -1042,7 +1126,7 @@ export class Bots {
    * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
    */
   async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     const problem = safetyLimitsProblem(input, Boolean((await this.deps.admin.directory.bot(bot))?.app));
     if (problem) throw badRequest(problem);
     const limits = safetyLimitsChanged(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
@@ -1072,13 +1156,13 @@ export class Bots {
 
   /** The bot's profile, and each server it is in: whose profile that server shows, the other camel bots there, and how applying went. */
   async serverProfile(user: string, bot: string) {
-    await this.owned(user, bot);
-    return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, user) };
+    const { owner } = await this.worked(user, bot);
+    return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, owner) };
   }
 
   /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
   async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     if ((await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     }
@@ -1404,7 +1488,7 @@ export class Bots {
   async changes(bot: string) {
     const [saved, live] = await Promise.all([this.sources(bot), this.deps.db.query("select r.version, v.label from bot_releases r join bot_versions v using (bot, version) where r.bot = $1", [bot])]);
     const version: number | null = live.rows[0]?.version ?? null;
-    const before = version === null ? {} : codeOf((await this.deps.drafts.version(bot, version)) ?? {});
+    const before = version === null ? {} : Object.fromEntries(Object.entries((await this.deps.drafts.version(bot, version)) ?? {}).filter(([path]) => !path.endsWith(".md")));
     const files: Array<{ path: string; change: "added" | "changed" | "removed" }> = [];
     for (const path of [...new Set([...Object.keys(saved), ...Object.keys(before)])].sort()) {
       if (!(path in before)) files.push({ path, change: "added" });
@@ -1432,7 +1516,7 @@ export class Bots {
 
   /** The saved code's sources (its notes left out). */
   private async sources(bot: string): Promise<Record<string, string>> {
-    return codeOf(await this.saved(bot));
+    return Object.fromEntries(Object.entries(await this.saved(bot)).filter(([path]) => !path.endsWith(".md")));
   }
 
   /**
@@ -1462,9 +1546,14 @@ export class Bots {
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[] } | { ok: false; problems: BundleError["problems"] }> {
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; warnings?: string[] }> {
     try {
-      return { ok: true, ...await bundleBot(sources ?? await this.sources(bot), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {}) };
+      const files = sources ?? await this.saved(bot);
+      const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
+      const compiled = compilePages(files, bundled.manifest);
+      const warnings = [...compiled.warnings, ...uiWarnings(bundled.manifest.ui)];
+      if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings };
+      return { ok: true, ...bundled, pages: compiled.pages, warnings };
     } catch (error) {
       if (error instanceof BundleError) return { ok: false, problems: error.problems };
       throw error;
@@ -1518,14 +1607,14 @@ export class Bots {
   /** check, of a draft's files. */
   async checkDraft(draft: Draft) {
     const sources = codeOf(draft.files);
-    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", sources);
+    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
-    const warnings = [...(bundled.ok ? modelWarnings(bundled.manifest, sources) : []), ...voice.warnings];
+    const warnings = [...("warnings" in bundled ? bundled.warnings ?? [] : []), ...(bundled.ok ? modelWarnings(bundled.manifest, sources) : []), ...voice.warnings];
     return {
-      ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers } : {}), problems,
+      ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers, pages: bundled.pages } : {}), problems,
       ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: draft.ignored } : {}),
     };
   }
@@ -1542,14 +1631,14 @@ export class Bots {
    * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
    */
   async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
-    await this.owned(user.id, bot);
+    await this.worked(user.id, bot);
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     const bundled = await this.bundle(bot);
     if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
     if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
     const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
     const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
-    const { previewGeneration } = await this.owned(user.id, bot);
+    const { previewGeneration } = await this.worked(user.id, bot);
     try {
       return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
     } catch (error) {
@@ -1570,7 +1659,7 @@ export class Bots {
   }
 
   async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
-    await this.owned(user.id, bot);
+    await this.worked(user.id, bot);
     return this.deps.voice ? this.deps.voice.endTest(session, bot, user.id) : { ended: false };
   }
 
@@ -1579,7 +1668,7 @@ export class Bots {
    * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
    */
   async voicePreview(user: string, bot: string, input: { voice: string; text?: string }, signal?: AbortSignal) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     if (!botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
     const text = (input.text ?? "").trim();
@@ -1606,7 +1695,8 @@ export class Bots {
   }
 
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
-    const { previewGeneration } = await this.owned(user.id, bot);
+    // A shared bot's collaborator too, in its test server as they see it (their roles there: src/app/server-copy.ts).
+    const { previewGeneration } = await this.worked(user.id, bot);
     const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
     const guild = copy?.guild ?? PREVIEW_GUILD;
@@ -1957,7 +2047,7 @@ export class Bots {
     const runs = this.runs;
     const seq = await runs.start({ bot, owner: user.id, actor, code: draft ? "draft" : "saved", request, ...(options.clientId ? { clientId: options.clientId } : {}) });
     try {
-      const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
+      const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft?.files);
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }
@@ -2048,7 +2138,7 @@ export class Bots {
     if (!rows[0]) return { ran: false, reason: "The bot is gone" };
     if (rows[0].preview_generation !== preview.generation) return failed("reset", "The test data was reset while the agent answered: its agent handler did not run");
     const draft = preview.code === "draft" ? await this.deps.drafts.read(bot) : undefined;
-    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft && codeOf(draft.files));
+    const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft?.files);
     if (!bundled.ok) return failed("build", `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
     let result;
     try {
@@ -2082,8 +2172,8 @@ export class Bots {
    */
   async previewFill(user: string, bot: string, input: PreviewAsked, draft?: Draft): Promise<{ input: PreviewInput; defaulted: string[] }> {
     return previewDefaults(input, async () => {
-      const { previewGeneration } = await this.owned(user, bot);
-      const bundled = draft?.problems.length ? null : await this.bundle(bot, draft && codeOf(draft.files));
+      const { previewGeneration } = await this.worked(user, bot);
+      const bundled = draft?.problems.length ? null : await this.bundle(bot, draft?.files);
       if (!bundled?.ok) return undefined;
       const { manifest } = bundled;
       const [set, { rows }] = await Promise.all([
@@ -2102,7 +2192,7 @@ export class Bots {
 
   /** The test data's schedules and alarms, soonest first (the manifest's are the code's: check lists them). */
   async previewSchedules(user: string, bot: string): Promise<PreviewSchedule[]> {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     return this.schedules.list(bot, previewGeneration);
   }
 
@@ -2122,7 +2212,7 @@ export class Bots {
    * (SELECT or WITH) finds, run on its owner in an event that is rolled back, so nothing it does is kept.
    */
   async previewData(user: string, bot: string, sql?: string): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }> } | PreviewQueryResult> {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     const store = previewStore(bot, previewGeneration);
     const query = (text: string) => this.deps.dispatcher.previewQuery({ store, sql: text }).catch(error => {
       throw new ApiError(400, "query_failed", `The query failed: ${(error as Error).message}`);
@@ -2132,7 +2222,8 @@ export class Bots {
       if (!/^(select|with)\b/i.test(text) || text.includes(";")) throw badRequest("Only one SELECT (or WITH … SELECT) statement: the test data is read here, not changed");
       return query(text);
     }
-    const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' order by m.name, p.cid`);
+    // The bot's own tables: not SQLite's, nor camel's (deliveries and page calls, src/storage/local-db.ts).
+    const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_camel\\_%' escape '\\' order by m.name, p.cid`);
     const tables = new Map<string, Array<{ name: string; type: string }>>();
     for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
     if (!tables.size) return { tables: [] };
@@ -2143,7 +2234,7 @@ export class Bots {
 
   /** A file for the bot's test channel, to attach to a message there (its id), kept a week. */
   async uploadPreviewFile(user: string, bot: string, file: { name: string; contentType?: string; data: Uint8Array; voiceSeconds?: number }): Promise<PreviewFile> {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     if (!this.deps.previewFiles) throw new ApiError(503, "files_unavailable", "Files in the test channel are not set up on this server");
     if (!file.data.byteLength) throw badRequest("The file is empty");
     if (file.data.byteLength > PREVIEW_FILE_LIMITS.bytes) throw new ApiError(413, "file_too_large", `A file is ${PREVIEW_FILE_LIMITS.bytes / 1024 / 1024} MB at most, as on Discord`);
@@ -2213,13 +2304,13 @@ export class Bots {
 
   /** The test channel's runs written after `after` (a rev), waiting up to `waitMs` for one. */
   async previewRuns(user: string, bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     return this.runs.since(bot, after, options);
   }
 
   /** A fresh preview database: later previews start from an empty one. The reset shows in the test channel. */
   async resetPreview(user: string, bot: string, actor: PreviewActor = "person"): Promise<PreviewRun> {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
@@ -2314,7 +2405,7 @@ export class Bots {
   }) {
     const sources = codeOf(files);
     const sizes = options.sizes ? sizeProblems(files).map(message => ({ message })) : [];
-    const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, sources);
+    const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files);
     const problems = bundled.ok ? await this.types(sources) : bundled.problems;
     if (!bundled.ok || problems.length) {
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
@@ -2322,15 +2413,15 @@ export class Bots {
     options.beforePin?.(bundled.manifest);
     const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
       labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
-        sourceHash: sourceHash(sources), snapshot: await pin(version), handlers: bundled.handlers,
+        sourceHash: sourceHash(files), snapshot: await pin(version), handlers: bundled.handlers, pages: bundled.pages,
         ...(options.user ? { releasedBy: options.user } : {}), ...(options.label !== undefined ? { label: options.label } : {}),
       }))));
-    return { version: made.version, warnings: modelWarnings(bundled.manifest, sources) };
+    return { version: made.version, warnings: [...bundled.warnings, ...modelWarnings(bundled.manifest, sources)] };
   }
 
   /** Read-only preview of what explicit sources add to the live manifest. */
   async sourceManifestChanges(bot: string, files: Record<string, string>, version: number) {
-    const bundled = await this.bundle(bot, codeOf(files));
+    const bundled = await this.bundle(bot, files);
     if (!bundled.ok) return null;
     const { rows: [live] } = await this.deps.db.query("select manifest from bot_versions where bot = $1 and version = $2", [bot, version]);
     return live ? manifestChanges(live.manifest, bundled.manifest) : null;
@@ -2435,7 +2526,7 @@ export class Bots {
         : "Ask the builder to bring its code back instead, then publish.";
       throw new ApiError(409, "version_incompatible", `Version ${version} no longer runs on camel bots as it is now (${error.problems.map(problem => problem.message.split("\n")[0]).join("; ")}). ${next}`, error.problems);
     }
-    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers });
+    const copy = await this.deps.versions.create(bot, target.script, target.manifest, { sourceHash: recorded.source_hash, snapshot: recorded.snapshot, releasedBy: user, rolledBackFrom: version, handlers, pages: target.pages });
     await options.beforePublish?.();
     if (options.expectedVersion !== undefined && (await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "You've published since; roll back from the versions list instead.");
@@ -2816,7 +2907,8 @@ export class Bots {
    * there isn't checked against it.
    */
   async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[] }> {
-    const { previewGeneration } = await this.owned(user, bot);
+    // A shared bot's collaborators set its settings too (src/api/sharing.ts), with its pickers.
+    const { previewGeneration } = await this.worked(user, bot);
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
     const made = await this.made(bot, previewGeneration, copied?.copy ?? undefined);
     const targets = previewTargets(made);

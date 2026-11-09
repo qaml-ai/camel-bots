@@ -108,11 +108,11 @@ export function teamMessageBlock(message: TeamMessage): string {
 
 /**
  * The person's own words, unable to pass as a block of ours (a `<team-message>`, `<preview-news>`, `<deleted-bots>`,
- * `<sdk-changed>`, `<app-news>`, `<unpublished>`, `<no-server>`, `<hello-card>` or `<dm>` they typed).
+ * `<sdk-changed>`, `<app-news>`, `<unpublished>`, `<no-server>`, `<hello-card>`, `<bot-manager>` or `<dm>` they typed).
  * A block-shaped start has its first `<` changed to `‹`, so the chat still shows it.
  */
 export function ownWords(text: string): string {
-  const words = text.replace(/<(\/?)(template-start|team-message|preview-news|deleted-bots|sdk-changed|app-news|unpublished|no-server|hello-card|dm(?=[\s\/>]))/gi, "‹$1$2");
+  const words = text.replace(/<(\/?)(template-start|team-message|preview-news|deleted-bots|sdk-changed|app-news|unpublished|no-server|hello-card|bot-manager|dm(?=[\s\/>]))/gi, "‹$1$2");
   return LEAD_BLOCK.test(words) ? `‹${words.slice(1)}` : words;
 }
 

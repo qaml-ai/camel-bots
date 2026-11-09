@@ -1,7 +1,9 @@
 import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema } from "./types";
+import { botPageSummarySchema, botPageViewSchema, pageCallResponseSchema, pageDataResultSchema } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
+import { botActivitySchema, botInvitationSchema, botInviteSchema, botSharingSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -106,6 +108,16 @@ export const realApi: Api = {
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
   createBot: async (input) => { await waitForLanguageSave(); return json(botSchema, "POST", "/api/bots", input); },
+  sharing: id => json(botSharingSchema, "GET", `/api/bots/${enc(id)}/sharing`),
+  setShared: (id, shared) => json(botSharingSchema, shared ? "PUT" : "DELETE", `/api/bots/${enc(id)}/sharing`),
+  invite: id => json(botInviteSchema, "POST", `/api/bots/${enc(id)}/invites`, {}),
+  revokeInvite: id => json(botSharingSchema, "DELETE", `/api/bots/${enc(id)}/invites`),
+  async removeCollaborator(id, user) {
+    await request("DELETE", `/api/bots/${enc(id)}/collaborators/${enc(user)}`);
+  },
+  botActivity: id => json(botActivitySchema, "GET", `/api/bots/${enc(id)}/activity`),
+  invitation: token => json(botInvitationSchema, "GET", `/api/bot-invites/${enc(token)}`),
+  joinBot: token => json(botSharingSchema, "POST", `/api/bot-invites/${enc(token)}/join`),
   webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
   rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
@@ -275,6 +287,10 @@ export const realApi: Api = {
   },
   serverProfile: (id) => json(serverProfileSchema, "GET", `/api/bots/${enc(id)}/profile`),
   botConfig: (id, preview = false, guild) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`),
+  botPages: (id, scope) => json(botPageSummarySchema.array(), "GET", `/api/bots/${enc(id)}/pages?preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}`),
+  botPage: (id, page, scope) => json(botPageViewSchema, "GET", `/api/bots/${enc(id)}/pages/${enc(page)}?preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}`),
+  botPageData: (id, request) => json(pageDataResultSchema.array(), "POST", `/api/bots/${enc(id)}/pages/data`, request),
+  botPageCall: (id, request) => json(pageCallResponseSchema, "POST", `/api/bots/${enc(id)}/pages/call`, request),
   serverBots: (guildId) => json(serverBotsSchema, "GET", `/api/servers/${enc(guildId)}/bots`),
   serverBotSettings: (guildId, botId) => json(botConfigSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`),
   setServerBotSettings: (guildId, botId, patch) => json(botConfigSchema, "PATCH", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`, patch),

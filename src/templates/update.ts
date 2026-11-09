@@ -178,6 +178,9 @@ export interface TemplateUpdatesOptions {
 }
 
 /** Called by the lease holder. No timer is installed here. */
+/** Why an automatic template update skipped a shared bot (template_updates.reason). */
+export const SHARED_SKIP = "This bot is shared: its manager agent writes its code, so template fixes aren't applied to it automatically. Ask camel-builder to update its templates while its manager agent is idle.";
+
 export class TemplateUpdates {
   private readonly options: TemplateUpdatesOptions;
   private readonly latest: Record<string, string>;
@@ -324,6 +327,12 @@ export class TemplateUpdates {
       // A blocked plan can also contain a data fix: it is refused again once the edits are resolved.
       if (plan.state === "manual_data") return this.record(plan, options.mode, "held", "manual_data", plan.reason);
       if (plan.state === "held" && options.mode === "auto") return this.record(plan, options.mode, "held", "normal_fix", plan.reason);
+      // A shared bot's draft is its manager agent's alone to write (src/api/bot-managers.ts), and an automatic update has
+      // nobody to send it a brief for (nor to pay for one): recorded as skipped, tried again by the sweep, applied once
+      // it is unshared. Its people can still ask for it (update_templates), which waits while its manager works.
+      if (options.mode === "auto" && (await this.options.db.query("select 1 from bot_shares where bot = $1", [bot])).rowCount) {
+        return this.record(plan, options.mode, "skipped", "shared_bot", SHARED_SKIP);
+      }
       const waiting = () => this.record(plan, options.mode, "skipped", "draft_in_progress", options.mode === "auto"
         ? "The draft is in progress. Publish or discard it, and close it in the builder, before updating templates."
         : "The draft is in progress. Publish or discard it and wait for its worker before updating templates.");

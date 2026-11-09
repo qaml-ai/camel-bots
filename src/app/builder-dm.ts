@@ -56,6 +56,7 @@ import { recordCreateRun } from "../discord/bio-test.ts";
 import { PRIVACY_URL, TERMS_CHANGES, TERMS_URL, TERMS_VERSION } from "../shared/legal.ts";
 import { versionName } from "../shared/version-label.ts";
 import { creditsPageUrl } from "./credit-ledger.ts";
+import { workedBy } from "../api/sharing.ts";
 
 export const BUILDER_DM_LIMITS = Object.freeze({
   /** How long a node holds a turn it follows before another may take it. */
@@ -444,8 +445,12 @@ export function progressLine(ms: number, status: string): string {
   return `⏳ still working (${took})${status ? `: ${status}` : ""}`;
 }
 
-/** A worker a DM turn handed a bot to (builder_dm_turns.worker): its agent and run, its bot, its status line. */
-interface WorkerFollow { agent: string; request: string; bot: string; message: Snowflake | null; endedAt?: number }
+/**
+ * A worker a DM turn handed a bot to (builder_dm_turns.worker): its agent and run, its bot, its status line. `manager`:
+ * a shared bot's manager agent's brief (src/api/bot-managers.ts), whose answer camel-builder gets in its own run (the
+ * turn's request, the brief's notice), not a notification.
+ */
+interface WorkerFollow { agent: string; request: string; bot: string; message: Snowflake | null; endedAt?: number; manager?: true }
 
 interface TurnRow {
   id: string; owner: string; agent: string; channel: Snowflake; request: string; state: "running" | "waiting" | "queued" | "ended";
@@ -1532,6 +1537,10 @@ export class BuilderDm {
             folded.status = status && name === "set_app_pictures" ? await this.picturesLine(turn.owner, event.args) : status;
           }
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "save") saved = true;
+          // A brief to a shared bot's manager agent (work_on_bot on a shared bot): followed as a worker is, to its answer.
+          if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "work_on_bot") {
+            await this.followBriefs(turn).catch(error => console.error(JSON.stringify({ type: "builder_dm_brief_follow_failed", turn: turn.id, error: (error as Error).message })));
+          }
           if (event.type === "tool_execution_end" && !event.isError && toolName(String(event.toolName ?? "")) === "publish_bot") {
             const bot = (calls.get(event.toolCallId)?.args as { bot?: unknown } | undefined)?.bot;
             if (typeof bot === "string") published.push(bot);
@@ -1609,21 +1618,32 @@ export class BuilderDm {
    * then camel-builder's answer to its notification. Once per worker run: seen again (another node took the turn over),
    * nothing more is posted.
    */
-  private async followWorker(turn: TurnRow, worker: { agent: string; request: string; bot: string | null }) {
+  private async followWorker(turn: TurnRow, worker: { agent: string; request: string; bot: string | null; notice?: string }) {
     const { db, node } = this.options;
     const { rows: [found] } = worker.bot === null ? { rows: [] } : await db.query(`
-      select d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
+      select d.name from app_bots b join discord_bots d using (bot) where ${workedBy("b", "$1")} and (b.bot = $2 or d.name = lower($3)) limit 1`, [turn.owner, worker.bot, worker.bot.replace(/^@/, "")]);
     const bot = (found?.name as string | undefined) ?? worker.bot?.replace(/^@/, "") ?? "a bot";
     const id = `dmw_${createHash("sha256").update(worker.request).digest("hex").slice(0, 24)}`;
-    const follow: WorkerFollow = { agent: worker.agent, request: worker.request, bot, message: null };
+    const follow: WorkerFollow = { agent: worker.agent, request: worker.request, bot, message: null, ...(worker.notice ? { manager: true as const } : {}) };
     const { rowCount } = await db.query(`
       insert into builder_dm_turns (id, owner, agent, channel, request, state, worker, lease_node, lease_until)
       values ($1, $2, $3, $4, $5, 'queued', $6, $7, now() + $8 * interval '1 millisecond') on conflict (id) do nothing`,
-      [id, turn.owner, turn.agent, turn.channel, `child_${worker.request}`, JSON.stringify(follow), node, BUILDER_DM_LIMITS.leaseMs]);
+      [id, turn.owner, turn.agent, turn.channel, worker.notice ?? `child_${worker.request}`, JSON.stringify(follow), node, BUILDER_DM_LIMITS.leaseMs]);
     if (!rowCount) return;
-    const sent = await this.say(turn.channel, `🧑‍🔧 Working on **@${bot}** in the background…`).catch(() => null);
+    const sent = await this.say(turn.channel, worker.notice ? `🧑‍🔧 Sent to **@${bot}**'s manager…` : `🧑‍🔧 Working on **@${bot}** in the background…`).catch(() => null);
     if (sent) await db.query("update builder_dm_turns set worker = jsonb_set(worker, '{message}', to_jsonb($2::text)) where id = $1", [id, sent.id]);
     await this.watch(id);
+  }
+
+  /**
+   * The briefs this turn's run sent to shared bots' manager agents (work_on_bot on a shared bot), each followed as a
+   * worker is: its status line, then camel-builder's run with its answer (the brief's notice) streams in turn.
+   */
+  private async followBriefs(turn: TurnRow) {
+    for (const brief of await this.options.builder.managers.sentBy([turn.request], turn.agent)) {
+      const { rows: [bot] } = await this.options.db.query<{ name: string }>("select name from discord_bots where bot = $1", [brief.bot]);
+      await this.followWorker(turn, { agent: brief.agent, request: brief.request, bot: bot?.name ?? brief.bot, notice: brief.notice });
+    }
   }
 
   /**

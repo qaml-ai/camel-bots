@@ -329,6 +329,8 @@ export interface NodeConfig {
   builderDmGather?: { ms: number; maxMs?: number };
   /** How often previews' due alarms are looked for (5 s). */
   previewAlarmsTickMs?: number;
+  /** How often shared bots' open briefs are looked at, for those no node follows (30 s; src/api/bot-managers.ts). */
+  managerSweepMs?: number;
   schedulerTickMs?: number;
   /** How often due servers' bot profiles are applied (5 s). */
   serverProfilesTickMs?: number;
@@ -545,6 +547,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // A preview's ended agent turn goes to the previewed code's agent handler, which the web API's Bots runs.
   let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
   let fireAlarms: (() => Promise<void>) | undefined;
+  /** Shared bots' briefs a lost node was following (BotManagers.sweep), when the builder is on. */
+  let sweepManagers: (() => Promise<void>) | undefined;
   const agents = new BotAgents({
     db, camelRun: camelRunConfig, versions, node: config.node, dailyUsd, transcribe: (bot, audio) => ai.transcribe(bot, audio),
     runs, previewDailyUsd, ...(config.camelRun.botModel ? { model: config.camelRun.botModel } : {}),
@@ -840,6 +844,8 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         void bots.firePreviewAlarm(alarm).catch(error => console.error(JSON.stringify({ type: "preview_alarm_failed", bot: alarm.bot, error: (error as Error).message })));
       }
     };
+    const managers = builder.managers;
+    sweepManagers = () => managers.sweep();
     const builderCamelRun = new CamelRun(camelRunConfig);
     stopTips = user => tipsStopUrl(publicUrl, user, value => auth.seal(value));
     builderDm = new BuilderDm({
@@ -922,7 +928,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}), ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}) },
       ...(config.roblox?.oauth ? { oauth: { ...config.roblox.oauth, ...(config.roblox.oauthBase ? { base: config.roblox.oauthBase } : {}) } } : {}),
     });
-    api = createApi({ ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
+    api = createApi({ pagesEnabled: process.env.PAGES_ENABLED !== "false", pageImageHost: process.env.PAGES_IMAGE_HOST, ...(robloxLink ? { robloxLink } : {}), auth, bots, guildAccess: new GuildAccess({ db, auth, targets: bots }), serverCopies: copies, testServers, journey, referrals, rewards, creators, ideas: new Ideas(db), templateStarts: new TemplateStarts(db, config.templateStarts, config.ops?.mcpUsers ?? OPS_MCP_USERS), builder, dictate: (audio, signal) => ai.dictate(audio, signal), firstUsers: hellos, directory, mcp, ops: { db, team, readTokens: OpsReadTokens.from(config.ops?.readTokens, config.ops?.readTokensPerMinute), triage: triageReader, referrals: referrals.options, rewards: rewards.options }, ...(apps ? { apps } : {}), ...(authorizations ? { authorizations: { store: authorizations, dispatch: (event: AuthorizedEvent, key: string) => inbox.submit(key, [event]) } } : {}), publicUrl: config.web.publicUrl, discord: { clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) }, help, emails, frontDoor: new FrontDoorCounts(db), ...(paidCredits ? { paidCredits } : {}), creditLedger });
   }
 
   // The operator API and the watcher read camel-builder's histories in camelRun.
@@ -1365,6 +1371,11 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     }
   }, config.previewAlarmsTickMs ?? 5_000);
   previewAlarms.unref();
+  // Shared bots' briefs (src/api/bot-managers.ts) a lost node was following: their answers still reach their people.
+  const managerSweep = sweepManagers ? setInterval(() => {
+    void sweepManagers!().catch(error => console.error(JSON.stringify({ type: "manager_sweep_failed", error: (error as Error).message })));
+  }, config.managerSweepMs ?? 30_000) : null;
+  managerSweep?.unref();
 
   // A drain: idle sockets closed now, requests under way answered in full (each says Connection: close) for up to
   // HTTP_DRAIN_MS, then whatever is left cut. A crash cuts at once.
@@ -1394,6 +1405,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     clearInterval(nodesTimer);
     clearTimeout(sharedTimer);
     clearInterval(previewAlarms);
+    if (managerSweep) clearInterval(managerSweep);
     clearInterval(aiStatsTimer);
     if (journeyTimer) clearInterval(journeyTimer);
     flushStats();

@@ -1,4 +1,5 @@
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
+import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "./pages";
 import type { CreditProduct, PaywallAction, PaywallTrigger } from "@shared/paywall";
 import type { ChatInput, ChatSnapshot, InputAnswer, InputValue } from "@camelai/run/chat";
 import type { CreateFlowStep } from "@shared/create-flow-steps";
@@ -106,6 +107,19 @@ export interface Api {
   bot(id: string): Promise<Bot>;
   createBot(input: NewBot): Promise<Bot>;
   updateBot(id: string, patch: BotPatch): Promise<Bot>;
+  /** A shared bot's sharing (src/api/sharing.ts): who owns it, who works on it, its invite link's dates (its owner's only). */
+  sharing(id: string): Promise<import("./types").BotSharing>;
+  /** Share it (true) or stop sharing it (false): its owner only. */
+  setShared(id: string, shared: boolean): Promise<import("./types").BotSharing>;
+  /** A new invite link, shown only now (the one before stops working); its owner only. */
+  invite(id: string): Promise<import("./types").BotInvite>;
+  revokeInvite(id: string): Promise<import("./types").BotSharing>;
+  /** Remove someone from a shared bot (its owner), or leave it (a collaborator, as themselves). */
+  removeCollaborator(id: string, user: string): Promise<void>;
+  /** Who asked its manager agent for what (a shared bot): never anyone's words. */
+  botActivity(id: string): Promise<import("./types").BotActivity>;
+  invitation(token: string): Promise<import("./types").BotInvitation>;
+  joinBot(token: string): Promise<import("./types").BotSharing>;
   webhooks(id: string): Promise<Array<{ name: string; url: string }>>;
   rotateWebhook(id: string, name: string): Promise<{ name: string; url: string }>;
   /** Its safety limits (@shared/safety-limits), for this bot alone: all at the defaults sets it back on them. */
@@ -190,6 +204,14 @@ export interface Api {
    */
   setMadeWith(id: string, shown: boolean, expect?: 0 | 100): Promise<Bot>;
   /** Owner-managed bot defaults, or overrides for one of its servers. */
+  /** The pages this viewer can open in a server or the preview (GET /api/bots/:id/pages; docs/design/pages.md §4). */
+  botPages(id: string, scope: PageScope): Promise<BotPageSummary[]>;
+  /** One page, pruned for the viewer (GET /api/bots/:id/pages/:page). */
+  botPage(id: string, page: string, scope: PageScope): Promise<BotPageView>;
+  /** Data results, one per fetch, each ok or its own error (POST /api/bots/:id/pages/data). */
+  botPageData(id: string, request: PageDataRequest): Promise<PageDataResult[]>;
+  /** Calls a page's method once (POST /api/bots/:id/pages/call); a repeat of the same `id` answers the first call. */
+  botPageCall(id: string, request: PageCallRequest): Promise<PageCallResponse>;
   botConfig(id: string, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
   setBotConfig(id: string, patch: ConfigPatch, preview?: boolean, guild?: string | null): Promise<BotConfigView>;
   /**

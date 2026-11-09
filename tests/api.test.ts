@@ -453,6 +453,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   // Its handlers are kept with it: routing reads the released version's.
   const handlersOf = async (version: number) => (await db.query("select handlers from bot_versions where bot = $1 and version = $2", [bot.id, version])).rows[0].handlers;
   assert.deepEqual(await handlersOf(1), ["command"]);
+  const v1Pages = (await db.query("select pages from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].pages;
+  assert.equal(v1Pages[0].id, "index");
+  assert.equal(v1Pages[0].root.c[0].t, "Settings");
   // Its sources are kept in camelRun, as a pinned snapshot of the bot's project (notes included), as they were released.
   const v1Snapshot = (await db.query("select snapshot from bot_versions where bot = $1 and version = 1", [bot.id])).rows[0].snapshot;
   assert.deepEqual([volume.snapshots.get(v1Snapshot)?.pinned, volume.snapshots.get(v1Snapshot)?.labels], [true, { release: "v1" }]);
@@ -826,6 +829,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     version: 3, label: null, createdAt: undefined, released: true, manifest: { commands: ["add"], schedules: [] },
     releasedBy: { id: USERS.ana.id, name: "Ana" }, hasSources: true, rolledBackFrom: 1,
   });
+  assert.deepEqual((await db.query("select pages from bot_versions where bot = $1 and version = 3", [bot.id])).rows[0].pages, v1Pages);
   const afterRollback = (await call(ana, "GET", `/api/bots/${bot.id}`)).body;
   assert.deepEqual([afterRollback.releasedVersion, afterRollback.draftChanged], [3, false]);
   const filesOf = async (path: string) => Object.fromEntries(await Promise.all((await call(ana, "GET", path)).body.map(async (file: { path: string }) =>
@@ -2342,7 +2346,11 @@ test("server managers read and change one server's settings of a bot installed t
   const release = async (bot: string, manifest = built.manifest) => node.release(bot, (await node.versions.create(bot, built.script, manifest, { handlers: built.handlers })).version);
   const bot = await create(ana, "greeter"), plain = await create(ana, "plain"), away = await create(ana, "away");
   await release(bot);
-  await release(plain, { ...built.manifest, config: { ownerNote: built.manifest.config!.ownerNote! } });
+  const pageOnlyManifest = { ...built.manifest, config: { ownerNote: built.manifest.config!.ownerNote! } };
+  const { compilePages } = await import("../src/api/pages.ts");
+  const pageOnly = compilePages({ "ui/index.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Scores" access="member"><Text>Scores</Text></Page>;' }, pageOnlyManifest);
+  assert.deepEqual(pageOnly.problems, []);
+  await node.release(plain, (await node.versions.create(plain, built.script, pageOnlyManifest, { handlers: built.handlers, pages: pageOnly.pages })).version);
   await release(away);
   for (const id of [bot, plain]) await node.directory.bind(id, GUILD, [CHANNEL]);
   await node.directory.bind(away, OTHER_GUILD, [CHANNEL]);
@@ -2358,8 +2366,8 @@ test("server managers read and change one server's settings of a bot installed t
   const listed = await call(boCookie, "GET", `/api/servers/${GUILD}/bots`);
   assert.equal(listed.status, 200, JSON.stringify(listed.body));
   assert.deepEqual(listed.body, { guild: { id: GUILD, name: "Test server" }, bots: [
-    { id: bot, name: "greeter", avatarEmoji: listed.body.bots[0].avatarEmoji, rights: "manager", hasServerSettings: true },
-    { id: plain, name: "plain", avatarEmoji: listed.body.bots[1].avatarEmoji, rights: "manager", hasServerSettings: false },
+    { id: bot, name: "greeter", avatarEmoji: listed.body.bots[0].avatarEmoji, rights: "manager", hasPage: true },
+    { id: plain, name: "plain", avatarEmoji: listed.body.bots[1].avatarEmoji, rights: "manager", hasPage: true },
   ] });
   const view = await call(boCookie, "GET", path(GUILD, bot));
   assert.equal(view.status, 200, JSON.stringify(view.body));

@@ -3,7 +3,7 @@
 // then the person-side preview (the saved code) is checked strictly. Optionally follow-up "simple" turns (FOLLOWUPS=1).
 //
 //   CAMELRUN_API_KEY=… PUBLIC_URL=https://<tunnel> PORT=<port> MODEL=anthropic/claude-sonnet-5-5 TASKS=dicey,greeter \
-//     OUT=results.json [BUILDER_THINKING=high] [BUILDER_PROMPT=lean|full] [BUILDER_DELEGATE=multi|always] \
+//     OUT=results.json [BUILDER_THINKING=high] [BUILDER_PROMPT=lean|full] [BUILDER_DELEGATE=multi|always] [SHARED=1] \
 //     [BUILDER_TEMPLATES=on|off] [BUILDER_DAILY_USD=4] [PARALLEL=3] [TASK_TIMEOUT_MS=1200000] [FOLLOWUPS=1 [FOLLOWUP_MODEL=…]] [KEEP=1] \
 //     node --experimental-strip-types scripts/builder-eval.ts
 //
@@ -17,6 +17,14 @@
 // Each check's warnings are kept (`checkWarnings`): the draft lint adds its own there.
 // The greeter task needs the preview's test server to have red, blue and green roles: this script sets
 // PREVIEW_EVAL_ROLES=1 (src/app/preview.ts) before it loads the app.
+//
+// SHARED=1 (shared bots, src/api/sharing.ts and src/api/bot-managers.ts, where the checkout has them): each task's bot
+// is made first (POST /api/bots, named as the task checks it) and shared, then its prompt goes to the owner's
+// camel-builder as "@<bot> <prompt>", which sends the change to the bot's manager agent as a brief (work_on_bot). A
+// turn is followed on through every brief it sent (manager_briefs), to camel-builder's run with each brief's answer.
+// `briefs` is what each took and cost; without SHARED the same task runs on a bot nobody shared, the A/B. Both report
+// pass, firstReplySeconds, `workingPreviewSeconds` (from the prompt to the first preview of the bot that ran clean, by
+// camel-builder or the manager agent) and totalCostUsd (the builder's turns, and the manager agent's runs).
 //
 // BUILDER_PROMPT (PR #191's src/api/guides.ts, where it exists): `full` (the default) or `lean`. Each build records `reads`: how many times it
 // called read_guide (and which topics) and read_sdk_reference, to see whether the model reads guides when it should.
@@ -76,6 +84,8 @@ const TEMPLATES = builderModule.builderTemplates ? builderModule.builderTemplate
 const assembler = await optional("../src/templates/assemble.ts");
 const catalogModules: string[] = assembler.readCatalog ? assembler.readCatalog().filter((entry: any) => entry.kind === "module").map((entry: any) => entry.id) : [];
 const OUT = required("OUT");
+const SHARED = env.SHARED === "1";
+if (SHARED && !(await optional("../src/api/sharing.ts")).Sharing) throw new Error("SHARED=1, but this checkout has no shared bots (src/api/sharing.ts)");
 const TASK_TIMEOUT_MS = Number(env.TASK_TIMEOUT_MS ?? 20 * 60_000);
 const me = await (await fetch(new URL("/v1/me", camelRunUrl), { headers: { authorization: `Bearer ${apiKey}` } })).json() as { tenant: string };
 const tenant = env.EVAL_TENANT ?? "miguel";
@@ -607,7 +617,7 @@ function historyStats(history: any, since: number) {
   return { facts: factsOf(messages, since), responses, toolCalls, toolNames, reads, checkWarnings, web, input, output, cacheRead, cacheWrite, cacheWrite1h, historyCost: cost, calls, trail: trail.length > 120 ? [...trail.slice(0, 60), { skipped: trail.length - 120 }, ...trail.slice(-60)] : trail };
 }
 
-async function turn(cookie: string, agentHint: string | null, text: string, approve?: { tools: readonly string[]; user: string }) {
+async function turn(cookie: string, agentHint: string | null, text: string, approve?: { tools: readonly string[]; user: string }, botId?: string) {
   const clientId = `eval-${randomBytes(8).toString("hex")}`;
   const started = Date.now();
   const sent = await call(cookie, "POST", "/api/builder/chat", { action: "send", text, clientId });
@@ -647,14 +657,51 @@ async function turn(cookie: string, agentHint: string | null, text: string, appr
       if (!notice.timedOut) runs.push(`child_${task.request}`);
     }
   }
+  // SHARED=1: the briefs the turn's runs sent to the bot's manager agent, each followed to its run and then to
+  // camel-builder's run with its answer (which may send more), until all ended.
+  const briefs: any[] = [];
+  const tracking = SHARED && (await db.query("select to_regclass('manager_briefs') as t")).rows[0].t;
+  const briefRuns = [clientId];
+  const seen = new Set<string>();
+  for (let index = 0; tracking && index < briefRuns.length && !timedOut; index++) {
+    for (const brief of (await db.query("select id, agent, request, notice from manager_briefs where builder_request = any($1) order by created_at, id", [[briefRuns[index], builderDm.resumeId(briefRuns[index])]])).rows) {
+      if (seen.has(brief.id)) continue;
+      seen.add(brief.id);
+      const sentAt = Date.now();
+      const manager = await settleWhenThere(brief.agent, brief.request, deadline);
+      const answer = manager.timedOut ? manager : await settleWhenThere(agent, brief.notice, deadline);
+      const run = answer.record ?? {};
+      const answerUsage = run.outcome?.result?.usage ?? {};
+      costUsd += Number(answerUsage.costUsd ?? 0);
+      asked += answer.inputs ?? 0;
+      timedOut ||= !!manager.timedOut || !!answer.timedOut;
+      if (run.outcome?.result?.reply) replies.push(String(run.outcome.result.reply));
+      const history = await op("GET", `/v1/agents/${brief.agent}/history`).catch(() => []);
+      const managerUsage = manager.record?.outcome?.result?.usage ?? {};
+      briefs.push({
+        brief: brief.id, manager: brief.agent, state: manager.record?.state ?? null, status: manager.record?.status ?? null,
+        output: manager.record?.outcome?.result?.output ?? null, error: manager.record?.outcome?.result?.error ?? manager.record?.error ?? null,
+        managerSeconds: manager.seconds, answerSeconds: answer.seconds, waitedFromSeconds: (sentAt - started) / 1000,
+        costUsd: Number(managerUsage.costUsd ?? 0) + Number(managerUsage.subagentCostUsd ?? 0) + Number(managerUsage.imageCostUsd ?? 0), stats: historyStats(history, started - 1000),
+      });
+      if (!answer.timedOut) briefRuns.push(brief.notice);
+    }
+  }
   const seconds = (Date.now() - started) / 1000;
   const history = await op("GET", `/v1/agents/${agent}/history`).catch(() => []);
   const workersCostUsd = workers.reduce((sum, w) => sum + w.costUsd, 0);
+  const briefsCostUsd = briefs.reduce((sum, b) => sum + b.costUsd, 0);
+  // From the prompt to the bot's first preview that ran clean (camel-builder's or its manager agent's), if one did.
+  const { rows: [previewed] } = botId
+    ? await db.query("select min(at) as at from preview_runs where bot = $1 and actor = 'builder' and kind = 'run' and at >= $2 and (outcome ->> 'ok')::boolean", [botId, new Date(started)])
+    : { rows: [] as any[] };
   return {
-    agent, seconds, firstReplySeconds, inputs: asked, state: record.state, timedOut, error: record.error ?? null,
+    agent, startedAt: started, seconds, firstReplySeconds, workingPreviewSeconds: previewed?.at ? (new Date(previewed.at).getTime() - started) / 1000 : null,
+    inputs: asked, state: record.state, timedOut, error: record.error ?? null,
     reply: replies.filter(Boolean).join("\n\n").slice(0, 3000),
-    // camelRun counts the workers' runs in the turn's subagentCostUsd too: the two are one spend, seen twice.
-    costUsd, subagentCostUsd, workersCostUsd, totalCostUsd: costUsd + Math.max(subagentCostUsd, workersCostUsd), usage, workers,
+    // camelRun counts the workers' runs in the turn's subagentCostUsd too: the two are one spend, seen twice. A manager
+    // agent's runs are its own agent's (billed to the bot's owner), counted apart.
+    costUsd, subagentCostUsd, workersCostUsd, briefsCostUsd, totalCostUsd: costUsd + Math.max(subagentCostUsd, workersCostUsd) + briefsCostUsd, usage, workers, briefs,
     stats: historyStats(history, started - 1000),
   };
 }
@@ -678,7 +725,7 @@ async function runTask(name: string) {
   const cookie = await signIn(user);
   const session = await call(cookie, "POST", "/api/builder/session");
   const agent = session.body.agentId as string;
-  const result: any = { task: name, model: MODEL, thinking: env.BUILDER_THINKING ?? null, prompt: PROMPT, delegate: DELEGATE, templates: TEMPLATES, agent };
+  const result: any = { task: name, model: MODEL, thinking: env.BUILDER_THINKING ?? null, prompt: PROMPT, delegate: DELEGATE, templates: TEMPLATES, shared: SHARED, agent };
   const approve = task.approve?.length ? { tools: task.approve, user } : undefined;
   const listBots = async () => { const listed = (await call(cookie, "GET", "/api/bots")).body; return (Array.isArray(listed) ? listed : listed?.bots ?? []) as any[]; };
   // The template ids a turn passed: camel-builder's own calls, and its workers' (BUILDER_DELEGATE).
@@ -688,7 +735,24 @@ async function runTask(name: string) {
   const previewOf = previewer(call, cookie, commandCache);
   try {
     const setup = task.setup ? await task.setup({ cookie, user }) : undefined;
-    result.build = await turn(cookie, agent, task.prompt, approve);
+    // SHARED=1: the task's bot made and shared first, and the prompt sent about it, as the bot page's Build does.
+    const botName = task.bot ?? name;
+    let made: string | undefined;
+    if (SHARED) {
+      const created = await call(cookie, "POST", "/api/bots", { name: botName, description: task.prompt.slice(0, 100) });
+      if (created.status !== 201) throw new Error(`create: ${created.status} ${JSON.stringify(created.body).slice(0, 200)}`);
+      made = created.body.id as string;
+      const shared = await call(cookie, "PUT", `/api/bots/${made}/sharing`);
+      if (shared.status !== 200) throw new Error(`share: ${shared.status} ${JSON.stringify(shared.body).slice(0, 200)}`);
+    }
+    result.build = await turn(cookie, agent, SHARED ? `@${botName} ${task.prompt}` : task.prompt, approve, made);
+    // Without SHARED the bot is made by the turn: its first clean preview is read once it is there.
+    if (!SHARED) {
+      const listed = await listBots();
+      const found = task.pick ? task.pick(listed) : listed.find((b: any) => b.name === botName);
+      const { rows: [previewed] } = found ? await db.query("select min(at) as at from preview_runs where bot = $1 and actor = 'builder' and kind = 'run' and at >= $2 and (outcome ->> 'ok')::boolean", [found.id, new Date(result.build.startedAt)]) : { rows: [] as any[] };
+      result.build.workingPreviewSeconds = previewed?.at ? (new Date(previewed.at).getTime() - result.build.startedAt) / 1000 : null;
+    }
     result.agentRecord = await op("GET", `/v1/agents/${agent}`).catch(error => ({ error: String(error) }));
     const bots = await listBots();
     const bot = task.pick ? task.pick(bots) : bots.find((b: any) => b.name === (task.bot ?? name));
@@ -738,7 +802,7 @@ async function runTask(name: string) {
     result.error = String((error as Error).stack ?? error);
   }
   const used = result.build?.stats?.templates;
-  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, workers: result.build?.workers?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
+  console.log(JSON.stringify({ task: name, model: MODEL, prompt: PROMPT, delegate: DELEGATE, shared: SHARED, web: WEB, templates: TEMPLATES, used: used ? { passed: used.passed, changed: used.changed.length + used.added.length, composes: used.composes, coreEdited: used.coreEdited } : null, searches: result.build?.stats?.toolNames?.web_search ?? 0, fetches: result.build?.stats?.toolNames?.web_fetch ?? 0, reads: result.build?.stats?.reads, warnings: result.build?.stats?.checkWarnings?.length, pass: result.pass, cost: result.build?.totalCostUsd, first: result.build?.firstReplySeconds, preview: result.build?.workingPreviewSeconds, workers: result.build?.workers?.length, briefs: result.build?.briefs?.length, sub: result.build?.subagentCostUsd, s: result.build?.seconds, tools: result.build?.stats?.toolCalls, checks: result.checks?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`), reports: result.reports?.map((c: Check) => `${c.pass ? "PASS" : "FAIL"} ${c.name}`) }));
   return result;
 }
 
@@ -754,6 +818,10 @@ writeFileSync(OUT, JSON.stringify(results, null, 1));
 // Clean up what this run made on camelRun: the users' builder agents (and their workers), then the definition.
 if (env.KEEP !== "1") {
   for (const result of results) if (result.agent) await op("DELETE", `/v1/agents/${result.agent}`).catch(error => console.error(`delete agent: ${error}`));
+  // Shared bots' manager agents are top-level agents of their own too.
+  if ((await db.query("select to_regclass('bot_managers') as t")).rows[0].t) {
+    for (const { agent } of (await db.query("select agent from bot_managers")).rows) await op("DELETE", `/v1/agents/${agent}`).catch(error => console.error(`delete manager: ${error}`));
+  }
   // Workers are named agents of their own, which deleting a builder leaves.
   if ((await db.query("select to_regclass('bot_workers') as t")).rows[0].t) {
     for (const { agent } of (await db.query("select agent from bot_workers")).rows) await op("DELETE", `/v1/agents/${agent}`).catch(error => console.error(`delete worker: ${error}`));

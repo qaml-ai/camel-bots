@@ -205,7 +205,9 @@ export class Auth {
   private readonly config: AuthConfig;
   private readonly key: Buffer;
   private readonly apiBase: string;
-  /** Discord calls as a user under way, by token and path: the same one asked again meanwhile shares its answer. */
+  /** One token read/refresh per session: rotating refresh tokens must not race. */
+  private readonly refreshing = new Map<string, Promise<string>>();
+  /** Discord calls under way, by token and path. */
   private readonly asking = new Map<string, Promise<unknown>>();
   /** New accounts' servers being read now (signupContext), by user, on this node: signupContextRead waits for one. */
   private readonly signingUp = new Map<string, Promise<void>>();
@@ -652,6 +654,15 @@ export class Auth {
 
   /** The session's Discord access token, refreshed when it is about to expire. */
   async accessToken(session: Session): Promise<string> {
+    const pending = this.refreshing.get(session.id);
+    if (pending) return pending;
+    const asked = this.sessionAccessToken(session);
+    this.refreshing.set(session.id, asked);
+    try { return await asked; }
+    finally { if (this.refreshing.get(session.id) === asked) this.refreshing.delete(session.id); }
+  }
+
+  private async sessionAccessToken(session: Session): Promise<string> {
     const { rows } = await this.config.db.query("select discord_tokens from sessions where id = $1", [session.id]);
     if (!rows[0]) throw new ApiError(401, "unauthenticated", "Sign in again");
     if (rows[0].discord_tokens === null) throw new ApiError(403, "discord_required", "This account signed in with a password: sign in with Discord to use your Discord servers");

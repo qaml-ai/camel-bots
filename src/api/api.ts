@@ -1,3 +1,5 @@
+import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
+import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
@@ -103,8 +105,10 @@ export interface ApiConfig {
   /** Test channels' counts (src/app/test-server-counts.ts): the web picker's picks and events. Absent, nothing is counted. */
   testServers?: TestServerCounter;
   creators?: Creators;
-  /** Server managers' access to bots' server settings (src/api/guild-access.ts): absent, /api/servers routes answer 503. */
+  /** Server settings and page viewers (src/api/guild-access.ts): absent, those routes answer 503. */
   guildAccess?: GuildAccess;
+  pagesEnabled?: boolean;
+  pageImageHost?: string;
 }
 
 /** How long /api/me waits for a person's wallet (camelRun's balance) before answering without it. */
@@ -136,7 +140,7 @@ type Handler = (request: Request, params: Params, context: Context) => Promise<R
 /**
  * The web app's server side (PLAN.md section 4): sign-in, the user's guilds, their bots and everything about them, and
  * the builder. JSON under /api, errors as `{ error: { code, message } }`; openapi.json describes it (scripts/openapi.ts).
- * Every /api/bots/:id route answers only the bot's owner (anyone else gets a 404). Mutations need an
+ * Bot management routes answer only the owner (otherwise 404); page routes also admit authorized server viewers. Mutations need an
  * `X-Requested-With` header, and an `Origin`, when sent, of the app's own (CSRF).
  */
 export function createApi(config: ApiConfig): (request: Request) => Promise<Response | null> {
@@ -148,9 +152,16 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!context.session) throw new ApiError(401, "unauthenticated", "Sign in first");
     return context.session;
   };
+  /** The signed-in person's bot: theirs alone (owner_only for a shared bot's collaborator, src/api/sharing.ts). */
   const owned = async (context: Context, params: Params) => {
     const session = signedIn(context);
     await bots.owned(session.user.id, params.id);
+    return { session, bot: params.id };
+  };
+  /** A bot the signed-in person works on: theirs, or a shared bot they collaborate on. */
+  const worked = async (context: Context, params: Params) => {
+    const session = signedIn(context);
+    await bots.worked(session.user.id, params.id);
     return { session, bot: params.id };
   };
   const builder = () => {
@@ -651,7 +662,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return go(`/auth/discord?next=${encodeURIComponent(url.pathname + url.search)}`);
     }
     const user = context.session.user.id;
-    try { await bots.owned(user, params.id); }
+    try { await bots.worked(user, params.id); }
     catch {
       console.error(JSON.stringify({ type: "install_failed", stage: "link_not_owner", bot: params.id, session: "other" }));
       return installPage({
@@ -1097,7 +1108,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const session = signedIn(context);
     // ?bot: as that bot's own Discord app sees them, when it has one.
     const bot = new URL(request.url).searchParams.get("bot");
-    if (bot) await bots.owned(session.user.id, bot);
+    if (bot) await bots.worked(session.user.id, bot);
     await managedGuild(session, params.guild);
     return json(await bots.channels(params.guild, bot ?? undefined));
   });
@@ -1138,7 +1149,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots", async (_request, _params, context) => json(await bots.list(signedIn(context).user.id)));
   // One bot's answers carry its "Made with camelAI" line while paid credits are on (Bots.withMadeWith), so the web app's
   // copy of it keeps the switch after any change.
-  const oneBot = <T extends { id: string }>(user: string, bot: T) => bots.withMadeWith(user, bot);
+  // A shared bot's line is its owner's to take off: read from their wallet whoever asks.
+  const oneBot = <T extends { id: string; sharing?: { owner: string } }>(user: string, bot: T) => bots.withMadeWith(bot.sharing?.owner ?? user, bot);
   route("POST", "/api/bots", async (request, _params, context) => {
     const user = signedIn(context).user.id;
     return ok(S.Bot, await oneBot(user, await bots.create(user, await body(request, S.CreateBot))), 201);
@@ -1194,6 +1206,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.BotConfig, await bots.setConfig(session.user.id, params.id, patch, preview, guild, inServer));
   });
 
+  const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess) : null;
+  const pageApi = () => {
+    if (config.pagesEnabled === false) throw notFound("Pages are disabled");
+    if (!pages) throw new ApiError(503, "pages_unavailable", "Pages are not configured on this server");
+    return pages;
+  };
+  route("GET", "/api/bots/:id/pages", async (request, params, context) => json(await pageApi().list(signedIn(context), params.id, pageScope(request))));
+  route("POST", "/api/bots/:id/pages/data", async (request, params, context) => json(await pageApi().data(signedIn(context), params.id, await body(request, PageDataInput))));
+  route("POST", "/api/bots/:id/pages/call", async (request, params, context) => json(await pageApi().call(signedIn(context), params.id, await body(request, PageCallInput))));
+  route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json({ ...await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request)), ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}) }));
+  const imageGuard = new PageGuard();
+  route("GET", "/api/pages/img", async (request, _params, context) => {
+    if (config.pagesEnabled === false) throw notFound("Pages are disabled");
+    const session = signedIn(context);
+    imageGuard.take("page-images", session.user.id);
+    return pageImage(request, config.pageImageHost, fetch, session.user.id);
+  });
+
   // Its secrets (ctx.secrets): names only ever come back; a value goes in and is sealed.
   route("GET", "/api/bots/:id/secrets", async (_request, params, context) => ok(S.BotSecrets, await bots.secrets(signedIn(context).user.id, params.id)));
   route("PUT", "/api/bots/:id/secrets/:name", async (request, params, context) => {
@@ -1214,25 +1244,25 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Bot, await oneBot(user, await bots.move(user, params.id, (await body(request, S.SetBotApp)).appId)));
   });
 
-  route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await owned(context, params)).bot)));
-  route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await owned(context, params)).bot, params.path)));
+  route("GET", "/api/bots/:id/files", async (_request, params, context) => json(await bots.files((await worked(context, params)).bot)));
+  route("GET", "/api/bots/:id/files/*path", async (_request, params, context) => ok(S.FileContent, await bots.readFile((await worked(context, params)).bot, params.path)));
 
-  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await owned(context, params)).bot)));
+  route("POST", "/api/bots/:id/check", async (_request, params, context) => ok(S.CheckResult, await bots.check((await worked(context, params)).bot)));
   route("POST", "/api/bots/:id/preview", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const { clientId, ...input } = await body(request, S.PreviewRequest);
     return ok(S.PreviewRun, await bots.preview(session.user, bot, input, clientId ? { clientId } : {}));
   });
   route("POST", "/api/bots/:id/preview/voice", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     return ok(S.VoiceTest, await bots.startVoiceTest(session.user, bot, await body(request, S.VoiceTestRequest)));
   });
   route("POST", "/api/bots/:id/preview/voice/:session/heard", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     return ok(S.PreviewRun, await bots.voiceTestHeard(session.user, bot, params.session, await body(request, S.VoiceTestHeard)));
   });
   route("DELETE", "/api/bots/:id/preview/voice/:session", async (_request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     return json(await bots.endVoiceTest(session.user, bot, params.session));
   });
   // A voice's preview (Settings → Voice): WAV as camelRun makes it, never cached.
@@ -1266,13 +1296,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   // manage, as Discord says now.
   route("GET", "/api/bots/:id/preview/server", async (_request, params, context) => {
     const copies = serverCopies();
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const [source, guilds] = await Promise.all([copies.source(session.user.id, bot), managed(session).catch(() => null)]);
     return ok(S.PreviewServer, previewServer(source, guilds === null ? [] : await copies.choices(session.user.id, bot, guilds.map(({ id, name, icon }) => ({ id, name, icon })))));
   });
   route("PUT", "/api/bots/:id/preview/server", async (request, params, context) => {
     const copies = serverCopies();
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const { guild } = await body(request, S.SetPreviewServer);
     const guilds = (await managed(session)).map(({ id, name, icon }) => ({ id, name, icon }));
     if (guild !== null && !guilds.some(entry => entry.id === guild)) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
@@ -1287,7 +1317,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.PreviewServer, previewServer(source, choices));
   });
   route("POST", "/api/bots/:id/preview/server/events", async (request, params, context) => {
-    const { session: { user }, bot } = await owned(context, params);
+    const { session: { user }, bot } = await worked(context, params);
     const { kind } = await body(request, S.PreviewServerEvent);
     if (!testServerEvents.take(user.id)) {
       limitHit("test_server_events", bot, user.id, TEST_SERVER_EVENTS_PER_MINUTE);
@@ -1297,38 +1327,62 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
 
-  route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await owned(context, params)).bot)));
+  route("GET", "/api/bots/:id/versions", async (_request, params, context) => json(await bots.listVersions((await worked(context, params)).bot)));
   route("POST", "/api/bots/:id/release", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const { version, label } = await body(request, S.Release);
     return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
   });
   route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) =>
-    ok(S.Version, await bots.labelVersion((await owned(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
+    ok(S.Version, await bots.labelVersion((await worked(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
   route("GET", "/api/bots/:id/versions/:version/files", async (_request, params, context) =>
-    json(await bots.versionFiles((await owned(context, params)).bot, versionOf(params))));
+    json(await bots.versionFiles((await worked(context, params)).bot, versionOf(params))));
   route("GET", "/api/bots/:id/versions/:version/files/*path", async (_request, params, context) =>
-    ok(S.FileContent, await bots.readVersionFile((await owned(context, params)).bot, versionOf(params), params.path)));
+    ok(S.FileContent, await bots.readVersionFile((await worked(context, params)).bot, versionOf(params), params.path)));
   route("GET", "/api/bots/:id/versions/:version/download", async (_request, params, context) => {
-    const { filename, zip } = await bots.versionArchive((await owned(context, params)).bot, versionOf(params));
+    const { filename, zip } = await bots.versionArchive((await worked(context, params)).bot, versionOf(params));
     return new Response(new Uint8Array(zip), { headers: { "content-type": "application/zip", "content-disposition": `attachment; filename="${filename}"`, "cache-control": "no-store" } });
   });
   route("POST", "/api/bots/:id/versions/:version/rollback", async (_request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
+    // A rollback writes the draft too: not while a shared bot's manager agent works on a brief (src/api/bot-managers.ts).
+    if (config.builder && await config.builder.managerBusy(bot)) {
+      throw new ApiError(409, "manager_busy", "This bot's manager agent is working on a change. Roll back once it has answered.");
+    }
     return ok(S.Version, await bots.rollback(bot, versionOf(params), session.user.id));
   });
 
   route("GET", "/api/bots/:id/install", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const picked = new URL(request.url).searchParams.get("guildId") ?? undefined;
     if (picked !== undefined && !/^\d{15,21}$/.test(picked)) throw new ApiError(400, "invalid_request", "guildId: a Discord id");
     return ok(S.InstallLink, { url: await installLink(session.user.id, bot, picked, undefined, false, "web") });
   });
-  route("GET", "/api/bots/:id/next-steps", async (_request, params, context) => ok(S.NextSteps, await bots.nextSteps((await owned(context, params)).bot)));
+  route("GET", "/api/bots/:id/next-steps", async (_request, params, context) => ok(S.NextSteps, await bots.nextSteps((await worked(context, params)).bot)));
   route("GET", "/api/bots/:id/reach", async (_request, params, context) => ok(S.BotReach, await bots.reach(signedIn(context).user.id, params.id)));
-  route("GET", "/api/bots/:id/changes", async (_request, params, context) => ok(S.BotChanges, await bots.changes((await owned(context, params)).bot)));
+  route("GET", "/api/bots/:id/changes", async (_request, params, context) => ok(S.BotChanges, await bots.changes((await worked(context, params)).bot)));
+
+  // Shared bots (src/api/sharing.ts): its owner shares it and invites people with a link; they and its owner keep their
+  // own camel-builder chats, and its manager agent writes its code (src/api/bot-managers.ts).
+  const sharing = () => builder().sharing;
+  route("GET", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().view(signedIn(context).user.id, params.id)));
+  route("PUT", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().share(signedIn(context).user.id, params.id)));
+  route("DELETE", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().unshare(signedIn(context).user.id, params.id)));
+  route("POST", "/api/bots/:id/invites", async (request, params, context) =>
+    ok(S.BotInvite, await sharing().invite(signedIn(context).user.id, params.id, (await body(request, S.BotInviteInput)).days), 201));
+  route("DELETE", "/api/bots/:id/invites", async (_request, params, context) => ok(S.BotSharing, await sharing().revokeInvite(signedIn(context).user.id, params.id)));
+  route("DELETE", "/api/bots/:id/collaborators/:user", async (_request, params, context) => {
+    await sharing().remove(signedIn(context).user.id, params.id, params.user);
+    return new Response(null, { status: 204 });
+  });
+  route("GET", "/api/bots/:id/activity", async (_request, params, context) => {
+    await sharing().access(signedIn(context).user.id, params.id);
+    return ok(S.BotActivity, await builder().managers.activity(params.id));
+  });
+  route("GET", "/api/bot-invites/:token", async (_request, params, context) => ok(S.BotInvitation, await sharing().invitation(params.token, context.session?.user.id)));
+  route("POST", "/api/bot-invites/:token/join", async (_request, params, context) => ok(S.BotSharing, await sharing().join(signedIn(context).user.id, params.token)));
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const input = await body(request, S.CreateBinding);
     const { guildId } = input;
     const channelId = "channelId" in input ? input.channelId : ALL_CHANNELS;
@@ -1346,7 +1400,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Bot, await oneBot(session.user.id, added), 201);
   });
   route("GET", "/api/bots/:id/hello", async (_request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const offer = await config.firstUsers?.webOffer(session.user.id, bot).catch(error => {
       if (error instanceof ApiError) return null;
       throw error;
@@ -1354,7 +1408,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Hello, { offer: offer ? { text: offer.text, guild: offer.guild, channel: offer.channel } : null });
   });
   route("POST", "/api/bots/:id/hello", async (request, params, context) => {
-    const { session, bot } = await owned(context, params);
+    const { session, bot } = await worked(context, params);
     const { action } = await body(request, S.HelloEvent);
     if (!config.firstUsers) throw new ApiError(503, "hello_unavailable", "A bot's hello can't be posted from this server");
     if (action !== "post") {
@@ -1369,18 +1423,18 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   // `channel` "all": out of every channel of the server, where it hears all of them.
   route("DELETE", "/api/bots/:id/bindings/:guild/:channel", async (_request, params, context) => {
-    const { bot } = await owned(context, params);
+    const { bot } = await worked(context, params);
     await bots.unbind(bot, params.guild, params.channel);
     return new Response(null, { status: 204 });
   });
 
   route("GET", "/api/bots/:id/events", async (request, params, context) => {
     const query = new URL(request.url).searchParams;
-    return ok(S.EventPage, await bots.events((await owned(context, params)).bot, query.get("cursor") ?? undefined, { hideIgnored: query.get("ignored") === "hide" }));
+    return ok(S.EventPage, await bots.events((await worked(context, params)).bot, query.get("cursor") ?? undefined, { hideIgnored: query.get("ignored") === "hide" }));
   });
   route("GET", "/api/bots/:id/logs", async (request, params, context) =>
-    ok(S.LogPage, await bots.logs((await owned(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
-  route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await owned(context, params)).bot));
+    ok(S.LogPage, await bots.logs((await worked(context, params)).bot, new URL(request.url).searchParams.get("cursor") ?? undefined)));
+  route("GET", "/api/bots/:id/live", async (request, params, context) => live(request, (await worked(context, params)).bot));
   route("GET", "/api/bots/:id/export", async (_request, params, context) => {
     const { bot } = await owned(context, params);
     return new Response(await bots.exportDatabase(bot), {
@@ -1664,6 +1718,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "DELETE", path: "/api/bots/{id}/profile", summary: "Remove its profile: its servers show camelBot's own look (or another camel bot's there). Its picture in Camel stays", response: S.ServerProfile },
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
+  { method: "GET", path: "/api/bots/{id}/pages", summary: "Accessible pages in an installed guild or the owner's draft preview", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft" }, response: PageSummary.array() },
+  { method: "GET", path: "/api/bots/{id}/pages/{page}", summary: "Viewer-pruned page tree, version and resolved config", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft" }, response: PageView },
+  { method: "POST", path: "/api/bots/{id}/pages/data", summary: "Read-only page data; each fetch is authorized and answered separately", body: PageDataInput, response: PageDataResult.array() },
+  { method: "POST", path: "/api/bots/{id}/pages/call", summary: "Page method with fresh authorization and transactional call-id dedupe", body: PageCallInput, response: PageCallResult },
+  { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only", response: S.ConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
@@ -1701,11 +1760,20 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files", summary: "A version's files, as released (404 source_not_recorded for versions released before sources were kept)", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/files/{path}", summary: "One file of a version (path may contain /)", response: S.FileContent },
   { method: "GET", path: "/api/bots/{id}/versions/{version}/download", summary: "A zip of a version's files, with camel-bots-version.json describing it", produces: "application/zip" },
-  { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix)", response: S.Version },
+  { method: "POST", path: "/api/bots/{id}/versions/{version}/rollback", summary: "Roll back: release a new version made from this one's files, and make them the saved code and the builder's draft (409 source_not_recorded when they were not kept; 409 version_incompatible when its script no longer loads on the current runtime: its files then go into the builder's draft instead, the draft before them kept as a snapshot, for camel-builder to fix; 409 manager_busy while a shared bot's manager agent works on a brief)", response: S.Version },
   { method: "GET", path: "/api/bots/{id}/install", summary: "The link that adds the bot to a server picked on Discord's screen, and comes back to /bots/:id?installed=1&guildId= to pick its channel there (a voice bot that reads no channel, or allChannels: ?added=1, in every channel) (a bot under its own app: 409 needs_client_secret until the app has one, needs_redirect until installRedirectUri is among its OAuth2 redirects)", query: { guildId: "Only this server, one the person picked (else Discord's dropdown, nothing preselected)" }, response: S.InstallLink },
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version, and the code files and commands changed since the live one", response: S.BotChanges },
+  { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, who owns it and who works on it, and (its owner only) its invite link's dates. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
+  { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },
+  { method: "DELETE", path: "/api/bots/{id}/sharing", summary: "Unshare the bot (its owner): its collaborators and invite link go, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator", response: S.BotSharing },
+  { method: "POST", path: "/api/bots/{id}/invites", summary: "A new invite link (its owner; shares the bot first if it isn't): returned only here; the one before stops working. 403 owner_only for a collaborator", body: S.BotInviteInput, response: S.BotInvite, status: 201 },
+  { method: "DELETE", path: "/api/bots/{id}/invites", summary: "Revoke the bot's invite link (its owner): people who joined stay. 403 owner_only for a collaborator", response: S.BotSharing },
+  { method: "DELETE", path: "/api/bots/{id}/collaborators/{user}", summary: "Remove a collaborator (its owner), or leave the bot (a collaborator, as themselves). 403 owner_only for a collaborator removing someone else; 404 when they don't work on it", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/activity", summary: "A shared bot's activity: who asked its manager agent for what, newest first, with each brief's status and the manager agent's one-line summary; never anyone's words or brief. For its owner and collaborators", response: S.BotActivity },
+  { method: "GET", path: "/api/bot-invites/{token}", summary: "What an invite link is for: the bot, its owner's name, when it expires, and whether the signed-in user works on it already. 404 when it expired, was revoked, or its bot isn't shared any more", response: S.BotInvitation },
+  { method: "POST", path: "/api/bot-invites/{token}/join", summary: "Join the shared bot as the signed-in user (again, or as its owner, changes nothing). 404 when the link expired, was revoked, or its bot isn't shared any more", response: S.BotSharing },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel, or in every channel of a server (allChannels)", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel; channelId \"all\": out of a server where it hears every channel", status: 204 },
   { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor", ignored: "hide: leave out what the bot ignored (an event's `ignored`); everything by default" }, response: S.EventPage },

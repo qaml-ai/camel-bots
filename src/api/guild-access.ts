@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { prunePage, type PageTree } from "../shared/pages/tree.ts";
 import { BotConfig, configGuilds, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
 import type { Db } from "../db.ts";
 import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
@@ -5,6 +7,7 @@ import type { Auth, Session } from "./auth.ts";
 import type { Bots, ConfigChannel, ConfigRole } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
+import { botAccess } from "./sharing.ts";
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
@@ -16,7 +19,7 @@ import { managesGuild, type ListedGuild } from "./signup-context.ts";
 export type GuildRights = "owner" | "manager" | "none";
 
 /** A bot in a server, as that server's managers see it: never its code, logs, secrets, billing or other servers. */
-export interface ServerBot { id: string; name: string; avatarEmoji: string | null; rights: "owner" | "manager"; hasServerSettings: boolean }
+export interface ServerBot { id: string; name: string; avatarEmoji: string | null; rights: "owner" | "manager"; hasPage: boolean }
 
 const GUILD_ID = /^\d{15,21}$/;
 /** Seconds to wait before asking again when Discord could not say what the person manages. */
@@ -36,7 +39,7 @@ export class GuildAccess {
   }
 
   /** The servers the person is in now (any member), from the same Discord call as `managedGuilds`, failing closed the same way. */
-  private async memberGuilds(session: Session): Promise<Array<{ id: string }>> {
+  async memberGuilds(session: Session): Promise<Array<{ id: string }>> {
     let token: string;
     try { token = await this.auth.accessToken(session); }
     catch (error) {
@@ -45,6 +48,14 @@ export class GuildAccess {
     }
     try { return await this.auth.discord<Array<{ id: string }>>(token, "/users/@me/guilds"); }
     catch (error) { throw failClosed(error); }
+  }
+
+  /** Resolve a page's session hash locally; raw session ids never travel with internal events. */
+  async pageGuildsFromHash(session: Session): Promise<ListedGuild[]> {
+    const { rows } = await this.db.query<{ id: string }>("select id from sessions where user_id = $1 and expires_at > now()", [session.user.id]);
+    const found = rows.find(row => createHash("sha256").update(row.id).digest("hex") === session.id);
+    if (!found) throw new ApiError(401, "unauthenticated", "Sign in again");
+    return this.memberGuilds({ ...session, id: found.id });
   }
 
   /** Whether the person is in `guild` now, as Discord says; false when Discord can't say (only ever a message's detail). */
@@ -94,17 +105,33 @@ export class GuildAccess {
     catch (error) { throw failClosed(error); }
   }
 
+  /** Pages admit ordinary members only to explicitly member-access handlers. No Discord failure grants access. */
+  async pageRights(session: Session, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
+    if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
+    const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    const installed = row ? await configGuilds(this.db, bot) : [];
+    const choice = installed.find(entry => entry.id === guild);
+    if (!row || !choice) throw notFound("No such bot in that server");
+    // A shared bot's collaborators count as its owners here too (src/api/sharing.ts).
+    if (row.owner === session.user.id || await botAccess(this.db, session.user.id, bot)) return { rights: "owner" as const, guild: choice };
+    const guilds = await (snapshot ? snapshot() : this.memberGuilds(session)) as ListedGuild[];
+    const member = guilds.find(entry => entry.id === guild);
+    if (!member) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    return { rights: managesGuild(member) ? "manager" as const : "member" as const, guild: choice };
+  }
+
   /** The person's rights over `bot` in `guild`. Asks Discord only for someone who isn't the owner, while the bot is installed there. */
   async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     if (!row) return "none";
-    return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild);
+    return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild, bot);
   }
 
   /** `rights` with what the caller already read: one bot owner, one list of the bot's servers, no second query. */
-  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string): Promise<GuildRights> {
+  async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string, bot?: string): Promise<GuildRights> {
     if (!installed.some(choice => choice.id === guild)) return "none";
-    if (owner === session.user.id) return "owner";
+    // A shared bot's collaborators count as its owners here (src/api/sharing.ts).
+    if (owner === session.user.id || (bot && await botAccess(this.db, session.user.id, bot))) return "owner";
     return (await this.managedGuilds(session)).some(managed => managed.id === guild) ? "manager" : "none";
   }
 
@@ -119,7 +146,7 @@ export class GuildAccess {
     const installed = row ? await configGuilds(this.db, bot) : [];
     const choice = installed.find(candidate => candidate.id === guild);
     if (!row || !choice) throw notFound("No such bot in that server");
-    const rights = await this.#rightsAmong(session, row.owner, installed, guild);
+    const rights = await this.#rightsAmong(session, row.owner, installed, guild, bot);
     if (rights === "none") throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
     return { actor: { kind: "camel", id: session.user.id, rights }, guildName: choice.name };
   }
@@ -136,8 +163,8 @@ export class GuildAccess {
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
     const visible = managing ? installed : owned;
     if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
-    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null }>(`
-      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config
+    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null; ui: import("../shared/bot-ui.ts").BotUi | null }>(`
+      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages, v.manifest->'ui' as ui
       from app_bots o join discord_bots d on d.bot = o.bot
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
       where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot)]);
@@ -146,7 +173,9 @@ export class GuildAccess {
       bots: rows.map(row => ({
         id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
         rights: visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "manager",
-        hasServerSettings: Object.values(row.config ?? {}).some(isServerField),
+        hasPage: row.pages?.length
+          ? row.pages.some(page => prunePage(page, visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "guildAdmin", { data: Object.fromEntries(Object.entries(row.ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(row.ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
+          : Object.values(row.config ?? {}).some(isServerField),
       })),
     };
   }

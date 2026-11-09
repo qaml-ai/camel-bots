@@ -283,6 +283,8 @@ export function SignupsChart({ data }: { data: SignupDays }) {
       label: sourceLabel(source), value: data.counts[index][source], color: seriesColor(source, slot),
       parts: source === "other" ? [...data.folded].sort((a, b) => data.counts[index][b] - data.counts[index][a]).map((entry) => ({ label: sourceLabel(entry), value: data.counts[index][entry] })) : undefined,
     })),
+    // The day's total sign-ups, below the per-source lines.
+    more: [{ label: "Total", value: count(data.sources.reduce((sum, source) => sum + data.counts[index][source], 0)) }],
   }));
   const each = [...data.sources.filter((source) => source !== "other"), ...data.folded];
   return (
