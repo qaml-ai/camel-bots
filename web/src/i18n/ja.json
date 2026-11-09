@@ -2851,5 +2851,11 @@
   "Add the hosts this secret is for": "このシークレットを使用するホストを追加してください",
   "Hosts (comma-separated)": "ホスト（カンマ区切り）",
   "Use hostnames like api.stripe.com or *.example.com": "api.stripe.com や *.example.com のようなホスト名を使用してください",
-  "Leave the value blank to keep it": "現在の値を保持するには空欄にしてください"
+  "Leave the value blank to keep it": "現在の値を保持するには空欄にしてください",
+  "Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address": "api.stripe.com や *.example.com のような公開ホスト名を使用してください。公開サフィックスやプライベートアドレスは使用できません",
+  "HMAC or platform use only": "HMAC またはプラットフォーム専用",
+  "Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them.": "HMAC またはプラットフォーム専用のシークレットではホストを空にしてください。ctx.fetch では送信できません。",
+  "Allow in request body": "リクエスト本文での使用を許可",
+  "These secrets have no hosts yet and won't work while the bot is shared: {secrets}": "次のシークレットにはホストが設定されていないため、ボットの共有中は使用できません: {secrets}",
+  "Secrets this bot can use: {secrets}": "このボットが使用できるシークレット: {secrets}"
 }

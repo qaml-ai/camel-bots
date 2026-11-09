@@ -4,10 +4,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
-import { api, type Bot, type BotSecrets } from "@/api";
+import { api, type Bot, type BotSecret, type BotSecrets } from "@/api";
 import { errorText, keys, useBotSecrets } from "@/api/queries";
 import { Button } from "@/components/ui/button";
-import { normalizeSecretHosts } from "@shared/secret-hosts";
+import { normalizeSecretHosts, unboundSecret } from "@shared/secret-hosts";
 import { secretName } from "@/lib/secrets";
 import { ago } from "@/lib/time";
 import { small } from "./problems";
@@ -21,7 +21,7 @@ const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text
  * it reads as ctx.secrets.NAME. Names show here; a value goes in once and never comes back. `asked`: a name camel-builder
  * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
  */
-export function SecretsRow({ bot, asked, askedHosts }: { bot: Bot; asked?: string | undefined; askedHosts?: string | undefined }) {
+export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; asked?: string | undefined; askedHosts?: string | undefined; askedInBody?: boolean | undefined }) {
   const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
   const [editing, setEditing] = useState<{ name: string; fixed: boolean } | null>(asked ? { name: secretName(asked), fixed: true } : null);
@@ -44,6 +44,7 @@ export function SecretsRow({ bot, asked, askedHosts }: { bot: Bot; asked?: strin
           {errorText(secrets.error)}
         </p>
       ) : null}
+      <UnboundSecretsWarning secrets={list} />
       {list.length ? (
         <ul className="grid gap-1.5">
           {list.map((secret) => (
@@ -52,7 +53,7 @@ export function SecretsRow({ bot, asked, askedHosts }: { bot: Bot; asked?: strin
         </ul>
       ) : null}
       {editing ? (
-        <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} initialHosts={list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? (asked === editing.name ? askedHosts ?? "" : "")} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} />
+        <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} initialInBody={list.find(secret => secret.name === editing.name)?.inBody ?? askedInBody ?? false} initialHosts={list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? (asked === editing.name ? askedHosts ?? "" : "")} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} />
       ) : (
         <div>
           <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
@@ -86,7 +87,7 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
       <KeyRound aria-hidden className="size-4 text-muted-foreground" />
       <code className="font-mono text-[13px] text-dc-strong">{name}</code>
       <span className="text-xs text-muted-foreground"><T source={"Set"} /> {ago(Date.parse(updatedAt), Date.now(), locale)}</span>
-      <span className="text-xs text-muted-foreground">{hosts?.join(", ") || <T source={"Add the hosts this secret is for"} />}</span>
+      <span className="text-xs text-muted-foreground">{hosts?.length ? hosts.join(", ") : hosts === null ? <T source={"Add the hosts this secret is for"} /> : <T source={"HMAC or platform use only"} />}</span>
       <div className="flex-1" />
       <Button variant="ghost" className={small} onClick={onReplace}>
          <T source={"Edit"} /><span className="sr-only"> {name}</span>
@@ -98,7 +99,7 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
   );
 }
 
-function SecretForm({ bot, name: given, fixed, initialHosts, replacing, onDone }: { bot: Bot; name: string; initialHosts: string; fixed: boolean; replacing: boolean; onDone: () => void }) {
+function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, replacing, onDone }: { bot: Bot; name: string; initialHosts: string; initialInBody: boolean; fixed: boolean; replacing: boolean; onDone: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
@@ -108,14 +109,15 @@ function SecretForm({ bot, name: given, fixed, initialHosts, replacing, onDone }
   const [value, setValue] = useState("");
   const [hostText, setHostText] = useState(initialHosts);
   const hostsId = useId();
+  const [inBody, setInBody] = useState(initialInBody);
   let hosts: string[] = [];
   let hostError = "";
-  try { hosts = normalizeSecretHosts(hostText.split(",")); } catch { hostError = "Use hostnames like api.stripe.com or *.example.com"; }
+  try { hosts = normalizeSecretHosts(hostText.trim() ? hostText.split(",") : []); } catch { hostError = t("Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address"); }
   const valueRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => (fixed ? valueRef.current : nameRef.current)?.focus(), [fixed]);
   const save = useMutation({
-    mutationFn: () => api.setBotSecret(bot.id, name, value || undefined, hosts),
+    mutationFn: () => api.setBotSecret(bot.id, name, value || undefined, hosts, inBody),
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: keys.secrets(bot.id) });
       setValue("");
@@ -167,7 +169,9 @@ function SecretForm({ bot, name: given, fixed, initialHosts, replacing, onDone }
       <div className="grid gap-1">
         <label htmlFor={hostsId} className="text-xs font-semibold text-muted-foreground"><T source={"Hosts (comma-separated)"} /></label>
         <input id={hostsId} className={field} value={hostText} onChange={event => setHostText(event.target.value)} placeholder="api.stripe.com, *.example.com" aria-invalid={!!hostError} aria-describedby={`${hostsId}-help`} />
-        <p id={`${hostsId}-help`} className="text-xs text-muted-foreground"><T source={"Use hostnames like api.stripe.com or *.example.com"} /></p>
+        <p id={`${hostsId}-help`} className="text-xs text-muted-foreground"><T source={"Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them."} /></p>
+        {hostError ? <p role="alert" className="text-xs text-dc-red-text">{hostError}</p> : null}
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={inBody} onChange={event => setInBody(event.target.checked)} /><T source={"Allow in request body"} /></label>
         {replacing ? <p className="text-xs text-muted-foreground"><T source={"Leave the value blank to keep it"} /></p> : null}
       </div>
       {save.isError ? (
@@ -183,4 +187,11 @@ function SecretForm({ bot, name: given, fixed, initialHosts, replacing, onDone }
       </div>
     </form>
   );
+}
+
+/** The same warning is shown in Secrets and before the owner shares a bot. */
+export function UnboundSecretsWarning({ secrets }: { secrets: BotSecret[] }) {
+  const { t } = useI18n();
+  const names = secrets.filter(unboundSecret).map(secret => secret.name);
+  return names.length ? <p role="alert" className="text-sm text-warning">{t("These secrets have no hosts yet and won't work while the bot is shared: {secrets}", { secrets: names.join(", ") })}</p> : null;
 }

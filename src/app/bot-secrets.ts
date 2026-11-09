@@ -45,12 +45,13 @@ export function secretNameProblem(name: string): string | null {
   return null;
 }
 
-export interface SecretListing { name: string; hosts: string[] | null; updatedAt: string }
+export interface SecretListing { name: string; hosts: string[] | null; inBody: boolean; updatedAt: string }
 
 /** The bot's page with its Secrets open on `name` (web/src/router.tsx: `tab=settings&secret=`), where the owner adds it. */
-export const secretPageUrl = (publicUrl: string, bot: string, name: string, hosts?: string[]) => {
+export const secretPageUrl = (publicUrl: string, bot: string, name: string, hosts?: string[], inBody = false) => {
   const url = new URL(`/bots/${encodeURIComponent(bot)}?tab=settings&secret=${encodeURIComponent(name)}`, publicUrl);
   if (hosts) url.searchParams.set("hosts", hosts.join(","));
+  if (inBody) url.searchParams.set("inBody", "true");
   return url.toString();
 };
 
@@ -59,7 +60,6 @@ const sealKey = (bot: string, name: string) => `secret:${bot}:${name}`;
 export class BotSecrets {
   readonly #db: Db;
   readonly #vault: TokenVault;
-  readonly #warned = new Set<string>();
 
   constructor(options: { db: Db; vault: TokenVault }) {
     this.#db = options.db;
@@ -83,8 +83,8 @@ export class BotSecrets {
 
   /** Names, allowed hosts and when each was last set, for the bot's page. */
   async list(bot: string): Promise<SecretListing[]> {
-    const { rows } = await this.#db.query("select name, hosts, updated_at from bot_secrets where bot = $1 order by name", [bot]);
-    return rows.map(row => ({ name: row.name, hosts: row.hosts, updatedAt: (row.updated_at as Date).toISOString() }));
+    const { rows } = await this.#db.query("select name, hosts, in_body, updated_at from bot_secrets where bot = $1 order by name", [bot]);
+    return rows.map(row => ({ name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() }));
   }
 
   /** The values of these names that are set; others are left out. */
@@ -96,14 +96,14 @@ export class BotSecrets {
   }
 
   /** Add a bound secret, replace its value, or update only its hosts. */
-  async set(bot: string, name: string, value: string | undefined, hosts: string[]): Promise<SecretListing> {
+  async set(bot: string, name: string, value: string | undefined, hosts: string[] = [], inBody = false): Promise<SecretListing> {
     const problem = secretNameProblem(name);
     if (problem) throw new SecretError("invalid_name", problem);
     try { hosts = normalizeSecretHosts(hosts); } catch (error) { throw new SecretError("invalid_hosts", (error as Error).message); }
     if (value === undefined) {
-      const { rows: [row] } = await this.#db.query("update bot_secrets set hosts = $3, updated_at = now() where bot = $1 and name = $2 returning name, hosts, updated_at", [bot, name, hosts]);
+      const { rows: [row] } = await this.#db.query("update bot_secrets set hosts = $3, in_body = $4, updated_at = now() where bot = $1 and name = $2 returning name, hosts, in_body, updated_at", [bot, name, hosts, inBody]);
       if (!row) throw new SecretError("invalid_value", "Give the new secret a value");
-      return { name: row.name, hosts: row.hosts, updatedAt: (row.updated_at as Date).toISOString() };
+      return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
     }
     // Pasted keys often carry a newline or spaces at an end; none belongs in a header.
     const clean = value.trim();
@@ -113,16 +113,16 @@ export class BotSecrets {
     const sealed = await this.#vault.seal(sealKey(bot, name), clean);
     // A new name only while there is room; a set one is replaced.
     const { rows: [row] } = await this.#db.query(`
-      insert into bot_secrets (bot, name, sealed, hosts)
-      select $1, $2, $3, $5 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
+      insert into bot_secrets (bot, name, sealed, hosts, in_body)
+      select $1, $2, $3, $5, $6 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
         or (select count(*) from bot_secrets where bot = $1) < $4
-      on conflict (bot, name) do update set sealed = excluded.sealed, hosts = excluded.hosts, updated_at = now()
-      returning name, hosts, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts]);
+      on conflict (bot, name) do update set sealed = excluded.sealed, hosts = excluded.hosts, in_body = excluded.in_body, updated_at = now()
+      returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts, inBody]);
     if (!row) {
       limitHit("secrets", bot, null, SECRET_LIMITS.count);
       throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);
     }
-    return { name: row.name, hosts: row.hosts, updatedAt: (row.updated_at as Date).toISOString() };
+    return { name: row.name, hosts: row.hosts, inBody: row.in_body, updatedAt: (row.updated_at as Date).toISOString() };
   }
 
   /** Whether there was one to remove. */
@@ -139,11 +139,15 @@ export class BotSecrets {
   host(bot: string): NonNullable<BotHost["secrets"]> {
     return {
       names: () => this.names(bot), values: names => this.values(bot, names),
-      hosts: async () => Object.fromEntries((await this.list(bot)).map(secret => [secret.name, secret.hosts])),
-      warnUnbound: () => {
-        if (this.#warned.has(bot)) return;
-        this.#warned.add(bot);
-        console.warn(`Bot ${bot} used an unbound secret. Add the hosts this secret is for in Settings → Secrets.`);
+      load: async names => {
+        // Policy and ciphertext come from the same snapshot on every fetch. No value/policy cache.
+        const { rows } = await this.#db.query(`select name, sealed, hosts, in_body,
+          exists (select 1 from bot_collaborators where bot = $1) as shared
+          from bot_secrets where bot = $1 and name = any($2)`, [bot, names]);
+        return Object.fromEntries(await Promise.all(rows.map(async row => [row.name, {
+          value: await this.#vault.open(sealKey(bot, row.name), row.sealed),
+          hosts: row.hosts, inBody: row.in_body, shared: row.shared,
+        }])));
       },
     };
   }

@@ -281,12 +281,14 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
 
 - A key or token for another service (Stripe, Twitch, Gemini) is a secret of the bot's: `request_bot_secret` with
   its name (`STRIPE_KEY`) shows the person a card to its page, where they paste it. Never in the chat, the code,
-  NOTES.md or the bot's data. 10 a bot.
+  NOTES.md or the bot's data. 25 a bot.
+  Give each secret its hosts (the API's hostname, such as api.stripe.com): ctx.fetch sends it only there, in headers or the URL; set inBody only if that API needs the key in the body.
+  A shared bot's secrets work only once they have hosts.
 - The code reads `ctx.secrets.STRIPE_KEY`: undefined until it's added, so check first and answer with what's
   missing ("STRIPE_KEY isn't set: its owner adds it on the bot's page"). It is a stand-in that only `ctx.fetch`
-  turns into the key: put it in the URL, a header or the body as it is (`authorization: "Bearer " + key`; Basic auth
+  turns into the key: put it in the URL or a header as it is (the body needs inBody) (`authorization: "Bearer " + key`; Basic auth
   as `"Basic " + id + ":" + secret`, which ctx.fetch encodes). Logged, replied or stored, it shows the stand-in; it can't be hashed or
-  signed (HMAC). A key the API echoes back is hidden from the bot.
+  signed except with ctx.crypto.hmac. A key the API echoes back is hidden from the bot.
 - Previews use the same secrets: a test channel calls the real API. `list_bots` and `open_bot` give the names set.
 
 ## Forms from selects
@@ -496,7 +498,7 @@ Payloads are erased once run (or given up on, after 14 minutes). Senders retry: 
 event id in `ctx.sql` (a primary key, pruned after a week) and skip ids seen.
 
 Check signatures on `rawBody`, never on `body`. The owner adds the signing secret on the bot's page (camel-builder:
-request_bot_secret); `ctx.crypto.hmac(algorithm, ctx.secrets.NAME, data)` ("sha256", "sha1" or "sha512"; data text or
+request_bot_secret with hosts omitted for HMAC-only secrets); `ctx.crypto.hmac(algorithm, ctx.secrets.NAME, data)` ("sha256", "sha1" or "sha512"; data text or
 bytes, up to 1 MB) gives lowercase hex, its value never in the bot's code. `ctx.crypto.timingSafeEqual(a, b)` compares.
 
 GitHub (the secret set on the webhook, as GITHUB_WEBHOOK_SECRET):

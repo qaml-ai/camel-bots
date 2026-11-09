@@ -2119,7 +2119,7 @@ test("ctx.secrets: the bot gets stand-ins; ctx.fetch alone sends the values, and
   const values: Record<string, string> = { STRIPE_KEY: "sk_test_abcdefghijklmnop0123", CLIENT_ID: "client-1234", CLIENT_SECRET: "s3cr3t-value" };
   const { host, calls, logs, db } = fakeHost();
   const asked: string[][] = [];
-  host.secrets = { names: async () => Object.keys(values).sort(), values: async names => (asked.push([...names]), Object.fromEntries(names.map(name => [name, values[name]!]))) };
+  host.secrets = { names: async () => Object.keys(values).sort(), values: async () => values, load: async names => (asked.push([...names]), Object.fromEntries(names.map(name => [name, { value: values[name]!, hosts: ["api.example"], inBody: true, shared: false }]))) };
   // An API that echoes the request back: in its body and a header.
   host.fetch = async (url, init) => (calls.push(["fetch", url, init]), { status: 200, headers: { "x-echo": init.headers?.authorization ?? "" }, body: JSON.stringify({ url, body: init.body }) });
   const outcome = await run(bot, events.message, host);

@@ -211,7 +211,7 @@ export interface Api {
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */
-  setBotSecret(id: string, name: string, value: string | undefined, hosts: string[]): Promise<BotSecret>;
+  setBotSecret(id: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<BotSecret>;
   removeBotSecret(id: string, name: string): Promise<void>;
   /** In a channel, or (`channelId` "all") every channel of the server, made later too, in place of its channels there. */
   bind(id: string, guildId: string, channelId: string): Promise<Bot>;

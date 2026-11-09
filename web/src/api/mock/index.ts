@@ -992,10 +992,10 @@ export const mockApi: Api = {
   },
   async botSecrets(id) {
     await latency();
-    const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null }));
+    const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null, inBody: find(id).secretInBody?.[name] ?? false }));
     return { secrets, max: 10, available: true };
   },
-  async setBotSecret(id, name, value, hosts) {
+  async setBotSecret(id, name, value, hosts = [], inBody = false) {
     await latency();
     const entry = find(id);
     if (!/^[A-Z][A-Z0-9_]*$/.test(name) || name.length > 40) throw new ApiError(400, "invalid_name", "A secret's name is upper-case letters, digits and _, starting with a letter (like STRIPE_KEY)");
@@ -1003,9 +1003,10 @@ export const mockApi: Api = {
     const secrets = (entry.secrets ??= {});
     if (!(name in secrets) && Object.keys(secrets).length >= 10) throw new ApiError(409, "too_many", "A bot has 10 secrets at most: remove one it doesn't use first");
     (entry.secretHosts ??= {})[name] = hosts;
+    (entry.secretInBody ??= {})[name] = inBody;
     secrets[name] = new Date().toISOString();
     save(state);
-    return { name, hosts, updatedAt: secrets[name] };
+    return { name, hosts, inBody, updatedAt: secrets[name] };
   },
   async removeBotSecret(id, name) {
     await latency();

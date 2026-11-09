@@ -2851,5 +2851,11 @@
   "Add the hosts this secret is for": "वे होस्ट जोड़ें जिनके लिए यह सीक्रेट है",
   "Hosts (comma-separated)": "होस्ट (कॉमा से अलग करें)",
   "Use hostnames like api.stripe.com or *.example.com": "api.stripe.com या *.example.com जैसे होस्टनाम इस्तेमाल करें",
-  "Leave the value blank to keep it": "मौजूदा मान रखने के लिए मान खाली छोड़ें"
+  "Leave the value blank to keep it": "मौजूदा मान रखने के लिए मान खाली छोड़ें",
+  "Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address": "api.stripe.com या *.example.com जैसा सार्वजनिक होस्टनाम इस्तेमाल करें, सार्वजनिक प्रत्यय या निजी पता नहीं",
+  "HMAC or platform use only": "केवल HMAC या प्लेटफ़ॉर्म के उपयोग के लिए",
+  "Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them.": "केवल HMAC या प्लेटफ़ॉर्म के सीक्रेट के लिए होस्ट खाली छोड़ें; ctx.fetch उन्हें नहीं भेज सकता।",
+  "Allow in request body": "अनुरोध के बॉडी में अनुमति दें",
+  "These secrets have no hosts yet and won't work while the bot is shared: {secrets}": "इन सीक्रेट के लिए अभी होस्ट नहीं हैं और बॉट साझा रहने तक ये काम नहीं करेंगे: {secrets}",
+  "Secrets this bot can use: {secrets}": "यह बॉट इन सीक्रेट का उपयोग कर सकता है: {secrets}"
 }

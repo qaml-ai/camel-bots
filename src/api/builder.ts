@@ -1872,7 +1872,7 @@ export class Builder {
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
     if (!row) return false;
     const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && typeof entry.detail?.url === "string" && entry.detail.url.split("&hosts=")[0] === page);
+    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && typeof entry.detail?.url === "string" && entry.detail.url.split(/&(?:hosts|inBody)=/)[0] === page);
     if (!input) return false;
     await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
     return true;
@@ -1883,7 +1883,7 @@ export class Builder {
    * camel bots only (sealed), never the chat or the model. The page answers the call once it is set (secretAdded); the
    * call made again says so. One set already is done at once, unless `replace` asks for a new value.
    */
-  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; hosts: string[]; replace?: boolean | undefined }, context: ToolContext) {
+  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; hosts?: string[] | undefined; inBody?: boolean | undefined; replace?: boolean | undefined }, context: ToolContext) {
     const { bots } = this.config;
     const hosts = normalizeSecretHosts(args.hosts);
     const problem = secretNameProblem(args.name);
@@ -1892,11 +1892,14 @@ export class Builder {
     const { secrets, available, max } = await bots.secrets(caller.owner, found.id);
     if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
     const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
-    if (!args.replace && secrets.some(secret => secret.name === args.name)) return { done: true, name: args.name };
+    if (!args.replace && secrets.some(secret => secret.name === args.name)) {
+      await bots.setSecret(caller.owner, found.id, args.name, undefined, hosts, args.inBody ?? false);
+      return { done: true, name: args.name };
+    }
     if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
       throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
     }
-    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name, hosts), `Add ${args.name} for @${found.name}`);
+    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name, hosts, args.inBody), `Add ${args.name} for @${found.name}`);
     if (await set()) return { done: true, name: args.name };
     if (!accepted) return { done: false, reason: "The person chose not to add it now" };
     throw new Error(`${args.name} wasn't added: the person closed the card first`);
@@ -3388,7 +3391,8 @@ export class Builder {
         input: schema.Object({
           bot,
           name: schema.String({ description: "As the code reads it: ctx.secrets.NAME" }),
-          hosts: schema.Array(schema.String(), { minItems: 1, description: "Hostnames this secret is for, such as api.stripe.com or *.example.com; ctx.fetch refuses other hosts." }),
+          hosts: schema.Optional(schema.Array(schema.String(), { description: "API hostnames allowed in ctx.fetch; omit for HMAC or platform-only secrets." })),
+          inBody: schema.Optional(schema.Boolean({ description: "Allow ctx.fetch to send this secret in the request body; default false." })),
           replace: schema.Optional(schema.Boolean({ description: "Ask for a new value of one already set (it was wrong, or reset)" })),
         }),
         timeoutMs: 60_000,

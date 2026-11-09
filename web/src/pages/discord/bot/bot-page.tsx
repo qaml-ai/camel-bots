@@ -225,6 +225,7 @@ function Page({ bot }: { bot: Bot }) {
               }}
               secret={search.secret}
               secretHosts={search.hosts}
+              secretInBody={search.inBody === "true"}
             />
           </TabsContent>
         </Tabs>

@@ -900,8 +900,7 @@ export interface BotHost {
    * (src/runtime/secrets.ts). Absent where secrets are off (no vault): ctx.secrets is empty.
    */
   secrets?: {
-    hosts?(): Promise<Record<string, string[] | null>>;
-    warnUnbound?(): void;
+    load?(names: readonly string[]): Promise<Record<string, { value: string; hosts: string[] | null; inBody: boolean; shared: boolean }>>;
     names(): Promise<string[]>;
     values(names: readonly string[]): Promise<Record<string, string>>;
   };
