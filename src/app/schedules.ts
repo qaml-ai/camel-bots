@@ -15,6 +15,11 @@ export const SCHEDULE_LIMITS = Object.freeze({
   dataBytes: 4_096,
   /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
   alarmLeaseMs: 30_000, alarmAttempts: 10,
+  /**
+   * An alarm whose handler failed on the platform's side (`retry`) fires again after 2, 4, 8 and 16 minutes: 5 runs in
+   * all over 30 minutes, then it is dropped.
+   */
+  alarmRetries: 5, alarmRetryMs: 120_000,
 });
 
 /** Server storage gets room for 50 schedules of each kind per installed server, still counted per bot. */
@@ -268,6 +273,33 @@ export class Schedules {
   async done(event: ScheduleEvent): Promise<void> {
     if (!event.once) return;
     await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4", [event.bot, event.name, event.claim ?? null, event.guild]);
+  }
+
+  /**
+   * After a taken alarm's handler failed on the platform's side (the sandbox or host, Postgres), not in the bot's own
+   * code: keep it, to fire again after `alarmRetryMs`, doubled each time. Deleting it lost the alarm, and a chain that
+   * sets its next alarm in its handler ended there (2026-11-09: 56 events on 21 bots, a deploy's key change). The
+   * handler runs again in full, so what it did before failing is done twice. After `alarmRetries` runs it is dropped,
+   * as one given up on is (`alarm_dropped`). Nothing for one replaced or cancelled meanwhile. Whether it was kept.
+   */
+  async retry(event: ScheduleEvent): Promise<boolean> {
+    if (!event.once) return false;
+    const { rows: [kept] } = await this.db.query<{ next_at: Date }>(`
+      update bot_schedules set claim = null, taken_at = null, next_at = now() + make_interval(secs => $5 * power(2, attempts - 1) / 1000.0)
+      where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 and attempts < $6 returning next_at`,
+      [event.bot, event.name, event.claim ?? null, event.guild, SCHEDULE_LIMITS.alarmRetryMs, SCHEDULE_LIMITS.alarmRetries]);
+    if (kept) {
+      console.log(JSON.stringify({ type: "alarm_retry", bot: event.bot, name: event.name, nextAt: kept.next_at.toISOString() }));
+      this.onSet?.(kept.next_at);
+      return true;
+    }
+    const { rows: [dropped] } = await this.db.query<{ attempts: number; fire_at: Date }>(
+      "delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 returning attempts, fire_at",
+      [event.bot, event.name, event.claim ?? null, event.guild]);
+    if (!dropped) return false;
+    await this.db.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [event.bot, { name: event.name, attempts: dropped.attempts, failed: true, scheduledAt: dropped.fire_at }]);
+    console.error(JSON.stringify({ type: "alarm_dropped", bot: event.bot, name: event.name, attempts: dropped.attempts, failed: true, scheduledAt: dropped.fire_at.toISOString() }));
+    return false;
   }
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */

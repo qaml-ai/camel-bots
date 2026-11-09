@@ -1565,6 +1565,12 @@ export interface EventOutcome {
   wallMs: number;
   /** A tool or page event's result: what its `run` returned. */
   result?: unknown;
+  /**
+   * It failed, and a host call it made failed on the platform's side (Postgres refused our statement, or a ctx.schedule
+   * call could not reach it), whatever the bot's code then did with the error. A failed alarm with it, or with reason
+   * "host", is kept and fired again (Schedules.retry).
+   */
+  platform?: true;
   /** A page method's call id seen before: `result` (or `error`) is what that call returned, and nothing ran now. */
   replayed?: true;
   logs: Array<{ level: "info" | "warn" | "error"; message: string; at: number }>;

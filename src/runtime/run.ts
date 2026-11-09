@@ -5,6 +5,7 @@ import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, t
 import { HostError, snowflake } from "../discord/manage.ts";
 import { FILE_LIMITS, FILE_TYPES } from "../discord/files.ts";
 import { CUSTOM_EMOJI, emojiUrl } from "../discord/expressions.ts";
+import { connectionLost, postgresError } from "../db.ts";
 import { errorText } from "./rpc.ts";
 import { removedVoiceCalls } from "./voice-removed.ts";
 import { HmacCalls, safeEqual } from "./webhook-crypto.ts";
@@ -153,7 +154,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
   // A data handler has none: it can't fetch, so a stand-in would be of no use to it.
   const secrets = !readOnly && host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
   const tools = bridge(host, event, transaction, clock, secrets, readOnly);
-  const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, wallMs: Math.round(performance.now() - started), logs });
+  const outcome = (fields: Omit<EventOutcome, "wallMs" | "logs">): EventOutcome => ({ ...fields, ...(!fields.ok && tools.platformFault() ? { platform: true as const } : {}), wallMs: Math.round(performance.now() - started), logs });
   try {
     const standIns = secrets ? await secrets.load() : undefined;
     let shown = visible(event);
@@ -467,7 +468,11 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sharedOpen: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sharedOpen: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording>; platformFault(): boolean } {
+  // Whether a call failed on the platform's side (EventOutcome.platform): Postgres's own refusal of a statement of
+  // ours, in any call, or a ctx.schedule call that lost its connection (only Postgres is behind those; a ctx.fetch's
+  // refused connection is the bot's to handle).
+  let platformFault = false;
   const files = new EventFiles();
   // A model that hasn't answered by then fails the call, not the event.
   const aiDeadline = () => clock.callEnd() - EVENT_LIMITS.aiRoomMs;
@@ -986,6 +991,7 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       try { return (await (waits(name) ? clock.slow(call) : call())) ?? null; }
       catch (error) {
         const message = errorText(error).slice(0, 2000);
+        if (postgresError(error) || (name.startsWith("schedule_") && connectionLost(error))) platformFault = true;
         if (error instanceof HostError && error.limit === "day") errorLimits.set(message, "day");
         else errorLimits.delete(message);
         throw new Error(message);
@@ -996,5 +1002,6 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sha
       await statements;
     },
     recording: withFiles,
+    platformFault: () => platformFault,
   };
 }

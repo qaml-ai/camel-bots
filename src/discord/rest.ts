@@ -80,6 +80,35 @@ const timeOf = (at: number | (() => number) | undefined) => typeof at === "funct
 /** Tries again of an interaction webhook Discord doesn't know yet (250, 500 and 1000 ms apart). */
 const UNKNOWN_WEBHOOK_RETRIES = 3;
 
+/** Bounds on `fieldErrors`: how many fields it names, each one's characters, and the whole. */
+const FIELD_ERRORS = Object.freeze({ fields: 5, each: 160, total: 600 });
+
+/**
+ * The fields Discord refused, from an error body's `errors` tree (`{ options: { 3: { description: { _errors: [{ code,
+ * message }] } } } }`): "options[3].description: Must be between 1 and 100 in length." for each, joined with "; ". Up
+ * to five fields, each cut short, then how many more: "Invalid Form Body" alone names none. Empty when there is no tree.
+ */
+export function fieldErrors(body: unknown): string {
+  const tree = typeof body === "object" && body !== null ? (body as { errors?: unknown }).errors : undefined;
+  const found: string[] = [];
+  const walk = (node: unknown, path: string, depth: number) => {
+    if (!node || typeof node !== "object" || depth > 12) return;
+    const own = (node as { _errors?: unknown })._errors;
+    if (Array.isArray(own)) {
+      const messages = own.map(entry => typeof (entry as { message?: unknown })?.message === "string" ? (entry as { message: string }).message : typeof (entry as { code?: unknown })?.code === "string" ? (entry as { code: string }).code : "").filter(Boolean);
+      if (messages.length) found.push(`${path || "body"}: ${[...new Set(messages)].join(" ")}`.slice(0, FIELD_ERRORS.each));
+    }
+    for (const [key, child] of Object.entries(node)) {
+      if (key !== "_errors") walk(child, /^\d+$/.test(key) ? `${path}[${key}]` : path ? `${path}.${key}` : key, depth + 1);
+    }
+  };
+  walk(tree, "", 0);
+  if (!found.length) return "";
+  const shown = found.slice(0, FIELD_ERRORS.fields);
+  const text = shown.join("; ") + (found.length > shown.length ? `; and ${found.length - shown.length} more` : "");
+  return text.length > FIELD_ERRORS.total ? `${text.slice(0, FIELD_ERRORS.total - 1)}…` : text;
+}
+
 export class DiscordApiError extends Error {
   readonly status: number;
   /** Discord's JSON error code, when there is one. */
@@ -90,7 +119,9 @@ export class DiscordApiError extends Error {
   constructor(method: string, route: string, status: number, body: unknown, attempts: readonly number[] = []) {
     const code = typeof body === "object" && body !== null && typeof (body as { code?: unknown }).code === "number" ? (body as { code: number }).code : undefined;
     const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
-    super(`Discord ${method} ${route} failed: ${status}${code !== undefined ? ` (${code})` : ""}${message ? ` ${message}` : ""}`);
+    // With the fields it refused: "400 (50035) Invalid Form Body" alone left publish_bot's reader nothing to fix.
+    const fields = fieldErrors(body);
+    super(`Discord ${method} ${route} failed: ${status}${code !== undefined ? ` (${code})` : ""}${message ? ` ${message}` : ""}${fields ? ` (${fields})` : ""}`);
     this.name = "DiscordApiError";
     this.status = status;
     this.code = code;

@@ -91,7 +91,9 @@ before the bot runs:
   owner (or none: this node takes it). The 18:09 deploy that day had 18 message events fail `forwarding to … failed:
   fetch failed` and wait out the inbox's backoff; now they run when the bot is let go, in one attempt (logged once as
   `forward_waiting`). A draining node doesn't wait (it would take the bot as it closes), and a timeout isn't retried
-  here (the event may have run). Past 30 s, the inbox's retry is the fallback as before.
+  here (the event may have run). Past 30 s, the inbox's retry is the fallback as before. A preview's read
+  (`/internal/preview-query`) has no inbox behind it: where it was asked, a failed forward (the owner away past the
+  wait, or a 500 from a node on the way as ownership moved) is tried once more after 500 ms (`forward_retry`).
 - The bring-your-own apps' gateways are handed off like the shared app's: closed with 4000, their sessions saved under
   `app:<id>:<token generation>`, and resumed by the next node that connects the app with that token within 2 min.
 - The drain logs `drained` with its duration.
@@ -116,6 +118,14 @@ claimed no more, so an owner that dies mid-handler leaves it for the inbox to ru
 the bot. The caveat: cancelling or replacing an alarm after its handler has started doesn't stop that run (a
 replacement is kept, as its claim differs). An alarm taken and never done, because its retries were given up on, is
 dropped an hour after it was taken.
+
+An alarm whose handler failed on the platform's side is kept (`Schedules.retry`, logged `alarm_retry`): the sandbox or
+host failed (reason `host`), or Postgres refused a host call's statement (`EventOutcome.platform`). It fires again
+after 2, 4, 8 and 16 minutes, 5 runs in all, then is dropped (`alarm_dropped`, `failed: true`). A failure in the bot's
+own code deletes it, as before. On 2026-11-09 a deploy changed `bot_schedules`' key while old nodes still ran
+`on conflict (bot, name)`: every `ctx.schedule.at` failed for three minutes, the failed alarms were deleted, and the
+chains that set their next alarm in their handler ended (56 events on 21 bots). A key or constraint an upsert names
+changes in two deploys: the new one beside the old, then the old one gone once no node names it.
 
 `stopTimeout` stays at 120 s (the maximum).
 
