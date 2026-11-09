@@ -1,6 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import type { ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { type StepWords, stepLabel, toolName } from "./steps";
+import { readManagerAnswer } from "@shared/manager-answer";
 
 /**
  * camel-builder's workers (work_on_bot): each bot's worker works in the background, and the chat shows it as one line
@@ -16,6 +17,24 @@ export function workerAgent(part: ToolPart): string | null {
   if (part.subagent?.agentId) return part.subagent.agentId;
   const data = part.result?.data as { agentId?: unknown } | undefined;
   return typeof data?.agentId === "string" ? data.agentId : null;
+}
+
+/**
+ * Whether a work_on_bot call went to a shared bot's manager agent (src/api/bot-managers.ts), not a worker: its result
+ * says so. It isn't camel-builder's sub-agent, so it has no stream to watch here and no Stop; its answer comes back as a
+ * `<bot-manager>` message (managerNotice).
+ */
+export const isManagerCall = (part: ToolPart) => (part.result?.data as { sentTo?: unknown } | undefined)?.sentTo === "manager";
+
+/**
+ * A shared bot's manager agent's answer (a `<bot-manager>` message, @shared/manager-answer) as a worker's notification
+ * would be, so it ends its row the same way; null for any other message.
+ */
+export function managerNotice(message: UserChatMessage): UserChatMessage | null {
+  const answer = readManagerAnswer(message.text);
+  if (!answer) return null;
+  const status = answer.status === "completed" ? "completed" : answer.status === "stopped" ? "aborted" : "failed";
+  return { ...message, agent: { kind: "notification", agentId: answer.agentId, name: `${answer.bot}'s manager`, status, output: answer, ...(answer.error ? { error: answer.error } : {}) } };
 }
 
 /** What a worker answered with (docs/bot-worker.md): its notification's structured output. */
@@ -46,6 +65,7 @@ export function workerLine(part: ToolPart, notice: UserChatMessage | null, bot: 
     const done = [output?.checks === "passed" ? "checks passed" : output?.checks === "failed" ? "checks failed" : null, output?.saved ? "saved" : null].filter(Boolean);
     return { state: output?.checks === "failed" ? "failed" : "done", text: [translateText("Updated {value1}", { value1: String(bot) }), ...done].join(" · "), output };
   }
+  if (isManagerCall(part)) return { state: "live", text: translateText("{value1}'s manager is on it…", { value1: String(bot) }), output };
   const step = stepOf(watched ?? part.subagent?.messages ?? [], words);
   return { state: "live", text: translateText("Updating {value1}…{value2}", { value1: String(bot), value2: String((step ? ` ${step}` : "")) }), output };
 }

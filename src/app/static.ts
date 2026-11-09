@@ -57,7 +57,8 @@ export function serveWeb(dir: string, options: {
   objects?: ObjectStore; staging?: boolean; preview?: (request: Request, path: string) => Promise<((html: string) => string) | null>;
 } = {}): (request: Request) => Promise<Response | null> {
   const root = normalize(dir);
-  const send = async (file: string, method: string, rewrite?: ((html: string) => string) | null) => {
+  // A shared bot's invite link (/join/<token>, src/api/sharing.ts): its token never goes on in a Referer.
+  const send = async (file: string, method: string, rewrite?: ((html: string) => string) | null, path = "") => {
     const body = method === "HEAD" ? null : rewrite ? rewrite(await readFile(file, "utf8")) : await readFile(file);
     const immutable = file.startsWith(join(root, "assets") + sep);
     return new Response(body, {
@@ -65,7 +66,7 @@ export function serveWeb(dir: string, options: {
         "content-type": TYPES[extname(file)] ?? "application/octet-stream",
         "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
         "x-content-type-options": "nosniff",
-        "referrer-policy": "strict-origin-when-cross-origin",
+        "referrer-policy": path.startsWith("/join/") ? "no-referrer" : "strict-origin-when-cross-origin",
         "x-frame-options": "DENY",
       },
     });
@@ -94,6 +95,6 @@ export function serveWeb(dir: string, options: {
     const index = join(root, "index.html");
     if (!await isFile(index)) return null;
     const rewrite = request.method === "GET" ? await options.preview?.(request, path) : null;
-    return send(index, request.method, rewrite);
+    return send(index, request.method, rewrite, path);
   };
 }

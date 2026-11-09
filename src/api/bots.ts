@@ -30,6 +30,7 @@ import { CamelBot } from "./camel-bot.ts";
 import { reach, type Draft, type Drafts } from "./drafts.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
+import { ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
@@ -710,11 +711,22 @@ export class Bots {
     this.camelBot = new CamelBot(deps.rest);
   }
 
-  /** The bot, when `user` owns it; else not found (whether or not it exists). */
+  /**
+   * The bot, when `user` owns it; else not found (whether or not it exists), and for a shared bot's collaborator 403
+   * owner_only: what only its owner may do (src/api/sharing.ts OWNER_ONLY) goes through here.
+   */
   async owned(user: string, bot: string): Promise<{ bot: string; previewGeneration: number }> {
-    const { rows } = await this.deps.db.query("select bot, preview_generation from app_bots where bot = $1 and owner = $2", [bot, user]);
+    const { rows } = await this.deps.db.query(`select bot, preview_generation, owner = $2 as mine from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, user]);
     if (!rows[0]) throw notFound("No such bot");
+    if (!rows[0].mine) throw ownerOnly("do that");
     return { bot, previewGeneration: rows[0].preview_generation };
+  }
+
+  /** The bot, when `user` may work on it: they own it, or it is shared and they collaborate on it; else not found. */
+  async worked(user: string, bot: string): Promise<{ bot: string; previewGeneration: number; owner: string }> {
+    const { rows } = await this.deps.db.query(`select bot, preview_generation, owner from app_bots b where bot = $1 and ${workedBy("b", "$2")}`, [bot, user]);
+    if (!rows[0]) throw notFound("No such bot");
+    return { bot, previewGeneration: rows[0].preview_generation, owner: rows[0].owner };
   }
 
   async list(user: string, only?: string) {
@@ -734,10 +746,13 @@ export class Bots {
         case when a.status = 'needs_token' then floor(extract(epoch from (a.token_refused_at - a.token_at)) / 60)::int end as app_token_minutes,
         a.commands_problem_kind as app_commands_problem_kind, a.commands_problem as app_commands_problem, a.entry_point_command as app_entry_point,
         v.handlers as released_handlers, ${DM_CHATS_SQL("d", "v", "b")} as chats_in_dms,
-        sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at
+        sl.limits as safety_limits, sl.set_by as safety_set_by, sl.set_at as safety_set_at,
+        sh.bot is not null as shared, b.owner, ou.name as owner_name
       from app_bots b join discord_bots d using (bot) left join bot_releases r using (bot) left join bot_safety_limits sl using (bot)
         left join bot_versions v on v.bot = r.bot and v.version = r.version left join discord_apps a on a.application_id = d.app
-      where b.owner = $1 and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
+        left join bot_shares sh on sh.bot = b.bot left join users ou on ou.id = b.owner
+      -- Theirs, and the shared bots they collaborate on (src/api/sharing.ts).
+      where ${workedBy("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
       select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
@@ -782,6 +797,8 @@ export class Bots {
       voice: (row.voice && botVoice(row.voice)?.id) || DEFAULT_VOICE,
       ...(row.released_manifest?.voiceCharacter ? { voiceCharacter: row.released_manifest.voiceCharacter } : {}),
       ...(row.safety_limits ? { safetyLimits: { ...safetyLimitsFrom(row.safety_limits), setBy: row.safety_set_by, setAt: iso(row.safety_set_at) } } : {}),
+      // A shared bot: whether the person owns it or collaborates on it, and whose it is. Absent for one nobody shared.
+      ...(row.shared ? { sharing: { role: (row.owner === user ? "owner" : "collaborator") as BotRole, owner: row.owner as string, ownerName: (row.owner_name as string | null) ?? null } } : {}),
       updatedAt: iso(row.updated_at),
     }));
   }
@@ -816,7 +833,7 @@ export class Bots {
   }
 
   async get(user: string, bot: string) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     return (await this.list(user, bot))[0];
   }
 
@@ -860,7 +877,7 @@ export class Bots {
   /** Load a page build without allowing a preview to fall through to the release. */
   async pageBuild(user: string, bot: string, preview: boolean, guild: string | null, source?: { draft: Draft; build: Extract<Awaited<ReturnType<Bots["bundle"]>>, { ok: true }> }) {
     if (preview) {
-      const { previewGeneration: generation } = await this.owned(user, bot);
+      const { previewGeneration: generation } = await this.worked(user, bot);
       const choices = await this.configGuildChoices(user, bot, true);
       guild ??= choices.guilds[0].id;
       this.checkConfigGuild(guild, choices.guilds);
@@ -916,7 +933,8 @@ export class Bots {
 
   /** Released controls, or the current draft's isolated preview controls. */
   async config(user: string, bot: string, preview = false, guild?: string) {
-    const { previewGeneration } = await this.owned(user, bot);
+    // Its owner's or a collaborator's (a shared bot: they count as owners for its settings).
+    const { previewGeneration } = await this.worked(user, bot);
     const { guilds } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     const declaration = preview ? await this.previewConfigDeclaration(bot, previewGeneration) : await liveConfigDeclaration(this.deps.db, bot);
@@ -951,7 +969,7 @@ export class Bots {
 
   /** `inServer`: asked only for a refusal, whether the owner is in that server now (GuildAccess.inServer), so it may name its channels. */
   async setConfig(user: string, bot: string, patch: ConfigPatch, preview = false, guild?: string, inServer?: () => Promise<boolean>) {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     let { guilds, selection } = await this.configGuildChoices(user, bot, preview);
     this.checkConfigGuild(guild, guilds);
     // The draft is read once before the transaction, so an edit after that read is not detected (mounted-volume
@@ -997,9 +1015,9 @@ export class Bots {
   }
 
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
-  async setSecret(user: string, bot: string, name: string, value: string): Promise<SecretListing> {
+  async setSecret(user: string, bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<SecretListing> {
     await this.owned(user, bot);
-    try { return await this.secretsOn().set(bot, name, value); }
+    try { return await this.secretsOn().set(bot, name, value, hosts, inBody); }
     catch (error) {
       if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
       throw error;
@@ -1079,7 +1097,8 @@ export class Bots {
    * choice, the latest: an emoji or a colour picked without a picture replaces an uploaded one.
    */
   async update(user: string, bot: string, input: { name?: string; description?: string; avatarEmoji?: string; avatarColor?: string | null; picture?: string | null; paused?: boolean; resumeSchedule?: string; voice?: string }) {
-    await this.owned(user, bot);
+    // Its owner's or a collaborator's (a shared bot): a new name must be free among its owner's bots.
+    const { owner } = await this.worked(user, bot);
     const voice = input.voice === undefined ? undefined : botVoice(input.voice)?.id;
     if (input.voice !== undefined && !voice) throw badRequest(`voice: one of ${VOICE_LIST}`);
     if (input.description !== undefined && containsToken(input.description)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
@@ -1093,7 +1112,7 @@ export class Bots {
       const current = (await this.deps.admin.directory.bot(bot))!;
       if (input.name !== undefined && input.name !== current.name) {
         if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
-        await this.nameFree(user, input.name, bot, current.name);
+        await this.nameFree(owner, input.name, bot, current.name);
       }
       try { await saveBotProfile(this.deps.admin, { ...current, ...(input.name !== undefined ? { name: input.name } : {}), ...(input.description !== undefined ? { description: input.description } : {}) }); }
       catch (error) { throw this.conflict(error); }
@@ -1121,7 +1140,7 @@ export class Bots {
    * defaults, the bot is back on them. The host reads them at its next event's first moderation action.
    */
   async setSafetyLimits(user: string, bot: string, input: SafetyLimits) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     const problem = safetyLimitsProblem(input, Boolean((await this.deps.admin.directory.bot(bot))?.app));
     if (problem) throw badRequest(problem);
     const limits = safetyLimitsChanged(input) ? { moderationPerMinute: input.moderationPerMinute, queue: input.queue, breaker: { ...input.breaker } } : null;
@@ -1151,13 +1170,13 @@ export class Bots {
 
   /** The bot's profile, and each server it is in: whose profile that server shows, the other camel bots there, and how applying went. */
   async serverProfile(user: string, bot: string) {
-    await this.owned(user, bot);
-    return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, user) };
+    const { owner } = await this.worked(user, bot);
+    return { profile: await this.profiles.get(bot), servers: await this.profiles.servers(bot, owner) };
   }
 
   /** Change its profile (only on Camel's app: under its own app, the app's profile is its own everywhere). */
   async saveServerProfile(user: string, bot: string, input: ProfileInput | null) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     if ((await this.deps.admin.directory.bot(bot))?.app) {
       throw new ApiError(409, "own_app", "This bot runs under its own Discord app, whose name and picture it has everywhere: change them in Settings.");
     }
@@ -1626,14 +1645,14 @@ export class Bots {
    * transcript for its speech handler); `options` are ctx.voice.join's (voice, style, pauseMs…).
    */
   async startVoiceTest(user: { id: string; name: string }, bot: string, given: unknown = {}) {
-    await this.owned(user.id, bot);
+    await this.worked(user.id, bot);
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     const bundled = await this.bundle(bot);
     if (!bundled.ok) throw badRequest(`The saved code does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`);
     if (!bundled.manifest.listen) throw badRequest("The bot isn't in voice channels: its manifest needs `listen: true`");
     const options = (() => { try { return joinOptions(given); } catch (error) { throw badRequest((error as Error).message); } })();
     const name = (await this.deps.admin.directory.bot(bot))?.name ?? bot;
-    const { previewGeneration } = await this.owned(user.id, bot);
+    const { previewGeneration } = await this.worked(user.id, bot);
     try {
       return await this.deps.voice.startTest({ bot, owner: user.id, name, options, wakeWords: bundled.manifest.wakeWords ?? [], manifest: bundled.manifest, preview: { generation: previewGeneration, code: "saved" } });
     } catch (error) {
@@ -1654,7 +1673,7 @@ export class Bots {
   }
 
   async endVoiceTest(user: { id: string; name: string }, bot: string, session: string) {
-    await this.owned(user.id, bot);
+    await this.worked(user.id, bot);
     return this.deps.voice ? this.deps.voice.endTest(session, bot, user.id) : { ended: false };
   }
 
@@ -1663,7 +1682,7 @@ export class Bots {
    * and streamed back as WAV, kept nowhere. VOICE_PREVIEW_LIMITS.perHour a user, counted when asked (failed ones too).
    */
   async voicePreview(user: string, bot: string, input: { voice: string; text?: string }, signal?: AbortSignal) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     if (!this.deps.voice) throw new ApiError(404, "voice_off", "Voice isn't on here");
     if (!botVoice(input.voice)) throw badRequest(`voice: one of ${VOICE_LIST}`);
     const text = (input.text ?? "").trim();
@@ -1690,7 +1709,8 @@ export class Bots {
   }
 
   async preview(user: { id: string; name: string }, bot: string, input: PreviewInput, options: { draft?: Draft; actor?: PreviewActor; clientId?: string; alarm?: PreviewSchedule } = {}): Promise<PreviewRun & { requires?: string[] }> {
-    const { previewGeneration } = await this.owned(user.id, bot);
+    // A shared bot's collaborator too, in its test server as they see it (their roles there: src/app/server-copy.ts).
+    const { previewGeneration } = await this.worked(user.id, bot);
     const copied = await this.deps.copies?.read(user.id, bot).catch(() => null);
     const copy = copied?.copy ?? null;
     const guild = copy?.guild ?? PREVIEW_GUILD;
@@ -2166,7 +2186,7 @@ export class Bots {
    */
   async previewFill(user: string, bot: string, input: PreviewAsked, draft?: Draft): Promise<{ input: PreviewInput; defaulted: string[] }> {
     return previewDefaults(input, async () => {
-      const { previewGeneration } = await this.owned(user, bot);
+      const { previewGeneration } = await this.worked(user, bot);
       const bundled = draft?.problems.length ? null : await this.bundle(bot, draft?.files);
       if (!bundled?.ok) return undefined;
       const { manifest } = bundled;
@@ -2186,7 +2206,7 @@ export class Bots {
 
   /** The test data's schedules and alarms, soonest first (the manifest's are the code's: check lists them). */
   async previewSchedules(user: string, bot: string): Promise<PreviewSchedule[]> {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     return this.schedules.list(bot, previewGeneration);
   }
 
@@ -2206,7 +2226,7 @@ export class Bots {
    * (SELECT or WITH) finds, run on its owner in an event that is rolled back, so nothing it does is kept.
    */
   async previewData(user: string, bot: string, sql?: string): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }> } | PreviewQueryResult> {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     const store = previewStore(bot, previewGeneration);
     const query = (text: string) => this.deps.dispatcher.previewQuery({ store, sql: text }).catch(error => {
       throw new ApiError(400, "query_failed", `The query failed: ${(error as Error).message}`);
@@ -2228,7 +2248,7 @@ export class Bots {
 
   /** A file for the bot's test channel, to attach to a message there (its id), kept a week. */
   async uploadPreviewFile(user: string, bot: string, file: { name: string; contentType?: string; data: Uint8Array; voiceSeconds?: number }): Promise<PreviewFile> {
-    const { previewGeneration } = await this.owned(user, bot);
+    const { previewGeneration } = await this.worked(user, bot);
     if (!this.deps.previewFiles) throw new ApiError(503, "files_unavailable", "Files in the test channel are not set up on this server");
     if (!file.data.byteLength) throw badRequest("The file is empty");
     if (file.data.byteLength > PREVIEW_FILE_LIMITS.bytes) throw new ApiError(413, "file_too_large", `A file is ${PREVIEW_FILE_LIMITS.bytes / 1024 / 1024} MB at most, as on Discord`);
@@ -2298,13 +2318,13 @@ export class Bots {
 
   /** The test channel's runs written after `after` (a rev), waiting up to `waitMs` for one. */
   async previewRuns(user: string, bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}) {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     return this.runs.since(bot, after, options);
   }
 
   /** A fresh preview database: later previews start from an empty one. The reset shows in the test channel. */
   async resetPreview(user: string, bot: string, actor: PreviewActor = "person"): Promise<PreviewRun> {
-    await this.owned(user, bot);
+    await this.worked(user, bot);
     const { rows: [{ previous }] } = await this.deps.db.query("update app_bots set preview_generation = preview_generation + 1 where bot = $1 returning preview_generation - 1 as previous", [bot]);
     // The old generation is never opened again: delete its storage. Failing that, the reset still holds.
     await this.deps.dispatcher.destroy(previewStore(bot, previous)).catch(error => console.error(JSON.stringify({ type: "preview_destroy_failed", bot, generation: previous, error: (error as Error).message })));
@@ -2901,7 +2921,8 @@ export class Bots {
    * there isn't checked against it.
    */
   async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[] }> {
-    const { previewGeneration } = await this.owned(user, bot);
+    // A shared bot's collaborators set its settings too (src/api/sharing.ts), with its pickers.
+    const { previewGeneration } = await this.worked(user, bot);
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
     const made = await this.made(bot, previewGeneration, copied?.copy ?? undefined);
     const targets = previewTargets(made);

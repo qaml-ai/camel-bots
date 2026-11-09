@@ -248,8 +248,37 @@ export const Bot = z.object({
   voiceCharacter: VoiceCharacterSchema.optional().describe("The released manifest voice character, overriding the saved Voice setting"),
   madeWith: MadeWith.optional().describe("Its \"Made with camelAI\" line, while paid credits are on: in one bot's answers (GET /api/bots/{id}, and what changes to it answer with), not the list"),
   safetyLimits: BotSafetyLimits.optional().describe("The safety limits its owner raised for it (Settings → Safety limits); absent: the defaults"),
+  sharing: z.object({
+    role: z.enum(["owner", "collaborator"]).describe("owner: the signed-in user's; collaborator: someone else's, shared with them"),
+    owner: z.string().describe("Its owner's user id"), ownerName: z.string().nullable(),
+  }).optional().describe("A shared bot (its manager agent writes its code; GET /api/bots/{id}/sharing): absent for one nobody shared"),
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
+
+/** A shared bot's sharing, as its page shows it (src/api/sharing.ts). */
+export const BotSharing = z.object({
+  bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
+  owner: z.object({ id: z.string(), name: z.string().nullable() }),
+  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
+  invite: z.object({ id: z.string(), createdAt: z.string(), expiresAt: z.string(), joined: z.number().int().describe("People who joined with it") }).nullable()
+    .describe("Its live invite link's dates (never its link, shown only when made): its owner's only; null when none"),
+}).meta({ id: "BotSharing" });
+export const BotInviteInput = z.object({ days: z.number().int().min(1).max(30).optional().describe("How long it works: 1 to 30 days, 7 by default") }).meta({ id: "BotInviteInput" });
+export const BotInvite = z.object({ url: z.string().describe("The invite link: shown only now"), expiresAt: z.string() }).meta({ id: "BotInvite" });
+export const BotInvitation = z.object({
+  bot: z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() }),
+  owner: z.object({ name: z.string().nullable() }), expiresAt: z.string(), joined: z.boolean().describe("The signed-in user works on it already"),
+}).meta({ id: "BotInvitation" });
+export const BotActivity = z.object({
+  objective: z.string().nullable().describe("Its manager agent's one line on what it works toward now"),
+  briefs: z.array(z.object({
+    id: z.string(), status: z.enum(["queued", "running", "done", "failed", "asked_back", "stopped"]),
+    queuePosition: z.number().int().nullable().describe("1: under way; 2 and on: waiting; null: ended"),
+    requester: z.object({ id: z.string(), name: z.string().nullable(), avatarUrl: z.string().nullable() }),
+    summary: z.string().nullable().describe("The manager agent's one-line summary of what it did, once it ended"),
+    saved: z.boolean(), releasedVersion: z.number().int().nullable(), createdAt: z.string(), endedAt: z.string().nullable(),
+  })).describe("Who asked for what, newest first (50 at most): never anyone's words or brief"),
+}).meta({ id: "BotActivity" });
 
 /** A voice of src/shared/voices.ts, by its id (River and Daniel, from before, too: they are Rachel and George). */
 const botVoice = z.string().refine(id => isBotVoice(id), `one of ${VOICE_LIST}`);
@@ -627,6 +656,8 @@ export const ConfigChannels = z.object({ channels: z.array(ConfigChannel) }).met
 export const ConfigRoles = z.object({ roles: z.array(ConfigRole) }).meta({ id: "ConfigRoles" });
 export const ConfigTargets = z.object({ channels: z.array(ConfigChannel), roles: z.array(ConfigRole) }).meta({ id: "ConfigTargets" });
 export const BotSecret = z.object({
+  hosts: z.array(z.string()).nullable(),
+  inBody: z.boolean(),
   name: z.string().describe("As the bot's code reads it: ctx.secrets.NAME"),
   updatedAt: z.string().describe("When its value was last set"),
 }).meta({ id: "BotSecret" });
@@ -635,7 +666,7 @@ export const BotSecrets = z.object({
   max: z.number().int().describe("The most a bot may have"),
   available: z.boolean().describe("false: this server has no vault to keep secrets in"),
 }).meta({ id: "BotSecrets" });
-export const SetBotSecret = z.object({ value: z.string().min(1).max(2_000).describe("The API key or token; one line, kept encrypted") }).meta({ id: "SetBotSecret" });
+export const SetBotSecret = z.object({ hosts: z.array(z.string()).optional(), inBody: z.boolean().optional(), value: z.string().min(1).max(2_000).optional().describe("The API key or token; omit to update only hosts") }).meta({ id: "SetBotSecret" });
 export const AppClientSecret = z.object({ secret: z.string().min(1).max(200).describe("From the app's OAuth2 page") }).meta({ id: "AppClientSecret" });
 const image = z.string().max(1_000_000).nullable();
 export const UpdateApp = z.object({

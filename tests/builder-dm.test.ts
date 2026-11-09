@@ -1287,6 +1287,38 @@ test("a turn that hands bots to workers follows each on: a status line per worke
   assert.equal(posts("ed").filter(post => post.body.content.startsWith("🧑‍🔧 Working on **@dice**")).length, 1);
 });
 
+test("a turn that sends a shared bot's manager agent a brief follows it on: a status line, then camel-builder's run with its answer", async () => {
+  // A shared bot of ed's (src/api/sharing.ts), and the brief its camel-builder's work_on_bot sent (src/api/bot-managers.ts).
+  await db.query("insert into app_bots (bot, owner) values ('b00000000000000c5', $1) on conflict do nothing", [USERS.ed.id]);
+  await db.query("insert into discord_bots (bot, name) values ('b00000000000000c5', 'counter') on conflict do nothing");
+  dm("ed", "make counter count twice");
+  const prompt = await prompted("ed", "make counter count twice");
+  const agent = agentOf("ed")!;
+  const manager = (await (await fetch(`${camelRun.url}/v1/agents`, { method: "POST", headers: { authorization: `Bearer ${camelRun.apiKey}`, "content-type": "application/json", "idempotency-key": "bot-manager-counter" }, body: "{}" })).json()).id as string;
+  camelRun.agent(manager)!.requests.set("mb_dm1", { id: "mb_dm1", state: "running" });
+  // Delivered here by hand (the answer's run below): the brief's own follow has nothing to do.
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, builder_request, request, notice, task, prompt, state)
+    values ('mb_dm1', 'b00000000000000c5', $1, $2, $3, $4, 'mb_dm1', 'mb_dm1_answer', 'Count twice', 'Count twice', 'delivered')`, [manager, USERS.ed.id, agent.id, prompt.requestId]);
+  camelRun.tool(agent.id, prompt.requestId, "work_on_bot", { bot: "counter", task: "Count twice" });
+  await until(() => posts("ed").some(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…"), 8000);
+  const line = posts("ed").find(post => post.body.content === "🧑‍🔧 Sent to **@counter**'s manager…")!;
+  await camelRun.say(agent.id, prompt.requestId, "counter's manager is on it.");
+  camelRun.end(agent.id, prompt.requestId, { reply: "counter's manager is on it." });
+  await eventually(async () => (await turnOf(prompt.requestId))?.state === "ended", 8000);
+  const follow = (await db.query("select * from builder_dm_turns where request = 'mb_dm1_answer'")).rows[0];
+  assert.deepEqual([follow.state, follow.worker.bot, follow.worker.manager], ["queued", "counter", true]);
+
+  // The manager agent ends: the line says how; then camel-builder's run with its answer streams in turn.
+  agent.requests.set("mb_dm1_answer", { id: "mb_dm1_answer", state: "running" });
+  camelRun.end(manager, "mb_dm1", { reply: "", output: { summary: "Counts twice now", checks: "passed", saved: true, questions: [], objective: "A counter" } });
+  await until(() => contentOf("ed", line).content === "✅ **@counter** updated · checks passed · saved", 8000);
+  await camelRun.say(agent.id, "mb_dm1_answer", "counter counts twice now, saved and checked.");
+  camelRun.end(agent.id, "mb_dm1_answer", { reply: "counter counts twice now, saved and checked." });
+  await until(() => posts("ed").some(post => contentOf("ed", post).content === "counter counts twice now, saved and checked."), 8000);
+  await eventually(async () => (await turnOf(follow.id))?.state === "ended", 8000);
+  assert.equal(posts("ed").filter(post => post.body.content.startsWith("🧑‍🔧 Sent to **@counter**")).length, 1);
+});
+
 test("a worker's status line says how it ended", () => {
   const ended = (result: Record<string, unknown>, extra: Record<string, unknown> = {}) => BuilderDm.workerStatus("dice", { id: "r", state: "completed", status: "completed", outcome: { result }, ...extra });
   assert.equal(ended({ output: { checks: "failed", saved: false } }), "⚠️ **@dice** updated · checks failed");

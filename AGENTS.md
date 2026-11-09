@@ -18,8 +18,10 @@ for bot code (`sandbox/`) and the scheduler. Production is ECS Fargate at https:
 - [docs/ci.md](docs/ci.md): CI, deploys, what to do when main is red, the flaky tests fixed so far.
 - [docs/bot-authoring.md](docs/bot-authoring.md): what bots can do (`ctx`), as bot authors see it;
   `src/runtime/bot-sdk.d.ts` is its type surface.
-- [docs/builder.md](docs/builder.md), [docs/bot-worker.md](docs/bot-worker.md): camel-builder's and its workers'
-  instructions (these are prompts, not docs for you).
+- [docs/builder.md](docs/builder.md), [docs/bot-worker.md](docs/bot-worker.md), [docs/bot-manager.md](docs/bot-manager.md):
+  camel-builder's, its workers' and shared bots' manager agents' instructions (these are prompts, not docs for you).
+  Shared bots (one manager agent writes a shared bot's code from everyone's briefs): src/api/sharing.ts,
+  src/api/bot-managers.ts.
 - [docs/agents.md](docs/agents.md) (bots' own camelRun agents), [docs/storage.md](docs/storage.md),
   [docs/source-in-camelrun.md](docs/source-in-camelrun.md), [docs/discord-ui.md](docs/discord-ui.md).
 - [docs/pre-screening.md](docs/pre-screening.md): deciding a moderation bot's `ctx.decide` questions before its turn

@@ -3,6 +3,7 @@ import { botPageSummarySchema, botPageViewSchema, pageCallResponseSchema, pageDa
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
+import { botActivitySchema, botInvitationSchema, botInviteSchema, botSharingSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -107,6 +108,16 @@ export const realApi: Api = {
   bots: () => json(bots, "GET", "/api/bots"),
   bot: (id) => json(botSchema, "GET", `/api/bots/${enc(id)}`),
   createBot: async (input) => { await waitForLanguageSave(); return json(botSchema, "POST", "/api/bots", input); },
+  sharing: id => json(botSharingSchema, "GET", `/api/bots/${enc(id)}/sharing`),
+  setShared: (id, shared) => json(botSharingSchema, shared ? "PUT" : "DELETE", `/api/bots/${enc(id)}/sharing`),
+  invite: id => json(botInviteSchema, "POST", `/api/bots/${enc(id)}/invites`, {}),
+  revokeInvite: id => json(botSharingSchema, "DELETE", `/api/bots/${enc(id)}/invites`),
+  async removeCollaborator(id, user) {
+    await request("DELETE", `/api/bots/${enc(id)}/collaborators/${enc(user)}`);
+  },
+  botActivity: id => json(botActivitySchema, "GET", `/api/bots/${enc(id)}/activity`),
+  invitation: token => json(botInvitationSchema, "GET", `/api/bot-invites/${enc(token)}`),
+  joinBot: token => json(botSharingSchema, "POST", `/api/bot-invites/${enc(token)}/join`),
   webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
   rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),
@@ -288,7 +299,7 @@ export const realApi: Api = {
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
-  setBotSecret: (id, name, value) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value }),
+  setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),
   async removeBotSecret(id, name) {
     await request("DELETE", `/api/bots/${enc(id)}/secrets/${enc(name)}`);
   },

@@ -216,7 +216,8 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
   const words = { command: (name: string) => (bot ? commandText(bot, name) : `/${name}`) };
   const name = bot ? `${bot.avatarEmoji} ${bot.name}` : (row.bot ?? "a bot");
   const settled = workerLine(row.part, row.notice, name, words).state !== "live";
-  const watched = useWorkerMessages(row.agentId, !settled);
+  // A shared bot's manager agent isn't camel-builder's sub-agent: no stream of its own to watch, and no Stop here.
+  const watched = useWorkerMessages(row.manager ? null : row.agentId, !settled);
   const line = workerLine(row.part, row.notice, name, words, watched);
   const live = line.state === "live";
   const stop = async () => {
@@ -245,7 +246,7 @@ function WorkerRow({ row, bots }: { row: Extract<Row, { kind: "worker" }>; bots:
             <span className="min-w-0">{live && stopping ? translateMessage("Stopping {value1}…", { value1: name }) : line.text}</span>
             {live ? null : line.state === "done" ? <Check aria-hidden className="size-3.5 flex-none text-dc-green-text" /> : <X aria-hidden className="size-3.5 flex-none" />}
           </button>
-          {live && row.agentId && !stopping ? (
+          {live && row.agentId && !row.manager && !stopping ? (
             <button type="button" onClick={() => void stop()} aria-label={translateMessage("Stop working on {value1}", { value1: row.bot ?? "this bot" })} className="flex items-center gap-1 rounded-sm text-xs text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-ring">
               <Square aria-hidden className="size-3" />
                <T source={"Stop"} /></button>

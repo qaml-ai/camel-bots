@@ -55,7 +55,8 @@ function api(serverCopies?: ServerCopies, counting = true) {
         return GUILDS;
       },
     },
-    bots: { owned: async (user: string, id: string) => { if (user !== OWNER || ![BOT, "200000000000000002"].includes(id)) throw notFound("No such bot"); } },
+    // Its owner's, or a shared bot's collaborator's (worked): here only its owner works on it.
+    bots: Object.fromEntries(["owned", "worked"].map(name => [name, async (user: string, id: string) => { if (user !== OWNER || ![BOT, "200000000000000002"].includes(id)) throw notFound("No such bot"); return { bot: id, owner: user }; }])),
     ideas: {}, directory: {}, publicUrl: "https://bots.example",
     discord: { clientId: "400000000000000001", clientSecret: "test-secret" }, serverCopies, ...(counting ? { testServers } : {}),
   } as unknown as ApiConfig);

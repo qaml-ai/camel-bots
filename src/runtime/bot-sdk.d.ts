@@ -975,7 +975,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      * (`images: [res.file]`) or read it (ctx.files).
      */
     fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<FetchResponse>;
-    /** The bot's secrets: API keys for ctx.fetch (Secrets). */
+    /** The bot's secrets: placeholders filled only by ctx.fetch to their allowed hosts (Secrets). */
     secrets: Secrets;
     games: Games;
     /**

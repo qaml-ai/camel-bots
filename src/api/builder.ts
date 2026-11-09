@@ -15,11 +15,13 @@ import { unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
 import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
-import { CamelRun } from "../app/camelrun.ts";
+import { CamelRun, type RequestRecord } from "../app/camelrun.ts";
 import { BOT_VOICES } from "../shared/voices.ts";
 import { appHealth, appView } from "./apps.ts";
 import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
+import { BotManagers, managerAudience, personWords } from "./bot-managers.ts";
+import { Sharing, botAccess, workedBy, type BotAccess } from "./sharing.ts";
 import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
@@ -53,6 +55,7 @@ import { clip as clipError, opsEvent } from "../ops/events.ts";
 import { recordBuilderMessage, type BuilderSource } from "../ops/activity.ts";
 import { recordBuilderSpend } from "../ops/spend.ts";
 import { appNews, tokenPageUrl } from "../ops/owner-notices.ts";
+import { normalizeSecretHosts } from "../shared/secret-hosts.ts";
 import { SECRET_LIMITS, secretNameProblem, secretPageUrl } from "../app/bot-secrets.ts";
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
@@ -463,6 +466,21 @@ const MAX_PROBLEMS = 20;
 const TRANSCRIPT_LIMIT = 50;
 const MAX_VERSIONS = 20;
 const LOG_LENGTH = 500;
+/**
+ * What camel-builder is told of a shared bot (src/api/sharing.ts), only where it meets one: open_bot's `shared`, save's
+ * refusal, and work_on_bot's answer for it. Its prompt says nothing of shared bots, so a person with none gets it as
+ * it was.
+ */
+export const sharedOpenNote = (bot: string) =>
+  `@${bot} is shared: its manager agent writes its code, so /bot is read-only for you and save refuses. ` +
+  "For every change to its code, call work_on_bot with the bot and your brief: what they want and decided, what you assumed, and what it needs from here (their words go along by themselves). " +
+  "Then say in a line that its manager is on it, and end your turn. Its answer comes in a <bot-manager> message, never from the person: tell them what it did, and ask them its questions. " +
+  "Settings, installs and releases stay yours.";
+export const sharedCollaboratorNote = (owner: string) => `The person is a collaborator: ${owner} owns it, and only they can delete it, unshare it, or change its Discord app, token or secrets.`;
+export const sharedSave = (bot: string) => `@${bot} is shared: its manager agent writes its code, not you. Send the change with work_on_bot (bot, task: your brief).`;
+export const sharedSent = (bot: string, queuedBehind: number) =>
+  `Sent to @${bot}'s manager agent${queuedBehind ? `, after ${queuedBehind} brief${queuedBehind === 1 ? "" : "s"} under way` : ""}. Say so in a line and end your turn: its answer comes in a <bot-manager> message.`;
+
 /** A work_on_bot task that is a stand-in for one: too short to say anything, or a placeholder word. */
 const PLACEHOLDER_TASK = /^(?:[\s\S]{0,5}|\W*(?:placeholder|todo|tbd|task|the task|lorem ipsum|<[^>]*>)\W*)$/i;
 /** How long a preview waits for the agent turns it started to answer (within its 120 s), and what of an answer it returns. */
@@ -562,6 +580,12 @@ function capped<T extends { problems: unknown[]; ignored?: string[] }>(result: T
 }
 
 /**
+ * Who a tool call is for: a person's camel-builder (`owner`, its person), one of its workers or a self-healing attempt's
+ * (`bot`, `heal`), or a shared bot's manager agent (`bot`, and `brief`, whose person is `owner`).
+ */
+type Actor = { owner: string; agent: string; bot?: string; heal?: { volume: string }; brief?: string };
+
+/**
  * camel-builder: one camelRun agent per user, which builds and looks after all of the user's bots in one conversation.
  * It works on one bot's draft at a time, its open bot: that bot's draft volume (src/api/drafts.ts) is mounted at /bot,
  * where it edits with camelRun's own file tools; its own workspace stays at /workspace, for scratch. Its other tools
@@ -599,6 +623,10 @@ export class Builder {
   readonly limits: Readonly<BuilderLimits>;
   /** The per-bot workers camel-builder hands tasks to (work_on_bot). */
   readonly workers: BotWorkers;
+  /** Shared bots' manager agents (src/api/bot-managers.ts), which write a shared bot's code from the briefs work_on_bot sends them. */
+  readonly managers: BotManagers;
+  /** Who shares which bot with whom (src/api/sharing.ts); its changes move the bots' drafts between camel-builders and manager agents. */
+  readonly sharing: Sharing;
 
   /** /api/builder/chat: @camelai/run's agent handler. */
   readonly chat: AgentHandler;
@@ -613,6 +641,16 @@ export class Builder {
       tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), ...(config.model ? { model: config.model } : {}),
       ...(config.thinking ? { thinking: config.thinking } : {}), ...(config.prompt ? { prompt: config.prompt } : {}),
       ...(config.templates === false ? { templates: false } : {}),
+    });
+    this.managers = new BotManagers({
+      db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(),
+      ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
+      ...(config.templates === false ? { templates: false } : {}),
+    });
+    this.sharing = new Sharing({
+      db: config.db, publicUrl: config.publicUrl,
+      hooks: { shared: bot => this.sharedNow(bot), unshared: (bot, owner, removed) => this.unsharedNow(bot, owner, removed), removed: (bot, person) => this.leftBot(bot, person) },
     });
     this.chat = createAgentHandler({
       apiKey: config.camelRun.apiKey,
@@ -661,7 +699,7 @@ export class Builder {
     const viewing = data && typeof data === "object" ? (data as { viewing?: unknown }).viewing : undefined;
     const lead = await this.lead(auth.userId, masked.text, typeof viewing === "string" ? viewing : undefined);
     const own = ownWords(masked.text);
-    const theirs = typeof viewing === "string" && !!(await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [viewing, auth.userId])).rowCount;
+    const theirs = typeof viewing === "string" && !!(await botAccess(this.config.db, auth.userId, viewing));
     // Files the person attached (uploaded first: POST /api/builder/files) follow their words, as a block naming them.
     const attached = data && typeof data === "object" ? await this.attachedFiles(auth.userId, await this.ensureAgent(auth.userId), (data as { files?: unknown }).files) : "";
     const words = attached ? [own, attached].filter(Boolean).join("\n\n") : own;
@@ -761,7 +799,7 @@ export class Builder {
       const { rows } = await this.config.db.query(`
         select d.bot as id, d.name, r.version as "releasedVersion"
         from app_bots b join discord_bots d using (bot) join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
-        where b.owner = $1 and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
+        where ${workedBy("b", "$1")} and b.saved_hash is not null and v.source_hash is not null and b.saved_hash <> v.source_hash
         order by b.updated_at desc, d.bot limit $2`, [owner, UNPUBLISHED_BOTS]);
       const pending = rows as Array<{ id: string; name: string; releasedVersion: number }>;
       if (!pending.length) return null;
@@ -934,8 +972,11 @@ export class Builder {
     await this.operatorCall("PATCH", `/v1/agents/${encodeURIComponent(session.id)}/configuration`,
       { bucket: BUILDER_BUCKET, spendLimit: null, ...language ? { language } : hadLanguage ? { language: null } : {} }, INPUTS_CALL_MS, "set the agent's credit bucket and language");
     await this.forOwner(owner, async sql => {
-      const open = (await sql.query("select b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1", [owner])).rows[0]?.draft_volume;
-      if (open) await mountDraft(this.lockedMounts, session.id, { id: open }, { replace: false });
+      // Only a bot they still work on (a shared bot's collaborator removed since gets nothing back at /bot).
+      const { rows: [open] } = await sql.query(`select b.draft_volume, exists (select 1 from bot_shares s where s.bot = b.bot) as shared
+        from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and ${workedBy("b", "$1")}`, [owner]);
+      // A shared bot's draft is its manager agent's to write (src/api/bot-managers.ts): read-only here.
+      if (open?.draft_volume) await mountDraft(this.lockedMounts, session.id, { id: open.draft_volume }, { replace: false, ...(open.shared ? { mode: "ro" as const } : {}) });
       await sql.query(`
         insert into builder_agents (owner, agent, setup) values ($1, $2, $3)
         on conflict (owner) do update set agent = excluded.agent, setup = excluded.setup, updated_at = now(),
@@ -978,6 +1019,8 @@ export class Builder {
   /** Claim and send an operations turn only while the owner is idle. Uses the normal builder admission and credits. */
   async healWhenIdle<T>(owner: string, bot: string, version: number, send: (agent: string, sql: Sql, idleCheckedAt: Date) => Promise<T>): Promise<T | null> {
     const { db } = this.config;
+    // A shared bot's code is its manager agent's to write (src/api/bot-managers.ts): no heal turn in its owner's chat.
+    if (await this.isShared(bot)) return null;
     const { rows: [{ idle_checked_at: idleCheckedAt }] } = await db.query("select now() as idle_checked_at");
     const idle = async (sql: Sql | Db) => {
       const { rows: [live] } = await sql.query(`select r.version,
@@ -1053,7 +1096,13 @@ export class Builder {
       return this.operatorCall(method, path, body, deadlineMs, what, tries - 1);
     }
     // A redirect is never followed (the API key goes nowhere else), and is no answer.
-    if (!response.ok) throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`), { status: response.status });
+    // Its status, and camelRun's own code and words (`refusal`), for a caller to tell refusals apart by.
+    if (!response.ok) {
+      const refusal = value as { error?: unknown; code?: unknown } | null;
+      throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof refusal?.error === "string" ? `: ${refusal.error}` : ""})`), {
+        status: response.status, ...(typeof refusal?.code === "string" ? { code: refusal.code } : {}), ...(typeof refusal?.error === "string" ? { refusal: refusal.error } : {}),
+      });
+    }
     return value;
   }
 
@@ -1871,7 +1920,7 @@ export class Builder {
     const { rows: [row] } = await this.config.db.query("select agent from builder_agents where owner = $1", [owner]);
     if (!row) return false;
     const page = secretPageUrl(this.config.publicUrl, bot, name);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && typeof entry.detail?.url === "string" && entry.detail.url.split(/&(?:hosts|inBody)=/)[0] === page);
     if (!input) return false;
     await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
     return true;
@@ -1880,23 +1929,29 @@ export class Builder {
   /**
    * request_bot_secret: a card (a link in a DM) to the bot's page, where the owner adds the secret: its value goes to
    * camel bots only (sealed), never the chat or the model. The page answers the call once it is set (secretAdded); the
-   * call made again says so. One set already is done at once, unless `replace` asks for a new value.
+   * call made again says so. A new value or changed host/body policy needs the owner to save the form.
    */
-  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; replace?: boolean | undefined }, context: ToolContext) {
+  private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; hosts?: string[] | undefined; inBody?: boolean | undefined; replace?: boolean | undefined }, context: ToolContext) {
     const { bots } = this.config;
+    const hosts = normalizeSecretHosts(args.hosts);
     const problem = secretNameProblem(args.name);
     if (problem) throw new Error(problem);
     const found = await this.botFor(caller.owner, args.bot);
+    await this.ownerOnly(caller.owner, found, "add or change its secrets");
     const { secrets, available, max } = await bots.secrets(caller.owner, found.id);
     if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
-    const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
-    if (!args.replace && secrets.some(secret => secret.name === args.name)) return { done: true, name: args.name };
-    if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
+    const matchesPolicy = (secret: typeof secrets[number]) =>
+      (args.hosts === undefined || secret.hosts !== null && secret.hosts.length === hosts.length && hosts.every(host => secret.hosts!.includes(host))) &&
+      (args.inBody === undefined || secret.inBody === args.inBody);
+    const existing = secrets.find(secret => secret.name === args.name);
+    if (existing && !args.replace && matchesPolicy(existing)) return { done: true, name: args.name };
+    if (!existing && secrets.length >= max) {
       throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
     }
-    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name), `Add ${args.name} for @${found.name}`);
-    if (await set()) return { done: true, name: args.name };
+    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name, args.hosts === undefined ? undefined : hosts, args.inBody), `Add ${args.name} for @${found.name}`);
     if (!accepted) return { done: false, reason: "The person chose not to add it now" };
+    const saved = (await bots.secrets(caller.owner, found.id)).secrets.find(secret => secret.name === args.name);
+    if (saved && matchesPolicy(saved)) return { done: true, name: args.name };
     throw new Error(`${args.name} wasn't added: the person closed the card first`);
   }
 
@@ -1924,6 +1979,10 @@ export class Builder {
   async remove(bot: string) {
     const failures: unknown[] = [];
     await this.workers.remove(bot).catch(error => failures.push(error));
+    await this.managers.remove(bot).catch(error => failures.push(error));
+    // Its collaborators' camel-builders (a shared bot) have it no more either.
+    const { rows: collaborators } = await this.config.db.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
+    for (const { person } of collaborators) await this.leftBot(bot, person).catch(error => failures.push(error));
     const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
     if (found?.agent && found.draft_volume) {
       await this.forOwner(found.owner, async sql => {
@@ -1937,20 +1996,91 @@ export class Builder {
     if (failures.length) throw failures[0];
   }
 
+  /**
+   * The person's camel-builder with `bot` open, as its /bot now holds it: mounted again read-only (`ro`, a shared bot:
+   * its manager agent writes it), read-write (`rw`, its owner's own again), or taken off (`off`: they no longer work on
+   * it). Under their lock; nothing for a camel-builder with another bot (or none) open.
+   */
+  private async remountOpen(person: string, bot: string, how: "ro" | "rw" | "off") {
+    await this.forOwner(person, async sql => {
+      const { rows: [row] } = await sql.query("select a.agent, b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
+      if (!row?.draft_volume) return;
+      if (how === "off") {
+        await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
+        await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
+      } else await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: how });
+    });
+  }
+
+  /** The bot was shared (Sharing's hook): its owner's camel-builder has it read-only from now on. */
+  private async sharedNow(bot: string) {
+    const { rows: [row] } = await this.config.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
+    if (row) await this.remountOpen(row.owner, bot, "ro");
+  }
+
+  /**
+   * The bot was unshared (Sharing's hook): its manager agent stops and lets go of the draft, its former collaborators'
+   * camel-builders close it, and its owner's camel-builder writes it again.
+   */
+  private async unsharedNow(bot: string, owner: string, removed: readonly string[]) {
+    await this.untilDone(`unshare:${bot}`, [
+      () => this.managers.stop(bot),
+      ...removed.map(person => () => this.remountOpen(person, bot, "off")),
+      () => this.remountOpen(owner, bot, "rw"),
+    ]);
+  }
+
+  /**
+   * Someone no longer works on the bot (removed, they left, or it was deleted): their briefs stop (the one its manager
+   * agent runs for them too), and their camel-builder closes it.
+   */
+  private async leftBot(bot: string, person: string) {
+    await this.untilDone(`left:${bot}:${person}`, [() => this.managers.removed(bot, person), () => this.remountOpen(person, bot, "off")]);
+  }
+
+  /**
+   * Every one of `steps`, each run whatever another did: those that fail are tried again, after 1 s, 2 s, 4 s… (a minute
+   * apart at most, for an hour), until all are done. The first round is waited for; the rest go on in the background.
+   * What each failure was is logged.
+   */
+  private async untilDone(what: string, steps: ReadonlyArray<() => Promise<unknown>>, retries = { delayMs: 1_000, maxDelayMs: 60_000, forMs: 3_600_000 }) {
+    const round = async (left: ReadonlyArray<() => Promise<unknown>>) => {
+      const failed: Array<() => Promise<unknown>> = [];
+      for (const step of left) {
+        try { await step(); }
+        catch (error) {
+          failed.push(step);
+          console.error(JSON.stringify({ type: "sharing_step_failed", what, error: (error as Error).message.slice(0, 300) }));
+        }
+      }
+      return failed;
+    };
+    let left = await round(steps);
+    if (!left.length) return;
+    const until = Date.now() + retries.forMs;
+    void (async () => {
+      for (let delay = retries.delayMs; left.length && Date.now() < until; delay = Math.min(delay * 2, retries.maxDelayMs)) {
+        await new Promise(resolve => setTimeout(resolve, delay).unref());
+        left = await round(left);
+      }
+      if (left.length) console.error(JSON.stringify({ type: "sharing_steps_given_up", what, left: left.length }));
+    })();
+  }
+
   /** The tools, as a fetch handler for /builder/mcp, checking each call's identity token. */
   toolServer(): Promise<(request: Request) => Promise<Response>> {
     return this.tools ??= (async () => {
       const tenant = await this.tenantId();
       const tools = recordToolErrors(this.toolset(), this.config.db);
-      // A worker gets the tools about its draft only (WORKER_TOOLS).
+      // A worker, and a shared bot's manager agent, get the tools about its draft only (WORKER_TOOLS).
       const workerTools = Object.fromEntries(WORKER_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
       // A self-healing attempt's worker, the ones that read and check only (HEAL_TOOLS).
       const healTools = Object.fromEntries(HEAL_TOOLS.filter(name => name in tools).map(name => [name, tools[name as keyof typeof tools]!]));
-      return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : workerTools : tools, {
+      return serveTools(identity => identity.context?.builder === "worker" ? identity.context.heal === true ? healTools : workerTools : identity.context?.builder === "manager" ? workerTools : tools, {
         runtime: this.config.camelRun.url, tenant,
-        // The stable names current definitions use (camel-builder's and its workers'), and the URLs that agents on older
-        // revisions still name.
-        audience: [builderAudience(tenant, this.config.publicUrl), workerAudience(tenant, this.config.publicUrl), ...[this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString())],
+        // The stable names current definitions use (camel-builder's, its workers' and the manager agents'), and the URLs
+        // that agents on older revisions still name.
+        audience: [builderAudience(tenant, this.config.publicUrl), workerAudience(tenant, this.config.publicUrl), managerAudience(tenant, this.config.publicUrl), ...[this.config.publicUrl, ...(this.config.publicAliases ?? [])].map(base => new URL(TOOLS_PATH, base).toString())],
         ...(this.config.camelRun.fetch ? { fetch: this.config.camelRun.fetch } : {}),
       });
     })().catch(error => { this.tools = undefined; throw error; });
@@ -1973,7 +2103,8 @@ export class Builder {
    * and only in a task its person's camel-builder started (the chain's first agent, which the runtime signs): then
    * `bot`, the only one it may name.
    */
-  private async actor(identity: RuntimeIdentity | undefined): Promise<{ owner: string; agent: string; bot?: string; heal?: { volume: string } }> {
+  private async actor(identity: RuntimeIdentity | undefined): Promise<Actor> {
+    if (identity?.context?.builder === "manager") return this.managerActor(identity);
     if (identity?.context?.builder !== "worker") return this.caller(identity);
     const bot = identity.context.bot;
     // A self-healing attempt's worker (src/ops/healer.ts): the team's, answered only while its attempt runs, about the
@@ -1996,7 +2127,25 @@ export class Builder {
     return { owner: identity.subject, agent: identity.agent, bot: bot as string };
   }
 
-  /** The bot `ref` names, for `actor`: one of its owner's, and a worker's own only. */
+  /**
+   * A shared bot's manager agent's call (src/api/bot-managers.ts): answered only for the agent recorded as the manager
+   * of its bot (its context's, set when it was made), while the bot is shared, and in a brief's run whose person still
+   * works on the bot, as the tables say now (so a collaborator removed mid-brief stops it at its next call). It acts as
+   * that person (`owner`: their previews and their AI), on its bot only (`bot`).
+   */
+  private async managerActor(identity: RuntimeIdentity): Promise<Actor> {
+    const bot = typeof identity.context?.bot === "string" ? identity.context.bot : "";
+    const { rows: [row] } = await this.config.db.query(`select m.agent, exists (select 1 from bot_shares s where s.bot = m.bot) as shared
+      from bot_managers m where m.bot = $1`, [bot]);
+    if (!row || row.agent !== identity.agent) throw new Error("This agent is not the manager agent of a shared bot, so these tools don't answer it");
+    if (!row.shared) throw new Error("This bot isn't shared any more: stop, and answer that you stopped");
+    const brief = await this.managers.briefOfRun(identity.agent, identity.requestId);
+    if (!brief) throw new Error("A manager agent's tools answer only in a brief's run");
+    if (!await botAccess(this.config.db, brief.person, bot)) throw new Error("The person who sent this brief no longer works on this bot: stop, and answer that you stopped");
+    return { owner: brief.person, agent: identity.agent, bot, brief: brief.id };
+  }
+
+  /** The bot `ref` names, for `actor`: one the person may work on, and a worker's or manager agent's own only. */
   private async actorBot(actor: { owner: string; bot?: string }, ref: string): Promise<{ id: string; name: string }> {
     const found = await this.botFor(actor.owner, ref);
     if (actor.bot !== undefined && found.id !== actor.bot) throw new Error(`You work on your own bot only, not ${found.name}`);
@@ -2005,33 +2154,85 @@ export class Builder {
 
   /**
    * camel-builder's own work on a bot's draft waits while a worker holds it (work_on_bot): the two would edit one
-   * draft, which the worker's tools can't see. Not for a worker's own calls.
+   * draft, which the worker's tools can't see. A shared bot's waits while its manager agent works on a brief. Not for a
+   * worker's or manager agent's own calls.
    */
   private async notHeld(actor: { bot?: string }, bot: { id: string; name: string }) {
     if (actor.bot !== undefined) return;
+    if (await this.isShared(bot.id)) {
+      if (await this.managers.busy(bot.id)) throw new Error(`${bot.name}'s manager agent is working on a brief: wait for its answer (a <bot-manager> message) before trying it yourself`);
+      return;
+    }
     if (await this.workers.holds(bot.id)) throw new Error(`A worker is working on ${bot.name} (work_on_bot): wait for its notification, or the person stops it, before working on it yourself`);
   }
 
+  /** Whether `bot` is shared and its manager agent works on a brief now (a web rollback waits for it). */
+  async managerBusy(bot: string): Promise<boolean> {
+    return await this.isShared(bot) && await this.managers.busy(bot);
+  }
+
+  private async isShared(bot: string): Promise<boolean> {
+    return !!(await this.config.db.query("select 1 from bot_shares where bot = $1", [bot])).rowCount;
+  }
+
   /**
-   * Whose draft the agent has at /bot as camelRun has it now (not as builder_agents says): one of the owner's bots, or
-   * `none` (nothing mounted), or `other` (a volume that is no draft of theirs).
+   * The person's access to a bot (theirs, or a shared bot they collaborate on), for what they may do with it: an error
+   * the agent can act on when they may not (it was just unshared, or they were removed).
+   */
+  private async accessTo(person: string, bot: { id: string; name: string }): Promise<BotAccess> {
+    const access = await botAccess(this.config.db, person, bot.id);
+    if (!access) throw new Error(`The person no longer works on ${bot.name} (list_bots lists their bots)`);
+    return access;
+  }
+
+  /**
+   * What changes a Discord app without asking the person first, refused in a run that answers a manager agent's answer
+   * (a `<bot-manager>` notice, src/api/bot-managers.ts, or the run resuming it): its words are the manager agent's, so
+   * nothing there is the person asking. They ask in a message of their own, a run that isn't one.
+   */
+  private async notFromManager(identity: RuntimeIdentity | undefined, what: string) {
+    let request = identity?.requestId;
+    if (!request || !identity?.agent) return;
+    // A run resuming a turn once its cards were answered: the turn it resumed (camelRun's record says), a few deep.
+    for (let hops = 0; request.startsWith("resume_") && hops < 5; hops++) {
+      const record = await this.operatorCall("GET", `/v1/agents/${encodeURIComponent(identity.agent)}/requests/${encodeURIComponent(request)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run")
+        .catch(() => null) as RequestRecord | null;
+      if (!record?.suspension) break;
+      request = record.suspension;
+    }
+    if ((await this.config.db.query("select 1 from manager_briefs where notice = $1", [request])).rowCount) {
+      throw new Error(`This turn answers a manager agent's answer, not the person, so you can't ${what} in it. Tell them what you'd do, and do it once they ask in their own message.`);
+    }
+  }
+
+  /** What only a shared bot's owner may do: refused for a collaborator, with who can. */
+  private async ownerOnly(person: string, bot: { id: string; name: string }, what: string): Promise<BotAccess> {
+    const access = await this.accessTo(person, bot);
+    if (access.role !== "owner") throw new Error(`Only ${bot.name}'s owner can ${what}: the person is a collaborator on it. Tell them to ask its owner.`);
+    return access;
+  }
+
+  /**
+   * Whose draft the agent has at /bot as camelRun has it now (not as builder_agents says): one of the bots the person
+   * may work on, or `none` (nothing mounted), or `other` (a volume that is no draft of theirs).
    */
   private async mounted(owner: string, agent: string): Promise<{ id: string; name: string; volume: string } | "none" | "other"> {
     const volume = await mountedDraft(this.agents.runtime, agent);
     if (!volume) return "none";
-    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and b.owner = $2", [volume, owner]);
+    const { rows } = await this.config.db.query(`select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.draft_volume = $1 and ${workedBy("b", "$2")}`, [volume, owner]);
     return rows[0] ? { id: rows[0].bot, name: rows[0].name, volume } : "other";
   }
 
   /**
-   * The owner's bot `ref` names: its id, or its name (with or without @). Read on every call, never kept. A bot that
-   * does not exist and another person's are the same error.
+   * The bot `ref` names, among those the person may work on (theirs, and shared bots they collaborate on): its id, or
+   * its name (with or without @). Read on every call, never kept. A bot that does not exist and another person's are the
+   * same error.
    */
   private async botFor(owner: string, ref: string): Promise<{ id: string; name: string }> {
     const wanted = ref.trim().replace(/^@/, "").slice(0, 100);
     const { rows } = await this.config.db.query(`
       select b.bot, d.name from app_bots b join discord_bots d using (bot)
-      where b.owner = $1 and (b.bot = $2 or d.name = lower($2)) order by b.bot`, [owner, wanted]);
+      where ${workedBy("b", "$1")} and (b.bot = $2 or d.name = lower($2)) order by b.bot`, [owner, wanted]);
     if (!rows.length) {
       await this.notDeleted(owner, wanted);
       throw new Error(`No bot "${wanted}" among this person's bots (list_bots lists them)`);
@@ -2061,7 +2262,7 @@ export class Builder {
       : named;
     if (typeof open === "object" && open.id === bot.id) {
       await this.notHeld(actor, bot);
-      return { owner, agent, bot };
+      return { owner, agent, bot, ...(actor.brief ? { brief: actor.brief } : {}) };
     }
     if (open === "none") throw new Error(`No bot is open at /bot: open_bot "${bot.name}" first`);
     throw new Error(`/bot holds ${open === "other" ? "no draft of this person's bots" : `${open.name}'s draft`}, not ${bot.name}'s: open_bot "${bot.name}" first`);
@@ -2076,6 +2277,8 @@ export class Builder {
     const open = await this.mounted(actor.owner, actor.agent);
     if (open === "none") throw new Error("No bot is open at /bot: open_bot first");
     if (open === "other" || (actor.bot !== undefined && open.id !== actor.bot)) throw new Error("/bot holds no draft of this person's bots: open_bot first");
+    // A shared bot's code is its manager agent's to save (src/api/bot-managers.ts).
+    if (actor.bot === undefined && await this.isShared(open.id)) throw new Error(sharedSave(open.name));
     await this.notHeld(actor, open);
     return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name });
   }
@@ -2086,20 +2289,32 @@ export class Builder {
    */
   private async open(owner: string, agent: string, bot: { id: string; name: string }, signal?: AbortSignal) {
     const volume = await this.drafts.volume(bot.id);
-    // Calls of one step run at once, and the last to mount must be the bot recorded.
+    const access = await this.accessTo(owner, bot);
+    // Calls of one step run at once, and the last to mount must be the bot recorded. A shared bot's draft is its
+    // manager agent's to write: read-only here.
     await this.forOwner(owner, async sql => {
       // Its turn came after camelRun gave up on the call: nothing is changed for it.
       if (signal?.aborted) throw new Error("The call was cancelled before the bot was opened");
-      await mountDraft(this.lockedMounts, agent, volume);
+      await mountDraft(this.lockedMounts, agent, volume, access.shared ? { mode: "ro" } : {});
       await sql.query("update builder_agents set open_bot = $2, updated_at = now() where owner = $1", [owner, bot.id]);
     });
-    const [glance, [listed], secrets, webhooks, testServer] = await Promise.all([
-      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), this.config.bots.secretNames([bot.id]), this.config.bots.webhooks.list(bot.id),
+    // A collaborator sees no secrets' names nor its inbound webhooks (their links let anyone post to it).
+    const mine = access.role === "owner";
+    const [glance, [listed], secrets, webhooks, testServer, shared] = await Promise.all([
+      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
       this.config.serverCopies?.source(owner, bot.id).then(openedTestServer).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
+      access.shared ? this.sharedOpen(bot, access) : null,
     ]);
-    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) } };
+    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { shared } : {}) };
+  }
+
+  /** open_bot's `shared`, for a shared bot: that its manager agent writes its code, how to send it a change, and who owns it. */
+  private async sharedOpen(bot: { id: string; name: string }, access: BotAccess): Promise<string> {
+    if (access.role === "owner") return sharedOpenNote(bot.name);
+    const { rows: [owner] } = await this.config.db.query<{ name: string | null }>("select name from users where id = $1", [access.owner]);
+    return `${sharedOpenNote(bot.name)} ${sharedCollaboratorNote(owner?.name ?? "its owner")}`;
   }
 
   /**
@@ -2140,6 +2355,9 @@ export class Builder {
     // A stand-in, not a task ("placeholder" was sent once, and held the bot for the worker's whole run).
     if (!task || PLACEHOLDER_TASK.test(task)) throw new Error("task: what the worker should do, in full (what the person asked, and what you know it needs), not a placeholder");
     const found = await this.botFor(caller.owner, args.bot);
+    // A shared bot's code is its manager agent's: the task is a brief to it, not a worker's.
+    const access = await this.accessTo(caller.owner, found);
+    if (access.shared) return this.briefManager(caller, found, access, task, context);
     const draft = await this.drafts.volume(found.id);
     const worker = await this.workers.ensure(caller.owner, found.id, draft);
     const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
@@ -2161,6 +2379,49 @@ export class Builder {
     });
     // The worker's tools take its bot by name, as camel-builder's do: the task says which it is.
     return spawnAgent({ agent: worker, task: `Your bot: ${found.name} (pass bot: "${found.name}").\n\n${task}`, name: workerName(found.name), output: WORKER_OUTPUT });
+  }
+
+  /**
+   * work_on_bot for a shared bot: the task is a brief to its manager agent (src/api/bot-managers.ts), sent as the person,
+   * with their own words beside it as they wrote them (the message this run of camel-builder answers, without the
+   * blocks camel-bots put before it), and queued behind the brief under way. Made again (the same call's key), the call
+   * is the same brief. Its answer comes back to this camel-builder later, as a run of its own.
+   */
+  private async briefManager(caller: { owner: string; agent: string }, found: { id: string; name: string }, access: BotAccess, task: string, context: ToolContext) {
+    const key = context.idempotencyKey === context.callId ? null : `${caller.agent}:${context.idempotencyKey}`;
+    const request = context.identity?.requestId ?? null;
+    // Its manager agent's run is theirs to pay for (src/api/bot-managers.ts): with nothing left of their camel-builder
+    // day, they hear so, as for a message of theirs, rather than a brief that fails. Not counted as a message.
+    const known = key ? (await this.config.db.query("select 1 from manager_briefs where call_key = $1", [key])).rowCount : 0;
+    const refused = known ? null : await this.admit(caller.owner, caller.agent, "web", false);
+    if (refused?.credit) throw new Error(refused.text);
+    const [words, { rows: [user] }] = await Promise.all([
+      this.wordsOf(caller.agent, request),
+      this.config.db.query<{ name: string | null }>("select name from users where id = $1", [caller.owner]),
+    ]);
+    const { brief, queuedBehind } = await this.managers.send({
+      bot: found, owner: access.owner, person: { id: caller.owner, name: user?.name ?? caller.owner },
+      builderAgent: caller.agent, builderRequest: request, task, words, callKey: key,
+    });
+    return { bot: found, sentTo: "manager", agentId: brief.agent, brief: brief.id, ...(queuedBehind ? { queuedBehind } : {}), next: sharedSent(found.name, queuedBehind) };
+  }
+
+  /**
+   * The person's own words in the message camel-builder's run `request` answers (personWords): the run's prompt, or for
+   * a run that resumed a turn once its cards were answered, the prompt of the turn it resumed. Null when there are none
+   * (a manager agent's answer) or they can't be read: a brief never waits on them.
+   */
+  private async wordsOf(agent: string, request: string | null): Promise<string | null> {
+    if (!request) return null;
+    try {
+      const read = (id: string) => this.operatorCall("GET", `/v1/agents/${encodeURIComponent(agent)}/requests/${encodeURIComponent(id)}`, undefined, INPUTS_CALL_MS, "read camel-builder's run") as Promise<RequestRecord>;
+      let record = await read(request);
+      for (let hops = 0; record.prompt === undefined && record.suspension && hops < 5; hops++) record = await read(record.suspension);
+      return personWords(record.prompt);
+    } catch (error) {
+      console.error(JSON.stringify({ type: "manager_brief_words_failed", agent, request, error: (error as Error).message.slice(0, 200) }));
+      return null;
+    }
   }
 
   /**
@@ -2236,6 +2497,7 @@ export class Builder {
       return { app };
     }
     const bot = await this.botFor(owner, args.bot!);
+    await this.ownerOnly(owner, bot, "change its Discord app");
     const id = (await this.config.db.query("select app from discord_bots where bot = $1", [bot.id])).rows[0]?.app as string | null;
     if (!id) throw new Error(onCamel(bot.name));
     return { app: await apps.owned(owner, id), bot };
@@ -2301,7 +2563,7 @@ export class Builder {
     }
     if (!listed.app) return { channels };
     const app = listed.app.id;
-    const joined = await Promise.resolve().then(() => this.appsOn().botGuilds(owner, app)).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
+    const joined = await Promise.resolve().then(() => this.appsOn().botGuilds(listed.sharing?.owner ?? owner, app)).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
     if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
     const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
     return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
@@ -2337,7 +2599,7 @@ export class Builder {
   private async botById(owner: string, ref: string): Promise<{ id: string; name: string }> {
     if (!BOT_ID.test(ref)) throw new Error(`Pass the bot's id (list_bots), not "${ref.slice(0, 100)}"`);
     // By its id alone: never a name, even one shaped like an id.
-    const { rows } = await this.config.db.query("select b.bot, d.name from app_bots b join discord_bots d using (bot) where b.owner = $1 and b.bot = $2", [owner, ref]);
+    const { rows } = await this.config.db.query(`select b.bot, d.name from app_bots b join discord_bots d using (bot) where ${workedBy("b", "$1")} and b.bot = $2`, [owner, ref]);
     if (!rows[0]) {
       await this.notDeleted(owner, ref);
       throw new Error(`No bot "${ref}" among this person's bots (list_bots lists them)`);
@@ -2381,6 +2643,7 @@ export class Builder {
       const app = args.app === undefined ? null : await apps.get(caller.owner, args.app);
       if (args.app !== undefined && !app) throw new Error(`No Discord app ${args.app} among this person's apps (list_apps lists them)`);
       const bot = args.bot === undefined ? null : await this.botFor(caller.owner, args.bot);
+      if (bot) await this.ownerOnly(caller.owner, bot, "connect its Discord app or give it a token");
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) await apps.checkOwner(caller.owner);
       if (!app && (await apps.counted(caller.owner)) >= MAX_APPS_PER_OWNER) {
         limitHit("apps", null, caller.owner, MAX_APPS_PER_OWNER);
@@ -2458,7 +2721,9 @@ export class Builder {
    * What an add's result tells camel-builder about the bot's hello (src/api/first-users.ts): to offer it now, when this
    * add was its first go-live and it is offered here (camel-builder's add card was the path); else nothing.
    */
-  private async helloNext(owner: string, bot: string): Promise<{ hello?: string }> {
+  private async helloNext(person: string, bot: string): Promise<{ hello?: string }> {
+    // A bot's hello is its owner's, whoever added it (a shared bot's collaborator, say).
+    const owner = (await botAccess(this.config.db, person, bot))?.owner ?? person;
     const draft = await this.config.firstUsers?.tellBuilder(owner, bot).catch(error => {
       console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
       return null;
@@ -2475,25 +2740,27 @@ export class Builder {
     const hellos = this.config.firstUsers;
     if (!hellos) throw new Error("A bot's hello can't be posted from here");
     const found = await this.botFor(caller.owner, args.bot);
+    // A bot's hello is its owner's, whoever posts it (a shared bot's collaborator, say).
+    const { owner } = await this.accessTo(caller.owner, found);
     let draft: HelloDraft;
-    try { draft = await hellos.draft(caller.owner, found.id, { text: args.text, channel: args.channel }); }
+    try { draft = await hellos.draft(owner, found.id, { text: args.text, channel: args.channel }); }
     catch (error) {
       if (error instanceof ApiError) throw new Error(error.message);
       throw error;
     }
-    await hellos.record(caller.owner, found.id, "shown");
+    await hellos.record(owner, found.id, "shown");
     const answer = await context.ask<{ hello?: unknown }>(`${offerText(draft, "builder")}\n\n${draft.text}`, HELLO_FORM);
     if (!answer) {
-      await hellos.record(caller.owner, found.id, "dismissed");
+      await hellos.record(owner, found.id, "dismissed");
       return { posted: false, reason: "Not now: they don't want it posted. Don't offer it again unless they ask." };
     }
     if (answer.hello === "copy") {
-      await hellos.record(caller.owner, found.id, "copied");
+      await hellos.record(owner, found.id, "copied");
       return { posted: false, copied: true, channel: `#${draft.channel.name}`, text: draft.text, next: "They copied it to post it themselves: nothing more to do." };
     }
     if (answer.hello !== "post") return { posted: false, reason: "Their answer was neither Post it nor Copy it, so nothing was posted. Ask what they want." };
     return this.once(context, caller, "post_hello", async (): Promise<{ refused: string } | { channel: string; url: string }> => {
-      const posted = await hellos.post(caller.owner, draft, { again: true });
+      const posted = await hellos.post(owner, draft, { again: true });
       if ("refused" in posted) return { refused: posted.refused };
       if ("closed" in posted) return { refused: posted.closed };
       return { channel: posted.posted.channel.name, url: posted.posted.url };
@@ -2565,12 +2832,12 @@ export class Builder {
     const own = new Map<string, Array<{ id: string; name: string }> | null>();
     for (const entry of listed) {
       if (!entry.app || own.has(entry.app.id)) continue;
-      own.set(entry.app.id, await this.appsOn().botGuilds(owner, entry.app.id).catch(() => null));
+      own.set(entry.app.id, await this.appsOn().botGuilds(entry.sharing?.owner ?? owner, entry.app.id).catch(() => null));
     }
     // On the camel app, each server shows one camel bot's profile (its identity, set_bot_profile): which, and whether
     // Discord took it.
     const looks = new Map(await Promise.all(listed.filter(entry => !entry.app && entry.bindings.length).map(async entry =>
-      [entry.id, await bots.profiles.servers(entry.id, owner).catch(() => [])] as const)));
+      [entry.id, await bots.profiles.servers(entry.id, entry.sharing?.owner ?? owner).catch(() => [])] as const)));
     return listed.map(entry => {
       type Server = {
         id: string; name: string | null; appInServer: boolean | null; channels: Array<{ id: string; name: string | null }>; allChannels?: true;
@@ -2614,7 +2881,8 @@ export class Builder {
       throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server (then its channel on the bot's page), or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
     }
     if (listed.app.status !== "ready") throw new Error(`${listed.app.name} needs a new bot token first (request_bot_token with app ${listed.app.id})`);
-    return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings };
+    // A shared bot's own app is its owner's: Discord is asked about it as theirs.
+    return { ...found, app: listed.app, released: listed.releasedVersion !== null, bindings: listed.bindings, appOwner: listed.sharing?.owner ?? owner };
   }
 
   /** A token request's page, which its url input opens: `<publicUrl>/connect/<id>`. */
@@ -2709,6 +2977,8 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
+          // It writes the draft too: not while a shared bot's manager agent works on it.
+          if (await this.isShared(found.id)) await this.notHeld({}, found);
           return this.once(context, caller, "update_templates", async () => {
             const result = await updates.apply(found.id, { mode: "request", user: caller.owner });
             return { bot: found, status: result.status, version: result.row?.to_version ?? null,
@@ -2729,6 +2999,8 @@ export class Builder {
           const found = await this.botById(caller.owner, args.bot);
           const updates = this.config.templateUpdates;
           if (!updates) throw new Error("Template updates are off on this node.");
+          // It writes the draft too: not while a shared bot's manager agent works on it.
+          if (await this.isShared(found.id)) await this.notHeld({}, found);
           return this.once(context, caller, "undo_template_update", async () => {
             const result = await updates.undo(found.id, caller.owner);
             return { bot: found, version: result.version, restoredVersion: result.restoredVersion,
@@ -2743,6 +3015,8 @@ export class Builder {
         execute: async (args, context) => {
           const opened = await this.openBot(context.identity, args.bot);
           if ("heal" in opened && opened.heal) throw new Error("A self-healing attempt changes no bot's draft");
+          // A shared bot's draft is its manager agent's alone to write.
+          if (!("brief" in opened && opened.brief) && await this.isShared(opened.bot.id)) throw new Error(sharedSave(opened.bot.name));
           return this.useTemplate(opened.bot, args.templates);
         },
       }),
@@ -2767,7 +3041,8 @@ export class Builder {
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
-          const secrets = await bots.secretNames(listed.slice(0, MAX_BOTS).map(entry => entry.id));
+          // A collaborator sees no secrets' names (src/api/sharing.ts).
+          const secrets = await bots.secretNames(listed.slice(0, MAX_BOTS).filter(entry => entry.sharing?.role !== "collaborator").map(entry => entry.id));
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
@@ -2776,6 +3051,8 @@ export class Builder {
               ...notAddedOf(entry),
               ...(secrets.has(entry.id) ? { secrets: secrets.get(entry.id) } : {}),
               open: typeof open === "object" && entry.id === open.id,
+              // A shared bot (src/api/sharing.ts): its manager agent writes its code (open_bot says how to send it a change).
+              ...(entry.sharing ? { shared: entry.sharing.role === "owner" ? { role: "owner" } : { role: "collaborator", owner: entry.sharing.ownerName } } : {}),
             })),
             ...(listed.length > MAX_BOTS ? { moreBots: listed.length - MAX_BOTS } : {}),
             ...(deleted.length ? { deleted: deleted.slice(0, DELETED_NEWS).map(deletedNote) } : {}),
@@ -2788,7 +3065,8 @@ export class Builder {
         execute: async (args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
-          await this.notHeld({}, found);
+          // A shared bot opens read-only whatever its manager agent is doing.
+          if (!await this.isShared(found.id)) await this.notHeld({}, found);
           return this.open(owner, agent, found, context.signal);
         },
       }),
@@ -2880,7 +3158,8 @@ export class Builder {
         // camelRun honours a remote tool's own deadline (its listing's _meta) over the source's 60 s.
         timeoutMs: 120_000,
         execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
-          const { owner, agent, bot: found } = await this.openBot(context.identity, ref);
+          const opened = await this.openBot(context.identity, ref);
+          const { owner, agent, bot: found } = opened;
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
           for (const file of (attachments ?? []).slice(0, 10)) {
@@ -2891,6 +3170,8 @@ export class Builder {
           // What it left out, where exactly one value makes sense (a message's text, the only command…): said in `defaulted`.
           const { input, defaulted } = await bots.previewFill(owner, found.id, { ...event, ...(ids.length ? { attachments: ids } : {}) }, draft);
           const run = await bots.preview({ id: rows[0].id, name: rows[0].name }, found.id, input, { draft, actor: "builder" });
+          // A shared bot's manager agent's preview, run as the person whose brief it is: kept with that brief.
+          if ("brief" in opened && opened.brief) await this.managers.recordPreview(opened.brief, run.seq).catch(error => console.error(JSON.stringify({ type: "manager_preview_record_failed", brief: opened.brief, error: (error as Error).message })));
           const answers = waitForAgent === false ? [] : await this.agentAnswers(found.id, run.actions ?? []);
           return {
             bot: found, run: run.seq, request: run.request, outcome: run.outcome, actions: run.actions, ...(answers.length ? { agentAnswers: answers } : {}), ...(run.costUsd > 0 ? { costUsd: run.costUsd } : {}),
@@ -3177,7 +3458,11 @@ export class Builder {
           if (!app && emojiChanges && await bots.profiles.get(found.id)) {
             throw new Error(`${found.name} has a look in Discord, and camel-builder can't draw an emoji as its picture there, so Camel and Discord would show different pictures. Ask the person to pick the emoji in ${found.name}'s Settings → Picture (that changes both), or to send a picture for set_bot_profile.`);
           }
-          if (app && args.name !== undefined) await bots.updateApp(owner, app, { name: args.name });
+          if (app && args.name !== undefined) {
+            await this.ownerOnly(owner, found, "rename its Discord app");
+            await this.notFromManager(context.identity, "rename its Discord app");
+            await bots.updateApp(owner, app, { name: args.name });
+          }
           if (Object.values(patch).some(value => value !== undefined)) {
             try { await bots.update(owner, found.id, patch); }
             catch (error) {
@@ -3303,7 +3588,7 @@ export class Builder {
           const found = await this.ownAppBot(owner, args.bot);
           const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
-          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(owner, found.app.id) };
+          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(found.appOwner, found.app.id) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
           const here = found.bindings.filter(binding => binding.guildId === args.guild);
           const all = here.some(binding => binding.allChannels);
@@ -3401,6 +3686,8 @@ export class Builder {
         input: schema.Object({
           bot,
           name: schema.String({ description: "As the code reads it: ctx.secrets.NAME" }),
+          hosts: schema.Optional(schema.Array(schema.String(), { description: "API hostnames allowed in ctx.fetch; omit for HMAC or platform-only secrets." })),
+          inBody: schema.Optional(schema.Boolean({ description: "Allow ctx.fetch to send this secret in the request body; default false." })),
           replace: schema.Optional(schema.Boolean({ description: "Ask for a new value of one already set (it was wrong, or reset)" })),
         }),
         timeoutMs: 60_000,
@@ -3411,8 +3698,10 @@ export class Builder {
         input: schema.Object({ bot, app: schema.Union([schema.String(), schema.Null()], { description: "An app's id (list_apps), or null for the camel app" }) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          await this.notFromManager(context.identity, "move it to another Discord app");
           const { appId } = parsed(S.SetBotApp, { appId: args.app });
           const found = await this.botFor(owner, args.bot);
+          await this.ownerOnly(owner, found, "change its Discord app");
           // Its errors as they are (Discord refusing its commands, an app in use): it changes no mounts, and holds no lock.
           // A move that stands though a sync after it failed (Discord refusing its commands there: a 502, or a 422 for its
           // manifest) is answered as a move, with what failed; any other error, or the bot not where it was asked to go,
@@ -3454,6 +3743,7 @@ export class Builder {
         input: schema.Object({ bot: schema.Optional(bot), app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          await this.notFromManager(context.identity, "switch on Message Content");
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
@@ -3486,6 +3776,7 @@ export class Builder {
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
+          await this.notFromManager(context.identity, "change its Discord app's profile");
           if ([args.description, args.activity, args.status, args.activityType, args.url].every(value => value === undefined)) throw new Error("Nothing to change: pass description, activity, status, activityType or url");
           const target = await this.appFor(owner, { bot: args.bot, app: args.app }, name => `${name} runs on Camel's app: its name, picture, banner and About me in its servers are its look, set with set_bot_profile; its status and activity are camelBot's, shared by every Camel bot`);
           const app = await bots.updateApp(owner, target.app.applicationId, {
@@ -3600,6 +3891,8 @@ export class Builder {
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
           const found = await this.botById(caller.owner, args.bot);
+          // It writes the draft too: not while a shared bot's manager agent works on it.
+          if (await this.isShared(found.id)) await this.notHeld({}, found);
           return this.once(context, caller, "rollback_bot",
             async () => ({ bot: found, version: (await bots.rollback(found.id, args.version, caller.owner)).version }),
             async kept => ({ bot: kept.bot, version: await this.versionOf(kept.bot.id, kept.version) }));
@@ -3652,6 +3945,7 @@ export class Builder {
           // Once: a call made again after a lost connection hears it was deleted, not that there is no such bot.
           return this.once(context, caller, "delete_bot", async () => {
             const found = await this.botById(caller.owner, args.bot);
+            await this.ownerOnly(caller.owner, found, "delete it");
             await bots.remove(caller.owner, found.id, "builder");
             return { deleted: found };
           }, async kept => kept);

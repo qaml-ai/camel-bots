@@ -66,6 +66,13 @@ export const DATA_POLICY = { dataCollection: "deny" } as const;
 export interface RequestRecord {
   id: string;
   state: string;
+  /** What kind of request: a prompt, or `resume` (a turn going on after its inputs were answered: `suspension` names it). */
+  method?: string;
+  /** A prompt's text, as it was sent. */
+  prompt?: string;
+  suspension?: string;
+  startedAt?: number;
+  began?: number;
   status?: "completed" | "input_required" | "failed";
   stopped?: string;
   error?: string;

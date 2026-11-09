@@ -73,7 +73,7 @@ export type Contract = [
   Check<Fits<S["ServerBots"], z.input<typeof serverBotsSchema>>>,
   Check<Fits<S["BotSecret"], z.input<typeof botSecretSchema>>>,
   Check<Fits<S["BotSecrets"], z.input<typeof botSecretsSchema>>>,
-  Check<Fits<{ value: string }, S["SetBotSecret"]>>,
+  Check<Fits<{ value?: string; hosts?: string[]; inBody?: boolean }, S["SetBotSecret"]>>,
   Check<Fits<S["ServerIdentity"], z.input<typeof serverIdentitySchema>>>,
   Check<Fits<S["EmailCodeSent"], z.input<typeof emailCodeSentSchema>>>,
   Check<Fits<S["HelpSent"], z.input<typeof helpSentSchema>>>,

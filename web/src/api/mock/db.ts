@@ -1,4 +1,5 @@
 import { CREATOR_STATUSES, type CreatorStatus } from "@shared/creators";
+import { mockSharingOf } from "./sharing";
 import type { CreatorMe, OpsCreators } from "../types";
 import { ApiError, type Activity, type Binding, type Bot, type BotProfile, type BotReach, type Channel, type DiscordApp, type Guild, type LogLine, type MeEmail, type MeResponse, type NextSteps, type HelloAction, type HelloDraft, type TeamMessage, type TokenRequest } from "../types";
 import { COMMANDS } from "./commands";
@@ -45,6 +46,8 @@ export interface MockBot {
   helloTold?: HelloAction[];
   /** Its secrets: name → when set (the mock keeps no value). */
   secrets?: Record<string, string>;
+  secretHosts?: Record<string, string[]>;
+  secretInBody?: Record<string, boolean>;
   /** Its look in its servers on Camel's app (images as data: URIs). */
   profile?: BotProfile | null;
   /** The builder chat's turns so far (rebuilt into a snapshot on load). */
@@ -200,6 +203,8 @@ export function botView(state: MockState, bot: StoredBot): Bot {
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
     // Its "Made with camelAI" line with ?mockCredits (./made-with); the server sends it in one bot's answers only.
     ...(mockMadeWith(bot.id) ? { madeWith: mockMadeWith(bot.id) } : {}),
+    // Shared in the mock (./sharing): with ?mockShared=<id>, or once shared on its page.
+    ...(mockSharingOf(bot.id) ? { sharing: mockSharingOf(bot.id) } : {}),
   });
 }
 export const CHANNELS: Record<string, Channel[]> = {

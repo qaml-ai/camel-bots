@@ -56,7 +56,7 @@ export class PageRoutes {
         : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       if (event.op !== "method") return;
       const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
-      const rights = event.call.preview ? (await this.bots.owned(session.user.id, event.bot), "owner" as const)
+      const rights = event.call.preview ? (await this.bots.worked(session.user.id, event.bot), "owner" as const)
         : (await this.access.pageRights(session, event.bot, event.guild, async () => {
           if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
           return proof.guilds;
@@ -90,7 +90,7 @@ export class PageRoutes {
 
   private async load(session: Session, bot: string, scope: Scope) {
     // Authorize before reading source/config. A preview is always the owner's isolated test server.
-    const actor = scope.preview ? (await this.bots.owned(session.user.id, bot), null)
+    const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
       : await this.rights(session, bot, scope.guild ?? "");
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
     const rights = actor?.rights ?? "owner";
@@ -151,7 +151,7 @@ export class PageRoutes {
       const current = await this.rights(session, bot, loaded.guild.id, op === "method");
       if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       loaded.rights = current.rights;
-    } else await this.bots.owned(session.user.id, bot);
+    } else await this.bots.worked(session.user.id, bot);
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
       user: { id: session.user.id, name: session.user.name }, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,

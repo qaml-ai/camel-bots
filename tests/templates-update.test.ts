@@ -14,7 +14,7 @@ import { assembleTemplate, TEMPLATES, templateFiles } from "../src/templates/ass
 import { readChangelog, templatesVersion, type Changelog } from "../src/templates/changelog.ts";
 import { latestOf, readReleased, type Released } from "../src/templates/released.ts";
 import { fileHash, readCopies, recordCopies } from "../src/templates/record.ts";
-import { TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
+import { SHARED_SKIP, TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
@@ -148,6 +148,25 @@ test("the /settings fix denies a non-staff press only after a legacy bot is upda
   assert.equal(textOf(lastMessage(after)), "Only people with Manage Server can change these settings.");
   assert.deepEqual(after.actions.map(action => action.type), ["reply"]);
   assert.deepEqual(runtime.query("select * from core_settings"), settings);
+});
+
+test("a shared bot's update is skipped with its reason, never written, and applied once it is unshared", options, async t => {
+  const w = await rig(t, { files: await v1(["helpdesk"]) });
+  const before = await w.counts();
+  const files = await w.liveFiles();
+  // Shared (src/api/sharing.ts): its manager agent alone writes its draft, and an automatic update has nobody to brief it for.
+  await w.db.query("insert into users (id, name) values ($1, 'Owner') on conflict do nothing", [OWNER]);
+  await w.db.query("insert into bot_shares (bot) values ($1)", [BOT]);
+  const skipped = await w.service.apply(BOT, { mode: "auto" });
+  assert.deepEqual([skipped.status, skipped.reasonCode, skipped.reason], ["skipped", "shared_bot", SHARED_SKIP]);
+  assert.deepEqual(await w.liveFiles(), files);
+  assert.equal(Number((await w.counts()).versions), Number(before.versions));
+  assert.deepEqual((await w.rows()).map(row => [row.status, row.detail.reasonCode]), [["skipped", "shared_bot"]]);
+  // Again: the same row, no second one.
+  await w.service.apply(BOT, { mode: "auto" });
+  assert.equal((await w.rows()).length, 1);
+  await w.db.query("delete from bot_shares where bot = $1", [BOT]);
+  assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
 });
 
 test("all v1 fixtures are recognized; the character normal fix holds the safety fixes until requested", options, async t => {
