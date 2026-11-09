@@ -250,5 +250,6 @@ Still opt-in: nothing changes for a bot without `storage: "server"`.
   another, so no moment covers them all.
 - **Not done.** A save-time error for a missing `manifest.migrations` (a handler may make its tables itself, and a
   kv-only bot needs none, so it can't be told reliably); the 30-day cleanup after a server removes the bot; the heal
-  worker's schema instructions still describe fixing tables in code, not appending a migration; the guide section and
-  new-bot default (the `storage` guide has no room: 3,995 of 4,000 characters).
+  worker's schema instructions still describe fixing tables in code, not appending a migration.
+- **Guide.** `read_guide` server-data ("Per-server data" in docs/guides.md) is its own topic, since the `storage`
+  guide had no room; the authoring prompt points a new multi-server bot to it.
