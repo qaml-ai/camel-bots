@@ -1029,19 +1029,21 @@ export const mockApi: Api = {
   },
   async botSecrets(id) {
     await latency();
-    const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt }));
+    const secrets = Object.entries(find(id).secrets ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([name, updatedAt]) => ({ name, updatedAt, hosts: find(id).secretHosts?.[name] ?? null, inBody: find(id).secretInBody?.[name] ?? false }));
     return { secrets, max: 10, available: true };
   },
-  async setBotSecret(id, name, value) {
+  async setBotSecret(id, name, value, hosts, inBody) {
     await latency();
     const entry = find(id);
     if (!/^[A-Z][A-Z0-9_]*$/.test(name) || name.length > 40) throw new ApiError(400, "invalid_name", "A secret's name is upper-case letters, digits and _, starting with a letter (like STRIPE_KEY)");
-    if (value.trim().length < 4) throw new ApiError(400, "invalid_value", "A secret's value is at least 4 characters");
+    if (value !== undefined && value.trim().length < 4) throw new ApiError(400, "invalid_value", "A secret's value is at least 4 characters");
     const secrets = (entry.secrets ??= {});
     if (!(name in secrets) && Object.keys(secrets).length >= 10) throw new ApiError(409, "too_many", "A bot has 10 secrets at most: remove one it doesn't use first");
+    if (hosts !== undefined || !(name in secrets)) (entry.secretHosts ??= {})[name] = hosts ?? [];
+    if (inBody !== undefined || !(name in secrets)) (entry.secretInBody ??= {})[name] = inBody ?? false;
     secrets[name] = new Date().toISOString();
     save(state);
-    return { name, updatedAt: secrets[name] };
+    return { name, hosts: entry.secretHosts?.[name] ?? null, inBody: entry.secretInBody?.[name] ?? false, updatedAt: secrets[name] };
   },
   async removeBotSecret(id, name) {
     await latency();

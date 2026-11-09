@@ -53,7 +53,8 @@ test("an entry's kind comes from its key; a usage's resource from its bucket, ca
 });
 
 test("the ledger: balance, today's free pools with their reset, spend per hour per pool and resource, the days, and the history", async () => {
-  const now = Date.now();
+  // Keep the hourly usage fixtures on this UTC day, even when the suite runs just after midnight.
+  const now = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 12 * HOUR;
   // Bought, earned and spent credit, as camel-bots posts it (keys and references of src/app/purchases.ts and friends).
   await credits.grant("ana", { amount: 5_000_000, key: "discord:900", reference: "500 credits bought in Discord" });
   await credits.grant("ana", { amount: 1_000_000, key: "reward:server:1", reference: "Earned credits: server" });

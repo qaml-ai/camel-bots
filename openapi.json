@@ -12085,6 +12085,16 @@
       "BotSecret": {
         "type": "object",
         "properties": {
+          "hosts": {
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inBody": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string",
             "description": "As the bot's code reads it: ctx.secrets.NAME"
@@ -12095,6 +12105,8 @@
           }
         },
         "required": [
+          "hosts",
+          "inBody",
           "name",
           "updatedAt"
         ]
@@ -12129,16 +12141,22 @@
       "SetBotSecret": {
         "type": "object",
         "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inBody": {
+            "type": "boolean"
+          },
           "value": {
+            "description": "The API key or token; omit to update only hosts",
             "type": "string",
             "minLength": 1,
-            "maxLength": 2000,
-            "description": "The API key or token; one line, kept encrypted"
+            "maxLength": 2000
           }
-        },
-        "required": [
-          "value"
-        ]
+        }
       },
       "AppClientSecret": {
         "type": "object",

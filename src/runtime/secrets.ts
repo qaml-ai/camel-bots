@@ -9,9 +9,10 @@
  * `[hidden: secret NAME]` before the bot sees it, so an API that echoes a key back can't hand it to the bot's code.
  *
  * Values are opened only for a fetch that carries a stand-in, and only those it carries, or for an HMAC keyed with one
- * (ctx.crypto.hmac, which returns the digest alone), once each in the event.
+ * (ctx.crypto.hmac, which returns the digest alone), with host policy on every request.
  */
 
+import { secretHostMatches } from "../shared/secret-hosts.ts";
 import { randomBytes } from "node:crypto";
 import type { BotHost } from "../types.ts";
 
@@ -31,8 +32,14 @@ export class EventSecrets {
   readonly #host: SecretsHost;
   /** This event's stand-ins: stand-in → name. */
   readonly #names = new Map<string, string>();
-  /** The values opened so far this event. */
-  readonly #values = new Map<string, string>();
+  /** Values seen this event, only for response redaction; never reused to fill a request. */
+  readonly #values = new Map<string, Set<string>>();
+
+  #remember(name: string, value: string) {
+    const values = this.#values.get(name) ?? new Set<string>();
+    values.add(value);
+    this.#values.set(name, values);
+  }
 
   constructor(host: SecretsHost) {
     this.#host = host;
@@ -66,10 +73,10 @@ export class EventSecrets {
     return HAS_STAND_IN.test(decoded) ? { decoded, before: match[1]!, after: match[3]! } : null;
   }
 
-  #fill(text: string): string {
+  #fill(text: string, values: Record<string, { value: string }>): string {
     return text.replace(STAND_IN, standIn => {
       const name = this.#names.get(standIn);
-      return name && this.#values.has(name) ? this.#values.get(name)! : standIn;
+      return name && values[name] ? values[name]!.value : standIn;
     });
   }
 
@@ -88,19 +95,35 @@ export class EventSecrets {
       if (basic) this.#found(basic.decoded, wanted);
     }
     if (!wanted.size) return request;
-    const missing = [...wanted].filter(name => !this.#values.has(name));
-    if (missing.length) {
-      const opened = await this.#host.values(missing);
-      for (const name of missing) {
-        if (opened[name] === undefined) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);
-        this.#values.set(name, opened[name]);
-      }
+    const parsedUrl = new URL(request.url);
+    const outsidePathQuery = new Set<string>();
+    this.#found(request.url.match(/^\s*[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i)?.[1] ?? "", outsidePathQuery);
+    this.#found(parsedUrl.hash, outsidePathQuery);
+    if (outsidePathQuery.size) throw new Error("Secrets may be used only in URL paths or queries, not in the hostname, credentials or fragment");
+    const hostname = parsedUrl.hostname;
+    const bodyNames = new Set<string>();
+    if (request.body !== undefined) this.#found(request.body, bodyNames);
+    const opened = this.#host.load ? await this.#host.load([...wanted]) : Object.fromEntries(
+      Object.entries(await this.#host.values([...wanted])).map(([name, value]) => [name, { value, hosts: null, inBody: false, shared: false }]));
+    const checkHost = (name: string, hostname: string) => {
+      const secret = opened[name];
+      if (!secret) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);
+      if (secret.hosts === null && !secret.shared) return;
+      if (!secret.hosts?.length) throw new Error(`secret ${name} has no hosts; its owner must add its hosts in Settings → Secrets before using it in ctx.fetch${secret.shared ? " on a shared bot" : ""}`);
+      if (!secret.hosts.some(rule => secretHostMatches(hostname, rule))) throw new Error(`secret ${name} is only for ${secret.hosts.join(", ")}`);
+    };
+    for (const name of wanted) {
+      checkHost(name, hostname);
+      if (bodyNames.has(name) && !opened[name]!.inBody) throw new Error(`secret ${name} is not allowed in the request body; its owner must enable Allow in request body in Settings → Secrets`);
+      this.#remember(name, opened[name]!.value);
     }
     const headers = request.headers && Object.fromEntries(Object.entries(request.headers).map(([key, value]) => {
       const basic = this.#basic(value);
-      return [key, basic ? `${basic.before}${Buffer.from(this.#fill(basic.decoded), "utf8").toString("base64")}${basic.after}` : this.#fill(value)];
+      return [key, basic ? `${basic.before}${Buffer.from(this.#fill(basic.decoded, opened), "utf8").toString("base64")}${basic.after}` : this.#fill(value, opened)];
     }));
-    return { url: this.#fill(request.url), ...(headers ? { headers } : {}), ...(request.body !== undefined ? { body: this.#fill(request.body) } : {}) };
+    const url = this.#fill(request.url, opened);
+    for (const name of wanted) checkHost(name, new URL(url).hostname);
+    return { url, ...(headers ? { headers } : {}), ...(request.body !== undefined ? { body: this.#fill(request.body, opened) } : {}) };
   }
 
   /**
@@ -113,18 +136,18 @@ export class EventSecrets {
       if (HAS_STAND_IN.test(text)) throw new Error("A secret's stand-in is a key only on its own: pass ctx.secrets.NAME as the key, nothing added");
       return text;
     }
-    if (!this.#values.has(name)) {
+    {
       const opened = await this.#host.values([name]);
       if (opened[name] === undefined) throw new Error(`The secret ${name} isn't set any more: its owner removed it on the bot's page`);
-      this.#values.set(name, opened[name]);
+      this.#remember(name, opened[name]);
+      return opened[name];
     }
-    return this.#values.get(name)!;
   }
 
   /** `text` with every value opened this event (as it is, and URL-encoded) replaced by `[hidden: secret NAME]`. */
   hide(text: string): string {
     let hidden = text;
-    for (const [name, value] of this.#values) {
+    for (const [name, values] of this.#values) for (const value of values) {
       // A value this short would hide ordinary text; the store refuses one under 4 characters.
       if (value.length < 4) continue;
       for (const form of new Set([value, encodeURIComponent(value)])) hidden = hidden.split(form).join(`[hidden: secret ${name}]`);

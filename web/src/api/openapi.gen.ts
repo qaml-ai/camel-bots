@@ -3655,6 +3655,8 @@ export interface components {
             roles: components["schemas"]["ConfigRole"][];
         };
         BotSecret: {
+            hosts: string[] | null;
+            inBody: boolean;
             /** @description As the bot's code reads it: ctx.secrets.NAME */
             name: string;
             /** @description When its value was last set */
@@ -3669,8 +3671,10 @@ export interface components {
             available: boolean;
         };
         SetBotSecret: {
-            /** @description The API key or token; one line, kept encrypted */
-            value: string;
+            hosts?: string[];
+            inBody?: boolean;
+            /** @description The API key or token; omit to update only hosts */
+            value?: string;
         };
         AppClientSecret: {
             /** @description From the app's OAuth2 page */

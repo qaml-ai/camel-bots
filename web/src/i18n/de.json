@@ -2901,5 +2901,15 @@
   "Search roles": "Rollen suchen",
   "Type a time like 30s, 10m, 2h or 1d.": "Gib eine Zeit wie 30s, 10m, 2h oder 1d ein.",
   "Unavailable ({id})": "Nicht verfügbar ({id})",
-  "Up to {count}.": "Bis zu {count}."
+  "Up to {count}.": "Bis zu {count}.",
+  "Add the hosts this secret is for": "Füge die Hosts hinzu, für die dieses Geheimnis bestimmt ist",
+  "Hosts (comma-separated)": "Hosts (durch Kommas getrennt)",
+  "Use hostnames like api.stripe.com or *.example.com": "Verwende Hostnamen wie api.stripe.com oder *.example.com",
+  "Leave the value blank to keep it": "Lass den Wert leer, um ihn beizubehalten",
+  "Use a public hostname like api.stripe.com or *.example.com, not a public suffix or private address": "Verwende einen öffentlichen Hostnamen wie api.stripe.com oder *.example.com, kein öffentliches Suffix und keine private Adresse",
+  "HMAC or platform use only": "Nur für HMAC oder Plattformzugriff",
+  "Leave hosts empty for HMAC or platform-only secrets; ctx.fetch cannot send them.": "Lass die Hosts für reine HMAC- oder Plattform-Geheimnisse leer; ctx.fetch kann sie nicht senden.",
+  "Allow in request body": "Im Anfrageinhalt erlauben",
+  "These secrets have no hosts yet and won't work while the bot is shared: {secrets}": "Diese Geheimnisse haben noch keine Hosts und funktionieren nicht, solange der Bot geteilt ist: {secrets}",
+  "Secrets this bot can use: {secrets}": "Geheimnisse, die dieser Bot verwenden kann: {secrets}"
 }
