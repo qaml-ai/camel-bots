@@ -14,7 +14,7 @@ async function fixture(t: TestContext, legacy = false) {
   const pg = new PGlite();
   t.after(() => pg.close());
   await pg.exec(`create table users (id text primary key, name text, username text, avatar_url text);
-    create table app_bots (bot text primary key, owner text not null references users(id), avatar_emoji text);
+    create table app_bots (bot text primary key, owner text not null references users(id), avatar_emoji text, avatar_color text, picture_hash text);
     create table discord_bots (bot text primary key references app_bots(bot), name text);
     insert into users (id, name, username) values ('owner', 'Owner', 'rowan'), ('friend', 'Friend', 'Leo_Builds'), ('wrong', 'Wrong', 'kai_plays'), ('missing', 'Missing', null);
     insert into app_bots values ('mochi', 'owner', '🎲');
@@ -73,10 +73,10 @@ test("named joins share once after commit, reveal no details to the wrong accoun
   assert.equal(shared(), 0);
   const before = await sharing.view("owner", "mochi");
   assert.deepEqual([before.shared, before.invites], [false, [made.invite]]);
-  assert.deepEqual(await sharing.invitation(token, "wrong"), { status: "not_for_you", username: "leo_builds", you: "kai_plays" });
-  assert.deepEqual(await sharing.invitation(token, "missing"), { status: "not_for_you", username: "leo_builds", you: null });
-  await assert.rejects(sharing.join("wrong", token), { status: 403, code: "not_for_you", message: "This invite is for @leo_builds. You're signed in as @kai_plays." });
-  await assert.rejects(sharing.join("missing", token), { status: 403, code: "not_for_you", message: "This invite is for @leo_builds. Sign out and back in, then open it again." });
+  assert.deepEqual(await sharing.invitation(token, "wrong"), { status: "not_for_you", you: "kai_plays" });
+  assert.deepEqual(await sharing.invitation(token, "missing"), { status: "not_for_you", you: null });
+  await assert.rejects(sharing.join("wrong", token), { status: 403, code: "not_for_you", message: "This invite is for a different Discord account. You're signed in as @kai_plays." });
+  await assert.rejects(sharing.join("missing", token), { status: 403, code: "not_for_you", message: "We couldn't check your Discord account. Sign out and back in, then open this link again." });
   assert.equal((await sharing.join("owner", token)).shared, false);
   assert.equal((await sharing.invitation(token, "owner")).status, "yours");
   const preview = BotInvitation.parse(await sharing.invitation(token, "friend"));
@@ -90,7 +90,7 @@ test("named joins share once after commit, reveal no details to the wrong accoun
   await sharing.join("owner", token);
   assert.equal(shared(), 1);
   assert.equal((await sharing.invitation(token, "friend")).status, "joined");
-  assert.deepEqual(await sharing.invitation(token, "wrong"), { status: "used" });
+  assert.deepEqual(await sharing.invitation(token, "wrong"), { status: "not_for_you", you: "kai_plays" });
   const row = (await db.query("select used_by, used_at, joined from bot_invites where id = $1", [made.invite.id])).rows[0];
   assert.equal(row.used_by, "friend");
   assert.ok(row.used_at);

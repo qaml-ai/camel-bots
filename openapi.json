@@ -7487,12 +7487,22 @@
                   "avatarEmoji": {
                     "nullable": true,
                     "type": "string"
+                  },
+                  "avatarColor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "picture": {
+                    "nullable": true,
+                    "type": "string"
                   }
                 },
                 "required": [
                   "id",
                   "name",
-                  "avatarEmoji"
+                  "avatarEmoji",
+                  "avatarColor",
+                  "picture"
                 ]
               },
               "owner": {
@@ -7543,12 +7553,22 @@
                   "avatarEmoji": {
                     "nullable": true,
                     "type": "string"
+                  },
+                  "avatarColor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "picture": {
+                    "nullable": true,
+                    "type": "string"
                   }
                 },
                 "required": [
                   "id",
                   "name",
-                  "avatarEmoji"
+                  "avatarEmoji",
+                  "avatarColor",
+                  "picture"
                 ]
               }
             },
@@ -7578,12 +7598,22 @@
                   "avatarEmoji": {
                     "nullable": true,
                     "type": "string"
+                  },
+                  "avatarColor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "picture": {
+                    "nullable": true,
+                    "type": "string"
                   }
                 },
                 "required": [
                   "id",
                   "name",
-                  "avatarEmoji"
+                  "avatarEmoji",
+                  "avatarColor",
+                  "picture"
                 ]
               },
               "username": {
@@ -7605,9 +7635,6 @@
                   "not_for_you"
                 ]
               },
-              "username": {
-                "type": "string"
-              },
               "you": {
                 "nullable": true,
                 "type": "string"
@@ -7615,7 +7642,6 @@
             },
             "required": [
               "status",
-              "username",
               "you"
             ]
           },

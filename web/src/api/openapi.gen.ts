@@ -2514,6 +2514,8 @@ export interface components {
                 id: string;
                 name: string;
                 avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
             };
             owner: {
                 name: string | null;
@@ -2527,6 +2529,8 @@ export interface components {
                 id: string;
                 name: string;
                 avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
             };
         } | {
             /** @enum {string} */
@@ -2535,12 +2539,13 @@ export interface components {
                 id: string;
                 name: string;
                 avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
             };
             username: string;
         } | {
             /** @enum {string} */
             status: "not_for_you";
-            username: string;
             you: string | null;
         } | {
             /** @enum {string} */

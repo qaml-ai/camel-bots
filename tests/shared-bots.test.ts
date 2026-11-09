@@ -208,14 +208,15 @@ test("a named invite shares the bot only when its editor joins, and works once",
   assert.ok(consumed.used_at);
   assert.equal(consumed.joined, 1);
   assert.equal((await api("bo", "GET", `/api/bot-invites/${token}`)).body.status, "joined");
-  assert.deepEqual((await api("cy", "GET", `/api/bot-invites/${token}`)).body, { status: "used" });
+  // Anyone but the named person hears only that it isn't theirs, used or not.
+  assert.deepEqual((await api("cy", "GET", `/api/bot-invites/${token}`)).body, { status: "not_for_you", you: "cy" });
   const theirs = (await api("bo", "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === mochi);
   assert.deepEqual(theirs.sharing, { role: "collaborator", owner: USERS.ana.id, ownerName: "Ana" });
   await api("bo", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.bo.id}`);
-  for (const who of ["bo", "cy"] as const) {
-    const again = await api(who, "POST", `/api/bot-invites/${token}/join`);
-    assert.deepEqual([again.status, again.body.error.code, again.body.error.message], [410, "invite_used", "This invite was already used. Each one works once."]);
-  }
+  const again = await api("bo", "POST", `/api/bot-invites/${token}/join`);
+  assert.deepEqual([again.status, again.body.error.code, again.body.error.message], [410, "invite_used", "This invite was already used. Each one works once."]);
+  const stranger = await api("cy", "POST", `/api/bot-invites/${token}/join`);
+  assert.deepEqual([stranger.status, stranger.body.error.code], [403, "not_for_you"]);
   // A fresh invitation is required after leaving.
   await api("bo", "POST", `/api/bot-invites/${(await namedInvite(mochi, "bo")).token}/join`);
 });
@@ -224,14 +225,14 @@ test("a wrong username sees no bot details and cannot join, including an account
   const made = await namedInvite(mochi, "cy", 2);
   assert.ok(Date.parse(made.expiresAt) - Date.now() < 2.01 * 86_400_000);
   const looked = await api("dee", "GET", `/api/bot-invites/${made.token}`);
-  assert.deepEqual(looked, { status: 200, body: { status: "not_for_you", username: "cy", you: "dee" } });
+  assert.deepEqual(looked, { status: 200, body: { status: "not_for_you", you: "dee" } });
   const wrong = await api("dee", "POST", `/api/bot-invites/${made.token}/join`);
-  assert.deepEqual([wrong.status, wrong.body.error.code, wrong.body.error.message], [403, "not_for_you", "This invite is for @cy. You're signed in as @dee."]);
+  assert.deepEqual([wrong.status, wrong.body.error.code, wrong.body.error.message], [403, "not_for_you", "This invite is for a different Discord account. You're signed in as @dee."]);
   await db.query("update users set username = null where id = $1", [USERS.dee.id]);
   try {
-    assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${made.token}`)).body, { status: "not_for_you", username: "cy", you: null });
+    assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${made.token}`)).body, { status: "not_for_you", you: null });
     const missing = await api("dee", "POST", `/api/bot-invites/${made.token}/join`);
-    assert.deepEqual([missing.status, missing.body.error.message], [403, "This invite is for @cy. Sign out and back in, then open it again."]);
+    assert.deepEqual([missing.status, missing.body.error.message], [403, "We couldn't check your Discord account. Sign out and back in, then open this link again."]);
   } finally { await db.query("update users set username = 'dee' where id = $1", [USERS.dee.id]); }
   // A current editor can follow someone else's invite without consuming it.
   assert.equal((await api("bo", "GET", `/api/bot-invites/${made.token}`)).body.status, "joined");
@@ -482,7 +483,9 @@ test("unsharing: its people leave, its manager agent stops and lets go of the dr
   assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "rw"]);
   assert.equal((await api("dee", "GET", `/api/bots/${mochi}`)).status, 404);
   assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${token}`)).body, { status: "used" });
-  assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${pending.token}`)).body, { status: "ended" });
+  // Leo's pending link is revoked; anyone else still hears only that it isn't theirs.
+  assert.ok((await db.query("select revoked_at from bot_invites where id = $1", [pending.invite.id])).rows[0].revoked_at);
+  assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${pending.token}`)).body, { status: "not_for_you", you: "dee" });
   assert.deepEqual(unshared.body.invites, []);
   // Back to as it was: no shared note, save is camel-builder's, a change goes to its worker.
   assert.equal((await call("open_bot", { bot: "mochi" }, builders.ana)).value.shared, undefined);

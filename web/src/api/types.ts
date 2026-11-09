@@ -630,12 +630,12 @@ export const botSharingSchema = z.object({
 export type BotSharing = z.output<typeof botSharingSchema>;
 export const botInviteSchema = z.object({ url: z.string(), expiresAt: z.string(), invite: pendingBotInviteSchema });
 export type BotInvite = z.output<typeof botInviteSchema>;
-const invitationBotSchema = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() });
+const invitationBotSchema = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable() });
 export const botInvitationSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ok"), bot: invitationBotSchema, owner: z.object({ name: z.string().nullable() }), username: z.string(), expiresAt: z.string() }),
   z.object({ status: z.literal("joined"), bot: invitationBotSchema }),
   z.object({ status: z.literal("yours"), bot: invitationBotSchema, username: z.string() }),
-  z.object({ status: z.literal("not_for_you"), username: z.string(), you: z.string().nullable() }),
+  z.object({ status: z.literal("not_for_you"), you: z.string().nullable() }),
   z.object({ status: z.literal("used") }),
   z.object({ status: z.literal("ended") }),
 ]);

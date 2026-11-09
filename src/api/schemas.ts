@@ -271,12 +271,12 @@ export const BotInviteInput = z.object({
   days: z.number().int().min(1).max(30).optional().describe("How long it works: 1 to 30 days, 7 by default"),
 }).meta({ id: "BotInviteInput" });
 export const BotInvite = z.object({ url: z.string().describe("The invite link: shown only now"), expiresAt: z.string(), invite: PendingBotInvite }).meta({ id: "BotInvite" });
-const InvitationBot = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() });
+const InvitationBot = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable() });
 export const BotInvitation = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ok"), bot: InvitationBot, owner: z.object({ name: z.string().nullable() }), username: z.string(), expiresAt: z.string() }),
   z.object({ status: z.literal("joined"), bot: InvitationBot }),
   z.object({ status: z.literal("yours"), bot: InvitationBot, username: z.string() }),
-  z.object({ status: z.literal("not_for_you"), username: z.string(), you: z.string().nullable() }),
+  z.object({ status: z.literal("not_for_you"), you: z.string().nullable() }),
   z.object({ status: z.literal("used") }),
   z.object({ status: z.literal("ended") }),
 ]).meta({ id: "BotInvitation" });

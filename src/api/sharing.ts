@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ApiError, notFound } from "./http.ts";
+import { pictureUrl } from "../discord/server-profiles.ts";
 import { recordChange } from "./bot-changes.ts";
 
 /**
@@ -78,12 +79,13 @@ export interface SharingView {
   invites: PendingInvite[];
 }
 
-type InvitationBot = { id: string; name: string; avatarEmoji: string | null };
+/** The bot as the invite shows it to the named person: its picture is public (`/bot-pictures/…`, as Discord loads it). */
+type InvitationBot = { id: string; name: string; avatarEmoji: string | null; avatarColor: string | null; picture: string | null };
 export type InvitationView =
   | { status: "ok"; bot: InvitationBot; owner: { name: string | null }; username: string; expiresAt: string }
   | { status: "joined"; bot: InvitationBot }
   | { status: "yours"; bot: InvitationBot; username: string }
-  | { status: "not_for_you"; username: string; you: string | null }
+  | { status: "not_for_you"; you: string | null }
   | { status: "used" | "ended" };
 
 const ended = () => notFound("This invite has ended. Ask whoever sent it for a new one.");
@@ -240,20 +242,25 @@ export class Sharing {
     return row ?? null;
   }
 
-  /** Preview a link for the signed-in person. A username mismatch reveals only the two usernames, never the bot. */
+  /** Preview a link for the signed-in person. Anyone but the named person learns nothing: no bot, no username, no state. */
   async invitation(token: string, person: string): Promise<InvitationView> {
     const row = await this.live(token);
     if (!row?.for_username) return { status: "ended" };
     const access = await botAccess(this.db, person, row.bot);
     if (!access) {
+      // Anyone but the named person hears only that it isn't theirs: not who it's for, nor whether it was used or ended
+      // (which would read as "ask for a new one").
+      const you = await this.username(person);
+      if (you?.toLowerCase() !== row.for_username) return { status: "not_for_you", you };
       if (row.used_at) return { status: "used" };
       if (row.revoked_at || row.expired) return { status: "ended" };
-      const you = await this.username(person);
-      if (you?.toLowerCase() !== row.for_username) return { status: "not_for_you", username: row.for_username, you };
     }
-    const { rows: [details] } = await this.db.query(`select d.name, b.avatar_emoji, u.name as owner_name
+    const { rows: [details] } = await this.db.query(`select d.name, b.avatar_emoji, b.avatar_color, b.picture_hash, u.name as owner_name
       from app_bots b join discord_bots d using (bot) left join users u on u.id = b.owner where b.bot = $1`, [row.bot]);
-    const bot = { id: row.bot, name: details.name as string, avatarEmoji: (details.avatar_emoji as string | null) ?? null };
+    const bot = {
+      id: row.bot, name: details.name as string, avatarEmoji: (details.avatar_emoji as string | null) ?? null,
+      avatarColor: (details.avatar_color as string | null) ?? null, picture: pictureUrl(row.bot, (details.picture_hash as string | null) ?? null),
+    };
     if (access?.role === "owner") return { status: "yours", bot, username: row.for_username };
     if (access) return { status: "joined", bot };
     return { status: "ok", bot, owner: { name: (details.owner_name as string | null) ?? null }, username: row.for_username, expiresAt: row.expires_at.toISOString() };
@@ -270,12 +277,12 @@ export class Sharing {
       if (!row?.for_username) throw ended();
       const result = { bot: row.bot, owner: row.owner, invite: row.id, joined: false, made: false };
       if (await botAccess(sql, person, row.bot)) return result;
-      if (row.used_at) throw new ApiError(410, "invite_used", "This invite was already used. Each one works once.");
-      if (row.revoked_at || row.expired) throw ended();
       const you = await this.username(person, sql);
       if (you?.toLowerCase() !== row.for_username) throw new ApiError(403, "not_for_you", you
-        ? `This invite is for @${row.for_username}. You're signed in as @${you}.`
-        : `This invite is for @${row.for_username}. Sign out and back in, then open it again.`);
+        ? `This invite is for a different Discord account. You're signed in as @${you}.`
+        : "We couldn't check your Discord account. Sign out and back in, then open this link again.");
+      if (row.used_at) throw new ApiError(410, "invite_used", "This invite was already used. Each one works once.");
+      if (row.revoked_at || row.expired) throw ended();
       const { rowCount } = await sql.query("insert into bot_shares (bot) values ($1) on conflict do nothing", [row.bot]);
       await sql.query("insert into bot_collaborators (bot, person) values ($1, $2)", [row.bot, person]);
       await sql.query("update bot_invites set used_by = $2, used_at = now(), joined = 1 where id = $1", [row.id, person]);
