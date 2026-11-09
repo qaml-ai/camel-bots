@@ -1051,6 +1051,56 @@ test("manifest.hearBots: true or \"camel\", with a message handler; and the bot 
   assert.match(outcome.logs[0]!.message, /agent/);
 });
 
+test("server and shared SQL and kv use separate stores and transaction state", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`
+    export const manifest = { storage: "server", migrations: ["create table a (id integer)"], sharedMigrations: ["create table b (id integer)"] };
+    export default { async message(event, ctx) {
+      await ctx.kv.set("value", "server");
+      await ctx.shared.kv.set("value", "shared");
+      await ctx.sql.transaction(async () => {
+        await ctx.kv.set("value", "changed");
+        try {
+          await ctx.shared.sql.transaction(async () => { await ctx.shared.kv.set("value", "undone"); throw new Error("rollback"); });
+        } catch {}
+      });
+      await ctx.reply((await ctx.kv.get("value")) + ":" + (await ctx.shared.kv.get("value")));
+    } };
+  `);
+  const server = fakeHost(), shared = fakeHost();
+  server.host.shared = { sql: shared.host.sql };
+  const outcome = await run(bot, events.message, server.host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(server.calls, [["begin"], ["commit"], ["reply", "message", "changed:shared"]]);
+  assert.deepEqual(shared.calls, [["begin"], ["rollback"]]);
+  server.db.close(); shared.db.close();
+});
+
+test("a handler stopped inside a shared transaction rolls it back", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    await ctx.shared.sql.exec("create table n (v integer)");
+    await ctx.shared.sql.transaction(async tx => { await tx.exec("insert into n values (1)"); for (;;) {} });
+  } };`);
+  const server = fakeHost(), shared = fakeHost();
+  server.host.shared = { sql: shared.host.sql };
+  const outcome = await run(bot, events.message, server.host, { cpuMs: 200 });
+  assert.equal(outcome.reason, "cpu");
+  assert.deepEqual({ ...shared.db.prepare("select count(*) as n from n").get() }, { n: 0 });
+  assert.deepEqual(shared.calls, [["begin"], ["rollback"]]);
+  server.db.close(); shared.db.close();
+});
+
+test("shared storage aliases the event database on older hosts", { skip, timeout: 30_000 }, async () => {
+  const bot = await version(`export default { async message(event, ctx) {
+    await ctx.kv.set("value", 42);
+    await ctx.reply(String(await ctx.shared.kv.get("value")));
+  } };`);
+  const { host, db, calls } = fakeHost();
+  const outcome = await run(bot, events.message, host);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(calls, [["reply", "message", "42"]]);
+  db.close();
+});
+
 test("a transaction commits, and rolls back when its function throws", { skip, timeout: 30_000 }, async () => {
   const bot = await version(`
     export default {

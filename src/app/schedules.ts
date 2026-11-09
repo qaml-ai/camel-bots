@@ -113,39 +113,39 @@ export class Schedules {
       await client.query(`
         insert into bot_schedules (bot, name, source, cron, interval_ms, next_at) values ($1, $2, 'manifest', $3, $4, $5)
         on conflict (bot, name) do update set source = 'manifest', cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
-          data = null, fire_at = null, claim = null, attempts = 0, taken_at = null`,
+          data = null, fire_at = null, claim = null, attempts = 0, taken_at = null, guild = null`,
         [bot, name, schedule.cron, schedule.intervalMs, next(schedule)]);
     }
   }
 
   /** `ctx.schedule.every`: set or change one of the bot's own repeating schedules. */
-  async every(bot: string, name: unknown, every: unknown, data?: unknown) {
+  async every(bot: string, name: unknown, every: unknown, data?: unknown, guild: string | null = null) {
     checkName(name);
     const schedule = spec(every), json = scheduleData(data), at = next(schedule);
     await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot,
-      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`);
+      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`, guild);
     this.onSet?.(at);
   }
 
   /** `ctx.schedule.at`: set (or move) a one-time alarm. */
-  async at(bot: string, name: unknown, when: unknown, data?: unknown) {
+  async at(bot: string, name: unknown, when: unknown, data?: unknown, guild: string | null = null) {
     checkName(name);
     const at = alarmTime(when), json = scheduleData(data);
     await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot,
-      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`);
+      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`, guild);
     this.onSet?.(at);
   }
 
   /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */
-  private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], limit: number, full: string) {
+  private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], limit: number, full: string, guild: string | null) {
     const rows = await transaction(this.db, async client => {
       const { rows } = await client.query(`
-      insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at)
-      select $1, $2, $3, $4, $5, $6, $7, $8 where (select count(*) from bot_schedules where bot = $1 and source = $3 and name <> $2) < $9
+      insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at, guild)
+      select $1, $2, $3, $4, $5, $6, $7, $8, $10 where (select count(*) from bot_schedules where bot = $1 and source = $3 and name <> $2) < $9
       on conflict (bot, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
-        data = excluded.data, fire_at = excluded.fire_at, claim = null, attempts = 0, taken_at = null
+        data = excluded.data, fire_at = excluded.fire_at, guild = excluded.guild, claim = null, attempts = 0, taken_at = null
         where bot_schedules.source <> 'manifest'
-      returning 1`, [bot, name, source, ...values, limit]);
+      returning 1`, [bot, name, source, ...values, limit, guild]);
       if (rows.length && source === "alarm") await resumeSchedules(client, bot, name, "alarm");
       return rows;
     });
@@ -180,14 +180,14 @@ export class Schedules {
     const { events, waiting } = await transaction(this.db, async client => {
       // With the status of the bot's own app, if it has one.
       const { rows } = await client.query(`
-        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
+        select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.guild, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
         from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app left join app_bots b on b.bot = s.bot
         where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
       const waiting: Array<{ bot: string; name: string; status: string }> = [];
       for (const row of rows) {
-        const base = { kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), firedAt: now.getTime(), guild: null, channel: null, user: null, ...(row.data !== null ? { data: row.data } : {}) } as const;
+        const base = { kind: "schedule", bot: row.bot, name: row.name, at: now.getTime(), firedAt: now.getTime(), guild: row.guild as string | null, channel: null, user: null, ...(row.data !== null ? { data: row.data } : {}) } as const;
         // Its own app can't be used (needs a new token, disabled, deleted): nothing could reach Discord, so nothing is
         // dispatched. A repeating schedule skips this time; an alarm waits, unclaimed and without using an attempt, and
         // fires (late) once the app is ready again. Looked at again each APP_WAIT_MS.

@@ -143,6 +143,7 @@ export class SqliteWorkers {
   private readonly dedicated: Lane[] = [];
   private readonly maxDedicated: number;
   private readonly policy: NoisyPolicy;
+  private readonly slots = new Set<WorkerSlot>();
 
   constructor(options: { size?: number; dedicated?: number; noisy?: Partial<NoisyPolicy> } = {}) {
     const size = options.size ?? Math.max(2, Math.min(availableParallelism(), 8));
@@ -155,22 +156,33 @@ export class SqliteWorkers {
 
   /** Pin a bot to a shared worker; `lost` is called if that worker dies while it is pinned. */
   pin(bot: string, lost: () => void): WorkerSlot {
-    const lane = this.shared.reduce((best, candidate) => candidate.bots.size < best.bots.size ? candidate : best);
-    return new WorkerSlot(this, bot, lane, lost);
+    const group = workerGroup(bot);
+    const sibling = [...this.slots].find(slot => workerGroup(slot.bot) === group);
+    const lane = sibling?.lane ?? this.shared.reduce((best, candidate) => candidate.bots.size < best.bots.size ? candidate : best);
+    const slot = new WorkerSlot(this, bot, lane, lost);
+    slot.dedicated = sibling?.dedicated ?? false;
+    this.slots.add(slot);
+    return slot;
   }
 
   /** A statement of the slot's bot hit its deadline. */
   timedOut(slot: WorkerSlot) {
     if (slot.dedicated) return;
     const now = Date.now();
-    slot.timeouts = slot.timeouts.filter(at => now - at < this.policy.windowMs);
-    slot.timeouts.push(now);
-    if (slot.timeouts.length >= this.policy.timeouts) slot.noisy = true;
+    const siblings = [...this.slots].filter(other => workerGroup(other.bot) === workerGroup(slot.bot));
+    const timeouts = slot.timeouts.filter(at => now - at < this.policy.windowMs);
+    timeouts.push(now);
+    for (const sibling of siblings) {
+      sibling.timeouts = timeouts;
+      if (timeouts.length >= this.policy.timeouts) sibling.noisy = true;
+    }
   }
 
   async isolate(slot: WorkerSlot): Promise<boolean> {
-    if (!slot.noisy || slot.dedicated) return false;
-    let lane = this.dedicated.find(candidate => !candidate.bots.size);
+    if (slot.dedicated) return false;
+    const sibling = [...this.slots].find(other => other !== slot && workerGroup(other.bot) === workerGroup(slot.bot) && other.dedicated);
+    if (!slot.noisy && !sibling) return false;
+    let lane = sibling?.lane ?? this.dedicated.find(candidate => !candidate.bots.size);
     if (!lane && this.dedicated.length < this.maxDedicated) this.dedicated.push(lane = new Lane(this.shared.length + this.dedicated.length));
     const timeouts = slot.timeouts.length;
     // Counted afresh either way: full, it is noted once per noisy streak, not at every event.
@@ -191,6 +203,7 @@ export class SqliteWorkers {
   }
 
   async release(slot: WorkerSlot) {
+    this.slots.delete(slot);
     await this.leave(slot);
     // A worker of its own goes with its bot.
     if (slot.dedicated && !slot.lane.bots.size) await slot.lane.retire();
@@ -206,3 +219,5 @@ export class SqliteWorkers {
 
   async close() { await Promise.all([...this.shared, ...this.dedicated].map(lane => lane.close())); }
 }
+
+function workerGroup(bot: string): string { return bot.replace(/--g[0-9]+$/, ""); }

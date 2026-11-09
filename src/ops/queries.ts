@@ -614,7 +614,7 @@ export async function dashboardBots(db: Db, team: string[]) {
       coalesce(w.people, 0) as people_reached_7d, coalesce(w.others, 0) as people_reached_others_7d,
       (select e.at from bot_events e where e.bot = b.bot order by e.id desc limit 1) as last_event, sl.limits as safety_limits, sn.bytes as database_bytes
     from app_bots b left join discord_bots d using (bot) left join users u on u.id = b.owner left join bot_releases r using (bot)
-      left join discord_apps a on a.application_id = d.app left join week w using (bot) left join bot_safety_limits sl using (bot) left join bot_snapshots sn using (bot)
+      left join discord_apps a on a.application_id = d.app left join week w using (bot) left join bot_safety_limits sl using (bot) left join lateral (select sum(s.bytes) as bytes from bot_snapshots s where s.bot = b.bot or starts_with(s.bot, b.bot || '--g')) sn on true
     order by b.created_at desc`, [team]);
   return rows.map(row => ({
     id: row.bot as string, name: row.name as string | null, owner: row.owner_name as string | null, owner_id: row.owner as string, team: row.team as boolean,

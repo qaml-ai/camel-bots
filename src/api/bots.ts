@@ -1841,7 +1841,7 @@ export class Bots {
       event = bundled => {
         if (!set && !bundled.manifest.schedules?.some(entry => entry.name === name)) throw badRequest(unknown!(bundled.manifest.schedules?.map(entry => entry.name) ?? []));
         return {
-          kind: "schedule", bot, name, guild: null, channel: null, user: null, at: now,
+          kind: "schedule", bot, name, guild: set?.guild ?? null, channel: null, user: null, at: now,
           scheduledAt: set?.kind === "at" ? set.nextAt : now, firedAt: now,
           ...(set?.kind === "at" ? { once: true as const } : {}), ...(set?.data !== undefined && set?.data !== null ? { data: set.data } : {}),
         };

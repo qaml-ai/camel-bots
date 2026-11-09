@@ -51,7 +51,7 @@ static int listed(const char *const *list, const char *name) {
 }
 
 /* camel's own tables in a bot's database (src/storage/local-db.ts): its SQL may read them, never write or shape them. */
-static const char *const HOST_TABLES[] = { "_camel_deliveries", "_camel_page_calls", 0 };
+static const char *const HOST_TABLES[] = { "_camel_deliveries", "_camel_page_calls", "_camel_migrations", 0 };
 
 static int authorize(void *arg, int action, const char *a1, const char *a2, const char *db, const char *trigger) {
   Guard *g = arg;

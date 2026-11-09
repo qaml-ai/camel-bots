@@ -39,6 +39,7 @@ export interface Position { seq: number; hash: Uint8Array }
 
 /** The table in each bot's database of the events (inbox keys, agent turns) delivered to it, kept 30 days. */
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
+const MIGRATIONS_TABLE = "create table if not exists _camel_migrations (id integer primary key, checksum text not null)";
 const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
 /**
  * The table of page method calls by call id (docs/design/pages.md §3), written with the event's own writes: "started"
@@ -159,6 +160,29 @@ export class LocalDatabase {
     if (this.event) throw new Error("An event is already open");
     this.open.trusted(db => db.exec(readOnly ? "pragma query_only = on; begin" : "pragma query_only = off; begin immediate"));
     this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [], ...(readOnly ? { readOnly: true } : {}) };
+  }
+
+  /** Apply bot-supplied SQL under the same authorizer and deadline as event SQL. */
+  migrate(sqls: string[]) {
+    const event = this.current();
+    const exists = this.open.trusted(db => db.prepare("select 1 from sqlite_schema where type = 'table' and name = '_camel_migrations'").get());
+    const rows = exists ? this.open.trusted(db => db.prepare("select id, checksum from _camel_migrations order by id").all()) as Array<{ id: number; checksum: string }> : [];
+    if (rows.length > sqls.length) throw new Error("Migrations are append-only: an applied migration was removed");
+    const hashes = sqls.map(sql => createHash("sha256").update(sql).digest("hex"));
+    for (let i = 0; i < rows.length; i++) if (rows[i].id !== i || rows[i].checksum !== hashes[i]) throw new Error(`Migration ${i + 1} changed after it was applied`);
+    if (rows.length === sqls.length) return;
+    this.hostTable(event, MIGRATIONS_TABLE);
+    for (let i = rows.length; i < sqls.length; i++) {
+      this.cut(event);
+      // Keep the whole script, including data writes, as one replay step. The guard refuses transaction control,
+      // host-table writes and unsafe PRAGMAs. SQL string literals and trigger bodies need no home-grown splitting.
+      this.bounded(event, () => this.open.db.exec(sqls[i]));
+      const problem = this.open.trusted(db => keylessTable(db) ?? hostReference(db));
+      if (problem) throw new SqlRefused(problem);
+      event.steps.push({ type: "schema", sql: sqls[i] });
+      event.session = this.open.db.createSession();
+      this.hostWrite("insert into _camel_migrations (id, checksum) values (?, ?)", [i, hashes[i]]);
+    }
   }
 
   /**

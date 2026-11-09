@@ -15,7 +15,7 @@ test("destroy deletes a bot's local file, log, snapshots and ownership, leaves o
         (select count(*) from bot_owners where bot = $1)::int as owners`, [bot]);
     return { ...row, objects: [...objects.objects.keys()].filter(key => key.startsWith(`snapshots/${bot}/`)).length };
   };
-  const bots = ["bot", "bot--preview-1"];
+  const bots = ["bot", "bot--g123", "bot--preview-1", "bot--preview-1--g123", "other"];
   for (const bot of bots) {
     const db = await a.store.open(bot);
     await event(db, () => db.exec("create table t (id integer primary key, v text)"));
@@ -25,15 +25,19 @@ test("destroy deletes a bot's local file, log, snapshots and ownership, leaves o
     }
     await event(db, () => db.exec("insert into t (v) values ('after the snapshot')"));
   }
-  const kept = await a.store.open("bot--preview-1");
+  const kept = await a.store.open("other");
   assert.deepEqual(await counts("bot"), { log: 1, snapshots: 1, owners: 1, objects: 3 });
 
+  await a.store.destroy("bot--preview-1");
   await a.store.destroy("bot");
   assert.deepEqual(await counts("bot"), { log: 0, snapshots: 0, owners: 0, objects: 0 });
   assert.deepEqual(readdirSync(a.dir).filter(name => name.startsWith("bot.")), []);
-  // The other store, whose id starts the same, is untouched.
-  assert.deepEqual(await counts("bot--preview-1"), { log: 1, snapshots: 1, owners: 1, objects: 3 });
-  assert.ok(existsSync(`${a.dir}/bot--preview-1.sqlite`));
+  for (const bot of bots.filter(bot => bot !== "other")) {
+    assert.deepEqual(await counts(bot), { log: 0, snapshots: 0, owners: 0, objects: 0 });
+    assert.ok(!existsSync(`${a.dir}/${bot}.sqlite`));
+  }
+  assert.deepEqual(await counts("other"), { log: 1, snapshots: 1, owners: 1, objects: 3 });
+  assert.ok(existsSync(`${a.dir}/other.sqlite`));
   await event(kept, async () => assert.deepEqual(await kept.query("select count(*) as n from t", []), [{ n: 4 }]));
 
   // Again, and for a bot that never existed: nothing to do, nothing left behind.

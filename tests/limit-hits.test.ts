@@ -177,9 +177,11 @@ test("camelRun's internal tier has no busy-agent limit: the read is kept, and no
 
 test("bot_storage: a database at 80% of its cap is found, under it isn't", async () => {
   const insert = (bot: string, bytes: number) => db.query("insert into bot_snapshots (bot, seq, key, sha256, hash, bytes) values ($1, 1, $1, 's', '\\x00', $2)", [bot, bytes]);
-  await insert("bf0000000000000a", 80 * 1048576);
+  await insert("bf0000000000000a", 40 * 1048576);
+  await insert("bf0000000000000a--g123", 40 * 1048576);
   await insert("bp0000000000000a", 79 * 1048576);
+  await insert("bp0000000000000a--preview-1--g123", 90 * 1048576);
   const found = (await detect(db)).filter(finding => finding.check === "bot_storage");
   assert.deepEqual(found.map(finding => finding.detail?.bot), ["bf0000000000000a"]);
-  assert.match(found[0]!.summary, /80 MB of 100 MB/);
+  assert.match(found[0]!.summary, /total 80 MB; largest store 40 MB of 100 MB per store/);
 });

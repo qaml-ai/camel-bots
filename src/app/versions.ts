@@ -27,6 +27,12 @@ export interface VersionSource {
   label?: string;
 }
 
+/** Routing and storage selection without loading the script or full manifest. */
+export type VersionMetadata = Pick<BotVersion, "version" | "handlers"> & {
+  storage?: "bot" | "server";
+  hasMigrations?: true;
+};
+
 /**
  * Bots' immutable versions (the bundle each runs), the snapshot of the sources each was built from, and which one each
  * runs, in Postgres. A rollback is a new version copied from an earlier one (src/api/bots.ts), so history only grows.
@@ -40,11 +46,17 @@ export class Versions {
   private readonly maxBytes: number;
   constructor(db: pg.Pool, maxBytes = 64 * 1024 * 1024) { this.db = db; this.maxBytes = maxBytes; }
 
-  /** Routing needs no script or manifest, even while a forward waits on another node. */
-  async releasedMetadata(bot: string): Promise<Pick<BotVersion, "version" | "handlers"> | null> {
-    const { rows } = await this.db.query(`select v.version, v.handlers from bot_releases r
+  /** Routing needs no script or manifest bodies, even while a forward waits on another node. */
+  async releasedMetadata(bot: string): Promise<VersionMetadata | null> {
+    const { rows } = await this.db.query(`select v.version, v.handlers, v.manifest ->> 'storage' as storage,
+      (v.manifest ? 'migrations' or v.manifest ? 'sharedMigrations') as has_migrations from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
-    return rows[0] ? { version: rows[0].version, ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}) } : null;
+    return rows[0] ? {
+      version: rows[0].version,
+      ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}),
+      ...(rows[0].storage === "bot" || rows[0].storage === "server" ? { storage: rows[0].storage } : {}),
+      ...(rows[0].has_migrations ? { hasMigrations: true as const } : {}),
+    } : null;
   }
 
   /** One load per bundle at a time; LRU bounds retained UTF-16 payload and entry overhead. */

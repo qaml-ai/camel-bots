@@ -170,7 +170,7 @@ declare module "camel-bots" {
     bot: string;
     name: string;
     at: number;
-    guild: null;
+    guild: Snowflake | null;
     channel: null;
     user: null;
     /** A one-time alarm: it is gone once this runs (set it again to repeat it). */
@@ -964,10 +964,12 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     reply(message: Message): Promise<{ id: Snowflake | null }>;
     /** Discord: messages, channels, members and servers (the Discord interface, and the four it extends). */
     discord: Discord;
-    /** The bot's own SQLite database. */
+    /** The event's server database with storage: "server"; the shared database without a server. */
     sql: Sql;
     /** JSON values by key, in a `kv` table of the same database. */
     kv: Kv;
+    /** Bot-wide storage. Transactions cover one database only. */
+    shared: { sql: Sql; kv: Kv };
     /**
      * https only, to the public internet; 10 s, 60 requests and 200 MiB a minute. Text (`body`) is 1 MiB at most. A
      * picture, video or other file comes as `file` (20 MiB at most, and 48 MiB of an event's files), kept by camel, not in
@@ -1872,6 +1874,12 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
+    /** Opt in to a separate database per server. Existing bots default to "bot". */
+    storage?: "bot" | "server";
+    /** SQL migrations, oldest first. Append new entries; keep applied entries unchanged. */
+    migrations?: string[];
+    /** Migrations for the bot-wide database when using server storage. */
+    sharedMigrations?: string[];
     /** Editable owner settings. Values are independent of releases; each option needs a valid default. */
     config?: ConfigSchema;
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */

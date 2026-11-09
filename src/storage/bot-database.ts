@@ -77,6 +77,8 @@ export class BotDatabase implements BotStorage, BotSql {
   /** Set when the local file may not match the log (an append failed, the worker died): rebuilt before the next event. */
   private stale = false;
   private closed = false;
+  private touchedAt = Date.now();
+  private exports = 0;
   private compacting?: Promise<{ seq: number } | undefined>;
 
   private constructor(options: BotDatabaseOptions) {
@@ -138,6 +140,10 @@ export class BotDatabase implements BotStorage, BotSql {
 
   /** Events running or waiting their turn (`beginEvent`): how many a new one would wait behind. */
   get queued() { return this.turns; }
+
+  get idleSince(): number | undefined { return this.turns || this.compacting || this.exports ? undefined : this.touchedAt; }
+
+  touch() { this.touchedAt = Date.now(); }
 
   /** Waiting only; `queued` also includes the running event. */
   get backlog() { return Math.max(0, this.turns - 1); }
@@ -247,6 +253,7 @@ export class BotDatabase implements BotStorage, BotSql {
 
   private finish() {
     this.event = undefined;
+    this.touchedAt = Date.now();
     const endTurn = this.endTurn;
     this.endTurn = undefined;
     endTurn?.();
@@ -265,6 +272,18 @@ export class BotDatabase implements BotStorage, BotSql {
     event.busy = "statement";
     try { return await this.slot.call<T>(op, ...args); }
     finally { event.busy = undefined; }
+  }
+
+  /** Validate append-only migrations and durably commit pending scripts before the handler's event. */
+  async migrate(sqls: string[] = []): Promise<void> {
+    await this.beginEvent();
+    try {
+      await this.call("migrate", sqls);
+      await this.commitEvent();
+    } catch (error) {
+      this.abortEvent();
+      throw new Error(`Storage migration failed: ${(error as Error).message}`);
+    }
   }
 
   /**
@@ -313,7 +332,8 @@ export class BotDatabase implements BotStorage, BotSql {
   /** A consistent copy of the committed database, for the bot's owner to download. */
   async exportTo(path: string): Promise<void> {
     if (this.closed) throw new Error("The database is closed");
-    await this.slot.call("exportTo", path);
+    this.exports++;
+    try { await this.slot.call("exportTo", path); } finally { this.exports--; this.touchedAt = Date.now(); }
   }
 
   /** Stop serving: an open event is rolled back, and the local database leaves its worker. */

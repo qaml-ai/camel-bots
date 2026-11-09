@@ -19,6 +19,7 @@ export interface PreviewSchedule {
   /** every: its cron string or interval in ms. */
   every?: string | number;
   nextAt: number;
+  guild?: string | null;
   data: Json | null;
   code: "saved" | "draft";
   actor: "person" | "builder";
@@ -29,18 +30,19 @@ export interface PreviewSchedule {
 export interface PreviewScheduleOwner {
   bot: string;
   generation: number;
+  guild?: string | null;
   code: "saved" | "draft";
   actor: "person" | "builder";
 }
 
-const COLUMNS = "name, source, cron, interval_ms, next_at, data, code, actor, created_at";
+const COLUMNS = "name, source, cron, interval_ms, next_at, data, code, actor, created_at, guild";
 
 function scheduleOf(row: Record<string, any>): PreviewSchedule {
   const nextAt = new Date(row.next_at).getTime();
   const alarm = row.source === "alarm";
   return {
     name: row.name, kind: alarm ? "at" : "every", ...(alarm ? {} : { every: row.cron ?? Number(row.interval_ms) }),
-    nextAt, data: row.data ?? null, code: row.code, actor: row.actor,
+    nextAt, guild: row.guild ?? null, data: row.data ?? null, code: row.code, actor: row.actor,
     ...(alarm && nextAt - new Date(row.created_at).getTime() <= AUTO_ALARM_MS ? { auto: true } : {}),
   };
 }
@@ -72,12 +74,12 @@ export class PreviewSchedules {
 
   private async set(owner: PreviewScheduleOwner, name: string, source: "dynamic" | "alarm", cron: string | null, intervalMs: number | null, at: Date, data: string | null, limit: number, full: string) {
     const { rows } = await this.db.query(`
-      insert into preview_schedules (bot, generation, name, source, cron, interval_ms, next_at, data, code, actor)
-      select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+      insert into preview_schedules (bot, generation, name, source, cron, interval_ms, next_at, data, code, actor, guild)
+      select $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12
       where (select count(*) from preview_schedules where bot = $1 and generation = $2 and source = $4 and name <> $3) < $11
       on conflict (bot, generation, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms,
-        next_at = excluded.next_at, data = excluded.data, code = excluded.code, actor = excluded.actor, created_at = now()
-      returning 1`, [owner.bot, owner.generation, name, source, cron, intervalMs, at, data, owner.code, owner.actor, limit]);
+        next_at = excluded.next_at, data = excluded.data, code = excluded.code, actor = excluded.actor, guild = excluded.guild, created_at = now()
+      returning 1`, [owner.bot, owner.generation, name, source, cron, intervalMs, at, data, owner.code, owner.actor, limit, owner.guild ?? null]);
     if (!rows.length) throw new HostError(full);
   }
 

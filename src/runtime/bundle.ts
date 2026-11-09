@@ -38,6 +38,9 @@ const form = z.custom<BotModal>().superRefine((value, ctx) => {
 
 /** BotManifest as Discord takes it: command and option names and descriptions, and at most 25 of each list. */
 export const BotManifestSchema: z.ZodType<BotManifest> = z.strictObject({
+  storage: z.enum(["bot", "server"]).optional(),
+  migrations: z.array(z.string().min(1)).optional(),
+  sharedMigrations: z.array(z.string().min(1)).optional(),
   config: ConfigSchemaSchema.optional(),
   commands: z.array(z.strictObject({
     name: commandName,

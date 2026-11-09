@@ -72,81 +72,88 @@
     warn: (...values) => log("warn", values), error: (...values) => log("error", values),
   });
 
-  let kvTable = false;
-  // A page's data handler (limits.readOnly) only reads: it can't create the kv table, so a bot without one reads none.
-  let kvMissing = false;
-  // The innermost open ctx.sql.transaction's depth (0: none), and whether one is beginning now.
-  let transactions = 0;
-  let beginning = false;
-  const kvReady = async () => {
-    if (!kvTable) {
-      if (limits.readOnly) kvMissing = !(await sql.query("select name from sqlite_schema where type = 'table' and name = 'kv'")).length;
-      else await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
-    }
-    kvTable = true;
-  };
-  const key = value => {
-    if (typeof value !== "string") throw new TypeError("kv keys are strings");
-    return value;
-  };
-  const sql = Object.freeze({
-    exec: (statement, ...params) => call("sql_exec", { sql: statement, params: params.map(encode) }),
-    query: async (statement, ...params) => (await call("sql_query", { sql: statement, params: params.map(encode) })).map(decodeRow),
-    // Transactions nest: one begun inside another's function is a savepoint, whose throw undoes only its own writes.
-    // Each is ended by its depth, and must end before the one around it. One begun while another is still beginning
-    // (a Promise.all) is side by side: refused, as their statements would land in each other's.
-    transaction: async fn => {
-      if (beginning) throw new Error("ctx.sql.transaction: two started side by side (a Promise.all?): run them one after another, each awaited");
-      beginning = true;
-      let depth;
-      try { depth = (await call("sql_begin", {})) ?? transactions + 1; } finally { beginning = false; }
-      transactions = depth;
-      let result;
-      try { result = await fn(sql); }
-      catch (error) {
-        // The kv table may have been created in it.
-        kvTable = false;
-        transactions = depth - 1;
-        await call("sql_rollback", { depth }).catch(() => {});
-        throw error;
+  const storage = shared => {
+    const storageCall = (name, args) => call(name, { ...args, shared });
+    let kvTable = false;
+    // A page's data handler (limits.readOnly) only reads: it can't create the kv table, so a bot without one reads none.
+    let kvMissing = false;
+    // The innermost open ctx.sql.transaction's depth (0: none), and whether one is beginning now.
+    let transactions = 0;
+    let beginning = false;
+    const kvReady = async () => {
+      if (!kvTable) {
+        if (limits.readOnly) kvMissing = !(await sql.query("select name from sqlite_schema where type = 'table' and name = 'kv'")).length;
+        else await sql.exec("create table if not exists kv (key text primary key not null, value text not null)");
       }
-      if (transactions !== depth) {
-        // One begun inside it is still open (not awaited): this one can't end around it. Undone, with that one.
+      kvTable = true;
+    };
+    const key = value => {
+      if (typeof value !== "string") throw new TypeError("kv keys are strings");
+      return value;
+    };
+    const sql = Object.freeze({
+      exec: (statement, ...params) => storageCall("sql_exec", { sql: statement, params: params.map(encode) }),
+      query: async (statement, ...params) => (await storageCall("sql_query", { sql: statement, params: params.map(encode) })).map(decodeRow),
+      // Transactions nest: one begun inside another's function is a savepoint, whose throw undoes only its own writes.
+      // Each is ended by its depth, and must end before the one around it. One begun while another is still beginning
+      // (a Promise.all) is side by side: refused, as their statements would land in each other's.
+      transaction: async fn => {
+        if (beginning) throw new Error("ctx.sql.transaction: two started side by side (a Promise.all?): run them one after another, each awaited");
+        beginning = true;
+        let depth;
+        try { depth = (await storageCall("sql_begin", {})) ?? transactions + 1; } finally { beginning = false; }
+        transactions = depth;
+        let result;
+        try { result = await fn(sql); }
+        catch (error) {
+          // The kv table may have been created in it.
+          kvTable = false;
+          transactions = depth - 1;
+          await storageCall("sql_rollback", { depth }).catch(() => {});
+          throw error;
+        }
+        if (transactions !== depth) {
+          // One begun inside it is still open (not awaited): this one can't end around it. Undone, with that one.
+          transactions = depth - 1;
+          await storageCall("sql_rollback", { depth }).catch(() => {});
+          throw new Error("ctx.sql.transaction: it ended while one begun inside it was still open (not awaited): await each transaction");
+        }
         transactions = depth - 1;
-        await call("sql_rollback", { depth }).catch(() => {});
-        throw new Error("ctx.sql.transaction: it ended while one begun inside it was still open (not awaited): await each transaction");
-      }
-      transactions = depth - 1;
-      await call("sql_commit", { depth });
-      return result;
-    },
-  });
-  const kv = Object.freeze({
-    get: async name => {
-      await kvReady();
-      if (kvMissing) return undefined;
-      const [row] = await sql.query("select value from kv where key = ?", key(name));
-      return row ? JSON.parse(row.value) : undefined;
-    },
-    set: async (name, value) => {
-      const json = JSON.stringify(value);
-      if (json === undefined) throw new TypeError("kv values are JSON: use kv.delete to remove a key");
-      if (limits.readOnly) throw new Error("ctx.kv.set: data handlers only read; do this in a method");
-      await kvReady();
-      await sql.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", key(name), json);
-    },
-    delete: async name => {
-      if (limits.readOnly) throw new Error("ctx.kv.delete: data handlers only read; do this in a method");
-      await kvReady();
-      await sql.exec("delete from kv where key = ?", key(name));
-    },
-    list: async (prefix = "", limit = 1000) => {
-      await kvReady();
-      if (kvMissing) return [];
-      const rows = await sql.query("select key, value from kv where key >= ?1 and substr(key, 1, length(?1)) = ?1 order by key limit ?2", key(prefix), limit);
-      return rows.map(row => ({ key: row.key, value: JSON.parse(row.value) }));
-    },
-  });
+        await storageCall("sql_commit", { depth });
+        return result;
+      },
+    });
+    const kv = Object.freeze({
+      get: async name => {
+        await kvReady();
+        if (kvMissing) return undefined;
+        const [row] = await sql.query("select value from kv where key = ?", key(name));
+        return row ? JSON.parse(row.value) : undefined;
+      },
+      set: async (name, value) => {
+        const json = JSON.stringify(value);
+        if (json === undefined) throw new TypeError("kv values are JSON: use kv.delete to remove a key");
+        if (limits.readOnly) throw new Error("ctx.kv.set: data handlers only read; do this in a method");
+        await kvReady();
+        await sql.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", key(name), json);
+      },
+      delete: async name => {
+        if (limits.readOnly) throw new Error("ctx.kv.delete: data handlers only read; do this in a method");
+        await kvReady();
+        await sql.exec("delete from kv where key = ?", key(name));
+      },
+      list: async (prefix = "", limit = 1000) => {
+        await kvReady();
+        if (kvMissing) return [];
+        const rows = await sql.query("select key, value from kv where key >= ?1 and substr(key, 1, length(?1)) = ?1 order by key limit ?2", key(prefix), limit);
+        return rows.map(row => ({ key: row.key, value: JSON.parse(row.value) }));
+      },
+    });
+
+    return Object.freeze({ sql, kv });
+  };
+  const { sql, kv } = storage(false);
+  const shared = storage(true);
 
   // A file's bytes cross the bridge as base64 in chunks under its 128 KB a call (a multiple of 4 characters), and the
   // host holds them for the event under a handle, which messages and image edits name instead.
@@ -296,6 +303,7 @@
     }),
     sql,
     kv,
+    shared,
     games: Object.freeze({ status: options => call("games_status", { options }) }),
     fetch: async (url, init = {}) => {
       const response = await call("fetch", { url: String(url), init: { method: init.method, headers: init.headers, body: init.body } });

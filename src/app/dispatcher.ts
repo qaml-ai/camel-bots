@@ -1,3 +1,4 @@
+import { EventStores, MigrationError } from "./event-stores.ts";
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -32,7 +33,7 @@ import type { PreviewFiles } from "./preview-files.ts";
 import { Feeds } from "./feeds.ts";
 import type { Schedules } from "./schedules.ts";
 import { previewTwitchHost, type Twitch } from "./twitch.ts";
-import type { Versions } from "./versions.ts";
+import type { Versions, VersionMetadata } from "./versions.ts";
 import { SUCCESS_SAMPLE_PER_DAY, capturePayload } from "../ops/heal.ts";
 import { INBOX_LIMITS } from "./inbox.ts";
 import { BotOrder, type Place } from "./bot-order.ts";
@@ -391,6 +392,9 @@ export class Dispatcher {
   /** Log lines each bot wrote here since its logs were last trimmed (`record`). */
   private readonly untrimmed = new Map<string, number>();
   /** Deliveries running here or waiting their bot's turn, by bot and delivery (`runOnce`). */
+  private readonly storageTurns = new Map<string, Promise<unknown>>();
+  /** Existing single-store turns drain before a bot switches storage mode. */
+  private readonly legacyStorageTurns = new Map<string, Set<Promise<Dispatched>>>();
   private readonly delivering = new Map<string, Promise<Dispatched>>();
   /** When each bot's long wait for its turn was last logged (TURN_WAIT_LOG_MS). */
   private readonly waitLogged = new Map<string, number>();
@@ -522,7 +526,11 @@ export class Dispatcher {
   }
 
   /** Delete a store's storage for good (BotStore.destroy), on its owner: a live bot's, or a preview generation's. */
-  destroy(id: string, hops = 0): Promise<void> {
+  async destroy(id: string, hops = 0): Promise<void> {
+    // A preview generation can live on a different node. Route each one before deleting the live bot's stores.
+    const { rows } = await this.options.db.query<{ bot: string }>(
+      "select bot from bot_owners where starts_with(bot, $1 || '--preview-') and bot !~ '--g[0-9]+$'", [id]);
+    for (const row of rows) await this.destroy(row.bot);
     return this.onOwner(id, hops, () => this.options.store.destroy(id), "/internal/destroy", { id }, async () => undefined);
   }
 
@@ -713,15 +721,63 @@ export class Dispatcher {
     };
   }
 
+  private async storageTurn<T>(key: string, run: () => Promise<T>, place?: Place): Promise<T> {
+    if (place) await place.ready;
+    const previous = this.storageTurns.get(key) ?? Promise.resolve();
+    const pending = previous.catch(() => {}).then(run);
+    this.storageTurns.set(key, pending);
+    place?.go();
+    try { return await pending; }
+    finally { if (this.storageTurns.get(key) === pending) this.storageTurns.delete(key); }
+  }
+
   private async runHere(event: BotEvent, place?: Place): Promise<Dispatched> {
     const release = this.reservePage(event);
     if (!release) { place?.go(); return { ran: false, reason: "page_calls_queued" }; }
-    try { return await this.runUncapped(event, place); } finally { release(); }
+    let metadata: VersionMetadata | null = null;
+    try {
+      metadata = await this.options.versions.releasedMetadata(event.bot);
+      if (!metadata) return { ran: false, reason: "the bot has no released version" };
+      const pinned = metadata;
+      const id = pinned.storage === "server" && event.guild ? `${event.bot}--g${event.guild}` : event.bot;
+      const database = await this.options.store.open(id);
+      // Start allowed bundle loads together while preserving arrival order at the turn queue. A shed event never
+      // needs its script; the admission check is repeated immediately before running, as backlog may have changed.
+      const preloaded = shedAtBacklog(event, database.backlog, database.waitingIn("interactive"))
+        ? undefined : this.options.versions.shared(event.bot, pinned.version);
+      void preloaded?.catch(() => {});
+      // Decide which queue owns this turn in arrival order, including across a storage-mode release.
+      if (place) await place.ready;
+      if (pinned.storage === "server" || pinned.hasMigrations || this.storageTurns.has(event.bot)) {
+        return await this.storageTurn(event.bot, async () => {
+          // Legacy events already queued on the original database finish before either mode uses it again.
+          await Promise.allSettled([...(this.legacyStorageTurns.get(event.bot) ?? [])]);
+          return this.runUncapped(event, undefined, pinned, preloaded);
+        }, place);
+      }
+      const active = this.legacyStorageTurns.get(event.bot) ?? new Set<Promise<Dispatched>>();
+      this.legacyStorageTurns.set(event.bot, active);
+      const pending = this.runUncapped(event, place, pinned, preloaded);
+      active.add(pending);
+      try { return await pending; }
+      finally {
+        active.delete(pending);
+        if (!active.size && this.legacyStorageTurns.get(event.bot) === active) this.legacyStorageTurns.delete(event.bot);
+      }
+    } catch (error) {
+      if (!(error instanceof MigrationError)) throw error;
+      const outcome: EventOutcome = { ok: false, reason: "code", error: error.message, wallMs: 0, logs: [] };
+      const version = metadata ? await this.options.versions.shared(event.bot, metadata.version) : null;
+      if (version) await this.record(version, event, outcome, false, false);
+      await this.giveUp(event);
+      return { ran: true, node: this.options.node, outcome };
+    } finally { release(); }
   }
 
-  private async runUncapped(event: BotEvent, place?: Place): Promise<Dispatched> {
+  private async runUncapped(event: BotEvent, place: Place | undefined, metadata: VersionMetadata, preloaded?: Promise<BotVersion | null>): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
-    const database = await store.open(event.bot);
+    const id = metadata.storage === "server" && event.guild ? `${event.bot}--g${event.guild}` : event.bot;
+    let database = await store.open(id);
     if (shedAtBacklog(event, database.backlog, database.waitingIn("interactive"))) {
       // Counting it must not turn the shed into a retry: a raid's database hiccup would re-send what was shed.
       await this.options.db.query(`insert into bot_overloads (bot) values ($1)
@@ -732,17 +788,17 @@ export class Dispatcher {
       console.log(JSON.stringify({ type: "event_dropped", bot: event.bot, kind: event.kind, reason: "bot_overloaded" }));
       return { ran: false, reason: "bot_overloaded", recorded: true };
     }
-    // Read again here: a release may have landed since routing, and the owner runs what is current.
-    const metadata = await versions.releasedMetadata(event.bot);
-    if (!metadata) return { ran: false, reason: "the bot has no released version" };
+    // The version is pinned when this owner accepts the event, including its storage mode.
     // A page loaded from another version calls what that version declared: it reloads instead (409 version_changed).
     if (event.kind === "page" && event.version !== undefined && event.version !== metadata.version) return { ran: false, reason: "version_changed" };
     if (event.kind === "message" && !hearsMessages(metadata)) {
       await this.countDm(event, "skipped");
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
-    const version = await versions.shared(event.bot, metadata.version);
+    const version = await (preloaded ?? versions.shared(event.bot, metadata.version));
     if (!version) return { ran: false, reason: "the bot has no released version" };
+    const stores = new EventStores(store, event.bot, version.manifest, event.guild, pageRead(event));
+    database = await stores.open();
     // Routing gives a bot that takes only messages addressed to it no others (src/discord/messages.ts); this catches a
     // release since, and a retry.
     if (event.kind === "message" && !event.message.mentionsBot && addressedOnly(version.manifest)) {
@@ -793,6 +849,7 @@ export class Dispatcher {
         remove: name => working(this.options.webhooks!.remove(event.bot, name)),
       } } : {}),
       sql: database.sql,
+      shared: { sql: stores.sharedSql(database) },
       games: { status: query => working(this.gameStatus(event.bot, query)) },
       feeds: this.feeds.host(event.bot),
       fetch: (url, init) => timed(outbound.fetch(event.bot, url, init)),
@@ -801,8 +858,8 @@ export class Dispatcher {
       images: { generate: (request, options) => timed(ai.image(event.bot, request, options)) },
       decide: (request, options) => timed(ai.decide(event.bot, request, options)),
       schedule: {
-        every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data)),
-        at: (name, when, data) => working(schedules.at(event.bot, name, when, data)),
+        every: (name, spec, data) => working(schedules.every(event.bot, name, spec, data, version.manifest.storage === "server" ? event.guild : null)),
+        at: (name, when, data) => working(schedules.at(event.bot, name, when, data, version.manifest.storage === "server" ? event.guild : null)),
         cancel: async name => { if (await schedules.cancel(event.bot, name)) worked = true; },
       },
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
@@ -873,8 +930,11 @@ export class Dispatcher {
       outcome = await runEvent({ version, event, host, clock, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
+      await stores.abort();
       throw error;
     }
+    try { if (await stores.finish(outcome.ok)) worked = true; }
+    catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
     if (pageRead(event)) database.abortEvent();
     else if (claimed) ({ outcome, worked } = await pageFinish(database, claimed, outcome, worked));
     else if (outcome.ok) {
@@ -1098,13 +1158,18 @@ export class Dispatcher {
   private async previewHere(request: PreviewRequest): Promise<PreviewResult> {
     const release = this.reservePage(request.event);
     if (!release) return { outcome: { ok: false, reason: "page_calls_queued", error: "Too many page calls are waiting; try again shortly", wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
-    try { return await this.previewRun(request); } finally { release(); }
+    try { return await this.storageTurn(request.store, () => this.previewRun(request)); }
+    catch (error) {
+      if (!(error instanceof MigrationError)) throw error;
+      return { outcome: { ok: false, reason: "code", error: error.message, wallMs: 0, logs: [] }, actions: [], costUsd: 0 };
+    } finally { release(); }
   }
 
   private async previewRun(request: PreviewRequest): Promise<PreviewResult> {
     const { store, outbound, ai, testServers } = this.options;
     const { bot, event, owner } = request;
-    const database = await store.open(request.store);
+    const stores = new EventStores(store, request.store, request.manifest, event.guild, pageRead(event));
+    const database = await stores.open();
     const copied = request.copied ?? (request.owner && this.options.copies ? await this.options.copies.read(request.owner, bot).catch(() => null) : null);
     const copy = copied?.copy && (event.guild == null || event.guild === copied.copy.guild) ? copied.copy : null;
     const count = owner && testServers
@@ -1163,6 +1228,7 @@ export class Dispatcher {
       commandPrefix: async () => profile?.name ?? "",
       discord,
       sql: database.sql,
+      shared: { sql: stores.sharedSql(database) },
       games: { status: query => this.gameStatus(bot, query) },
       feeds: this.feeds.host(bot, true),
       fetch: (url, init) => outbound.fetch(bot, url, init),
@@ -1179,7 +1245,7 @@ export class Dispatcher {
       },
       // A preview's schedules are its test data's own: they never fire the live bot.
       schedule: request.preview
-        ? new PreviewSchedules(this.options.db).host({ bot, generation: request.preview.generation, code: request.preview.code, actor: request.preview.actor })
+        ? new PreviewSchedules(this.options.db).host({ bot, generation: request.preview.generation, code: request.preview.code, actor: request.preview.actor, guild: request.manifest.storage === "server" ? event.guild : null })
         : { every: async () => {}, at: async () => {}, cancel: async () => {} },
       // A preview's turns are real, on agents of its own, streamed into its test channel, never Discord.
       agent: this.previewAgents(request, discord, previewLogs),
@@ -1335,8 +1401,11 @@ export class Dispatcher {
       outcome = await runEvent({ version, event, host, ...(this.options.pool ? { pool: this.options.pool } : {}), ...(event.kind === "tool" ? { limits: toolLimits(version.manifest, event.name) } : {}) });
     } catch (error) {
       database.abortEvent();
+      await stores.abort();
       throw error;
     }
+    try { await stores.finish(outcome.ok); }
+    catch (error) { outcome = { ...outcome, ok: false, reason: "code", error: (error as Error).message }; }
     if (pageRead(event)) database.abortEvent();
     else if (claimed) ({ outcome } = await pageFinish(database, claimed, outcome, false));
     else if (outcome.ok) {
