@@ -100,6 +100,12 @@ export function managerBrief(input: { bot: string; person: { id: string; name: s
   ].join("\n\n");
 }
 
+/** camelRun's refusal of a prompt's payer it doesn't know (its 404 "Unknown end user", src/end-user-credits.ts requireExisting). */
+export const unknownEndUser = (error: unknown) => {
+  const { status, code, refusal } = error as { status?: number; code?: string; refusal?: string };
+  return status === 404 && code === "NOT_FOUND" && refusal === "Unknown end user";
+};
+
 export type BriefStatus = "queued" | "running" | "done" | "failed" | "asked_back" | "stopped";
 
 /** What a settled run of a manager agent answered: its output, or how it ended without one. */
@@ -130,6 +136,8 @@ export interface ManagersConfig {
   model?: string;
   thinking?: NonNullable<DefinitionInput["thinkingLevel"]>;
   templates?: boolean;
+  /** What a person hears when their camel-builder day is used up (Builder.dayUsed): a brief refused for their credit says it. */
+  dayUsed?: () => string;
   /** A bot's draft volume (made when it has none), for the manager agent's /bot. */
   draft: (bot: string) => Promise<{ id: string }>;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
@@ -288,13 +296,12 @@ export class BotManagers {
       const body = {
         text: brief.prompt, requestId: brief.request, from: { id: brief.person, name: await this.nameOf(db, brief.person) }, bucket: BUILDER_BUCKET, output: { schema: MANAGER_OUTPUT }, metadata: { brief: brief.id },
       };
-      // The person who asked pays for its run (camelRun's per-prompt payer, `endUser`), from their "builder" bucket. An
-      // end user camelRun doesn't know (they never had a metered run: unlikely, their camel-builder sent this) bills its
-      // owner, the agent's subject, as before, and says so.
+      // The person who asked pays for its run (camelRun's per-prompt payer, `endUser`), from their "builder" bucket. Only
+      // camelRun's refusal of an end user it doesn't know (they never had a metered run: unlikely, their camel-builder
+      // sent this) bills its owner, the agent's subject, as before, and says so; a refusal of their credit never does.
       try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, { ...body, endUser: brief.person }, CALL_MS, "send the brief to the bot's manager agent"); }
       catch (error) {
-        const status = (error as { status?: number }).status;
-        if (!((status === 404 || status === 400) && /end.?user/i.test((error as Error).message))) throw error;
+        if (!unknownEndUser(error)) throw error;
         console.error(JSON.stringify({ type: "manager_brief_payer_fallback", brief: brief.id, person: brief.person, error: (error as Error).message.slice(0, 300) }));
         await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/prompt`, body, CALL_MS, "send the brief to the bot's manager agent");
       }
@@ -304,7 +311,8 @@ export class BotManagers {
       // sends it again if camelRun never shows it.
       const status = (error as { status?: number }).status;
       if (status && status >= 400 && status < 500) {
-        const message = (error as Error).message.slice(0, 500);
+        // Their credit ran out since their camel-builder's check: the brief fails with the words they'd hear for a message.
+        const message = (status === 402 && (error as { code?: string }).code === "END_USER_CREDIT" ? this.config.dayUsed?.() : undefined) ?? (error as Error).message.slice(0, 500);
         await db.query("update manager_briefs set status = 'failed', state = 'ended', error = $2, output = $3, ended_at = now() where id = $1 and state = 'sent'", [brief.id, message, JSON.stringify({ status: "failed", error: message })]);
         this.follow(brief.id);
         return;

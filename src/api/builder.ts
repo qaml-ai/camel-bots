@@ -643,7 +643,7 @@ export class Builder {
     });
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
-      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(),
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -1095,7 +1095,13 @@ export class Builder {
       return this.operatorCall(method, path, body, deadlineMs, what, tries - 1);
     }
     // A redirect is never followed (the API key goes nowhere else), and is no answer.
-    if (!response.ok) throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof value?.error === "string" ? `: ${value.error}` : ""})`), { status: response.status });
+    // Its status, and camelRun's own code and words (`refusal`), for a caller to tell refusals apart by.
+    if (!response.ok) {
+      const refusal = value as { error?: unknown; code?: unknown } | null;
+      throw Object.assign(new Error(`camelRun refused to ${what} (${response.status}${typeof refusal?.error === "string" ? `: ${refusal.error}` : ""})`), {
+        status: response.status, ...(typeof refusal?.code === "string" ? { code: refusal.code } : {}), ...(typeof refusal?.error === "string" ? { refusal: refusal.error } : {}),
+      });
+    }
     return value;
   }
 

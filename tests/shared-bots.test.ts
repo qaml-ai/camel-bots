@@ -537,6 +537,34 @@ test("a requester with no credit left hears so, as for a message, and no brief i
   } finally {
     cy.spent.builder = spent; cy.balance = balance;
   }
+  // Credit that runs out after that check, before its brief's turn: camelRun refuses the prompt for Cy's credit, and
+  // the brief fails with the words Cy hears for a message; the owner is never billed in Cy's place.
+  const prompts = () => camelRun.agent(managerAgent)!.prompts;
+  const ahead = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-median." }, builders.ana, { run: runOf("ana", "add a median") })).value.brief as string;
+  const late = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-mode." }, builders.cy, { run: runOf("cy", "add a mode") })).value.brief as string;
+  assert.equal((await briefOf(late)).state, "pending");
+  cy.spent.builder = 1e12; cy.balance = 0;
+  try {
+    endBrief(managerAgent, ahead, null);
+    // Its answer can't reach Cy's camel-builder either while Cy has no credit (that run is Cy's too): it stays on record.
+    await until(async () => ["delivered", "undelivered"].includes((await briefOf(late)).state), "the refused brief ended");
+    assert.equal((await briefOf(late)).status, "failed");
+    assert.match((await briefOf(late)).error, /used up/);
+    assert.equal(prompts().some(prompt => prompt.requestId === late), false);
+  } finally {
+    cy.spent.builder = spent; cy.balance = balance;
+  }
+  // Only an end user camelRun doesn't know bills the owner instead (and says so in the logs).
+  camelRun.unknownEndUsers.add(USERS.cy.id);
+  try {
+    const unknown = (await call("work_on_bot", { bot: "mochi", task: "Add /dice-range." }, builders.cy, { run: runOf("cy", "add a range") })).value.brief as string;
+    await until(() => prompts().some(prompt => prompt.requestId === unknown), "the fallback prompt");
+    assert.equal(prompts().find(prompt => prompt.requestId === unknown)!.endUser, undefined);
+    endBrief(managerAgent, unknown, null);
+    await until(async () => (await briefOf(unknown)).state === "delivered", "its answer");
+  } finally {
+    camelRun.unknownEndUsers.delete(USERS.cy.id);
+  }
   assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
 });
 
