@@ -786,9 +786,8 @@ export class Dispatcher {
 
   private async runVersion(event: BotEvent, place: Place | undefined, metadata: VersionMetadata, base: BotDatabase, queue?: StorageTurns): Promise<Dispatched> {
     const { store, versions, outbound, ai, schedules } = this.options;
-    const id = metadata.storage === "server" && event.guild ? `${event.bot}--g${event.guild}` : event.bot;
-    const database = id === event.bot ? base : await store.open(id);
-    const backlog = queue ?? database;
+    let database = base;
+    const backlog = queue ?? base;
     // The version is pinned when this owner accepts the event, including its storage mode.
     // A page loaded from another version calls what that version declared: it reloads instead (409 version_changed).
     if (event.kind === "page" && event.version !== undefined && event.version !== metadata.version) return { ran: false, reason: "version_changed" };
@@ -897,6 +896,10 @@ export class Dispatcher {
             timer = setTimeout(() => reject(new TurnExpired()), Math.max(0, pageDeadline(event) - Date.now()));
           })]); } finally { clearTimeout(timer); }
         } else await legacy;
+        // An idle server handle can be evicted while its event waits. Open and bind it only in the granted turn.
+        database = await stores.open();
+        host.sql = database.sql;
+        host.shared = { sql: stores.sharedSql(database) };
         try { await stores.prepare(database); }
         catch (error) { if (error instanceof MigrationError) error.version = version; throw error; }
         await database.beginEvent(eventLane(event), { readOnly: pageRead(event), ...(event.kind === "page" ? { deadline: pageDeadline(event) } : {}) });

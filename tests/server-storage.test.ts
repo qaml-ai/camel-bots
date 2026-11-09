@@ -2,7 +2,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, Schedules } from "../src/app/index.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
-import { MemoryObjectStore } from "../src/storage/index.ts";
+import { MemoryObjectStore, type BotStore } from "../src/storage/index.ts";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
 import type { StorageTurns } from "../src/app/storage-turns.ts";
 import type { MessageEvent, PageEvent } from "../src/types.ts";
@@ -101,4 +101,63 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   } finally { queueHost.releaseStorageQueue('scoped', queue, releaseBusy); }
   const recorded = await node.db.query("select error from bot_events where bot='scoped' and not ok order by at desc limit 1");
   assert.match(recorded.rows[0].error,/migration/);
+});
+
+test("a queued server event opens its database after idle eviction and keeps its data", { timeout: 30_000 }, async t => {
+  const rest = await new FakeRest().start();
+  rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 2 });
+  const node = await createNode({ node: "queued-server-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test",
+    pool: v8, discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
+  const bot = "queued", guild = "100000000000000001", store = `${bot}--g${guild}`;
+  await node.directory.upsertBot({ id: bot, name: bot, description: "test" });
+  await node.directory.bind(bot, guild, ["200000000000000001"]);
+  const bundled = await bundleBot({ "bot.ts": `
+    export const manifest = { storage: "server", migrations: ["create table items (id integer primary key, value text)"] };
+    export default { async message(e, ctx) {
+      await ctx.sql.exec("insert into items (value) values (?)", e.message.content);
+      await ctx.shared.kv.set("latest", e.message.content);
+    }};
+  ` }, "bot.ts", { pool: v8 });
+  await node.release(bot, (await node.versions.create(bot, bundled.script, bundled.manifest)).version);
+  const event = (content: string): MessageEvent => ({ kind: "message", bot, guild, channel: "200000000000000001",
+    user: { id: "300000000000000001", name: "test" }, at: Date.now(), message: { id: snowflake(), content, mentionsBot: true } });
+  const seeded = await node.dispatcher.dispatch(event("before"));
+  assert.ok(seeded.ran && seeded.outcome.ok, JSON.stringify(seeded));
+  const storeHost = (node.dispatcher as unknown as { options: { store: BotStore } }).options.store;
+  const previous = await storeHost.open(store);
+  const open = storeHost.open.bind(storeHost);
+  let serverOpens = 0;
+  storeHost.open = id => { if (id === store) serverOpens++; return open(id); };
+  const queueHost = node.dispatcher as unknown as {
+    storageQueue(bot: string): StorageTurns;
+    releaseStorageQueue(bot: string, queue: StorageTurns, release: () => void): void;
+  };
+  const queue = queueHost.storageQueue(bot), releaseBusy = await queue.enter("background");
+  const enter = queue.enter.bind(queue);
+  let reachedQueue!: () => void;
+  const queued = new Promise<void>(resolve => { reachedQueue = resolve; });
+  queue.enter = (...args) => { const turn = enter(...args); reachedQueue(); return turn; };
+  const pending = node.dispatcher.dispatch(event("after"));
+  try {
+    await queued;
+    const openedWhileWaiting = serverOpens;
+    await storeHost.evictIdle(Infinity);
+    releaseBusy();
+    const result = await pending;
+    assert.ok(result.ran && result.outcome.ok, JSON.stringify(result));
+    assert.equal(openedWhileWaiting, 0, "the queued event has not opened its server store");
+    assert.equal(serverOpens, 1, "the granted turn opens the evicted server store once");
+    assert.notEqual(await open(store), previous);
+    assert.deepEqual((await node.dispatcher.previewQuery({ store, sql: "select value from items order by id" })).rows, [["before"], ["after"]]);
+    assert.deepEqual((await node.dispatcher.previewQuery({ store: bot, sql: "select value from kv where key = 'latest'" })).rows, [['"after"']]);
+  } finally {
+    queue.enter = enter;
+    queueHost.releaseStorageQueue(bot, queue, releaseBusy);
+    await pending.catch(() => {});
+    storeHost.open = open;
+  }
 });
