@@ -45,6 +45,22 @@ export function scheduleFull(limit: number, source: "dynamic" | "alarm", server:
     : `A bot can set at most ${limit} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`;
 }
 
+/** The one-off repair of the alarms lost in the 2026-11-09 deploy (the migration of this name puts them back). */
+export const ALARM_REPAIR = "202611092137_repair_alarms_lost_20261109.sql";
+
+/**
+ * Log what that migration put back, on the node that ran it (`migrate` answers the files it ran): a line per alarm
+ * (`alarm_repaired`, from its ops_events rows) and the count (`alarm_repair`, 0 when there was nothing to put back).
+ */
+export async function reportAlarmRepair(db: pg.Pool, ran: readonly string[], log: (line: string) => void = console.log): Promise<number> {
+  if (!ran.includes(ALARM_REPAIR)) return 0;
+  const { rows } = await db.query<{ bot: string; name: string }>(
+    "select subject as bot, detail->>'name' as name from ops_events where kind = 'alarm_repaired' and detail->>'repair' = '2026-11-09' order by id");
+  for (const row of rows) log(JSON.stringify({ type: "alarm_repaired", repair: "2026-11-09", bot: row.bot, name: row.name }));
+  log(JSON.stringify({ type: "alarm_repair", repair: "2026-11-09", count: rows.length }));
+  return rows.length;
+}
+
 export type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs: number };
 
 /** A schedule's spec, checked: a five-field cron string, or an interval of a minute to 31 days. */
