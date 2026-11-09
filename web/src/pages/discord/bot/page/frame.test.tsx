@@ -1,0 +1,143 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { DashboardFrame, type DashboardFrameProps } from "./frame";
+
+vi.mock("@/i18n", async () => {
+  const real = await vi.importActual<typeof import("@/i18n")>("@/i18n");
+  return { ...real, useI18n: () => ({ t: (message: string, values?: Record<string, string | number>) => real.formatMessage(message, values) }) };
+});
+
+const PAGES = [
+  { id: "board", title: "Leaderboard", access: "member" },
+  { id: "rolls", title: "My rolls", access: "member" },
+  { id: "night", title: "Game night", access: "guildAdmin" },
+  { id: "notes", title: "Notes", access: "owner" },
+] as const;
+const SERVERS = [{ id: "g1", name: "Dice Tower" }, { id: "g2", name: "Board Game Cafe" }];
+const frame = (props: Partial<DashboardFrameProps> = {}) => renderToStaticMarkup(
+  <DashboardFrame bot={{ name: "Mochi" }} pages={PAGES} page="board" onPage={() => {}} {...props}><p>the page</p></DashboardFrame>,
+);
+const count = (markup: string, pattern: RegExp) => markup.match(pattern)?.length ?? 0;
+
+describe("the page list", () => {
+  it("groups the pages by who they are for, in order, under our headings", () => {
+    const out = frame();
+    const at = ["For everyone", "Leaderboard", "My rolls", "For admins", "Game night", "Only you", "Notes"].map(text => out.indexOf(`>${text}<`));
+    expect(at.every(index => index >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(count(out, /class="dash-nav-heading"/g)).toBe(3);
+  });
+  it("leaves out a group with no pages", () => {
+    const out = frame({ pages: PAGES.filter(page => page.access !== "guildAdmin") });
+    expect(out).toContain("For everyone");
+    expect(out).toContain("Only you");
+    expect(out).not.toContain("For admins");
+  });
+  it("shows a page with no access among the pages for everyone", () => {
+    const out = frame({ pages: [{ id: "a", title: "Plain" }, { id: "b", title: "Mine", access: "owner" }], page: "a" });
+    expect(out.indexOf(">For everyone<")).toBeLessThan(out.indexOf(">Plain<"));
+    expect(out.indexOf(">Plain<")).toBeLessThan(out.indexOf(">Only you<"));
+  });
+  it("shows no headings when no page says who it is for", () => {
+    const out = frame({ pages: [{ id: "a", title: "One" }, { id: "b", title: "Two" }], page: "a" });
+    expect(out).toContain(">One<");
+    expect(out).toContain(">Two<");
+    expect(out).not.toContain("dash-nav-heading");
+    expect(out).not.toContain("For everyone");
+  });
+  it("marks the open page, and only it, as the current one", () => {
+    const out = frame({ page: "night" });
+    expect(count(out, /aria-current="page"/g)).toBe(1);
+    expect(out).toMatch(/<button[^>]*aria-current="page"[^>]*>.*?Game night/);
+    expect(count(frame({ page: null }), /aria-current/g)).toBe(0);
+  });
+  it("lists every page as a real button", () => {
+    expect(count(frame(), /<button type="button" class="dash-nav-item/g)).toBe(4);
+  });
+  it("gives an admins' page the shield, named for people who can't see it", () => {
+    const out = frame();
+    expect(count(out, /dash-nav-shield/g)).toBe(1);
+    expect(out).toContain('aria-label="Admins only"');
+    expect(out).toContain('title="Admins only"');
+  });
+  it("says when a page is only in the draft", () => {
+    expect(frame()).not.toContain("Not live yet");
+    expect(frame({ pages: [{ id: "a", title: "New", unpublished: true }], page: "a" })).toContain(">Not live yet<");
+  });
+});
+
+describe("the server", () => {
+  it("is a menu when there is more than one", () => {
+    const out = frame({ servers: SERVERS, server: "g2", onServer: () => {} });
+    expect(out).toContain('aria-haspopup="menu"');
+    expect(out).toContain(">Board Game Cafe<");
+    expect(out).not.toContain(">Dice Tower<"); // in the menu, which is closed
+  });
+  it("asks for one when none is picked yet", () => {
+    expect(frame({ servers: SERVERS, onServer: () => {} })).toContain(">Choose a server<");
+  });
+  it("is only a name, with no menu, when there is exactly one", () => {
+    const out = frame({ servers: SERVERS.slice(0, 1), server: "g1", onServer: () => {} });
+    expect(out).toContain(">Dice Tower<");
+    expect(out).not.toContain("aria-haspopup");
+    expect(out).not.toContain("dash-server-pick");
+  });
+  it("is not there at all with no server", () => {
+    const out = frame();
+    expect(out).not.toContain("dash-server");
+    expect(out).not.toContain("aria-haspopup");
+  });
+});
+
+describe("what only some people get", () => {
+  const viewer = { name: "Illiana Reyes", role: "Owner" };
+  it("shows Edit only when there is something for it to do", () => {
+    expect(frame({ viewer })).not.toContain("dash-edit");
+    expect(frame({ viewer })).not.toContain(">Edit<");
+    const out = frame({ viewer, onEdit: () => {} });
+    expect(out).toContain('class="dash-edit dash-focus"');
+    expect(out).toContain("Edit</button>");
+  });
+  it("shows Sign out only when there is something for it to do", () => {
+    expect(frame({ viewer })).not.toContain("Sign out");
+    expect(frame({ viewer, onEdit: () => {} })).not.toContain("Sign out");
+    expect(frame({ viewer, onSignOut: () => {} })).toContain('aria-label="Sign out"');
+  });
+  it("opens the viewer's menu from their picture only when it has something in it", () => {
+    expect(frame({ viewer })).not.toContain('aria-haspopup="dialog"');
+    expect(frame({ viewer, onSignOut: () => {} })).toContain('aria-haspopup="dialog"');
+  });
+  it("shows who is looking, and nothing about them when nobody is given", () => {
+    const out = frame({ viewer });
+    expect(out).toContain(">Illiana Reyes<");
+    expect(out).toContain(">Owner<");
+    expect(frame()).not.toContain("dash-viewer");
+  });
+});
+
+describe("the rest of the frame", () => {
+  it("shows the bot's name with the APP tag and where it was made", () => {
+    const out = frame();
+    expect(out).toContain(">Mochi<");
+    expect(out).toContain(">APP<");
+    expect(out).toContain(">Made with camelAI<");
+  });
+  it("puts tabsEnd after the page list, inside the row that scrolls", () => {
+    const out = frame({ tabsEnd: <button type="button">Add a page</button> });
+    expect(out).toContain('<div class="dash-nav-end"><button type="button">Add a page</button></div>');
+    expect(out.indexOf(">Notes<")).toBeLessThan(out.indexOf("dash-nav-end"));
+    expect(out.indexOf("dash-nav-end")).toBeLessThan(out.indexOf("</nav>"));
+    expect(frame()).not.toContain("dash-nav-end");
+  });
+  it("puts the note above the page", () => {
+    const out = frame({ note: "Test data. Only you see this." });
+    expect(out).toContain('<div class="dash-note">Test data. Only you see this.</div>');
+    expect(out.indexOf("dash-note")).toBeLessThan(out.indexOf("the page"));
+    expect(frame()).not.toContain("dash-note");
+  });
+  it("draws the page inside it and takes a class for its own box", () => {
+    const out = frame({ className: "h-full" });
+    expect(out).toContain('<div class="dash-body"><p>the page</p></div>');
+    expect(out).toMatch(/^<div class="dash-frame h-full">/);
+  });
+});
