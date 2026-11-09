@@ -22,6 +22,7 @@ import { BOT_ID_SHAPE } from "./names.ts";
 import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, STARTING_SECONDS, WORKER_OUTPUT, WORKER_TOOLS, workerAudience, workerName } from "./bot-workers.ts";
 import { BotManagers, managerAudience, personWords } from "./bot-managers.ts";
 import { Sharing, botAccess, workedBy, type BotAccess } from "./sharing.ts";
+import { changesVia } from "./bot-changes.ts";
 import { failureGroups } from "../ops/heal.ts";
 import { recordHealPublish, healPublishAttempt, failHealPublish } from "../ops/heal-builder.ts";
 import { HEAL_SUBJECT } from "../ops/heal-verdict.ts";
@@ -1866,6 +1867,7 @@ export class Builder {
     const request = await this.secretRequest(owner, id);
     if (request.state !== "pending") throw new ApiError(409, "request_closed", request.state === "done" ? "A client secret was added for this already." : "This request expired. Ask camel-builder again.");
     const app = await this.appsOn().setClientSecret(owner, request.app.id, secret);
+    if (app.bot) await this.config.bots.changed(app.bot, owner, "app_settings", { app: app.applicationId, clientSecret: "set" });
     const { rows: [row] } = await this.config.db.query(
       "update builder_secret_requests set fulfilled_at = now() where id = $1 and fulfilled_at is null returning agent", [id]);
     let answered = false;
@@ -2280,7 +2282,7 @@ export class Builder {
     // A shared bot's code is its manager agent's to save (src/api/bot-managers.ts).
     if (actor.bot === undefined && await this.isShared(open.id)) throw new Error(sharedSave(open.name));
     await this.notHeld(actor, open);
-    return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name });
+    return new DraftProject(this.agents.runtime.volume(open.volume), { id: open.id, name: open.name }, actor.owner);
   }
 
   /**
@@ -2916,7 +2918,7 @@ export class Builder {
       const { bot: found } = project as DraftProject;
       const { draft, handlers, manifest } = checked!;
       const warnings = [...(checked!.warnings ?? []), ...await bots.botWarnings(found.id, { handlers, manifest }, draft.files)];
-      const saved = await bots.saveDraft(found.id, draft.files, version);
+      const saved = await bots.saveDraft(found.id, draft.files, version, (project as DraftProject).by);
       return { bot: found, ...saved, live: liveOf(await bots.live(found.id)), servers: serverSetup(manifest, draft.files), handlers, ...(warnings.length ? { warnings } : {}), ...(draft.ignored.length ? { ignored: capped({ problems: [], ignored: draft.ignored }).ignored } : {}) };
     };
     return { validate, store };
@@ -3336,8 +3338,9 @@ export class Builder {
           label: schema.Union([schema.String({ maxLength: 20 }), schema.Null()], { description: "The label, or null to take it off" }),
         }),
         execute: async (args, context) => {
-          const found = await this.ownedBot(context.identity, args.bot);
-          return { bot: found, version: await bots.labelVersion(found.id, args.version, args.label) };
+          const actor = await this.actor(context.identity);
+          const found = await this.actorBot(actor, args.bot);
+          return { bot: found, version: await bots.labelVersion(found.id, args.version, args.label, actor.owner) };
         },
       }),
       read_version_file: tool({
@@ -3620,7 +3623,7 @@ export class Builder {
           if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
           if (!/^\d{15,21}$/.test(args.guild) || channels.some(channel => !/^\d{15,21}$/.test(channel))) throw new Error("guild and channels: Discord ids (list_channels)");
           let after: Awaited<ReturnType<Bots["bind"]>>;
-          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true }); }
+          try { after = await this.config.bots.bind(found.id, args.guild, channels, { voice: true, by: owner }); }
           catch (error) {
             if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
             throw error;
@@ -3642,7 +3645,7 @@ export class Builder {
             if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_all_channels`);
             if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels)");
             let after: Awaited<ReturnType<Bots["bind"]>>;
-            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS); }
+            try { after = await this.config.bots.bind(found.id, args.guild, ALL_CHANNELS, { by: caller.owner }); }
             catch (error) {
               if ((error as { code?: string }).code === "app_not_installed") throw new Error(`${found.app.name} isn't in that server: share ${appInstallUrl(found.app.id, args.guild, await this.config.bots.permissions(found.id, "own"))} with the person to add it, then call this again`);
               throw error;
@@ -3746,6 +3749,7 @@ export class Builder {
           await this.notFromManager(context.identity, "switch on Message Content");
           const target = await this.appFor(owner, args, name => `${name} runs on Camel's app, which has Message Content already: nothing to switch on`);
           const app = await this.appsOn().enableMessageContent(owner, target.app.applicationId);
+          if (app.bot) await this.config.bots.changed(app.bot, owner, "app_settings", { app: app.applicationId, messageContent: "on" });
           return { ...(target.bot ? { bot: target.bot } : {}), app: this.appBrief(app) };
         },
       }),
@@ -3759,6 +3763,7 @@ export class Builder {
             const found = await this.botById(caller.owner, args.bot);
             const target = await this.appFor(caller.owner, { bot: found.id }, name => `${name} runs on Camel's app, whose Server Members intent is Camel's to ask Discord for: move it to its own app (switch_app) to switch it on`);
             const app = await this.appsOn().enableServerMembers(caller.owner, target.app.applicationId);
+            if (app.bot) await this.config.bots.changed(app.bot, caller.owner, "app_settings", { app: app.applicationId, serverMembers: "on" });
             return { bot: found, app: this.appBrief(app) };
           }, async kept => kept);
         },
@@ -3907,7 +3912,7 @@ export class Builder {
           return this.once(context, caller, "uninstall", async () => {
             const found = await this.botById(caller.owner, args.bot);
             const was = (await bots.get(caller.owner, found.id)).bindings.find(binding => binding.guildId === args.guild && (binding.channelId === args.channel || (args.channel === ALL_CHANNELS && binding.allChannels)));
-            await bots.unbind(found.id, args.guild, args.channel);
+            await bots.unbind(found.id, args.guild, args.channel, caller.owner);
             return {
               bot: found, removed: { guild: args.guild, guildName: was?.guildName ?? null, channel: args.channel, channelName: was?.channelName ?? null },
               channels: (await bots.get(caller.owner, found.id)).bindings.map(channelOf),
@@ -4025,7 +4030,9 @@ function recordToolErrors<T extends Record<string, { execute: (args: any, contex
     execute: async (args: unknown, context: ToolContext) => {
       const key = `${context.identity?.agent ?? context.identity?.subject ?? ""}:${name}`;
       try {
-        const result = await definition.execute(args, context);
+        // What the call changes on a bot is recorded as camel-builder's (or a shared bot's manager agent's), for the
+        // person it works for (src/api/bot-changes.ts).
+        const result = await changesVia(context.identity?.context?.builder === "manager" ? "manager" : "camel-builder", () => definition.execute(args, context));
         repeats.succeeded(key);
         return result;
       } catch (error) {

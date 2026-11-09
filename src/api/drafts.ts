@@ -132,10 +132,11 @@ export function draftOf(read: ProjectFile[]): Draft {
   return { files, problems, ignored };
 }
 
-/** A bot's draft as a camelRun project, with the bot it is. */
+/** A bot's draft as a camelRun project, with the bot it is, and who saves it (the person camel-builder works for). */
 export class DraftProject extends Project {
   readonly bot: { id: string; name: string };
-  constructor(volume: VolumeHandle, bot: { id: string; name: string }) { super(volume); this.bot = bot; }
+  readonly by: string | undefined;
+  constructor(volume: VolumeHandle, bot: { id: string; name: string }, by?: string) { super(volume); this.bot = bot; this.by = by; }
 }
 
 /**

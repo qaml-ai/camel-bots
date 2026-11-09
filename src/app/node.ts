@@ -44,6 +44,7 @@ import { DEFAULT_REFERRALS } from "../ops/referrals-report.ts";
 import { Purchases } from "./purchases.ts";
 import { runSmoke, smokeState } from "../ops/smoke.ts";
 import { AGENT_TOOLS_PATH, agentToolsHandler } from "../api/agent-tools.ts";
+import { changesVia } from "../api/bot-changes.ts";
 import { Dispatcher, INTERNAL_SECRET_HEADER, sameSecret, type Dispatched, type PreviewRequest } from "./dispatcher.ts";
 import { PreviewRuns } from "./preview-runs.ts";
 import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
@@ -865,8 +866,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
+      // /camel add and remove: changes made in Discord (src/api/bot-changes.ts).
       add: async (user, bot, guild, channel) => {
-        await bots.add(user, bot, guild, channel);
+        await changesVia("discord", () => bots.add(user, bot, guild, channel));
         // camel-builder isn't waiting on this add: its hello (if any) is offered in /camel add's private answer.
         const hello = await hellos.offerHere(user, bot).catch(error => {
           console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
@@ -875,7 +877,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         return hello ? { hello } : {};
       },
       inChannel: (guild, channel) => bots.inChannel(guild, channel),
-      remove: (bot, guild, channel) => bots.unbind(bot, guild, channel),
+      remove: (bot, guild, channel, by) => changesVia("discord", () => bots.unbind(bot, guild, channel, by)),
       appInstallUrl, permissions: (bot, on) => bots.permissions(bot, on), serverPermissions: (guild, bot) => bots.serverPermissions(guild, bot),
       sharedAppId: config.discord.applicationId, publicUrl: config.web.publicUrl,
     };

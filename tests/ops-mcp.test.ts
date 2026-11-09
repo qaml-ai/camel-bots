@@ -314,11 +314,18 @@ test("the tools: read-only, their schemas, and rows a dashboard charts", async (
   const init = JSON.parse((await rpc("/ops/mcp", access_token, "initialize", { protocolVersion: "2025-06-18" })).text).result;
   assert.equal(init.serverInfo.name, "camelbots-ops");
   const { tools } = JSON.parse((await rpc("/ops/mcp", access_token, "tools/list")).text).result;
-  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code"]);
+  assert.deepEqual(tools.map((tool: any) => tool.name), [...OPS_TOOL_NAMES, "bot_code", "bot_changes"]);
   for (const tool of tools) {
     assert.deepEqual([tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint], [true, false, false], tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
   }
+  // bot_changes (/ops/mcp only, src/api/bot-changes.ts): a bot's by its name, with who and the detail in words; a bot
+  // it can't name, or neither a bot nor a person, is the error.
+  await db.query("insert into bot_changes (bot, person, via, kind, detail) values ('b00000000000000e1', $1, 'web', 'renamed', $2)", [EVE.id, JSON.stringify({ name: { from: "moji", to: "mochi" } })]);
+  const changed = (await call(access_token, "bot_changes", { bot: "mochi" })).structuredContent.rows;
+  assert.deepEqual(changed.map((change: any) => [change.bot, change.person, change.via, change.kind, change.summary]), [["b00000000000000e1", EVE.id, "web", "renamed", 'name: "moji" → "mochi"']]);
+  assert.equal((await call(access_token, "bot_changes", {})).isError, true);
+  assert.equal((await call(access_token, "bot_changes", { bot: "nobody" })).isError, true);
   const schema = (name: string) => tools.find((tool: any) => tool.name === name).inputSchema;
   assert.deepEqual(schema("events_hourly").properties.hours, { type: "integer", minimum: 1, maximum: 168, default: 72, description: schema("events_hourly").properties.hours.description });
   assert.deepEqual(schema("events_hourly").properties.days, { type: "integer", minimum: 1, maximum: 90, default: 30, description: schema("events_hourly").properties.days.description });

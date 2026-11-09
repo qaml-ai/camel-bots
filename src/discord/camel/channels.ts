@@ -34,9 +34,9 @@ export interface ChannelBots {
   /**
    * Take the bot out of that channel only (or of every channel, ALL_CHANNELS). Returns the server's channels it is
    * still in: with none, it is out of the server (on the shared app, its commands there go), but the app it runs on
-   * stays a member there.
+   * stays a member there. `by`: who ran /camel remove (the change log's, src/api/bot-changes.ts).
    */
-  remove(bot: string, guild: Snowflake, channel: Snowflake | typeof ALL_CHANNELS): Promise<Snowflake[]>;
+  remove(bot: string, guild: Snowflake, channel: Snowflake | typeof ALL_CHANNELS, by?: Snowflake): Promise<Snowflake[]>;
   /** The link that adds a Discord app (a bot's own, or the shared one) to the server, or grants it `permissions` there. */
   appInstallUrl(app: Snowflake, guild: Snowflake, permissions?: bigint): string;
   /** The permissions a bot asks its servers for (its manifest's: botPermissions). */
@@ -171,10 +171,10 @@ export function removeCommand(bots: ChannelBots): CamelSubcommand {
         if ((invocation.permissions! & MANAGES_SERVER) === 0n) {
           return `${bot.name} hears every channel in this server, so it can't leave this one alone. Someone with Manage Server can take it out of the server with \`/camel remove\`; or keep it out of this channel by denying its app View Channel in the channel's permissions.`;
         }
-        await bots.remove(bot.id, place.guild, ALL_CHANNELS);
+        await bots.remove(bot.id, place.guild, ALL_CHANNELS, invocation.user.id);
         return `${bot.name} heard every channel in this server; it's out of the server now. ${bot.app ? `Its own Discord app, ${bot.app},` : "camelBot"} stays in the server.`;
       }
-      const still = await bots.remove(bot.id, place.guild, place.channel);
+      const still = await bots.remove(bot.id, place.guild, place.channel, invocation.user.id);
       if (still.length) return `${bot.name} left <#${place.channel}>. It's still in its other channels in this server.`;
       // Its last channel here: the member it shows as stays (camelBot, which every camel bot on the shared app is, or
       // its own app), since nothing here takes an app out of a server.

@@ -179,6 +179,16 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
           if (ids.length > 1) return json({ error: `${ids.length} bots are named ${arg}: ask by id`, matches: ids }, 409);
           return json({ bot: await Q.bot(db, ids[0]) });
         }
+        // Who changed what on a bot (src/api/bot-changes.ts): /ops/changes/<bot id or name>, or ?by=<user> across bots;
+        // limit (50, 500 at most), before (a change's id, to page).
+        case "changes": {
+          const limit = Number(query.get("limit") ?? 50);
+          if (!Number.isInteger(limit) || limit < 1 || limit > 500) return json({ error: "limit must be an integer from 1 to 500" }, 400);
+          const before = query.has("before") ? Number(query.get("before")) : undefined;
+          if (before !== undefined && !Number.isSafeInteger(before)) return json({ error: "before: a change's id" }, 400);
+          const found = await Q.changes(db, { bot: arg || undefined, by: query.get("by") || undefined, limit, before });
+          return "error" in found ? json({ error: found.error, ...(found.matches ? { matches: found.matches } : {}) }, found.status) : json(found);
+        }
         case "errors": return json(await Q.errors(db, Q.sinceSeconds(query.get("since"), "1h")));
         case "fetch_hosts": {
           const days = Number(query.get("days") ?? 7);

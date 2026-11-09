@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import { ApiError, notFound } from "./http.ts";
+import { recordChange } from "./bot-changes.ts";
 
 /**
  * Shared bots: an owner invites editors by Discord username. Each link works once, for that signed-in username;
@@ -155,6 +156,7 @@ export class Sharing {
     });
     if (made) {
       console.log(JSON.stringify({ type: "bot_shared", bot, owner: person }));
+      await recordChange(this.db, bot, person, "shared");
       await this.hooks.shared?.(bot, person).catch(error => console.error(JSON.stringify({ type: "bot_shared_hook_failed", bot, error: (error as Error).message })));
     }
     return this.view(person, bot);
@@ -174,6 +176,7 @@ export class Sharing {
     });
     if (removed) {
       console.log(JSON.stringify({ type: "bot_unshared", bot, owner: person, collaborators: removed.length }));
+      await recordChange(this.db, bot, person, "unshared", { editors: removed.length });
       await this.hooks.unshared?.(bot, person, removed).catch(error => console.error(JSON.stringify({ type: "bot_unshared_hook_failed", bot, error: (error as Error).message })));
     }
     return this.view(person, bot);
@@ -204,6 +207,7 @@ export class Sharing {
       return { id: row!.id, username, createdAt: row!.created_at.toISOString(), expiresAt: row!.expires_at.toISOString(), ended: false };
     });
     console.log(JSON.stringify({ type: "bot_invite_made", bot, owner: person, days }));
+    await recordChange(this.db, bot, person, "invite_made", { invite: invite.id, username: invite.username, days });
     return { url: new URL(`${INVITE_PATH}${token}`, this.publicUrl).toString(), expiresAt: invite.expiresAt, invite };
   }
 
@@ -215,6 +219,7 @@ export class Sharing {
         where bot = $1 and id = $2 and revoked_at is null and used_at is null`, [bot, inviteId]);
       if (!rowCount) throw notFound("No such invite");
     });
+    await recordChange(this.db, bot, person, "invite_cancelled", { invite: inviteId });
     return this.view(person, bot);
   }
 
@@ -278,9 +283,14 @@ export class Sharing {
     });
     if (made) {
       console.log(JSON.stringify({ type: "bot_shared", bot, owner }));
+      // Turned on by this person's join, the first, of the owner's invite.
+      await recordChange(this.db, bot, person, "shared", { firstJoin: true });
       await this.hooks.shared?.(bot, owner).catch(error => console.error(JSON.stringify({ type: "bot_shared_hook_failed", bot, error: (error as Error).message })));
     }
-    if (joined) console.log(JSON.stringify({ type: "bot_joined", bot, person, invite }));
+    if (joined) {
+      console.log(JSON.stringify({ type: "bot_joined", bot, person, invite }));
+      await recordChange(this.db, bot, person, "editor_joined", { invite });
+    }
     return this.view(person, bot);
   }
 
@@ -299,9 +309,11 @@ export class Sharing {
       return { owner: access.owner, unshared };
     });
     console.log(JSON.stringify({ type: "bot_collaborator_removed", bot, person: who, by: person }));
+    await recordChange(this.db, bot, person, who === person ? "editor_left" : "editor_removed", who === person ? null : { editor: who });
     await this.hooks.removed?.(bot, who).catch(error => console.error(JSON.stringify({ type: "bot_removed_hook_failed", bot, error: (error as Error).message })));
     if (unshared) {
       console.log(JSON.stringify({ type: "bot_unshared", bot, owner, collaborators: 0, why: "last_editor_left" }));
+      await recordChange(this.db, bot, person, "unshared", { lastEditorLeft: true });
       await this.hooks.unshared?.(bot, owner, []).catch(error => console.error(JSON.stringify({ type: "bot_unshared_hook_failed", bot, error: (error as Error).message })));
     }
   }

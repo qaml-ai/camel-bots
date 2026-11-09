@@ -5,6 +5,7 @@ import type { Mailer } from "../api/issue-reports.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import { providerRefusal } from "../app/refusal.ts";
 import { clip, forgetEventMembers, opsEvent, pruneBotLogs, pruneOpsEvents } from "./events.ts";
+import { pruneBotChanges } from "../api/bot-changes.ts";
 import { backfillBuilderHistory, rollUpBots, type BackfillResult } from "./activity.ts";
 import { pruneHealAttempts, prunePayloads } from "./heal.ts";
 import { pruneFetchHosts } from "./fetch-hosts.ts";
@@ -1860,6 +1861,7 @@ export class OpsWatcher {
       this.prunedAt = Date.now();
       await pruneFetchHosts(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_prune_failed", error: (error as Error).message })));
       await pruneOpsEvents(db).catch(error => console.error(JSON.stringify({ type: "ops_events_prune_failed", error: (error as Error).message })));
+      await pruneBotChanges(db).catch(error => console.error(JSON.stringify({ type: "bot_changes_prune_failed", error: (error as Error).message })));
       await prunePayloads(db).catch(error => console.error(JSON.stringify({ type: "event_payloads_prune_failed", error: (error as Error).message })));
       await pruneHealAttempts(db).catch(error => console.error(JSON.stringify({ type: "heal_attempts_prune_failed", error: (error as Error).message })));
       await pruneBotLogs(db)

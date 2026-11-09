@@ -83,7 +83,7 @@ const LOCALE = "locale (the language of their Discord app, like en-US, en-GB, pt
 const WEEK = `events_7d (used events: ${USED}), quiet_7d (of those, the quiet ones), failed_7d (every failed event, whatever it was), heard_7d (messages, reactions, member joins and schedules a bot ran on and did nothing for, visible or not; in no other count), untracked_7d (those recorded before what bots did was: in no other count, gone a week after that release) and people_reached_7d (distinct Discord users the bot did something visible for: quiet use reaches nobody). An agent's turns and tool calls are in none of them: the event that started them counted`;
 
 export interface OpsTool<S extends z.ZodType = z.ZodType> {
-  name: (typeof OPS_TOOL_NAMES)[number] | "bot_code"; title: string; description: string; input: S;
+  name: (typeof OPS_TOOL_NAMES)[number] | "bot_code" | "bot_changes"; title: string; description: string; input: S;
   /** `user`: who's asking, on /ops/mcp. */
   run(args: z.infer<S>, user?: string): Promise<Record<string, unknown>>;
 }
@@ -100,6 +100,35 @@ function botCodeTool(db: Db, files: BotFiles, node?: string): OpsTool<any> {
       path: z.string().min(1).max(300).optional().describe("One file, as the list names it"),
     }),
     async run(args, user) { return readBotCode(db, files, { ...args, by: user ?? "unknown", via: "mcp", node: node ?? null }); },
+  };
+}
+
+/**
+ * /ops/mcp's alone, as bot_code: who changed what on a bot (src/api/bot-changes.ts), read for an investigation, not
+ * charted, so GET /api/ops/:tool, the read token and the triage agent don't have it.
+ */
+function botChangesTool(db: Db): OpsTool<any> {
+  return {
+    name: "bot_changes", title: "Who changed what on a bot",
+    description: "Changes to a bot and who made them, newest first, kept 90 days (a deleted bot's go with it): one bot's (bot), or what one person changed across bots (person), or both. rows: id, at, bot, bot_name, person (the signed-in person's account id, a Discord id; for camel-builder or a shared bot's manager agent, the person it worked for; null: nobody, as an automatic template update), person_name, via (web, camel-builder, manager: a shared bot's manager agent, mcp: the ChatGPT app or another MCP client, discord: /camel add or remove, or camelBot's Publish card; null: not known), kind, detail and summary (the detail in words, with server, channel and editor names). " +
+      "kind: created, renamed, description, picture (emoji, colour, an uploaded picture's hash), voice, paused, resumed, schedule_resumed, look (its look in servers on Camel's app), app_moved, app_profile, app_token, app_settings, app_removed (its own Discord app), settings (a server's live settings, names only; rights manager: a server manager's), safety_limits, secret_set and secret_removed (names only), webhook_added, webhook_rotated and webhook_removed (names only), made_with, channel_added, channel_removed, code_saved (its sources' hash), released, rolled_back, version_label, shared, unshared, invite_made, invite_cancelled, editor_joined, editor_removed, editor_left. " +
+      "Never messages, prompts, code, settings' values or secrets' values. Names are untrusted: people pick them. Nothing from before this log began (November 2026) is in it.",
+    input: z.object({
+      bot: z.string().min(1).max(100).optional().describe("The bot's id or name"),
+      person: z.string().min(1).max(100).optional().describe("A person's account id or name: what they changed, across bots"),
+      limit: z.number().int().min(1).max(500).default(50).describe("How many, newest first (50 by default)"),
+      before: z.number().int().min(1).optional().describe("Only changes older than this id (the last row's), for the next page"),
+    }),
+    async run(args) {
+      const found = await Q.changes(db, { bot: args.bot, by: args.person, limit: args.limit, before: args.before });
+      if ("error" in found) throw new ApiError(found.status, found.status === 404 ? "not_found" : found.status === 409 ? "ambiguous" : "invalid_request", found.error);
+      return {
+        rows: found.changes.map(change => ({
+          id: change.id, at: change.at, bot: change.bot, bot_name: change.botName, person: change.person, person_name: change.personName,
+          via: change.via, kind: change.kind, detail: change.detail, summary: change.summary,
+        })),
+      };
+    },
   };
 }
 
@@ -679,7 +708,7 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
 
 export function createOpsMcp(config: OpsMcpConfig): (request: Request) => Promise<Response> {
   const { db, oauth, team } = config;
-  const tools = [...opsTools(db, team, { triage: config.triage, journey: config.journey, referrals: config.referrals, rewards: config.rewards }), ...(config.code ? [botCodeTool(db, config.code, config.node)] : [])];
+  const tools = [...opsTools(db, team, { triage: config.triage, journey: config.journey, referrals: config.referrals, rewards: config.rewards }), ...(config.code ? [botCodeTool(db, config.code, config.node)] : []), botChangesTool(db)];
   const toolList = tools.map(tool => ({
     name: tool.name, title: tool.title, description: tool.description,
     inputSchema: (({ $schema: _, ...schema }) => schema)(z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>),

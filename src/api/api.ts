@@ -10,6 +10,7 @@ import type { Referrals } from "../app/referrals.ts";
 import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
+import { changesVia } from "./bot-changes.ts";
 import { addLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
 import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
@@ -1133,12 +1134,28 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("PUT", "/api/apps/:app/token", async (request, params, context) =>
     app(await bots.replaceAppToken(signedIn(context).user.id, params.app, (await body(request, S.AppToken)).token)));
   // Its OAuth2 client secret, for Add to Discord in one Discord screen (checked with Discord; sealed; never sent back).
-  route("PUT", "/api/apps/:app/client-secret", async (request, params, context) =>
-    app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, (await body(request, S.AppClientSecret)).secret)));
-  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => app(await appsOn().setClientSecret(signedIn(context).user.id, params.app, null)));
+  /** An own app's setting changed, in the change log of the bot it runs (src/api/bot-changes.ts): never a secret. */
+  const appChanged = async <R extends { bot: string | null; applicationId: string }>(user: string, record: R, detail: Record<string, unknown>) => {
+    if (record.bot) await bots.changed(record.bot, user, "app_settings", { app: record.applicationId, ...detail });
+    return record;
+  };
+  route("PUT", "/api/apps/:app/client-secret", async (request, params, context) => {
+    const user = signedIn(context).user.id;
+    return app(await appChanged(user, await appsOn().setClientSecret(user, params.app, (await body(request, S.AppClientSecret)).secret), { clientSecret: "set" }));
+  });
+  route("DELETE", "/api/apps/:app/client-secret", async (_request, params, context) => {
+    const user = signedIn(context).user.id;
+    return app(await appChanged(user, await appsOn().setClientSecret(user, params.app, null), { clientSecret: "removed" }));
+  });
   route("POST", "/api/apps/:app/refresh", async (_request, params, context) => app(await bots.refreshApp(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => app(await appsOn().enableMessageContent(signedIn(context).user.id, params.app)));
-  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => app(await appsOn().enableServerMembers(signedIn(context).user.id, params.app)));
+  route("POST", "/api/apps/:app/message-content", async (_request, params, context) => {
+    const user = signedIn(context).user.id;
+    return app(await appChanged(user, await appsOn().enableMessageContent(user, params.app), { messageContent: "on" }));
+  });
+  route("POST", "/api/apps/:app/server-members", async (_request, params, context) => {
+    const user = signedIn(context).user.id;
+    return app(await appChanged(user, await appsOn().enableServerMembers(user, params.app), { serverMembers: "on" }));
+  });
   route("GET", "/api/apps/:app/guilds", async (_request, params, context) => json(await appsOn().botGuilds(signedIn(context).user.id, params.app)));
   route("DELETE", "/api/apps/:app", async (_request, params, context) => {
     await bots.removeApp(signedIn(context).user.id, params.app);
@@ -1156,13 +1173,24 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.Bot, await oneBot(user, await bots.create(user, await body(request, S.CreateBot))), 201);
   });
   route("GET", "/api/bots/:id/webhooks", async (_request, params, context) => ok(S.Webhook.array(), await bots.webhooks.list((await owned(context, params)).bot)));
+  // A webhook's change is recorded by its name, never its URL (which holds its token).
   route("POST", "/api/bots/:id/webhooks", async (request, params, context) => {
-    const bot = (await owned(context, params)).bot;
-    return ok(S.Webhook, await bots.webhooks.create(bot, (await body(request, S.NewWebhook)).name));
+    const { session, bot } = await owned(context, params);
+    const { name } = await body(request, S.NewWebhook);
+    const made = await bots.webhooks.create(bot, name);
+    await bots.changed(bot, session.user.id, "webhook_added", { name });
+    return ok(S.Webhook, made);
   });
-  route("POST", "/api/bots/:id/webhooks/:name/rotate", async (_request, params, context) => ok(S.Webhook, await bots.webhooks.rotate((await owned(context, params)).bot, params.name)));
+  route("POST", "/api/bots/:id/webhooks/:name/rotate", async (_request, params, context) => {
+    const { session, bot } = await owned(context, params);
+    const rotated = await bots.webhooks.rotate(bot, params.name);
+    await bots.changed(bot, session.user.id, "webhook_rotated", { name: params.name });
+    return ok(S.Webhook, rotated);
+  });
   route("DELETE", "/api/bots/:id/webhooks/:name", async (_request, params, context) => {
-    await bots.webhooks.remove((await owned(context, params)).bot, params.name);
+    const { session, bot } = await owned(context, params);
+    await bots.webhooks.remove(bot, params.name);
+    await bots.changed(bot, session.user.id, "webhook_removed", { name: params.name });
     return new Response(null, { status: 204 });
   });
   route("GET", "/api/bots/:id", async (_request, params, context) => {
@@ -1333,8 +1361,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { version, label } = await body(request, S.Release);
     return ok(S.Version, await bots.release(bot, version, session.user.id, undefined, label));
   });
-  route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) =>
-    ok(S.Version, await bots.labelVersion((await worked(context, params)).bot, versionOf(params), (await body(request, S.VersionLabel)).label)));
+  route("PATCH", "/api/bots/:id/versions/:version", async (request, params, context) => {
+    const { session, bot } = await worked(context, params);
+    return ok(S.Version, await bots.labelVersion(bot, versionOf(params), (await body(request, S.VersionLabel)).label, session.user.id));
+  });
   route("GET", "/api/bots/:id/versions/:version/files", async (_request, params, context) =>
     json(await bots.versionFiles((await worked(context, params)).bot, versionOf(params))));
   route("GET", "/api/bots/:id/versions/:version/files/*path", async (_request, params, context) =>
@@ -1388,7 +1418,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const channelId = "channelId" in input ? input.channelId : ALL_CHANNELS;
     // Every channel too: only someone who manages the server (as for any channel here).
     await managedGuild(session, guildId);
-    const added = await bots.bind(bot, guildId, channelId);
+    const added = await bots.bind(bot, guildId, channelId, { by: session.user.id });
     // camel-builder's request_install sends a bot Discord's one screen can't take here: its card settles with this.
     const resumed = await config.builder?.pickedHere(session.user.id, bot, guildId, channelId).catch(error => {
       console.error(JSON.stringify({ type: "install_failed", stage: "request_answer", bot, error: (error as Error).message }));
@@ -1423,8 +1453,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   // `channel` "all": out of every channel of the server, where it hears all of them.
   route("DELETE", "/api/bots/:id/bindings/:guild/:channel", async (_request, params, context) => {
-    const { bot } = await worked(context, params);
-    await bots.unbind(bot, params.guild, params.channel);
+    const { session, bot } = await worked(context, params);
+    await bots.unbind(bot, params.guild, params.channel, session.user.id);
     return new Response(null, { status: 204 });
   });
 
@@ -1538,7 +1568,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       // The builder's tools: camelRun calls them with its identity tokens, which serveTools checks.
       if (path === "/builder/mcp") return await (await builder().toolServer())(request);
       // The MCP endpoint and its OAuth server, with their own checks (bearer tokens; the pages' same-origin forms).
-      if (mcp && path === "/mcp") return await mcp(request);
+      if (mcp && path === "/mcp") return await changesVia("mcp", () => mcp(request));
       const oauthAnswer = config.mcp && await config.mcp.oauth.handle(request);
       if (oauthAnswer) return oauthAnswer;
       // The app directory's domain check: a public token, answered as plain text.
@@ -1587,8 +1617,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         return await found.route.handler(request, found.params, context);
       };
       // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
-      // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once).
-      return request.method === "GET" && path.startsWith("/api/") ? await retrying(handle) : await handle();
+      // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once). What its routes change on a
+      // bot is recorded as made on the web (src/api/bot-changes.ts).
+      return await changesVia("web", () => request.method === "GET" && path.startsWith("/api/") ? retrying(handle) : handle());
     } catch (error) {
       if (error instanceof ApiError) return errorResponse(error);
       if (error instanceof AppError || error instanceof ProfileError) return errorResponse(new ApiError(error.status, error.code, error.message));
