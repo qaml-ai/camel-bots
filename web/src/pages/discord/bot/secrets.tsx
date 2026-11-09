@@ -53,7 +53,7 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
         </ul>
       ) : null}
       {editing ? (
-        <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} initialInBody={list.find(secret => secret.name === editing.name)?.inBody ?? askedInBody ?? false} initialHosts={list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? (asked === editing.name ? askedHosts ?? "" : "")} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} />
+        secrets.data ? <SecretForm key={editing.name} bot={bot} name={editing.name} fixed={editing.fixed} preserveUnboundHosts={list.some(secret => secret.name === editing.name && secret.hosts === null) && !(asked === editing.name && askedHosts !== undefined)} initialInBody={(asked === editing.name ? askedInBody : undefined) ?? list.find(secret => secret.name === editing.name)?.inBody ?? false} initialHosts={(asked === editing.name ? askedHosts : undefined) ?? list.find(secret => secret.name === editing.name)?.hosts?.join(", ") ?? ""} replacing={list.some((secret) => secret.name === editing.name)} onDone={() => setEditing(null)} /> : null
       ) : (
         <div>
           <Button variant="grey" className={small} disabled={!secrets.data || full} title={full ? translateMessage("{value1} has {value2} secrets, the most a bot can have", { value1: bot.name, value2: secrets.data?.max }) : undefined} onClick={() => setEditing({ name: "", fixed: false })}>
@@ -99,7 +99,7 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
   );
 }
 
-function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, replacing, onDone }: { bot: Bot; name: string; initialHosts: string; initialInBody: boolean; fixed: boolean; replacing: boolean; onDone: () => void }) {
+function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, preserveUnboundHosts, replacing, onDone }: { bot: Bot; name: string; initialHosts: string; initialInBody: boolean; preserveUnboundHosts: boolean; fixed: boolean; replacing: boolean; onDone: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
   const { t } = useI18n();
   const client = useQueryClient();
@@ -117,7 +117,7 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, repl
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => (fixed ? valueRef.current : nameRef.current)?.focus(), [fixed]);
   const save = useMutation({
-    mutationFn: () => api.setBotSecret(bot.id, name, value || undefined, hosts, inBody),
+    mutationFn: () => api.setBotSecret(bot.id, name, value || undefined, preserveUnboundHosts && !hostText.trim() ? undefined : hosts, inBody),
     onSuccess: (saved) => {
       void client.invalidateQueries({ queryKey: keys.secrets(bot.id) });
       setValue("");

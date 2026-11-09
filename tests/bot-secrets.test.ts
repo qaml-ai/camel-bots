@@ -163,24 +163,49 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   // camel-builder sees names only.
   const bots = (await call("list_bots", {})).value.bots as Array<{ id: string; secrets?: string[] }>;
   assert.deepEqual(bots.find(entry => entry.id === bot)?.secrets, ["STRIPE_KEY"]);
-  // One set already is done at once; another is asked for with a card to the bot's page.
-  // Omitted policy preserves a legacy binding, including when only body permission changes.
+  // An unchanged existing secret is done, but any policy change waits for its owner.
   await pool().query("update bot_secrets set hosts = null where bot = $1 and name = 'STRIPE_KEY'", [bot]);
   assert.deepEqual((await call("request_bot_secret", { bot, name: "STRIPE_KEY" }, { key: "s-legacy" })).value, { done: true, name: "STRIPE_KEY" });
-  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, null);
-  await call("request_bot_secret", { bot, name: "STRIPE_KEY", inBody: true }, { key: "s-body-only" });
-  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, null);
-  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.inBody, true);
-  assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["api.example"], name: "STRIPE_KEY" }, { key: "s-0" })).value, { done: true, name: "STRIPE_KEY" });
-  assert.deepEqual((await call("request_bot_secret", { bot, hosts: ["api.example", "api.stripe.com"], inBody: true, name: "STRIPE_KEY" }, { key: "s-policy" })).value, { done: true, name: "STRIPE_KEY" });
-  assert.deepEqual((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, ["api.example", "api.stripe.com"]);
-  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.inBody, true);
+  const policy = async () => (await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")!;
+  const bodyArgs = { bot, name: "STRIPE_KEY", inBody: true };
+  const bodyCard = await call("request_bot_secret", bodyArgs, { key: "s-body-only" });
+  assert.equal(bodyCard.asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=STRIPE_KEY&inBody=true`);
+  assert.equal((await policy()).hosts, null);
+  assert.equal((await policy()).inBody, false);
+  assert.deepEqual((await call("request_bot_secret", bodyArgs, { key: "s-body-only", answer: { action: "decline" } })).value, { done: false, reason: "The person chose not to add it now" });
+  assert.equal((await policy()).inBody, false);
+  // Replacing a value with policy omitted keeps the legacy host policy too.
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { value: KEY })).status, 200);
+  assert.equal((await policy()).hosts, null);
+  assert.equal((await policy()).inBody, false);
+
+  const hostArgs = { bot, name: "STRIPE_KEY", hosts: ["api.example", "api.stripe.com"], inBody: true };
+  const hostCard = await call("request_bot_secret", hostArgs, { key: "s-policy" });
+  assert.equal(hostCard.asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=STRIPE_KEY&hosts=api.example%2Capi.stripe.com&inBody=true`);
+  assert.equal((await policy()).hosts, null);
+  assert.equal((await policy()).inBody, false);
+  // An accept alone cannot apply policy; only the owner API can save it.
+  assert.match((await call("request_bot_secret", hostArgs, { key: "s-policy-unsaved", answer: { action: "accept" } })).value, /wasn't added/);
+  assert.equal((await policy()).hosts, null);
+  const policyInput = camelRun.ask(identity.agent, { kind: "url", message: hostCard.asked!.message, detail: { url: hostCard.asked!.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: hostArgs.hosts, inBody: true })).status, 200);
+  assert.equal(policyInput.state, "answered");
+  assert.deepEqual((await call("request_bot_secret", hostArgs, { key: "s-policy", answer: { action: "accept" } })).value, { done: true, name: "STRIPE_KEY" });
+  assert.deepEqual((await policy()).hosts, hostArgs.hosts);
+  assert.equal((await policy()).inBody, true);
   assert.equal((await store.values(bot, ["STRIPE_KEY"])).STRIPE_KEY, KEY);
-  // Requesting a replacement also applies the supplied hosts before opening its form.
-  assert.ok((await call("request_bot_secret", { bot, name: "STRIPE_KEY", replace: true, hosts: ["api.stripe.com"], inBody: false }, { key: "s-replace-policy" })).asked);
-  assert.deepEqual((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, ["api.stripe.com"]);
-  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.inBody, false);
-  await call("request_bot_secret", { bot, name: "STRIPE_KEY", hosts: ["api.example", "api.stripe.com"] }, { key: "s-reset-policy" });
+  assert.deepEqual((await call("request_bot_secret", { bot, name: "STRIPE_KEY", hosts: [...hostArgs.hosts].reverse(), inBody: true }, { key: "s-same" })).value, { done: true, name: "STRIPE_KEY" });
+
+  // A replacement also leaves the saved policy intact until the owner saves the card.
+  const replaceArgs = { bot, name: "STRIPE_KEY", replace: true, hosts: ["api.example"], inBody: false };
+  const replaceCard = await call("request_bot_secret", replaceArgs, { key: "s-replace-policy" });
+  assert.equal(replaceCard.asked?.url, `${publicUrl}/bots/${bot}?tab=settings&secret=STRIPE_KEY&hosts=api.example&inBody=false`);
+  assert.deepEqual((await policy()).hosts, hostArgs.hosts);
+  assert.equal((await policy()).inBody, true);
+  assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/STRIPE_KEY`, { hosts: replaceArgs.hosts, inBody: false })).status, 200);
+  assert.deepEqual((await call("request_bot_secret", replaceArgs, { key: "s-replace-policy", answer: { action: "accept" } })).value, { done: true, name: "STRIPE_KEY" });
+  assert.deepEqual((await policy()).hosts, ["api.example"]);
+  assert.equal((await policy()).inBody, false);
   // HMAC/platform secrets need no hosts, including custom names.
   for (const name of ["GITHUB_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET", "ROBLOX_GAME_SECRET", "ROBLOX_API_KEY", "ERLC_SERVER_KEY", "CUSTOM_SIGNING_KEY"]) {
     assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/${name}`, { value: "signing-key" })).status, 200);

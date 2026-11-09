@@ -48,10 +48,10 @@ export function secretNameProblem(name: string): string | null {
 export interface SecretListing { name: string; hosts: string[] | null; inBody: boolean; updatedAt: string }
 
 /** The bot's page with its Secrets open on `name` (web/src/router.tsx: `tab=settings&secret=`), where the owner adds it. */
-export const secretPageUrl = (publicUrl: string, bot: string, name: string, hosts?: string[], inBody = false) => {
+export const secretPageUrl = (publicUrl: string, bot: string, name: string, hosts?: string[], inBody?: boolean) => {
   const url = new URL(`/bots/${encodeURIComponent(bot)}?tab=settings&secret=${encodeURIComponent(name)}`, publicUrl);
   if (hosts) url.searchParams.set("hosts", hosts.join(","));
-  if (inBody) url.searchParams.set("inBody", "true");
+  if (inBody !== undefined) url.searchParams.set("inBody", String(inBody));
   return url.toString();
 };
 
@@ -116,8 +116,10 @@ export class BotSecrets {
       insert into bot_secrets (bot, name, sealed, hosts, in_body)
       select $1, $2, $3, $5, $6 where exists (select 1 from bot_secrets where bot = $1 and name = $2)
         or (select count(*) from bot_secrets where bot = $1) < $4
-      on conflict (bot, name) do update set sealed = excluded.sealed, hosts = excluded.hosts, in_body = excluded.in_body, updated_at = now()
-      returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts ?? [], inBody ?? false]);
+      on conflict (bot, name) do update set sealed = excluded.sealed,
+        hosts = case when $7 then excluded.hosts else bot_secrets.hosts end,
+        in_body = case when $8 then excluded.in_body else bot_secrets.in_body end, updated_at = now()
+      returning name, hosts, in_body, updated_at`, [bot, name, sealed, SECRET_LIMITS.count, hosts ?? [], inBody ?? false, hosts !== undefined, inBody !== undefined]);
     if (!row) {
       limitHit("secrets", bot, null, SECRET_LIMITS.count);
       throw new SecretError("too_many", `A bot has ${SECRET_LIMITS.count} secrets at most: remove one it doesn't use first`);

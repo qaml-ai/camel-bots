@@ -1923,7 +1923,7 @@ export class Builder {
   /**
    * request_bot_secret: a card (a link in a DM) to the bot's page, where the owner adds the secret: its value goes to
    * camel bots only (sealed), never the chat or the model. The page answers the call once it is set (secretAdded); the
-   * call made again says so. One set already is done at once, unless `replace` asks for a new value.
+   * call made again says so. A new value or changed host/body policy needs the owner to save the form.
    */
   private async requestBotSecret(caller: { owner: string; agent: string }, args: { bot: string; name: string; hosts?: string[] | undefined; inBody?: boolean | undefined; replace?: boolean | undefined }, context: ToolContext) {
     const { bots } = this.config;
@@ -1934,19 +1934,18 @@ export class Builder {
     await this.ownerOnly(caller.owner, found, "add or change its secrets");
     const { secrets, available, max } = await bots.secrets(caller.owner, found.id);
     if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
-    const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
-    if (secrets.some(secret => secret.name === args.name)) {
-      if (args.hosts !== undefined || args.inBody !== undefined) {
-        await bots.setSecret(caller.owner, found.id, args.name, undefined, args.hosts === undefined ? undefined : hosts, args.inBody);
-      }
-      if (!args.replace) return { done: true, name: args.name };
-    }
-    if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
+    const matchesPolicy = (secret: typeof secrets[number]) =>
+      (args.hosts === undefined || secret.hosts !== null && secret.hosts.length === hosts.length && hosts.every(host => secret.hosts!.includes(host))) &&
+      (args.inBody === undefined || secret.inBody === args.inBody);
+    const existing = secrets.find(secret => secret.name === args.name);
+    if (existing && !args.replace && matchesPolicy(existing)) return { done: true, name: args.name };
+    if (!existing && secrets.length >= max) {
       throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
     }
-    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name, hosts, args.inBody), `Add ${args.name} for @${found.name}`);
-    if (await set()) return { done: true, name: args.name };
+    const accepted = await context.requireUrl(secretPageUrl(this.config.publicUrl, found.id, args.name, args.hosts === undefined ? undefined : hosts, args.inBody), `Add ${args.name} for @${found.name}`);
     if (!accepted) return { done: false, reason: "The person chose not to add it now" };
+    const saved = (await bots.secrets(caller.owner, found.id)).secrets.find(secret => secret.name === args.name);
+    if (saved && matchesPolicy(saved)) return { done: true, name: args.name };
     throw new Error(`${args.name} wasn't added: the person closed the card first`);
   }
 

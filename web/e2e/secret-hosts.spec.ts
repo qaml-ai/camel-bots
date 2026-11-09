@@ -54,3 +54,45 @@ test("custom HMAC secrets can be saved without hosts", async ({ page }) => {
   const item = page.locator("li").filter({ has: page.locator("code", { hasText: "CUSTOM_HMAC" }) });
   await expect(item).toContainText("HMAC or platform use only");
 });
+
+
+test("an existing secret's requested policy is shown and only saved by its owner", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings&secret=STRIPE_KEY&hosts=api.stripe.com&inBody=true");
+  await page.getByLabel("Value", { exact: true }).fill("private-test-key");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.goto("/bots/bot_mochi?fast&tab=settings&secret=STRIPE_KEY&hosts=api.example.com&inBody=false");
+  const hosts = page.getByRole("textbox", { name: "Hosts (comma-separated)" });
+  const body = page.getByRole("checkbox", { name: "Allow in request body" });
+  await expect(hosts).toHaveValue("api.example.com");
+  await expect(body).not.toBeChecked();
+  const stored = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("camel-bots:mock")!).bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi"));
+  expect((await stored()).secretHosts.STRIPE_KEY).toEqual(["api.stripe.com"]);
+  expect((await stored()).secretInBody.STRIPE_KEY).toBe(true);
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  expect((await stored()).secretHosts.STRIPE_KEY).toEqual(["api.stripe.com"]);
+  await page.goto("/bots/bot_mochi?fast&tab=settings&secret=STRIPE_KEY&hosts=api.example.com&inBody=false");
+  await expect(hosts).toHaveValue("api.example.com");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect((await stored()).secretHosts.STRIPE_KEY).toEqual(["api.example.com"]);
+  expect((await stored()).secretInBody.STRIPE_KEY).toBe(false);
+});
+
+
+test("a body-only request preserves an existing unbound secret's hosts", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings");
+  await page.evaluate(() => {
+    const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
+    const bot = state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi");
+    bot.secrets = { LEGACY_KEY: new Date().toISOString() };
+    bot.secretHosts = {};
+    bot.secretInBody = { LEGACY_KEY: true };
+    sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
+  });
+  await page.goto("/bots/bot_mochi?fast&tab=settings&secret=LEGACY_KEY&inBody=false");
+  await expect(page.getByRole("checkbox", { name: "Allow in request body" })).not.toBeChecked();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
+  const bot = await page.evaluate(() => JSON.parse(sessionStorage.getItem("camel-bots:mock")!).bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi"));
+  expect(bot.secretHosts.LEGACY_KEY).toBeUndefined();
+  expect(bot.secretInBody.LEGACY_KEY).toBe(false);
+});
