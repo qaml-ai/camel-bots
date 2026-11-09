@@ -4320,7 +4320,7 @@ export interface components {
             /** @enum {boolean} */
             canTurnOn: false;
             /** @enum {string} */
-            why: "not_live" | "own_app" | "needs_server_storage" | "name_reserved";
+            why: "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
             servers: number;
             available: boolean;
         };

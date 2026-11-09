@@ -76,7 +76,7 @@ test("The public page: the bot, what it asks for, Add to server, Report; a link 
   await page.goto("/b/demo?fast");
   await expect(page.getByRole("heading", { name: "mochi" })).toBeVisible();
   await expect(page.getByText("/mochi roll")).toBeVisible();
-  await expect(page.getByText("It also asks for Manage Messages.")).toBeVisible();
+  await expect(page.getByText("Delete messages")).toBeVisible();
   await expect(page.getByText("Discord's screen says camelBot")).toBeVisible();
   await expect(page.getByRole("link", { name: "Add to server" })).toHaveAttribute("href", "/b/demo/add");
   await expect(page.getByRole("link", { name: "Make your own bot" })).toHaveAttribute("href", "/b/demo/make");

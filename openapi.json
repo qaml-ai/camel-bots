@@ -14607,7 +14607,8 @@
                   "not_live",
                   "own_app",
                   "needs_server_storage",
-                  "name_reserved"
+                  "name_reserved",
+                  "team_blocked"
                 ]
               },
               "servers": {

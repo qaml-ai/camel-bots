@@ -128,12 +128,12 @@ test("round 2: permission aliases and bitless capabilities never expand consent"
   }
 });
 
-test("round 2: public asks are capability phrases", async () => {
+test("round 2: public asks are the released capabilities, by name (the page words them)", async () => {
   const { db } = await fixture();
   await db.query(`update bot_versions set manifest = '{"storage":"server","history":true,"members":true,"recordVoice":true,"moderation":true}'`);
   const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
   const on = await links.turnOn("mochi", OWNER), code = new URL(on.url!).pathname.split("/").at(-1)!;
-  assert.deepEqual(new Set((await links.publicBot(code)).bot.asks), new Set(["Read message history", "See the member list", "Record voice", "Ban, kick and time out members"]));
+  assert.deepEqual(new Set((await links.publicBot(code)).bot.asks), new Set(["history", "members", "recordVoice", "moderation"]));
 });
 
 test("round 2: installer ids stay private", async () => {

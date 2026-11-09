@@ -849,7 +849,7 @@ export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remo
 
 export const PublicLink = z.discriminatedUnion("canTurnOn", [
   z.object({ on: z.boolean(), url: z.string().nullable(), canTurnOn: z.literal(true), servers: z.number().int(), available: z.boolean() }),
-  z.object({ on: z.literal(false), url: z.null(), canTurnOn: z.literal(false), why: z.enum(["not_live", "own_app", "needs_server_storage", "name_reserved"]), servers: z.number().int(), available: z.boolean() }),
+  z.object({ on: z.literal(false), url: z.null(), canTurnOn: z.literal(false), why: z.enum(["not_live", "own_app", "needs_server_storage", "name_reserved", "team_blocked"]), servers: z.number().int(), available: z.boolean() }),
 ]).meta({ id: "PublicLink" });
 export const PublicServer = z.object({
   guildId: snowflake, name: z.string().nullable(), iconUrl: z.string().nullable(), members: z.number().int().nullable(),

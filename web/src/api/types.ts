@@ -644,7 +644,7 @@ export type BotInvitation = z.output<typeof botInvitationSchema>;
  * A bot's link anyone can post (src/api/public-links.ts), on Camel's app: on, with its address; or off, and either
  * ready to turn on or not yet, saying why. `servers`: the other servers it's in now (added through the link).
  */
-export const PUBLIC_LINK_WHY = ["not_live", "own_app", "needs_server_storage", "name_reserved"] as const;
+export const PUBLIC_LINK_WHY = ["not_live", "own_app", "needs_server_storage", "name_reserved", "team_blocked"] as const;
 export const publicLinkSchema = z.object({
   available: z.boolean(),
   on: z.boolean(),

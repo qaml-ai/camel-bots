@@ -68,7 +68,8 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
     },
   });
 
-  if (link.isError) return null;
+  // Couldn't read it (or a server from before links answered 404): the row as it was.
+  if (link.isError) return <>{fallback}</>;
   const found = link.data;
   if (!found) return null;
 
@@ -82,9 +83,17 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
       <ChevronRight aria-hidden className="size-3.5" />
     </button>
   );
+  // Links are off on this server for now (PUBLIC_LINKS=off): nobody can add it, but its owner can still turn its link
+  // off for good and take it out of other servers.
   if (!found.available) return <>
     {fallback}
-    {found.servers > 0 ? otherServers : null}
+    {found.servers > 0 || (found.on && owner) ? (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {found.servers > 0 ? otherServers : null}
+        {found.on && owner ? <Button variant="grey" className={cn(small, "sm:ml-auto")} disabled={turn.isPending} onClick={() => setAsking("off")}>{t("Turn off its link")}</Button> : null}
+      </div>
+    ) : null}
+    <TurnOffDialog name={bot.name} servers={found.servers} open={asking === "off"} busy={turn.isPending} onConfirm={(remove) => turn.mutate({ on: false, remove })} onClose={() => setAsking(null)} />
     <OtherServersDialog bot={bot} open={listing} onClose={() => setListing(false)} onRemoved={() => void link.refetch()} />
   </>;
 
@@ -98,11 +107,15 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
       <Block title={t("Anyone can add {name}", { name: bot.name })} line={
         found.why === "not_live" ? t("Once {name} is live, you can get a link anyone can post.", { name: bot.name })
           : found.why === "name_reserved" ? t("Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.", { name: bot.name })
+          : found.why === "team_blocked" ? t("The camelBots team turned off {name}'s link. Ask in the camelAI server if you think that's wrong.", { name: bot.name })
           : t("First, {name} needs to keep each server's data separate.", { name: bot.name })
       }>
         {found.why === "needs_server_storage" && owner ? (
           <div><Button variant="grey" className={small} onClick={ask}>{t("Ask camel-builder")}</Button></div>
         ) : null}
+        {/* Off with other servers left (the team's block, or a release that can't be public): they stay removable. */}
+        {found.servers > 0 ? <div>{otherServers}</div> : null}
+        <OtherServersDialog bot={bot} open={listing} onClose={() => setListing(false)} onRemoved={() => void link.refetch()} />
       </Block>
     );
   }

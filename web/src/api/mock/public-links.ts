@@ -60,6 +60,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     own_app: (name) => `${name} has its own app, so use that app's link.`,
     needs_server_storage: (name) => `Each server needs its own data first. Ask camel-builder to give ${name} per-server storage.`,
     name_reserved: () => "Pick a name that isn't another bot's or Discord's first.",
+    team_blocked: (name) => `The camelBots team turned off ${name}'s link. Ask in the camelAI server if you think that's wrong.`,
   };
   return {
     async publicLink(id) {
@@ -117,7 +118,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
             { name: `/${bot.name} pick`, description: "Pick one of your choices at random" },
             { name: `/${bot.name} score`, description: "Show the scoreboard" },
           ],
-          asks: params.get("mockPublicAsks") === "none" ? [] : ["Manage Messages"],
+          asks: params.get("mockPublicAsks") === "none" ? [] : ["messages", "history"],
         },
       };
     },

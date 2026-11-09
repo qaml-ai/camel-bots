@@ -11,12 +11,12 @@ import { opsEvent } from "../ops/events.ts";
 import { bindChannels } from "../discord/pg-directory.ts";
 import { ALL_CHANNELS } from "../discord/directory.ts";
 import { queueGuilds } from "../discord/server-profiles.ts";
-import { capabilityPhrases, declaredCapabilities, invalidatePublicServers, lockPublicBot } from "../discord/public-consent.ts";
+import { declaredCapabilities, invalidatePublicServers, lockPublicBot } from "../discord/public-consent.ts";
 
 export const PUBLIC_RESERVED_NAMES = new Set("discord support admin mod moderator staff system official nitro wumpus clyde automod mee6 dyno carl carlbot carl-bot probot wick arcane tickettool ticket-tool dank-memer dankmemer pokecord mudae rythm groovy".split(" "));
 export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Discord's first.";
 export const LINK_OFF = "This link doesn't work anymore.";
-export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved";
+export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
 export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number; available: boolean };
 type LinkBot = {
   bot: string; owner: string; name: string; app: string | null; version: number | null;
@@ -32,6 +32,7 @@ const whyNot = (row: LinkBot): PublicLinkWhy | null => !row.version ? "not_live"
 const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
   not_live: `Publish ${name} first. People add the version that's live.`,
   own_app: `${name} has its own app, so use that app's link.`,
+  team_blocked: `The camelBots team turned off ${name}'s link. Ask in the camelAI server if you think that's wrong.`,
   needs_server_storage: `Each server needs its own data first. Ask camel-builder to give ${name} per-server storage.`,
   name_reserved: PUBLIC_NAME_RESERVED,
 }[why]);
@@ -57,7 +58,8 @@ export class PublicLinks {
     return row;
   }
   async view(bot: string): Promise<PublicLink> {
-    const row = await this.bot(bot), why = whyNot(row);
+    // The team's block first: the owner sees it in Settings, not as an error after flipping the switch.
+    const row = await this.bot(bot), why = row.blocked_at ? "team_blocked" : whyNot(row);
     const { rows: [count] } = await this.db.query("select count(*)::int as n from bot_public_servers where bot = $1", [bot]);
     return why ? { on: false, url: null, canTurnOn: false, why, servers: count.n, available: this.options.mode !== "off" }
       : { on: row.on === true, url: row.on && row.code ? this.url(row.code) : null, canTurnOn: true, servers: count.n, available: this.options.mode !== "off" };
@@ -154,7 +156,8 @@ export class PublicLinks {
     return { code, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       picture: row.picture_hash ? `/b/${code}/picture` : null, about: row.bio ? ownAboutMe(row.bio) || null : null,
       commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.name} ${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
-      asks: capabilityPhrases(declaredCapabilities(row.manifest)),
+      // Names, not words: the page says them in the reader's language.
+      asks: declaredCapabilities(row.manifest),
     } };
   }
   async allowed(code: string, guild: string, sql: Pick<Sql, "query"> = this.db) {

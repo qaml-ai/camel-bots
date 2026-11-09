@@ -69,8 +69,22 @@ export function PublicBotPage({ code }: { code: string }) {
 }
 
 function BotCard({ data, onReport }: { data: PublicBot; onReport: () => void }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const { bot } = data;
+  // What it asks for beyond reading and sending in its channels, by capability (src/discord/public-consent.ts).
+  const words: Record<string, string> = {
+    moderation: t("Ban, kick and time out members"), roles: t("Give and take roles"), channels: t("Make channels and threads"),
+    messages: t("Delete messages"), manageChannels: t("Change and delete channels"), manageRoles: t("Change and delete roles"),
+    audit: t("Read the audit log"), invites: t("See the server's invites"), listen: t("Listen in voice channels"),
+    speak: t("Speak in voice channels"), joinServers: t("Add people to servers"), mentionEveryone: t("Mention @everyone"),
+    moveMembers: t("Move members in voice"), manageExpressions: t("Manage emojis and stickers"), pins: t("Pin messages"),
+    scheduledEvents: t("Make scheduled events"), manageEvents: t("Change scheduled events"), history: t("Read message history"),
+    members: t("See the member list"), presence: t("See who's online"), recordVoice: t("Record voice"),
+    reactions: t("See reactions"), edits: t("See edited and deleted messages"), voice: t("See who joins voice channels"),
+    boosts: t("See server boosts"), playAudio: t("Play audio in voice"), mentionRoles: t("Mention roles"),
+    robloxRanks: t("Change Roblox ranks"), erlcCommands: t("Run ER:LC commands"),
+  };
+  const asked = bot.asks.map((name) => words[name]).filter((value): value is string => !!value);
   const [all, setAll] = useState(false);
   const shown = all ? bot.commands : bot.commands.slice(0, COMMANDS_SHOWN);
   const more = bot.commands.length - shown.length;
@@ -101,7 +115,12 @@ function BotCard({ data, onReport }: { data: PublicBot; onReport: () => void }) 
 
       <Section heading={t("In your server")}>
         <p>{t("It reads and sends messages in the channels you pick.")}</p>
-        {bot.asks.length ? <p>{t("It also asks for {permissions}.", { permissions: new Intl.ListFormat(locale, { type: "conjunction" }).format(bot.asks) })}</p> : null}
+        {asked.length ? (
+          <>
+            <p>{t("If you allow it on Discord's screen, it can also")}</p>
+            <ul className="grid list-disc gap-0.5 pl-5">{asked.map((words) => <li key={words}>{words}</li>)}</ul>
+          </>
+        ) : null}
         <p>{withCommand(t("It's free for your server. To take it out, use {command} in its channel."))}</p>
         <p className="text-muted-foreground">{t("Its maker can see what it reads there.")}</p>
       </Section>
