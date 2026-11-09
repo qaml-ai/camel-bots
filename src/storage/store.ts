@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type pg from "pg";
-import { BOT_ID, BotDatabase, type CompactionPolicy, type StorageLimits } from "./bot-database.ts";
+import { BOT_ID, BotDatabase, type CompactionPolicy, type ReopenState, type StorageLimits } from "./bot-database.ts";
 import { destroyLog } from "./log.ts";
 import type { ObjectStore } from "./object-store.ts";
 import { NotOwner, type Claim, type Ownership, type Route } from "./ownership.ts";
@@ -17,7 +17,7 @@ export interface BotStoreOptions {
   workers?: SqliteWorkers;
   limits?: Partial<StorageLimits>;
   compaction?: Partial<CompactionPolicy>;
-  /** Close unused SQLite handles after this many milliseconds (default five minutes). */
+  /** Close unused server SQLite handles after this many milliseconds (default five minutes). */
   idleMs?: number;
 }
 
@@ -29,13 +29,14 @@ export class BotStore {
   private readonly options: BotStoreOptions & { workers: SqliteWorkers };
   private readonly ownWorkers: boolean;
   private readonly bots = new Map<string, Promise<BotDatabase>>();
+  private readonly idle = new Map<string, Promise<ReopenState | undefined>>();
   private readonly claims = new Map<string, Promise<Claim>>();
   private readonly idleTimer: ReturnType<typeof setInterval>;
 
   constructor(options: BotStoreOptions) {
     this.ownWorkers = !options.workers;
     this.options = { ...options, workers: options.workers ?? new SqliteWorkers() };
-    options.ownership.onFence(() => { this.claims.clear(); this.dropAll(); });
+    options.ownership.onFence(() => { this.claims.clear(); this.idle.clear(); this.dropAll(); });
     this.idleTimer = setInterval(() => { void this.evictIdle().catch(error => console.error(JSON.stringify({ type: "store_eviction_failed", error: (error as Error).message }))); }, Math.max(1, Math.min(options.idleMs ?? 300_000, 60_000)));
     this.idleTimer.unref();
   }
@@ -50,16 +51,22 @@ export class BotStore {
     const cached = this.bots.get(bot);
     if (cached) {
       const database = await cached.catch(() => undefined);
+      // Idle eviction may have removed and closed it while this await yielded.
+      if (this.bots.get(bot) !== cached) return this.open(bot);
       if (database && this.options.ownership.holds(database.claim)) { database.touch(); return database; }
       if (this.bots.get(bot) === cached) this.drop(bot, database);
     }
     const opening = (async () => {
       const claim = await this.claim(bot);
-      await mkdir(this.options.dir, { recursive: true });
       try {
-        return await BotDatabase.open({ ...this.options, bot, claim });
+        await mkdir(this.options.dir, { recursive: true });
+        const idle = this.idle.get(bot);
+        this.idle.delete(bot);
+        const reopen = await idle;
+        return await BotDatabase.open({ ...this.options, bot, claim }, reopen);
       } catch (error) {
-        // Keep the routing claim; a subsequent open can retry restoration.
+        this.claims.delete(bot);
+        await this.options.ownership.release(claim).catch(() => {});
         throw error;
       }
     })();
@@ -70,19 +77,35 @@ export class BotStore {
 
   /** Stop serving a bot and let any node take it at once (a snapshot first, so the next owner replays little). */
   async release(bot: string, options: { compact?: boolean } = {}) {
-    if (storeGroup(bot) === bot) {
-      for (const child of this.claims.keys()) if (child !== bot && storeGroup(child) === bot) await this.release(child, options);
-    }
+    const children = storeGroup(bot) === bot
+      ? [...this.claims.keys()].filter(child => child !== bot && storeGroup(child) === bot) : [];
+    // Snapshot stores in parallel, while keeping the group's routing claim until every store has closed.
+    await Promise.all([...children.map(child => this.releaseOne(child, options)), this.releaseHandle(bot, options)]);
+    await this.releaseClaim(bot);
+  }
+
+  private async releaseHandle(bot: string, options: { compact?: boolean }) {
     const opening = this.bots.get(bot);
     this.bots.delete(bot);
+    const idle = this.idle.get(bot);
+    this.idle.delete(bot);
+    await idle;
     const database = await opening?.catch(() => undefined);
     if (database) {
       if (options.compact !== false) await database.compact().catch(error => console.error(JSON.stringify({ type: "bot_compaction_failed", bot, error: (error as Error).message })));
       await database.close();
     }
+  }
+
+  private async releaseClaim(bot: string) {
     const claim = await this.claims.get(bot)?.catch(() => undefined);
     this.claims.delete(bot);
     if (claim) await this.options.ownership.release(claim);
+  }
+
+  private async releaseOne(bot: string, options: { compact?: boolean }) {
+    await this.releaseHandle(bot, options);
+    await this.releaseClaim(bot);
   }
 
   private claim(bot: string): Promise<Claim> {
@@ -101,15 +124,20 @@ export class BotStore {
     return pending;
   }
 
-  /** Close only handles with no event, export or compaction in progress. Routing ownership stays per bot. */
+  /** Close idle server handles with no event, export or compaction in progress. Bot and preview roots stay open. */
   async evictIdle(now = Date.now()): Promise<void> {
-    for (const [bot, opening] of this.bots) {
+    await Promise.all([...this.bots].filter(([bot]) => storeGroup(bot) !== bot).map(async ([bot, opening]) => {
       const database = await opening.catch(() => undefined);
       if (database && database.idleSince !== undefined && now - database.idleSince >= (this.options.idleMs ?? 300_000) && this.bots.get(bot) === opening) {
         this.bots.delete(bot);
-        await database.close();
+        const closing = database.closeIdle().catch(error => {
+          console.error(JSON.stringify({ type: "store_eviction_failed", bot, error: (error as Error).message }));
+          return undefined;
+        });
+        this.idle.set(bot, closing);
+        await closing;
       }
-    }
+    }));
   }
 
   /**
@@ -135,6 +163,9 @@ export class BotStore {
     const { ownership, db, objects, dir } = this.options;
     const opening = this.bots.get(bot);
     this.bots.delete(bot);
+    const idle = this.idle.get(bot);
+    this.idle.delete(bot);
+    await idle;
     const database = await opening?.catch(() => undefined);
     const claim = await this.claim(bot);
     await database?.close();
@@ -163,7 +194,8 @@ export class BotStore {
   /** Release every bot (with a snapshot each) and close. */
   async close() {
     clearInterval(this.idleTimer);
-    for (const bot of [...this.claims.keys()]) await this.release(bot);
+    const groups = [...new Set([...this.claims.keys()].map(storeGroup))];
+    await Promise.all(groups.map(bot => this.release(bot)));
     if (this.ownWorkers) await this.options.workers.close();
   }
 }

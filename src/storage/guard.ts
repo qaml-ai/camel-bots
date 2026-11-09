@@ -40,6 +40,23 @@ export class GuardedConnection {
     finally { this.steer.get(this.token, "trust", 0); }
   }
 
+  /** Split with SQLite's own parser rules, so trigger bodies and quoted semicolons stay intact. */
+  *statements(sql: string): Generator<string> {
+    while (sql.length) {
+      const row = this.steer.get(this.token, "statement", sql);
+      const statement = Object.values(row!)[0] as string;
+      if (!statement) break;
+      yield statement;
+      sql = sql.slice(statement.length);
+    }
+  }
+
+  /** Schema SQL must not cause unrecorded data changes while a migration is replayed. */
+  migrationSchema<T>(work: () => T): T {
+    this.steer.get(this.token, "migration_schema", 1);
+    try { return work(); } finally { this.steer.get(this.token, "migration_schema", 0); }
+  }
+
   /** Switch triggers off while changesets replay: their effects are already in them. */
   triggers(on: boolean) { this.steer.get(this.token, "triggers", on ? 1 : 0); }
 

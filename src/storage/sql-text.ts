@@ -66,3 +66,6 @@ export function classify(sql: string): StatementKind {
   }
   return "schema";
 }
+
+/** Whether a script remainder has any SQL rather than only whitespace, comments and semicolons. */
+export function hasSql(sql: string): boolean { return words(sql).some(word => word !== ";"); }

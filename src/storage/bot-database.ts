@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type pg from "pg";
 import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
 import { LostClaim } from "./errors.ts";
-import { DEFAULT_LIMITS, type PageCallRecord, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
+import { DEFAULT_LIMITS, type PageCallRecord, type IdleFile, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
 import { appendRecord, readLog, recordSnapshot } from "./log.ts";
 import type { ObjectStore } from "./object-store.ts";
 import type { Claim, Ownership } from "./ownership.ts";
@@ -29,6 +29,13 @@ interface EventState {
   busy?: "statement" | "commit";
   /** Set when the event's SQLite worker died under it: it can only fail. */
   lost?: Error;
+}
+
+export interface ReopenState {
+  claim: Claim;
+  file: IdleFile;
+  snapshotSeq: number;
+  bytesSinceSnapshot: number;
 }
 
 export interface BotDatabaseOptions {
@@ -92,11 +99,11 @@ export class BotDatabase implements BotStorage, BotSql {
     this.slot = options.workers.pin(options.bot, () => this.workerLost());
   }
 
-  /** Open a bot this node has just acquired: rebuild its file from the latest snapshot and the log after it. */
-  static async open(options: BotDatabaseOptions): Promise<BotDatabase> {
+  /** Open an acquired store from durable storage, or reuse an intact idle cache under the same claim. */
+  static async open(options: BotDatabaseOptions, reopen?: ReopenState): Promise<BotDatabase> {
     const database = new BotDatabase(options);
-    try { await database.restore(); }
-    catch (error) { void database.slot.release(); throw error; }
+    try { if (!reopen || !(await database.reopen(reopen))) await database.restore(); }
+    catch (error) { await database.slot.release(); throw error; }
     return database;
   }
 
@@ -127,6 +134,32 @@ export class BotDatabase implements BotStorage, BotSql {
     this.snapshotSeq = snapshot?.seq ?? 0;
     this.bytesSinceSnapshot = rows.reduce((total, row) => total + row.record.byteLength, 0);
     this.stale = false;
+  }
+
+  private async reopen(state: ReopenState): Promise<boolean> {
+    if (state.claim !== this.claim || !this.options.ownership.holds(state.claim)) return false;
+    const { rows: [latest] } = await this.options.db.query<{ seq: string; hash: Buffer }>(`
+      select seq, hash from (
+        (select seq, hash from bot_log where bot = $1 order by seq desc limit 1)
+        union all select seq, hash from bot_snapshots where bot = $1
+      ) positions order by seq desc limit 1`, [this.bot]);
+    if (Number(latest?.seq ?? 0) !== state.file.seq || (latest && !latest.hash.equals(Buffer.from(state.file.hash)))) return false;
+    if (!(await this.slot.call<boolean>("reopen", this.path, this.limits, state.file))) return false;
+    this.seq = state.file.seq;
+    this.snapshotSeq = state.snapshotSeq;
+    this.bytesSinceSnapshot = state.bytesSinceSnapshot;
+    return true;
+  }
+
+  /** Release an idle handle while keeping enough state to reuse its local cache under this same claim. */
+  async closeIdle(): Promise<ReopenState | undefined> {
+    if (this.idleSince === undefined || this.closed) throw new Error("Cannot idle-close an active database");
+    this.closed = true;
+    const reusable = !this.stale;
+    try {
+      const file = reusable ? await this.slot.call<IdleFile>("closeIdle") : undefined;
+      return file ? { claim: this.claim, file, snapshotSeq: this.snapshotSeq, bytesSinceSnapshot: this.bytesSinceSnapshot } : undefined;
+    } finally { await this.slot.release(); }
   }
 
   private workerLost() {

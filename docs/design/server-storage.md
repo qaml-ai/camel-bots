@@ -204,19 +204,28 @@ These come from the verified storage research. Every item is in `src/storage`, `
 This slice is opt-in only. Existing bots and new bots without `storage: "server"` retain their single database.
 No builder prompts or guides change here; the new-bot default remains T4.
 
-The dispatcher selects the event's store and holds one turn per bot across its stores. Shared SQL opens on use;
-when shared migrations are declared, their schema is checked before the handler can have side effects. Each store
+The dispatcher selects the event's store and holds one turn per bot across its stores. Server-mode turns count
+against the bot's queue, with the same priority, shedding and page deadlines as single-database events. The shared
+schema is checked before the handler can have side effects, including when a previously applied migration list is
+now omitted. Each store
 commits separately: there is no atomic commit across server and shared databases. A successful shared commit can
 remain if the server store's later commit fails.
 
 Migrations are append-only SQL strings. SHA256 checksums and positions live in the protected `_camel_migrations`
 table. Pending scripts are committed together before the handler, under the normal SQL guard, deadline and 100 MB
-store quota. Changing or removing applied entries fails visibly through the existing event-problem surface.
+store quota. SQL scripts are split using SQLite's statement-completeness rules. Data changes are captured as
+changesets, so nondeterministic values such as `datetime('now')` and `random()` are evaluated once. Schema changes
+use the usual DDL recorder; they cannot cause unrecorded writes to other tables through triggers or foreign-key
+actions. Perform those data changes explicitly before changing the schema. Changing or removing applied entries
+fails visibly through the existing event-problem surface.
 
 The referenced dispatcher lines have moved: live execution is in `runUncapped`, previews in `previewRun`, and
-selection/migrations in `app/event-stores.ts`. Live and preview schedules retain their guild in Postgres. Store
-handles close after five idle minutes; ownership is retained until release/drain. Ops totals sum live stores and
-exclude previews. Bot deletion includes guild stores and every preview generation, routing remote previews first.
+selection/migrations in `app/event-stores.ts`. Live and preview schedules retain their guild in Postgres; their
+names and cancellation are per bot, guild and name (null guild remains the shared namespace). Schedule limits count
+across guilds and scale to at least 50 times the server count, keeping the previous caps as a floor.
+Only server-store handles close after five idle minutes. Main and preview-root handles retain their old lifecycle.
+An unchanged closed file reopens without S3 restoration after its fingerprint and durable log position are checked.
+Drain snapshots groups and their stores in parallel. Ops totals group snapshots once and exclude preview totals. Bot deletion includes guild stores and every preview generation, routing remote previews first.
 
 Deferred: combined database export, event-store-aware heal/replay, builder preview-data server selection, and
 30-day retention/removal after a server uninstalls the bot. Existing export and heal tools still address the
