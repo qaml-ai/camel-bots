@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { createNode, Schedules } from "../src/app/index.ts";
 import { bundleBot, V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import type { MessageEvent } from "../src/types.ts";
+import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
+import type { StorageTurns } from "../src/app/storage-turns.ts";
+import type { MessageEvent, PageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
 
@@ -49,6 +51,13 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   const ranSchedule = await node.dispatcher.dispatch(scheduled);
   assert.ok(ranSchedule.ran && ranSchedule.outcome.ok, JSON.stringify(ranSchedule));
   assert.deepEqual(await rows('scoped--g'+guildA, "select value from kv where key='alarm-guild'"), [[JSON.stringify(guildA)]]);
+  await node.db.query("insert into bot_schedule_pauses (bot, name, reason, signature, failures, guild) values ('scoped', 'from-A', 'test', 'test', 50, $1)", [guildA]);
+  const pausedA = await node.dispatcher.dispatch(scheduled);
+  assert.ok(!pausedA.ran && pausedA.reason === 'the schedule is paused', JSON.stringify(pausedA));
+  const sameNameInB = await node.dispatcher.dispatch({ ...scheduled, guild: guildB });
+  assert.ok(sameNameInB.ran && sameNameInB.outcome.ok, JSON.stringify(sameNameInB));
+  assert.deepEqual(await rows('scoped--g'+guildB, "select value from kv where key='alarm-guild'"), [[JSON.stringify(guildB)]]);
+
   assert.deepEqual(await rows('scoped'), [['old'], ['DM']]);
   assert.deepEqual(await rows('scoped', "select value from kv where key='shared'"), [['"DM"']]);
   const preview = await node.dispatcher.preview({bot:'scoped',store:'scoped--preview-1',script:code.script,manifest:code.manifest,event:event(guildA,'preview')});
@@ -67,6 +76,29 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   const failed = await node.dispatcher.dispatch(event(guildA,'never'));
   assert.ok(failed.ran && !failed.outcome.ok && failed.outcome.error?.includes('migration'),JSON.stringify(failed));
   assert.deepEqual(await rows('scoped--g'+guildA,'select value from items'),[['A'],['A2']]);
+  const omittedShared = source('server', ['create table items (id integer primary key, value text)', 'alter table items add column extra text'])
+    .replace(',"sharedMigrations":["create table items (id integer primary key, value text)"]', '');
+  await release(omittedShared);
+  const omitted = await node.dispatcher.dispatch(event(guildA, 'never-omitted-shared'));
+  assert.ok(omitted.ran && !omitted.outcome.ok && omitted.outcome.error?.includes('shared'), JSON.stringify(omitted));
+  assert.deepEqual(await rows('scoped--g' + guildA, 'select value from items'), [['A'], ['A2']]);
+  const queueHost = node.dispatcher as unknown as {
+    storageQueue(bot: string): StorageTurns;
+    releaseStorageQueue(bot: string, queue: StorageTurns, release: () => void): void;
+  };
+  const queue = queueHost.storageQueue('scoped');
+  const releaseBusy = await queue.enter('background');
+  try {
+    const page: PageEvent = {
+      kind: 'page', bot: 'scoped', guild: guildB, channel: null, at: Date.now() - PAGE_LIMITS.wallMs + 50,
+      user: { id: '300000000000000001', name: 'test' }, op: 'data', name: 'page', args: {},
+      call: { id: 'deadline-page', user: { id: '300000000000000001', name: 'test' }, rights: 'owner',
+        guild: { id: guildB, name: 'test' }, channel: null, surface: 'web', instance: null, preview: false },
+    };
+    const expired = await node.dispatcher.dispatch(page);
+    assert.ok(!expired.ran && expired.reason === 'page_call_expired', JSON.stringify(expired));
+    assert.equal(queue.queued, 1, 'the expired page leaves only the active event in the bot queue');
+  } finally { queueHost.releaseStorageQueue('scoped', queue, releaseBusy); }
   const recorded = await node.db.query("select error from bot_events where bot='scoped' and not ok order by at desc limit 1");
   assert.match(recorded.rows[0].error,/migration/);
 });

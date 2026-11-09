@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { setImmediate } from "node:timers/promises";
-import { Dispatcher, type Dispatched } from "../src/app/dispatcher.ts";
-import type { BotEvent, BotVersion } from "../src/types.ts";
-import type { VersionMetadata } from "../src/app/versions.ts";
+import { Dispatcher, BACKLOG_CAP, type Dispatched } from "../src/app/dispatcher.ts";
+import { StorageTurns } from "../src/app/storage-turns.ts";
+import { TurnExpired } from "../src/storage/bot-database.ts";
+import type { BotEvent } from "../src/types.ts";
 import type { Place } from "../src/app/bot-order.ts";
 
 function deferred() {
@@ -12,44 +12,70 @@ function deferred() {
   return { promise, resolve };
 }
 
-test("storage mode changes drain legacy turns and keep following events in the same bot queue", async () => {
-  let version = { bot: "bot", version: 1, manifest: { storage: "bot" } } as BotVersion;
-  const versions = new Map([[version.version, version]]);
-  const dispatcher = new Dispatcher({ versions: {
-    releasedMetadata: async () => ({ version: version.version, storage: version.manifest.storage }),
-    shared: async (_bot: string, number: number) => versions.get(number),
-  }, store: { open: async () => ({ backlog: 0, waitingIn: () => 0 }) }, feeds: {} } as never);
+test("legacy events prepare before their arrival-order predecessor reaches the database queue", async () => {
+  const dispatcher = new Dispatcher({ versions: { releasedMetadata: async () => ({ version: 1 }) }, store: { open: async () => ({ backlog: 0, waitingIn: () => 0 }) }, feeds: {} } as never);
   const harness = dispatcher as unknown as {
     runHere(event: BotEvent, place?: Place): Promise<Dispatched>;
-    runUncapped(event: BotEvent, place: Place | undefined, pinned: VersionMetadata): Promise<Dispatched>;
+    runVersion(event: BotEvent, place?: Place): Promise<Dispatched>;
+    storageTurns: Map<string, StorageTurns>;
   };
-  const events = [1, 2, 3].map(at => ({ kind: "message", bot: "bot", at } as BotEvent));
-  const started: Array<[number, number]> = [];
-  const old = deferred(), oldEntered = deferred(), server = deferred(), serverEntered = deferred();
-  harness.runUncapped = async (event, place, pinned) => {
+  const called = deferred(), predecessor = deferred();
+  harness.runVersion = async (_event, place) => {
+    called.resolve();
     if (place) await place.ready;
     place?.go();
-    started.push([event.at, pinned.version]);
-    if (event.at === 1) { oldEntered.resolve(); await old.promise; }
-    if (event.at === 2) { serverEntered.resolve(); await server.promise; }
     return { ran: false, reason: "test" };
   };
-  const legacy = harness.runHere(events[0], dispatcher.order.take("bot"));
-  await oldEntered.promise;
-  version = { ...version, version: 2, manifest: { storage: "server" } };
-  versions.set(version.version, version);
-  const scoped = harness.runHere(events[1], dispatcher.order.take("bot"));
-  await setImmediate();
-  assert.deepEqual(started, [[1, 1]], "server storage waits for the old database's active event");
-  version = { ...version, version: 3, manifest: { storage: "bot" } };
-  versions.set(version.version, version);
-  const reverted = harness.runHere(events[2], dispatcher.order.take("bot"));
-  await setImmediate();
-  assert.deepEqual(started, [[1, 1]], "switching back cannot bypass the queued server event");
-  old.resolve();
-  await serverEntered.promise;
-  assert.deepEqual(started, [[1, 1], [2, 2]], "the server event keeps its selected version");
-  server.resolve();
-  await Promise.all([legacy, scoped, reverted]);
-  assert.deepEqual(started, [[1, 1], [2, 2], [3, 3]]);
+  const run = harness.runHere({ kind: "message", bot: "legacy" } as BotEvent, { ready: predecessor.promise, go() {} });
+  await called.promise;
+  assert.equal(harness.storageTurns.size, 0, "legacy preparation uses no coordinator");
+  predecessor.resolve();
+  await run;
+});
+
+test("server queues count all databases and retain database priority and barrier rules", async () => {
+  const queue = new StorageTurns();
+  const active = await queue.enter("background");
+  const order: string[] = [];
+  const pending = (lane: "background" | "interactive" | "barrier", name: string) => queue.enter(lane).then(release => { order.push(name); release(); });
+  const a = pending("background", "background");
+  const b = pending("interactive", "interactive");
+  const c = pending("barrier", "barrier");
+  const d = pending("interactive", "after-barrier");
+  assert.equal(queue.queued, 5);
+  assert.equal(queue.backlog, 4);
+  assert.equal(queue.waitingIn("interactive"), 2);
+  active();
+  await Promise.all([a, b, c, d]);
+  assert.deepEqual(order, ["interactive", "background", "barrier", "after-barrier"]);
+  assert.equal(queue.queued, 0);
+});
+
+test("a queued server page expires while its bot remains busy", async () => {
+  const queue = new StorageTurns();
+  const active = await queue.enter("background");
+  await assert.rejects(queue.enter("interactive", Date.now() + 20), TurnExpired);
+  assert.equal(queue.queued, 1, "only the active event remains");
+  assert.equal(queue.waitingIn("interactive"), 0);
+  active();
+  assert.equal(queue.queued, 0);
+});
+
+test("server backlog shedding uses the bot queue across guilds and does not load the script", async () => {
+  const dispatcher = new Dispatcher({
+    versions: { releasedMetadata: async () => ({ version: 1, storage: "server" }), shared: async () => { throw new Error("shed events must not load scripts"); } },
+    store: { open: async () => ({ backlog: 0, waitingIn: () => 0 }) },
+    db: { query: async () => ({ rows: [] }) }, feeds: {},
+  } as never);
+  const harness = dispatcher as unknown as {
+    runHere(event: BotEvent): Promise<Dispatched>;
+    storageQueue(bot: string): StorageTurns;
+  };
+  const queue = harness.storageQueue("server");
+  const active = await queue.enter("background");
+  const waiting = Array.from({ length: BACKLOG_CAP + 1 }, () => queue.enter("background").then(release => release()));
+  const result = await harness.runHere({ kind: "message", bot: "server", guild: "other-guild", message: { mentionsBot: false } } as BotEvent);
+  assert.deepEqual(result, { ran: false, reason: "bot_overloaded", recorded: true });
+  active();
+  await Promise.all(waiting);
 });

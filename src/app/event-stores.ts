@@ -1,8 +1,8 @@
-import type { BotHost, BotManifest } from "../types.ts";
+import type { BotHost, BotManifest, BotVersion } from "../types.ts";
 import type { BotStore } from "../storage/store.ts";
 import type { BotDatabase } from "../storage/bot-database.ts";
 
-export class MigrationError extends Error {}
+export class MigrationError extends Error { version?: BotVersion; }
 
 /** Each database commits independently. The dispatcher holds the bot's turn until both finish. */
 export class EventStores {
@@ -25,14 +25,14 @@ export class EventStores {
     catch (error) { throw new MigrationError(`Database migration failed (${shared ? "shared" : this.guild ?? "bot"}): ${(error as Error).message}`); }
   }
 
-  async open() {
-    const database = await this.store.open(this.id);
+  open() { return this.store.open(this.id); }
+
+  async prepare(database: BotDatabase) {
     await this.migrate(database, this.id === this.base);
     // A pending shared schema must fail before any handler side effect, even if this event never reads it.
-    if (this.id !== this.base && this.manifest.sharedMigrations !== undefined) {
+    if (this.id !== this.base) {
       await this.migrate(await this.store.open(this.base), true);
     }
-    return database;
   }
 
   sharedSql(database: BotDatabase): BotHost["sql"] {

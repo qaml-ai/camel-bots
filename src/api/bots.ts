@@ -1742,6 +1742,7 @@ export class Bots {
     // The event as asked, with the ids it gets: checked before anything is recorded.
     let event: (bundled: { manifest: BotManifest }) => BotEvent;
     let taken: PreviewSchedule | null = null;
+    let preparedBundle: Awaited<ReturnType<Bots["bundle"]>> | undefined;
     let request: PreviewRunRequest;
     /** What camel made of a speech event (addressed or not, and why): the first line of its logs, as the bot's turn decision. */
     let decision: string | undefined;
@@ -1832,7 +1833,10 @@ export class Bots {
       const name = input.schedule;
       if (!name) throw badRequest("schedule: which schedule or alarm to fire");
       // One the bot set (an alarm goes, a schedule moves on), else one of its code's manifest.
-      taken = options.alarm ?? await this.schedules.take(bot, previewGeneration, name);
+      preparedBundle = draft?.problems.length ? { ok: false, problems: draft.problems } : await this.bundle(bot, draft?.files);
+      taken = options.alarm ?? (preparedBundle.ok
+        ? await this.schedules.take(bot, previewGeneration, name, preparedBundle.manifest.storage === "server" ? guild : null)
+        : null);
       const now = Date.now();
       const set = taken;
       // None of that name: what the bot has set, and whether it went off already, so the next try can be the right one.
@@ -2061,7 +2065,7 @@ export class Bots {
     const runs = this.runs;
     const seq = await runs.start({ bot, owner: user.id, actor, code: draft ? "draft" : "saved", request, ...(options.clientId ? { clientId: options.clientId } : {}) });
     try {
-      const bundled = draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft?.files);
+      const bundled = preparedBundle ?? (draft?.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft?.files));
       if (!bundled.ok) {
         return await runs.finish(bot, seq, { ok: false, reason: "build", error: `The ${draft ? "draft" : "saved code"} does not build: ${bundled.problems.map(problem => problem.message).join("; ")}`, wallMs: 0, logs: [] }, []);
       }

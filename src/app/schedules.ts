@@ -17,6 +17,27 @@ export const SCHEDULE_LIMITS = Object.freeze({
   alarmLeaseMs: 30_000, alarmAttempts: 10,
 });
 
+/** Server storage gets room for 50 schedules of each kind per installed server, still counted per bot. */
+export async function scheduleLimit(sql: pg.Pool | pg.PoolClient, bot: string, minimum: number, server: boolean, guild: string | null, generation?: number): Promise<number> {
+  if (!server) return minimum;
+  const { rows: [row] } = await sql.query(`select count(*)::int as servers from (
+    select guild from discord_bindings where bot = $1
+    union select g.guild from app_guilds g join discord_bots b on b.app = g.app where b.bot = $1 and g.installed
+    union select guild from bot_schedules where bot = $1 and $3::integer is null and guild is not null
+    union select guild from preview_schedules where bot = $1 and generation = $3 and guild is not null
+    union select $2::text where $2::text is not null
+  ) servers`, [bot, guild, generation ?? null]);
+  return Math.max(minimum, 50 * row.servers);
+}
+
+/** Keep single-database bots' limit messages unchanged. */
+export function scheduleFull(limit: number, source: "dynamic" | "alarm", server: boolean): string {
+  if (server) return `A bot can set at most ${limit} ${source === "alarm" ? "alarms" : "schedules"} across its servers: cancel one it doesn't need (ctx.schedule.cancel)`;
+  return source === "alarm"
+    ? `A bot can have at most ${limit} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`
+    : `A bot can set at most ${limit} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`;
+}
+
 export type Spec = { cron: string; intervalMs: null } | { cron: null; intervalMs: number };
 
 /** A schedule's spec, checked: a five-field cron string, or an interval of a minute to 31 days. */
@@ -71,7 +92,7 @@ export const next = (schedule: Spec, after = new Date()) => schedule.cron !== nu
 
 /**
  * `bot_schedules`: a released manifest's schedules (synced on release), those a bot sets with `ctx.schedule.every`, and
- * its one-time alarms (`ctx.schedule.at`). They share one namespace of names per bot: setting a name replaces what had
+ * its one-time alarms (`ctx.schedule.at`). They share one namespace of names per bot and server (null for shared and legacy storage): setting a name replaces what had
  * it (but a manifest's, which only a release changes), and `cancel` removes either kind.
  *
  * Every node runs `Scheduler`, which claims due rows with `for update skip locked` and hands each event to the inbox
@@ -101,10 +122,10 @@ export class Schedules {
   async sync(bot: string, manifest: BotManifest, client: pg.Pool | pg.PoolClient = this.db) {
     await resumeSchedules(client, bot, null, "release");
     const wanted = new Map((manifest.schedules ?? []).map(entry => [entry.name, spec(entry.every)]));
-    const { rows } = await client.query("select name, source, cron, interval_ms from bot_schedules where bot = $1", [bot]);
+    const { rows } = await client.query("select name, source, cron, interval_ms from bot_schedules where bot = $1 and guild is null", [bot]);
     for (const row of rows) {
       const want = wanted.get(row.name);
-      if (row.source === "manifest" && !want) await client.query("delete from bot_schedules where bot = $1 and name = $2", [bot, row.name]);
+      if (row.source === "manifest" && !want) await client.query("delete from bot_schedules where bot = $1 and name = $2 and guild is null", [bot, row.name]);
       // Unchanged: keep its next time.
       if (want && row.source === "manifest" && want.cron === row.cron && want.intervalMs === (row.interval_ms === null ? null : Number(row.interval_ms))) wanted.delete(row.name);
     }
@@ -112,62 +133,63 @@ export class Schedules {
       // A manifest schedule takes its name over from a dynamic one or an alarm.
       await client.query(`
         insert into bot_schedules (bot, name, source, cron, interval_ms, next_at) values ($1, $2, 'manifest', $3, $4, $5)
-        on conflict (bot, name) do update set source = 'manifest', cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
+        on conflict (bot, guild_key, name) do update set source = 'manifest', cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
           data = null, fire_at = null, claim = null, attempts = 0, taken_at = null, guild = null`,
         [bot, name, schedule.cron, schedule.intervalMs, next(schedule)]);
     }
   }
 
   /** `ctx.schedule.every`: set or change one of the bot's own repeating schedules. */
-  async every(bot: string, name: unknown, every: unknown, data?: unknown, guild: string | null = null) {
+  async every(bot: string, name: unknown, every: unknown, data?: unknown, guild: string | null = null, server = guild !== null) {
     checkName(name);
     const schedule = spec(every), json = scheduleData(data), at = next(schedule);
-    await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot,
-      `A bot can set at most ${SCHEDULE_LIMITS.dynamicPerBot} schedules of its own: cancel one it doesn't need (ctx.schedule.cancel)`, guild);
+    await this.set(bot, name, "dynamic", [schedule.cron, schedule.intervalMs, at, json, null], SCHEDULE_LIMITS.dynamicPerBot, guild, server);
     this.onSet?.(at);
   }
 
   /** `ctx.schedule.at`: set (or move) a one-time alarm. */
-  async at(bot: string, name: unknown, when: unknown, data?: unknown, guild: string | null = null) {
+  async at(bot: string, name: unknown, when: unknown, data?: unknown, guild: string | null = null, server = guild !== null) {
     checkName(name);
     const at = alarmTime(when), json = scheduleData(data);
-    await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot,
-      `A bot can have at most ${SCHEDULE_LIMITS.alarmsPerBot} alarms pending: cancel one it doesn't need (ctx.schedule.cancel)`, guild);
+    await this.set(bot, name, "alarm", [null, null, at, json, at], SCHEDULE_LIMITS.alarmsPerBot, guild, server);
     this.onSet?.(at);
   }
 
   /** Insert or replace a dynamic schedule or an alarm, within `limit` of its kind (not counting the one it replaces). */
-  private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], limit: number, full: string, guild: string | null) {
+  private async set(bot: string, name: string, source: "dynamic" | "alarm", values: [string | null, number | null, Date, string | null, Date | null], minimum: number, guild: string | null, server: boolean) {
+    let limit = minimum;
     const rows = await transaction(this.db, async client => {
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`bot-schedules:${bot}`]);
+      limit = await scheduleLimit(client, bot, minimum, server, guild);
       const { rows } = await client.query(`
       insert into bot_schedules (bot, name, source, cron, interval_ms, next_at, data, fire_at, guild)
-      select $1, $2, $3, $4, $5, $6, $7, $8, $10 where (select count(*) from bot_schedules where bot = $1 and source = $3 and name <> $2) < $9
-      on conflict (bot, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
+      select $1, $2, $3, $4, $5, $6, $7, $8, $10 where (select count(*) from bot_schedules where bot = $1 and source = $3 and not (name = $2 and guild_key = coalesce($10::text, ''))) < $9
+      on conflict (bot, guild_key, name) do update set source = excluded.source, cron = excluded.cron, interval_ms = excluded.interval_ms, next_at = excluded.next_at,
         data = excluded.data, fire_at = excluded.fire_at, guild = excluded.guild, claim = null, attempts = 0, taken_at = null
         where bot_schedules.source <> 'manifest'
       returning 1`, [bot, name, source, ...values, limit, guild]);
-      if (rows.length && source === "alarm") await resumeSchedules(client, bot, name, "alarm");
+      if (rows.length && source === "alarm") await resumeSchedules(client, bot, name, "alarm", guild);
       return rows;
     });
     if (rows.length) return;
-    const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2 and source = 'manifest'", [bot, name]);
+    const manifest = await this.db.query("select 1 from bot_schedules where bot = $1 and name = $2 and source = 'manifest' and guild is not distinct from $3", [bot, name, guild]);
     if (!manifest.rowCount) limitHit(source === "alarm" ? "alarms" : "schedules", bot, null, limit);
-    throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : full);
+    throw new HostError(manifest.rowCount ? `"${name}" is a schedule of the bot's manifest: change it there` : scheduleFull(limit, source, server));
   }
 
   /**
    * `ctx.schedule.cancel`: remove one of the bot's own schedules or alarms; a name it has none of is fine. Whether one
    * was removed (bot_events.worked: cancelling nothing is no work).
    */
-  async cancel(bot: string, name: unknown): Promise<boolean> {
+  async cancel(bot: string, name: unknown, guild: string | null = null): Promise<boolean> {
     if (typeof name !== "string") throw new HostError("A schedule's name is a string");
     return transaction(this.db, async client => {
-      const { rowCount } = await client.query("delete from bot_schedules where bot = $1 and name = $2 and source <> 'manifest'", [bot, name]);
+      const { rowCount } = await client.query("delete from bot_schedules where bot = $1 and name = $2 and source <> 'manifest' and guild is not distinct from $3", [bot, name, guild]);
       if (!rowCount) {
-        const manifest = await client.query("select 1 from bot_schedules where bot = $1 and name = $2", [bot, name]);
+        const manifest = await client.query("select 1 from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3", [bot, name, guild]);
         if (manifest.rowCount) throw new HostError(`"${name}" is a schedule of the bot's manifest: remove it there`);
       }
-      await resumeSchedules(client, bot, name, "cancel");
+      await resumeSchedules(client, bot, name, "cancel", guild);
       return !!rowCount;
     });
   }
@@ -182,7 +204,7 @@ export class Schedules {
       const { rows } = await client.query(`
         select s.bot, s.name, s.source, s.cron, s.interval_ms, s.next_at, s.data, s.guild, s.fire_at, s.attempts, s.taken_at, a.status as app_status, b.paused
         from bot_schedules s left join discord_bots d on d.bot = s.bot left join discord_apps a on a.application_id = d.app left join app_bots b on b.bot = s.bot
-        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
+        where s.next_at <= now() and not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null) order by s.next_at limit $1 for update of s skip locked`, [limit]);
       const now = new Date();
       const events: ScheduleEvent[] = [];
       const waiting: Array<{ bot: string; name: string; status: string }> = [];
@@ -195,28 +217,28 @@ export class Schedules {
         // A paused bot's alarm waits the same way, unclaimed, for it to be resumed: dispatched, it is turned away unrun,
         // and its 10 attempts were gone 5 minutes after it came due (14 dropped so, on 4 bots, Oct 24-28).
         if (row.source === "alarm" && row.paused === true && !row.taken_at) {
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, new Date(now.getTime() + APP_WAIT_MS)]);
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, new Date(now.getTime() + APP_WAIT_MS), row.guild]);
         } else if (appDown && !(row.source === "alarm" && (row.taken_at || row.attempts >= SCHEDULE_LIMITS.alarmAttempts))) {
           const later = row.source === "alarm" ? new Date(now.getTime() + APP_WAIT_MS) : next(row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) }, now);
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, later]);
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, later, row.guild]);
           waiting.push({ bot: row.bot, name: row.name, status: row.app_status });
         } else if (row.source !== "alarm") {
           const schedule: Spec = row.cron !== null ? { cron: row.cron, intervalMs: null } : { cron: null, intervalMs: Number(row.interval_ms) };
-          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2", [row.bot, row.name, next(schedule, now)]);
+          await client.query("update bot_schedules set next_at = $3 where bot = $1 and name = $2 and guild is not distinct from $4", [row.bot, row.name, next(schedule, now), row.guild]);
           events.push({ ...base, scheduledAt: (row.next_at as Date).getTime() });
         } else if (row.taken_at) {
           // Taken an hour ago and never done: its retries were given up on.
-          await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
+          await client.query("delete from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3", [row.bot, row.name, row.guild]);
           await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, taken: true, scheduledAt: row.fire_at }]);
           console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, taken: true, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else if (row.attempts >= SCHEDULE_LIMITS.alarmAttempts) {
-          await client.query("delete from bot_schedules where bot = $1 and name = $2", [row.bot, row.name]);
+          await client.query("delete from bot_schedules where bot = $1 and name = $2 and guild is not distinct from $3", [row.bot, row.name, row.guild]);
           await client.query("insert into ops_events (kind, subject, detail) values ('alarm_dropped', $1, $2)", [row.bot, { name: row.name, attempts: row.attempts, scheduledAt: row.fire_at }]);
           console.error(JSON.stringify({ type: "alarm_dropped", bot: row.bot, name: row.name, attempts: row.attempts, scheduledAt: (row.fire_at as Date).toISOString() }));
         } else {
           const claim = randomUUID();
-          await client.query("update bot_schedules set claim = $3, next_at = $4, attempts = attempts + 1 where bot = $1 and name = $2",
-            [row.bot, row.name, claim, new Date(now.getTime() + SCHEDULE_LIMITS.alarmLeaseMs)]);
+          await client.query("update bot_schedules set claim = $3, next_at = $4, attempts = attempts + 1 where bot = $1 and name = $2 and guild is not distinct from $5",
+            [row.bot, row.name, claim, new Date(now.getTime() + SCHEDULE_LIMITS.alarmLeaseMs), row.guild]);
           events.push({ ...base, once: true, scheduledAt: (row.fire_at as Date).getTime(), claim });
         }
       }
@@ -233,24 +255,24 @@ export class Schedules {
    */
   async take(event: ScheduleEvent): Promise<boolean> {
     if (!event.once) {
-      const paused = await this.db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null", [event.bot, event.name]);
+      const paused = await this.db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and resumed_at is null and guild is not distinct from $3", [event.bot, event.name, event.guild]);
       return !paused.rowCount;
     }
     const { rowCount } = await this.db.query(`
       update bot_schedules set taken_at = coalesce(taken_at, now()), next_at = now() + interval '1 hour'
-      where bot = $1 and name = $2 and source = 'alarm' and claim = $3`, [event.bot, event.name, event.claim ?? null]);
+      where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4`, [event.bot, event.name, event.claim ?? null, event.guild]);
     return rowCount === 1;
   }
 
   /** After a taken alarm's handler ran (and its writes, if any, committed): delete it, unless replaced meanwhile. */
   async done(event: ScheduleEvent): Promise<void> {
     if (!event.once) return;
-    await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3", [event.bot, event.name, event.claim ?? null]);
+    await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4", [event.bot, event.name, event.claim ?? null, event.guild]);
   }
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
   async nextDueMs(): Promise<number | null> {
-    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.resumed_at is null)");
+    const { rows } = await this.db.query("select greatest(0, extract(epoch from min(next_at) - now()) * 1000)::float8 as ms from bot_schedules s where not exists (select 1 from bot_schedule_pauses p where s.source <> 'alarm' and p.bot = s.bot and p.name = s.name and p.guild_key = s.guild_key and p.resumed_at is null)");
     return rows[0].ms;
   }
 }
