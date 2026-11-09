@@ -1748,6 +1748,45 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   }
   export type Tools = Record<string, Tool>;
 
+  export type PageAccess = "owner" | "guildAdmin" | "member";
+  export type PageRights = "owner" | "manager" | "member";
+  /** Trusted server context, never taken from args. Filter rows by call.guild.id. */
+  export interface PageCall {
+    id: string;
+    user: { id: string; name: string };
+    rights: PageRights;
+    guild: { id: string; name: string };
+    channel: string | null;
+    surface: "web" | "activity";
+    instance: string | null;
+    preview: boolean;
+  }
+  /** Closed JSON Schema subset for page arguments and results. */
+  export type JsonSchema = { title?: string; description?: string; enum?: Json[] } & (
+    | { type: "null" | "boolean" }
+    | { type: "string"; minLength?: number; maxLength?: number }
+    | { type: "number" | "integer"; minimum?: number; maximum?: number }
+    | { type: "array"; items: JsonSchema; minItems?: number; maxItems?: number }
+    | { type: "object"; properties?: Record<string, JsonSchema>; required?: string[]; additionalProperties?: false }
+  );
+  export interface PageHandlerSpec { access: PageAccess; input: JsonSchema; output?: JsonSchema }
+  export interface BotUi { data: Record<string, PageHandlerSpec>; methods: Record<string, PageHandlerSpec> }
+  export interface PageHandler<Args = any> {
+    /** Defaults to owner; guildAdmin means Manage Server. */
+    access?: PageAccess;
+    /** Defaults to an empty object. Treat arguments as untrusted. */
+    input?: JsonSchema;
+    output?: JsonSchema;
+    /** Data only reads; methods change state. Results are at most 64,000 JSON characters. */
+    run(args: Args, ctx: Ctx, call: PageCall): Promise<unknown> | unknown;
+  }
+  /** export const ui = { data: {...}, methods: {...} } satisfies Ui. */
+  export interface Ui {
+    data?: Record<string, PageHandler>;
+    methods?: Record<string, PageHandler>;
+  }
+
+
   export interface AgentConfig {
     instructions: string;
     /** @deprecated Ignored: every bot's AI runs on the model camelBots picks. */
@@ -1833,6 +1872,8 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
+    /** Described from export const ui; declare handlers there, not in manifest. */
+    ui?: BotUi;
     /** Editable owner settings. Values are independent of releases; each option needs a valid default. */
     config?: ConfigSchema;
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
@@ -2038,3 +2079,43 @@ declare var console: {
   error(...values: unknown[]): void;
 };
 
+
+
+/** Page files are parsed, never executed. The page compiler's diagnostics define the allowed syntax. */
+declare module "@camel/ui" {
+  export type Format = "number" | "percent" | "date" | "datetime" | "relative" | "duration" | "user";
+  export type Value = import("camel-bots").Json;
+  export interface Element { readonly component: string }
+  export type Content = Element | Element[];
+  export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; children?: Content }
+  export interface SectionProps { title?: Value; description?: Value; columns?: 1 | 2 | 3; children?: Content }
+  export interface TextProps { tone?: "default" | "muted" | "success" | "warning" | "danger"; size?: "sm" | "md" | "lg"; format?: Format; children?: Value | Value[] }
+  export interface StatProps { label: Value; value: Value; format?: Format; hint?: Value }
+  export interface Column { key: string; label: string; format?: Format; align?: "start" | "end" }
+  export interface TableProps { of: Value; columns: Column[]; numbered?: boolean; empty?: string; limit?: number; children?: (row: any) => Element }
+  export interface ListProps { of: Value; empty?: string; limit?: number; children: (row: any) => Element }
+  export interface ChartProps { of: Value; kind: "line" | "bar"; x: string; y: string | string[]; label?: string; format?: Format }
+  export interface FormProps { action: string; submit?: string; confirm?: string; args?: Record<string, Value>; children?: Content }
+  export interface FieldProps { name: string; label: string; type: "text" | "number" | "boolean" | "select"; default?: Value; choices?: Array<{ label: string; value: string | number }>; min?: number; max?: number; multiline?: boolean; required?: boolean }
+  export interface ButtonProps { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger" }
+  export interface TabsProps { children?: Content }
+  export interface TabProps { title: string; children?: Content }
+  export interface ImageProps { src: Value; alt: string; width?: number; height?: number }
+  export interface SettingsProps { fields?: string[] }
+  export function Page(props: PageProps): Element;
+  export function Section(props: SectionProps): Element;
+  export function Text(props: TextProps): Element;
+  export function Stat(props: StatProps): Element;
+  export function Table(props: TableProps): Element;
+  export function List(props: ListProps): Element;
+  export function Chart(props: ChartProps): Element;
+  export function Form(props: FormProps): Element;
+  export function Field(props: FieldProps): Element;
+  export function Button(props: ButtonProps): Element;
+  export function Tabs(props: TabsProps): Element;
+  export function Tab(props: TabProps): Element;
+  export function Image(props: ImageProps): Element;
+  export function Settings(props: SettingsProps): Element;
+  export const bot: { data(name: string, args?: Record<string, Value>): any; method(name: string): string };
+  export const config: Record<string, Value>;
+}

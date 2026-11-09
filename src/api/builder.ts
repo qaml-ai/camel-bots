@@ -2799,7 +2799,7 @@ export class Builder {
       }),
       // In parts: camelRun cuts a tool's result at 32,000 characters, and the whole .d.ts is twice that (src/api/sdk-reference.ts).
       read_sdk_reference: tool({
-        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), which check typechecks the draft against. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
+        description: `The bot SDK's types in full, in ${SDK_PARTS} parts: the "camel-bots" module a bot imports its types from (Bot, Manifest, Tools, every event, ctx, ctx.discord (the Discord interface) and ctx.voice (Voice)), plus @camel/ui page props. The page compiler checks ui/*.tsx; check typechecks backend code. Read every part (part: 1 to ${SDK_PARTS}) before writing a bot's code; each starts with what every part holds.`,
         input: schema.Object({ part: schema.Optional(schema.Number({ description: `Which part, 1 to ${SDK_PARTS} (1 by default)` })) }),
         // The .d.ts's own text, not a JSON string of it.
         resultFormat: "content",
@@ -2902,6 +2902,28 @@ export class Builder {
             // #227: builders told people previews can't check a command's permissions; they can, as Alex or Sam.
             ...(run.requires && !event.as ? { permissions: `/${input.command} needs ${run.requires.join(" and ")} (its requires). You ran it as the server's owner, who has every permission; Alex and Sam have none, so preview it as alex to check members without it are refused (previews check this as Discord does live)` } : {}),
           };
+        },
+      }),
+      preview_ui: tool({
+        description: "Preview the open bot's draft page as owner, manager or member, returning its visible tree, read-only data, errors and a text outline.",
+        timeoutMs: 120_000,
+        input: schema.Object({
+          bot,
+          page: schema.Optional(schema.String()),
+          as: schema.Optional(schema.Union([schema.Literal("owner"), schema.Literal("manager"), schema.Literal("member")])),
+          viewport: schema.Optional(schema.Object({ width: schema.Number(), height: schema.Number() })),
+          steps: schema.Optional(schema.Array(schema.Union([
+            schema.Object({ type: schema.Literal("click"), label: schema.String() }),
+            schema.Object({ type: schema.Literal("type"), label: schema.String(), text: schema.String() }),
+            schema.Object({ type: schema.Literal("viewport"), width: schema.Number(), height: schema.Number() }),
+            schema.Object({ type: schema.Literal("assert"), text: schema.String(), visible: schema.Optional(schema.Boolean()) }),
+          ]))),
+        }),
+        execute: async ({ bot: ref, ...input }, context) => {
+          const { owner, bot: found } = await this.openBot(context.identity, ref);
+          const { rows: [person] } = await db.query<{ id: string; name: string }>("select id, name from users where id = $1", [owner]);
+          const draft = await this.drafts.read(found.id);
+          return { bot: found, ...await bots.previewUi(person, found.id, input, draft) };
         },
       }),
       preview_data: tool({

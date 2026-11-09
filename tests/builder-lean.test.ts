@@ -121,3 +121,53 @@ test("lean: a worker's definition has the lean worker prompt, and read_guide ans
   assert.equal((await tool("read_guide", { topic: "settings" }, asWorker)).text, readGuide("settings"));
   assert.equal((await tool("read_guide", { topic: "?" }, asWorker)).text, `No guide "?". Topics:\n${guideIndex("worker")}\n`);
 });
+
+test("preview_ui compiles the open draft, prunes each persona and only reads preview data", { skip: skipV8 }, async () => {
+  const made = await tool("create_bot", { description: "A web dashboard", name: "pageprobe" });
+  assert.equal(made.error, false, made.text);
+  const id = JSON.parse(made.text).bot.id;
+  await writeDraft(id, `export default { async message(event, ctx) {
+    await ctx.sql.exec("create table if not exists notes (id integer primary key, guild text, value text)");
+    await ctx.sql.exec("insert into notes(guild, value) values (?, ?)", event.guild, "preview row");
+  } };
+  export const ui = { data: {
+    who: { access: "member", async run(args, ctx, call) { return { rights: call.rights, user: call.user.id, guild: call.guild.id, preview: call.preview, rows: await ctx.sql.query("select value from notes where guild = ?", call.guild.id) }; } },
+    secret: { async run() { return "owner-only-value"; } },
+    admin: { access: "guildAdmin", async run() { return "manager-value"; } },
+    bad: { access: "member", async run(args, ctx) { await ctx.sql.exec("delete from notes"); return null; } }
+  } };`);
+  const volume = (await db.query("select draft_volume from app_bots where bot = $1", [id])).rows[0].draft_volume as string;
+  const files = camelRun.volumes.get(volume)!;
+  const source = `import { Page, Text, bot } from "@camel/ui";
+    export default (<Page title="Dashboard" access="member"><Text>{bot.data("who")}</Text><Text>{bot.data("secret")}</Text><Text>{bot.data("admin")}</Text><Text>{bot.data("bad")}</Text></Page>);`;
+  files.files.set("/ui/index.tsx", { content: Buffer.from(source), version: ++files.seq });
+  assert.equal((await tool("preview", { bot: "pageprobe", kind: "message", content: "seed" })).error, false);
+  assert.ok((await listed(asAna)).includes("preview_ui"));
+  for (const as of ["owner", "manager", "member"]) {
+    const reply = await tool("preview_ui", { bot: "pageprobe", as, steps: [{ type: "assert", text: "Dashboard" }, { type: "click", label: "Save" }] });
+    assert.equal(reply.error, false, reply.text);
+    const result = JSON.parse(reply.text);
+    assert.deepEqual(result.compileErrors, []);
+    assert.equal(result.mode, "browserless");
+    assert.equal(result.as, as);
+    assert.equal(result.assertions[0].passed, true);
+    assert.match(result.callErrors[0].message, /does not click/);
+    const who = result.data.find((entry: any) => entry.name === "who").value;
+    assert.equal(who.rights, as);
+    assert.equal(who.preview, true);
+    assert.equal(who.rows.length, 1);
+    assert.equal(who.rows[0].value, "preview row");
+    assert.equal(who.user === ANA.id, as === "owner");
+    assert.match(result.dataErrors[0].message, /data handlers only read/);
+    if (as !== "owner") assert.doesNotMatch(reply.text, /owner-only-value|"secret"/);
+    if (as === "member") assert.doesNotMatch(reply.text, /manager-value|"admin"/);
+  }
+  const data = JSON.parse((await tool("preview_data", { bot: "pageprobe", sql: "select * from notes" })).text);
+  assert.match(JSON.stringify(data), /preview row/);
+  files.files.set("/ui/index.tsx", { content: Buffer.from(source.replace('bot.data("who")', 'bot.data("missing")')), version: ++files.seq });
+  const failed = JSON.parse((await tool("preview_ui", { bot: "pageprobe", as: "member" })).text);
+  assert.equal(failed.tree, null);
+  assert.equal(failed.data.length, 0);
+  assert.equal(failed.compileErrors[0].file, "ui/index.tsx");
+  assert.match(failed.compileErrors[0].message, /missing/);
+});

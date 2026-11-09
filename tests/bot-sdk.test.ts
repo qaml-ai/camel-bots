@@ -17,6 +17,9 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
     type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
     type WithoutFiles<M> = M extends unknown ? Omit<M, "files"> : never;
+    export const pageCall: Same<Host.PageCall, Sdk.PageCall> = true;
+    export const pageSchema: Same<Host.JsonSchema, Sdk.JsonSchema> = true;
+    export const pageSpec: Same<Host.PageHandlerSpec, Sdk.PageHandlerSpec> = true;
     export const botRoleArgs: Same<Parameters<Host.BotHost["discord"]["botRole"]>, Parameters<Sdk.Ctx["discord"]["botRole"]>> = true;
     export const botRoleResult: Same<Awaited<ReturnType<Host.BotHost["discord"]["botRole"]>>, Awaited<ReturnType<Sdk.Ctx["discord"]["botRole"]>>> = true;
     export const checks: [
@@ -352,4 +355,50 @@ test("games has its own typed namespace and normalized result", async () => {
     } } satisfies Bot;`;
   assert.deepEqual(await typecheck({ "bot.ts": source }), []);
   assert.ok((await typecheck({ "bot.ts": source.replace('kind: "minecraft"', 'kind: "unsupported"') })).length > 0);
+});
+
+test("page handlers typecheck with trusted call context and @camel/ui props", async () => {
+  const source = `import type { Ui, PageCall } from "camel-bots";
+    import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, bot, config } from "@camel/ui";
+    export const ui = { data: { count: { access: "member", input: { type: "object" }, async run(args, ctx, call) {
+      const trusted: PageCall = call;
+      const rows = await ctx.sql.query("select count(*) as count from users where guild = ?", trusted.guild.id);
+      return { count: Number(rows[0].count) };
+    } } }, methods: { join: { async run(args, ctx, call) { await ctx.kv.set(call.user.id, true); return null; } } } } satisfies Ui;
+    Page({ title: config.title, access: "member", refresh: "off", children: [
+      Section({ columns: 2, title: "Stats", children: Text({ tone: "muted", size: "sm", format: "number", children: bot.data("count") }) }),
+      Stat({ label: "Users", value: 1, hint: "Today", format: "number" }),
+      Table({ of: bot.data("count"), columns: [{ key: "count", label: "Count", align: "end", format: "number" }], numbered: true, empty: "None", limit: 10 }),
+      List({ of: bot.data("count"), children: row => Text({ children: row.count }) }),
+      Chart({ of: bot.data("count"), kind: "bar", x: "day", y: ["count"], label: "Users", format: "number" }),
+      Form({ action: bot.method("join"), submit: "Join", confirm: "Sure?", args: {}, children: Field({ name: "name", label: "Name", type: "text", default: "", choices: [], min: 0, max: 10, multiline: true, required: true }) }),
+      Button({ action: bot.method("join"), label: "Join", tone: "danger", args: {}, confirm: "Sure?" }),
+      Tabs({ children: Tab({ title: "One" }) }), Image({ src: "https://cdn.discordapp.com/x", alt: "Image", width: 10, height: 10 }), Settings({ fields: ["title"] })
+    ] });`;
+  assert.deepEqual(await typecheck({ "bot.ts": source }), []);
+  // JSX stays out of the backend typecheck; the page compiler owns its diagnostics.
+  assert.deepEqual(await typecheck({ "bot.ts": "export default {};", "ui/index.tsx": "deliberately invalid JSX" }), []);
+});
+
+test("@camel/ui prop names and required props match the page compiler's component table", () => {
+  const parse = (path: string) => ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
+  const compiler = parse("../src/shared/pages/compile.ts");
+  const sdk = parse("../src/runtime/bot-sdk.d.ts");
+  const rules = compiler.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations]).find(node => node.name.getText(compiler) === "RULES")!.initializer! as ts.ObjectLiteralExpression;
+  const ui = sdk.statements.find(node => ts.isModuleDeclaration(node) && node.name.getText(sdk) === '"@camel/ui"') as ts.ModuleDeclaration;
+  const interfaces = (ui.body as ts.ModuleBlock).statements.filter(ts.isInterfaceDeclaration);
+  for (const component of rules.properties as ts.NodeArray<ts.PropertyAssignment>) {
+    const name = component.name.getText(compiler);
+    const table = (component.initializer as ts.ObjectLiteralExpression).properties.find(node => ts.isPropertyAssignment(node) && node.name.getText(compiler) === "props") as ts.PropertyAssignment;
+    const props = (table.initializer as ts.ObjectLiteralExpression).properties as ts.NodeArray<ts.PropertyAssignment>;
+    const type = interfaces.find(node => node.name.text === `${name}Props`)!;
+    assert.ok(type, name);
+    const members = type.members.filter(ts.isPropertySignature).filter(node => node.name.getText(sdk) !== "children");
+    assert.deepEqual(members.map(node => node.name.getText(sdk)).sort(), props.map(node => node.name.getText(compiler)).sort(), name);
+    for (const prop of props) {
+      const required = ts.isObjectLiteralExpression(prop.initializer) && prop.initializer.properties.some(node => ts.isPropertyAssignment(node) && node.name.getText(compiler) === "required" && node.initializer.kind === ts.SyntaxKind.TrueKeyword);
+      const member = members.find(node => node.name.getText(sdk) === prop.name.getText(compiler))!;
+      assert.equal(!member.questionToken, required, `${name}.${prop.name.getText(compiler)}`);
+    }
+  }
 });
