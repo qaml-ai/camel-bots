@@ -75,6 +75,7 @@ it("says what camelRun's file tools did to the bot, with no file names", () => {
 });
 
 it("says what js_exec is for, from the tools its code calls", () => {
+  expect(stepLabel(tool("js_exec", { code: "return tools.bot__preview_ui({ as: 'member' })" }, "running"))).toBe("Testing your bot");
   expect(stepLabel(tool("js_exec", { code: "return await tools.bot__check({ bot: 'mochi' })" }, "running"))).toBe("Testing your bot");
   expect(stepLabel(tool("js_exec", { code: "return await tools.bot__check({ bot: 'mochi' })" }))).toBe("Tested your bot");
   expect(stepLabel(tool("js_exec", { code: "for (const c of cmds) await tools.bot__preview({ kind: 'command', command: c })" }))).toBe("Tried it in the test channel");

@@ -47,7 +47,7 @@ function codeStep(args: Record<string, unknown>) {
   const code = String(args.code ?? "");
   if (/\b(searchTools|describeTool|describeNamespace)\b|\btools\s*\.\s*(search|describe|namespaces)\b/.test(code)) return LOOKUP;
   if (/\bbot__preview\b/.test(code)) return same("Trying it in the test channel", "Tried it in the test channel");
-  if (/\bbot__(check|save)\b/.test(code)) return same("Testing your bot", "Tested your bot");
+  if (/\bbot__(check|save|preview_ui)\b/.test(code)) return same("Testing your bot", "Tested your bot");
   return same("Working something out", "Worked something out");
 }
 
@@ -113,6 +113,7 @@ export const STEPS: Record<string, Step> = {
     if (args.kind === "schedule") return same("Trying a scheduled post", "Tried a scheduled post");
     return same("Trying it in the test channel", "Tried it in the test channel");
   },
+  preview_ui: same("Testing your bot", "Tested your bot"),
   preview_data: same("Looking at its test data", "Looked at its test data"),
   read_test_server: same("Looking at the test server", "Looked at the test server"),
   pick_test_server: asks("Waiting for you to pick a server", "Picking the test server", "Picked a server", "Didn't pick a server"),

@@ -27,8 +27,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
       Same<WithoutFiles<Host.OutgoingMessage>, WithoutFiles<Sdk.OutgoingMessage>>,
       Same<Host.LayoutComponent, Sdk.LayoutComponent>,
       Same<Host.ImageRequest["size"] | Host.ImageRequest["quality"], Sdk.ImageRequest["size"] | Sdk.ImageRequest["quality"]>,
-      // tools comes from the tools export, never the manifest.
-      Same<Omit<Host.BotManifest, "tools">, Sdk.Manifest>,
+      // tools and ui come from their exports, never the author-written manifest.
+      Same<Omit<Host.BotManifest, "tools" | "ui">, Sdk.Manifest>,
       Same<Host.BotAgentConfig, Sdk.AgentConfig>,
       Same<Visible<"agent">, Sdk.AgentEvent>,
       Same<Host.ToolEvent["call"] & Pick<Host.ToolEvent, "guild" | "channel" | "user">, Sdk.ToolCall>,

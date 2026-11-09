@@ -1872,8 +1872,6 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
-    /** Described from export const ui; declare handlers there, not in manifest. */
-    ui?: BotUi;
     /** Editable owner settings. Values are independent of releases; each option needs a valid default. */
     config?: ConfigSchema;
     /** All their names, descriptions, options and choices: under 8000 characters in all (Discord's limit; check counts it). */
