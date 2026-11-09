@@ -75,7 +75,7 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
     if (req.path === "/users/@me" && user) return { body: USERS[user] };
     if (req.path === "/users/@me/guilds" && user) return { body: [{ id: GUILD, name: "Test server", icon: null, owner: true }] };
     if (req.path === "/users/@me" && req.headers.authorization === "Bearer installer") return { body: installer };
-    if (req.path === `/guilds/${GUILD}/channels`) {
+    if (req.path === `/guilds/${GUILD}/channels` || req.path === `/guilds/${OTHER_GUILD}/channels`) {
       return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }, { id: PLAYGROUND, name: "playground", type: 0, position: 1 }, { id: VOICE, name: "Voice", type: 2 }] };
     }
     if (req.path === `/channels/${HIDDEN}`) return { status: 403, body: { code: 50001, message: "Missing Access" } };
@@ -358,4 +358,22 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   await pool().query("update bot_versions set handlers = '{command,speech}' where bot = $1", [echo.id]);
   assert.match(await back(ana, voiceLink.searchParams.get("state")!, "install-5"), /added=1&guildId=\d+&allChannels=1$/);
   assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1", [echo.id])).rows, [{ all_channels: true, all_auto: false }]);
+  // A stranger's public voice install binds every channel from the release, with no owner session or draft release.
+  await pool().query("update bot_versions set manifest = manifest || '{\"storage\":\"server\"}' where bot = $1", [echo.id]);
+  const publicLink = (await call(ana, "PUT", `/api/bots/${echo.id}/public-link`)).body;
+  assert.equal(publicLink.on, true);
+  const code = new URL(publicLink.url).pathname.split("/").at(-1)!;
+  const add = await fetch(`${base}/b/${code}/add`, { redirect: "manual" });
+  const publicState = new URL(add.headers.get("location")!).searchParams.get("state")!;
+  installer = USERS.bo;
+  install = { guild: OTHER_GUILD };
+  const publicPage = await fetch(`${base}/auth/install/callback?code=install-public&state=${encodeURIComponent(publicState)}&guild_id=${OTHER_GUILD}`);
+  const publicText = await publicPage.text();
+  assert.equal(publicPage.status, 200, publicText);
+  assert.match(publicText, /@echo is in every channel/);
+  assert.match(publicText, /Make your own bot/);
+  assert.doesNotMatch(publicText, /name="channel"/);
+  assert.deepEqual((await pool().query("select all_channels, all_auto from discord_bindings where bot = $1 and guild = $2", [echo.id, OTHER_GUILD])).rows, [{ all_channels: true, all_auto: true }]);
+  assert.equal((await pool().query("select added_by from bot_public_servers where bot = $1 and guild = $2", [echo.id, OTHER_GUILD])).rows[0].added_by, USERS.bo.id);
+
 });

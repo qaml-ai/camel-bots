@@ -1,3 +1,4 @@
+import { publicServers } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
@@ -133,6 +134,7 @@ export function moderationWaitAllowed(waiting: number, background: number): numb
 class OwnerAway extends Error {}
 
 export interface DispatcherOptions {
+  publicUrl?: string;
   copies?: ServerCopies;
   node: string;
   db: pg.Pool;
@@ -643,7 +645,7 @@ export class Dispatcher {
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, publicConsent: await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com"), event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
@@ -870,7 +872,7 @@ export class Dispatcher {
       },
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
-      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
+      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, discord, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
       ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
       ...(this.options.twitch ? { twitch: this.options.twitch.host(event.bot, version.manifest, working) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
@@ -1076,8 +1078,12 @@ export class Dispatcher {
    * `progress`: says what a command is doing while it shows "thinking…": a join waits for Discord (10 s at most) and
    * camelRun, so the person sees "Joining…" rather than a long think.
    */
-  private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
+  private voiceHost(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
+    const consent = async (capability: "listen" | "speak", guild: string | null) => {
+      if (guild) discord.requirePublicCapability(capability, guild);
+      else for (const call of await voice.list(event.bot)) discord.requirePublicCapability(capability, call.guild);
+    };
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };
     const talks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
@@ -1091,6 +1097,8 @@ export class Dispatcher {
           channel = await voice.channelOf(event.bot, event.guild, user);
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
+        await discord.requirePublicChannelCapability("listen", channel);
+        if (manifest.speak) await discord.requirePublicChannelCapability("speak", channel);
         await progress(`Joining <#${channel}>…`);
         const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event), records: manifest.recordVoice === true });
         acted();
@@ -1100,6 +1108,7 @@ export class Dispatcher {
         listens();
         const where = guild ?? event.guild;
         if (!where) throw new HostError("ctx.voice.channelOf(user, guild) needs the server's id outside a server's event");
+        await consent("listen", where);
         return voice.channelOf(event.bot, where, user);
       },
       leave: async guild => {
@@ -1118,6 +1127,7 @@ export class Dispatcher {
         start: async (guild, options) => {
           records();
           // Starting posts camel's notice in the voice channel's chat: people see it, so it has acted.
+          await consent("listen", guild ?? event.guild ?? null);
           const started = await voice.recordStart(event.bot, guild ?? event.guild ?? null, options);
           acted();
           return started;
@@ -1134,12 +1144,14 @@ export class Dispatcher {
       },
       say: async (text, options) => {
         talks();
+        await consent("speak", options.guild ?? event.guild ?? null);
         const said = await voice.say(event.bot, options.guild ?? event.guild ?? null, text, options.interrupt ? { interrupt: true } : {});
         acted();
         return said;
       },
       prompt: async (instructions, options) => {
         talks();
+        await consent("speak", options.guild ?? event.guild ?? null);
         const said = await voice.prompt(event.bot, options.guild ?? event.guild ?? null, instructions, options.interrupt ? { interrupt: true } : {});
         acted();
         return said;
@@ -1147,12 +1159,14 @@ export class Dispatcher {
       play: async (source, { guild, ...options }) => {
         talks();
         if (manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+        await consent("speak", guild ?? event.guild ?? null);
         const played = await voice.play(event.bot, guild ?? event.guild ?? null, source, options);
         acted();
         return played;
       },
       audio: async ({ guild, ...control }) => {
         talks();
+        await consent("speak", guild ?? event.guild ?? null);
         return voice.audio(event.bot, guild ?? event.guild ?? null, Object.keys(control).length ? control : undefined);
       },
     };

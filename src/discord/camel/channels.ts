@@ -1,8 +1,8 @@
 /**
  * `/camel add bot:<one of yours>` and `/camel remove bot:<one here>`: a server admin puts one of their camel bots in the
  * channel they are in, or takes one out, without leaving Discord. Anyone with Manage Server or Manage Channels there
- * may (or Administrator, which has both); `add` only offers the invoker's own bots (signing in to camel bots with
- * Discord makes their Discord id theirs), while `remove` offers every camel bot in the channel, since it is the admin's
+ * may (or Administrator, which has both); `add` offers the invoker's bots and public bots already in this server,
+ * while `remove` offers every camel bot in the channel, since it is the admin's
  * channel. The web asks for more, Manage Server or Administrator (src/api/api.ts), since it adds to any of a server's
  * channels and Discord tells it only the server-wide permissions; here Discord sends this channel's. `add` with
  * `all_channels` (every channel of the server, made later too: ALL_CHANNELS) asks for as much as the web, Manage Server
@@ -17,7 +17,10 @@ import { permissionNames } from "../install.ts";
 import type { CamelInvocation, CamelReply, CamelSubcommand } from "./index.ts";
 
 /** What `/camel add` and `/camel remove` need from camel bots. Errors carry a `code` and a message for people. */
+type AddableBot = { id: string; name: string; app: { id: Snowflake; name: string } | null; public?: true; grant?: string | null; permissions?: bigint };
 export interface ChannelBots {
+  alreadyHere?(guild: Snowflake, user: Snowflake): Promise<AddableBot[]>;
+  addPublic?(user: Snowflake, bot: string, guild: Snowflake, channel: Snowflake | typeof ALL_CHANNELS): Promise<void>;
   /** The user's bots (by Discord user id), newest first. */
   owned(user: Snowflake): Promise<Array<{ id: string; name: string; app: { id: Snowflake; name: string } | null }>>;
   /**
@@ -77,9 +80,14 @@ const match = (query: string, name: string) => !query || name.toLowerCase().incl
 const botOption = (description: string) => ({ type: OptionType.STRING, name: "bot", description, required: true, autocomplete: true, max_length: 100 });
 
 export function addCommand(bots: ChannelBots): CamelSubcommand {
+  const choices = async (user: string, guild: string | null | undefined): Promise<AddableBot[]> => {
+    const owned = await bots.owned(user);
+    const here = guild && bots.alreadyHere ? await bots.alreadyHere(guild, user) : [];
+    return [...owned, ...here.filter(bot => !owned.some(own => own.id === bot.id))];
+  };
   /** The add itself, and what it says; `took` gets what the add returned (its hello's card, if any). */
   async function add(invocation: CamelInvocation, place: { guild: Snowflake; channel: Snowflake }, took: (result: { hello?: { content: string; components: unknown[] } } | void) => void): Promise<CamelReply> {
-    const owned = await bots.owned(invocation.user.id);
+    const owned = await choices(invocation.user.id, invocation.guild);
     if (!owned.length) return `You have no camel bots yet. Make one at ${bots.publicUrl}, then run this again.`;
     const wanted = String(invocation.options.bot ?? "");
     // The value autocomplete chose, or a name typed without choosing.
@@ -88,7 +96,10 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
     const all = invocation.options.all_channels === true;
     if (all && (invocation.permissions! & MANAGES_SERVER) === 0n) return NOT_A_SERVER_MANAGER;
     try {
-      took(await bots.add(invocation.user.id, bot.id, place.guild, all ? ALL_CHANNELS : place.channel));
+      if (bot.public) {
+        if (!bots.addPublic) throw new Error("Public channel binding is unavailable");
+        await bots.addPublic(invocation.user.id, bot.id, place.guild, all ? ALL_CHANNELS : place.channel);
+      } else took(await bots.add(invocation.user.id, bot.id, place.guild, all ? ALL_CHANNELS : place.channel));
     } catch (error) {
       const { code, message, status } = errorOf(error);
       if (code === "app_not_installed" && bot.app) {
@@ -117,12 +128,13 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
     // `roles`) needs more of the shared app than it may have here: someone who manages the server grants it on
     // Discord's screen (the app's role gets them). What's missing is this bot's; the link asks for every camel bot's
     // there, so granting it takes nothing away from the others.
-    if (bot.app || invocation.appPermissions === null) return added;
+    if (bot.app || (!bot.public && invocation.appPermissions === null)) return added;
     const needed = await bots.permissions(bot.id);
-    if ((invocation.appPermissions & needed) === needed || (invocation.appPermissions & Permissions.ADMINISTRATOR) !== 0n) return added;
+    const granted = bot.public ? (bot.permissions ?? 0n) & (invocation.appPermissions ?? 0n) : invocation.appPermissions!;
+    if ((granted & needed) === needed || (!bot.public && (granted & Permissions.ADMINISTRATOR) !== 0n)) return added;
     return {
-      content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~invocation.appPermissions).join(", ")}): someone who manages the server can grant them.`,
-      components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bots.appInstallUrl(bots.sharedAppId, place.guild, needed | await bots.serverPermissions(place.guild, bot.id)) }] }],
+      content: `${added} It also needs permissions camel bots doesn't have here yet (${permissionNames(needed & ~granted).join(", ")}): someone who manages the server can grant them.`,
+      components: [{ type: ComponentType.ACTION_ROW, components: [{ type: ComponentType.BUTTON, style: 5, label: "Grant permissions", url: bot.public && bot.grant ? bot.grant : bots.appInstallUrl(bots.sharedAppId, place.guild, needed | await bots.serverPermissions(place.guild, bot.id)) }] }],
     };
   }
 
@@ -136,8 +148,8 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
     },
     async autocomplete(invocation, focused) {
       if (focused.name !== "bot") return [];
-      const owned = await bots.owned(invocation.user.id);
-      return owned.filter(bot => match(focused.value, bot.name)).map(bot => ({ name: bot.app ? `${bot.name} (as ${bot.app.name})` : bot.name, value: bot.id }));
+      const owned = await choices(invocation.user.id, invocation.guild);
+      return owned.filter(bot => match(focused.value, bot.name)).map(bot => ({ name: bot.public ? `${bot.name} (already here)` : bot.app ? `${bot.name} (as ${bot.app.name})` : bot.name, value: bot.id }));
     },
     async run(invocation): Promise<CamelReply> {
       const place = where(invocation);

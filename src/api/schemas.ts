@@ -834,3 +834,18 @@ export const AddCreatorVideo = z.object({ url: z.string(), profile: z.string().m
 export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remove", "extend", "reject_video", "approve_video"]), code: z.string().optional(), video: z.string().optional(),
   reason: z.string().max(1000).optional(), note: z.string().max(CREATOR_NOTE_MAX).optional(), days: z.number().int().positive().optional(),
 }).meta({ id: "OpsCreator" });
+
+export const PublicLink = z.discriminatedUnion("canTurnOn", [
+  z.object({ on: z.boolean(), url: z.string().nullable(), canTurnOn: z.literal(true), servers: z.number().int() }),
+  z.object({ on: z.literal(false), url: z.null(), canTurnOn: z.literal(false), why: z.enum(["not_live", "own_app", "needs_server_storage", "name_reserved"]), servers: z.number().int() }),
+]).meta({ id: "PublicLink" });
+export const PublicServer = z.object({
+  guildId: snowflake, name: z.string().nullable(), iconUrl: z.string().nullable(), members: z.number().int().nullable(),
+  addedBy: z.object({ id: z.string(), name: z.string() }).nullable(), addedAt: z.string(), people7d: z.number().int(),
+}).meta({ id: "PublicServer" });
+export const PublicServers = z.object({ servers: z.array(PublicServer), next: z.string().nullable() }).meta({ id: "PublicServers" });
+export const PublicBot = z.object({ code: z.string(), bot: z.object({
+  name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable(),
+  about: z.string().nullable(), commands: z.array(z.object({ name: z.string(), description: z.string() })), asks: z.array(z.string()),
+}) }).meta({ id: "PublicBot" });
+export const PublicBotReport = z.object({ reason: z.enum(["spam", "scam", "harmful", "impersonation", "other"]), detail: z.string().max(1000).optional() }).meta({ id: "PublicBotReport" });

@@ -1,0 +1,211 @@
+import { createHash, randomInt } from "node:crypto";
+import { transaction, type Db } from "../db.ts";
+import type { BotManifest } from "../types.ts";
+import { ApiError, badRequest, notFound } from "./http.ts";
+import type { Bots } from "./bots.ts";
+import { recordChange } from "./bot-changes.ts";
+import { botPermissions, permissionNames } from "../discord/install.ts";
+import { ownAboutMe } from "../shared/made-with.ts";
+import { needsChannel } from "../shared/next-steps.ts";
+import { USAGE_SQL } from "../ops/queries.ts";
+import { opsEvent } from "../ops/events.ts";
+import { invalidatePublicServers } from "../discord/public-consent.ts";
+
+export const PUBLIC_RESERVED_NAMES = new Set("discord support admin mod moderator staff system official nitro wumpus clyde automod mee6 dyno carl carlbot carl-bot probot wick arcane tickettool ticket-tool dank-memer dankmemer pokecord mudae rythm groovy".split(" "));
+export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Discord's first.";
+export const LINK_OFF = "This link doesn't work anymore.";
+export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved";
+export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number };
+type LinkBot = {
+  bot: string; owner: string; name: string; app: string | null; version: number | null;
+  manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null;
+  avatar_emoji: string | null; avatar_color: string | null; picture_hash: string | null; bio: string | null;
+};
+const SELECT = `select b.bot, b.owner, d.name, d.app, r.version, v.manifest, v.handlers, l.code, l."on",
+  b.avatar_emoji, b.avatar_color, b.picture_hash, p.bio from app_bots b join discord_bots d using (bot)
+  left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
+  left join bot_public_links l on l.bot = b.bot left join bot_profiles p on p.bot = b.bot`;
+const whyNot = (row: LinkBot): PublicLinkWhy | null => !row.version ? "not_live" : row.app ? "own_app"
+  : row.manifest?.storage !== "server" ? "needs_server_storage" : PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) ? "name_reserved" : null;
+const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
+  not_live: `Publish ${name} first. People add the version that's live.`,
+  own_app: `${name} has its own app, so use that app's link.`,
+  needs_server_storage: `Each server needs its own data first. Ask camel-builder to give ${name} per-server storage.`,
+  name_reserved: PUBLIC_NAME_RESERVED,
+}[why]);
+const newCode = () => Array.from({ length: 10 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[randomInt(36)]).join("");
+
+export class PublicLinks {
+  readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off" };
+  constructor(options: PublicLinks["options"]) { this.options = options; }
+  get db() { return this.options.db; }
+  check() {
+    if (this.options.mode === "off") throw new ApiError(404, "public_links_off", "Public links are off.");
+  }
+  url(code: string) { return new URL(`/b/${code}`, this.options.publicUrl).toString(); }
+  private async bot(bot: string): Promise<LinkBot> {
+    const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where b.bot = $1`, [bot]);
+    if (!row) throw notFound();
+    return row;
+  }
+  async live(code: string): Promise<LinkBot> {
+    this.check();
+    const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where l.code = $1 and l."on"`, [code]);
+    if (!row || whyNot(row)) throw new ApiError(404, "link_off", LINK_OFF);
+    return row;
+  }
+  async view(bot: string): Promise<PublicLink> {
+    this.check();
+    const row = await this.bot(bot), why = whyNot(row);
+    const { rows: [count] } = await this.db.query("select count(*)::int as n from bot_public_servers where bot = $1", [bot]);
+    return why ? { on: false, url: null, canTurnOn: false, why, servers: count.n }
+      : { on: row.on === true, url: row.on && row.code ? this.url(row.code) : null, canTurnOn: true, servers: count.n };
+  }
+  /** Serialize code changes, removals and public binds, including the callback's second page. */
+  private async locked<T>(bot: string, run: () => Promise<T>): Promise<T> {
+    return transaction(this.db, async sql => {
+      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`public-link:${bot}`]);
+      return run();
+    });
+  }
+  async turnOn(bot: string, user: string, reset = false): Promise<PublicLink> {
+    this.check();
+    await this.locked(bot, async () => {
+      const row = await this.bot(bot), why = whyNot(row);
+      if (why && !reset) throw refusal(why, row.name);
+      for (;;) {
+        try {
+          await this.db.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, $2, $3, not $4)
+            on conflict (bot) do update set "on" = case when $4 then bot_public_links."on" else true end,
+              code = case when $4 then excluded.code else bot_public_links.code end, changed_at = now()`, [bot, newCode(), user, reset]);
+          break;
+        } catch (error) { if ((error as { code?: string; constraint?: string }).code !== "23505" || (error as { constraint?: string }).constraint !== "bot_public_links_code_key") throw error; }
+      }
+      invalidatePublicServers(this.db, bot);
+      await recordChange(this.db, bot, user, reset ? "public_link_code" : "public_link_on");
+    });
+    return this.view(bot);
+  }
+  async turnOff(bot: string, user: string, remove: boolean, block = false, reason?: string): Promise<PublicLink> {
+    this.check();
+    await this.locked(bot, async () => {
+      await this.bot(bot);
+      await this.db.query('update bot_public_links set "on" = false, changed_at = now() where bot = $1', [bot]);
+      if (remove) {
+        const { rows } = await this.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+        for (const row of rows) await this.removeHere(bot, row.guild, user, block);
+      }
+      await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
+    });
+    return this.view(bot);
+  }
+  async remove(bot: string, guild: string, user: string): Promise<void> {
+    this.check();
+    await this.locked(bot, async () => {
+      if (!(await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) throw notFound();
+      await this.removeHere(bot, guild, user, true);
+    });
+  }
+  private async removeHere(bot: string, guild: string, user: string, block: boolean) {
+    if (block) await this.db.query(`insert into bot_public_blocks (bot, guild, blocked_by) values ($1, $2, $3)
+      on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, guild, user]);
+    await this.options.bots.unbindServer(bot, guild);
+    invalidatePublicServers(this.db, bot);
+    await recordChange(this.db, bot, user, "public_server_removed", { guild, blocked: block });
+  }
+  async publicBot(code: string) {
+    const row = await this.live(code);
+    return { code, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      picture: row.picture_hash ? `/b/${code}/picture` : null, about: row.bio ? ownAboutMe(row.bio) || null : null,
+      commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.name} ${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
+      asks: permissionNames(botPermissions(row.manifest, { sharedApp: true })),
+    } };
+  }
+  async allowed(code: string, guild: string) {
+    const row = await this.live(code);
+    if ((await this.db.query("select 1 from bot_public_blocks where bot = $1 and guild = $2", [row.bot, guild])).rowCount) {
+      throw new ApiError(403, "public_server_blocked", `${row.name}'s maker removed it from this server, so it can't be added here again.`);
+    }
+    return row;
+  }
+  /** Existing owner/editor bindings stay theirs. Grants to an existing public server accumulate. */
+  async installed(code: string, guild: string, installer: { id: string; name: string } | null, permissions: bigint) {
+    const row = await this.live(code);
+    return this.locked(row.bot, async () => {
+      const current = await this.allowed(code, guild);
+      await this.db.query(`insert into bot_public_servers (bot, guild, added_by, added_by_name, permissions)
+        select $1, $2, $3, $4, $5 where not exists (select 1 from discord_bindings where bot = $1 and guild = $2)
+          or exists (select 1 from bot_public_servers where bot = $1 and guild = $2)
+        on conflict (bot, guild) do update set permissions = bot_public_servers.permissions | excluded.permissions`,
+      [row.bot, guild, installer?.id ?? null, installer?.name ?? null, String(permissions)]);
+      invalidatePublicServers(this.db, row.bot);
+      return { ...current, needsChannel: needsChannel(current.manifest, current.handlers) };
+    });
+  }
+  async bind(code: string, guild: string, channel: string, auto = false) {
+    const row = await this.live(code);
+    return this.locked(row.bot, async () => {
+      await this.allowed(code, guild);
+      const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true });
+      // Keep the first five in the existing notice ledger, even after a server leaves or changes expire.
+      await this.db.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, kind, incident)
+        select $1, $2, '{}', null, 'dm', 'pending', 'public_add_queue', $3
+        where exists (select 1 from bot_public_servers where bot = $1 and guild = $3)
+          and (select count(*) from permission_notices where bot = $1 and kind = 'public_add_queue') < 5
+        on conflict do nothing`, [row.bot, row.owner, guild]);
+      console.log(JSON.stringify({ type: "public_link", stage: "done", bot: row.bot, guild }));
+      await opsEvent(this.db, "public_add", row.bot, { owner: row.owner, guild });
+      return added;
+    });
+  }
+  async servers(bot: string, q = "", cursor?: string | null) {
+    this.check();
+    let before: { at: string; guild: string } | null = null;
+    if (cursor) {
+      try { before = JSON.parse(Buffer.from(cursor, "base64url").toString()); } catch { throw badRequest("Invalid cursor"); }
+      if (!before || typeof before.at !== "string" || !Number.isFinite(Date.parse(before.at)) || typeof before.guild !== "string") throw badRequest("Invalid cursor");
+    }
+    const { rows } = await this.db.query(`select s.*, s.added_at::text as cursor_at, g.name, g.member_count,
+      (select count(distinct e.user_id)::int from bot_events e join app_bots b on b.bot = e.bot
+       where e.bot = s.bot and e.guild = s.guild and e.at > now() - interval '7 days' and e.user_id <> b.owner and ${USAGE_SQL("e")} = 'used') as people
+      from bot_public_servers s left join discord_guilds g on g.guild = s.guild
+      where s.bot = $1 and ($2 = '' or position(lower($2) in lower(g.name)) > 0)
+        and ($3::timestamptz is null or (s.added_at, s.guild) < ($3::timestamptz, $4::text))
+      order by s.added_at desc, s.guild desc limit 51`, [bot, q, before?.at ?? null, before?.guild ?? null]);
+    const page = rows.slice(0, 50), last = page.at(-1);
+    // Guild icons are not persisted yet; do not fetch Discord once per row.
+    return { servers: page.map(r => ({ guildId: r.guild, name: r.name ?? null, iconUrl: null, members: r.member_count ?? null,
+      addedBy: r.added_by ? { id: r.added_by, name: r.added_by_name ?? r.added_by } : null, addedAt: r.added_at.toISOString(), people7d: r.people })),
+      next: rows.length > 50 && last ? Buffer.from(JSON.stringify({ at: last.cursor_at, guild: last.guild })).toString("base64url") : null };
+  }
+  async report(code: string, reason: string, detail: string | undefined, address: string) {
+    const row = await this.live(code);
+    const reporter = createHash("sha256").update(`${new Date().toISOString().slice(0, 10)}\0${address}`).digest("hex");
+    await this.db.query("insert into bot_public_reports (bot, reason, detail, reporter) values ($1, $2, $3, $4)", [row.bot, reason, detail ?? null, reporter]);
+  }
+  async bindHere(bot: string, guild: string, channel: string, user: string) {
+    return this.locked(bot, async () => {
+      if (!(await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) throw notFound();
+      await this.options.bots.bind(bot, guild, channel, { public: true, by: user });
+    });
+  }
+  async alreadyHere(guild: string, user: string) {
+    const { rows } = await this.db.query(`select b.bot as id, d.name, l.code, s.permissions from bot_public_servers s
+      join app_bots b using (bot) join discord_bots d using (bot) left join bot_public_links l using (bot)
+      where s.guild = $1 and b.owner <> $2 and d.app is null`, [guild, user]);
+    return rows.map(r => ({ id: r.id as string, name: r.name as string, app: null, public: true as const,
+      grant: r.code ? `${this.url(r.code)}/add?guild=${guild}` : null, permissions: BigInt(r.permissions) }));
+  }
+}
+
+/** Team-only rows. A bot filter also includes a bot whose link is off. */
+export async function publicLinksReport(db: Db, bot?: string | null) {
+  const { rows: links } = await db.query(`select b.bot, d.name, l.code, coalesce(l."on", false) as "on",
+    (select count(*)::int from bot_public_servers s where s.bot = b.bot) as servers,
+    (select count(*)::int from bot_public_reports r where r.bot = b.bot) as reports
+    from app_bots b join discord_bots d using (bot) left join bot_public_links l using (bot)
+    where ($1::text is null and l."on") or b.bot = $1 order by d.name`, [bot ?? null]);
+  const { rows: servers } = await db.query("select * from bot_public_servers where $1::text is null or bot = $1 order by added_at desc", [bot ?? null]);
+  const { rows: reports } = await db.query("select id, bot, reason, detail, at from bot_public_reports where $1::text is null or bot = $1 order by at desc", [bot ?? null]);
+  return { links, servers, reports };
+}

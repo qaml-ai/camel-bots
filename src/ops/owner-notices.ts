@@ -102,6 +102,16 @@ export async function downApps(db: Db): Promise<DownApp[]> {
 export const portalUrl = (app: string) => `https://discord.com/developers/applications/${app}/bot`;
 /** The bot's page on camel bots with its token card open (web/src/router.tsx: `fix=token`). */
 export const tokenPageUrl = (publicUrl: string, bot: string) => new URL(`/bots/${bot}?fix=token`, publicUrl).toString();
+export const settingsLink = (publicUrl: string, bot: string) => new URL(`/bots/${encodeURIComponent(bot)}?tab=settings`, publicUrl).toString();
+
+export function publicAddNotice(bot: { id: string; name: string }, server: string, members: number | null, publicUrl: string): Notice {
+  const text = `${bot.name} was added to ${server} (${members === null ? "unknown" : members.toLocaleString("en-US")} members). See where it's used in its Settings.`;
+  const href = settingsLink(publicUrl, bot.id);
+  return { subject: `${bot.name} was added to ${server}`, text: `${text}\n${href}`,
+    html: userEmail({ title: `${bot.name} was added to ${server}`, preheader: text, publicUrl,
+      body: [paragraph(text), button("Settings", href)], footer: noticeFooter(bot.name, publicUrl) }) };
+}
+
 
 /** A notice: the same text for a DM and an email, the email's subject, and its HTML (src/api/user-email.ts). */
 export interface Notice { subject: string; text: string; html: string }
@@ -997,7 +1007,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverPublicAdds() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1413,6 +1423,24 @@ export class OwnerNotices {
     return sent;
   }
 
+  /** First five public servers, queued at the successful channel bind. */
+  async deliverPublicAdds(): Promise<number> {
+    const { db, publicUrl } = this.options;
+    const { rows } = await db.query(`select q.bot, q.user_id as owner, q.incident as guild, q.at, d.name, g.name as server, g.member_count
+      from permission_notices q join discord_bots d on d.bot = q.bot left join discord_guilds g on g.guild = q.incident
+      where q.kind = 'public_add_queue' and q.result = 'pending'
+      order by q.id`);
+    let sent = 0;
+    for (const row of rows) {
+      sent += await this.tellAboutBot({ bot: row.bot, botName: row.name, owner: row.owner, ...await this.ownerOf(row.owner),
+        firstAt: row.at, channels: [], permission: null, incident: row.guild,
+        notice: publicAddNotice({ id: row.bot, name: row.name }, row.server ?? "a server", row.member_count ?? null, publicUrl) }, "public_add");
+      await db.query(`update permission_notices set result = 'sent' where kind = 'public_add_queue' and bot = $1 and incident = $2
+        and exists (select 1 from permission_notices where kind = 'public_add' and bot = $1 and incident = $2)`, [row.bot, row.guild]);
+    }
+    return sent;
+  }
+
   /** First real users' tips due now (FirstUserNotices.deliver). How many went; a failure doesn't stop the round. */
   private async deliverTips(): Promise<number> {
     if (!this.options.tips || this.options.sendTips === false) return 0;
@@ -1452,9 +1480,9 @@ export class OwnerNotices {
       if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED || kind === "template_update") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
       // Free-AI and template-update notices wait on any notice; neither holds up a problem notice.
-      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and kind <> 'public_add_queue' and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
         [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED, "template_update"]);
-      if (recent.rowCount) return [];
+      if (kind !== "public_add" && recent.rowCount) return [];
       const claims: Array<{ id: number; via: Channel }> = [];
       skipped = due.optedOut ? "opted out" : due.skip ?? null;
       for (const via of ["dm", "email"] as const) {
@@ -1493,7 +1521,7 @@ export class OwnerNotices {
   private async toldOf(bot: string, kind = "missing_permissions", freeAi = false): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
-        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
+        where b.bot = $1 and n.kind <> 'public_add_queue' and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
       where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED, "template_update"]);

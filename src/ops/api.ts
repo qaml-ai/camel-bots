@@ -1,3 +1,4 @@
+import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
 import { creatorsReport } from "./creators-report.ts";
 import { creatorAction, creatorCodeTaken, lockCreditCodes, type Creators } from "../app/creators.ts";
 import { dailyAllowanceSql } from "../app/creator-sql.ts";
@@ -32,9 +33,11 @@ import type { Triage } from "./triage.ts";
  * /ops/reply`, which stores a reply from the team for a user (src/api/team-messages.ts): no turn, no AI, nothing sent;
  * and `POST /ops/budget`, which sets a person's own daily AI budget for their bots (users.ai_daily_usd); and `POST
  * /ops/definitions`, which deletes the camelRun definitions nothing uses (GET lists them); referral voids and
- * reward block/unblock, code new/disable and creator decisions are operator-only credit controls.
+ * reward block/unblock, code new/disable and creator decisions are operator-only credit controls. Public links can be
+ * turned off with POST /ops/public-links/:bot/off, optionally removing and blocking their other servers.
  */
 export interface OpsApiConfig {
+  publicLinks?: PublicLinks;
   db: Db;
   token?: string;
   /** For `budget`: everyone's daily AI budget per bot (AI_DAILY_USD), what a person has without their own. */
@@ -87,6 +90,21 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (!config.token) return null;
     if (!opsAuthorized(request.headers.get("authorization"), config.token)) return json({ error: "unauthorized" }, 401);
     const [, , command, ...rest] = url.pathname.split("/");
+    if (command === "public-links") {
+      if (!config.publicLinks) return json({ error: "public_links_off" }, 404);
+      try {
+        config.publicLinks.check();
+        const wanted = request.method === "GET" ? url.searchParams.get("bot") : decodeURIComponent(rest[0] ?? "");
+        const ids = wanted ? await Q.findBots(db, wanted) : [];
+        if (wanted && !ids.length) return json({ error: `no bot ${wanted}` }, 404);
+        if (ids.length > 1) return json({ error: `${ids.length} bots are named ${wanted}: ask by id`, matches: ids }, 409);
+        if (request.method === "GET") return json(await publicLinksReport(db, ids[0]));
+        if (request.method !== "POST" || rest.length !== 2 || rest[1] !== "off") return json({ error: "Use GET or POST /ops/public-links/:bot/off" }, 405);
+        const input = await request.json().catch(() => null);
+        if (!input || typeof input.remove !== "boolean" || typeof input.reason !== "string" || input.reason.length > 1000) return json({ error: "remove and reason are required" }, 400);
+        return json(await config.publicLinks.turnOff(ids[0]!, "team", input.remove, true, input.reason));
+      } catch (error) { return json({ error: error instanceof Error ? error.message : "Public links failed", ...(error instanceof ApiError ? { code: error.code } : {}) }, error instanceof ApiError ? error.status : 500); }
+    }
     if (command === "creators" && request.method === "POST") {
       if (!config.creators) return json({ error: "creators unavailable" }, 503);
       const body = await request.json().catch(() => null);

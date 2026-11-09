@@ -16,7 +16,7 @@ import { DiscordBotHost, HostError, SendLimiter, deleteLimiter, dmLimiter } from
 import { BOT_PERMISSIONS, MESSAGE_PERMISSIONS, MODERATION_PERMISSIONS, botPermissions } from "../src/discord/install.ts";
 import { MANAGE_LIMITS, checkMessageIds } from "../src/discord/manage.ts";
 import { Permissions } from "../src/discord/api.ts";
-import { DiscordRest } from "../src/discord/rest.ts";
+import { DiscordRest, type RequestOptions } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
 
@@ -277,6 +277,12 @@ test("a DM past the rate waits for room while its event has time, then is refuse
   t.mock.method(performance, "now", () => Date.now() - started);
   // Its rate-limit timestamps belong to this clock, not the file's shared real-time client.
   const clockRest = new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 });
+  // Socket keep-alive timers use real time. Keep this clock test at the REST boundary; the other tests use HTTP.
+  t.mock.method(clockRest, "request", async <T>(method: string, path: string, options: RequestOptions = {}): Promise<T> => {
+    const response = await fake.handler({ method, path, body: options.body, headers: {}, at: Date.now() });
+    assert.ok(response && (response.status ?? 200) < 400, `unexpected ${method} ${path}`);
+    return response.body as T;
+  });
   const dms = new SendLimiter({ limit: 1, windowMs: 300, what: "DMs" });
   const h = host(messageEvent(), { rest: clockRest, dms, deadline: started + 5_000 + 1_000 });
   await h.dm(ANA, "first");
