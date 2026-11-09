@@ -19,9 +19,31 @@ const fetchTop = async (scope = live, version = 1, limit?: number) => rows(await
 
 describe("the mock's pages", () => {
   test("bot_mochi has the doc's two pages; any other bot has only its Settings", async () => {
-    expect(await api.botPages("bot_mochi", live)).toEqual([{ id: "index", title: "Leaderboard" }, { id: "tickets", title: "Tickets" }]);
+    expect(await api.botPages("bot_mochi", live)).toEqual([{ id: "index", title: "Leaderboard", access: "member" }, { id: "tickets", title: "Tickets", access: "guildAdmin" }]);
     const generated = await api.botPage("bot_quizzy", "index", { ...live, guild: "900000000000000001" });
     expect(generated.tree.root.c).toEqual([{ t: "Settings" }]);
+    expect(await api.botPages("bot_quizzy", { ...live, guild: "900000000000000001" })).toEqual([{ id: "index", title: "Settings", access: "guildAdmin", generated: true }]);
+  });
+
+  test("the draft has a page no server has yet, and the owner can look at it as its admin or member", async () => {
+    const draft = { guild: null, preview: true };
+    const ids = async (as?: "owner" | "admin" | "member") => (await api.botPages("bot_mochi", { ...draft, ...(as ? { as } : {}) })).map(page => page.id);
+    expect(await ids()).toEqual(["index", "tickets", "game-night"]);
+    expect(await ids("owner")).toEqual(await ids());
+    expect(await ids("admin")).toEqual(["index", "tickets", "game-night"]);
+    expect(await ids("member")).toEqual(["index"]);
+    await expect(api.botPage("bot_mochi", "game-night", live)).rejects.toMatchObject({ status: 404 });
+    expect((await api.botPage("bot_mochi", "game-night", draft)).tree.access).toBe("guildAdmin");
+    // A member is refused the admins' page, and gets the shared one without its admin-only parts.
+    await expect(api.botPage("bot_mochi", "tickets", { ...draft, as: "member" })).rejects.toMatchObject({ status: 403 });
+    const whole = await api.botPage("bot_mochi", "index", draft);
+    const asMember = await api.botPage("bot_mochi", "index", { ...draft, as: "member" });
+    expect(asMember.tree.methods).toEqual([]);
+    expect(whole.tree.methods).toEqual(["resetWeek"]);
+    await expect(api.botPageCall("bot_mochi", { ...draft, as: "member", version: 2, id: "as-member", method: "resetWeek", args: {} })).rejects.toMatchObject({ status: 403 });
+    // Only the preview takes it.
+    await expect(api.botPages("bot_mochi", { ...live, as: "member" })).rejects.toMatchObject({ status: 400 });
+    await expect(api.botPage("bot_mochi", "index", { ...live, as: "admin" })).rejects.toMatchObject({ status: 400 });
   });
 
   test("a page comes pruned for the owner with its version and settings values", async () => {

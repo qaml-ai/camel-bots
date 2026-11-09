@@ -6,6 +6,7 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
  * and the tickets), every other bot the generated one that shows only its Settings. The owner sees the whole tree.
+ * bot_mochi's draft has one page more (Game night), which no server has yet.
  *
  * Live and preview keep separate data, as the server's do. `?pagesFail=top` (or `week`, a comma list) makes those
  * data fail the way a throwing handler does, and `?pagesFail=*` every one, for the error states.
@@ -45,12 +46,19 @@ const SETTINGS_ONLY: PageTree = {
   root: { t: "Page", p: { title: { lit: "Settings" } }, c: [{ t: "Settings" }] },
 };
 
-/** The pages a bot has. */
-function pagesOf(bot: string): Array<{ id: string; title: string; tree: PageTree }> {
+/** A page that is only in bot_mochi's draft: its preview has it, and no server does until the draft is published. */
+const GAME_NIGHT: PageTree = {
+  v: 1, id: "game-night", title: { lit: "Game night" }, access: "guildAdmin", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-game-night",
+  root: { t: "Page", p: { title: { lit: "Game night" }, access: { lit: "guildAdmin" } }, c: [{ t: "Text", p: {}, c: [{ lit: "Pick a night, and mochi posts the sign-up in your server." }] }] },
+};
+
+/** The pages a bot has: its live ones, or (`preview`) its draft's. */
+function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   return [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
+    ...(preview ? [{ id: "game-night", title: "Game night", tree: GAME_NIGHT }] : []),
   ];
 }
 
@@ -87,11 +95,12 @@ function checkVersion(scope: PageScope, version: number) {
 }
 
 export const mockPages = {
-  list(bot: string, viewer: PageViewer = "owner"): BotPageSummary[] {
-    return pagesOf(bot).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS)).map(({ id, title }) => ({ id, title }));
+  list(bot: string, viewer: PageViewer = "owner", preview = false): BotPageSummary[] {
+    return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
+      .map(({ id, title, tree }) => ({ id, title, access: tree.access, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
-    const found = pagesOf(bot).find(page => page.id === id);
+    const found = pagesOf(bot, scope.preview).find(page => page.id === id);
     if (!found) throw new ApiError(404, "not_found", "That page isn't here anymore.");
     const tree = prunePage(found.tree, viewer, ITEM_ACCESS);
     if (!tree) throw new ApiError(403, "forbidden", "You no longer have access");

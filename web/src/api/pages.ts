@@ -10,10 +10,22 @@ import type { PageTree } from "@shared/pages";
 export interface PageScope {
   guild: string | null;
   preview: boolean;
+  /**
+   * The preview only, and its owner only: look at the draft as the test server's admin (Alex) or member (Sam) would.
+   * It only ever hides things. The live routes answer 400 to it.
+   */
+  as?: PageAs;
 }
+/** Who the owner looks at their preview as. "owner" is the same as leaving it out. */
+export type PageAs = "owner" | "admin" | "member";
 
-/** `GET /api/bots/:id/pages`: the pages this viewer can open. */
-export const botPageSummarySchema = z.object({ id: z.string(), title: z.string() });
+/**
+ * `GET /api/bots/:id/pages`: the pages this viewer can open. `generated` is on the Settings page made from the bot's
+ * settings, which a bot has while its code has no page of its own.
+ */
+export const botPageSummarySchema = z.object({
+  id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]), generated: z.boolean().optional(),
+});
 export type BotPageSummary = z.infer<typeof botPageSummarySchema>;
 
 /** `GET /api/bots/:id/pages/:page`: the pruned tree, the version it is for and the settings values it reads. */

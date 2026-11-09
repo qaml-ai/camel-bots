@@ -17,7 +17,7 @@ const errorOf = (error: unknown): PageError => (error instanceof PageFailure ? e
 /** One page of a bot, in a server or the preview. */
 export function usePageView(botId: string, page: string | null, scope: PageScope, enabled: boolean) {
   return useQuery({
-    queryKey: keys.page(botId, page ?? "", scope.guild, scope.preview),
+    queryKey: keys.page(botId, page ?? "", scope.guild, scope.preview, scope.as),
     queryFn: () => api.botPage(botId, page!, scope),
     enabled: enabled && page !== null,
     refetchOnWindowFocus: false,
@@ -36,6 +36,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   const client = useQueryClient();
   const { tree, version, config } = view;
   const { guild, preview } = scope;
+  // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
+  const as = scope.as && scope.as !== "owner" ? scope.as : undefined;
   const { isOwner, renderSettings, reload, reportMissing } = extra;
 
   const useData = useCallback((indexes: readonly number[]) => {
@@ -47,9 +49,9 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
-        queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args)],
+        queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
         queryFn: async () => {
-          const [result] = await api.botPageData(botId, { guild, preview, version, fetches: [{ name, args }] });
+          const [result] = await api.botPageData(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args }] });
           if (!result) throw new PageFailure({ status: 500, code: "no_result", message: "" });
           if (!result.ok) throw new PageFailure(result.error);
           return result.value;
@@ -67,11 +69,11 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
-  }, [botId, tree, config, guild, preview, version]);
+  }, [botId, tree, config, guild, preview, as, version]);
 
   const call = useCallback<PageHost["call"]>(async (method, args, id) => {
     try {
-      await api.botPageCall(botId, { guild, preview, version, id, method, args });
+      await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), version, id, method, args });
       await client.invalidateQueries({ queryKey: keys.pageData(botId) });
       return "ok";
     } catch (error) {
@@ -79,7 +81,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       toast.error(errorHeadline(failure, t, "do"), { description: isOwner && failure.message ? failure.message : undefined });
       return failure.status === 0 || failure.code === "outcome_unknown" ? "unknown" : "failed";
     }
-  }, [botId, guild, preview, version, client, t, isOwner]);
+  }, [botId, guild, preview, as, version, client, t, isOwner]);
 
   return useMemo(() => ({ tree: tree as PageTree, config, imageHost: view.imageHost, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing }),
     [tree, config, view.imageHost, locale, t, useData, call, renderSettings, isOwner, preview, reload, reportMissing]);
