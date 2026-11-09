@@ -584,6 +584,13 @@ Limits: 20 subscriptions per bot, 100 per owner; reads 30 per owner a minute; a 
 redirects. A site that answers HTML or 403 is a failure (`read` throws): it blocks the platform; ask for an
 accessible official feed. Fetching has no AI charge; handler AI calls use the bot's usual budget.
 
+## Digests
+
+A scheduled summary (of channels, an API or a feed) reads each source from where the last run stopped: keep a
+bookmark per source in `ctx.kv` (the newest id or time read), never a fixed "last 24 hours". A source that fails is
+not a quiet day: keep its bookmark, post from the others and name what couldn't be read. Before posting, check
+today's post isn't there already; move bookmarks only after the send succeeded.
+
 ## Module example
 <!-- index: module: before coding: files, manifest, commands, handlers, events, CPU and time -->
 

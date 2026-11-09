@@ -93,7 +93,7 @@ export const TOPICS = {
   storage: { code: true, parts: [{ doc: "guides", section: "Configuration" }, A("The API"), { doc: "guides", section: "Storage calls" }, { doc: "authoring", section: EVENTS, bullets: ["Each handler run", "Messages reach a bot", "**Discord actions are not transactional**"] }, A("Rules for your SQL"), A("Limits")] },
   webhooks: { code: true, parts: [{ doc: "guides", section: "Inbound webhooks" }] },
   feeds: { code: true, parts: [{ doc: "guides", section: "Feeds" }] },
-  schedules: { code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms")] },
+  schedules: { code: true, parts: [B("ctx", { bullets: ["`ctx.schedule.at("] }), A("Schedules and alarms"), { doc: "guides", section: "Digests" }] },
   channels: { code: true, parts: [A("Threads, channels and history"), { doc: "guides", section: "Tickets" }] },
   moderation: { code: true, parts: [{ doc: "authoring", section: MODERATION, intro: true, bullets: ["30 actions", "Pings users", "`reactions: true`", "`members: true`", "`messages: true`"] }, { doc: "guides", section: "Server, voice, boosts, invites and the audit log" }] },
   twitch: { code: true, parts: [B("ctx", { bullets: ["Twitch:"] }), { doc: "guides", section: "Twitch alerts" }] },
