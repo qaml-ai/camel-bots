@@ -4,6 +4,7 @@
 // realtime brain, camel posts the notice; later answers are forwarded, an utterance becomes a speech event (a
 // transcript), and every way a call ends leaves.
 import { test, after } from "node:test";
+import { Permissions } from "../src/discord/api.ts";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { createHmac } from "node:crypto";
@@ -1267,7 +1268,7 @@ test("a voice session in another server uses guest credit and records the full c
   await w.release("guest-listener");
   await a.db.query("insert into users (id, name) values ('guest-owner', 'Guest owner')");
   await a.db.query("insert into app_bots (bot, owner) values ('guest-listener', 'guest-owner') on conflict (bot) do update set owner = excluded.owner");
-  await a.db.query("insert into bot_public_servers (bot, guild) values ('guest-listener', $1)", [GUILD]);
+  await a.db.query("insert into bot_public_servers (bot, guild, permissions) values ('guest-listener', $1, $2)", [GUILD, String(Permissions.CONNECT)]);
   assert.equal(await w.join("guest-listener"), "listening");
   const made = camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!;
   assert.deepEqual([made.body.subject, made.body.bucket], ["guest-owner", "guest:guest-listener"]);
@@ -1278,7 +1279,7 @@ test("a voice session in another server uses guest credit and records the full c
   assert.equal((await w.webhook(a, ended)).status, 204);
   const spend = (await a.db.query("select usd, guest_usd from bot_ai_spend where bot = 'guest-listener'")).rows[0];
   assert.deepEqual([Number(spend.usd), Number(spend.guest_usd)], [0.04, 0.04]);
-  await a.db.query("insert into bot_public_servers (bot, guild) values ('guest-listener', $1)", [GUILD]);
+  await a.db.query("insert into bot_public_servers (bot, guild, permissions) values ('guest-listener', $1, $2)", [GUILD, String(Permissions.CONNECT)]);
   camelRun.state.refuse = { status: 402, code: "END_USER_CREDIT", error: "This end user is out of credit: their balance is $10.00" };
   const refused = await w.join("guest-listener", VOICE, "guest-refused");
   assert.match(refused, /free AI for other servers/);

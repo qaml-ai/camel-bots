@@ -329,7 +329,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
-  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
+  assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", guest: null, updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
   assert.deepEqual(definition.mcpServers, [{ name: "bot", url: `${publicUrl}/builder/mcp`, auth: { type: "runtime" }, exposure: "direct", audience: `urn:camelrun:test:${definitionKey(publicUrl)}`, approval: { tools: { publish_bot: "always", rollback_bot: "always", update_templates: "always", undo_template_update: "always", delete_bot: "always", uninstall: "always", add_all_channels: "always", enable_server_members: "always", remove_app: "always", set_bot_profile: "always", set_app_pictures: "always" } } }]);
@@ -1761,7 +1761,7 @@ test("a bot created under its own app: named after it, there from the start, nev
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.deepEqual({ ...created.body, id: undefined, updatedAt: undefined }, {
     id: undefined, name: "pebble-2", description: "Skips stones", avatarEmoji: "🪨", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true,
-    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, chatsInDms: false, voice: "rachel", updatedAt: undefined,
+    lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: { id: pebble.id, name: "Pebble", avatarUrl: null, status: "ready", oneScreenInstall: false, messages: "connecting" }, chatsInDms: false, voice: "rachel", guest: null, updatedAt: undefined,
   });
   const logged = (await db.query("select app from profile_log where bot = $1", [created.body.id])).rows.map(row => row.app);
   assert.ok(logged.length > 0 && logged.every(app => app === pebble.id), JSON.stringify(logged));

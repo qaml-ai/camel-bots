@@ -23,7 +23,7 @@ export function publicServers(db: Db, bot: string, publicUrl: string): Promise<P
   const now = Date.now(), hit = cache.get(bot);
   if (hit && hit.expires > now) return hit.value;
   for (const [key, row] of cache) if (row.expires <= now) cache.delete(key);
-  const value = db.query(`select d.name, l.code, s.guild, s.permissions from discord_bots d
+  const value = db.query(`select d.name, case when l."on" then l.code end as code, s.guild, s.permissions from discord_bots d
     left join bot_public_links l using (bot) left join bot_public_servers s using (bot) where d.bot = $1`, [bot]).then(({ rows }) => ({
     name: rows[0]?.name ?? "this bot", url: rows[0]?.code ? new URL(`/b/${rows[0].code}/add`, publicUrl).toString() : null,
     servers: new Map<string, bigint>(rows.filter(r => r.guild).map(r => [r.guild, BigInt(r.permissions)])),
@@ -44,5 +44,8 @@ export function requirePublicCapability(consent: PublicConsent | undefined, guil
   };
   if (any.some(allowed)) return;
   const what = PUBLIC_CAPABILITIES[any[0] as PublicCapability];
-  throw new HostError(`This server hasn't allowed ${consent.name} to ${what}. Someone who manages the server can allow it here: ${consent.url}?guild=${guild}`);
+  // Its link is how a server's managers grant more; without one on, its owner can turn it on again.
+  throw new HostError(consent.url
+    ? `This server hasn't allowed ${consent.name} to ${what}. Someone who manages the server can allow it here: ${consent.url}?guild=${guild}`
+    : `This server hasn't allowed ${consent.name} to ${what}. Its link is off, so nobody can allow it there for now.`);
 }
