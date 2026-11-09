@@ -355,6 +355,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!found) throw notFound();
     return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   });
+  // The public page's "Make your own bot": the create flow, its sign-ups credited to the bot (ref bot-<id>), without
+  // putting the bot's id in the page.
+  route("GET", "/b/:code/make", async (_request, params) => {
+    const row = await publicLinks().live(params.code).catch(() => null);
+    console.log(JSON.stringify({ type: "public_link", stage: "make", bot: row?.bot ?? null }));
+    return new Response(null, { status: 302, headers: { location: row ? `/new?ref=${encodeURIComponent(`bot-${row.bot}`)}` : "/new?ref=public-link-off", "cache-control": "no-store" } });
+  });
   route("GET", "/b/:code/add", async (request, params) => {
     const links = publicLinks();
     try {
@@ -644,12 +651,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const union = await sharedAppPermissions(links.db, guildId, [row.bot]);
       const ticked = redirect.permissions ?? 0n;
       const missing = was && (ticked & union) !== union;
+      // Discord sets camelBot's role to exactly what a screen ticks: the grant asks for every Camel bot's there, this one's too.
+      const everyone = union | await bots.permissions(row.bot, "shared");
       await directory.guildInstalled(guildId, guild.name ?? "");
       const added = await links.installed(claim.c, guildId, installed.installer, ticked);
       await bots.recordInstall(row.owner, row.bot, guildId, null, "public");
       const pick: PickClaim = { k: "pick", b: row.bot, u: row.owner, g: guildId, e: Date.now() + INSTALL_MS, p: claim.c,
         ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}), ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}),
-        ...(missing ? { o: "The other Camel bots in this server need their permissions back.", h: grantUrl(config.discord.clientId, guildId, union) } : {}) };
+        ...(missing ? { o: "The other Camel bots in this server need their permissions back.", h: grantUrl(config.discord.clientId, guildId, everyone) } : {}) };
       return await (added.needsChannel ? pickPage(pick) : publicBind(pick, ALL_CHANNELS));
     } catch (error) {
       if (error instanceof ApiError || error instanceof InstallExchangeError) return publicFailed(error.message, error instanceof ApiError ? error.status : 400);
