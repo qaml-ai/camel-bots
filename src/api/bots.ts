@@ -61,6 +61,7 @@ import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
+import { draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
 
 export const ENTRY = "bot.ts";
 /** The manifest's capabilities, which its owner approves by publishing (src/discord/manage.ts). */
@@ -78,6 +79,18 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
 export const PREVIEW_BOT = Object.freeze({ id: "200000000000000103", name: "Pip", camelBot: "pip" });
+
+/**
+ * Of `count` (table, column) pairs bound as parameters (lowercase), those whose table the database has without the
+ * column: a few rows however big the bot is, where its whole schema could pass a query's row cap.
+ */
+export const missingColumnsSql = (count: number) => `with d(t, c) as (values ${Array.from({ length: count }, () => "(?, ?)").join(", ")}) ` +
+  "select d.t, d.c from d join sqlite_schema m on m.type = 'table' and lower(m.name) = d.t " +
+  "where not exists (select 1 from pragma_table_xinfo(m.name) p where lower(p.name) = d.c)";
+/** How long check and save wait for the live database's answer: it waits behind a live event in progress (up to 2 min). */
+const LIVE_SCHEMA_WAIT_MS = 3_000;
+/** The most declared columns asked about at once (two parameters each). */
+const LIVE_SCHEMA_PAIRS = 1_000;
 
 /** How long a deleted bot's id and name are kept for its owner's camel-builder (deleted_bots, migrations/132). */
 const DELETED_KEEP = "48 hours";
@@ -1596,12 +1609,55 @@ export class Bots {
     return { ...checked, ...(warnings.length ? { warnings } : {}) };
   }
 
-  /** What check and save warn of that depends on the bot's place (crowdWarnings, sharedAppWarnings), for its checked code. */
+  /** What check and save warn of that depends on the bot's place and live data, for its checked code. */
   async botWarnings(bot: string, checked: { handlers?: string[]; manifest?: BotManifest }, files: Record<string, string>): Promise<string[]> {
-    return [
-      ...crowdWarnings(checked.handlers, codeOf(files), await this.channelCompany(bot)),
+    const code = codeOf(files);
+    const warnings = [
+      ...crowdWarnings(checked.handlers, code, await this.channelCompany(bot)),
       ...sharedAppWarnings(checked.manifest, !!(await this.deps.admin.directory.bot(bot))?.app),
     ];
+    const schema = draftSchema(code);
+    const pairs = schemaCandidates(schema);
+    if (pairs.length) {
+      const missing = await this.liveMissing(bot, pairs.slice(0, LIVE_SCHEMA_PAIRS));
+      if (missing?.size) warnings.push(...liveSchemaWarnings(schema, missing));
+    }
+    return warnings;
+  }
+
+  /**
+   * Which of the draft's declared columns (lowercase pairs) the live database's existing tables lack, when it answers
+   * promptly: a warning must not hold up check or save. Null when the bot has never been released, or no answer came.
+   * A bot with per-server storage (`storage: "server"`) is read in its shared database only, not each server's: those
+   * get the platform's migrations (docs/design/server-storage.md).
+   */
+  private async liveMissing(bot: string, pairs: Array<[string, string]>): Promise<Map<string, Set<string>> | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = Date.now() + LIVE_SCHEMA_WAIT_MS;
+    try {
+      const read = async (): Promise<Map<string, Set<string>> | null> => {
+        const released = await this.deps.db.query("select 1 from bot_releases where bot = $1", [bot]);
+        if (!released.rowCount) return null;
+        // Despite its name, previewQuery reads any store on its owner node, in an event rolled back afterwards: the
+        // live store is the bot's id (as Dispatcher.exportDatabase opens it). With a deadline it waits as background
+        // work (the bot's commands and buttons go ahead of it) and leaves the line when check stops waiting.
+        const found = await this.deps.dispatcher.previewQuery({ store: bot, sql: missingColumnsSql(pairs.length), params: pairs.flat(), deadline });
+        const missing = new Map<string, Set<string>>();
+        for (const [table, column] of found.rows) {
+          const name = String(table), columns = missing.get(name) ?? new Set<string>();
+          columns.add(String(column));
+          missing.set(name, columns);
+        }
+        return missing;
+      };
+      return await Promise.race([read(), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), LIVE_SCHEMA_WAIT_MS); })]);
+    } catch (error) {
+      // Its turn not coming by the deadline is the timeout, said by the bot's line (TurnExpired): not a failure.
+      if (Date.now() < deadline) console.error(JSON.stringify({ type: "live_schema_failed", bot, error: error instanceof Error ? error.message : String(error) }));
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**

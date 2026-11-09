@@ -727,7 +727,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (!accepting && (path === "/internal/events" || path === "/internal/preview")) return new Response("draining", { status: 503 });
     if (path === "/internal/events") return json(await dispatcher.dispatch(body.event as BotEvent, Number(body.hops) || 0));
     if (path === "/internal/preview") return json(await dispatcher.preview(body as PreviewRequest, Number(body.hops) || 0));
-    if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [] }, Number(body.hops) || 0));
+    if (path === "/internal/preview-query") return json(await dispatcher.previewQueryAnswer({ store: String(body.store), sql: String(body.sql), params: body.params ?? [], ...(typeof body.deadline === "number" ? { deadline: body.deadline } : {}) }, Number(body.hops) || 0));
     if (path === "/internal/destroy") { await dispatcher.destroy(String(body.id), Number(body.hops) || 0); return new Response(null, { status: 204 }); }
     if (path === "/internal/presence") return json(await presenceReader.handle(body));
     if (path === "/internal/voice") return voice ? json(await voice.handle(body)) : new Response("not found", { status: 404 });

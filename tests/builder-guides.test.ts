@@ -4,9 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { BUILDER_INSTRUCTIONS } from "../src/api/builder.ts";
+import { Bots, missingColumnsSql, type BotsDeps } from "../src/api/bots.ts";
+import type { PreviewQueryResult } from "../src/app/dispatcher.ts";
 import { WORKER_INSTRUCTIONS, WORKER_TOOLS, guideSections } from "../src/api/bot-workers.ts";
-import { lintDraft } from "../src/api/draft-lint.ts";
+import { draftSchema, lintDraft, liveSchemaWarnings, schemaCandidates, sqlLower } from "../src/api/draft-lint.ts";
 import { GUIDES, LEAN_BUILDER_INSTRUCTIONS, LEAN_WORKER_INSTRUCTIONS, INDEX_LINE_MAX, INDEX_MAX, TOPICS, buildGuideIndex, bulletsOf, guideDoc, guideIndex, leanBuilderInstructions, leanWorkerInstructions, promptMode, readGuide, sectionsOf, topicNames } from "../src/api/guides.ts";
 import { SDK_LINE } from "../src/api/sdk-version.ts";
 import { assembleTemplate, botTs, readCatalog } from "../src/templates/assemble.ts";
@@ -237,6 +240,220 @@ test("check warns of a table without a usable PRIMARY KEY, and of Discord ids in
     const sql = `create table if not exists t ${columns}`;
     assert.deepEqual(warned(bot(`    await ctx.sql.exec(${JSON.stringify(sql)});`)), [], sql);
   }
+});
+
+test("live schema warnings name a column added only to CREATE TABLE IF NOT EXISTS", () => {
+  const schema = draftSchema(bot('    await ctx.sql.exec("create table if not exists orders (id integer primary key, ticker text, take_profit real)");'));
+  assert.deepEqual(schema.tables, [{ table: "orders", path: "bot.ts", line: 5, columns: [
+    { name: "id", type: "INTEGER", definition: "id INTEGER" }, { name: "ticker", type: "TEXT", definition: "ticker TEXT" },
+    { name: "take_profit", type: "REAL", definition: "take_profit REAL" },
+  ] }]);
+  assert.deepEqual(liveSchemaWarnings(schema, new Map([["orders", new Set(["take_profit"])]])), [
+    "bot.ts:5: the live bot's `orders` table has no `take_profit` column. `create table if not exists` leaves a table that already exists as it is, so once released, statements using it fail with \"no such column\". Add it with `alter table orders add column take_profit REAL` before its first use, skipping a column the table already has (`pragma_table_info('orders')`). Previews can't show this: their test data isn't the live database, reset or not.",
+  ]);
+  assert.deepEqual(liveSchemaWarnings(schema, new Map()), [], "nothing missing");
+});
+
+test("live schema warnings accept ALTER TABLE additions with quoted and case-insensitive names", () => {
+  const declared = 'await ctx.sql.exec("create table if not exists orders (id integer primary key, ticker text, take_profit real)");';
+  const live = new Map([["orders", new Set(["take_profit"])]]);
+  for (const sql of [
+    "alter table orders add column take_profit real",
+    'ALTER TABLE "Orders" ADD "Take_Profit" REAL',
+    "alter table if exists `Orders` add column `Take_Profit` real",
+    "alter table [Orders] add [Take_Profit] real",
+    "alter table 'Orders' add column 'Take_Profit' real",
+    "alter table main.orders add column take_profit real",
+  ]) {
+    const schema = draftSchema(bot(`${declared}\nawait ctx.sql.exec(${JSON.stringify(sql)});`));
+    assert.deepEqual(schema.added, new Map([["orders", new Set(["take_profit"])]]), sql);
+    assert.deepEqual(liveSchemaWarnings(schema, live), [], sql);
+  }
+  const other = draftSchema(bot(`${declared}\nawait ctx.sql.exec("alter table orders add column stop_loss real");`));
+  assert.equal(liveSchemaWarnings(other, live).length, 1, "an unrelated migration does not hide the missing column");
+  for (const [table, column, sql] of [
+    ['or"ders', 'take"profit', 'alter table "or""ders" add "take""profit" real'],
+    ["or'ders", "take'profit", "alter table 'or''ders' add 'take''profit' real"],
+    ["or`ders", "take`profit", "alter table `or``ders` add `take``profit` real"],
+    ["or''ders", "take''profit", 'alter table "or\'\'ders" add "take\'\'profit" real'],
+  ]) {
+    assert.deepEqual(draftSchema(bot(`await ctx.sql.exec(${JSON.stringify(sql)});`)).added, new Map([[table, new Set([column])]]));
+  }
+});
+
+test("live schema warnings leave runtime schema changes and dropped tables alone", () => {
+  const declared = 'await ctx.sql.exec("create table if not exists orders (id integer primary key, take_profit real)");\n' +
+    'await ctx.sql.exec("create table if not exists vending (id integer primary key, tier text)");';
+  const live = new Map([["orders", new Set(["take_profit"])], ["vending", new Set(["tier"])]]);
+  for (const helper of [
+    'await ctx.sql.exec(`alter table ${name} add column ${col} real`);',
+    'await ctx.sql.exec(`alter table "${name}" add column "${col}" real`);',
+    'await ctx.sql.exec(`drop table if exists ${name}`);',
+    'await ctx.sql.exec("alter table " + name + " add column " + col);',
+  ]) {
+    const schema = draftSchema(bot(`${declared}\n${helper}`));
+    assert.equal(schema.unknown, "all");
+    assert.deepEqual(liveSchemaWarnings(schema, live), []);
+  }
+  for (const helper of [
+    'await ctx.sql.exec(`alter table orders add column ${col}`);',
+    'await ctx.sql.exec(`alter table ${"Orders"} add column ${col} real`);',
+    'await ctx.sql.exec("drop table orders");',
+    'await ctx.sql.exec("DROP TABLE IF EXISTS [Orders]");',
+    'await ctx.sql.exec("alter table orders add column " + col + " real");',
+    'await ctx.sql.exec("alter table orders rename column take_profit to target");',
+  ]) {
+    const schema = draftSchema(bot(`${declared}\n${helper}`));
+    assert.deepEqual(schema.unknown, new Set(["orders"]));
+    const warnings = liveSchemaWarnings(schema, live);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /`vending` table has no `tier` column/);
+  }
+});
+
+test("live schema warnings ignore new tables, plain CREATE TABLE and unreadable declarations", () => {
+  const schema = draftSchema(bot('await ctx.sql.exec("create table if not exists orders (id integer primary key, take_profit real)");'));
+  assert.deepEqual(liveSchemaWarnings(schema, new Map()), []);
+  for (const source of [
+    'await ctx.sql.exec("create table orders (id integer primary key, take_profit real)");',
+    'await ctx.sql.exec(`create table if not exists ${table} (id integer primary key, take_profit real)`);',
+    'await ctx.sql.exec("create table if not exists orders (");',
+    'await ctx.sql.exec("create table if not exists orders (id integer primary key); create table other (id integer)");',
+  ]) assert.deepEqual(draftSchema(bot(source)).tables, []);
+  assert.deepEqual(draftSchema({ "NOTES.md": 'const sql = "create table if not exists orders (id integer primary key, take_profit real)";' }).tables, []);
+});
+
+test("live schema warnings merge declarations and keep the first location, names and types", () => {
+  const schema = draftSchema({
+    "first.ts": '\nconst sql = "create table if not exists Orders (Id integer primary key, Ticker text, Take_Profit real)";',
+    "second.ts": 'const sql = "create table if not exists orders (id integer primary key, take_profit text, Stop_Loss real, Note)";',
+  });
+  const live = new Map([["orders", new Set(["take_profit", "stop_loss", "note"])]]);
+  const expected = "first.ts:2: the live bot's `Orders` table has no `Take_Profit`, `Stop_Loss` or `Note` columns. `create table if not exists` leaves a table that already exists as it is, so once released, statements using them fail with \"no such column\". Add each with `alter table Orders add column Take_Profit REAL` before their first use, skipping a column the table already has (`pragma_table_info('Orders')`). Previews can't show this: their test data isn't the live database, reset or not.";
+  assert.deepEqual(liveSchemaWarnings(schema, live), [expected]);
+  assert.deepEqual(liveSchemaWarnings(schema, live), [expected], "merging does not change the draft schema");
+  assert.equal(schema.tables[0]!.columns.length, 3);
+  const two = liveSchemaWarnings(schema, new Map([["orders", new Set(["stop_loss", "note"])]]));
+  assert.match(two[0]!, /has no `Stop_Loss` or `Note` columns/);
+  const untyped = liveSchemaWarnings(schema, new Map([["orders", new Set(["note"])]]));
+  assert.match(untyped[0]!, /has no `Note` column.*`alter table Orders add column Note` before its first use/);
+});
+
+test("draft schema finds migrations, fixed expressions and parameterized declarations", () => {
+  const schema = draftSchema({ "lib/trading/index.ts": `export default {
+  migrations: [
+    \`CREATE TABLE IF NOT EXISTS orders (id integer primary key, ticker text, take_profit real)\`,
+    "alter table orders add column take_profit real"
+  ]
+};` });
+  assert.deepEqual(schema.tables.map(({ table, path, line }) => ({ table, path, line })), [{ table: "orders", path: "lib/trading/index.ts", line: 3 }]);
+  assert.deepEqual(schema.added, new Map([["orders", new Set(["take_profit"])]]));
+  assert.deepEqual(liveSchemaWarnings(schema, new Map([["orders", new Set(["take_profit"])]])), []);
+  assert.deepEqual(schemaCandidates(schema), [["orders", "id"], ["orders", "ticker"]], "an added column is not asked about");
+  for (const path of ["bot.ts", "bot.mts", "bot.js", "bot.mjs"]) {
+    const fixed = draftSchema({ [path]: 'const sql = ("CrEaTe\\nTaBlE IF NOT EXISTS orders (" + "id integer primary key, take_profit real default ?)");' });
+    assert.deepEqual(fixed.tables.map(({ table, columns }) => ({ table, columns: columns.map(({ name, type }) => ({ name, type })) })), [{ table: "orders", columns: [{ name: "id", type: "INTEGER" }, { name: "take_profit", type: "REAL" }] }]);
+  }
+  const fixed = draftSchema(bot('await ctx.sql.exec(`create table if not exists ${"orders"} (id integer primary key, take_profit real)`);\n' +
+    'await ctx.sql.exec((`alter table ${"orders"} add column ${"take_profit"} real`) as string);'));
+  assert.equal(fixed.tables.length, 1);
+  assert.deepEqual(fixed.added, new Map([["orders", new Set(["take_profit"])]]));
+  assert.equal(draftSchema(bot('await ctx.sql.exec(("create table if not exists orders (id integer primary key)") as string);')).tables.length, 1);
+});
+
+test("live schema warnings read SQL as SQLite does: comments, generated columns, quoted names, case, defaults", () => {
+  const declared = 'await ctx.sql.exec("create table if not exists orders (id integer primary key, take_profit real)");';
+  // A comment before a migration doesn't hide it.
+  for (const sql of ["/* migrate */ ALTER TABLE orders ADD COLUMN take_profit REAL", "-- exits\nalter table orders add column take_profit real"]) {
+    assert.deepEqual(draftSchema(bot(`${declared}\nawait ctx.sql.exec(${JSON.stringify(sql)});`)).added, new Map([["orders", new Set(["take_profit"])]]), sql);
+  }
+  // Generated columns are columns too (table_xinfo).
+  const generated = draftSchema(bot('await ctx.sql.exec("create table if not exists t (id integer primary key, a int, b int generated always as (a * 2))");'));
+  assert.deepEqual(generated.tables[0]!.columns.map(column => column.name), ["id", "a", "b"]);
+  // A name made at run time is not read as another name; a literal `?` in a quoted name stays.
+  assert.deepEqual(draftSchema(bot('await ctx.sql.exec(`create table if not exists t (id integer primary key, "${col}" text)`);')).tables, []);
+  assert.deepEqual(draftSchema(bot('await ctx.sql.exec(\'create table if not exists t (id integer primary key, "why?" text, n int default ?)\');')).tables[0]!.columns.map(column => column.name), ["id", "why?", "n"]);
+  // SQLite folds ASCII letters only, so "État" and "état" are two names to it, as here.
+  assert.equal(sqlLower("Take_Profit État"), "take_profit État");
+  assert.deepEqual(schemaCandidates(draftSchema(bot('await ctx.sql.exec(\'create table if not exists T (id integer primary key, "État" text)\');'))), [["t", "id"], ["t", "État"]]);
+  // The line it suggests adds the column as declared (its default, NOT NULL with it), with the names quoted when needed.
+  const points = draftSchema(bot('await ctx.sql.exec(\'create table if not exists "user profile" (id integer primary key, "display name" text, points integer not null default 0)\');'));
+  const [warning] = liveSchemaWarnings(points, new Map([["user profile", new Set(["points", "display name"])]]));
+  assert.match(warning!, /`user profile` table has no `display name` or `points` columns/);
+  assert.match(warning!, /`alter table "user profile" add column "display name" TEXT`/);
+  assert.deepEqual(points.tables[0]!.columns.map(column => column.definition), ["id INTEGER", '"display name" TEXT', "points INTEGER NOT NULL DEFAULT 0"]);
+});
+
+test("the live read finds only the declared columns an existing table lacks", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec('create table orders (id integer primary key, Ticker text, twice int generated always as (id * 2), "État" text)');
+    const pairs: Array<[string, string]> = [["orders", "id"], ["orders", "ticker"], ["orders", "twice"], ["orders", "État"], ["orders", "état"], ["orders", "take_profit"], ["vending", "tier"]];
+    const rows = db.prepare(missingColumnsSql(pairs.length)).all(...pairs.flat()) as Array<{ t: string; c: string }>;
+    // "état" is not "État" to SQLite (ASCII folding), so it is missing; a table the database doesn't have is left out.
+    assert.deepEqual(rows.map(({ t, c }) => [t, c]), [["orders", "état"], ["orders", "take_profit"]]);
+  } finally {
+    db.close();
+  }
+});
+
+test("live schema reads skip unused drafts and tolerate missing releases, failures and timeouts", async t => {
+  let released = false, lookups = 0, reads = 0;
+  let releaseError: Error | undefined;
+  let query = async (): Promise<PreviewQueryResult> => ({ columns: ["t", "c"], rows: [["orders", "take_profit"]] });
+  const bots = new Bots({
+    db: { query: async () => { lookups++; if (releaseError) throw releaseError; return { rowCount: released ? 1 : 0 }; } },
+    admin: { directory: { bot: async () => null } }, rest: {},
+    dispatcher: { previewQuery: async ({ store, sql, params, deadline }: { store: string; sql: string; params: unknown[]; deadline: number }) => {
+      reads++;
+      assert.equal(store, "live-bot");
+      assert.ok(deadline > Date.now() && deadline <= Date.now() + 3_000, "a read that leaves the bot's line when check stops waiting");
+      // Only the declared columns are asked about, so the answer stays small whatever the bot's size.
+      assert.match(sql, /^with d\(t, c\) as \(values \(\?, \?\), \(\?, \?\), \(\?, \?\)\) select/);
+      assert.deepEqual(params, ["orders", "id", "orders", "ticker", "orders", "take_profit"]);
+      return query();
+    } },
+  } as unknown as BotsDeps);
+  t.mock.method(bots, "channelCompany", async () => []);
+  const errors = t.mock.method(console, "error", (_line: string) => {});
+  const files = bot('await ctx.sql.exec("create table if not exists orders (id integer primary key, ticker text, take_profit real)");');
+  const warnings = (code: Record<string, string> = files) => bots.botWarnings("live-bot", {}, code);
+  assert.deepEqual(await warnings({ "bot.ts": "export default {};", "NOTES.md": files["bot.ts"], "ui/page.ts": files["bot.ts"] }), []);
+  assert.equal(lookups, 0, "without a declaration, no live lookup");
+  assert.deepEqual(await warnings(), []);
+  assert.equal(reads, 0, "without a release, no live store is opened");
+  released = true;
+  assert.match((await warnings())[0]!, /`orders` table has no `take_profit` column/);
+  query = async () => ({ columns: ["t", "c"], rows: [] });
+  assert.deepEqual(await warnings(), [], "nothing missing");
+  query = async () => ({ columns: ["t", "c"], rows: [["orders", "take_profit"]], more: 1 });
+  assert.equal((await warnings()).length, 1, "each row is a column known to be missing, even past the row cap");
+  query = async () => { throw new Error("owner unavailable"); };
+  assert.deepEqual(await warnings(), []);
+  releaseError = new Error("release lookup unavailable");
+  assert.deepEqual(await warnings(), []);
+  releaseError = undefined;
+  assert.deepEqual(errors.mock.calls.map(call => JSON.parse(call.arguments[0] as string)), [
+    { type: "live_schema_failed", bot: "live-bot", error: "owner unavailable" },
+    { type: "live_schema_failed", bot: "live-bot", error: "release lookup unavailable" },
+  ]);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let start!: () => void, fail!: (error: Error) => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  query = () => new Promise<PreviewQueryResult>((_resolve, reject) => { fail = reject; start(); });
+  let finished = false;
+  const pending = warnings().then(result => { finished = true; return result; });
+  await started;
+  t.mock.timers.tick(2_999);
+  await Promise.resolve();
+  assert.equal(finished, false);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await pending, []);
+  assert.equal(errors.mock.callCount(), 2, "timeouts are silent");
+  fail(new Error("late failure"));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(errors.mock.callCount(), 2, "a late failure is handled without logging a timeout");
 });
 
 test("check warns of SQL ctx.sql refuses, and of values put in SQL's text", () => {
