@@ -5,7 +5,9 @@
 //
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
-//   scripts/ops.ts bot <id|name>               one bot: manifest, bindings, app and gateway, recent events and versions
+//   scripts/ops.ts bot <id|name>               one bot: manifest, bindings, app and gateway, recent events, versions and changes
+//   scripts/ops.ts changes <id|name> [--by <user>] [--limit 50] [--before <id>]   who changed what on a bot, newest first;
+//                                              --by alone: what that person changed across bots (kept 90 days)
 //   scripts/ops.ts code <id|name> [--version N|--saved] [path]   a bot's code, for debugging and safety: its live version's
 //                                              files with sizes, or one file; every read is recorded with who (--as, else git user.name)
 //   scripts/ops.ts errors [--since 1h]         failures by bot and kind, builder tool errors and failed turns, 5xx, gateway
@@ -94,6 +96,9 @@ const show = flag("show");
 const bot = flag("bot");
 const version = flag("version");
 const saved = flag("saved") !== undefined;
+const by = flag("by");
+const limit = flag("limit");
+const before = flag("before");
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -163,6 +168,11 @@ function author() {
   return name || userInfo().username;
 }
 const kv = (pairs: Record<string, unknown>) => { for (const [key, value] of Object.entries(pairs)) console.log(`${key.padEnd(14)} ${value === null || value === undefined ? "-" : value}`); };
+/** A bot's change as a row: when (UTC, and how long ago), who made it, how, what. */
+const changeRow = (change: any) => ({
+  at: `${String(change.at).slice(0, 16).replace("T", " ")} (${ago(change.at)})`, who: change.person ? `${change.personName ?? "?"} (${change.person})` : "(nobody: automatic)",
+  via: change.via, change: change.kind, detail: change.summary,
+});
 
 const commands: Record<string, () => Promise<void> | void> = {
   login,
@@ -205,6 +215,18 @@ const commands: Record<string, () => Promise<void> | void> = {
     if (bot.app?.recentGateway.length) table("app gateway (latest first)", bot.app.recentGateway.map((event: any) => ({ at: ago(event.at), state: event.state, detail: event.detail })), 80);
     table("events (latest first)", bot.events.map((event: any) => ({ at: ago(event.at), v: event.version, kind: event.kind, name: event.name, ok: event.ok ? "ok" : "FAIL", ms: event.wallMs, reason: event.reason, error: event.error })), 90);
     table("versions", bot.versions.map((version: any) => ({ version: version.version, made: ago(version.createdAt), "from draft": version.fromDraft })));
+    // An older node's answer has none.
+    if (bot.changes) table(`changes (latest first; all: scripts/ops.ts changes ${bot.id})`, bot.changes.map(changeRow), 90);
+  },
+  async changes() {
+    if (!rest[0] && !by) die("usage: scripts/ops.ts changes <id|name> [--by <user>] [--limit 50] [--before <id>], or changes --by <user>");
+    const query = new URLSearchParams({ ...(by ? { by } : {}), ...(limit ? { limit } : {}), ...(before ? { before } : {}) });
+    const body = await get(`changes${rest[0] ? `/${encodeURIComponent(rest[0])}` : ""}?${query}`);
+    if (asJson) return void console.log(JSON.stringify(body.changes, null, 2));
+    const rows = body.changes.map((change: any) => ({ ...(rest[0] ? {} : { bot: change.botName ? `@${change.botName} (${change.bot})` : change.bot }), ...changeRow(change) }));
+    // A full page may have more behind it.
+    const more = rows.length && rows.length >= Number(limit || 50) ? `; older: --before ${body.changes.at(-1).id}` : "";
+    table(`${rows.length} changes, latest first${more}`, rows, 100);
   },
   async errors() {
     const body = await get(`errors?since=${encodeURIComponent(since || "1h")}`);

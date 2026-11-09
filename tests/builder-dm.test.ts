@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
+import { Builder, CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
 import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
@@ -1256,7 +1256,8 @@ test("/camel create: an account it makes comes from camel-create in the language
   ]);
 });
 
-test("a turn that hands bots to workers follows each on: a status line per worker, then camel-builder's answer to its notification", async () => {
+test("a turn that hands bots to workers follows each on: a status line per worker, then camel-builder's answer to its notification", async t => {
+  const ended = t.mock.method(Builder.prototype, "workerEnded");
   dm("ed", "update dice and mochi");
   const prompt = await prompted("ed", "update dice and mochi");
   const agent = agentOf("ed")!;
@@ -1279,6 +1280,7 @@ test("a turn that hands bots to workers follows each on: a status line per worke
   agent.requests.set("child_spawn_k1", { id: "child_spawn_k1", state: "running" });
   camelRun.end(worker, "spawn_k1", { reply: "", output: { summary: "Added /roll", checks: "passed", saved: true, questions: [] } });
   await until(() => contentOf("ed", line).content === "✅ **@dice** updated · checks passed · saved", 8000);
+  assert.ok(ended.mock.calls.some(call => call.arguments[0] === worker), "settling the worker retries any shared bot's manager dispatch");
   await camelRun.say(agent.id, "child_spawn_k1", "dice has /roll now, saved and checked. Publish it?");
   camelRun.end(agent.id, "child_spawn_k1", { reply: "dice has /roll now, saved and checked. Publish it?" });
   await until(() => posts("ed").some(post => contentOf("ed", post).content === "dice has /roll now, saved and checked. Publish it?"), 8000);

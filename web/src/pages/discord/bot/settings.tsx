@@ -38,8 +38,7 @@ import { useNewToken } from "./use-token";
 import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
-import { SharingRow } from "./sharing";
-import { InviteLink } from "./invite-link";
+import { UseRow } from "./invite-link";
 import { ConfigRow } from "./config";
 import { SecretsRow } from "./secrets";
 
@@ -78,10 +77,12 @@ function Row({ title, hint, error, column, children }: { title: string; hint?: R
 }
 
 /**
- * Only settings (docs/discord-ui.md): the Discord app it runs on, its name and picture, its look in Discord (on Camel's
- * app) or More profile options (on its own), its voice and secrets, and Pause, download or delete. What stops it answering shows above the tabs instead, with its fix.
+ * Only settings (docs/discord-ui.md): the Discord app it runs on, how other people get to use it, its name and picture,
+ * its look in Discord (on Camel's app) or More profile options (on its own), its voice and secrets, and Pause, download
+ * or delete. What stops it answering shows above the tabs instead, with its fix. Its editors have their own tab.
+ * `onInvite`: its own app's link was followed here; `onAdd`: the header's Add to Discord.
  */
-export function SettingsPanel({ bot, onSwitchApp, onInvite, secret, secretHosts, secretInBody }: { bot: Bot; onSwitchApp: () => void; onInvite?: () => void; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean }) {
+export function SettingsPanel({ bot, onSwitchApp, onInvite, onAdd, adding, secret, secretHosts, secretInBody }: { bot: Bot; onSwitchApp: () => void; onInvite?: () => void; onAdd?: () => void; adding?: boolean; secret?: string | undefined; secretHosts?: string | undefined; secretInBody?: boolean }) {
   // A shared bot's collaborator (src/api/sharing.ts) changes its settings, but not its Discord app, its secrets or
   // webhooks, nor deletes it: those are its owner's.
   const collaborator = collaborates(bot);
@@ -94,14 +95,13 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, secret, secretHosts,
       <VoiceRow bot={bot} />
       <ConfigRow bot={bot} />
       <SafetyRow bot={bot} />
-      <SharingRow bot={bot} />
     </div>
   );
 
   return (
     <div className="rounded-xl border bg-card">
       <AppRow bot={bot} app={app.data} onSwitchApp={onSwitchApp} />
-      <InviteLink bot={bot} app={app.data} onOpen={onInvite} />
+      <LetPeopleUse bot={bot} app={app.data} onOpen={onInvite} onAdd={onAdd} adding={adding} onSwitchApp={onSwitchApp} />
       {bot.app && app.data ? <ClientSecretRow bot={bot} app={app.data} /> : null}
       {bot.app ? <OwnNameRow key={bot.app.name} bot={bot} appId={bot.app.id} /> : <NameRow key={bot.name} bot={bot} />}
       {bot.app ? <OwnPictureRow bot={bot} app={app.data} /> : <PictureRow bot={bot} />}
@@ -111,9 +111,28 @@ export function SettingsPanel({ bot, onSwitchApp, onInvite, secret, secretHosts,
       <SecretsRow bot={bot} asked={secret} askedHosts={secretHosts} askedInBody={secretInBody} />
       <SafetyRow bot={bot} />
       <WebhooksRow bot={bot} />
-      <SharingRow bot={bot} />
       <MoreRow bot={bot} />
     </div>
+  );
+}
+
+/**
+ * "Let people use {name}" (UseRow), with what it needs to know: whether Add to Discord can start yet (a command or a
+ * release, as the header's button), and whether there's an own app to move to (not on a server without them).
+ */
+function LetPeopleUse({ bot, app, onOpen, onAdd, adding, onSwitchApp }: { bot: Bot; app: DiscordApp | undefined; onOpen?: () => void; onAdd?: () => void; adding?: boolean; onSwitchApp: () => void }) {
+  const commands = useCheck(bot.id).data?.manifest?.commands?.length ?? 0;
+  const apps = useApps();
+  return (
+    <UseRow
+      bot={bot}
+      app={app}
+      onOpen={onOpen}
+      onAdd={onAdd}
+      addReady={commands > 0 || bot.releasedVersion !== null}
+      adding={adding}
+      onSwitchApp={bot.app || !appsUnavailable(apps.error) ? onSwitchApp : undefined}
+    />
   );
 }
 
@@ -164,7 +183,8 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <b className="text-sm font-semibold text-dc-strong"><T source={"Discord app"} /></b>
-      <div className="flex flex-wrap items-center gap-3 max-md:gap-y-2">
+      {/* Its picture at the top of its words where they run to several lines (a phone), centred beside one or two. */}
+      <div className="flex flex-wrap items-start gap-3 max-md:gap-y-2 md:items-center">
         {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelBotFace camel={camel} size={40} />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 text-dc-strong">

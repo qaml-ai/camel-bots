@@ -8,11 +8,11 @@ import { useI18n } from "@/i18n";
 
 /**
  * Renders its children with the signed-in person, or the page to sign in on. `notice`: why the last sign-in didn't
- * finish. `front`: that page is the front door, whose views and sign-ins are counted (SignedOut). Someone who hasn't
+ * finish; `hint`, what signing in opens there. `front`: that page is the front door, whose views and sign-ins are counted (SignedOut). Someone who hasn't
  * agreed to the Terms as they are now gets the page with a dialog over it that asks; `termsNext`: what agreeing starts
  * there (TermsDialog's `next`).
  */
-export function RequireMe({ children, notice, front, termsNext }: { children: (me: Me) => ReactNode; notice?: string; front?: boolean; termsNext?: string }) {
+export function RequireMe({ children, notice, hint, front, termsNext }: { children: (me: Me) => ReactNode; notice?: string; hint?: string; front?: boolean; termsNext?: string }) {
   const me = useMe();
   const { t } = useI18n();
   if (me.isPending) return <div className="min-h-dvh" aria-busy="true" />;
@@ -33,5 +33,5 @@ export function RequireMe({ children, notice, front, termsNext }: { children: (m
         {me.data.termsAgreed ? null : <TermsDialog next={termsNext} changed={me.data.termsChanged} />}
       </>
     );
-  return <SignedOut notice={notice} front={front} />;
+  return <SignedOut notice={notice} hint={hint} front={front} />;
 }

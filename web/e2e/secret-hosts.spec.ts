@@ -27,9 +27,8 @@ test("secret hosts: builder prefill, validation, saved hosts and host-only edits
 });
 
 
-test("unbound secrets warn in Secrets and Sharing before sharing is allowed", async ({ page }) => {
+test("unbound secrets warn in Secrets and in the add-editor dialog", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings");
-  await expect(page.getByRole("button", { name: "Share this bot", exact: true })).toBeEnabled();
   await page.evaluate(() => {
     const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
     const bot = state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi");
@@ -38,13 +37,9 @@ test("unbound secrets warn in Secrets and Sharing before sharing is allowed", as
     sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
   });
   await page.goto("/bots/bot_mochi?fast&tab=settings");
-  const warning = "These secrets have no hosts yet and won't work while the bot is shared: LEGACY_KEY";
-  await expect(page.getByText(warning, { exact: true })).toHaveCount(2);
-  await expect(page.getByText(/Secrets this bot can use:/)).toContainText("API_KEY (api.example.com)");
-  await expect(page.getByText(/Secrets this bot can use:/)).toContainText("GITHUB_WEBHOOK_SECRET (HMAC or platform use only)");
-  await page.getByRole("button", { name: "Share this bot", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Stop sharing", exact: true })).toBeVisible();
-  await expect(page.getByText(warning, { exact: true })).toHaveCount(2);
+  await page.getByRole("tab", { name: /^Editors/ }).click();
+  await page.getByRole("button", { name: "Add an editor" }).click();
+  await expect(page.getByRole("dialog", { name: "Add an editor" })).toContainText("LEGACY_KEY stops working once an editor joins.");
 });
 
 test("custom HMAC secrets can be saved without hosts", async ({ page }) => {

@@ -4305,7 +4305,7 @@
     },
     "/api/bots/{id}/sharing": {
       "get": {
-        "summary": "Whether the bot is shared, who owns it and who works on it, and (its owner only) its invite link's dates. For its owner and collaborators; 404 for anyone else",
+        "summary": "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else",
         "operationId": "getApiBotsBy_idSharing",
         "parameters": [
           {
@@ -4377,7 +4377,7 @@
         }
       },
       "delete": {
-        "summary": "Unshare the bot (its owner): its collaborators and invite link go, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator",
+        "summary": "Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator",
         "operationId": "deleteApiBotsBy_idSharing",
         "parameters": [
           {
@@ -4415,7 +4415,7 @@
     },
     "/api/bots/{id}/invites": {
       "post": {
-        "summary": "A new invite link (its owner; shares the bot first if it isn't): returned only here; the one before stops working. 403 owner_only for a collaborator",
+        "summary": "Invite one Discord username (its owner): a one-use link, returned only here. Replaces only that username's pending invite; the first join shares the bot. 403 owner_only for a collaborator",
         "operationId": "postApiBotsBy_idInvites",
         "parameters": [
           {
@@ -4459,13 +4459,23 @@
             }
           }
         }
-      },
+      }
+    },
+    "/api/bots/{id}/invites/{invite}": {
       "delete": {
-        "summary": "Revoke the bot's invite link (its owner): people who joined stay. 403 owner_only for a collaborator",
-        "operationId": "deleteApiBotsBy_idInvites",
+        "summary": "Cancel one pending invite (its owner): other invites and people who joined stay. 404 for no such pending invite. 403 owner_only for a collaborator",
+        "operationId": "deleteApiBotsBy_idInvitesBy_invite",
         "parameters": [
           {
             "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "invite",
             "in": "path",
             "required": true,
             "schema": {
@@ -4576,7 +4586,7 @@
     },
     "/api/bot-invites/{token}": {
       "get": {
-        "summary": "What an invite link is for: the bot, its owner's name, when it expires, and whether the signed-in user works on it already. 404 when it expired, was revoked, or its bot isn't shared any more",
+        "summary": "Preview a named invite for the signed-in person: ok, joined, yours, not_for_you, used or ended (always 200). A username mismatch reveals no bot or owner details",
         "operationId": "getApiBotinvitesBy_token",
         "parameters": [
           {
@@ -4614,7 +4624,7 @@
     },
     "/api/bot-invites/{token}/join": {
       "post": {
-        "summary": "Join the shared bot as the signed-in user (again, or as its owner, changes nothing). 404 when the link expired, was revoked, or its bot isn't shared any more",
+        "summary": "Join once as the named Discord username; the first join shares the bot. Current editors and the owner change nothing. 404 for an ended invite, 410 for a used invite, 403 for a different username",
         "operationId": "postApiBotinvitesBy_tokenJoin",
         "parameters": [
           {
@@ -7299,11 +7309,21 @@
               "name": {
                 "nullable": true,
                 "type": "string"
+              },
+              "username": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatarUrl": {
+                "nullable": true,
+                "type": "string"
               }
             },
             "required": [
               "id",
-              "name"
+              "name",
+              "username",
+              "avatarUrl"
             ]
           },
           "collaborators": {
@@ -7318,6 +7338,10 @@
                   "nullable": true,
                   "type": "string"
                 },
+                "username": {
+                  "nullable": true,
+                  "type": "string"
+                },
                 "avatarUrl": {
                   "nullable": true,
                   "type": "string"
@@ -7329,38 +7353,43 @@
               "required": [
                 "id",
                 "name",
+                "username",
                 "avatarUrl",
                 "joinedAt"
               ]
             }
           },
-          "invite": {
-            "nullable": true,
-            "description": "Its live invite link's dates (never its link, shown only when made): its owner's only; null when none",
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
+          "invites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "type": "string"
+                },
+                "ended": {
+                  "type": "boolean",
+                  "description": "It expired unused in the last 7 days: shown so its owner can make a new one"
+                }
               },
-              "createdAt": {
-                "type": "string"
-              },
-              "expiresAt": {
-                "type": "string"
-              },
-              "joined": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991,
-                "description": "People who joined with it"
-              }
+              "required": [
+                "id",
+                "username",
+                "createdAt",
+                "expiresAt",
+                "ended"
+              ]
             },
-            "required": [
-              "id",
-              "createdAt",
-              "expiresAt",
-              "joined"
-            ]
+            "description": "Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators"
           }
         },
         "required": [
@@ -7369,19 +7398,26 @@
           "role",
           "owner",
           "collaborators",
-          "invite"
+          "invites"
         ]
       },
       "BotInviteInput": {
         "type": "object",
         "properties": {
+          "username": {
+            "type": "string",
+            "description": "The editor's Discord username (@handle)"
+          },
           "days": {
             "description": "How long it works: 1 to 30 days, 7 by default",
             "type": "integer",
             "minimum": 1,
             "maximum": 30
           }
-        }
+        },
+        "required": [
+          "username"
+        ]
       },
       "BotInvite": {
         "type": "object",
@@ -7392,61 +7428,251 @@
           },
           "expiresAt": {
             "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "expiresAt"
-        ]
-      },
-      "BotInvitation": {
-        "type": "object",
-        "properties": {
-          "bot": {
+          },
+          "invite": {
             "type": "object",
             "properties": {
               "id": {
                 "type": "string"
               },
-              "name": {
+              "username": {
                 "type": "string"
               },
-              "avatarEmoji": {
-                "nullable": true,
+              "createdAt": {
                 "type": "string"
+              },
+              "expiresAt": {
+                "type": "string"
+              },
+              "ended": {
+                "type": "boolean",
+                "description": "It expired unused in the last 7 days: shown so its owner can make a new one"
               }
             },
             "required": [
               "id",
-              "name",
-              "avatarEmoji"
+              "username",
+              "createdAt",
+              "expiresAt",
+              "ended"
             ]
-          },
-          "owner": {
+          }
+        },
+        "required": [
+          "url",
+          "expiresAt",
+          "invite"
+        ]
+      },
+      "BotInvitation": {
+        "oneOf": [
+          {
             "type": "object",
             "properties": {
-              "name": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok"
+                ]
+              },
+              "bot": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatarEmoji": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "avatarColor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "picture": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "avatarEmoji",
+                  "avatarColor",
+                  "picture"
+                ]
+              },
+              "owner": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              },
+              "username": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "bot",
+              "owner",
+              "username",
+              "expiresAt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "joined"
+                ]
+              },
+              "bot": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatarEmoji": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "avatarColor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "picture": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "avatarEmoji",
+                  "avatarColor",
+                  "picture"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "bot"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "yours"
+                ]
+              },
+              "bot": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatarEmoji": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "avatarColor": {
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "picture": {
+                    "nullable": true,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "avatarEmoji",
+                  "avatarColor",
+                  "picture"
+                ]
+              },
+              "username": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "bot",
+              "username"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "not_for_you"
+                ]
+              },
+              "you": {
                 "nullable": true,
                 "type": "string"
               }
             },
             "required": [
-              "name"
+              "status",
+              "you"
             ]
           },
-          "expiresAt": {
-            "type": "string"
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "used"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
           },
-          "joined": {
-            "type": "boolean",
-            "description": "The signed-in user works on it already"
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ended"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
           }
-        },
-        "required": [
-          "bot",
-          "owner",
-          "expiresAt",
-          "joined"
         ]
       },
       "BotActivity": {

@@ -152,7 +152,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
+export const ME: MeResponse & { username: string } = { username: "rowan", id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;
@@ -338,6 +338,8 @@ function seedApp(now: number, app: SeedApp, botId: string | null): MockApp {
     interactionsUrl: `${window.location.origin}/interactions/${app.id}`,
     installUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot+applications.commands&permissions=274877992000&integration_type=0`,
     portalUrl: `https://discord.com/developers/applications/${app.id}/bot`, ...oauthFields(app.id), createdAt: now - 26 * 60 * MIN, updatedAt: now - 60 * MIN,
+    // `?mockUserInstall`: as if its live release had a command people add to their own account (Settings' More ways).
+    ...(new URLSearchParams(window.location.search).has("mockUserInstall") ? { userInstallUrl: `https://discord.com/oauth2/authorize?client_id=${app.id}&integration_type=1&scope=applications.commands` } : {}),
   };
   return { app: discordApp, token: `${btoa(app.id).replace(/=+$/, "")}.GmOcK1.mockSecretPartOfTheTokenDoNotU`, nameChanges: [] };
 }
@@ -661,6 +663,14 @@ export function load(): MockState {
   }
   if (params.get("mockServerCopy") === "gone") {
     state.copies = { ...state.copies, bot_mochi: GUILDS[2].id };
+    save(state);
+  }
+  // `?mockSecrets`: mochi has two secrets, one from before hosts (none), which stops working once mochi has editors.
+  const mochi = params.has("mockSecrets") ? state.bots.find((entry) => entry.bot.id === "bot_mochi") : undefined;
+  if (mochi) {
+    const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+    mochi.secrets = { STRIPE_KEY: at, WEATHER_KEY: at };
+    mochi.secretHosts = { STRIPE_KEY: ["api.stripe.com"] };
     save(state);
   }
   return state;

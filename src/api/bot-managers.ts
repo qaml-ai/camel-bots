@@ -7,7 +7,7 @@ import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
 import { mountDraft, unmountDraft } from "./drafts.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
-import type { OperatorCall } from "./bot-workers.ts";
+import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 import { botAccess } from "./sharing.ts";
 
@@ -140,6 +140,8 @@ export interface ManagersConfig {
   dayUsed?: () => string;
   /** A bot's draft volume (made when it has none), for the manager agent's /bot. */
   draft: (bot: string) => Promise<{ id: string }>;
+  /** An owner's worker may still be finishing when the first editor joins. */
+  workers: Pick<BotWorkers, "holds">;
   /** How long a follow waits on a brief in this process before the sweep takes over. */
   followMs?: number;
 }
@@ -266,6 +268,9 @@ export class BotManagers {
    */
   async dispatch(bot: string): Promise<void> {
     for (let turns = 0; turns < 50; turns++) {
+      // Let the owner's worker finish before claiming anything. No camelRun call under the dispatch lock.
+      // Pending briefs' follow and sweep try again, including for workers started from the web chat.
+      if (await this.config.workers.holds(bot)) return;
       const claimed = await this.locked(bot, async sql => {
         if ((await sql.query("select 1 from manager_briefs where bot = $1 and state = 'sent'", [bot])).rowCount) return "busy" as const;
         const { rows: [next] } = await sql.query("select * from manager_briefs where bot = $1 and state = 'pending' order by created_at, id limit 1", [bot]);

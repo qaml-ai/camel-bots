@@ -7,6 +7,7 @@ import { clip, MEMBER_RETENTION_DAYS } from "./events.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { commandPath } from "../discord/commands.ts";
 import { raisedText, safetyLimitsChanged, safetyLimitsFrom } from "../shared/safety-limits.ts";
+import { listChanges, type BotChangeRow } from "../api/bot-changes.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -153,6 +154,8 @@ export async function bot(db: Db, id: string) {
     db.query("select version, created_at, source_hash is not null as from_draft from bot_versions where bot = $1 order by version desc limit 5", [id]),
     row.app ? db.query("select detail, at from ops_events where kind = 'app_gateway' and subject = $1 order by id desc limit 5", [row.app]) : Promise.resolve({ rows: [] }),
   ]);
+  // Its latest changes and who made them (the rest: `changes`).
+  const changes = await listChanges(db, { bot: id, limit: 10 });
   const { rows: [lastEvent] } = await db.query("select max(at) as at from bot_events where bot = $1", [id]);
   return {
     id: row.bot as string, name: row.name as string, owner: row.owner ? { id: row.owner as string, name: row.owner_name as string } : null,
@@ -171,7 +174,33 @@ export async function bot(db: Db, id: string) {
       reason: event.reason as string | null, error: event.error ? clip(event.error, 200) : null, wallMs: event.wall_ms as number, node: event.node as string, at: iso(event.at),
     })),
     versions: versions.rows.map(version => ({ version: version.version as number, createdAt: iso(version.created_at), fromDraft: version.from_draft as boolean })),
+    changes,
   };
+}
+
+/**
+ * Who changed what (src/api/bot-changes.ts), newest first: one bot's (`bot`, its id or name), one person's across bots
+ * (`by`, their id or name; a Discord id that is nobody's account is read as it is), or both. `before`: older than that
+ * change's id, to page. A name that is no one's, or several bots' or people's, is the error.
+ */
+export async function changes(db: Db, filter: { bot?: string | undefined; by?: string | undefined; limit?: number | undefined; before?: number | undefined }):
+  Promise<{ changes: BotChangeRow[] } | { error: string; status: 400 | 404 | 409; matches?: unknown[] }> {
+  let bot: string | undefined;
+  if (filter.bot) {
+    const ids = await findBots(db, filter.bot);
+    if (!ids.length) return { error: `no bot ${filter.bot}`, status: 404 };
+    if (ids.length > 1) return { error: `${ids.length} bots are named ${filter.bot}: ask by id`, status: 409, matches: ids };
+    bot = ids[0];
+  }
+  let person: string | undefined;
+  if (filter.by) {
+    const found = await findUsers(db, filter.by);
+    if (found.length > 1) return { error: `${found.length} users are named ${filter.by}: ask by id`, status: 409, matches: found };
+    if (!found.length && !/^\d{15,21}$/.test(filter.by)) return { error: `no user ${filter.by}`, status: 404 };
+    person = found[0]?.id ?? filter.by;
+  }
+  if (!bot && !person) return { error: "which bot (its id or name), or by whom", status: 400 };
+  return { changes: await listChanges(db, { bot, person, limit: filter.limit, before: filter.before }) };
 }
 
 /**

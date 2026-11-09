@@ -1,0 +1,254 @@
+// Who changed what on a bot (src/api/bot-changes.ts; docs/operations/observability.md, "Who changed what"): the web
+// app's changes with who made each and short old and new values; sharing's invites, joins, an editor's change, removals
+// and leaving; camel-builder's and a shared bot's manager agent's changes as the person they worked for; the ops reads;
+// never a token; a deleted bot's rows going with it. A real node on Postgres, with Discord faked at its HTTP boundary and
+// camelRun at its API and identity tokens.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { createNode, type BotsNode } from "../src/app/index.ts";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { LocalTokenVault } from "../src/discord/index.ts";
+import { managerKey } from "../src/api/bot-managers.ts";
+import { DETAIL_CHARS, changesVia, currentVia, listChanges, recordChange, summarize } from "../src/api/bot-changes.ts";
+import { fakeCamelRun } from "./camelrun.ts";
+import { FakeRest, ed25519 } from "./discord/fakes.ts";
+import { signIn as signInAt } from "./signin.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+
+const APP = "500000000000000001";
+const GUILD = "100000000000000007";
+const GENERAL = "200000000000000007";
+const USERS = {
+  ana: { id: "300000000000000071", username: "ana", global_name: "Ana", avatar: null },
+  bo: { id: "300000000000000072", username: "bo", global_name: "Bo", avatar: null },
+  cy: { id: "300000000000000073", username: "cy", global_name: "Cy", avatar: null },
+};
+type Who = keyof typeof USERS;
+const publicUrl = "https://bots.example";
+const OPS = "ops-token-of-at-least-32-characters-long";
+
+const discord = await new FakeRest().start();
+const camelRun = await fakeCamelRun();
+const v8 = new V8Exec({ prespawn: 0 });
+discord.handler = async req => {
+  if (req.method === "POST" && req.path === "/oauth2/token") {
+    const user = new URLSearchParams(req.body).get("code")!.split(":")[0];
+    return { body: { access_token: `token-${user}`, refresh_token: `refresh-${user}`, expires_in: 3600 } };
+  }
+  const user = /^Bearer token-(\w+)$/.exec(String(req.headers.authorization ?? ""))?.[1] as Who | undefined;
+  if (req.path === "/users/@me" && user) return { body: USERS[user] };
+  // Ana owns the server the bots go into.
+  if (req.path === "/users/@me/guilds" && user) return { body: user === "ana" ? [{ id: GUILD, name: "Test server", icon: null, owner: true, permissions: "8" }] : [] };
+  if (req.path === `/guilds/${GUILD}/channels`) return { body: [{ id: GENERAL, name: "general", type: 0, position: 0 }] };
+  if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
+  return undefined;
+};
+const { pool } = await testDatabase();
+const db = pool();
+const node: BotsNode = await createNode({
+  node: "changes-node", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
+  discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
+  camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+  web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
+  apps: { vault: new LocalTokenVault(randomBytes(32)) },
+  ops: { token: OPS, watch: false },
+  managerSweepMs: 3_600_000,
+});
+after(async () => {
+  await node.crash().catch(() => {});
+  v8.close();
+  await Promise.all([discord.stop(), camelRun.close()]);
+});
+await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Test server', true)", [GUILD]);
+
+const cookies = {} as Record<Who, string>;
+for (const who of Object.keys(USERS) as Who[]) cookies[who] = await signInAt(node.url, who);
+const api = async (who: Who, method: string, path: string, json?: unknown) => {
+  const response = await fetch(`${node.url}${path}`, {
+    method, headers: { cookie: cookies[who], ...(method !== "GET" ? { "x-requested-with": "fetch", origin: publicUrl } : {}), ...(json !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(json !== undefined ? { body: JSON.stringify(json) } : {}),
+  });
+  return { status: response.status, body: response.status === 204 ? null : await response.json() };
+};
+const ops = async (path: string) => {
+  const response = await fetch(`${node.url}/ops/${path}`, { headers: { authorization: `Bearer ${OPS}` } });
+  return { status: response.status, body: await response.json() };
+};
+
+type Identity = { subject: string; context: Record<string, unknown>; agent: string };
+const tools = `${publicUrl}/builder/mcp`;
+const builders = {} as Record<Who, Identity>;
+for (const who of Object.keys(USERS) as Who[]) {
+  builders[who] = { subject: USERS[who].id, context: { builder: "user" }, agent: (await api(who, "POST", "/api/builder/session")).body.agentId };
+}
+let keys = 0;
+/** A tools/call as camelRun makes it, in run `run` (its request id). */
+const call = async (name: string, args: Record<string, unknown>, as: Identity, options: { run?: string } = {}) => {
+  const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": `k-${++keys}` } } };
+  const request = new Request(tools, {
+    method: "POST", body: JSON.stringify(message),
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: options.run ? { req: options.run } : {} })}` },
+  });
+  const result = (await (await fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit)).json()).result;
+  const text = (result.content[0] as { text: string }).text;
+  return { error: result.isError === true, value: result.isError || result._meta?.["camelrun/spawn"] ? text : JSON.parse(text) };
+};
+/** A run of a person's camel-builder (as camelRun records it), for the briefs it sends. */
+const runOf = (who: Who, prompt: string) => {
+  const id = `run_${who}_${randomBytes(4).toString("hex")}`;
+  camelRun.agent(builders[who].agent)!.requests.set(id, { id, state: "running", prompt });
+  return id;
+};
+/** A bot's changes, oldest first: kind, who, how and the detail. */
+const changes = async (bot: string) => (await listChanges(db, { bot, limit: 500 })).reverse().map(change => [change.kind, change.person, change.via, change.detail]);
+/** Make a named invite without putting its token in test output. */
+async function invite(bot: string, username: string) {
+  const made = await api("ana", "POST", `/api/bots/${bot}/invites`, { username });
+  assert.equal(made.status, 201);
+  return { id: made.body.invite.id as string, token: new URL(made.body.url).pathname.replace("/join/", "") };
+}
+
+test("the web app's changes: who made each, how, and short old and new values", { skip }, async () => {
+  const dice = (await api("ana", "POST", "/api/bots", { name: "dice", description: "Rolls dice" })).body.id as string;
+  const { rows: [before] } = await db.query("select avatar_emoji from app_bots where bot = $1", [dice]);
+  assert.equal((await api("ana", "PATCH", `/api/bots/${dice}`, { name: "dice-two", avatarEmoji: "🎲", voice: "aria", paused: true })).status, 200);
+  // The same values again change nothing; a new description is recorded without its text.
+  assert.equal((await api("ana", "PATCH", `/api/bots/${dice}`, { name: "dice-two", avatarEmoji: "🎲", voice: "aria", paused: true })).status, 200);
+  assert.equal((await api("ana", "PATCH", `/api/bots/${dice}`, { description: "Rolls dice, loudly", paused: false })).status, 200);
+  assert.equal((await api("ana", "POST", `/api/bots/${dice}/release`, {})).status, 200);
+  assert.equal((await api("ana", "PATCH", `/api/bots/${dice}/versions/1`, { label: "first" })).status, 200);
+  assert.equal((await api("ana", "POST", `/api/bots/${dice}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${dice}/bindings/${GUILD}/${GENERAL}`)).status, 204);
+  // Webhooks by name only: never their URLs, which hold their tokens.
+  const hook = await api("ana", "POST", `/api/bots/${dice}/webhooks`, { name: "orders" });
+  assert.equal(hook.status, 200, JSON.stringify(hook.body));
+  const rotated = await api("ana", "POST", `/api/bots/${dice}/webhooks/orders/rotate`);
+  assert.equal(rotated.status, 200);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${dice}/webhooks/orders`)).status, 204);
+  const stored = JSON.stringify((await db.query("select * from bot_changes where bot = $1", [dice])).rows);
+  for (const url of [hook.body.url, rotated.body.url]) assert.equal(stored.includes(new URL(url).pathname.split("/").at(-1)!), false);
+  const ana = USERS.ana.id;
+  assert.deepEqual(await changes(dice), [
+    ["created", ana, "web", { name: "dice" }],
+    ["renamed", ana, "web", { name: { from: "dice", to: "dice-two" } }],
+    ...before.avatar_emoji === "🎲" ? [] : [["picture", ana, "web", { emoji: { from: before.avatar_emoji, to: "🎲" } }]],
+    ["voice", ana, "web", { voice: { from: null, to: "aria" } }],
+    ["paused", ana, "web", null],
+    ["description", ana, "web", null],
+    ["resumed", ana, "web", null],
+    ["released", ana, "web", { version: 1 }],
+    ["version_label", ana, "web", { version: 1, label: "first" }],
+    ["channel_added", ana, "web", { guild: GUILD, channel: GENERAL }],
+    ["channel_removed", ana, "web", { guild: GUILD, channel: GENERAL, leftServer: true }],
+    ["webhook_added", ana, "web", { name: "orders" }],
+    ["webhook_rotated", ana, "web", { name: "orders" }],
+    ["webhook_removed", ana, "web", { name: "orders" }],
+  ]);
+  // The ops reads: newest first, with names, and the latest in `bot`.
+  const read = await ops(`changes/dice-two`);
+  assert.equal(read.status, 200);
+  const [latest] = read.body.changes;
+  assert.deepEqual([latest.kind, latest.personName, latest.botName, latest.summary], ["webhook_removed", "Ana", "dice-two", 'name: "orders"']);
+  assert.equal(read.body.changes.find((change: { kind: string }) => change.kind === "renamed").summary, 'name: "dice" → "dice-two"');
+  assert.equal(read.body.changes.find((change: { kind: string }) => change.kind === "channel_removed").summary, `server: "Test server" (${GUILD}); channel: #general (${GENERAL}); leftServer`);
+  assert.deepEqual((await ops(`changes/${dice}?limit=2`)).body.changes.map((change: { kind: string }) => change.kind), ["webhook_removed", "webhook_rotated"]);
+  const older = (await ops(`changes/${dice}?limit=2&before=${latest.id}`)).body.changes;
+  assert.deepEqual(older.map((change: { kind: string }) => change.kind), ["webhook_rotated", "webhook_added"]);
+  const shown = (await ops(`bots/${dice}`)).body.bot.changes;
+  assert.deepEqual([shown.length, shown[0].kind, shown[0].id], [10, "webhook_removed", latest.id]);
+  assert.ok((await ops(`changes?by=${ana}`)).body.changes.every((change: { person: string }) => change.person === ana));
+  assert.ok((await ops("changes?by=Ana")).body.changes.some((change: { bot: string }) => change.bot === dice));
+  assert.equal((await ops("changes/no-such-bot")).status, 404);
+  assert.equal((await ops("changes?by=nobody-at-all")).status, 404);
+  assert.equal((await ops("changes")).status, 400);
+  assert.equal((await ops(`changes/${dice}?limit=501`)).status, 400);
+  // Deleted, its rows go with it.
+  assert.equal((await api("ana", "DELETE", `/api/bots/${dice}`)).status, 204);
+  assert.deepEqual(await changes(dice), []);
+});
+
+test("sharing: who invited whom, joined, changed the bot, removed someone and left; never an invite's token", async () => {
+  const mochi = (await api("ana", "POST", "/api/bots", { name: "mochi", description: "Says hi" })).body.id as string;
+  const forBo = await invite(mochi, "bo");
+  const forCy = await invite(mochi, "cy");
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${forCy.id}`)).status, 200);
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${forBo.token}/join`)).status, 200);
+  // An editor's change is theirs.
+  assert.equal((await api("bo", "PATCH", `/api/bots/${mochi}`, { name: "mochi-two" })).status, 200);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.bo.id}`)).status, 204);
+  const again = await invite(mochi, "bo");
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${again.token}/join`)).status, 200);
+  assert.equal((await api("bo", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.bo.id}`)).status, 204);
+  const [ana, bo] = [USERS.ana.id, USERS.bo.id];
+  assert.deepEqual(await changes(mochi), [
+    ["created", ana, "web", { name: "mochi" }],
+    ["invite_made", ana, "web", { invite: forBo.id, username: "bo", days: 7 }],
+    ["invite_made", ana, "web", { invite: forCy.id, username: "cy", days: 7 }],
+    ["invite_cancelled", ana, "web", { invite: forCy.id }],
+    ["shared", bo, "web", { firstJoin: true }],
+    ["editor_joined", bo, "web", { invite: forBo.id }],
+    ["renamed", bo, "web", { name: { from: "mochi", to: "mochi-two" } }],
+    ["editor_removed", ana, "web", { editor: bo }],
+    ["unshared", ana, "web", { lastEditorLeft: true }],
+    ["invite_made", ana, "web", { invite: again.id, username: "bo", days: 7 }],
+    ["shared", bo, "web", { firstJoin: true }],
+    ["editor_joined", bo, "web", { invite: again.id }],
+    ["editor_left", bo, "web", null],
+    ["unshared", bo, "web", { lastEditorLeft: true }],
+  ]);
+  const read = (await ops(`changes/${mochi}`)).body.changes;
+  assert.equal(read.find((change: { kind: string }) => change.kind === "editor_removed").summary, `editor: "Bo" (${bo})`);
+  const stored = JSON.stringify((await db.query("select * from bot_changes where bot = $1", [mochi])).rows);
+  for (const token of [forBo.token, forCy.token, again.token]) assert.equal(stored.includes(token), false);
+  // Turned on and off by hand: its owner's.
+  assert.equal((await api("ana", "PUT", `/api/bots/${mochi}/sharing`)).status, 200);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
+  assert.deepEqual((await changes(mochi)).slice(-2), [["shared", ana, "web", null], ["unshared", ana, "web", { editors: 0 }]]);
+});
+
+test("camel-builder's changes are its person's, and a shared bot's manager agent's are the person whose brief it works on", async () => {
+  const made = await call("create_bot", { description: "Counts things", name: "tally" }, builders.ana);
+  assert.equal(made.error, false, made.value);
+  const tally = made.value.bot.id as string;
+  const saved = await call("save", {}, builders.ana);
+  assert.equal(saved.error, false, saved.value);
+  // Shared with Bo: his brief's save, by the manager agent, is his.
+  const forBo = await invite(tally, "bo");
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${forBo.token}/join`)).status, 200);
+  const sent = await call("work_on_bot", { bot: "tally", task: "Count reactions too." }, builders.bo, { run: runOf("bo", "count reactions") });
+  assert.equal(sent.error, false, sent.value);
+  const manager: Identity = { subject: USERS.ana.id, context: { builder: "manager", bot: tally }, agent: camelRun.agent(managerKey(publicUrl, tally))!.id };
+  const managed = await call("save", {}, manager, { run: sent.value.brief });
+  assert.equal(managed.error, false, managed.value);
+  const rows = await changes(tally);
+  const [ana, bo] = [USERS.ana.id, USERS.bo.id];
+  assert.deepEqual(rows[0], ["created", ana, "camel-builder", { name: "tally" }]);
+  const saves = rows.filter(([kind]) => kind === "code_saved");
+  assert.deepEqual(saves.map(([, person, via]) => [person, via]), [[ana, "camel-builder"], [bo, "manager"]]);
+  const [, , , detail] = saves[0]! as [string, string, string, { hash: string; files: number }];
+  assert.match(detail.hash, /^[0-9a-f]{12}$/);
+  assert.ok(detail.files > 0);
+});
+
+test("recording: how is the nearest changesVia's, details stay small, and a failed write never fails the change", async () => {
+  assert.equal(currentVia(), null);
+  await recordChange(db, "b_unit", null, "released", { version: 3, templateUpdate: true });
+  await changesVia("web", () => changesVia("discord", async () => {
+    assert.equal(currentVia(), "discord");
+    await recordChange(db, "b_unit", USERS.cy.id, "channel_removed", { guild: GUILD, all: true, note: "x".repeat(500), list: Array.from({ length: 50 }, (_, n) => n) });
+  }));
+  const [last, first] = await listChanges(db, { bot: "b_unit" });
+  assert.deepEqual([first!.person, first!.via, first!.summary], [null, null, "version: 3; templateUpdate"]);
+  assert.equal(last!.via, "discord");
+  const detail = last!.detail as { note: string; list: number[] };
+  assert.equal(detail.note.length, DETAIL_CHARS);
+  assert.equal(detail.list.length, 20);
+  assert.equal(summarize({ name: { from: "a", to: null } }), 'name: "a" → none');
+  const failing = { query: async () => { throw new Error("database down"); } } as unknown as typeof db;
+  await recordChange(failing, "b_unit", USERS.cy.id, "paused");
+});

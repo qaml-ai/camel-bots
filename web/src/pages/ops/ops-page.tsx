@@ -152,11 +152,11 @@ export function OpsPage({ tab, onTab }: { tab: OpsTab; onTab: (tab: OpsTab, repl
         {/* Held at the top as the page scrolls, on the page's black, so a tab is always one click away. */}
         <div className="sticky top-0 z-20 -mx-4 mb-5 bg-background px-4 pt-2 sm:-mx-6 sm:px-6">
           <TabsList
-            variant="underline" aria-label="Dashboard sections" className="max-sm:gap-0"
+            variant="underline" aria-label="Dashboard sections"
             onPointerDownCapture={() => (input.current = "pointer")} onKeyDownCapture={() => (input.current = "key")}
           >
             {OPS_TABS.map((entry) => (
-              <TabsTrigger key={entry.value} value={entry.value} className="max-sm:flex-auto! max-sm:before:inset-x-0!">
+              <TabsTrigger key={entry.value} value={entry.value}>
                 {entry.label}
               </TabsTrigger>
             ))}

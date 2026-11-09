@@ -8,6 +8,7 @@ import type { Bots, ConfigChannel, ConfigRole } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
 import { botAccess } from "./sharing.ts";
+import { recordChange } from "./bot-changes.ts";
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
@@ -197,6 +198,8 @@ export class GuildAccess {
     // A refusal names a channel only to someone who may browse that server's channels (a manager, or an owner in it).
     await this.targets?.checkLiveConfigTargets(bot, guild, patch, async () => actor.rights === "manager" || await this.inServer(session, guild));
     const saved = await new BotConfig(this.db).update({ bot, actor, scope: "live", patch, guild, declaration: sql => liveConfigDeclaration(sql, bot) });
+    // A server manager's change too (rights "manager"): the bot's owner or editors are "owner".
+    await recordChange(this.db, bot, session.user.id, "settings", { guild, fields: Object.keys(patch.values), ...(patch.resetAll ? { reset: true } : {}), rights: actor.rights });
     return { ...saved, guilds: [{ id: guild, name: guildName }] };
   }
 }

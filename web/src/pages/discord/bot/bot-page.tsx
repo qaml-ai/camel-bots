@@ -1,8 +1,9 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, Coins, Info, Loader2, MessageSquare, Plug, Rocket } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { chatsInDms } from "@shared/no-server";
 import { api, ApiError, type Bot } from "@/api";
@@ -31,14 +32,19 @@ import { ActivityPanel } from "./activity";
 import { PageTab } from "./page/page-tab";
 import { ChannelsPanel } from "./channels";
 import { BotProblems } from "./problems";
+import { showRow, showUseRow } from "./invite-link";
+import { SECRETS_ROW_ID } from "./secrets";
 import { SettingsPanel } from "./settings";
+import { EditorsSection, sharingKey } from "./sharing";
 import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
 import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "page" | "channels" | "settings";
+type Section = "activity" | "versions" | "page" | "channels" | "settings" | "editors";
+/** Discord's small grey count, as beside a list's name. */
+const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-xs leading-4 font-bold text-dc-strong tabular-nums";
 
 /**
  * A bot's page in the Discord-style UI (docs/discord-ui.md): the page is its dashboard, with no Build | Dashboard tabs.
@@ -66,7 +72,7 @@ export function DiscordBotPage({ botId }: { botId: string }) {
     return (
       <div aria-busy="true" className="min-h-dvh">
         <div className="h-[52px] border-b" />
-        <div className="mx-auto flex max-w-[860px] items-center gap-4 px-6 pt-6">
+        <div className="mx-auto flex max-w-[860px] items-center gap-4 px-4 pt-4 sm:px-6 sm:pt-6">
           <Skeleton className="size-16 rounded-full" />
           <div className="grid flex-1 gap-2">
             <Skeleton className="h-7 w-40" />
@@ -105,6 +111,15 @@ function Page({ bot }: { bot: Bot }) {
   }, [search.ask, bot.id, bot.name, navigate]);
   const [switching, setSwitching] = useState(false);
   const [section, setSection] = useState<Section>(search.tab ?? "activity");
+  // A link to another tab followed while this page is open (`?tab=editors`) switches to it too.
+  useEffect(() => {
+    if (search.tab) setSection(search.tab);
+  }, [search.tab]);
+  // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
+  // Only a shared bot has editors (the bot itself says whether it's shared), so an unshared bot's page asks nothing more.
+  const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true, enabled: !!bot.sharing }).data?.collaborators.length ?? 0;
+  // Settings' "Add to a server" (Camel's app) starts what the header's Add to Discord does.
+  const addToDiscord = useAddToDiscord(bot, () => setAdding(true));
   const { servers, waiting, waitFor } = useAppServers(bot);
   const status = statusLine(bot, servers);
   // Where focus goes once a fix makes the last notice go: the line that now says how it's doing.
@@ -116,7 +131,10 @@ function Page({ bot }: { bot: Bot }) {
   const usage = poolUsage(useCreditsToday(!!me?.credits).data, botPool(bot.id), Date.now(), locale);
   const ringed = usage && usage.state !== "free" ? usage : null;
   // Versions only matter from the second one.
-  const sections: Array<[Section, string]> = [["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["page", "Page"], ["channels", "Channels"], ["settings", "Settings"]];
+  const sections: Array<[Section, string]> = [
+    ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["page", "Page"], ["channels", "Channels"],
+    ["settings", "Settings"], ["editors", "Editors"],
+  ];
   const shown = sections.some(([id]) => id === section) ? section : "activity";
 
   return (
@@ -127,7 +145,8 @@ function Page({ bot }: { bot: Bot }) {
         <div className="flex-1" />
         <HeaderActions bot={bot} onPick={() => setAdding(true)} />
       </header>
-      <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-6 pt-6 pb-16">
+      {/* 16px from the edges on a phone, as Discord's own screens. */}
+      <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
         <div className="flex flex-wrap items-center gap-4">
           {/* The ring is drawn around the picture's 64px, not beside it, so nothing moves when today's usage arrives. */}
           <div className="relative size-16 flex-none">
@@ -199,11 +218,12 @@ function Page({ bot }: { bot: Bot }) {
           </div>
         ) : null}
         <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
-          <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })} className="max-md:gap-0">
-            {/* On a phone the tabs share the width with no gap, so the focus ring keeps to its tab. */}
+          {/* At their own size everywhere: on a phone the row scrolls sideways (TabsList). */}
+          <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })}>
             {sections.map(([id, label]) => (
-              <TabsTrigger key={id} value={id} className="max-md:flex-auto! max-md:before:inset-x-0!">
+              <TabsTrigger key={id} value={id}>
                 {t(label)}
+                {id === "editors" && editors ? <span className={count}>{editors}</span> : null}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -219,6 +239,23 @@ function Page({ bot }: { bot: Bot }) {
           <TabsContent value="channels">
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
           </TabsContent>
+          <TabsContent value="editors">
+            <div className="rounded-xl border bg-card">
+              <EditorsSection
+                bot={bot}
+                // "Let people use it": that row is on Settings, so open it there first.
+                onUse={() => {
+                  flushSync(() => setSection("settings"));
+                  showUseRow();
+                }}
+                // From the add dialog, which closes: after Radix has put the focus back, so it stays on Secrets.
+                onSecrets={() => {
+                  flushSync(() => setSection("settings"));
+                  window.setTimeout(() => showRow(SECRETS_ROW_ID), 0);
+                }}
+              />
+            </div>
+          </TabsContent>
           <TabsContent value="settings">
             <SettingsPanel
               bot={bot}
@@ -227,6 +264,8 @@ function Page({ bot }: { bot: Bot }) {
                 setInvited(true);
                 setAdding(true);
               }}
+              onAdd={addToDiscord.start}
+              adding={addToDiscord.go.isPending}
               secret={search.secret}
               secretHosts={search.hosts}
               secretInBody={search.inBody === undefined ? undefined : search.inBody === "true"}

@@ -28,6 +28,7 @@ import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from 
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import { reach, type Draft, type Drafts } from "./drafts.ts";
+import { fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { ownerOnly, workedBy, type BotRole } from "./sharing.ts";
@@ -876,6 +877,7 @@ export class Bots {
       throw error;
     }
     void opsEvent(this.deps.db, "bot_made_with_set", bot, { by: user, shown });
+    await recordChange(this.deps.db, bot, user, "made_with", { shown });
     return this.withMadeWith(user, await this.get(user, bot));
   }
 
@@ -1006,6 +1008,8 @@ export class Bots {
         return { ...draft, activeGuilds: guilds.map(choice => choice.id) };
       },
     });
+    // A preview's settings are its test data: only the live ones are a change to the bot.
+    if (!preview) await recordChange(this.deps.db, bot, user, "settings", { ...(guild ? { guild } : {}), fields: Object.keys(patch.values), ...(patch.resetAll ? { reset: true } : {}) });
     return { ...saved, guilds };
   }
 
@@ -1020,6 +1024,11 @@ export class Bots {
     await this.checkConfigTargets(bot, guild, declaration.schema, patch.values, stored, detailed);
   }
 
+  /** Record a change to the bot made outside these methods (its webhooks, its own app's settings): src/api/bot-changes.ts. */
+  changed(bot: string, person: string, kind: BotChangeKind, detail: Record<string, unknown> | null = null): Promise<void> {
+    return recordChange(this.deps.db, bot, person, kind, detail);
+  }
+
   /** A bot's secrets for its page: names and when each was set, never a value. */
   async secrets(user: string, bot: string): Promise<{ secrets: SecretListing[]; max: number; available: boolean }> {
     await this.owned(user, bot);
@@ -1030,16 +1039,21 @@ export class Bots {
   /** Add a secret, or give one a new value; what's wrong with it is a 400 (or a 409 past the count). */
   async setSecret(user: string, bot: string, name: string, value: string | undefined, hosts?: string[], inBody?: boolean): Promise<SecretListing> {
     await this.owned(user, bot);
-    try { return await this.secretsOn().set(bot, name, value, hosts, inBody); }
+    let saved: SecretListing;
+    try { saved = await this.secretsOn().set(bot, name, value, hosts, inBody); }
     catch (error) {
       if (error instanceof SecretError) throw new ApiError(error.code === "too_many" ? 409 : 400, error.code, error.message);
       throw error;
     }
+    // Its name and the hosts it may go to, never its value.
+    await recordChange(this.deps.db, bot, user, "secret_set", { name, ...(hosts ? { hosts } : {}) });
+    return saved;
   }
 
   async removeSecret(user: string, bot: string, name: string): Promise<void> {
     await this.owned(user, bot);
     if (!(await this.secretsOn().remove(bot, name))) throw notFound(`${bot} has no secret ${name}`);
+    await recordChange(this.deps.db, bot, user, "secret_removed", { name });
   }
 
   /** A bot's secrets' names (camel-builder's view: never a value), by bot. */
@@ -1100,6 +1114,7 @@ export class Bots {
       throw this.refused(error, bot);
     }
     if (input.appId) await this.madeWith(input.appId);
+    await recordChange(this.deps.db, bot, user, "created", { name, ...(input.appId ? { app: input.appId } : {}) });
     await this.deps.onCreate?.(bot, user);
     return this.get(user, bot);
   }
@@ -1121,8 +1136,15 @@ export class Bots {
     const picture = input.picture == null ? null : parseImage(input.picture, "avatar");
     // An emoji (or its colour) picked now is its picture: an uploaded one goes.
     const pictureChanges = input.picture !== undefined || input.avatarEmoji !== undefined || input.avatarColor !== undefined;
+    // What it was, for the change log (src/api/bot-changes.ts).
+    const { rows: [before] } = await this.deps.db.query<{ avatar_emoji: string | null; avatar_color: string | null; picture_hash: string | null; paused: boolean; voice: string | null }>(
+      "select avatar_emoji, avatar_color, picture_hash, paused, voice from app_bots where bot = $1", [bot]);
+    let renamed: { from: string; to: string } | undefined;
+    let described = false;
     if (input.name !== undefined || input.description !== undefined) {
       const current = (await this.deps.admin.directory.bot(bot))!;
+      renamed = input.name === undefined ? undefined : fromTo(current.name, input.name);
+      described = input.description !== undefined && input.description !== (current.description ?? "");
       if (input.name !== undefined && input.name !== current.name) {
         if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
         await this.nameFree(owner, input.name, bot, current.name);
@@ -1144,6 +1166,19 @@ export class Bots {
         await resumeSchedules(sql, bot, input.paused === false ? null : input.resumeSchedule!, "owner");
       });
     }
+    if (renamed) await recordChange(this.deps.db, bot, user, "renamed", { name: renamed });
+    if (described) await recordChange(this.deps.db, bot, user, "description");
+    if (before && pictureChanges) {
+      // The emoji stays unless one is picked; an uploaded picture shows by its hash's start.
+      const hash = (value: string | null | undefined) => value ? value.slice(0, 12) : null;
+      const emoji = fromTo(before.avatar_emoji, input.avatarEmoji ?? before.avatar_emoji);
+      const color = input.avatarColor === undefined ? undefined : fromTo(before.avatar_color, input.avatarColor);
+      const uploaded = fromTo(hash(before.picture_hash), hash(picture?.hash));
+      if (emoji || color || uploaded) await recordChange(this.deps.db, bot, user, "picture", { emoji, color, uploaded });
+    }
+    if (before && voice !== undefined && voice !== before.voice) await recordChange(this.deps.db, bot, user, "voice", { voice: { from: before.voice, to: voice } });
+    if (before && input.paused !== undefined && input.paused !== before.paused) await recordChange(this.deps.db, bot, user, input.paused ? "paused" : "resumed");
+    if (input.resumeSchedule !== undefined && input.paused !== false) await recordChange(this.deps.db, bot, user, "schedule_resumed", { schedule: input.resumeSchedule });
     return this.get(user, bot);
   }
 
@@ -1167,6 +1202,7 @@ export class Bots {
       await sql.query("insert into bot_safety_limit_changes (bot, limits, set_by) values ($1, $2, $3)", [bot, limits && JSON.stringify(limits), user]);
     });
     console.log(JSON.stringify({ type: "bot_safety_limits", bot, user, raised: limits ? raisedText(limits) : null }));
+    await recordChange(this.deps.db, bot, user, "safety_limits", { raised: limits ? raisedText(limits) : "back to the defaults" });
     return this.get(user, bot);
   }
 
@@ -1197,9 +1233,14 @@ export class Bots {
     if (containsToken(text)) throw new ApiError(400, "token_in_text", TOKEN_IN_PUBLIC_TEXT);
     // Removing its look is about Discord only: its servers show camelBot, and its picture in Camel (Settings' Picture,
     // the one place for it) stays as it is.
+    const shownBefore = input?.displayName !== undefined ? (await this.profiles.get(bot))?.displayName ?? null : undefined;
+    let shown: string | null | undefined;
     if (input === null) await this.profiles.clear(bot);
-    else await this.profiles.save(bot, user, input);
-    void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: input === null ? "cleared" : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined) });
+    else shown = (await this.profiles.save(bot, user, input))?.displayName ?? null;
+    const fields = input === null ? null : Object.keys(input).filter(key => input[key as keyof ProfileInput] !== undefined);
+    void opsEvent(this.deps.db, "bot_profile_set", bot, { by: user, fields: fields ?? "cleared" });
+    // Its display name by value (a name); the About me and pictures by which changed only.
+    await recordChange(this.deps.db, bot, user, "look", fields ? { fields, displayName: shownBefore === undefined ? undefined : fromTo(shownBefore, shown ?? null) } : { cleared: true });
     return this.serverProfile(user, bot);
   }
 
@@ -1246,6 +1287,8 @@ export class Bots {
     await this.deps.db.query("delete from heal_attempts where bot = $1", [bot]);
     // Its logs (what its code logged, message text included) and its events' rows (who, where, an error's text).
     await this.deps.db.query("delete from bot_logs where bot = $1", [bot]);
+    // Who changed what on it (src/api/bot-changes.ts).
+    await this.deps.db.query("delete from bot_changes where bot = $1", [bot]);
     // Its test channel's counts stay for the dashboard, with nothing left saying whose (src/app/test-server-counts.ts).
     await forgetTestServerBot(this.deps.db, bot);
     // Its days in use (those no rollup has read yet too) and its life, marked deleted, before the events and versions
@@ -1289,7 +1332,8 @@ export class Bots {
    */
   async move(user: string, bot: string, app: string | null) {
     await this.owned(user, bot);
-    const left = (await this.deps.admin.directory.bot(bot))?.app ?? null;
+    const was = await this.deps.admin.directory.bot(bot);
+    const left = was?.app ?? null;
     if (app) {
       const record = await this.apps().owned(user, app).catch(error => { throw this.conflict(error); });
       if (record.bot && record.bot !== bot) throw new ApiError(409, "conflict", "That Discord application already runs another bot. Move that one back first.");
@@ -1325,7 +1369,10 @@ export class Bots {
     // The app it left runs no camel bot now: its made-with line goes (when its token doesn't work, with the next one).
     if (left && left !== app) await this.apps().removeMadeWith(left);
     await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
-    return this.get(user, bot);
+    const moved = await this.get(user, bot);
+    // "camel": Camel's own app. Under its own app it takes the app's name.
+    await recordChange(this.deps.db, bot, user, "app_moved", { app: fromTo(left ?? "camel", app ?? "camel"), name: was ? fromTo(was.name, moved.name) : undefined });
+    return moved;
   }
 
   /** Register the bot's released commands again where it runs (after its app got a working token back). */
@@ -1411,6 +1458,8 @@ export class Bots {
   async connectApp(user: string, token: string) {
     const record = await this.apps().connect(user, token);
     await this.installLink(record);
+    // An app connected again while it runs a bot: that bot's new token (never the token).
+    if (record.bot) await recordChange(this.deps.db, record.bot, user, "app_token", { app: record.applicationId });
     return this.appNamed(user, record);
   }
 
@@ -1419,6 +1468,7 @@ export class Bots {
     const apps = this.apps();
     await apps.owned(user, app);
     const record = await apps.connect(user, token, app);
+    if (record.bot) await recordChange(this.deps.db, record.bot, user, "app_token", { app });
     // Its commands and install link (syncApp) with the bot's.
     if (record.bot) await this.resyncCommands(record.bot);
     else {
@@ -1432,6 +1482,9 @@ export class Bots {
   /** Change what Discord shows for the app: its name, avatar, banner, description or presence. */
   async updateApp(user: string, app: string, input: AppProfileInput) {
     const apps = this.apps();
+    // Its bot's name before (the bot's follows the app's), for the change log.
+    const named = input.name === undefined ? null : await apps.get(user, app).catch(() => null);
+    const nameBefore = named?.bot ? (await this.deps.admin.directory.bot(named.bot))?.name ?? null : null;
     let record: AppRecord;
     try { record = await apps.updateProfile(user, app, input); }
     catch (error) {
@@ -1442,7 +1495,15 @@ export class Bots {
       }
       throw error;
     }
-    return this.appNamed(user, record);
+    const updated = await this.appNamed(user, record);
+    if (record.bot) {
+      const fields = Object.keys(input).filter(key => key !== "name" && input[key as keyof AppProfileInput] !== undefined);
+      const nameAfter = input.name === undefined ? null : (await this.deps.admin.directory.bot(record.bot))?.name ?? null;
+      const renamed = nameBefore !== null && nameAfter !== null ? fromTo(nameBefore, nameAfter) : undefined;
+      if (renamed) await recordChange(this.deps.db, record.bot, user, "renamed", { name: renamed, app });
+      if (fields.length) await recordChange(this.deps.db, record.bot, user, "app_profile", { app, fields });
+    }
+    return updated;
   }
 
   /**
@@ -1477,6 +1538,7 @@ export class Bots {
     }
     const { madeWith } = await apps.remove(user, app);
     console.log(JSON.stringify({ type: "app_removed", app, status: record.status, bot: bot?.id ?? null, madeWith }));
+    if (bot) await recordChange(this.deps.db, bot.id, user, "app_removed", { app, name: bot.renamedFrom ? fromTo(bot.renamedFrom, bot.name) : undefined });
     return { bot, madeWith };
   }
 
@@ -1552,11 +1614,14 @@ export class Bots {
    * sources' hash): camelRun keeps the files. A save of an older snapshot than the saved code's (two saves crossing)
    * changes nothing: `saved` false.
    */
-  async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }): Promise<{ saved: boolean; files: string[] }> {
+  async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
+    const hash = sourceHash(files);
     const { rowCount } = await this.deps.db.query(`
       update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now()
-      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, sourceHash(files)]);
+      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash]);
     const saved = !!rowCount;
+    // Its sources' hash, as bot_versions.source_hash has it once released: never the code.
+    if (saved) await recordChange(this.deps.db, bot, by, "code_saved", { hash: hash.slice(0, 12), files: Object.keys(files).length });
     return { saved, files: Object.keys(files).sort() };
   }
 
@@ -2425,10 +2490,11 @@ export class Bots {
    * Give a version a label (src/shared/version-label.ts), or take it off with null. 400 for a label that isn't one, 404
    * for no such version, 409 label_taken when another of the bot's versions has it.
    */
-  async labelVersion(bot: string, version: number, label: string | null) {
+  async labelVersion(bot: string, version: number, label: string | null, by?: string) {
     if (label !== null) await this.checkLabel(bot, label, version);
     const set = await labelled(label, () => this.deps.versions.setLabel(bot, version, label));
     if (!set) throw notFound(`No version ${version}`);
+    await recordChange(this.deps.db, bot, by, "version_label", { version, label });
     return (await this.listVersions(bot)).find(entry => entry.version === version)!;
   }
 
@@ -2468,6 +2534,7 @@ export class Bots {
       if (created?.parent_version !== healBase || (await this.deps.versions.released(bot))?.version !== healBase) throw new Error("The heal base is no longer live");
     }
     await this.publish(bot, number, healBase);
+    await recordChange(this.deps.db, bot, user, "released", { version: number, ...(label ? { label } : {}), ...(version !== undefined ? { again: true } : {}), ...(healBase !== undefined ? { heal: true } : {}) });
     const released = (await this.listVersions(bot)).find(entry => entry.version === number)!;
     return { ...released, ...(warnings.length ? { warnings } : {}) };
   }
@@ -2524,15 +2591,21 @@ export class Bots {
     if ((await this.deps.versions.releasedMetadata(bot))?.version !== options.expectedVersion) {
       throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; nothing was published.");
     }
+    // A template update's (src/templates/update.ts): by the person who asked, or nobody for an automatic one.
+    const record = () => recordChange(this.deps.db, bot, options.user, "released", { version: made.version, templateUpdate: true });
     try { await this.publish(bot, made.version, options.expectedVersion); }
     catch (error) {
       // Node.release changes the live pointer before its Discord/agent sync finishes. Keep that release undoable;
       // reporting it as an unapplied failure would lose both its history and the chance to undo it.
       const live = (await this.deps.versions.releasedMetadata(bot))?.version;
-      if (live === made.version) return { ...made, publishWarning: (error as Error).message };
+      if (live === made.version) {
+        await record();
+        return { ...made, publishWarning: (error as Error).message };
+      }
       if (live !== options.expectedVersion) throw new ApiError(409, "changed_meanwhile", "The live version changed meanwhile; the template update was stopped.");
       throw error;
     }
+    await record();
     return made;
   }
 
@@ -2615,6 +2688,7 @@ export class Bots {
       }
       console.error(JSON.stringify({ type: "rollback_publish_sync_failed", bot, version: copy.version, error: (error as Error).message }));
     }
+    await recordChange(this.deps.db, bot, user, "rolled_back", { version: copy.version, copyOf: version });
     // A failed restore does not undo the release. Template undo also leaves a newly edited draft alone.
     if (options.restoreIf) {
       await this.restoreReleased(bot, copy.version, () => options.restoreIf!(copy.version))
@@ -2682,7 +2756,7 @@ export class Bots {
    * channel picked into a server where it has one of those, or every channel its own app's joining gave it
    * (Binding.joined), takes its place; every channel picked by its owner stays.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean } = {}) {
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string } = {}) {
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
@@ -2690,11 +2764,14 @@ export class Bots {
     const listing = await this.guildChannels(guild, bot);
     const infos = await Promise.all(wanted.map(id => this.channel(guild, id, bot, listing, options)));
     const previous = this.binding.get(bot) ?? Promise.resolve();
+    // The channels it wasn't in yet (every channel: whether it wasn't in all of them), for the change log.
+    let added = [] as string[] | "all";
     const run = previous.catch(() => undefined).then(async () => {
       const current = await this.deps.admin.directory.binding(bot, guild);
       if (!all && current?.all && !current.auto && !current.joined) return;
       try { await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])], { auto: all && options.auto === true }); }
       catch (error) { throw this.conflict(error); }
+      added = all ? (current?.all && !current.auto && !current.joined ? [] : "all") : wanted.filter(id => current?.all || !current?.channels.includes(id));
     });
     this.binding.set(bot, run);
     try { await run; }
@@ -2708,6 +2785,9 @@ export class Bots {
     const owner = (await this.deps.db.query("select owner from app_bots where bot = $1", [bot])).rows[0].owner as string;
     // The funnel's install step (src/ops).
     void opsEvent(this.deps.db, "bot_bound", bot, { owner, guild });
+    // Every channel picked by an install (auto) is the install's, not a person's pick: recorded all the same, as auto.
+    if (added === "all") await recordChange(this.deps.db, bot, options.by, "channel_added", { guild, all: true, ...(options.auto ? { auto: true } : {}) });
+    else if (added.length) await recordChange(this.deps.db, bot, options.by, "channel_added", { guild, ...(added.length === 1 ? { channel: added[0] } : { channels: added }) });
     // Its first go-live (src/api/first-users.ts), with where its hello would go: the channel picked, or in every channel,
     // #general, else the server's system channel, else the first it can view (asked only at its first go-live).
     const hello = all ? async () => helloChannelOf(listing.channels, await this.systemChannel(guild, bot))?.id ?? null : wanted[0]!;
@@ -2739,7 +2819,7 @@ export class Bots {
       const newer = current.releasedVersion !== null && (await this.deps.db.query("select 1 from bot_versions where bot = $1 and version > $2 limit 1", [bot, current.releasedVersion])).rows.length > 0;
       if (current.releasedVersion === null || (!current.bindings.length && (current.draftChanged || newer))) await this.release(bot, undefined, user);
     }
-    return this.bind(bot, guild, channel, options);
+    return this.bind(bot, guild, channel, { ...options, by: user });
   }
 
   /**
@@ -2817,11 +2897,12 @@ export class Bots {
    * Take the bot out of one channel, or out of every channel (ALL_CHANNELS: where it hears all of them, it can't leave
    * one alone). Returns the server's channels it is still in: with none, it is out of the server.
    */
-  async unbind(bot: string, guild: string, channel: string | typeof ALL_CHANNELS): Promise<string[]> {
+  async unbind(bot: string, guild: string, channel: string | typeof ALL_CHANNELS, by?: string): Promise<string[]> {
     const binding = await this.deps.admin.directory.binding(bot, guild);
     if (binding?.all) {
       if (channel !== ALL_CHANNELS) throw new ApiError(409, "all_channels", "The bot hears every channel in that server: remove All channels to take it out of the server, then add the channels you want");
       await unbindBot(this.deps.admin, bot, guild);
+      await recordChange(this.deps.db, bot, by, "channel_removed", { guild, all: true });
       return [];
     }
     const current = binding?.channels ?? [];
@@ -2829,6 +2910,7 @@ export class Bots {
     const rest = current.filter(entry => entry !== channel);
     if (rest.length) await bindBot(this.deps.admin, bot, guild, rest);
     else await unbindBot(this.deps.admin, bot, guild);
+    await recordChange(this.deps.db, bot, by, "channel_removed", { guild, channel, ...(rest.length ? {} : { leftServer: true }) });
     return rest;
   }
 

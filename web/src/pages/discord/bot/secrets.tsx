@@ -1,7 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Lock, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type BotSecret, type BotSecrets } from "@/api";
@@ -15,6 +15,9 @@ import { small } from "./problems";
 import {T, useI18n} from "@/i18n";
 
 const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground";
+
+/** The Secrets row's id: the add-editor dialog's "Secrets" link scrolls to it. */
+export const SECRETS_ROW_ID = "secrets";
 
 /**
  * Its secrets (Settings → Secrets; src/app/bot-secrets.ts): API keys and tokens for the services its code calls, which
@@ -33,9 +36,9 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
   const list = secrets.data?.secrets ?? [];
   const full = !!secrets.data && list.length >= secrets.data.max;
   return (
-    <div ref={row} className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+    <div ref={row} id={SECRETS_ROW_ID} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid gap-0.5 text-sm">
-        <b className="font-semibold text-dc-strong"><T source={"Secrets"} /></b>
+        <b data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none"><T source={"Secrets"} /></b>
         <span className="text-[13px] text-muted-foreground">
            <T source={"API keys and tokens for services"} /> {bot.name}  <T source={"calls. Its code reads each as"} /> <code className="font-mono text-foreground">ctx.secrets.NAME</code>  <T source={"and can only send it to those services."} /></span>
       </div>
@@ -44,7 +47,7 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
           {errorText(secrets.error)}
         </p>
       ) : null}
-      <UnboundSecretsWarning secrets={list} />
+      <UnboundSecretsWarning name={bot.name} secrets={list} />
       {list.length ? (
         <ul className="grid gap-1.5">
           {list.map((secret) => (
@@ -83,18 +86,22 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
     onError: (error) => toast.error(errorText(error)),
   });
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md bg-dc-field px-3 py-2">
-      <KeyRound aria-hidden className="size-4 text-muted-foreground" />
-      <code className="font-mono text-[13px] text-dc-strong">{name}</code>
-      <span className="text-xs text-muted-foreground"><T source={"Set"} /> {ago(Date.parse(updatedAt), Date.now(), locale)}</span>
-      <span className="text-xs text-muted-foreground">{hosts?.length ? hosts.join(", ") : hosts === null ? <T source={"Add the hosts this secret is for"} /> : <T source={"HMAC or platform use only"} />}</span>
-      <div className="flex-1" />
-      <Button variant="ghost" className={small} onClick={onReplace}>
-         <T source={"Edit"} /><span className="sr-only"> {name}</span>
-      </Button>
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
-        <Trash2 />
-      </Button>
+    // Its words on the left (wrapping among themselves on a phone), Edit and remove always on the right.
+    <li className="flex items-center gap-2 rounded-md bg-dc-field py-2 pr-1 pl-3">
+      <KeyRound aria-hidden className="size-4 flex-none text-muted-foreground" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <code className="font-mono text-[13px] wrap-anywhere text-dc-strong">{name}</code>
+        <span className="text-xs text-muted-foreground"><T source={"Set"} /> {ago(Date.parse(updatedAt), Date.now(), locale)}</span>
+        <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">{hosts?.length ? hosts.join(", ") : hosts === null ? <T source={"Add the hosts this secret is for"} /> : <T source={"HMAC or platform use only"} />}</span>
+      </div>
+      <div className="flex flex-none items-center">
+        <Button variant="ghost" className={small} onClick={onReplace}>
+           <T source={"Edit"} /><span className="sr-only"> {name}</span>
+        </Button>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
+          <Trash2 />
+        </Button>
+      </div>
     </li>
   );
 }
@@ -189,9 +196,15 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
   );
 }
 
-/** The same warning is shown in Secrets and before the owner shares a bot. */
-export function UnboundSecretsWarning({ secrets }: { secrets: BotSecret[] }) {
+/** Secrets with no hosts, which stop working once the bot has editors (Add an editor says it too). */
+export function UnboundSecretsWarning({ name, secrets }: { name: string; secrets: BotSecret[] }) {
   const { t } = useI18n();
   const names = secrets.filter(unboundSecret).map(secret => secret.name);
-  return names.length ? <p role="alert" className="text-sm text-warning">{t("These secrets have no hosts yet and won't work while the bot is shared: {secrets}", { secrets: names.join(", ") })}</p> : null;
+  // As the add-editor dialog's callout, which links here.
+  return names.length ? (
+    <div role="alert" className="flex gap-2.5 rounded-[8px] border border-warning bg-warning/10 px-3 py-2.5 text-sm text-dc-text">
+      <TriangleAlert aria-hidden className="mt-px size-[18px] flex-none text-warning" />
+      <p>{t("These secrets have no hosts yet and won't work while {name} has editors: {secrets}", { name, secrets: names.join(", ") })}</p>
+    </div>
+  ) : null;
 }

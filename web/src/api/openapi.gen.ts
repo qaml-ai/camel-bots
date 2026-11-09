@@ -1442,12 +1442,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether the bot is shared, who owns it and who works on it, and (its owner only) its invite link's dates. For its owner and collaborators; 404 for anyone else */
+        /** Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else */
         get: operations["getApiBotsBy_idSharing"];
         /** Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator */
         put: operations["putApiBotsBy_idSharing"];
         post?: never;
-        /** Unshare the bot (its owner): its collaborators and invite link go, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator */
+        /** Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator */
         delete: operations["deleteApiBotsBy_idSharing"];
         options?: never;
         head?: never;
@@ -1463,10 +1463,26 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A new invite link (its owner; shares the bot first if it isn't): returned only here; the one before stops working. 403 owner_only for a collaborator */
+        /** Invite one Discord username (its owner): a one-use link, returned only here. Replaces only that username's pending invite; the first join shares the bot. 403 owner_only for a collaborator */
         post: operations["postApiBotsBy_idInvites"];
-        /** Revoke the bot's invite link (its owner): people who joined stay. 403 owner_only for a collaborator */
-        delete: operations["deleteApiBotsBy_idInvites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/invites/{invite}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel one pending invite (its owner): other invites and people who joined stay. 404 for no such pending invite. 403 owner_only for a collaborator */
+        delete: operations["deleteApiBotsBy_idInvitesBy_invite"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1513,7 +1529,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What an invite link is for: the bot, its owner's name, when it expires, and whether the signed-in user works on it already. 404 when it expired, was revoked, or its bot isn't shared any more */
+        /** Preview a named invite for the signed-in person: ok, joined, yours, not_for_you, used or ended (always 200). A username mismatch reveals no bot or owner details */
         get: operations["getApiBotinvitesBy_token"];
         put?: never;
         post?: never;
@@ -1532,7 +1548,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Join the shared bot as the signed-in user (again, or as its owner, changes nothing). 404 when the link expired, was revoked, or its bot isn't shared any more */
+        /** Join once as the named Discord username; the first join shares the bot. Current editors and the owner change nothing. 404 for an ended invite, 410 for a used invite, 403 for a different username */
         post: operations["postApiBotinvitesBy_tokenJoin"];
         delete?: never;
         options?: never;
@@ -2452,23 +2468,29 @@ export interface components {
             owner: {
                 id: string;
                 name: string | null;
+                username: string | null;
+                avatarUrl: string | null;
             };
             collaborators: {
                 id: string;
                 name: string | null;
+                username: string | null;
                 avatarUrl: string | null;
                 joinedAt: string;
             }[];
-            /** @description Its live invite link's dates (never its link, shown only when made): its owner's only; null when none */
-            invite: {
+            /** @description Unused invites, oldest first (never their tokens), live or ended in the last 7 days: the owner's only; empty for collaborators */
+            invites: {
                 id: string;
+                username: string;
                 createdAt: string;
                 expiresAt: string;
-                /** @description People who joined with it */
-                joined: number;
-            } | null;
+                /** @description It expired unused in the last 7 days: shown so its owner can make a new one */
+                ended: boolean;
+            }[];
         };
         BotInviteInput: {
+            /** @description The editor's Discord username (@handle) */
+            username: string;
             /** @description How long it works: 1 to 30 days, 7 by default */
             days?: number;
         };
@@ -2476,19 +2498,61 @@ export interface components {
             /** @description The invite link: shown only now */
             url: string;
             expiresAt: string;
+            invite: {
+                id: string;
+                username: string;
+                createdAt: string;
+                expiresAt: string;
+                /** @description It expired unused in the last 7 days: shown so its owner can make a new one */
+                ended: boolean;
+            };
         };
         BotInvitation: {
+            /** @enum {string} */
+            status: "ok";
             bot: {
                 id: string;
                 name: string;
                 avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
             };
             owner: {
                 name: string | null;
             };
+            username: string;
             expiresAt: string;
-            /** @description The signed-in user works on it already */
-            joined: boolean;
+        } | {
+            /** @enum {string} */
+            status: "joined";
+            bot: {
+                id: string;
+                name: string;
+                avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
+            };
+        } | {
+            /** @enum {string} */
+            status: "yours";
+            bot: {
+                id: string;
+                name: string;
+                avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
+            };
+            username: string;
+        } | {
+            /** @enum {string} */
+            status: "not_for_you";
+            you: string | null;
+        } | {
+            /** @enum {string} */
+            status: "used";
+        } | {
+            /** @enum {string} */
+            status: "ended";
         };
         BotActivity: {
             /** @description Its manager agent's one line on what it works toward now */
@@ -7575,12 +7639,13 @@ export interface operations {
             };
         };
     };
-    deleteApiBotsBy_idInvites: {
+    deleteApiBotsBy_idInvitesBy_invite: {
         parameters: {
             query?: never;
             header?: never;
             path: {
                 id: string;
+                invite: string;
             };
             cookie?: never;
         };

@@ -43,6 +43,7 @@ import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
 import { ownWords, releaseTeamMessages, teamMessageDm } from "../api/team-messages.ts";
 import type { Bots } from "../api/bots.ts";
+import { changesVia } from "../api/bot-changes.ts";
 import type { CamelRun, RequestRecord } from "./camelrun.ts";
 import { TurnStream, type StreamState } from "./stream.ts";
 import { TurnText, toolStatus } from "./turns.ts";
@@ -1665,6 +1666,8 @@ export class BuilderDm {
       }
       if (!record && !await pause()) return false;
       if (!record) continue;
+      if (!worker.manager) await this.options.builder.workerEnded(worker.agent)
+        .catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", agent: worker.agent, error: (error as Error).message })));
       worker.endedAt = Date.now();
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);
@@ -1866,7 +1869,7 @@ export class BuilderDm {
     const bot = await bots.get(user.id, id);
     if (bot.releasedVersion !== null && !bot.draftChanged) return void await edit(`${card}\n-# Already published: version ${bot.releasedVersion} is live`);
     let version: string;
-    try { const released = await bots.release(id, undefined, user.id); version = versionName(released.version, released.label); }
+    try { const released = await changesVia("discord", () => bots.release(id, undefined, user.id)); version = versionName(released.version, released.label); }
     catch (error) {
       const status = (error as { status?: number }).status;
       if (typeof status === "number" && status < 500) return void await this.followUp(interaction, clipText((error as Error).message, 1900));
