@@ -156,7 +156,7 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
           {guild ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={overridden} onChange={event => update(key, event.target.checked ? editOf(option, value) : null)} />Override {option.label} for this server</label> : null}
           {fieldControl({ option, id, description, value, edit, disabled, guild, targets: targets.forOption(option), onChange: next => update(key, next) })}
           {data.resetKeys.includes(key) ? <p className="text-xs text-muted-foreground">The saved value no longer fits this option. Its {guild ? "inherited value" : "default"} is in use.</p> : null}
-          <Button type="button" variant="ghost" className="h-auto min-h-9 max-w-full justify-self-start text-left whitespace-normal" onClick={() => update(key, null)}>{guild ? `Use bot default for ${option.label}` : `Reset ${option.label} to default`}</Button>
+          <Button type="button" variant="ghost" className="-ml-2 h-auto min-h-9 max-w-full justify-self-start px-2 text-left whitespace-normal" onClick={() => update(key, null)}>{guild ? `Use bot default for ${option.label}` : `Reset ${option.label} to default`}</Button>
         </div>;
       })}
     </fieldset>)}
@@ -175,7 +175,7 @@ function fieldControl({ option, id, description, value, edit, disabled, guild, t
   option: ConfigOption; id: string; description: string; value: ConfigValue; edit: ConfigEdit; disabled: boolean; guild: string | null;
   targets: ReturnType<ReturnType<typeof usePickerTargets>["forOption"]>; onChange: (next: ConfigEdit) => void;
 }) {
-  if (option.type === "boolean") return <input id={id} aria-describedby={description} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />;
+  if (option.type === "boolean") return <input id={id} aria-describedby={description} type="checkbox" className="justify-self-start" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />;
   if (option.type === "select") {
     return <select id={id} aria-describedby={description} className={fieldClass} value={String(value)} disabled={disabled} onChange={event => onChange(event.target.value)}>
       {option.choices.map(choice => <option key={choice.value} value={choice.value}>{choice.label}</option>)}

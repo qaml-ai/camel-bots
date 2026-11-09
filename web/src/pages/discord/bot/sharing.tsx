@@ -170,8 +170,9 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
                   </Button>
                   <Button
                     variant="text-link"
-                    // One width for Clear and Cancel link, so the New link buttons line up.
-                    className={cn(small, "-mr-2 w-[88px] justify-end px-2 text-muted-foreground hover:text-dc-strong max-sm:mr-0 max-sm:w-auto")}
+                    // The quiet one first (as a modal's Cancel), so every grey button ends on the row's right edge; on a
+                    // phone, under the line, New link leads.
+                    className={cn(small, "px-2 text-muted-foreground hover:text-dc-strong sm:-order-1")}
                     aria-label={link.ended ? t("Clear the link for @{username}", { username: link.username }) : t("Cancel the link for @{username}", { username: link.username })}
                     disabled={cancel.isPending && cancel.variables?.id === link.id}
                     onClick={() => cancel.mutate(link)}
@@ -220,7 +221,7 @@ export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () 
           </Disclosure>
           {/* With one editor, their own Remove says the same. */}
           {view.collaborators.length >= 2 ? (
-            <div className="-mt-2 flex justify-end">
+            <div className="-mt-2 flex justify-end max-sm:justify-start">
               <Button variant="text-link" className={cn(small, "px-0 text-dc-red-text")} onClick={() => setConfirm({ kind: "all" })}>{t("Remove all editors")}</Button>
             </div>
           ) : null}

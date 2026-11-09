@@ -81,7 +81,8 @@ export function ActivityPanel({ bot }: { bot: Bot }) {
               ) : null}
               {/* Only problems show: nothing it ignored is one, so the switch would do nothing. */}
               {!showing && (hidden || showIgnored) ? (
-                <label htmlFor={switchId} className="ml-auto flex items-center gap-2 text-[13px] text-muted-foreground">
+                // Right on a wide screen; on a phone, where it wraps under the problems chip, on the left.
+                <label htmlFor={switchId} className="flex items-center gap-2 text-[13px] text-muted-foreground sm:ml-auto">
                   <Switch id={switchId} checked={showIgnored} onCheckedChange={setShowIgnored} className="data-[state=checked]:bg-brand" />
                    <T source={"Show what it didn't respond to"} /></label>
               ) : null}

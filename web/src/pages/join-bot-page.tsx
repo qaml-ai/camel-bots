@@ -69,7 +69,7 @@ export function JoinBotPage({ token }: { token: string }) {
     // As Discord's invite: the picture, who invited you, the name, close together; then what it means, then the buttons.
     card = (
       <>
-        <BotPicture picture={found.bot.picture} emoji={found.bot.avatarEmoji ?? "🤖"} color={pictureColor(found.bot.avatarEmoji ?? "🤖", found.bot.avatarColor)} className="mb-3 size-20 text-[80px]" />
+        <BotPicture picture={found.bot.picture} emoji={found.bot.avatarEmoji ?? "🤖"} color={pictureColor(found.bot.avatarEmoji ?? "🤖", found.bot.avatarColor)} className="mb-4 size-20 text-[80px]" />
         <p className="mb-1 text-base text-muted-foreground">{t("{owner} invited you to help build", { owner })}</p>
         <h1 className={title}>{found.bot.name}</h1>
         <div className="mt-5 grid w-full gap-1.5 rounded-[8px] bg-card px-4 py-3 text-left text-sm text-dc-text">

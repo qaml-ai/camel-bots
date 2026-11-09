@@ -183,7 +183,8 @@ function AppRow({ bot, app, onSwitchApp }: { bot: Bot; app: DiscordApp | undefin
   return (
     <div className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <b className="text-sm font-semibold text-dc-strong"><T source={"Discord app"} /></b>
-      <div className="flex flex-wrap items-center gap-3 max-md:gap-y-2">
+      {/* Its picture at the top of its words where they run to several lines (a phone), centred beside one or two. */}
+      <div className="flex flex-wrap items-start gap-3 max-md:gap-y-2 md:items-center">
         {own ? <BotPicture picture={own.avatarUrl} emoji={bot.avatarEmoji} className="size-10 text-[40px]" /> : <CamelBotFace camel={camel} size={40} />}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 text-dc-strong">

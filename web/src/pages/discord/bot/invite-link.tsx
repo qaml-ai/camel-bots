@@ -16,14 +16,26 @@ export const USE_ROW_ID = "let-people-use";
 
 /**
  * Scrolls to a Settings row (`id`) and moves the focus to its title (`[data-row-title]`, else the row), so a screen
- * reader reads it next: "Let people use {name}" from Editors, Secrets from the add-editor dialog.
+ * reader reads it next: "Let people use {name}" from Editors, Secrets from the add-editor dialog. The row lights up in
+ * blurple for a second and fades, as Discord's jump to a message does, so the eye lands there too (not with reduced
+ * motion: then the scroll is instant and the focus says where).
  */
 export function showRow(id: string) {
   const row = document.getElementById(id);
   if (!row) return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  row.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+  const scroll = () => row.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+  scroll();
+  // Rows above it that are still loading (Configuration) grow the page as it scrolls: aim again while they do.
+  const growing = new ResizeObserver(scroll);
+  growing.observe(document.body);
+  window.setTimeout(() => growing.disconnect(), 1500);
   (row.querySelector<HTMLElement>("[data-row-title]") ?? row).focus({ preventScroll: true });
+  if (still || !row.animate) return;
+  const brand = getComputedStyle(row).getPropertyValue("--brand").trim() || "#5865f2";
+  const lit = `color-mix(in srgb, ${brand} 10%, transparent)`;
+  // Held 1s, then 600ms to nothing.
+  row.animate([{ backgroundColor: lit }, { backgroundColor: lit, offset: 0.625 }, { backgroundColor: "transparent" }], { duration: 1600, easing: "ease-out" });
 }
 export const showUseRow = () => showRow(USE_ROW_ID);
 

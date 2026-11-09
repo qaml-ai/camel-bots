@@ -1,7 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Lock, Plus, Trash2 } from "lucide-react";
+import { KeyRound, Lock, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, type Bot, type BotSecret, type BotSecrets } from "@/api";
@@ -16,14 +16,14 @@ import {T, useI18n} from "@/i18n";
 
 const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text-sm text-dc-strong outline-none focus:border-brand disabled:text-muted-foreground";
 
+/** The Secrets row's id: the add-editor dialog's "Secrets" link scrolls to it. */
+export const SECRETS_ROW_ID = "secrets";
+
 /**
  * Its secrets (Settings → Secrets; src/app/bot-secrets.ts): API keys and tokens for the services its code calls, which
  * it reads as ctx.secrets.NAME. Names show here; a value goes in once and never comes back. `asked`: a name camel-builder
  * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
  */
-/** The Secrets row's id: the add-editor dialog's "Secrets" link scrolls to it. */
-export const SECRETS_ROW_ID = "secrets";
-
 export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; asked?: string | undefined; askedHosts?: string | undefined; askedInBody?: boolean | undefined }) {
   const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
@@ -86,18 +86,22 @@ function SecretItem({ bot, name, hosts, updatedAt, onReplace }: { bot: Bot; name
     onError: (error) => toast.error(errorText(error)),
   });
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md bg-dc-field px-3 py-2">
-      <KeyRound aria-hidden className="size-4 text-muted-foreground" />
-      <code className="font-mono text-[13px] text-dc-strong">{name}</code>
-      <span className="text-xs text-muted-foreground"><T source={"Set"} /> {ago(Date.parse(updatedAt), Date.now(), locale)}</span>
-      <span className="text-xs text-muted-foreground">{hosts?.length ? hosts.join(", ") : hosts === null ? <T source={"Add the hosts this secret is for"} /> : <T source={"HMAC or platform use only"} />}</span>
-      <div className="flex-1" />
-      <Button variant="ghost" className={small} onClick={onReplace}>
-         <T source={"Edit"} /><span className="sr-only"> {name}</span>
-      </Button>
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
-        <Trash2 />
-      </Button>
+    // Its words on the left (wrapping among themselves on a phone), Edit and remove always on the right.
+    <li className="flex items-center gap-2 rounded-md bg-dc-field py-2 pr-1 pl-3">
+      <KeyRound aria-hidden className="size-4 flex-none text-muted-foreground" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <code className="font-mono text-[13px] wrap-anywhere text-dc-strong">{name}</code>
+        <span className="text-xs text-muted-foreground"><T source={"Set"} /> {ago(Date.parse(updatedAt), Date.now(), locale)}</span>
+        <span className="min-w-0 text-xs wrap-anywhere text-muted-foreground">{hosts?.length ? hosts.join(", ") : hosts === null ? <T source={"Add the hosts this secret is for"} /> : <T source={"HMAC or platform use only"} />}</span>
+      </div>
+      <div className="flex flex-none items-center">
+        <Button variant="ghost" className={small} onClick={onReplace}>
+           <T source={"Edit"} /><span className="sr-only"> {name}</span>
+        </Button>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={translateMessage("Remove {value1}", { value1: name })} disabled={remove.isPending} onClick={() => remove.mutate()}>
+          <Trash2 />
+        </Button>
+      </div>
     </li>
   );
 }
@@ -196,5 +200,11 @@ function SecretForm({ bot, name: given, fixed, initialHosts, initialInBody, pres
 export function UnboundSecretsWarning({ name, secrets }: { name: string; secrets: BotSecret[] }) {
   const { t } = useI18n();
   const names = secrets.filter(unboundSecret).map(secret => secret.name);
-  return names.length ? <p role="alert" className="text-sm text-warning">{t("These secrets have no hosts yet and won't work while {name} has editors: {secrets}", { name, secrets: names.join(", ") })}</p> : null;
+  // As the add-editor dialog's callout, which links here.
+  return names.length ? (
+    <div role="alert" className="flex gap-2.5 rounded-[8px] border border-warning bg-warning/10 px-3 py-2.5 text-sm text-dc-text">
+      <TriangleAlert aria-hidden className="mt-px size-[18px] flex-none text-warning" />
+      <p>{t("These secrets have no hosts yet and won't work while {name} has editors: {secrets}", { name, secrets: names.join(", ") })}</p>
+    </div>
+  ) : null;
 }

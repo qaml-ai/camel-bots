@@ -31,10 +31,17 @@ const tabsListVariants = cva(
         line: "gap-1 bg-transparent",
         // Discord's text tabs on a thin line (the Discord-style UI; colours from .discord in index.css), at their own
         // size: a row too long for its width scrolls sideways, with no scrollbar and a fade at an edge with more behind
-        // it. The line is a background clipped to the content box, so it doesn't scroll, and the 8px of padding each
-        // side (taken back by the margin) leaves room for the keyboard's ring.
-        underline:
-          "-mx-2 -mt-1 w-[calc(100%+1rem)] justify-start gap-5 overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-none bg-transparent p-0 bg-[linear-gradient(var(--border),var(--border))] bg-[length:100%_1px] bg-bottom bg-no-repeat bg-clip-content px-2 pt-1 pb-0 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto [&::-webkit-scrollbar]:hidden data-[fade=both]:[mask-image:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-32px),transparent)] data-[fade=end]:[mask-image:linear-gradient(to_right,#000_calc(100%-32px),transparent)] data-[fade=start]:[mask-image:linear-gradient(to_right,transparent,#000_24px)]",
+        // it, over the padding (8px, and on a phone the column's 16px gutter, so the row runs to the screen's edge and
+        // what's cut off fades outside the column). The padding also leaves room for the keyboard's ring. The line is a
+        // background clipped to the content box, so it doesn't scroll, and a second mask layer keeps it solid under
+        // the fade. FADE in useScrollRow matches the fade's lengths. contain: its tabs never widen what holds it.
+        underline: cn(
+          "relative -mx-2 -mt-1 w-[calc(100%+1rem)] justify-start [contain:inline-size] gap-5 overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-none bg-transparent p-0 px-2 pt-1 pb-0 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto [&::-webkit-scrollbar]:hidden max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:px-4",
+          "bg-[linear-gradient(var(--border),var(--border))] bg-[length:100%_1px] bg-bottom bg-no-repeat bg-clip-content",
+          "data-[fade]:[mask-image:var(--fade),linear-gradient(#000,#000)] data-[fade]:[mask-size:100%_100%,100%_2px] data-[fade]:[mask-position:0_0,0_100%] data-[fade]:[mask-repeat:no-repeat]",
+          "data-[fade=both]:[--fade:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-32px),transparent)] data-[fade=end]:[--fade:linear-gradient(to_right,#000_calc(100%-32px),transparent)] data-[fade=start]:[--fade:linear-gradient(to_right,transparent,#000_24px)]",
+          "max-sm:data-[fade=both]:[--fade:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-24px),transparent)] max-sm:data-[fade=end]:[--fade:linear-gradient(to_right,#000_calc(100%-24px),transparent)] max-sm:data-[fade=start]:[--fade:linear-gradient(to_right,transparent,#000_16px)]",
+        ),
       },
     },
     defaultVariants: {
@@ -68,6 +75,9 @@ function TabsList({
   )
 }
 
+/** How far the underline row's fade reaches in from each edge (its classes above): wider than a phone, and on one. */
+const FADE = { wide: { start: 24, end: 32 }, phone: { start: 16, end: 24 } }
+
 /**
  * A row of tabs wider than its box (`on`): which edges hide more tabs (for the fade), and the picked tab kept in sight
  * when it changes, by scrolling the row alone, never the page.
@@ -86,8 +96,9 @@ function useScrollRow(list: React.RefObject<HTMLDivElement | null>, on: boolean)
       const tab = row.querySelector<HTMLElement>("[role=tab][data-state=active]")
       if (!tab) return
       // Past the fade on either side.
-      const left = tab.offsetLeft - 24
-      const right = tab.offsetLeft + tab.offsetWidth + 32 - row.clientWidth
+      const fade = FADE[window.matchMedia("(max-width: 639.98px)").matches ? "phone" : "wide"]
+      const left = tab.offsetLeft - fade.start
+      const right = tab.offsetLeft + tab.offsetWidth + fade.end - row.clientWidth
       const target = row.scrollLeft > left ? left : row.scrollLeft < right ? right : null
       if (target === null) return
       const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
