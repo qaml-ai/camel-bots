@@ -142,16 +142,20 @@ test("preview_ui compiles the open draft, prunes each persona and only reads pre
     export default (<Page title="Dashboard" access="member"><Text>{bot.data("who")}</Text><Text>{bot.data("secret")}</Text><Text>{bot.data("admin")}</Text><Text>{bot.data("bad")}</Text></Page>);`;
   files.files.set("/ui/index.tsx", { content: Buffer.from(source), version: ++files.seq });
   assert.equal((await tool("preview", { bot: "pageprobe", kind: "message", content: "seed" })).error, false);
-  assert.ok((await listed(asAna)).includes("preview_ui"));
+  const definition = (await rpc("tools/list", {}, asAna)).tools.find((entry: { name: string }) => entry.name === "preview_ui");
+  assert.ok(definition);
+  assert.deepEqual(Object.keys(definition.inputSchema.properties).sort(), ["as", "bot", "page"]);
+  assert.equal(definition.description, "Preview the open bot's draft page as owner, manager or member, returning its visible tree, read-only data, errors and a text outline.");
   for (const as of ["owner", "manager", "member"]) {
-    const reply = await tool("preview_ui", { bot: "pageprobe", as, steps: [{ type: "assert", text: "Dashboard" }, { type: "click", label: "Save" }] });
+    const reply = await tool("preview_ui", { bot: "pageprobe", as });
     assert.equal(reply.error, false, reply.text);
     const result = JSON.parse(reply.text);
     assert.deepEqual(result.compileErrors, []);
     assert.equal(result.mode, "browserless");
     assert.equal(result.as, as);
-    assert.equal(result.assertions[0].passed, true);
-    assert.match(result.callErrors[0].message, /does not click/);
+    assert.match(result.outline, /Dashboard/);
+    assert.deepEqual(result.assertions, []);
+    assert.deepEqual(result.callErrors, []);
     const who = result.data.find((entry: any) => entry.name === "who").value;
     assert.equal(who.rights, as);
     assert.equal(who.preview, true);

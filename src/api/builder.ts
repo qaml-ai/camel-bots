@@ -2911,13 +2911,6 @@ export class Builder {
           bot,
           page: schema.Optional(schema.String()),
           as: schema.Optional(schema.Union([schema.Literal("owner"), schema.Literal("manager"), schema.Literal("member")])),
-          viewport: schema.Optional(schema.Object({ width: schema.Number(), height: schema.Number() })),
-          steps: schema.Optional(schema.Array(schema.Union([
-            schema.Object({ type: schema.Literal("click"), label: schema.String() }),
-            schema.Object({ type: schema.Literal("type"), label: schema.String(), text: schema.String() }),
-            schema.Object({ type: schema.Literal("viewport"), width: schema.Number(), height: schema.Number() }),
-            schema.Object({ type: schema.Literal("assert"), text: schema.String(), visible: schema.Optional(schema.Boolean()) }),
-          ]))),
         }),
         execute: async ({ bot: ref, ...input }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
