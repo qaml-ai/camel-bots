@@ -116,7 +116,8 @@ function Page({ bot }: { bot: Bot }) {
     if (search.tab) setSection(search.tab);
   }, [search.tab]);
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
-  const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true }).data?.collaborators.length ?? 0;
+  // Only a shared bot has editors (the bot itself says whether it's shared), so an unshared bot's page asks nothing more.
+  const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true, enabled: !!bot.sharing }).data?.collaborators.length ?? 0;
   // Settings' "Add to a server" (Camel's app) starts what the header's Add to Discord does.
   const addToDiscord = useAddToDiscord(bot, () => setAdding(true));
   const { servers, waiting, waitFor } = useAppServers(bot);
