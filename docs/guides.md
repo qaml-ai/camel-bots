@@ -286,7 +286,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   A shared bot's secrets work only once they have hosts.
 - The code reads `ctx.secrets.STRIPE_KEY`: undefined until it's added, so check first and answer with what's
   missing ("STRIPE_KEY isn't set: its owner adds it on the bot's page"). It is a stand-in that only `ctx.fetch`
-  turns into the key: put it in the URL or a header as it is (the body needs inBody) (`authorization: "Bearer " + key`; Basic auth
+  turns into the key: put it in the URL or a header as it is (`authorization: "Bearer " + key`; Basic auth
   as `"Basic " + id + ":" + secret`, which ctx.fetch encodes). Logged, replied or stored, it shows the stand-in; it can't be hashed or
   signed except with ctx.crypto.hmac. A key the API echoes back is hidden from the bot.
 - Previews use the same secrets: a test channel calls the real API. `list_bots` and `open_bot` give the names set.
