@@ -127,7 +127,7 @@ ctx.decide({ items: [{ state: "first", questions: RULES }, { state: "second", qu
   `stopped === "budget"` has the same distinction in `stoppedBy`. Older platforms may omit these fields.
 
 ## Limits
-<!-- index: limits: before saying it can't: camel-bots and Discord limits, capabilities, API keys -->
+<!-- index: limits: before saying it can't: camel-bots and Discord limits, API keys -->
 
 Before telling someone a bot can't do something, check `read_sdk_reference`: what bots can do grows every week. Discord
 lets bots do nearly anything a moderator can, so most gaps are camel-bots', not Discord's: say "camel-bots can't do that
@@ -161,7 +161,7 @@ groups, private channels and threads (tickets), reading history, a bot's own nam
 MiB), reading a file's bytes and a picture's size (`ctx.files`).
 
 ## Server, voice, boosts, invites and the audit log
-<!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, server info, boosts, invites, audit log -->
+<!-- index: moderation: before kicks, bans, timeouts, roles, reactions, members, purges, boosts, invites, audit log -->
 
 `ctx.discord.botRole(guild?)` gives the app's highest role as `{ id, name, position }`, or null for only @everyone.
 It needs `roles` or `moderation` and uses the same read budget as `listRoles`. Shared-app bots are one Discord user.
@@ -187,7 +187,7 @@ Compare with `listRoles` and `fetchMember` before sending a removal DM.
 - Previews: kinds `voice` (`action` join, leave or move), `boost` and `audit` (`auditAction`; `as`: who).
 
 ## Adding people to servers
-<!-- index: join-servers: before adding consenting people to servers: authorize links, join buttons, verification; own apps only -->
+<!-- index: join-servers: before adding consenting people to servers: authorize links, join buttons; own apps only -->
 
 - A bot under its own app can add people to its servers once they allow it (`joinServers: true`): a "join our
   server" button, a verification gate that adds the verified to a second server, a hub that adds members to a
@@ -395,7 +395,7 @@ channel) or a private channel (`createChannel` with `members`, `roles`, `permiss
   account access: check/save warn. Try a live voice test before publishing.
 
 ## Voice bots: characters, hosts, companions
-<!-- index: voice-bots: before voice bots (characters, companions, note takers, game hosts): /join, /leave, tests -->
+<!-- index: voice-bots: before voice bots (characters, companions, note takers, game hosts): /join, /leave -->
 
 - A voice bot people talk with (a character, a companion, a game host, a note taker) starts from the `voice` template (`use_template`).
 - It joins and answers aloud by itself: change who it is in `lib/voice/persona.ts`, and read the `voice` README first. Add `character` (`use_template`) for the same character in text. A recorder or audio player has no template: build it as below.
@@ -639,6 +639,13 @@ Fields are server settings unless declared `scope: "bot"`: owners set bot-wide d
 Previews use separate values; `ctx.config` is fixed for each event.
 `configChanged` runs after a live Settings save (never in previews or when a release changes defaults) with `oldValues`, `newValues`, `changedKeys`, `revision`, `baseRevision`, `scope`, `guild`, `user` and `actor` (`kind` "camel" or "discord", `id`, `rights` "owner" or "manager": a server's managers edit its server settings too; `<@id>` only when `kind` is "discord"); failures do not undo settings, and incompatible overrides inherit their fallback.
 Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).
+
+## Per-server data
+<!-- index: server-data: before a new bot for several servers stores data -->
+
+A new bot meant for more than one server: put `storage: "server"` in the manifest. Then `ctx.sql` and `ctx.kv` are the event's own server's database: tables need no guild column, and one server never sees another's rows. `ctx.shared.sql` and `ctx.shared.kv` are the bot-wide database, only for what must cross servers (a global leaderboard, data that follows a user, licence keys). Events with no server (DMs, webhooks, feeds) get the shared database as `ctx.sql`. A schedule or alarm set during a server's event runs in that server's database. No transaction spans both.
+Create tables in `manifest.migrations` (SQL strings, oldest first), not in handlers: each server's database gets them before its next event. The shared database's tables go in `sharedMigrations`; events with no server see only those. To change a table add a migration; never edit a released one.
+Never add `storage: "server"` to a bot that already has data, or to a template bot: its data would stay behind in the shared database. `preview_data` takes `server` to read one server's database.
 
 ## Pages
 <!-- index: pages: before a bot's web page: stats, tables, buttons, forms -->
