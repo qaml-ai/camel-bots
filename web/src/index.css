@@ -322,3 +322,722 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==== Bot dashboards (pages/discord/bot/page) ====
+ * The frame around a bot's page and the page's own components, as in the approved boards.
+ * Everything here lays out by its container's width, never the window's. `dash-frame` is the frame's own box:
+ * a side list from 900px, a top bar with a row of page tabs under that. `dash` is the room the page has:
+ * tables unfold and controls get smaller from 560px, stat tiles go four across from 720px.
+ */
+@layer components {
+  /* ---- The frame. It fills its parent and the page scrolls inside it. --dash-bg: the surface it sits on. */
+  .dash-frame {
+    --dash-panel: #0c0c0e;
+    --dash-off: #4e5058;
+    container: dash-frame / inline-size;
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--dash-bg, var(--background));
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .dash-app {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+  }
+  .dash-focus:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-focus-in:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+  /* Pictures: a person or the bot (round), a server (square). The initial shows when there is no picture. */
+  .dash-pic {
+    --size: 32px;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--size);
+    height: var(--size);
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--brand);
+    color: #fff;
+    font-size: calc(var(--size) * 0.44);
+    line-height: 1;
+    font-weight: 600;
+    text-transform: uppercase;
+    user-select: none;
+  }
+  .dash-pic img { width: 100%; height: 100%; object-fit: cover; }
+  .dash-server-icon {
+    --size: 20px;
+    border-radius: 6px;
+    background: var(--dc-tile);
+    color: var(--dc-strong);
+    font-size: 9px;
+  }
+
+  /* The top bar (narrow). From 900px its parts sit in the side list instead. */
+  .dash-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 52px;
+    padding: 6px 10px 6px 16px;
+  }
+  .dash-bot { display: flex; flex: 0 1 auto; align-items: center; gap: 8px; min-width: 0; margin-right: auto; }
+  .dash-bot-id { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .dash-bot-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dc-strong);
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+  .dash-app-tag {
+    flex: none;
+    height: 16px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .dash-edit { display: none; }
+  .dash-server { flex: 0 1000 auto; min-width: 104px; }
+  .dash-server-pick, .dash-server-static {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    height: 40px;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    text-align: left;
+  }
+  .dash-server-pick { cursor: pointer; }
+  .dash-server-pick:hover, .dash-server-pick[data-state="open"] { background: var(--dc-tile); }
+  .dash-server-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-server-chevron { flex: none; width: 14px; height: 14px; color: var(--muted-foreground); transition: transform 0.15s; }
+  .dash-server-pick[data-state="open"] .dash-server-chevron { transform: rotate(180deg); }
+  .dash-viewer-pic { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; }
+  .dash-viewer-pic .dash-pic { --size: 28px; }
+  button.dash-viewer-pic { cursor: pointer; }
+  button.dash-viewer-pic:hover .dash-pic, button.dash-viewer-pic[data-state="open"] .dash-pic { box-shadow: 0 0 0 2px var(--dc-tile); }
+
+  /* The page list: a row of tabs that scrolls sideways at normal size (narrow), a list with headings (wide). */
+  .dash-pages { min-width: 0; border-bottom: 1px solid var(--border); }
+  .dash-pages-row {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: -1px;
+    padding-left: 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .dash-pages-row::-webkit-scrollbar { display: none; }
+  .dash-pages-row::after { content: ""; flex: none; width: 4px; }
+  .dash-pages-row[data-fade="end"] {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
+  .dash-nav-group { display: contents; }
+  .dash-nav-heading, .dash-nav-sep { display: none; }
+  .dash-nav-item {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px 6px;
+    color: var(--muted-foreground);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .dash-nav-item:hover { color: var(--foreground); }
+  .dash-nav-item[aria-current="page"] { color: var(--dc-strong); }
+  .dash-nav-item[aria-current="page"]::after {
+    content: "";
+    position: absolute;
+    right: 6px;
+    bottom: 0;
+    left: 6px;
+    height: 2px;
+    background: var(--dc-strong);
+  }
+  .dash-nav-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dash-nav-shield { flex: none; width: 12px; height: 12px; margin-right: -3px; }
+  .dash-pill {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 4px;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 14%);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .dash-nav-end { position: relative; display: flex; flex: none; align-items: center; margin-left: auto; padding-left: 12px; }
+  .dash-nav-end::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 1px;
+    height: 16px;
+    margin-top: -8px;
+    background: var(--input);
+  }
+  .dash-made { color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-made:hover { color: var(--foreground); text-decoration: underline; }
+  .dash-made-side, .dash-viewer { display: none; }
+
+  /* The page's room. It is the `dash` container, so everything inside lays out by this width. */
+  .dash-main { min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+  .dash-content { container: dash / inline-size; display: flex; flex-direction: column; min-height: 100%; margin: 0 auto; }
+  .dash-note {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 12px 16px 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .dash-body { flex: 1 0 auto; min-width: 0; padding: 20px 16px 32px; }
+  .dash-note + .dash-body { padding-top: 16px; }
+  .dash-foot { display: flex; flex: none; justify-content: center; padding: 12px; }
+  @container dash-frame (min-width: 560px) {
+    .dash-top { padding: 6px 18px 6px 24px; }
+    .dash-pages-row { padding-left: 18px; }
+    .dash-note { padding: 12px 24px 0; }
+    .dash-body { padding: 24px 24px 40px; }
+  }
+
+  /* The side list (wide): a fixed 248px column against the left edge that never stretches. The page takes the
+     rest and sits centred in it, never wider than 960px of content. */
+  .dash-edit {
+    flex: none;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    background: var(--dc-tile);
+    color: var(--dc-subtle);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .dash-edit:hover { background: var(--secondary); color: var(--dc-strong); }
+  .dash-edit svg { width: 12px; height: 12px; }
+  .dash-viewer-id { flex: 1 1 0; min-width: 0; }
+  .dash-viewer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 18px; font-weight: 600; }
+  .dash-viewer-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-icon-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 6px;
+    color: var(--dc-subtle);
+    cursor: pointer;
+  }
+  .dash-icon-btn:hover { background: var(--dc-tile); color: var(--dc-strong); }
+  .dash-icon-btn svg { width: 18px; height: 18px; }
+  @container dash-frame (min-width: 900px) {
+    .dash-app {
+      grid-template-columns: 248px minmax(0, 1fr);
+      grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+    }
+    .dash-app::before { content: ""; grid-column: 1; grid-row: 1 / -1; background: var(--card); }
+    .dash-top { display: contents; }
+    .dash-bot { grid-column: 1; grid-row: 1; gap: 10px; margin: 24px 12px 0; padding-left: 10px; }
+    .dash-bot > .dash-pic { --size: 40px; }
+    .dash-bot-id { flex: 1 1 0; }
+    .dash-bot-name { font-size: 18px; line-height: 22px; letter-spacing: -0.01em; }
+    .dash-edit { display: inline-flex; }
+    .dash-server { grid-column: 1; grid-row: 2; min-width: 0; margin: 12px 12px 0; }
+    .dash-server-pick, .dash-server-static { gap: 10px; padding: 0 10px; color: var(--dc-strong); font-weight: 600; }
+    .dash-server-pick > .dash-server-icon, .dash-server-static > .dash-server-icon { --size: 24px; border-radius: 8px; font-size: 11px; }
+    .dash-server-chevron { width: 16px; height: 16px; }
+    .dash-viewer-pic { display: none; }
+    .dash-pages { grid-column: 1; grid-row: 3; min-height: 0; margin-top: 16px; overflow-y: auto; border-bottom: 0; }
+    .dash-pages-row { display: block; margin-bottom: 0; padding: 0 12px 8px; overflow: visible; }
+    .dash-pages-row[data-fade="end"] { -webkit-mask-image: none; mask-image: none; }
+    .dash-pages-row::after { content: none; }
+    .dash-nav-group { display: block; }
+    .dash-nav-heading {
+      display: block;
+      padding: 0 10px 6px;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+    .dash-nav-sep { display: block; height: 1px; margin: 8px 10px; background: var(--input); }
+    .dash-nav-item {
+      display: flex;
+      width: 100%;
+      min-height: 32px;
+      margin-bottom: 2px;
+      padding: 6px 10px;
+      border-radius: 4px;
+      color: var(--dc-subtle);
+      font-size: 16px;
+      text-align: left;
+    }
+    .dash-nav-item:hover { background: rgb(255 255 255 / 5%); color: var(--foreground); }
+    .dash-nav-item[aria-current="page"] { background: var(--dc-tile); color: var(--dc-strong); }
+    .dash-nav-item[aria-current="page"]::after { content: none; }
+    .dash-nav-title { flex: 1 1 auto; }
+    .dash-nav-shield { display: none; }
+    .dash-nav-end { display: block; margin: 0; padding: 0; }
+    .dash-nav-end::before { position: static; display: block; width: auto; height: 1px; margin: 8px 10px; }
+    .dash-made-side { display: block; grid-column: 1; grid-row: 4; justify-self: start; margin: 8px 0 12px 22px; }
+    .dash-viewer {
+      display: flex;
+      grid-column: 1;
+      grid-row: 5;
+      align-items: center;
+      gap: 8px;
+      height: 52px;
+      padding: 0 12px 0 22px;
+      background: var(--dash-panel);
+    }
+    .dash-main { grid-column: 2; grid-row: 1 / -1; }
+    .dash-content { max-width: 1040px; padding: 0 40px; }
+    .dash-note { padding: 24px 0 0; }
+    .dash-body { padding: 32px 0 48px; }
+    .dash-note + .dash-body { padding-top: 16px; }
+    .dash-foot { display: none; }
+  }
+
+  /* The server menu (it opens outside the frame, so nothing here leans on the frame's own variables). */
+  .dash-menu {
+    z-index: 50;
+    min-width: max(220px, var(--radix-dropdown-menu-trigger-width));
+    max-width: min(320px, calc(100vw - 16px));
+    max-height: var(--radix-dropdown-menu-content-available-height);
+    padding: 6px;
+    overflow-y: auto;
+    border: 1px solid var(--dc-window-border);
+    border-radius: 8px;
+    background: var(--popover);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+    color: var(--foreground);
+  }
+  .dash-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 6px 8px;
+    border-radius: 4px;
+    outline: none;
+    font-size: 14px;
+    line-height: 18px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .dash-menu-item > .dash-server-name { flex: 1 1 auto; }
+  .dash-menu-item svg { flex: none; width: 16px; height: 16px; }
+  .dash-menu-item[data-highlighted] { background: var(--brand); color: #fff; }
+  .dash-menu-item[data-highlighted] .dash-server-icon { background: rgb(255 255 255 / 18%); color: #fff; }
+  @media (pointer: coarse) {
+    .dash-menu-item { min-height: 40px; }
+  }
+
+  /* The viewer's menu (narrow): a sheet from the bottom of the frame, over a dim layer. */
+  .dash-sheet-dim { position: absolute; inset: 0; z-index: 40; background: rgb(0 0 0 / 70%); }
+  .dash-sheet {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 41;
+    max-height: 100%;
+    padding: 8px 16px 32px;
+    overflow-y: auto;
+    border-radius: 16px 16px 0 0;
+    outline: none;
+    background: var(--popover);
+    box-shadow: 0 -8px 24px rgb(0 0 0 / 55%);
+  }
+  .dash-sheet-grab { width: 40px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--dash-off); }
+  .dash-sheet-head { display: flex; align-items: center; gap: 12px; padding: 16px 0; }
+  .dash-sheet-head .dash-pic { --size: 40px; }
+  .dash-sheet-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; }
+  .dash-sheet-role { color: var(--muted-foreground); font-size: 13px; line-height: 18px; }
+  .dash-sheet-list { overflow: hidden; border-radius: 12px; background: var(--dc-tile); }
+  .dash-sheet-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    height: 48px;
+    padding: 0 16px;
+    color: var(--dc-strong);
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .dash-sheet-row + .dash-sheet-row { border-top: 1px solid rgb(255 255 255 / 6%); }
+  .dash-sheet-row:hover { background: rgb(255 255 255 / 4%); }
+  .dash-sheet-row svg { flex: none; width: 20px; height: 20px; color: var(--dc-subtle); }
+
+  /* ---- The page. On its own (the Settings dialog) it is the `dash` container; in the frame, the frame's room is. */
+  .dash-page {
+    container: dash / inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .dash-content .dash-page { container: none; }
+  .dash-head { min-width: 0; padding-bottom: 4px; }
+  .dash-title { color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .dash-sub { color: var(--muted-foreground); }
+  .dash-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+  .dash-btn { min-height: 40px; }
+
+  /* Tiles: a quiet label, a big number, one line under it. Two by two, four across from 720px. */
+  .dash-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px; min-width: 0; }
+  .dash-stat {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 15px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+  }
+  .dash-stat-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-weight: 500; }
+  .dash-stat-value {
+    margin-top: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dc-strong);
+    font-size: 28px;
+    line-height: 36px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: tabular-nums;
+  }
+  .dash-stat-hint { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
+
+  /* A card. A table, list, chart or form sits flush in it; anything else gets the card's padding. */
+  .dash-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  .dash-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 56px; padding: 12px 16px; }
+  .dash-card-words { flex: 1 1 auto; min-width: 0; }
+  .dash-card-title { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-card-note { margin-top: 2px; color: var(--muted-foreground); }
+  .dash-card-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 4px 16px 16px; }
+  .dash-card > .dash-card-body:first-child, .dash-card > .dash-form:first-child, .dash-card > .dash-chart:first-child { padding-top: 16px; }
+  .dash-card > :is(.dash-table-wrap, .dash-list, .dash-empty, .dash-chart, .dash-form, .dash-card-body) + :is(.dash-card-body, .dash-chart, .dash-form) {
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+  .dash-card > .dash-card-body + .dash-card-body { padding-top: 16px; }
+  .dash-card > :is(.dash-table-wrap, .dash-list):last-child { border-radius: 0 0 7px 7px; }
+  .dash-card > :is(.dash-table-wrap, .dash-list):first-child { border-radius: 7px 7px 0 0; }
+  .dash-card > :is(.dash-table-wrap, .dash-list):only-child { border-radius: 7px; }
+
+  /* Table. Under 560px a table of one or two columns stays a line a row; a wider one folds, each row a block
+     with every cell's column name beside it. */
+  .dash-table-wrap { position: relative; min-width: 0; overflow: hidden; }
+  .dash-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .dash-table th {
+    padding: 8px 16px;
+    border-top: 1px solid var(--border);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .dash-table td { padding: 10px 16px; border-top: 1px solid var(--border); overflow-wrap: anywhere; vertical-align: middle; }
+  .dash-table tbody tr:hover td { background: rgb(255 255 255 / 3%); }
+  .dash-table .dash-rank { width: 36px; padding-right: 0; color: var(--muted-foreground); font-weight: 500; white-space: nowrap; }
+  .dash-table .dash-rank + td { padding-left: 8px; }
+  .dash-table .dash-num { text-align: right; white-space: nowrap; }
+  .dash-table td.dash-num { font-size: 16px; line-height: 20px; }
+  .dash-table .dash-table-act { text-align: right; }
+  .dash-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td { border-top: 0; }
+  @container dash (max-width: 559.98px) {
+    .dash-table-fold, .dash-table-fold tbody { display: block; }
+    .dash-table-fold tr { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
+    .dash-card > .dash-table-wrap:first-child .dash-table-fold tbody tr:first-child { border-top: 0; }
+    .dash-table-fold td, .dash-table-fold td.dash-num {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      width: auto;
+      padding: 4px 0;
+      border-top: 0;
+      font-size: 14px;
+      line-height: 20px;
+      text-align: right;
+      white-space: normal;
+    }
+    .dash-table-fold td::before {
+      content: attr(data-label);
+      flex: none;
+      max-width: 45%;
+      color: var(--muted-foreground);
+      font-weight: 400;
+      text-align: left;
+    }
+    .dash-table-fold .dash-rank + td { padding-left: 0; }
+    .dash-table-fold td.dash-table-act { display: block; padding: 6px 0 4px; text-align: left; }
+    .dash-table-fold td.dash-table-act::before { content: none; }
+    .dash-table-fold tbody tr:hover td { background: none; }
+  }
+
+  /* List: one row a thing, hairlines between. */
+  .dash-list { overflow: hidden; border-top: 1px solid var(--border); }
+  .dash-card > .dash-list:first-child { border-top: 0; }
+  .dash-item { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; min-height: 56px; padding: 10px 16px; }
+  .dash-item + .dash-item { border-top: 1px solid var(--border); }
+  .dash-item:hover { background: rgb(255 255 255 / 3%); }
+  .dash-item.is-loading:hover { background: none; }
+  .dash-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .dash-row-title { color: var(--dc-strong); font-weight: 600; overflow-wrap: anywhere; }
+
+  /* Nothing here yet, and a block that couldn't load. */
+  .dash-empty { display: flex; flex-direction: column; align-items: center; padding: 32px 16px 36px; border-top: 1px solid var(--border); text-align: center; }
+  .dash-card > .dash-empty:first-child { border-top: 0; }
+  .dash-empty-icon {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-bottom: 12px;
+    border-radius: 50%;
+    background: var(--dc-tile);
+    color: var(--dc-subtle);
+  }
+  .dash-empty-icon svg { width: 20px; height: 20px; }
+  .dash-empty-title { max-width: 100%; color: var(--dc-strong); font-weight: 500; overflow-wrap: anywhere; }
+  .dash-empty-note { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  .dash-empty > .dash-btn { margin-top: 14px; }
+  .dash-empty.is-error .dash-empty-icon { background: color-mix(in srgb, var(--destructive) 16%, transparent); color: var(--dc-red-soft); }
+  .dash-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--card);
+  }
+  .dash-notice > svg { flex: none; width: 18px; height: 18px; color: var(--dc-red-soft); }
+  .dash-notice-text { flex: 1 1 200px; min-width: 0; }
+  .dash-notice-title { color: var(--dc-strong); font-weight: 500; }
+  .dash-notice-note { margin-top: 2px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+  /* Loading: quiet blocks in the shapes of what is coming. */
+  .dash-skel { display: block; flex: none; max-width: 100%; border-radius: 4px; background: var(--dc-tile); }
+  .dash-stat.is-loading .dash-skel:nth-of-type(1) { margin: 3px 0; }
+  .dash-stat.is-loading .dash-skel:nth-of-type(2) { margin: 10px 0 6px; }
+
+  /* Forms: the label over its field, a switch at the right of its words. */
+  .dash-form { display: flex; flex-direction: column; gap: 20px; min-width: 0; padding: 4px 16px 20px; }
+  .dash-card.dash-form { padding-top: 16px; }
+  .dash-form-flat { gap: 12px; padding: 0; }
+  .dash-form > .dash-btn { align-self: flex-start; }
+  .dash-field { min-width: 0; }
+  .dash-label { display: block; margin-bottom: 8px; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-input {
+    display: block;
+    width: 100%;
+    min-height: 40px;
+    padding: 9px 12px;
+    border: 1px solid var(--input);
+    border-radius: 8px;
+    outline: none;
+    background: var(--dc-field);
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .dash-input::placeholder { color: var(--dc-faint); opacity: 1; }
+  .dash-input:focus { border-color: var(--brand); }
+  .dash-input:disabled { opacity: 0.5; }
+  textarea.dash-input { min-height: 88px; resize: vertical; }
+  .dash-select { position: relative; display: block; }
+  .dash-select > select { appearance: none; padding-right: 36px; cursor: pointer; }
+  .dash-select > svg {
+    position: absolute;
+    top: 50%;
+    right: 12px;
+    width: 16px;
+    height: 16px;
+    margin-top: -8px;
+    color: var(--muted-foreground);
+    pointer-events: none;
+  }
+  .dash-field-switch { display: flex; align-items: center; gap: 16px; min-height: 40px; cursor: pointer; }
+  .dash-field-switch > .dash-label { flex: 1 1 0; min-width: 0; margin-bottom: 0; }
+  .dash-switch {
+    flex: none;
+    width: 40px;
+    height: 24px;
+    margin: 0;
+    appearance: none;
+    border: 0;
+    border-radius: 12px;
+    background-color: #4e5058;
+    background-image: radial-gradient(circle at center, #fff 0, #fff 8.5px, transparent 9px);
+    background-repeat: no-repeat;
+    background-position: 3px 3px;
+    background-size: 18px 18px;
+    transition: background-color 0.15s, background-position 0.15s;
+    cursor: pointer;
+  }
+  .dash-switch:checked { background-color: var(--success); background-position: 19px 3px; }
+  .dash-switch:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  @media (pointer: coarse) {
+    /* A phone zooms into a field whose words are under 16px. */
+    .dash-input { font-size: 16px; }
+  }
+
+  /* Tabs inside a page. They scroll sideways at normal size, never squish. */
+  .dash-tabs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .dash-tabs-list {
+    display: flex;
+    gap: 8px;
+    margin: 0 -6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: linear-gradient(var(--border), var(--border)) no-repeat 6px 100% / calc(100% - 12px) 1px;
+  }
+  .dash-tabs-list::-webkit-scrollbar { display: none; }
+  .dash-tab {
+    position: relative;
+    flex: none;
+    padding: 10px 6px;
+    color: var(--muted-foreground);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .dash-tab:hover { color: var(--foreground); }
+  .dash-tab[data-state="active"] { color: var(--dc-strong); }
+  .dash-tab[data-state="active"]::after {
+    content: "";
+    position: absolute;
+    right: 6px;
+    bottom: 0;
+    left: 6px;
+    height: 2px;
+    background: var(--dc-strong);
+  }
+  .dash-tab:focus-visible { border-radius: 4px; outline: 2px solid var(--brand); outline-offset: -2px; }
+  .dash-tab-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .dash-tab-panel[hidden] { display: none; }
+  .dash-tab-panel:focus-visible { border-radius: 4px; outline: 2px solid var(--brand); outline-offset: 4px; }
+
+  /* Chart: a number gutter at the left, hairlines across, bars or lines, the names under them. */
+  .dash-chart { min-width: 0; padding: 12px 16px 16px; }
+  .dash-chart svg { display: block; max-width: 100%; overflow: visible; }
+  .dash-chart-tick { fill: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .dash-chart-value { visibility: hidden; fill: var(--dc-strong); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dash-chart-bar:hover .dash-chart-value { visibility: visible; }
+  .dash-chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 12px 0 0 36px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-chart-legend li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .dash-chart-key { flex: none; width: 8px; height: 8px; border-radius: 2px; }
+
+  /* The confirm window, over the dimmed page. The buttons sit in a darker strip, no line above it. */
+  .dash-modal {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    z-index: 50;
+    width: calc(100% - 32px);
+    max-width: 440px;
+    max-height: calc(100% - 32px);
+    overflow: hidden auto;
+    translate: -50% -50%;
+    border: 1px solid var(--dc-window-border);
+    border-radius: 8px;
+    outline: none;
+    background: var(--popover);
+    box-shadow: 0 16px 48px rgb(0 0 0 / 60%);
+  }
+  .dash-modal-body { padding: 24px; }
+  .dash-modal-title { color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-modal-text { margin-top: 8px; color: var(--dc-subtle); font-size: 16px; line-height: 22px; overflow-wrap: anywhere; }
+  .dash-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px; background: var(--card); }
+
+  /* From 560px of room: tables unfold, controls take their desktop sizes, columns sit side by side. */
+  @container dash (min-width: 560px) {
+    .dash-btn { min-height: 0; }
+    .dash-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dash-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-table-wrap { overflow-x: auto; }
+    .dash-table thead { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+    .dash-card > .dash-table-wrap:first-child thead th { border-top: 0; }
+    .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td { border-top: 1px solid var(--border); }
+    .dash-table .dash-rank { width: 48px; }
+    .dash-table .dash-rank + td { padding-left: 16px; }
+    .dash-table .dash-num { width: 124px; }
+    .dash-table td.dash-num { font-size: 14px; }
+    .dash-item { min-height: 48px; }
+    .dash-tab { padding: 2px 6px 9px; }
+  }
+  @container dash (min-width: 720px) {
+    .dash-stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+}
+/* ==== end bot dashboards ==== */
