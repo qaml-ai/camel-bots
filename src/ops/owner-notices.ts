@@ -290,10 +290,10 @@ const TODAY_UTC = "((now() at time zone 'utc')::date at time zone 'utc')";
  * `dailyLimit`).
  */
 const REFUSED_TODAY_SQL = `(
-  exists (select 1 from voice_sessions_ended v where v.bot = s.bot and v.reason = 'budget' and v.ended_at >= ${TODAY_UTC})
-  or exists (select 1 from bot_agent_turns t where t.bot = s.bot and t.state <> 'running' and t.preview is null and t.ended_at >= ${TODAY_UTC}
+  exists (select 1 from voice_sessions_ended v where v.bot = s.bot and v.reason = 'budget' and coalesce(v.credit_bucket like 'guest:%', false) = q.guest and v.ended_at >= ${TODAY_UTC})
+  or exists (select 1 from bot_agent_turns t where t.bot = s.bot and t.state <> 'running' and t.preview is null and coalesce(t.credit_bucket like 'guest:%', false) = q.guest and t.ended_at >= ${TODAY_UTC}
     and (t.outcome->'error'->>'message' like 'This bot has used today''s AI budget%' or (t.outcome->>'stopped' = 'budget' and t.cost_usd < t.budget_usd * 0.99)))
-  or exists (select 1 from bot_events e where e.bot = s.bot and not e.ok and e.at >= ${TODAY_UTC} and e.error like '%used today''s AI budget%'))`;
+  or exists (select 1 from bot_events e where e.bot = s.bot and not e.ok and exists(select 1 from bot_public_servers g where g.bot = e.bot and g.guild = e.guild) = q.guest and e.at >= ${TODAY_UTC} and e.error like '%used today''s AI budget%'))`;
 
 /** One channel a bot's sends were refused in: its name and server's when known, and what it lacks there when known. */
 export interface RefusedChannel {
@@ -433,6 +433,13 @@ export function freeAiNotice(bot: { id: string; name: string }, store: string, p
     dm: `${escapeMarkdown(words)}${invite}\n\n${ledger}\n\n${stop}`,
     plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n${ledger}\n\n${stop}`,
   };
+}
+
+/** Guest AI cannot use bought credits, even when its owner has some. */
+export function guestAiNotice(bot: { id: string; name: string }, publicUrl: string): Notice & { dm: string; plainDm: string } {
+  const words = `${bot.name} used today's free AI for other servers. It's back at 00:00 UTC. Your own servers aren't affected.`;
+  const notice = problemNotice(`${bot.name} used today's free AI for other servers`, words, bot.name, new URL(`/bots/${bot.id}`, publicUrl).toString(), "Open bot", publicUrl);
+  return { ...notice, dm: notice.text, plainDm: notice.text };
 }
 
 export type TemplateUpdateNoticeKind = "applied" | "blocked" | "held" | "manifest-changed" | "draft-waiting" | "failed";
@@ -866,6 +873,7 @@ export interface OwnerNoticesOptions {
   referrals?: boolean;
   /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
   botDailyUsd?: number;
+  guestDailyUsd?: number;
 }
 
 /** Whether camel can likely DM a person, and why: it can't know for sure before trying. */
@@ -1315,40 +1323,43 @@ export class OwnerNotices {
   }
 
   /**
-   * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend less decide_usd:
+   * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend less decide_usd and guest_usd:
    * what camelRun billed from the bot's bucket) reached the day's free amount (users.ai_daily_usd, else
    * botDailyUsd), or that camelRun refused AI for the day short of it (FREE_AI_LIMITS), not told of today. camelRun
    * refuses or cuts the bot's AI there unless its owner holds credits, so it's the day used, wherever it showed (a
    * ctx.ai error, an agent's turn, a voice call ending). An owner told anything in the quiet hours, or just told of an
    * app or placement, waits. Each owner's wallet is read once (`credits`; null: it couldn't be read), and holding
-   * credits marks the notice `skip`.
+   * credits marks the notice `skip`. Guest notices have their own daily incident, use GUEST_DAILY_USD and ignore paid credits.
    */
   private async dueFreeAi(): Promise<Array<BotNoticeDue & { credits: number | null }>> {
     const { db, publicUrl, paidCredits } = this.options;
-    if (!paidCredits) return [];
     const { rows } = await db.query(`
-      select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
+      select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day, q.guest,
+        case when q.guest then 'guest:' else '' end || to_char(s.day, 'YYYY-MM-DD') as incident
       from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
-      where s.day = (now() at time zone 'utc')::date and ${dailyAllowanceSql("u", "$1")} > 0
-        and (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $2 or (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $4 and ${REFUSED_TODAY_SQL}))
-        and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
-      order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
+      cross join lateral (values (false, s.usd - s.decide_usd - s.guest_usd, ${dailyAllowanceSql("u", "$1")}),
+        (true, s.guest_usd, $5::numeric)) q(guest, usd, daily)
+      where s.day = (now() at time zone 'utc')::date and q.daily > 0 and (q.guest or $6)
+        and (q.usd >= q.daily * $2 or (q.usd >= q.daily * $4 and ${REFUSED_TODAY_SQL}))
+        and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3
+          and n.incident = case when q.guest then 'guest:' else '' end || to_char(s.day, 'YYYY-MM-DD'))
+      order by s.bot, q.guest`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare, this.options.guestDailyUsd ?? 1, !!paidCredits]);
     const wallets = new Map<string, Promise<number | null>>();
     const due = [];
     for (const row of rows) {
       if ((await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount || (await this.toldOf(row.bot, FREE_AI_USED, true)).lately) continue;
-      if (!wallets.has(row.owner)) {
-        wallets.set(row.owner, paidCredits.wallet(row.owner).then(wallet => wallet.credits, error => {
+      if (!row.guest && !wallets.has(row.owner)) {
+        wallets.set(row.owner, paidCredits!.wallet(row.owner).then(wallet => wallet.credits, error => {
           console.error(JSON.stringify({ type: "owner_notice_wallet_failed", user: row.owner, error: clip(error, 200) }));
           return null;
         }));
       }
-      const credits = await wallets.get(row.owner)!;
-      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals);
+      const credits = row.guest ? 0 : await wallets.get(row.owner)!;
+      const notice = row.guest ? guestAiNotice({ id: row.bot, name: row.bot_name }, publicUrl) : freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits!.applicationId), publicUrl, this.options.referrals);
       due.push({
         bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
-        firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
-        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm }, ...(credits ? { skip: "holds credits" } : {}),
+        firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.incident as string, credits,
+        notice, dm: { text: notice.dm, components: row.guest ? [] : [buyRow(paidCredits!.skus)], plain: notice.plainDm }, ...(credits ? { skip: "holds credits" } : {}),
       });
     }
     return due;
@@ -1689,7 +1700,7 @@ export class OwnerNotices {
     }));
     return { sending: this.options.send, sendingTips: this.options.send && this.options.sendTips !== false,
       sendingWinBack: this.options.send && this.options.sendTips !== false && this.options.tips?.options?.winBack === true, notices, permissions, hidden, placement, schedulePauses, notAdded,
-      ...(this.options.paidCredits ? { freeAi } : {}), tips: await this.options.tips?.plan() ?? [] };
+      ...(this.options.paidCredits || freeAi.length ? { freeAi } : {}), tips: await this.options.tips?.plan() ?? [] };
   }
 }
 

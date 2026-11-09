@@ -845,6 +845,22 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   assert.equal("components" in plainDm!.body, false);
   assert.deepEqual((await ledger(voiced)).map(row => [row.via, row.result]), [["dm", "sent"]]);
   delete dmAnswer[USERS.cy.id];
+  await db.query("delete from permission_notices; delete from bot_ai_spend; delete from placement_notices");
+  const guestBot = await spent("cy", "guest", 1);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, 'guest')", [guestBot]);
+  await db.query("update bot_ai_spend set guest_usd=usd where bot=$1", [guestBot]);
+  held[USERS.cy.id] = 500;
+  const guestPlan = (await freeAi.plan()).freeAi!;
+  assert.equal(guestPlan.length, 1);
+  assert.equal(guestPlan[0]!.dm.state, "would_send", "bought credit cannot keep guest AI going");
+  const beforeGuest = dmsTo(USERS.cy.id).length;
+  await freeAi.deliverFreeAi();
+  const guestDm = dmsTo(USERS.cy.id)[beforeGuest]!;
+  assert.match(guestDm.body.content.replaceAll("\\", ""), /freeguest used today's free AI for other servers\. It's back at 00:00 UTC\. Your own servers aren't affected\./);
+  assert.ok(!guestDm.body.content.includes("Buy credits"));
+  assert.equal(await freeAi.deliverFreeAi(), 0, "once per UTC day");
+  assert.equal((await ledger(guestBot))[0].incident, `guest:${today}`);
+  await db.query("delete from bot_public_servers where bot=$1", [guestBot]);
   await db.query("delete from permission_notices; delete from bot_ai_spend; delete from bot_events; delete from voice_sessions_ended; delete from bot_agent_turns");
 });
 

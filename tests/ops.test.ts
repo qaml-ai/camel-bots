@@ -218,7 +218,7 @@ test("budget: a person's daily AI budget for each bot, everyone's or their own, 
   const read = async () => (await ops(`budget/${ANA.id}`)).json();
   let body = await read();
   assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: 1, dailyUsd: 1 });
-  assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0 }]);
+  assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0, guest: null }]);
 
   const set = await post({ user: "Ana", usd: 2, author: "illiana" });
   assert.equal(set.status, 200);

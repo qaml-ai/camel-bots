@@ -139,3 +139,32 @@ test("agent sends: refused before the turn is recorded, in the day's words, unti
   await send();
   assert.equal(prompts(), asked + 1);
 });
+
+
+test("guest and owner refusals stay separate, and buying credit resumes only the owner's bucket", async () => {
+  await creditResumed(db, "*");
+  await settle();
+  const now = Date.now();
+  await noteCreditRefusal(db, "b1", now, refusal("guest:b1", "This end user is out of credit: their balance is $10.00"), "guest:b1");
+  assert.equal(await out("b1"), false);
+  assert.equal((await botCreditNow(db, "b1", now, "guest:b1")).out, true);
+  await creditResumed(db, "ana");
+  assert.equal((await botCreditNow(db, "b1", now, "guest:b1")).out, true);
+  await creditResumed(db, "*");
+  await settle();
+  await noteCreditRefusal(db, "b1", Date.now(), refusal("bot:b1", OUT));
+  assert.equal(await out("b1"), true);
+  assert.equal((await botCreditNow(db, "b1", Date.now(), "guest:b1")).out, false);
+  await creditResumed(db, "*");
+});
+
+
+test("the bucket migration preserves existing owner refusals", async () => {
+  const legacy = await testDatabase({ upTo: "202611092100_public_links.sql" });
+  const old = legacy.pool();
+  await old.query("insert into bot_credit_out (bot, subject, day) values ('legacy', 'owner', (now() at time zone 'utc')::date)");
+  await migrate(old);
+  assert.equal((await botCreditNow(old, "legacy")).out, true);
+  assert.equal((await botCreditNow(old, "legacy", Date.now(), "guest:legacy")).out, false);
+  assert.deepEqual((await old.query("select bot, bucket from bot_credit_out")).rows, [{ bot: "legacy", bucket: "bot:legacy" }]);
+});

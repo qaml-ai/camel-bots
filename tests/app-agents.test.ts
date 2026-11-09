@@ -1158,3 +1158,48 @@ test("a preview runs a draft's tool, and records agent sends without starting tu
   assert.match(sent.outcome.logs.map(log => log.message).join("\n"), /agent\.send to the agent \(key 200000000000000001\) was not run: a preview starts no agent turns/);
   assert.equal(camelRun.calls.filter(call => call.path.endsWith("/prompt")).length, 0);
 });
+
+
+test("other-server conversations get separate agents, guest buckets on creation and reuse, and guest spend records", { skip, timeout: 120_000 }, async () => {
+  const env = await setup();
+  const { a, camelRun } = env;
+  await a.db.query("insert into users (id, name) values ('guest-owner', 'Guest owner')");
+  await a.db.query("insert into app_bots (bot, owner) values ($1, 'guest-owner') on conflict (bot) do update set owner = excluded.owner", [BOT]);
+  await a.db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  const send = async (guild: string, count: number) => {
+    await a.agents.send({ bot: BOT, event: { ...env.message("hello"), guild }, name: null, key: "chat", text: "hello", options: {} });
+    await env.delivered(count);
+  };
+  await send(GUILD, 1);
+  const guest = [...camelRun.agents.values()].find(entry => entry.key.startsWith(`cbg-${BOT}-`))!;
+  assert.equal(guest.body.subject, "guest-owner");
+  assert.equal(guest.body.bucket, `guest:${BOT}`);
+  assert.equal(guest.body.context.key, "chat", "bot code still sees its key");
+  assert.equal(guest.body.context.guild, GUILD, "background tools retain the conversation's guild");
+  await send(GUILD, 2);
+  assert.equal([...camelRun.agents.values()].filter(entry => entry.key.startsWith(`cbg-${BOT}-`)).length, 1);
+  await send("100000000000000099", 3);
+  const own = [...camelRun.agents.values()].find(entry => entry.key.startsWith(`cb-${BOT}-`))!;
+  assert.equal(own.body.bucket, `bot:${BOT}`);
+  const keys = (await a.db.query("select key from bot_agents where bot = $1 order by key", [BOT])).rows.map(row => row.key);
+  assert.deepEqual(keys, ["chat", `g:${GUILD}:chat`]);
+  const spent = (await a.db.query("select usd, guest_usd from bot_ai_spend where bot = $1", [BOT])).rows[0];
+  assert.equal(Number(spent.usd), 0.003);
+  assert.equal(Number(spent.guest_usd), 0.002);
+  assert.deepEqual((await a.db.query("select distinct key from bot_agent_turns where bot = $1", [BOT])).rows, [{ key: "chat" }]);
+  // A background run has no bot_agent_turns row. Its tool event must still belong to the guest guild.
+  const token = await camelRun.rt.token({ subject: "guest-owner", agent: guest.id, context: guest.body.context, tenant: "test" }, `${PUBLIC_URL}/agents/mcp/${BOT}`);
+  const result = await fetch(new URL(`/agents/mcp/${BOT}`, a.url), {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup_order", arguments: { order: "A-1001" } } }),
+  });
+  assert.equal(result.status, 200);
+  assert.equal((await a.db.query("select guild from bot_events where bot = $1 and kind = 'tool' order by id desc limit 1", [BOT])).rows[0].guild, GUILD);
+  await a.agents.reset(BOT, null, "chat", env.message("reset"));
+  assert.deepEqual((await a.db.query("select key from bot_agents where bot = $1", [BOT])).rows, [{ key: "chat" }]);
+  const voice = await a.agents.voiceAgent(BOT, GUILD);
+  const voiceAgent = [...camelRun.agents.values()].find(entry => entry.id === voice.agent)!;
+  assert.equal(voiceAgent.body.bucket, `guest:${BOT}`);
+  assert.equal(voiceAgent.body.context.guild, GUILD);
+  assert.equal(voiceAgent.body.context.key, `voice-${GUILD}`);
+});

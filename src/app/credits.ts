@@ -6,7 +6,8 @@
  *
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
- * from `builder`. The allowances are the free amounts a UTC day: `builder` BUILDER_DAILY_USD (50 in code), every
+ * from `builder`. Other servers use `guest:<id>` (GUEST_DAILY_USD, $1), with no paid spend or owner overrides.
+ * The allowances are the free amounts a UTC day: `builder` BUILDER_DAILY_USD (50 in code), every
  * `bot:*` AI_DAILY_USD (1 in code), both 1 in production's app_env since paid credits launched (50 and 5 before); the
  * separate `decide:*` allowance is DECIDE_DAILY_USD ($0.25 by default), then decisions use the normal bot wallet; the
  * triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather
@@ -38,6 +39,7 @@ import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
 
 export const BUILDER_BUCKET = "builder";
 export const botBucket = (bot: string) => `bot:${bot}`;
+export const guestBucket = (bot: string) => bot.length <= 94 ? `guest:${bot}` : `guest:sha256:${createHash("sha256").update(bot).digest("hex")}`;
 /** Bot ids allow 128 letters, digits, _ and -; camelRun buckets allow 100 characters. The colon prevents aliasing a bot id. */
 export const decideBucket = (bot: string) => bot.length <= 93 ? `decide:${bot}` : `decide:sha256:${createHash("sha256").update(bot).digest("hex")}`;
 
@@ -104,6 +106,8 @@ export interface CreditsOptions {
   botDailyUsd: number;
   /** Each bot's ctx.decide allowance per UTC day (DECIDE_DAILY_USD), independent of owner overrides. Default $0.25. */
   decideDailyUsd?: number;
+  /** Each bot's AI in other servers (GUEST_DAILY_USD), with no owner overrides or paid spend. */
+  guestDailyUsd?: number;
   /** The triage agent's (TRIAGE_DAILY_USD). */
   triageDailyUsd: number;
   /** Paid credits are on (CREDIT_SKUS set): configure sends their markup and limits too. */
@@ -130,8 +134,8 @@ export class EndUserCredits {
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
   allowances(): Record<string, number> {
-    const { builderDailyUsd, botDailyUsd, decideDailyUsd = 0.25, triageDailyUsd } = this.options;
-    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), "decide:*": microUsd(decideDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), [HEAL_BUCKET]: microUsd(HEAL_LIMITS.dailyUsd), "*": 0 };
+    const { builderDailyUsd, botDailyUsd, decideDailyUsd = 0.25, guestDailyUsd = 1, triageDailyUsd } = this.options;
+    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), "decide:*": microUsd(decideDailyUsd), "guest:*": microUsd(guestDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), [HEAL_BUCKET]: microUsd(HEAL_LIMITS.dailyUsd), "*": 0 };
   }
 
   /**
@@ -139,7 +143,7 @@ export class EndUserCredits {
    * and bots (every other bucket 0). Send dailyLimit null to clear the old 500-credit limit when nodes start.
    */
   paidSettings() {
-    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit: null, bucketLimits: { "*": 0, [BUILDER_BUCKET]: NO_PAID_LIMIT, "bot:*": NO_PAID_LIMIT, "decide:*": 0 } };
+    return { markupBps: CREDIT_MARKUP_BPS, dailyLimit: null, bucketLimits: { "*": 0, [BUILDER_BUCKET]: NO_PAID_LIMIT, "bot:*": NO_PAID_LIMIT, "decide:*": 0, "guest:*": 0 } };
   }
 
   /**
@@ -311,11 +315,11 @@ export async function botCredit(db: pg.Pool, bot: string): Promise<Credit> {
  * A bot's credit as a call starts: its end user and bucket, and whether it is out (bot_credit_out): camelRun refused it
  * for credit today and its owner's credit hasn't changed since. `since` is when the call began, for `noteCreditRefusal`.
  */
-export async function botCreditNow(db: pg.Pool, bot: string, now = Date.now()): Promise<{ credit: Credit; out: boolean; since: number }> {
+export async function botCreditNow(db: pg.Pool, bot: string, now = Date.now(), bucket = botBucket(bot)): Promise<{ credit: Credit; out: boolean; since: number }> {
   const { rows: [row] } = await db.query(`
     select (select owner from app_bots where bot = $1) as owner,
-      exists(select 1 from bot_credit_out where bot = $1 and day = $2::date) as out`, [bot, utcDay(now)]);
-  return { credit: { subject: botSubject(bot, row?.owner), bucket: botBucket(bot) }, out: row?.out === true, since: now };
+      exists(select 1 from bot_credit_out where bot = $1 and day = $2::date and bucket = $3) as out`, [bot, utcDay(now), bucket]);
+  return { credit: { subject: botSubject(bot, row?.owner), bucket }, out: row?.out === true, since: now };
 }
 
 const utcDay = (at: number) => new Date(at).toISOString().slice(0, 10);
@@ -332,22 +336,22 @@ const RESUME_SKEW_MS = 1_000;
  * held by calls in flight, which give back what they don't spend. Never when the owner's credit changed after the call
  * began.
  */
-export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number, error: unknown): Promise<void> {
+export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number, error: unknown, bucket = botBucket(bot)): Promise<void> {
   const refused = endUserCredit(error) as { bucket?: string; endUser?: string; reason?: string; message?: string } | undefined;
-  if (!refused || (refused.bucket !== undefined && refused.bucket !== botBucket(bot))) return;
+  if (!refused || (bucket !== botBucket(bot) && bucket !== guestBucket(bot)) || (refused.bucket !== undefined && refused.bucket !== bucket)) return;
   if ((refused.reason ?? "balance") === "balance") {
     if (!/is out of credit/.test(refused.message ?? "")) return;
     const balance = /their balance is (-?)\$([\d,]+(?:\.\d+)?)/.exec(refused.message ?? "");
-    if (!balance || (balance[1] !== "-" && Number(balance[2]!.replace(/,/g, "")) > 0)) return;
+    if (bucket !== guestBucket(bot) && (!balance || (balance[1] !== "-" && Number(balance[2]!.replace(/,/g, "")) > 0))) return;
   }
   try {
     const { rowCount } = await db.query(`
       with payer as (select coalesce($2, (select owner from app_bots where bot = $1), 'bot:' || $1) as subject)
-      insert into bot_credit_out (bot, subject, day) select $1, payer.subject, $3::date from payer
-      where not exists (select 1 from credit_resumed r where r.subject in ('*', payer.subject) and r.at >= $4)
-      on conflict (bot) do update set subject = excluded.subject, day = excluded.day, at = now()`,
-    [bot, refused.endUser ?? null, utcDay(since), new Date(since - RESUME_SKEW_MS)]);
-    if (rowCount) console.log(JSON.stringify({ type: "bot_credit_out", bot, day: utcDay(since) }));
+      insert into bot_credit_out (bot, subject, day, bucket) select $1, payer.subject, $3::date, $5 from payer
+      where not exists (select 1 from credit_resumed r where (r.subject = '*' or ($5 not like 'guest:%' and r.subject = payer.subject)) and r.at >= $4)
+      on conflict (bot, bucket) do update set subject = excluded.subject, day = excluded.day, at = now()`,
+    [bot, refused.endUser ?? null, utcDay(since), new Date(since - RESUME_SKEW_MS), bucket]);
+    if (rowCount) console.log(JSON.stringify({ type: "bot_credit_out", bot, bucket, day: utcDay(since) }));
   } catch (failure) {
     console.error(JSON.stringify({ type: "bot_credit_out_failed", bot, error: (failure as Error).message }));
   }
@@ -355,12 +359,13 @@ export async function noteCreditRefusal(db: pg.Pool, bot: string, since: number,
 
 /**
  * A person's credit changed (`subject`; `*`: everyone's, as the tenant's allowances may have): their bots marked out
- * may spend again, and a refusal of a call begun before now marks none.
+ * may spend again, and a refusal of a call begun before now marks none. Guest credit resumes only for tenant changes:
+ * a purchase or an owner override cannot add to its free amount.
  */
 export async function creditResumed(db: pg.Pool | Sql, subject: string): Promise<void> {
   await db.query("insert into credit_resumed (subject, at) values ($1, now()) on conflict (subject) do update set at = now()", [subject]);
   if (subject === "*") await db.query("delete from bot_credit_out");
-  else await db.query("delete from bot_credit_out where subject = $1", [subject]);
+  else await db.query("delete from bot_credit_out where subject = $1 and bucket not like 'guest:%'", [subject]);
 }
 
 /** One of the tenant's agents as GET /v1/agents lists it (the fields read here). */
@@ -370,17 +375,20 @@ export interface ListedAgent { id: string; key: string | null; name?: string | n
  * The bucket camel-bots gives an agent it made, from its key and name (scripts/credits-backfill-buckets.ts): camel-builder
  * (`camel-builder-…`) and its workers (`bot-worker-…`) "builder"; a bot's agent (`cb-<bot>-<32 hex>`) its bot's, but a
  * preview's (named `<bot>/preview/…`) "builder"; the triage agent (`camel-triage…`) and self-healing's workers
- * (`bot-heal-…`) their own. Null for anything else,
+ * (`bot-heal-…`) their own. Guest agents (`cbg-<bot>-<32 hex>`) use `guest:<bot>`; their names can be truncated,
+ * so the key carries the mark too. Null for anything else,
  * and for a sub-agent, which spends from its parent's run's bucket. Every environment's (they share the tenant): the
  * bucket is the same in each.
  */
-export function bucketOfAgent(agent: ListedAgent): { kind: "builder" | "worker" | "bot" | "preview" | "triage" | "heal"; bucket: string } | null {
+export function bucketOfAgent(agent: ListedAgent): { kind: "builder" | "worker" | "bot" | "preview" | "triage" | "heal" | "guest"; bucket: string } | null {
   const { key, name } = agent;
   if (!key || agent.parentAgentId) return null;
   if (key.startsWith("camel-builder-")) return { kind: "builder", bucket: BUILDER_BUCKET };
   if (key.startsWith("bot-worker-")) return { kind: "worker", bucket: BUILDER_BUCKET };
   if (key === "camel-triage" || key.startsWith("camel-triage-")) return { kind: "triage", bucket: TRIAGE_BUCKET };
   if (key.startsWith("bot-heal-")) return { kind: "heal", bucket: HEAL_BUCKET };
+  const guest = /^cbg-(.+)-[0-9a-f]{32}$/.exec(key)?.[1];
+  if (guest) return { kind: "guest", bucket: guestBucket(guest) };
   const bot = /^cb-(.+)-[0-9a-f]{32}$/.exec(key)?.[1];
   if (!bot) return null;
   // Previews' agents are named `<bot>/preview/<agent>/<key>`, bots' own `<bot>/<agent>/<key>` (src/app/agents.ts).

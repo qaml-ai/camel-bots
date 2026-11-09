@@ -28,7 +28,7 @@ camelRun's end-user credits meter every call and hold balances; camelBots sets a
 
 | Piece | Today | Code |
 |---|---|---|
-| Buckets | `builder` (camel-builder's turns, workers, drawings, previews), `bot:<id>` (a bot's ctx.ai, agents, transcription, images). Internal: `decide:*` ($0.25 a day, then the bot's own), triage, heal. `*` is $0, so an untagged call is refused | `src/app/credits.ts`; buckets set where agents are made (`src/app/agents.ts`, `src/api/builder.ts`) |
+| Buckets | `builder` (camel-builder's turns, workers, drawings, previews), `bot:<id>` (a bot's ctx.ai, agents, transcription, images). `guest:<id>` (the same bot in other servers, $1 free with no paid spend or owner overrides). Internal: `decide:*` ($0.25 a day, then the bot's own), triage, heal. `*` is $0, so an untagged call is refused | `src/app/credits.ts`; buckets set where agents are made (`src/app/agents.ts`, `src/api/builder.ts`) |
 | Tenant free amounts | `builder` = `BUILDER_DAILY_USD`, `bot:*` = `AI_DAILY_USD`, both $1 in production | `EndUserCredits.allowances()`; `infra/terraform/variables.tf` |
 | Per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
 | Pool | The person's camelRun balance, spent after the bucket's free amount at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
@@ -57,6 +57,7 @@ creator limits.
 
 - Free amounts stay per bucket and never pool or carry over.
 - An untagged or unknown bucket gets nothing (`*` = 0): work sent to the wrong bucket is refused, never free.
+- Guest AI is separate from the owner's servers: `GUEST_DAILY_USD` per bot, no creator or team overrides, and no paid spend.
 - The pool is spent only by `builder` and `bot:*`; internal buckets never touch a person's balance.
 - A team-set bot budget can lower a person's amount; a creator's 5× never lowers a higher team budget.
 - The creator program only needs "5× on or off for this person". If multipliers move into camelRun, replace
@@ -85,7 +86,7 @@ Settings, Credits in the web app (`/settings/credits`, and `/credits` goes there
 
 - **Balance and lots**: camelRun's `balance`, and its `lots` once camelRun has them (soonest-expiring first: "940 plan
   credits expire on Dec 1"). Without lots, the balance alone.
-- **Today**: `credits.get(owner, buckets)` for `builder`, each bot's `bot:<id>` and `decide:<id>` (50 buckets at most):
+- **Today**: `credits.get(owner, buckets)` for `builder`, each bot's `bot:<id>` and `decide:<id>`, plus `guest:<id>` when it has other servers (reads of at most 50 buckets each):
   free amount, used (spent and held), left, paid today; back at 00:00 UTC.
 - **Spend**: camelRun's usage entries for the last 24 hours (per hour) or 7 days (per day), summed per pool and resource,
   at most `MAX_USAGE_PAGES` (15) pages of 200, else marked partial. Resource: `decide:*` bucket or call `decision`

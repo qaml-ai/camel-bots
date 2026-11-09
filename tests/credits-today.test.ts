@@ -96,18 +96,19 @@ test("the cache stops at midnight; the paid window starts there with at least te
   assert.equal(early.pace, 130 / (1 / 6));
 });
 
-test("today uses the ledger's 50-bucket slice and drops the oldest cached owner above 5,000", async () => {
+test("today reads every bucket in batches of at most 50 and drops the oldest cached owner above 5,000", async () => {
   const { ledger, gets } = setup(30);
   const view = await ledger.today("first", NOW);
   assert.equal(gets[0].buckets.length, 50);
-  assert.equal(view.pools.length, 26);
-  assert.equal(view.pools.at(-1)!.pool, "bot:b24");
+  assert.equal(view.pools.length, 31);
+  assert.equal(gets[1].buckets.length, 11);
+  assert.equal(view.pools.at(-1)!.pool, "bot:b29");
   for (let i = 0; i < 5_000; i++) await ledger.today(`other${i}`, NOW);
   const count = gets.length;
   await ledger.today("other0", NOW);
   assert.equal(gets.length, count, "the second-oldest entry is still cached");
   await ledger.today("first", NOW);
-  assert.equal(gets.length, count + 1);
+  assert.equal(gets.length, count + 2);
 });
 
 test("a failed wallet read or a stale UTC day leaves today's snapshot unread", async () => {

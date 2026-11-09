@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { DefinitionsSweep } from "../app/agents.ts";
 import type { CamelRun } from "../app/camelrun.ts";
-import { botBucket, bucketSpent, type EndUserCredits } from "../app/credits.ts";
+import { botBucket, guestBucket, bucketAllowance, bucketSpent, type EndUserCredits } from "../app/credits.ts";
 import { TEST_SERVER_KINDS } from "../app/test-server-counts.ts";
 import { DM_KINDS } from "../discord/dm-counts.ts";
 import { ApiError } from "../api/http.ts";
@@ -361,14 +361,15 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   async function budgetOf(person: { id: string; name: string }) {
     const { rows: [own] } = await db.query(`select ai_daily_usd, ${dailyAllowanceSql("users", "$2")} as effective from users where id = $1`, [person.id, config.aiDailyUsd ?? 1]);
     const { rows: bots } = await db.query(`
-      select b.bot, d.name, coalesce(s.usd - s.decide_usd, 0) as spent from app_bots b
+      select b.bot, d.name, coalesce(s.usd - s.decide_usd - s.guest_usd, 0) as spent, coalesce(s.guest_usd, 0) as guest_spent,
+        exists(select 1 from bot_public_servers g where g.bot = b.bot) as guest from app_bots b
       left join discord_bots d on d.bot = b.bot
       left join bot_ai_spend s on s.bot = b.bot and s.day = (now() at time zone 'utc')::date
       where b.owner = $1 order by b.created_at`, [person.id]);
     const ownUsd = own.ai_daily_usd === null ? null : Number(own.ai_daily_usd);
     const base = {
       user: person, ownUsd, defaultUsd: config.aiDailyUsd ?? null, dailyUsd: Number(own.effective),
-      bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4 })),
+      bots: bots.map(row => ({ id: row.bot as string, name: row.name as string | null, spentTodayUsd: Math.round(Number(row.spent) * 1e4) / 1e4, guest: row.guest ? { usedUsd: Number(row.guest_spent), dailyUsd: config.credits?.options.guestDailyUsd ?? 1 } : null })),
     };
     return config.credits ? { ...base, ...await creditsOf(config.credits, person.id, base.bots) } : base;
   }
@@ -378,14 +379,22 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
    * person's own allowance there, their balance, and their latest ledger entries. A read that fails says so, and the
    * day's records here stand.
    */
-  async function creditsOf(credits: EndUserCredits, owner: string, bots: Array<{ id: string; name: string | null; spentTodayUsd: number }>) {
+  async function creditsOf(credits: EndUserCredits, owner: string, bots: Array<{ id: string; name: string | null; spentTodayUsd: number; guest: { usedUsd: number; dailyUsd: number } | null }>) {
     const usd = (micro: number) => Math.round(micro / 100) / 1e4;
     try {
-      const [user, ledger] = await Promise.all([credits.today(owner, bots.map(bot => botBucket(bot.id))), credits.ledger(owner, { limit: 10 })]);
+      const buckets = bots.flatMap(bot => [botBucket(bot.id), ...(bot.guest ? [guestBucket(bot.id)] : [])]);
+      const read = async () => {
+        const pages = [await credits.today(owner, buckets.slice(0, 50))];
+        for (let at = 50; at < buckets.length; at += 50) pages.push(await credits.today(owner, buckets.slice(at, at + 50)));
+        const first = pages[0]!;
+        if (pages.some(page => page.today.day !== first.today.day)) throw new Error("Credit reads crossed midnight");
+        return { ...first, today: { ...first.today, buckets: pages.flatMap(page => page.today.buckets) } };
+      };
+      const [user, ledger] = await Promise.all([read(), credits.ledger(owner, { limit: 10 })]);
       const own = user.overrides.allowances["bot:*"];
       return {
         source: "camelRun",
-        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round(bucketSpent(user, botBucket(bot.id)) * 1e4) / 1e4 })),
+        bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round(bucketSpent(user, botBucket(bot.id)) * 1e4) / 1e4, guest: bot.guest ? { usedUsd: bucketSpent(user, guestBucket(bot.id)), dailyUsd: bucketAllowance(user, guestBucket(bot.id)) ?? bot.guest.dailyUsd } : null })),
         credit: { ownUsd: own === undefined ? null : usd(own), balanceUsd: usd(user.balance), day: user.today.day },
         ledger: ledger.entries.map(entry => ({
           at: new Date(entry.createdAt).toISOString(), kind: entry.kind, bucket: entry.bucket, amountUsd: usd(entry.amount), rawUsd: usd(entry.raw),

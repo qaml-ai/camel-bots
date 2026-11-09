@@ -7,7 +7,8 @@ import type { AgentSendOptions, AudioInput, BotAgentConfig, BotEvent, BotManifes
 import { HostError, sendDepth } from "../discord/index.ts";
 import { aiFiles, botDailyUsd, maskModel, modelIgnored, previewBudgetUsed, withTranscripts } from "./ai.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type RequestRecord } from "./camelrun.ts";
-import { BUILDER_BUCKET, botBucket, botCreditNow, botSubject, creditRefused, noteCreditRefusal } from "./credits.ts";
+import { conversationKey, isGuestServer } from "./guest-servers.ts";
+import { BUILDER_BUCKET, botBucket, guestBucket, botCreditNow, botSubject, creditRefused, noteCreditRefusal } from "./credits.ts";
 import { busyAgentLimit, opsEvent } from "../ops/events.ts";
 import { EVENT_LIMITS } from "../runtime/index.ts";
 import type { PreviewRuns } from "./preview-runs.ts";
@@ -101,10 +102,11 @@ export interface AgentsOptions {
   node: string;
   /** Each bot's AI budget per UTC day (camelRun's, shared with ctx.ai), but for an owner the team gave their own (botDailyUsd). */
   dailyUsd: number;
+  guestDailyUsd?: number;
   /** Where camelRun reaches bots' tools (`<publicUrl>/agents/mcp/<bot>`); without it agents get no bot tools. */
   publicUrl?: string;
   /** `send`'s audio, transcribed and billed to the bot's day (ctx.transcribe's). */
-  transcribe?: (bot: string, audio: AudioInput) => Promise<Transcript>;
+  transcribe?: (bot: string, audio: AudioInput, event?: BotEvent) => Promise<Transcript>;
   /** A preview's: billed to its owner's camel-builder budget. */
   previewTranscribe?: (owner: string, bot: string, audio: AudioInput) => Promise<Transcript>;
   /** A turn was started here: watch it now (src/app/turns.ts). */
@@ -258,8 +260,8 @@ export class BotAgents {
   }
 
   /** The agent's key in camelRun: the bot's id and a hash of the environment, the agent's name and the bot's key. */
-  agentKey(bot: string, name: string, key: string) {
-    return `cb-${bot}-${sha(JSON.stringify([this.env, name, key])).slice(0, 32)}`;
+  agentKey(bot: string, name: string, key: string, guest = false) {
+    return `${guest ? "cbg" : "cb"}-${bot}-${sha(JSON.stringify([this.env, name, key])).slice(0, 32)}`;
   }
 
   private definitionInput(bot: string, botName: string, name: string, config: BotAgentConfig, manifest: BotManifest, tenant: string): DefinitionInput {
@@ -509,11 +511,11 @@ export class BotAgents {
   }
 
   /** The transcripts of a send's audio, ahead of its text (heard before the turn is recorded). */
-  private async heard(bot: string, text: string, audio: AudioInput[], transcribe = this.options.transcribe) {
+  private async heard(bot: string, text: string, audio: AudioInput[], transcribe = this.options.transcribe, event?: BotEvent) {
     if (!audio.length) return text;
     if (!transcribe) throw new HostError("Transcription is not set up on this server");
     const heard = [];
-    for (const entry of audio) heard.push({ audio: entry, transcript: await transcribe(bot, entry) });
+    for (const entry of audio) heard.push({ audio: entry, transcript: await transcribe(bot, entry, event) });
     return withTranscripts(text, heard);
   }
 
@@ -543,11 +545,11 @@ export class BotAgents {
       const { rows } = await sql.query("select count(*)::int as n from bot_agent_turns where bot = $1 and state = 'running' and (preview is null) = $2", [bot, !preview]);
       if (rows[0].n >= limit) return true;
       await sql.query(`
-        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain)
-        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19)`,
+        insert into bot_agent_turns (id, bot, name, key, agent_id, state, guild, channel, user_id, user_name, data, stream, interaction_token, interaction_app, budget_usd, lease_node, lease_until, preview, speak, chain, credit_bucket)
+        values ($1, $2, $3, $4, $5, 'running', $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, now() + $16 * interval '1 millisecond', $17, $18, $19, $20)`,
         [id, bot, name, key, agentId, origin.guild, origin.channel, origin.user?.id ?? null, origin.user?.name ?? null, JSON.stringify(turn.data),
           target ? JSON.stringify({ target, messages: [], ...(turn.working ? { working: turn.working } : {}) }) : null, interaction?.token ?? null, interaction?.applicationId ?? null, spend, this.options.node, TURN_LIMITS.leaseMs,
-          preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null]);
+          preview ? JSON.stringify(preview) : null, false, turn.chain && turn.chain > 1 ? turn.chain : null, turn.credit.bucket]);
       return false;
     });
     if (busy) {
@@ -572,7 +574,7 @@ export class BotAgents {
       if (busyAgentLimit(error)) await opsEvent(db, "busy_agent_limit", bot, { where: preview ? "preview" : "bot" }, this.options.node).catch(() => undefined);
       await turn.onRefused?.(status);
       if (creditRefused(error)) {
-        if (turn.credit.since !== undefined) await noteCreditRefusal(db, bot, turn.credit.since, error);
+        if (turn.credit.since !== undefined) await noteCreditRefusal(db, bot, turn.credit.since, error, turn.credit.bucket);
         limitHit(turn.credit.bucket === BUILDER_BUCKET ? "builder_budget" : "ai_budget", bot, null);
         throw new HostError(turn.credit.used, "day");
       }
@@ -598,7 +600,8 @@ export class BotAgents {
     const { rows: [row] } = await db.query<{ name: string; description: string | null }>("select name, description from discord_bots where bot = $1", [bot]);
     const botName = row?.name ?? bot;
     const voice = voiceAgentConfig(manifest, botName, row?.description ?? null);
-    const key = `voice-${guild}`;
+    const guest = await isGuestServer(db, bot, guild);
+    const key = conversationKey(`voice-${guild}`, guest ? guild : undefined);
     const tenant = await this.tenant();
     const { name: _name, ...configuration } = this.definitionInput(bot, botName, voice.name, voice.config, voice.manifest, tenant);
     const known = await db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, voice.name, key]);
@@ -611,9 +614,9 @@ export class BotAgents {
     }
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     // Its camelRun key is not the one an agent made from the definition had: an agent's definition cannot change.
-    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, voice.name, `voice-inline:${guild}`), {
+    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, voice.name, `voice-inline:${guild}`, guest), {
       ...configuration as Omit<CreateAgentOptions, "subject">, systemPrompt: `${configuration.systemPrompt}\n\n${VOICE_NOTE}`,
-      subject: botSubject(bot, owner), context: { bot, agent: voice.name, key }, name: `${bot}/${voice.name}/${key}`.slice(0, 100), bucket: botBucket(bot),
+      subject: botSubject(bot, owner), context: { bot, agent: voice.name, key: `voice-${guild}`, guild }, name: `${bot}/${voice.name}/${key}`.slice(0, 100), bucket: guest ? guestBucket(bot) : botBucket(bot),
     });
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
@@ -639,10 +642,13 @@ export class BotAgents {
   }
 
   /** The bot's agent for (name, key), made in camelRun on first use from the bot's definition. */
-  private async agentFor(bot: string, name: string, key: string, manifest: BotManifest): Promise<string> {
+  private async agentFor(bot: string, name: string, key: string, manifest: BotManifest, bucket = botBucket(bot), originalKey = key, guild?: string): Promise<string> {
     const { db } = this.options;
     const known = await db.query("update bot_agents set last_used_at = now() where bot = $1 and name = $2 and key = $3 returning agent_id", [bot, name, key]);
-    if (known.rows[0]) return known.rows[0].agent_id;
+    if (known.rows[0]) {
+      await this.camelRun.configure(known.rows[0].agent_id, { bucket });
+      return known.rows[0].agent_id;
+    }
     const count = await db.query("select count(*)::int as n from bot_agents where bot = $1", [bot]);
     if (count.rows[0].n >= TURN_LIMITS.agentsPerBot) {
       limitHit("agents", bot, null, TURN_LIMITS.agentsPerBot);
@@ -659,9 +665,9 @@ export class BotAgents {
     const owner: string | undefined = (await db.query("select owner from app_bots where bot = $1", [bot])).rows[0]?.owner;
     // Its bucket is set as it is made, not per message: runs camelRun starts itself (a queued run, a sub-agent's result,
     // an answered card) spend from the agent's bucket, and `default` has no allowance.
-    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, key), {
-      definition, subject: botSubject(bot, owner), context: { bot, agent: name, key }, name: `${bot}/${name}/${key}`.slice(0, 100),
-      bucket: botBucket(bot),
+    const { session } = await this.runtime.upsertAgent(this.agentKey(bot, name, key, bucket === guestBucket(bot)), {
+      definition, subject: botSubject(bot, owner), context: { bot, agent: name, key: originalKey, ...(guild ? { guild } : {}) }, name: `${bot}/${name}/${key}`.slice(0, 100),
+      bucket,
     });
     await db.query(`
       insert into bot_agents (bot, name, key, agent_id) values ($1, $2, $3, $4)
@@ -682,7 +688,10 @@ export class BotAgents {
     const files = this.checkSend(request);
     const { name, config, manifest } = await this.declared(bot, request.name);
     // camelRun keeps the day (src/app/credits.ts): the turn is refused at its start, or stopped, at the line.
-    const [dailyUsd, { out, since }] = await Promise.all([botDailyUsd(db, bot, this.options.dailyUsd), botCreditNow(db, bot)]);
+    const guest = await isGuestServer(db, bot, event.guild, event);
+    const bucket = guest ? guestBucket(bot) : botBucket(bot);
+    const storedKey = conversationKey(key, guest ? event.guild! : undefined);
+    const [dailyUsd, { out, since }] = await Promise.all([guest ? this.options.guestDailyUsd ?? 1 : botDailyUsd(db, bot, this.options.dailyUsd), botCreditNow(db, bot, Date.now(), bucket)]);
     // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused here as camelRun would.
     if (out) {
       limitHit("ai_budget", bot, null);
@@ -692,12 +701,12 @@ export class BotAgents {
     const origin = { guild: event.guild ?? null, channel: event.channel ?? null, user: options.user ?? event.user ?? null };
     const { target, interaction } = await this.streamTarget(event, options, request.stream);
     await this.followModel(bot, manifest);
-    const agentId = await this.agentFor(bot, name, key, manifest);
-    const text = await this.heard(bot, request.text, options.audio ?? []);
+    const agentId = await this.agentFor(bot, name, storedKey, manifest, bucket, key, guest ? event.guild! : undefined);
+    const text = await this.heard(bot, request.text, options.audio ?? [], this.options.transcribe, event);
     const turn = await this.start({
       bot, name, key, agentId, origin, data: options.data ?? {}, ...(target ? { target } : {}), ...(interaction ? { interaction } : {}), budget, text, files,
-      credit: { bucket: botBucket(bot), used: dailyLimit(dailyUsd), since }, chain: sendDepth(event), working: toolWorking(manifest, config),
-      onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, key]); },
+      credit: { bucket, used: dailyLimit(dailyUsd), since }, chain: sendDepth(event), working: toolWorking(manifest, config),
+      onRefused: async status => { if (status === 404) await db.query("delete from bot_agents where bot = $1 and name = $2 and key = $3", [bot, name, storedKey]); },
     });
     return { turn };
   }
@@ -871,16 +880,18 @@ export class BotAgents {
   }
 
   /** `agent.stop`: end the agent's running turn and those queued behind it. */
-  async stop(bot: string, name: string | null, key: string) {
+  async stop(bot: string, name: string | null, key: string, event?: BotEvent) {
     this.checkKey(key);
+    key = conversationKey(key, event && await isGuestServer(this.options.db, bot, event.guild, event) ? event.guild! : undefined);
     const resolved = (await this.declared(bot, name)).name;
     const { rows } = await this.options.db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, resolved, key]);
     if (rows[0]) await this.camelRun.abort(rows[0].agent_id);
   }
 
   /** `agent.reset`: delete the agent, its history and files; the next send starts a new one. */
-  async reset(bot: string, name: string | null, key: string) {
+  async reset(bot: string, name: string | null, key: string, event?: BotEvent) {
     this.checkKey(key);
+    key = conversationKey(key, event && await isGuestServer(this.options.db, bot, event.guild, event) ? event.guild! : undefined);
     const resolved = name ?? (await this.declared(bot, null)).name;
     const { rows } = await this.options.db.query("select agent_id from bot_agents where bot = $1 and name = $2 and key = $3", [bot, resolved, key]);
     if (!rows[0]) return;

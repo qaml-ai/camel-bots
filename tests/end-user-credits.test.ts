@@ -8,7 +8,7 @@ import type { EndUser } from "@camelai/run";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { AiCallStats, CamelRunAi, DECIDE_TOO_SLOW, DECIDE_UNAVAILABLE, HEAL_BUDGET_USED } from "../src/app/ai.ts";
-import { EndUserCredits, creditResumed, decideBucket, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
+import { EndUserCredits, creditResumed, decideBucket, guestBucket, bucketOfAgent, bucketSpent, refusedAtStart, creditRefused, creditStopped } from "../src/app/credits.ts";
 import { BotAgents, dailyLimit } from "../src/app/agents.ts";
 import { startCredits } from "../src/app/node.ts";
 import { turnEnd } from "../src/app/turns.ts";
@@ -59,7 +59,7 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   await db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 5), ('plain', 'Plain', null)");
   const credits = creditsOf({ builderDailyUsd: 50 });
   await credits.configure();
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, "decide:*": 250_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
+  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, "decide:*": 250_000, "guest:*": 1_000_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
   assert.deepEqual(camelRun.endUser("rich").allowances, { "bot:*": 5_000_000 });
   assert.deepEqual(camelRun.endUser("plain").allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
@@ -336,7 +336,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   });
   // Configured as it started (in the background).
   await node.creditsConfigured;
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, "decide:*": 250_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": 1_000_000, "decide:*": 250_000, "guest:*": 1_000_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
 
   const cookie = await signIn(node.url, "eve");
   const call = async (method: string, path: string, json?: unknown, headers: Record<string, string> = { cookie }) => {
@@ -388,6 +388,16 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   const view = await call("GET", `/ops/budget/${user.id}`, undefined, ops);
   assert.equal(view.status, 200, JSON.stringify(view.body));
   assert.deepEqual([view.body.source, view.body.bots.map((bot: any) => [bot.id, bot.spentTodayUsd]), view.body.credit.balanceUsd, view.body.credit.ownUsd], ["camelRun", [["eve-bot", 0.25]], 0, null]);
+  assert.equal(view.body.bots[0].guest, null);
+  await node.directory.upsertBot({ id: "eve-bot", name: "evebot" });
+  assert.equal((await call("GET", "/api/bots/eve-bot")).body.guest, null);
+  await node.db.query("insert into bot_public_servers (bot, guild) values ('eve-bot', 'guest')");
+  fake.endUser(user.id).spent["guest:eve-bot"] = 400_000;
+  const guestView = await call("GET", `/ops/budget/${user.id}`, undefined, ops);
+  assert.deepEqual(guestView.body.bots[0].guest, { usedUsd: 0.4, dailyUsd: 1 });
+  const botView = await call("GET", "/api/bots/eve-bot");
+  assert.equal(botView.status, 200, JSON.stringify(botView.body));
+  assert.deepEqual(botView.body.guest, { usedUsd: 0.4, dailyUsd: 1 });
   const set = await call("POST", "/ops/budget", { user: user.id, usd: 3, author: "test" }, ops);
   assert.equal(set.status, 200, JSON.stringify(set.body));
   assert.deepEqual([fake.endUser(user.id).allowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);
@@ -445,6 +455,8 @@ test("the backfill's buckets, by agent key: camel-builder and workers the builde
     [{ id: "a", key: "camel-builder-1a2b3c4d-300000000000000001", name: "camel-builder" }, "builder"],
     [{ id: "a", key: "bot-worker-dice", name: "bot-worker" }, "builder"],
     [{ id: "a", key: `cb-dice-${hash}`, name: "dice/helper/k" }, "bot:dice"],
+    [{ id: "a", key: `cbg-dice-${hash}`, name: "dice/helper/g:123:chat" }, "guest:dice"],
+    [{ id: "a", key: `cbg-${"b".repeat(128)}-${hash}`, name: "truncated" }, guestBucket("b".repeat(128))],
     [{ id: "a", key: `cb-my-dice-bot-${hash}`, name: "my-dice-bot/helper/k" }, "bot:my-dice-bot"],
     [{ id: "a", key: `cb-dice-${hash}`, name: "dice/preview/helper/k" }, "builder"],
     [{ id: "a", key: "camel-triage", name: "camel-triage" }, "triage"],
@@ -547,4 +559,60 @@ test("SDK credit helpers recognize refusals and run failures with every credit r
     assert.equal(creditRefused(other), false);
     assert.equal(creditStopped(other), false);
   }
+});
+
+
+test("guest allowances and paid limits stay separate from owner budgets", () => {
+  assert.equal(creditsOf().allowances()["guest:*"], 1_000_000);
+  assert.equal(creditsOf({ guestDailyUsd: 0.4 }).allowances()["guest:*"], 400_000);
+  assert.equal(creditsOf({ guestDailyUsd: 0 }).allowances()["guest:*"], 0);
+  assert.equal(creditsOf({ paid: true }).paidSettings().bucketLimits["guest:*"], 0);
+  assert.equal(creditsOf().allowances()["*"], 0);
+  assert.equal(guestBucket("Camel_12-bot"), "guest:Camel_12-bot");
+  assert.equal(guestBucket("b".repeat(94)).length, 100);
+  assert.match(guestBucket("b".repeat(95)), /^guest:sha256:[a-f0-9]{64}$/);
+  assert.notEqual(guestBucket("b".repeat(95)), guestBucket("b".repeat(96)));
+});
+
+test("other-server AI, images, transcription and decision fallback use guest credit; own servers and previews keep theirs", async () => {
+  await db.query("insert into users (id, name, ai_daily_usd) values ('guest-owner', 'Guest owner', 8)");
+  await db.query("insert into app_bots (bot, owner) values ('public-bot', 'guest-owner')");
+  await db.query("insert into bot_public_servers (bot, guild) values ('public-bot', 'other-server')");
+  await creditsOf({ paid: true }).configure();
+  await creditsOf().grant("guest-owner", { key: "guest-test", amount: 10_000_000 });
+  const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1,
+    fetch: async (input, init) => {
+      if (String(input).endsWith("/v1/transcriptions")) {
+        const body = JSON.parse(String(init?.body));
+        assert.deepEqual([body.subject, body.bucket], ["guest-owner", "guest:public-bot"]);
+        return Response.json({ text: "hello", language: "en", durationSeconds: 1, costUsd: 0.001 });
+      }
+      return fetch(input, init);
+    },
+  });
+  const payer = { bot: "public-bot", guild: "other-server" };
+  camelRun.settings.runCostUsd = 0.1;
+  camelRun.settings.decisionCostUsd = 0.01;
+  camelRun.credits.runMs = 0;
+  await ai.run(payer, { prompt: "hello" });
+  assert.deepEqual([camelRun.runs.at(-1).subject, camelRun.runs.at(-1).bucket], ["guest-owner", "guest:public-bot"]);
+  await ai.image(payer, { prompt: "a camel" });
+  assert.equal(camelRun.images.at(-1).bucket, "guest:public-bot");
+  await ai.transcribe(payer, { url: "https://cdn.example/voice.wav" });
+  camelRun.endUser("guest-owner").spent["decide:public-bot"] = 250_000;
+  await ai.decide(payer, { state: "hello", questions: { spam: { type: "noul", instructions: "Spam?" } } });
+  assert.equal(camelRun.decisions.at(-1).bucket, "guest:public-bot");
+  const row = (await db.query("select usd, guest_usd from bot_ai_spend where bot = 'public-bot'")).rows[0];
+  assert.equal(Number(row.usd), Number(row.guest_usd));
+  assert.ok(Number(row.guest_usd) > 0.1);
+  await ai.run({ bot: payer.bot, guild: "owner-server" }, { prompt: "own" });
+  assert.equal(camelRun.runs.at(-1).bucket, "bot:public-bot");
+  await ai.run({ ...payer, preview: { owner: "guest-owner" } }, { prompt: "preview" });
+  assert.equal(camelRun.runs.at(-1).bucket, "builder");
+  camelRun.endUser("guest-owner").spent["guest:public-bot"] = 1_000_000;
+  const balance = camelRun.endUser("guest-owner").balance;
+  await assert.rejects(ai.run(payer, { prompt: "more" }), /used today's AI budget/);
+  assert.equal(camelRun.endUser("guest-owner").balance, balance, "guest AI never takes bought credits");
+  await ai.run({ bot: payer.bot }, { prompt: "DM" });
+  assert.equal(camelRun.runs.at(-1).bucket, "bot:public-bot");
 });

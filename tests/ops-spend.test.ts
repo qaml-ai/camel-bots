@@ -347,6 +347,8 @@ test("spend: each dollar in one kind and the rest other (never below 0: over say
     -- The deleted bot's AI at work (an agent's turn): in use too, as its AI spend is.
     ('b00000000000gone1', 1, 'agent', true, 5, 'n', now() - interval '1 day')`);
 
+  // Guest cost is already part of usd: neither subtract it nor add it twice.
+  await db.query("update bot_ai_spend set guest_usd = usd / 2");
   const report = await spendReport(db, [MIGUEL.id], 7);
   const pick = (row: any) => [row.day, row.camelrun_usd, row.builder_usd, row.previews_usd, row.bots_usd, row.profiler_usd, row.team_usd, row.other_usd, row.over_usd];
   assert.deepEqual(report.rows.map(pick), [

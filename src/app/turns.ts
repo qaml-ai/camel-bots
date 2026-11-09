@@ -11,7 +11,7 @@ import type { AgentEvent, Snowflake } from "../types.ts";
 import { DiscordRest, nameLine, replyLine, type BotDirectory, type DmChat, type DmCounter, type DmSender, type Personas } from "../discord/index.ts";
 import { SERVICE_LIMIT, TURN_LIMITS, dailyLimit, type BotAgents, type PreviewTurn } from "./agents.ts";
 import { botDailyUsd, previewBudgetUsed } from "./ai.ts";
-import { dayRefused, refusedAtStart } from "./credits.ts";
+import { dayRefused, refusedAtStart, guestBucket, botBucket, noteCreditRefusal } from "./credits.ts";
 import { PreviewRest, type PreviewProgress } from "./preview.ts";
 import type { PreviewFiles } from "./preview-files.ts";
 import { CamelRunError, type RequestRecord } from "./camelrun.ts";
@@ -24,6 +24,7 @@ export interface TurnsOptions {
   node: string;
   agents: BotAgents;
   dailyUsd: number;
+  guestDailyUsd?: number;
   /** Run an agent event on its bot's owner (Dispatcher.dispatch). */
   dispatch: (event: AgentEvent) => Promise<Dispatched>;
   /** A bot's Discord REST client: the shared app's, or its own app's. */
@@ -63,6 +64,7 @@ interface TurnRow {
   outcome: TurnEnd | null; created_at: Date; ended_at: Date | null; cost_usd: string | null; preview: PreviewTurn | null; speak?: boolean;
   /** The chain depth of its messages, when a bot's message started it (src/discord/hear-bots.ts); null for 1. */
   chain?: number | null;
+  credit_bucket: string | null;
 }
 
 /** The server of the channel a turn streams into: the event's, or (another channel of the bot's) Discord's answer. */
@@ -372,7 +374,8 @@ export class Turns {
     const { db, dailyUsd } = this.options;
     const { costUsd, ...end } = row.preview
       ? turnEnd(record, Number(row.budget_usd), dailyUsd, previewBudgetUsed(this.options.previewDailyUsd ?? dailyUsd))
-      : turnEnd(record, Number(row.budget_usd), await botDailyUsd(db, row.bot, dailyUsd));
+      : turnEnd(record, Number(row.budget_usd), row.credit_bucket === guestBucket(row.bot) ? this.options.guestDailyUsd ?? 1 : await botDailyUsd(db, row.bot, dailyUsd));
+    if (!row.preview) await noteCreditRefusal(db, row.bot, row.created_at.getTime(), record.outcome?.result ?? record.outcome?.error, row.credit_bucket ?? botBucket(row.bot));
     // camelRun's own words for a failed run (its record's outcome.error, or its result's error and code), which the bot is
     // never told: logged, so operators can read why without camelRun's API.
     const result = record.outcome?.result;
@@ -403,8 +406,8 @@ export class Turns {
           on conflict (owner, day) do update set usd = builder_preview_spend.usd + excluded.usd`, [row.preview.owner, costUsd]);
       } else if (costUsd > 0) {
         await sql.query(`
-          insert into bot_ai_spend (bot, day, usd) values ($1, (now() at time zone 'utc')::date, $2)
-          on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [row.bot, costUsd]);
+          insert into bot_ai_spend (bot, day, usd, guest_usd) values ($1, (now() at time zone 'utc')::date, $2, $3)
+          on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd, guest_usd = bot_ai_spend.guest_usd + excluded.guest_usd`, [row.bot, costUsd, row.credit_bucket === guestBucket(row.bot) ? costUsd : 0]);
       }
       return rows[0] as TurnRow;
     });

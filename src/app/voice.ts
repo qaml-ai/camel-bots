@@ -52,10 +52,14 @@ import {
 import { channelPermissions, type RawOverwrite, type RawRole } from "../discord/reach.ts";
 import { gatewayNodes, registerGateway } from "./gateway-nodes.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type CamelRunRecording, type VoiceSessionInput, type VoiceTrack } from "./camelrun.ts";
-import { BUILDER_BUCKET, botCreditNow, creditRefused, noteCreditRefusal } from "./credits.ts";
+import { isGuestServer } from "./guest-servers.ts";
+import { BUILDER_BUCKET, botBucket, guestBucket, botCreditNow, creditRefused, noteCreditRefusal } from "./credits.ts";
 
 /** A voice call camelRun refused for its end user's credit: the bot's free day used, and no credits behind it. */
 const LISTEN_CREDIT_USED = "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
+const listenCreditUsed = (bucket?: string) => bucket?.startsWith("guest:")
+  ? "This bot has used today's free AI for other servers. Listening comes back at 00:00 UTC. Its owner's servers aren't affected."
+  : LISTEN_CREDIT_USED;
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, recordOptions, RECORDING, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
@@ -133,6 +137,7 @@ interface Call {
   recording?: string | null;
   /** Started with a realtime brain: every call since realtime voice became the only voice (calls before it weren't). */
   realtime?: boolean;
+  credit_bucket?: string | null;
 }
 
 /** What ctx.voice.audio tells: the track playing (where it is), those waiting, the volume, whether it is paused. */
@@ -294,11 +299,12 @@ export class VoiceCalls {
       throw new HostError(`${shared ? "camel's app" : "The bot's Discord app"} lacks ${listed(lacking)} in ${where}, so it can't join. ` +
         `Someone who manages the server can grant ${lacking.length > 1 ? "them" : "it"}: ${grantUrl(app, raw.guild_id, permissions | (speak ? Permissions.SPEAK : 0n))}`);
     }
-    const { credit, out, since } = await botCreditNow(this.#options.db, bot);
+    const bucket = await isGuestServer(db, bot, raw.guild_id) ? guestBucket(bot) : botBucket(bot);
+    const { credit, out, since } = await botCreditNow(db, bot, Date.now(), bucket);
     // Refused for credit today, its owner's credit unchanged since (bot_credit_out): refused as camelRun would, before joining.
     if (out) {
       limitHit("ai_budget", bot, null);
-      throw new HostError(LISTEN_CREDIT_USED);
+      throw new HostError(listenCreditUsed(bucket));
     }
     const realtime = speak ? await this.#realtime(bot, raw.guild_id, profile.name, options.style, wakeWords) : undefined;
     if (realtime) {
@@ -873,7 +879,7 @@ export class VoiceCalls {
     const body: VoiceSessionInput = {
       discord: { guildId: guild, channelId: channel, userId: link.botUserId, sessionId: pending.sessionId, endpoint: pending.server.endpoint, token: pending.server.token },
       subject: request.subject, ...(request.bucket ? { bucket: request.bucket } : {}),
-      context: { bot }, metadata: { botId: bot, app, guild }, ignoreUserIds: ignore,
+      context: { bot }, metadata: { botId: bot, app, guild, bucket: request.bucket ?? botBucket(bot) }, ignoreUserIds: ignore,
       notice: noticeText(request.name, speak, request.records === true),
       ...(options.pauseMs ? { silenceMs: options.pauseMs } : {}), ...(options.language ? { language: options.language } : {}), ...(request.prompt ? { prompt: request.prompt } : {}),
       // Its voice (its code's, else its owner's pick in Settings → Voice) and barge-in.
@@ -910,17 +916,18 @@ export class VoiceCalls {
         console.error(JSON.stringify({ type: "voice_session_refused", bot, app, guild, status: status ?? null, code: code ?? null, error: (error as Error).message.slice(0, 200) }));
         void opsEvent(this.#options.db, "voice_session_refused", bot, { status: status ?? null, code: code ?? null }, this.#options.node);
         if (creditRefused(error)) {
-          if (request.since !== undefined) await noteCreditRefusal(this.#options.db, bot, request.since, error);
+          if (request.since !== undefined) await noteCreditRefusal(this.#options.db, bot, request.since, error, request.bucket);
           limitHit("ai_budget", bot, null);
         }
         else if (status === 429 && code === "VOICE_SESSION_LIMIT") limitHit("voice_sessions", bot, null);
         return fail(status === 409 ? "Another voice session is open for this app in this server; try again in a minute"
           : status === 429 && code === "VOICE_SESSION_LIMIT" ? "camel's voice calls are all in use right now (it holds a few at once across all bots); try again in a few minutes"
-          : status === 402 ? creditRefused(error) ? LISTEN_CREDIT_USED : "The AI service has reached its limit; try again later"
+          : status === 402 ? creditRefused(error) ? listenCreditUsed(request.bucket) : "The AI service has reached its limit; try again later"
           : status === 400 && (code === "TRANSCRIPTION_UNAVAILABLE" || code === "REALTIME_UNAVAILABLE") || status === 404 ? "Voice isn't available right now"
           : "camel couldn't start the voice call; try again");
       }
     }
+    await db.query("insert into voice_session_spend (session, bot, credit_bucket) values ($1, $2, $3) on conflict (session) do update set credit_bucket = excluded.credit_bucket", [session.id, bot, request.bucket ?? botBucket(bot)]);
     try {
       await link.rest.post(`/channels/${session.notice.channelId}/messages`, { body: { content: session.notice.text, allowed_mentions: { parse: [] } } });
     } catch (error) {
@@ -930,8 +937,8 @@ export class VoiceCalls {
     // camelRun says how the bot should be in the channel; it joined as its manifest said, and changes if they differ.
     const talks = session.join ? !session.join.self_mute : speak;
     if (talks !== speak) link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, talks));
-    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, options = $8, realtime = $9, updated_at = now() where app = $1 and guild = $2",
-      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options), Boolean(speak && request.realtime)]);
+    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, options = $8, realtime = $9, credit_bucket = $10, updated_at = now() where app = $1 and guild = $2",
+      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options), Boolean(speak && request.realtime), request.bucket ?? botBucket(bot)]);
     log("voice_joined", { bot, app, guild, channel, session: session.id });
     return { channel, guild };
   }
@@ -1234,7 +1241,7 @@ export class VoiceCalls {
       };
       if (!(await this.#options.accept(`voice:${id}`, [event]))) return;
     } else if (!(await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, 0) on conflict do nothing", [id, call.bot])).rowCount) return;
-    await this.#spent(call.bot, call.session!, Number(data.costUsd) || 0);
+    await this.#spent(call.bot, call.session!, Number(data.costUsd) || 0, call.credit_bucket ?? undefined);
   }
 
   /** Servers an auto-join is being tried in (app:guild), so one person's moves try once at a time. */
@@ -1268,16 +1275,16 @@ export class VoiceCalls {
    * counted on the call (voice_session_spend), so that its end adds only the rest. Nothing once the call has ended: its
    * total had this part already.
    */
-  async #spent(bot: string, session: string, usd: number): Promise<void> {
+  async #spent(bot: string, session: string, usd: number, bucket = botBucket(bot)): Promise<void> {
     if (!(usd > 0)) return;
     await this.#options.db.query(`
       with counted as (
-        insert into voice_session_spend as s (session, bot, counted_usd) values ($2, $1, $3::numeric)
+        insert into voice_session_spend as s (session, bot, counted_usd, credit_bucket) values ($2, $1, $3::numeric, $4)
         on conflict (session) do update set counted_usd = s.counted_usd + excluded.counted_usd, updated_at = now() where s.total_usd is null
-        returning s.bot
+        returning s.bot, s.credit_bucket
       )
-      insert into bot_ai_spend (bot, day, usd) select bot, (now() at time zone 'utc')::date, $3::numeric from counted
-      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, session, usd]);
+      insert into bot_ai_spend (bot, day, usd, guest_usd) select bot, (now() at time zone 'utc')::date, $3::numeric, case when credit_bucket like 'guest:%' then $3::numeric else 0 end from counted
+      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd, guest_usd = bot_ai_spend.guest_usd + excluded.guest_usd`, [bot, session, usd, bucket]);
   }
 
   /**
@@ -1287,16 +1294,16 @@ export class VoiceCalls {
    * The rest goes on the day the call ended, so a call that crossed midnight UTC puts its earlier day's part on the next
    * (a call lasts 4 hours at most, camelRun's maxMinutes, and the bot's day ends it on `budget`).
    */
-  async #spentRest(bot: string, session: string, total: number): Promise<void> {
+  async #spentRest(bot: string, session: string, total: number, bucket = botBucket(bot)): Promise<void> {
     if (!(total > 0)) return;
     await this.#options.db.query(`
       with ended as (
-        insert into voice_session_spend as s (session, bot, total_usd) values ($2, $1, $3::numeric)
+        insert into voice_session_spend as s (session, bot, total_usd, credit_bucket) values ($2, $1, $3::numeric, $4)
         on conflict (session) do update set total_usd = excluded.total_usd, updated_at = now() where s.total_usd is null
-        returning s.bot, greatest(s.total_usd - s.counted_usd, 0) as rest
+        returning s.bot, s.credit_bucket, greatest(s.total_usd - s.counted_usd, 0) as rest
       )
-      insert into bot_ai_spend (bot, day, usd) select bot, (now() at time zone 'utc')::date, rest from ended where rest > 0
-      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd`, [bot, session, total]);
+      insert into bot_ai_spend (bot, day, usd, guest_usd) select bot, (now() at time zone 'utc')::date, rest, case when credit_bucket like 'guest:%' then rest else 0 end from ended where rest > 0
+      on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd, guest_usd = bot_ai_spend.guest_usd + excluded.guest_usd`, [bot, session, total, bucket]);
   }
 
   /**
@@ -1313,7 +1320,7 @@ export class VoiceCalls {
     if (!(usd > 0)) return;
     const counted = await db.query("insert into voice_speech_costs (event_id, bot, usd) values ($1, $2, $3) on conflict do nothing", [id, bot, usd]);
     if (!counted.rowCount) return;
-    await this.#spent(bot, data.session, usd);
+    await this.#spent(bot, data.session, usd, call?.credit_bucket ?? data.metadata?.bucket);
   }
 
   /**
@@ -1365,9 +1372,9 @@ export class VoiceCalls {
     const bot = call?.bot ?? (data.metadata?.botId === undefined ? null : String(data.metadata.botId));
     if (bot && typeof data.session === "string") {
       await this.#options.db.query(`
-        insert into voice_sessions_ended (session, bot, guild, reason, started_at, ended_at, utterances, speech_seconds, cost_usd)
-        values ($1, $2, $3, $4, to_timestamp($5 / 1000.0), to_timestamp($6 / 1000.0), $7, $8, $9) on conflict do nothing`,
-      [data.session, bot, String(data.guildId ?? call?.guild ?? ""), reason, Number(data.startedAt) || null, Number(data.endedAt) || Date.now(), Number(data.utterances) || 0, Number(data.speechSeconds) || 0, Number(data.costUsd) || 0])
+        insert into voice_sessions_ended (session, bot, guild, reason, started_at, ended_at, utterances, speech_seconds, cost_usd, credit_bucket)
+        values ($1, $2, $3, $4, to_timestamp($5 / 1000.0), to_timestamp($6 / 1000.0), $7, $8, $9, $10) on conflict do nothing`,
+      [data.session, bot, String(data.guildId ?? call?.guild ?? ""), reason, Number(data.startedAt) || null, Number(data.endedAt) || Date.now(), Number(data.utterances) || 0, Number(data.speechSeconds) || 0, Number(data.costUsd) || 0, call?.credit_bucket ?? data.metadata?.bucket ?? botBucket(bot)])
         .then(() => this.#options.db.query("delete from voice_turns where asked_at < now() - interval '30 days'"))
         .then(() => this.#options.db.query("delete from voice_sessions_ended where ended_at < now() - interval '30 days'"))
         .then(() => this.#options.db.query("delete from voice_session_spend where updated_at < now() - interval '30 days'"))
@@ -1377,7 +1384,7 @@ export class VoiceCalls {
         .then(() => this.#options.db.query("delete from voice_recordings where expires_at < now()"))
         .catch(error => console.error(JSON.stringify({ type: "voice_session_record_failed", bot, error: (error as Error).message })));
       // The rest of its cost on the bot's day: a failure fails the webhook, and camelRun's retry adds it (once).
-      await this.#spentRest(bot, data.session, Number(data.costUsd) || 0);
+      await this.#spentRest(bot, data.session, Number(data.costUsd) || 0, call?.credit_bucket ?? data.metadata?.bucket);
     }
     if (!call) return;
     const failure = call.speak && call.realtime ? realtimeFailure(data, call.options?.voiceProvider) : null;
