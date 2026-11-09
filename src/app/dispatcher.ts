@@ -14,6 +14,7 @@ import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/b
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
+import { storeGroup } from "../storage/store.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
@@ -130,8 +131,13 @@ export function moderationWaitAllowed(waiting: number, background: number): numb
   return waiting > background ? 0 : waiting >= BACKLOGGED ? BACKLOGGED_RATE_WAIT_MS : Infinity;
 }
 
+/** A forward to the owner that got no good answer: refused there, or ownership moved under it. It may not have run. */
+class ForwardFailed extends Error {}
 /** The owner a forward went to is draining or gone: worth asking again where the bot is. */
-class OwnerAway extends Error {}
+class OwnerAway extends ForwardFailed {}
+
+/** How long a failed forward of a preview's read waits before its one more try (previewQueryAnswer). */
+export const PREVIEW_QUERY_RETRY_MS = 500;
 
 export interface DispatcherOptions {
   publicUrl?: string;
@@ -182,6 +188,8 @@ export interface DispatcherOptions {
   testServers?: TestServerCounter;
   /** People's DMs with the shared app (src/discord/dm-chat.ts): its bots' buttons there, and their name line's "can't read replies". */
   dmChat?: DmChat;
+  /** How long a preview's read waits before its one more try (PREVIEW_QUERY_RETRY_MS; tests shorten it). */
+  previewQueryRetryMs?: number;
   /** How long a forward waits for a draining or gone owner (FORWARD_WAIT_MS; tests shorten it). */
   forwardWaitMs?: number;
   pool?: CodeExecutor;
@@ -283,6 +291,16 @@ export function commitReason(error: unknown): "code" | "host" {
   const code = (error as { code?: unknown })?.code;
   if (code === "quota" || code === "timeout" || code === "refused") return "code";
   return typeof code === "string" && code.startsWith("ERR_SQLITE") ? "code" : "host";
+}
+
+/**
+ * Whether a failed alarm fires again (Schedules.retry) rather than being deleted: it failed on the platform's side, not
+ * in the bot's code. Reason "host" is the sandbox or host failing, or the event's writes not saved for a reason of
+ * ours (`commitReason`); `platform` is a host call Postgres refused (EventOutcome.platform). Out of CPU, time or
+ * memory, and the bot's own errors, are the bot's: running those again would fail again.
+ */
+export function alarmRetried(outcome: EventOutcome): boolean {
+  return !outcome.ok && (outcome.reason === "host" || outcome.platform === true);
 }
 
 /** A tool event's limits: its tool's `timeoutMs` (30 s by default) and `cpuMs`, within an event's maximums. */
@@ -519,7 +537,20 @@ export class Dispatcher {
    * previewQuery's answer, the statement's own error (no such column, a syntax error) as data: on another node, it is
    * the asker's mistake to show as such, not a failed forward (an HTTP 500 there).
    */
-  previewQueryAnswer(request: PreviewQueryRequest, hops = 0): Promise<PreviewQueryResult | { error: string }> {
+  async previewQueryAnswer(request: PreviewQueryRequest, hops = 0): Promise<PreviewQueryResult | { error: string }> {
+    // A read, safe to ask twice: where it was first asked, a forward that failed (the owner gone or draining past the
+    // wait, a node on the way answering 500 as ownership moved in a deploy) is tried once more, shortly, from where the
+    // store is now. A timeout is not: the wait was spent. 8 of these were 500s on 2026-11-09, all inside deploys.
+    try { return await this.previewQueryOnOwner(request, hops); }
+    catch (error) {
+      if (hops > 0 || !(error instanceof ForwardFailed)) throw error;
+      console.log(JSON.stringify({ type: "forward_retry", id: request.store, path: "/internal/preview-query", reason: error.message.slice(0, 200) }));
+      await new Promise(resolve => setTimeout(resolve, this.options.previewQueryRetryMs ?? PREVIEW_QUERY_RETRY_MS));
+      return this.previewQueryOnOwner(request, hops);
+    }
+  }
+
+  private previewQueryOnOwner(request: PreviewQueryRequest, hops: number): Promise<PreviewQueryResult | { error: string }> {
     return this.onOwner(request.store, hops, async () => {
       const database = await this.options.store.open(request.store);
       // With a deadline (a live bot's, read for check), it waits as background work and leaves the line at the deadline.
@@ -543,10 +574,45 @@ export class Dispatcher {
     const { rows } = await this.options.db.query<{ bot: string }>(
       "select bot from bot_owners where starts_with(bot, $1 || '--preview-') and bot !~ '--g[0-9]+$'", [id]);
     for (const row of rows) await this.destroy(row.bot);
-    return this.onOwner(id, hops, () => this.options.store.destroy(id), "/internal/destroy", { id }, async () => undefined);
+    return this.onOwner(id, hops, () => this.destroyHere(id), "/internal/destroy", { id }, async () => undefined);
   }
 
-  /** A consistent copy of a bot's live database, read on its owner. */
+  /**
+   * One server's database (`…--g<guild>`: a preview's, reset on its own) is deleted in its bot's storage turn, as an
+   * event of that bot or preview generation runs in it: never under a running event, which would write to a database
+   * that is gone, nor between an event's migrations and its handler. A whole bot's or generation's goes at once: it is
+   * never opened again.
+   */
+  private async destroyHere(id: string): Promise<void> {
+    const group = storeGroup(id);
+    if (group === id) return this.options.store.destroy(id);
+    const queue = this.storageQueue(group);
+    queue.users++;
+    let release: (() => void) | undefined;
+    try {
+      release = await queue.enter("interactive");
+      await this.options.store.destroy(id);
+    } finally {
+      queue.users--;
+      if (release) this.releaseStorageQueue(group, queue, release);
+      else if (!queue.users && !queue.queued && this.storageTurns.get(group) === queue) this.storageTurns.delete(group);
+    }
+  }
+
+  /** The servers that have a database of the bot's (per-server storage), by id. */
+  async serverDatabases(bot: string): Promise<string[]> {
+    const { rows } = await this.options.db.query<{ bot: string }>("select bot from bot_owners where starts_with(bot, $1 || '--g') order by bot", [bot]);
+    return rows.map(row => row.bot.slice(bot.length + 3)).filter(isSnowflake);
+  }
+
+  /** A consistent copy of one server's database of the bot's, read on its owner; null when that server has none (opening it would make one). */
+  async exportServerDatabase(bot: string, guild: string): Promise<ArrayBuffer | null> {
+    if (!isSnowflake(guild)) return null;
+    const { rowCount } = await this.options.db.query("select 1 from bot_owners where bot = $1", [`${bot}--g${guild}`]);
+    return rowCount ? this.exportDatabase(`${bot}--g${guild}`) : null;
+  }
+
+  /** A consistent copy of a bot's live database (its shared one, with per-server storage), read on its owner. */
   exportDatabase(bot: string, hops = 0): Promise<ArrayBuffer> {
     return this.onOwner(bot, hops, async () => {
       const database = await this.options.store.open(bot);
@@ -585,7 +651,7 @@ export class Dispatcher {
   }
 
   private async remote<T>(node: string, path: string, payload: object, hops: number, read: (response: Response) => Promise<T>, place?: Place): Promise<T> {
-    if (hops >= MAX_HOPS) throw new Error(`ownership kept moving while this was forwarded`);
+    if (hops >= MAX_HOPS) throw new ForwardFailed(`ownership kept moving while this was forwarded`);
     const { rows } = await this.options.db.query("select url from app_nodes where node = $1", [node]);
     if (!rows[0]) throw new Error(`node ${node} has no internal address`);
     let response: Response;
@@ -608,7 +674,7 @@ export class Dispatcher {
     if (!response.ok) {
       const text = (await response.text()).slice(0, 200);
       // A draining node answers 503 "draining" until it lets its bots go.
-      throw new (response.status === 503 ? OwnerAway : Error)(`forwarding to ${node} failed: ${response.status} ${text}`);
+      throw new (response.status === 503 ? OwnerAway : ForwardFailed)(`forwarding to ${node} failed: ${response.status} ${text}`);
     }
     return read(response);
   }
@@ -830,10 +896,14 @@ export class Dispatcher {
     const moderationWaitMs = () => moderationWaitAllowed(backlog.backlog, backlog.waitingIn("background"));
     const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
-    // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again.
+    // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again. One whose
+    // handler failed on the platform's side (the sandbox or host, its writes not saved by us, Postgres refusing a host
+    // call's statement) is kept to fire again instead (Schedules.retry): the bot's own failure deletes it, as before.
     if (event.kind === "schedule" && !(await schedules.take(event))) return { ran: false, reason: "the alarm was cancelled, replaced or claimed again" };
-    const done = async () => {
-      if (event.kind === "schedule") await schedules.done(event).catch(error => console.error(JSON.stringify({ type: "alarm_done_failed", bot: event.bot, error: (error as Error).message })));
+    const done = async (failed?: EventOutcome) => {
+      if (event.kind !== "schedule") return;
+      const settle = failed && alarmRetried(failed) ? schedules.retry(event) : schedules.done(event);
+      await settle.catch(error => console.error(JSON.stringify({ type: "alarm_done_failed", bot: event.bot, error: (error as Error).message })));
     };
     // Whether it started an agent turn: as good as acting (bot_events.acted), though the turn's answer comes later.
     let startedTurn = false;
@@ -996,7 +1066,7 @@ export class Dispatcher {
       } catch (error) { console.error(JSON.stringify({ type: "delivery_record_failed", bot: event.bot, error: (error as Error).message })); }
     }
     if (hostLogs.length) outcome = { ...outcome, logs: [...outcome.logs, ...hostLogs].sort((a, b) => a.at - b.at) };
-    await done();
+    await done(outcome);
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     const acted = discord.acted || startedTurn || joinedVoice;
     // A page's reads come at page-load and refresh rates: only a failed one is recorded, as every method call is.

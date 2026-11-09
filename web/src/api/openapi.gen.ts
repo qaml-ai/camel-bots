@@ -1769,7 +1769,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The bot's live SQLite database */
+        /** The bot's live data: its SQLite database, or with per-server storage a zip of shared.sqlite and servers/<guild>.sqlite (413 export_too_large past 16 GB) */
         get: operations["getApiBotsBy_idExport"];
         put?: never;
         post?: never;
@@ -8480,6 +8480,7 @@ export interface operations {
                 };
                 content: {
                     "application/vnd.sqlite3": string;
+                    "application/zip": string;
                 };
             };
             /** @description An error */

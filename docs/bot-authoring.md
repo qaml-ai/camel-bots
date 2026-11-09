@@ -1,13 +1,13 @@
 # Writing a bot
 
-Per-server setup (channels, roles): `manifest.config` (`ctx.config`), set by admins in Settings; no setup commands or hard-coded ids (`read_guide` storage). Web pages: `read_guide` pages.
+Per-server setup (channels, roles): `manifest.config` (`ctx.config`), set by admins in Settings; no setup commands or fixed ids (`read_guide` storage). Web pages: `read_guide` pages.
 
 ## The API
 
-Every bot has its own SQLite database (`ctx.sql`) and JSON key-value store (`ctx.kv`): `read_guide` storage.
-Values go in `?` parameters, never in the text. Await each call before the next: they run one at a time.
-`ctx.commandPrefix` is the bot's name on the shared app ("mochi" for `/mochi end`), or "" on its own app (`/end`).
-AI errors' `error.limit === "day"` means today's budget is used up (`read_guide` ai).
+A bot has a SQLite database (`ctx.sql`) and key-value store (`ctx.kv`): `read_guide` storage; a new multi-server bot: `read_guide` server-data.
+Values go in `?` parameters, not the text. Await each call: they run one at a time.
+`ctx.commandPrefix`: the bot's name on the shared app ("mochi" for `/mochi end`), "" on its own app (`/end`).
+AI errors' `error.limit === "day"`: today's budget is used up (`read_guide` ai).
 
 ## How events and your writes fit together
 

@@ -42,7 +42,7 @@ import { raisedText, safetyLimitsChanged, safetyLimitsFrom, safetyLimitsProblem,
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
-import { zip } from "./zip.ts";
+import { ExportTooLarge, exportBotData } from "../app/export.ts";
 import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
@@ -57,7 +57,8 @@ import { keepDeletedBot } from "../ops/activity.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { joinOptions, namedBy } from "../app/voice-options.ts";
 import type { VoiceCalls } from "../app/voice.ts";
-import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
+import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
+import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
 import { compilePages } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
@@ -71,6 +72,8 @@ export const ENTRY = "bot.ts";
 export const CAPABILITIES = ["channels", "history", "moderation", "roles", "messages", "manageChannels", "manageRoles", "reactions", "members", "presence", "edits", "voice", "boosts", "audit", "invites", "listen", "speak", "playAudio", "recordVoice", "joinServers", "mentionEveryone", "mentionRoles", "moveMembers", "robloxRanks", "erlcCommands", "manageExpressions", "pins", "scheduledEvents", "manageEvents"] as const;
 /** A preview's event happens here: no guild or channel of Discord's, but ids that read like Discord's. */
 export const PREVIEW_GUILD = "100000000000000000";
+/** What preview_data and reset_test_data answer when asked for a server's or the shared database of a bot with one database. */
+export const NOT_SERVER_STORAGE = "This bot has one database (its manifest has no storage: \"server\"): leave out server and shared";
 export const PREVIEW_CHANNEL = "100000000000000001";
 /** The test channel's other channel, to try what a bot does across channels. */
 export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "100000000000000002" });
@@ -2367,10 +2370,21 @@ export class Bots {
   /**
    * The bot's test data: its tables (columns, how many rows) without `sql`; with it, what a read-only statement
    * (SELECT or WITH) finds, run on its owner in an event that is rolled back, so nothing it does is kept.
+   * `where` (camel-builder's preview_data) picks a database of a bot with per-server storage: one server's
+   * (`server`), else the shared one, whose table list then names the servers that have test data (`servers`).
    */
-  async previewData(user: string, bot: string, sql?: string): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }> } | PreviewQueryResult> {
+  async previewData(user: string, bot: string, sql?: string, where?: { server?: string; shared?: boolean; draft?: Draft }): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }>; servers?: string[] } | PreviewQueryResult> {
     const { previewGeneration } = await this.worked(user, bot);
-    const store = previewStore(bot, previewGeneration);
+    const root = previewStore(bot, previewGeneration);
+    if (where?.server !== undefined && where.shared) throw badRequest("server or shared, not both");
+    const servers = where ? await this.previewServers(root) : [];
+    if (where?.shared && !servers.length) await this.serverStorage(bot, where.draft);
+    const store = where?.server === undefined ? root : await this.previewServerStore(bot, root, where.server, servers, where);
+    // A server with no test data yet has no database: say so, without making one.
+    if (store === null) {
+      if (sql !== undefined) throw badRequest(`Server ${where!.server} has no test data yet: preview an event there first`);
+      return { tables: [], servers };
+    }
     const query = (text: string) => this.deps.dispatcher.previewQuery({ store, sql: text }).catch(error => {
       throw new ApiError(400, "query_failed", `The query failed: ${(error as Error).message}`);
     });
@@ -2383,10 +2397,31 @@ export class Bots {
     const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_camel\\_%' escape '\\' order by m.name, p.cid`);
     const tables = new Map<string, Array<{ name: string; type: string }>>();
     for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
-    if (!tables.size) return { tables: [] };
+    const listed = store === root && servers.length ? { servers } : {};
+    if (!tables.size) return { tables: [], ...listed };
     const counts = await query([...tables.keys()].map(name => `select '${name.replace(/'/g, "''")}' as tbl, count(*) as n from "${name.replace(/"/g, '""')}"`).join(" union all "));
     const rows = new Map(counts.rows.map(([table, count]) => [String(table), Number(count)]));
-    return { tables: [...tables].map(([name, cols]) => ({ name, columns: cols, rows: rows.get(name) ?? 0 })) };
+    return { tables: [...tables].map(([name, cols]) => ({ name, columns: cols, rows: rows.get(name) ?? 0 })), ...listed };
+  }
+
+  /** The servers with a database under a preview generation's store (per-server storage), by id. */
+  private async previewServers(root: string): Promise<string[]> {
+    const { rows } = await this.deps.db.query<{ bot: string }>("select bot from bot_owners where starts_with(bot, $1 || '--g') order by bot", [root]);
+    return rows.map(row => row.bot.slice(root.length + 3)).filter(isSnowflake);
+  }
+
+  /** Refuses a bot whose code (the draft, else the saved code) doesn't have `storage: "server"`; code that doesn't build is let through. */
+  private async serverStorage(bot: string, draft?: Draft): Promise<void> {
+    const bundled = draft?.problems.length ? null : await this.bundle(bot, draft?.files).catch(() => null);
+    if (bundled?.ok && bundled.manifest.storage !== "server") throw badRequest(NOT_SERVER_STORAGE);
+  }
+
+  /** A server's database under a preview generation's store: its id, or null when that server has no test data yet. */
+  private async previewServerStore(bot: string, root: string, server: string, servers: string[], where: { draft?: Draft }): Promise<string | null> {
+    if (!isSnowflake(server)) throw badRequest("server: a server's id");
+    if (servers.includes(server)) return `${root}--g${server}`;
+    await this.serverStorage(bot, where.draft);
+    return null;
   }
 
   /** A file for the bot's test channel, to attach to a message there (its id), kept a week. */
@@ -2463,6 +2498,21 @@ export class Bots {
   async previewRuns(user: string, bot: string, after: number, options: { waitMs?: number; signal?: AbortSignal } = {}) {
     await this.worked(user, bot);
     return this.runs.since(bot, after, options);
+  }
+
+  /**
+   * One server's test data of a bot with per-server storage, emptied: its database in this preview generation is
+   * deleted (the next preview there starts from its migrations), with the schedules and alarms set there. The shared
+   * database, the other servers' and everything else of the generation stay.
+   */
+  async resetPreviewServer(user: string, bot: string, server: string, draft?: Draft): Promise<{ reset: boolean }> {
+    const { previewGeneration } = await this.worked(user, bot);
+    const root = previewStore(bot, previewGeneration);
+    const store = await this.previewServerStore(bot, root, server, await this.previewServers(root), { draft });
+    if (store === null) return { reset: false };
+    await this.deps.dispatcher.destroy(store);
+    await this.deps.db.query("delete from preview_schedules where bot = $1 and generation = $2 and guild = $3", [bot, previewGeneration, server]);
+    return { reset: true };
   }
 
   /** A fresh preview database: later previews start from an empty one. The reset shows in the test channel. */
@@ -3268,6 +3318,15 @@ export class Bots {
   }
 
   exportDatabase(bot: string) { return this.deps.dispatcher.exportDatabase(bot); }
+
+  /** The bot's live data to download: its SQLite file, or with per-server storage a zip of them (exportBotData). */
+  async exportData(bot: string) {
+    try { return await exportBotData(this.deps.dispatcher, this.deps.db, bot); }
+    catch (error) {
+      if (error instanceof ExportTooLarge) throw new ApiError(413, "export_too_large", error.message);
+      throw error;
+    }
+  }
 }
 
 /** A Discord-side refusal as the API's error: an app's own error, an unusable app, a name or manifest that won't do. */

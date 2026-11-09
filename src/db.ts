@@ -74,6 +74,18 @@ export function connectionLost(error: unknown): boolean {
 }
 
 /**
+ * Whether an error is Postgres refusing a statement for a reason of ours (pg's DatabaseError: a five-character
+ * SQLSTATE and a severity): a constraint an upsert names that is gone, a deadlock, a full disk, a missing column. Not
+ * the two classes a value can cause, which a bot's input reaches through a host call: 22 (data exception: a NUL in
+ * text or jsonb, a number out of range) and 23 (integrity: a check or key its value breaks). Those are the caller's.
+ */
+export function postgresError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { code, severity } = error as { code?: unknown; severity?: unknown };
+  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) && typeof severity === "string" && !code.startsWith("22") && !code.startsWith("23");
+}
+
+/**
  * `work`, asked again when the database connection failed (`connectionLost`): up to `delaysMs.length` more times,
  * each after its delay, from half to all of it (jittered, so nodes don't come back in step). Only for work that is
  * safe to do twice: reads, and writes that set what they set again.

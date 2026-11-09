@@ -756,7 +756,7 @@ function MoreRow({ bot }: { bot: Bot }) {
               <span className="text-[13px] text-muted-foreground"><T source={"A copy of everything"} /> {bot.name}  <T source={"has saved."} /></span>
             </div>
             <Button asChild variant="grey" className={small}>
-              <a href={api.exportUrl(bot.id)} download={`${bot.name}.sqlite`}>
+              <a href={api.exportUrl(bot.id)} download>
                 <Download aria-hidden />
                  <T source={"Download"} /></a>
             </Button>
@@ -823,7 +823,7 @@ function DeleteDialog({ bot, open, onOpenChange }: { bot: Bot; open: boolean; on
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted px-3 py-2.5">
           <span className="text-[13px] text-muted-foreground"><T source={"Want to keep its data?"} /></span>
           <Button asChild variant="grey" className={small}>
-            <a href={api.exportUrl(bot.id)} download={`${bot.name}.sqlite`}>
+            <a href={api.exportUrl(bot.id)} download>
                <T source={"Download a copy first"} /></a>
           </Button>
         </div>

@@ -5,6 +5,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -201,6 +202,89 @@ test("replayEvents: missing tables and columns reproduce on the copied schema, r
   }
 });
 
+// Per-server storage (docs/design/server-storage.md): each event in its server's copy, the shared copy as ctx.shared,
+// and the version's migrations applied to each before the handler, as live.
+const SCORES = "create table scores (id integer primary key, user text not null)";
+const TOTALS = "create table totals (n integer not null)";
+const G1 = "100000000000000002", G2 = "100000000000000007";
+const SERVER_BOT = (fixed = false, storage = true) => `export const manifest = { ${storage ? 'storage: "server", ' : ""}commands: [{ name: "stats", description: "Show stats" }],
+  migrations: [${JSON.stringify(SCORES)}${fixed ? ', "alter table scores add column points integer"' : ""}], sharedMigrations: [${JSON.stringify(TOTALS)}] };
+export default { async command(event, ctx) {
+  if (!event.guild) {
+    await ctx.sql.exec("insert into totals (n) values (0)");
+    let server = true;
+    try { await ctx.sql.query("select 1 from scores"); } catch { server = false; }
+    if (server) throw new Error("a server's table in the shared database");
+    return;
+  }
+  const rows = await ctx.sql.query("select count(*) as n from scores");
+  if (rows[0].n !== (event.guild === "${G1}" ? 3 : 0)) throw new Error("another server's data: " + rows[0].n);
+  await ctx.sql.exec("insert into scores (user) values ('new')");
+  await ctx.shared.sql.exec("insert into totals (n) values (?)", rows[0].n);
+  const totals = await ctx.shared.sql.query("select count(*) as n from totals");
+  if (totals[0].n !== 2) throw new Error("shared rows: " + totals[0].n);
+  await ctx.sql.query("select points from scores");
+} };`;
+/** A database file as a live one is after `migrations` were applied (recorded in _camel_migrations), with `rows` run after. */
+function migrated(migrations: string[], rows: string[] = []): Uint8Array {
+  const dir = mkdtempSync(join(tmpdir(), "heal-test-"));
+  try {
+    const db = new DatabaseSync(join(dir, "bot.sqlite"));
+    db.exec("create table _camel_migrations (id integer primary key, checksum text not null)");
+    migrations.forEach((sql, id) => { db.exec(sql); db.prepare("insert into _camel_migrations (id, checksum) values (?, ?)").run(id, createHash("sha256").update(sql).digest("hex")); });
+    for (const sql of rows) db.exec(sql);
+    db.close();
+    return new Uint8Array(readFileSync(join(dir, "bot.sqlite")));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const serverData = (): { database: Uint8Array; servers: Record<string, Uint8Array> } => ({
+  database: migrated([TOTALS], ["insert into totals (n) values (9)"]),
+  servers: { [G1]: migrated([SCORES], ["insert into scores (user) values ('a'), ('b'), ('c')"]) },
+});
+
+test("replayEvents: per-server storage runs each event in its server's copy with the shared copy beside it, migrated as live", { skip }, async () => {
+  const live = await bundleBot({ "bot.ts": SERVER_BOT() }, "bot.ts", { pool });
+  const fixed = await bundleBot({ "bot.ts": SERVER_BOT(true) }, "bot.ts", { pool });
+  // A server with a copy, the same again (its writes and the shared ones were rolled back), a server with no database
+  // yet (empty, then the migrations), and an event with no server (the shared database as ctx.sql).
+  const events = [G1, G1, G2, null].map((guild, index) => ({ id: String(index + 1), payload: capturePayload({ ...command(`50000000000000001${index}`, 1), guild }) }));
+  const data = serverData(), asked: string[] = [];
+  const input = { bot: "b-servers", events, database: data.database, server: async (guild: string) => { asked.push(guild); return data.servers[guild] ?? null; }, pool, workers };
+  const old = await replayEvents({ ...input, ...live });
+  assert.deepEqual(asked, [G1, G2], "a server's copy is read when its events are reached, once for those in a row");
+  assert.deepEqual(old.map(run => [run.event, run.ok, run.kind]), [["1", false, "state:sql_schema"], ["2", false, "state:sql_schema"], ["3", false, "state:sql_schema"], ["4", true, undefined]], JSON.stringify(old));
+  assert.match(old[0].error!, /no such column: points/);
+  // The fix appends a migration: each server's copy gets it before the handler, and nothing of it is kept.
+  const repaired = await replayEvents({ ...input, ...fixed });
+  assert.deepEqual(repaired.map(run => run.ok), [true, true, true, true], JSON.stringify(repaired));
+  assert.deepEqual((await replayEvents({ ...input, ...live })).map(run => run.ok), [false, false, false, true], "the copies are unchanged");
+  // An applied migration edited: the event fails before its handler, as live records it.
+  const edited = await bundleBot({ "bot.ts": SERVER_BOT().replace("user text not null", "user text") }, "bot.ts", { pool });
+  const broken = await replayEvents({ ...input, ...edited });
+  assert.equal(broken[0].ok, false);
+  assert.match(broken[0].error!, new RegExp(`^Database migration failed \\(${G1}\\): Storage migration failed: Migration 1 changed after it was applied`));
+  assert.equal(broken[3].ok, true, "the shared database's migrations are unchanged");
+  // The shared list omitted after it was applied fails a server's event too, as live.
+  const omitted = await bundleBot({ "bot.ts": SERVER_BOT().replace(/, sharedMigrations: \[[^\]]*\]/, "") }, "bot.ts", { pool });
+  assert.match((await replayEvents({ ...input, ...omitted }))[0].error!, /^Database migration failed \(shared\): Storage migration failed: Migrations are append-only/);
+});
+
+test("replayEvents: a bot with one database gets its migrations when it declares them, and runs as before when it doesn't", { skip }, async () => {
+  const source = (migrations: string) => `export const manifest = { commands: [{ name: "stats", description: "Show stats" }]${migrations} };
+  export default { async command(event, ctx) {
+    await ctx.sql.query("select count(*) from feeds");
+    const rows = await ctx.sql.query("select count(*) as n from scores");
+    if (rows[0].n !== 3) throw new Error("lost existing data");
+  } };`;
+  const events = ["1", "2"].map(id => ({ id, payload: capturePayload(command(id, 1)) }));
+  const input = { bot: "b-one", events, database: database(3), server: async () => { throw new Error("a bot with one database has no server copies"); }, pool, workers };
+  const without = await bundleBot({ "bot.ts": source("") }, "bot.ts", { pool });
+  assert.deepEqual((await replayEvents({ ...input, ...without })).map(run => run.kind), ["state:sql_schema", "state:sql_schema"]);
+  const declared = await bundleBot({ "bot.ts": source(', migrations: ["create table feeds (id integer primary key)"]') }, "bot.ts", { pool });
+  assert.deepEqual((await replayEvents({ ...input, ...declared })).map(run => run.ok), [true, true]);
+  assert.deepEqual((await replayEvents({ ...input, ...without })).map(run => run.ok), [false, false], "the copy is unchanged");
+});
+
 const bundle = async (files: Record<string, string>) => {
   try { return { ok: true as const, ...await bundleBot(Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md"))), "bot.ts", { pool }) }; }
   catch (error) { if (error instanceof BundleError) return { ok: false as const, problems: error.problems }; throw error; }
@@ -342,6 +426,35 @@ test("Healer: missing schema is attempted and verified only against an exported 
     else assert.equal(row.reason, "export unavailable");
     assert.match(fake.prompts[0].text, /create table if not exists/);
     assert.equal(fake.removed.length, 1);
+    await drop(bot);
+  }
+  await db.query("delete from heal_attempts");
+});
+
+test("Healer: per-server storage replays against each event's server's copy; a fix that switches storage mode is refused", { skip }, async () => {
+  for (const switched of [false, true]) {
+    const bot = `b-server-${switched}`;
+    await seed(bot, 2);
+    const live = await bundleBot({ "bot.ts": SERVER_BOT() }, "bot.ts", { pool });
+    await db.query("update bot_versions set script = $2, manifest = $3 where bot = $1", [bot, live.script, JSON.stringify(live.manifest)]);
+    await db.query("update bot_events set error = 'Error: no such column: points' where bot = $1 and not ok", [bot]);
+    const fake = fakeWorker(() => ({ "bot.ts": SERVER_BOT(true, !switched) }));
+    const asked: string[] = [];
+    const data = serverData();
+    const healer = new Healer({ db, mode: "shadow", bundle, check, pool, workers, ...POLL, ...fake.options, sources: async () => ({ "bot.ts": SERVER_BOT() }),
+      exportDatabase: async () => data.database, exportServerDatabase: async (_bot, guild) => { asked.push(guild); return data.servers[guild] ?? null; } });
+    assert.equal((await healer.round()).attempted, 1);
+    const { rows: [row] } = await db.query("select state, kind, reason, replay from heal_attempts where bot = $1", [bot]);
+    assert.equal(row.kind, "state:sql_schema");
+    if (switched) {
+      assert.deepEqual([row.state, row.reason], ["fix_failed", "the fix changes manifest.storage, which would leave the bot's data behind"]);
+      assert.deepEqual(asked, [], "nothing was replayed");
+    } else {
+      assert.equal(row.state, "verified", row.reason);
+      assert.deepEqual(asked, [G1], "the seeded events' server, once");
+      assert.equal(row.replay.failedOld.length, 2);
+      assert.ok(row.replay.failedNew.every((run: ReplayRun) => run.ok) && row.replay.successNew.every((run: ReplayRun) => run.ok), JSON.stringify(row.replay));
+    }
     await drop(bot);
   }
   await db.query("delete from heal_attempts");

@@ -334,14 +334,15 @@ test("Settings on Camel's app: its app, name, picture, and pause, download or de
 
   // Pause, download or delete.
   await panel.getByRole("button", { name: "Pause, download or delete" }).click();
-  await expect(panel.getByRole("link", { name: "Download" })).toHaveAttribute("download", "mochi-two.sqlite");
+  // The file is named by the response: its .sqlite, or a .zip with per-server storage.
+  await expect(panel.getByRole("link", { name: "Download" })).toHaveAttribute("download", "");
   await panel.getByRole("switch", { name: "Pause" }).click();
   await expect(page.getByText("mochi-two is paused", { exact: true })).toBeVisible();
   await expect(page.getByText("mochi-two is paused. It ignores messages and commands until you resume it.")).toBeVisible();
 
   await panel.getByRole("button", { name: "Delete", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete mochi-two?" });
-  await expect(dialog.getByRole("link", { name: "Download a copy first" })).toHaveAttribute("download", "mochi-two.sqlite");
+  await expect(dialog.getByRole("link", { name: "Download a copy first" })).toHaveAttribute("download", "");
   const remove = dialog.getByRole("button", { name: "Delete mochi-two" });
   await expect(remove).toBeDisabled();
   // A phone keyboard's capital and trailing space still confirm; another name does not.

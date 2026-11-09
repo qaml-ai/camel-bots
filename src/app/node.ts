@@ -52,7 +52,7 @@ import { PREVIEW_FILE_LIMITS, PreviewFiles } from "./preview-files.ts";
 import { FetchHosts } from "../ops/fetch-hosts.ts";
 import { Outbound, type OutboundPolicy } from "./outbound.ts";
 import { Feeds } from "./feeds.ts";
-import { Scheduler, Schedules } from "./schedules.ts";
+import { Scheduler, Schedules, reportAlarmRepair } from "./schedules.ts";
 import { BotSecrets } from "./bot-secrets.ts";
 import { Inbox } from "./inbox.ts";
 import { VoiceCalls } from "./voice.ts";
@@ -416,8 +416,10 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   config = { ...config, camelRun: { ...config.camelRun, fetch: retryHandoffs(config.camelRun.fetch ?? globalThis.fetch) } };
   const ownsPool = typeof config.database === "string";
   const db = typeof config.database === "string" ? createPool(config.database) : config.database;
-  await migrate(db);
+  const migrated = await migrate(db);
   bootPhase("migrated");
+  // The one-off alarm repair says what it put back, on the node that ran it. Its log failing stops nothing.
+  await reportAlarmRepair(db, migrated).catch(error => console.error(JSON.stringify({ type: "alarm_repair_report_failed", error: (error as Error).message })));
   const ownership = new Ownership(db, { node: config.node, ttlMs: config.ownershipTtlMs });
   await ownership.start();
   started.push(() => ownership.stop());
@@ -934,6 +936,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         bundle: files => bots.bundle("", Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")))),
         check: files => bots.checkDraft({ files, problems: [], ignored: [] }),
         exportDatabase: async bot => new Uint8Array(await dispatcher.exportDatabase(bot)),
+        exportServerDatabase: async (bot, guild) => { const copy = await dispatcher.exportServerDatabase(bot, guild); return copy && new Uint8Array(copy); },
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
         ...(secrets ? { secrets: (bot: string) => secrets.host(bot) } : {}),
       });

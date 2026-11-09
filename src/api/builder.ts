@@ -3219,11 +3219,14 @@ export class Builder {
         input: schema.Object({
           bot,
           sql: schema.Optional(schema.String({ description: "One SELECT (or WITH … SELECT) statement" })),
+          server: schema.Optional(schema.String({ description: "With storage: \"server\", the id of the server whose database to read; the shared database's answer lists them (servers)." })),
+          shared: schema.Optional(schema.Boolean({ description: "With storage: \"server\", true reads the shared database, as leaving out server does." })),
         }),
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
-          return { bot: found, ...await bots.previewData(actor.owner, found.id, args.sql) };
+          const picked = args.server !== undefined || args.shared === true;
+          return { bot: found, ...await bots.previewData(actor.owner, found.id, args.sql, { ...(args.server !== undefined ? { server: args.server } : {}), ...(args.shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) }) };
         },
       }),
       read_test_server: tool({
@@ -3551,10 +3554,14 @@ export class Builder {
       }),
       reset_test_data: tool({
         description: "Start a bot's preview database afresh: later previews begin with no data, the person's too (their test channel shows the reset). The live database is untouched: a live table keeps the columns it was made with, so a reset never fixes a live \"no such column\".",
-        input: schema.Object({ bot }),
+        input: schema.Object({
+          bot,
+          server: schema.Optional(schema.String({ description: "With storage: \"server\", empty only this server's database (its id); without it, all test data is reset." })),
+        }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
+          if (args.server !== undefined) return { bot: found, server: args.server, ...await bots.resetPreviewServer(owner, found.id, args.server, await this.drafts.read(found.id)) };
           await bots.resetPreview(owner, found.id, "builder");
           return { bot: found, reset: true };
         },
