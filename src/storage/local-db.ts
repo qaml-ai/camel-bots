@@ -6,7 +6,7 @@ import type { SqlRow, SqlValue } from "../types.ts";
 import { QuotaExceeded, SqlRefused, StatementTimeout } from "./errors.ts";
 import { GuardedConnection } from "./guard.ts";
 import { chain, decodeRecord, encodeRecord, GENESIS, type Step } from "./log.ts";
-import { classify } from "./sql-text.ts";
+import { classify, hasSql } from "./sql-text.ts";
 
 export interface StorageLimits {
   /** The database's size cap (page_count × page_size), enforced by SQLite's max_page_count: writes past it fail. */
@@ -37,8 +37,12 @@ export interface RestoreInput {
 /** A position in the bot's log: the last record the file holds, and its link in the hash chain. */
 export interface Position { seq: number; hash: Uint8Array }
 
+/** A closed local cache, reusable only while its owner and durable log position are unchanged. */
+export interface IdleFile extends Position { sha256: string }
+
 /** The table in each bot's database of the events (inbox keys, agent turns) delivered to it, kept 30 days. */
 const DELIVERIES_TABLE = "create table if not exists _camel_deliveries (id text primary key not null, at integer not null)";
+const MIGRATIONS_TABLE = "create table if not exists _camel_migrations (id integer primary key, checksum text not null)";
 const DELIVERIES_KEPT_MS = 30 * 24 * 3600_000;
 /**
  * The table of page method calls by call id (docs/design/pages.md §3), written with the event's own writes: "started"
@@ -145,6 +149,33 @@ export class LocalDatabase {
     return this.position;
   }
 
+  /** Close the handle and fingerprint the checkpointed file. No snapshot is uploaded for idle eviction. */
+  closeIdle(): IdleFile {
+    if (this.event) throw new Error("Cannot idle-close an active database");
+    const position = this.position;
+    this.close();
+    return { ...position, sha256: createHash("sha256").update(readFileSync(this.path)).digest("hex") };
+  }
+
+  /** Reopen an unchanged local cache. The caller has already checked its position against the durable log. */
+  reopen(file: IdleFile): boolean {
+    try {
+      if (createHash("sha256").update(readFileSync(this.path)).digest("hex") !== file.sha256) return false;
+      const connection = this.connection = new GuardedConnection(this.path);
+      connection.trusted(db => {
+        db.exec("pragma journal_mode = wal; pragma synchronous = off");
+        const pageSize = Number((db.prepare("pragma page_size").get() as { page_size: number }).page_size);
+        db.exec(`pragma max_page_count = ${Math.max(1, Math.floor(this.limits.maxBytes / pageSize))}`);
+      });
+      this.schemaVersion = connection.db.prepare("pragma schema_version");
+      this.position = { seq: file.seq, hash: file.hash };
+      return true;
+    } catch {
+      this.close();
+      return false;
+    }
+  }
+
   private get open(): GuardedConnection {
     if (!this.connection) throw new Error("The database is not open");
     return this.connection;
@@ -159,6 +190,35 @@ export class LocalDatabase {
     if (this.event) throw new Error("An event is already open");
     this.open.trusted(db => db.exec(readOnly ? "pragma query_only = on; begin" : "pragma query_only = off; begin immediate"));
     this.event = { steps: [], sequences: this.sequences(), session: this.open.db.createSession(), transactions: [], ...(readOnly ? { readOnly: true } : {}) };
+  }
+
+  /** Apply bot-supplied SQL under the same authorizer and deadline as event SQL. */
+  migrate(sqls: string[]) {
+    const event = this.current();
+    const exists = this.open.trusted(db => db.prepare("select 1 from sqlite_schema where type = 'table' and name = '_camel_migrations'").get());
+    const rows = exists ? this.open.trusted(db => db.prepare("select id, checksum from _camel_migrations order by id").all()) as Array<{ id: number; checksum: string }> : [];
+    if (rows.length > sqls.length) throw new Error("Migrations are append-only: an applied migration was removed");
+    const hashes = sqls.map(sql => createHash("sha256").update(sql).digest("hex"));
+    for (let i = 0; i < rows.length; i++) if (rows[i].id !== i || rows[i].checksum !== hashes[i]) throw new Error(`Migration ${i + 1} changed after it was applied`);
+    if (rows.length === sqls.length) return;
+    this.hostTable(event, MIGRATIONS_TABLE);
+    for (let i = rows.length; i < sqls.length; i++) {
+      // Execute each statement through the normal event recorder. DDL is retained as schema; DML, including
+      // nondeterministic expressions and trigger effects, is captured as rows and never evaluated on restore.
+      const started = performance.now();
+      for (const statement of this.open.statements(sqls[i])) {
+        if (!hasSql(statement)) continue;
+        if (performance.now() - started >= this.limits.statementMs) throw new StatementTimeout(`The migration ran longer than ${this.limits.statementMs} ms`);
+        if (classify(statement) === "schema") {
+          try { this.open.migrationSchema(() => this.exec(statement, [])); }
+          catch (error) {
+            if (/authorized/i.test((error as Error).message)) throw new SqlRefused("Migration schema statements cannot write other tables through triggers or foreign-key actions; perform those data changes explicitly before the schema change");
+            throw error;
+          }
+        } else this.exec(statement, []);
+      }
+      this.hostWrite("insert into _camel_migrations (id, checksum) values (?, ?)", [i, hashes[i]]);
+    }
   }
 
   /**

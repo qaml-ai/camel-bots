@@ -192,7 +192,7 @@ export interface FeedEvent extends Omit<EventBase, "user" | "channel" | "guild">
 export interface ScheduleEvent extends Omit<EventBase, "user" | "channel" | "guild"> {
   kind: "schedule";
   name: string;
-  guild: null;
+  guild: Snowflake | null;
   channel: null;
   user: null;
   /** A one-time alarm (`ctx.schedule.at`), deleted as it runs. */
@@ -692,6 +692,8 @@ export interface GameStatus {
  * trust arguments.
  */
 export interface BotHost {
+  /** Bot-wide storage; omitted hosts alias the event database. */
+  shared?: { sql: BotHost["sql"] };
   config?(): Promise<ConfigValues>;
   /** The bot's current command prefix: its name on the shared app, or "" on its own app. */
   commandPrefix?(): Promise<string>;
@@ -1236,6 +1238,11 @@ export interface BotStorage {
 export type VoiceAudioState = { playing: { id: string; title: string | null; positionMs: number } | null; queue: Array<{ id: string; title: string | null }>; volume: number; paused: boolean };
 
 export interface BotManifest {
+  storage?: "bot" | "server";
+  /** Ordered, append-only SQL migrations for the event database. */
+  migrations?: string[];
+  /** Ordered, append-only SQL migrations for the shared database. */
+  sharedMigrations?: string[];
   config?: ConfigSchema;
   commands?: Array<{
     name: string;

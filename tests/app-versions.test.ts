@@ -23,9 +23,15 @@ test("routing selects only release metadata, without script or manifest bodies",
   assert.deepEqual(await dispatcher.dispatch({ kind: "message", bot: "routing", guild: "guild" } as any),
     { ran: false, reason: "forwarded" });
   assert.ok(queries.some(sql => sql.includes("bot_versions")));
-  for (const sql of queries) assert.doesNotMatch(sql, /\b(script|manifest)\b|select\s+\*/i);
+  for (const sql of queries) {
+    assert.doesNotMatch(sql, /\bscript\b|select\s+\*|\bv\.manifest\s*(?:,|from)/i);
+    if (sql.includes("bot_versions")) assert.match(sql, /v\.manifest\s*->>\s*'storage'/);
+  }
   assert.deepEqual(await versions.releasedMetadata("routing"), { version: 1, handlers: ["message"] });
   assert.equal(await versions.releasedMetadata("missing"), null);
+  const scoped = await versions.create("scoped-routing", "large script", { storage: "server", migrations: ["select 1"] });
+  await versions.release("scoped-routing", scoped.version);
+  assert.deepEqual(await versions.releasedMetadata("scoped-routing"), { version: 1, storage: "server", hasMigrations: true });
 });
 
 test("bundle sharing deduplicates loads, freezes values and evicts by UTF-16 size and LRU", async () => {

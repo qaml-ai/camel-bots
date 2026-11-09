@@ -115,3 +115,13 @@ test("a bot that keeps hitting the statement deadline moves to a worker of its o
     assert.equal(quiet.worker, 0);
   } finally { console.log = logs; }
 });
+
+test("server stores share their bot's worker and noisy-worker allowance", async () => {
+  const { node } = await testCluster({ workers: { size: 2, dedicated: 1 }, limits: { statementMs: 10 } });
+  const a = await node("http://a");
+  const stores = await Promise.all(["bot", "bot--g123", "bot--g456"].map(id => a.store.open(id)));
+  assert.equal(new Set(stores.map(store => store.worker)).size, 1);
+  for (const store of stores) await event(store, () => assert.rejects(store.query(forever), StatementTimeout));
+  for (const store of stores) await event(store, () => store.query("select 1"));
+  assert.deepEqual(stores.map(store => store.worker), [2, 2, 2]);
+});

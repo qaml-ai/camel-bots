@@ -656,7 +656,7 @@ test("a schedule pause survives dispatch, Resume is authenticated and scoped, an
   await node.release(id, version);
   const pause = async () => db.query(`insert into bot_schedule_pauses (bot, name, reason, signature, failures)
     values ($1, 'refresh', 'no such table: feeds', 'no such table: feeds', 50)
-    on conflict (bot, name) do update set paused_at = now(), resumed_at = null`, [id]);
+    on conflict (bot, guild_key, name) do update set paused_at = now(), resumed_at = null`, [id]);
   await pause();
   const event = { kind: "schedule" as const, bot: id, name: "refresh", guild: null, channel: null, user: null, at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() };
   assert.deepEqual(await node.dispatcher.dispatch(event), { ran: false, reason: "the schedule is paused", skipped: true });

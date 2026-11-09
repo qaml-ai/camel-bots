@@ -148,7 +148,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     logs.push(line);
     try { host.log(line.level, line.message); } catch {}
   };
-  const transaction = { open: 0 };
+  const transaction = { open: 0, sharedOpen: 0 };
   // Only a bot whose code names `secrets` has its secrets' names looked up.
   // A data handler has none: it can't fetch, so a stand-in would be of no use to it.
   const secrets = !readOnly && host.secrets && usesSecrets(options.version.script) ? new EventSecrets(host.secrets) : undefined;
@@ -201,7 +201,9 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     await tools.end();
     // A handler stopped mid-transaction (a limit, or a forgotten commit) leaves nothing half done.
     if (transaction.open > 0) await host.sql.rollback(1).catch(() => {});
+    if (transaction.sharedOpen > 0) await host.shared?.sql.rollback(1).catch(() => {});
     transaction.open = 0;
+    transaction.sharedOpen = 0;
   }
 }
 
@@ -465,7 +467,7 @@ class EventFiles {
  * The host's side of `ctx`: each tool's arguments checked and passed on as the contract's types, nothing else. `end`
  * refuses the SQL calls that have not started, and waits for the one running (its statement deadline bounds it).
  */
-function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
+function bridge(host: BotHost, event: BotEvent, transaction: { open: number; sharedOpen: number }, clock: EventClock, secrets?: EventSecrets, readOnly = false): ToolBridge & { end(): Promise<void>; recording(recording: VoiceRecording): Promise<VoiceRecording> } {
   const files = new EventFiles();
   // A model that hasn't answered by then fails the call, not the event.
   const aiDeadline = () => clock.callEnd() - EVENT_LIMITS.aiRoomMs;
@@ -600,6 +602,9 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
     statements = result.catch(() => {});
     return result;
   };
+  const storage = (args: Record<string, unknown>) => args.shared === true && host.shared?.sql !== host.sql && host.shared
+    ? { sql: host.shared.sql, get open() { return transaction.sharedOpen; }, set open(value: number) { transaction.sharedOpen = value; } }
+    : { sql: host.sql, get open() { return transaction.open; }, set open(value: number) { transaction.open = value; } };
   const channel = (value: unknown) => optional(value, "channel", string) ?? event.channel ?? (() => { throw new TypeError("This event has no channel: pass one"); })();
   const errorLimits = new Map<string, "day">();
   const tools: Record<(typeof TOOL_NAMES)[number], (args: Record<string, unknown>) => Promise<unknown>> = {
@@ -706,17 +711,17 @@ function bridge(host: BotHost, event: BotEvent, transaction: { open: number }, c
     discord_delete_event: args => host.discord.deleteScheduledEvent(string(args.event, "event")),
     sql_exec: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
-      return serial(() => host.sql.exec(sql, params));
+      return serial(() => storage(args).sql.exec(sql, params));
     },
     sql_query: args => {
       const sql = string(args.sql, "sql"), params = sqlParams(args.params);
-      return serial(async () => (await host.sql.query(sql, params)).map(encodeRow));
+      return serial(async () => (await storage(args).sql.query(sql, params)).map(encodeRow));
     },
     // Transactions nest (savepoints), each named by its depth: `open` is the innermost's, so a handler stopped inside
     // them rolls back each.
-    sql_begin: () => serial(async () => { const depth = (await host.sql.begin()) ?? transaction.open + 1; transaction.open = depth; return depth; }),
-    sql_commit: args => serial(async () => { const depth = depthOf(args, transaction.open); await host.sql.commit(depth); transaction.open = depth - 1; }),
-    sql_rollback: args => serial(async () => { const depth = depthOf(args, transaction.open); transaction.open = Math.min(transaction.open, depth - 1); await host.sql.rollback(depth); }),
+    sql_begin: args => serial(async () => { const target = storage(args); const depth = (await target.sql.begin()) ?? target.open + 1; target.open = depth; return depth; }),
+    sql_commit: args => serial(async () => { const target = storage(args); const depth = depthOf(args, target.open); await target.sql.commit(depth); target.open = depth - 1; }),
+    sql_rollback: args => serial(async () => { const target = storage(args); const depth = depthOf(args, target.open); target.open = Math.min(target.open, depth - 1); await target.sql.rollback(depth); }),
     games_status: args => host.games.status(record(args.options, "options") as never),
     fetch: async args => {
       const init = optional(args.init, "init", record) ?? {};

@@ -3,7 +3,7 @@
  * their operations one at a time, in the order they arrive. A bot's slow statement stalls only this thread.
  */
 import { parentPort } from "node:worker_threads";
-import { LocalDatabase, type RestoreInput } from "./local-db.ts";
+import { LocalDatabase, type IdleFile, type RestoreInput } from "./local-db.ts";
 
 export interface Request { id: number; handle: string; op: string; args: unknown[] }
 export type Response = { id: number; result: unknown } | { id: number; error: { name: string; message: string; code?: string } };
@@ -18,7 +18,18 @@ function run({ handle, op, args }: Request): unknown {
     if (!database) databases.set(handle, database = new LocalDatabase(path, limits));
     return database.restore(input);
   }
+  if (op === "reopen") {
+    const [path, limits, file] = args as [...ConstructorParameters<typeof LocalDatabase>, IdleFile];
+    const database = new LocalDatabase(path, limits);
+    if (!database.reopen(file)) return false;
+    databases.set(handle, database);
+    return true;
+  }
   const database = databases.get(handle);
+  if (op === "closeIdle") {
+    try { return database?.closeIdle(); }
+    finally { databases.delete(handle); }
+  }
   if (op === "close") {
     database?.close();
     databases.delete(handle);
@@ -26,6 +37,7 @@ function run({ handle, op, args }: Request): unknown {
   }
   if (!database) throw new Error("The database is not open on its SQLite worker");
   switch (op) {
+    case "migrate": return database.migrate(args[0] as string[]);
     case "begin": return database.begin(args[0] === true);
     case "exec": return database.exec(args[0] as string, args[1] as never);
     case "query": return database.query(args[0] as string, args[1] as never);

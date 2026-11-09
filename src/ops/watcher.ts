@@ -1,3 +1,4 @@
+import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
 import type { Db } from "../db.ts";
 import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
 import type { Mailer } from "../api/issue-reports.ts";
@@ -1316,15 +1317,18 @@ export async function payingPersonLimited(db: Db): Promise<Finding[]> {
 }
 
 /** Bots whose database, as of its latest snapshot, is at THRESHOLDS.botStorage.warn of DEFAULT_LIMITS.maxBytes: past the cap their writes fail. */
-async function botStorage(db: Db): Promise<Finding[]> {
+export async function botStorage(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select s.bot, d.name, s.bytes::bigint as bytes, b.owner from bot_snapshots s left join discord_bots d using (bot) left join app_bots b using (bot)
+    with storage_totals as (${STORAGE_TOTALS_SQL})
+    select b.bot, d.name, s.bytes, b.owner, s.largest
+    from storage_totals s join app_bots b using (bot)
+    left join discord_bots d using (bot)
     where s.bytes >= $1`, [Math.floor(THRESHOLDS.botStorage.warn * DEFAULT_LIMITS.maxBytes)]);
   return rows.map(row => {
     const mb = Math.round(Number(row.bytes) / 1048576);
     return {
       key: `bot_storage:${row.bot}`, check: "bot_storage", severity: "warn",
-      summary: `@${row.name ?? row.bot}: its database is ${mb} MB of ${DEFAULT_LIMITS.maxBytes / 1048576} MB; past that its writes fail`,
+      summary: `@${row.name ?? row.bot}: its databases total ${mb} MB; largest store ${Math.round(Number(row.largest) / 1048576)} MB of ${DEFAULT_LIMITS.maxBytes / 1048576} MB per store`,
       detail: { bot: row.bot, owner: row.owner, bytes: Number(row.bytes), max: DEFAULT_LIMITS.maxBytes },
     };
   });

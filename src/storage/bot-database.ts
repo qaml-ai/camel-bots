@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type pg from "pg";
 import type { BotHost, BotStorage, SqlRow, SqlValue } from "../types.ts";
 import { LostClaim } from "./errors.ts";
-import { DEFAULT_LIMITS, type PageCallRecord, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
+import { DEFAULT_LIMITS, type PageCallRecord, type IdleFile, type Position, type RestoreInput, type StorageLimits } from "./local-db.ts";
 import { appendRecord, readLog, recordSnapshot } from "./log.ts";
 import type { ObjectStore } from "./object-store.ts";
 import type { Claim, Ownership } from "./ownership.ts";
@@ -29,6 +29,13 @@ interface EventState {
   busy?: "statement" | "commit";
   /** Set when the event's SQLite worker died under it: it can only fail. */
   lost?: Error;
+}
+
+export interface ReopenState {
+  claim: Claim;
+  file: IdleFile;
+  snapshotSeq: number;
+  bytesSinceSnapshot: number;
 }
 
 export interface BotDatabaseOptions {
@@ -77,6 +84,8 @@ export class BotDatabase implements BotStorage, BotSql {
   /** Set when the local file may not match the log (an append failed, the worker died): rebuilt before the next event. */
   private stale = false;
   private closed = false;
+  private touchedAt = Date.now();
+  private exports = 0;
   private compacting?: Promise<{ seq: number } | undefined>;
 
   private constructor(options: BotDatabaseOptions) {
@@ -90,11 +99,11 @@ export class BotDatabase implements BotStorage, BotSql {
     this.slot = options.workers.pin(options.bot, () => this.workerLost());
   }
 
-  /** Open a bot this node has just acquired: rebuild its file from the latest snapshot and the log after it. */
-  static async open(options: BotDatabaseOptions): Promise<BotDatabase> {
+  /** Open an acquired store from durable storage, or reuse an intact idle cache under the same claim. */
+  static async open(options: BotDatabaseOptions, reopen?: ReopenState): Promise<BotDatabase> {
     const database = new BotDatabase(options);
-    try { await database.restore(); }
-    catch (error) { void database.slot.release(); throw error; }
+    try { if (!reopen || !(await database.reopen(reopen))) await database.restore(); }
+    catch (error) { await database.slot.release(); throw error; }
     return database;
   }
 
@@ -127,6 +136,32 @@ export class BotDatabase implements BotStorage, BotSql {
     this.stale = false;
   }
 
+  private async reopen(state: ReopenState): Promise<boolean> {
+    if (state.claim !== this.claim || !this.options.ownership.holds(state.claim)) return false;
+    const { rows: [latest] } = await this.options.db.query<{ seq: string; hash: Buffer }>(`
+      select seq, hash from (
+        (select seq, hash from bot_log where bot = $1 order by seq desc limit 1)
+        union all select seq, hash from bot_snapshots where bot = $1
+      ) positions order by seq desc limit 1`, [this.bot]);
+    if (Number(latest?.seq ?? 0) !== state.file.seq || (latest && !latest.hash.equals(Buffer.from(state.file.hash)))) return false;
+    if (!(await this.slot.call<boolean>("reopen", this.path, this.limits, state.file))) return false;
+    this.seq = state.file.seq;
+    this.snapshotSeq = state.snapshotSeq;
+    this.bytesSinceSnapshot = state.bytesSinceSnapshot;
+    return true;
+  }
+
+  /** Release an idle handle while keeping enough state to reuse its local cache under this same claim. */
+  async closeIdle(): Promise<ReopenState | undefined> {
+    if (this.idleSince === undefined || this.closed) throw new Error("Cannot idle-close an active database");
+    this.closed = true;
+    const reusable = !this.stale;
+    try {
+      const file = reusable ? await this.slot.call<IdleFile>("closeIdle") : undefined;
+      return file ? { claim: this.claim, file, snapshotSeq: this.snapshotSeq, bytesSinceSnapshot: this.bytesSinceSnapshot } : undefined;
+    } finally { await this.slot.release(); }
+  }
+
   private workerLost() {
     this.stale = true;
     if (this.event) this.event.lost = new Error("The bot's SQLite worker stopped during the event: its writes were not kept");
@@ -138,6 +173,10 @@ export class BotDatabase implements BotStorage, BotSql {
 
   /** Events running or waiting their turn (`beginEvent`): how many a new one would wait behind. */
   get queued() { return this.turns; }
+
+  get idleSince(): number | undefined { return this.turns || this.compacting || this.exports ? undefined : this.touchedAt; }
+
+  touch() { this.touchedAt = Date.now(); }
 
   /** Waiting only; `queued` also includes the running event. */
   get backlog() { return Math.max(0, this.turns - 1); }
@@ -247,6 +286,7 @@ export class BotDatabase implements BotStorage, BotSql {
 
   private finish() {
     this.event = undefined;
+    this.touchedAt = Date.now();
     const endTurn = this.endTurn;
     this.endTurn = undefined;
     endTurn?.();
@@ -265,6 +305,18 @@ export class BotDatabase implements BotStorage, BotSql {
     event.busy = "statement";
     try { return await this.slot.call<T>(op, ...args); }
     finally { event.busy = undefined; }
+  }
+
+  /** Validate append-only migrations and durably commit pending scripts before the handler's event. */
+  async migrate(sqls: string[] = []): Promise<void> {
+    await this.beginEvent();
+    try {
+      await this.call("migrate", sqls);
+      await this.commitEvent();
+    } catch (error) {
+      this.abortEvent();
+      throw new Error(`Storage migration failed: ${(error as Error).message}`);
+    }
   }
 
   /**
@@ -313,7 +365,8 @@ export class BotDatabase implements BotStorage, BotSql {
   /** A consistent copy of the committed database, for the bot's owner to download. */
   async exportTo(path: string): Promise<void> {
     if (this.closed) throw new Error("The database is closed");
-    await this.slot.call("exportTo", path);
+    this.exports++;
+    try { await this.slot.call("exportTo", path); } finally { this.exports--; this.touchedAt = Date.now(); }
   }
 
   /** Stop serving: an open event is rolled back, and the local database leaves its worker. */

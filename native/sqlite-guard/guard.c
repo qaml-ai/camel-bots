@@ -19,6 +19,8 @@ SQLITE_EXTENSION_INIT1
 typedef struct {
   char token[65];
   int trusted;
+  int migration_schema;
+  char *dropping;
   sqlite3_int64 deadline_ns;
   sqlite3 *db;
 } Guard;
@@ -51,12 +53,24 @@ static int listed(const char *const *list, const char *name) {
 }
 
 /* camel's own tables in a bot's database (src/storage/local-db.ts): its SQL may read them, never write or shape them. */
-static const char *const HOST_TABLES[] = { "_camel_deliveries", "_camel_page_calls", 0 };
+static const char *const HOST_TABLES[] = { "_camel_deliveries", "_camel_page_calls", "_camel_migrations", 0 };
 
 static int authorize(void *arg, int action, const char *a1, const char *a2, const char *db, const char *trigger) {
   Guard *g = arg;
   (void)db; (void)trigger;
   if (g->trusted) return SQLITE_OK;
+  /* DDL replays as schema, so it may not execute triggers or foreign-key actions on other tables. Data migrations
+   * use the normal session recorder instead. Dropping the named table itself is deterministic. */
+  if (g->migration_schema) {
+    if (action == SQLITE_DROP_TABLE) {
+      sqlite3_free(g->dropping);
+      g->dropping = sqlite3_mprintf("%s", a1);
+    }
+    if ((action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE) && a1 &&
+        sqlite3_stricmp(a1, "sqlite_master") != 0 && sqlite3_stricmp(a1, "sqlite_schema") != 0 &&
+        sqlite3_stricmp(a1, "sqlite_sequence") != 0 &&
+        !(action == SQLITE_DELETE && g->dropping && sqlite3_stricmp(a1, g->dropping) == 0)) return SQLITE_DENY;
+  }
   switch (action) {
     case SQLITE_INSERT: case SQLITE_DELETE: case SQLITE_DROP_TABLE: case SQLITE_CREATE_TABLE: case SQLITE_CREATE_VIEW:
       if (listed(HOST_TABLES, a1)) return SQLITE_DENY;
@@ -96,14 +110,37 @@ static void guard_fn(sqlite3_context *ctx, int argc, sqlite3_value **argv) {
     return;
   }
   if (!g->token[0] || strcmp(token, g->token) != 0) { sqlite3_result_error(ctx, "guard: not allowed", -1); return; }
+  if (strcmp(op, "statement") == 0) {
+    /* SQLite itself finds script boundaries (including trigger bodies and quoted semicolons). Preparing the
+     * statements here would fail when a later statement uses a table an earlier one has yet to create. */
+    const char *sql = (const char *)sqlite3_value_text(argv[2]);
+    if (!sql) { sqlite3_result_null(ctx); return; }
+    char *prefix = sqlite3_mprintf("%s", sql);
+    if (!prefix) { sqlite3_result_error_nomem(ctx); return; }
+    for (int i = 0; prefix[i]; i++) {
+      if (prefix[i] != ';') continue;
+      char next = prefix[i + 1];
+      prefix[i + 1] = 0;
+      int complete = sqlite3_complete(prefix);
+      prefix[i + 1] = next;
+      if (complete) { sqlite3_result_text(ctx, prefix, i + 1, SQLITE_TRANSIENT); sqlite3_free(prefix); return; }
+    }
+    sqlite3_result_text(ctx, prefix, -1, sqlite3_free);
+    return;
+  }
   if (strcmp(op, "deadline") == 0) g->deadline_ns = value > 0 ? now_ns() + value * 1000000 : 0;
+  else if (strcmp(op, "migration_schema") == 0) {
+    g->migration_schema = value != 0;
+    sqlite3_free(g->dropping);
+    g->dropping = 0;
+  }
   else if (strcmp(op, "trust") == 0) g->trusted = value != 0;
   else if (strcmp(op, "triggers") == 0) sqlite3_db_config(g->db, SQLITE_DBCONFIG_ENABLE_TRIGGER, value != 0, (int *)0);
   else { sqlite3_result_error(ctx, "guard: unknown op", -1); return; }
   sqlite3_result_int(ctx, 1);
 }
 
-static void destroy(void *arg) { sqlite3_free(arg); }
+static void destroy(void *arg) { Guard *g = arg; sqlite3_free(g->dropping); sqlite3_free(arg); }
 
 #ifdef _WIN32
 __declspec(dllexport)
