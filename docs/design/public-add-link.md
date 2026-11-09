@@ -60,7 +60,9 @@ Afterwards the server's managers use what exists: `/camel remove`, server settin
   on, the row shows the link, Copy and "It's safe to post anywhere" (the own-app row's words). Only the owner can change
   it, as with Editors.
 - **It needs a live bot**, a released version: a stranger's add binds, and never publishes the draft the way
-  `bots.add` does. **It also needs per-server storage**, so one server's data never shows in another.
+  `bots.add` does. **It also needs per-server storage**, so each server's own data is kept apart (the bot-wide
+  shared database and the owner's code can still carry data between servers: the page says its maker can see what it
+  reads). While a bot is in any other server, a release can't drop per-server storage and it can't take a reserved name.
 - **Turning it on says, once:** AI it uses in other servers comes out of its free AI each day, shared with your
   servers, then your credits; a popular bot can use up its free AI fast, and what it does without AI costs nothing;
   its secrets (API keys) work there too; and publishing updates it there too.
@@ -87,29 +89,38 @@ today (docs/credits-handoff.md). So:
   bot, and needed guest agents and voice sessions. The founder chose one $1 a bot ("If they use AI features, then
   they should have to pay us for that").
 
-**Destructive bots.**
+**What an other server agreed to (built after three security reviews, 2026-11-09).** The rule: an other server
+gets only what its managers agreed to, when they agreed, and nothing reaches into it from elsewhere. Owner's servers
+behave as before, and a bot with no other servers pays nothing extra.
 
-- The moderation breaker already counts per bot across all its servers (20 bans or kicks, 5 channels, 5 roles, and so
-  on, in 10 minutes). In other servers only its defaults apply, never the owner's raised Safety limits.
-- **Consent per server.** The host checks only the bot's manifest (`requireCapability`), and camelBot's role is the
-  union for every Camel bot in the server. So an update that adds `moderation` to a public bot could ban people in a
-  server where another Camel bot was granted Ban Members, though nobody there agreed to it for this bot. Fix: the
-  binding keeps the released capability names on the sealed agreement, filtered by the permissions Discord returned.
-  Bitless capabilities are declared too: history, members, presence and `recordVoice` (the existing recording flag). In other servers
-  the host refuses one outside that set until a manager there grants it, with the Grant button `/camel add` shows
-  today.
+- **Consent by capability name.** camelBot's one role in a server holds the union of every Camel bot's permissions
+  there, and permission bits are shared between capabilities (`roles` and `manageRoles` are both Manage Roles). So the
+  row keeps the capability names of the released version shown on Discord's screen, each kept only if Discord's token
+  response shows its permissions granted (never the redirect's URL), plus bitless ones (history, members, presence,
+  `recordVoice`). The host checks by name. A capability a later publish adds needs a grant through the link
+  (`/b/<code>/add?guild=`), which updates consent at once.
+- **Nothing reaches across.** A call into an other server needs an event from that server. DMs there go only to the
+  person whose event it is. Roles and channel overwrites the bot makes or edits there can't carry more permissions
+  than that server granted. A voice bot's automatic every-channel binding opens no channel for sends or reads. Audit
+  log events need its consent. Owner and editor binds there never lift its consent.
+- **Breaker per server.** In other servers the moderation breaker counts per (bot, server) at the defaults, also
+  counting timeouts, role removals and edits with permissions, channel permission changes, nicknames and channel
+  renames, so a stranger can't trip the bot everywhere. A trip anywhere turns the link off.
+- **Limits.** Command syncs to other servers run in the background. A bot in other servers can be renamed twice an
+  hour. Failed channel lookups count against an event's actions and are remembered for a minute.
 
 **Content, scams, impersonation.**
 
 - **Report** on the public page goes to `scripts/ops.ts reports`.
-- A team kill switch turns the link off and takes the bot out of every other server. It's a new write command in the
-  ops CLI, run only on the operator's word.
+- A team kill switch (`scripts/ops.ts public off <bot> [--remove]`, `public unblock`) blocks the link so its owner
+  can't turn it back on, drops the bot's events from other servers at once, and with `--remove` takes it out of
+  every other server in one transaction. Operator's word only.
 - Names are already unique among Camel bots in a server. The reserved list is only camel, help and settings: add
   well-known bot names and words like discord, support, admin and mod for public bots.
 - Discord holds camelBot responsible for every public bot. A breaker trip on Camel's app is already `platform_fault`.
 
-**Privacy.** The page tells the server's manager: "Its maker can read its logs, which include messages it reads in
-your server." Own-app bots are the same, but it should be said.
+**Privacy.** The page tells the server's manager its maker can see what it reads there. Owners see who added it by
+name only; owner notices escape stranger-chosen text; reports keep only a keyed hash of the address for the day.
 
 **Load.** Big servers' messages share the gateway, the inbox (#552) and the shared app's 50 REST calls a second.
 There's no cap on servers per bot in v1 (AGENTS.md: a new limit only for an observed problem or a real platform
