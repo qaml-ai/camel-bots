@@ -4311,6 +4311,7 @@ export interface components {
             /** @enum {boolean} */
             canTurnOn: true;
             servers: number;
+            available: boolean;
         } | {
             /** @enum {boolean} */
             on: false;
@@ -4321,6 +4322,7 @@ export interface components {
             /** @enum {string} */
             why: "not_live" | "own_app" | "needs_server_storage" | "name_reserved";
             servers: number;
+            available: boolean;
         };
         PublicServer: {
             guildId: string;

@@ -228,8 +228,10 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       with mine as (
         select g.guild, d.name as bot from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
         where b.owner = $1 and d.app is not distinct from $2
+          and not exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild)
         union all
-        select guild, null from bot_installs where owner = $1 and app is not distinct from $2 and at > now() - make_interval(days => $3))
+        select guild, null from bot_installs i where owner = $1 and app is not distinct from $2 and via is distinct from 'public'
+          and not exists (select 1 from bot_public_servers p where p.bot = i.bot and p.guild = i.guild) and at > now() - make_interval(days => $3))
       select m.guild, coalesce(s.name, m.guild) as name, s.member_count, coalesce(array_agg(distinct m.bot) filter (where m.bot is not null), '{}') as bots
       from mine m left join discord_guilds s on s.guild = m.guild
       where $2::text is not null or coalesce(s.installed, false)
@@ -251,9 +253,11 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
    * back without picking one on the page it returned to): that server's channels to pick (`picker`), so the card asks.
    */
   const card = async (owner: Owner, bot: Bot) => {
+    const { rows: others } = await db.query("select guild from bot_public_servers where bot = $1", [bot.id]);
+    bot = { ...bot, bindings: bot.bindings.filter(binding => !others.some(row => row.guild === binding.guildId)) };
     const [link, known, transcript, { rows: [recent] }] = await Promise.all([
       install(owner, bot), servers(owner, bot), bots.runs.transcript(bot.id, TRANSCRIPT_LINES).catch(() => ({ lines: [] as string[] })),
-      db.query("select guild from bot_installs where bot = $1 and owner = $2 and at > now() - make_interval(mins => $3) order by at desc limit 1", [bot.id, owner.id, INSTALL_MINUTES]),
+      db.query("select guild from bot_installs i where bot = $1 and owner = $2 and via is distinct from 'public' and not exists (select 1 from bot_public_servers p where p.bot = i.bot and p.guild = i.guild) and at > now() - make_interval(mins => $3) order by at desc limit 1", [bot.id, owner.id, INSTALL_MINUTES]),
     ]);
     const added = recent && !bot.bindings.some(binding => binding.guildId === recent.guild) ? known.find(server => server.id === recent.guild) : undefined;
     const picker = added ? await pickerFor(bot, added).then(found => found.picker, () => null) : null;

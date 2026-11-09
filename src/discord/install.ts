@@ -263,7 +263,7 @@ export async function completeInstall(options: {
   guildId: Snowflake;
   apiBase?: string;
   timeoutMs?: number;
-}): Promise<{ guildId: Snowflake; guildName: string | null; guild: InstalledGuild; installer: { id: Snowflake; name: string } | null; legacyWebhook: LegacyWebhook | null }> {
+}): Promise<{ guildId: Snowflake; guildName: string | null; guild: InstalledGuild; permissions: bigint | null; installer: { id: Snowflake; name: string } | null; legacyWebhook: LegacyWebhook | null }> {
   const base = (options.apiBase ?? "https://discord.com/api/v10").replace(/\/$/, "");
   const signal = AbortSignal.timeout(options.timeoutMs ?? 10_000);
   const response = await fetch(`${base}/oauth2/token`, {
@@ -279,7 +279,7 @@ export async function completeInstall(options: {
   }
   const token = (await response.json()) as {
     access_token?: string;
-    guild?: { id?: string; name?: string; icon?: string | null; system_channel_id?: string | null };
+    guild?: { id?: string; name?: string; icon?: string | null; system_channel_id?: string | null; roles?: Array<{ managed?: boolean; tags?: { bot_id?: string }; permissions?: string }> };
     webhook?: { id?: string; token?: string; channel_id?: string; guild_id?: string };
   };
   const guildId = token.guild?.id;
@@ -305,7 +305,9 @@ export async function completeInstall(options: {
       installer = { id: user.id, name: user.global_name || user.username };
     }
   }
-  return { guildId, guildName: guild.name, guild, installer, legacyWebhook };
+  const role = token.guild?.roles?.find(role => role.managed && role.tags?.bot_id === options.clientId);
+  const permissions = role?.permissions && /^\d+$/.test(role.permissions) ? BigInt(role.permissions) : null;
+  return { guildId, guildName: guild.name, guild, permissions, installer, legacyWebhook };
 }
 
 /**

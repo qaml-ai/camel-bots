@@ -39,14 +39,16 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   let node: BotsNode | undefined;
   after(async () => { await node?.crash(); v8.close(); await fake.stop(); await runtime.close(); });
   let guild = GUILD;
+  let tokenPermissions: string | undefined, channelFailure = false, manages = true;
   fake.handler = req => {
     if (req.method === "POST" && req.path === "/oauth2/token") {
       const code = new URLSearchParams(req.body).get("code")!;
-      return { body: code.startsWith("install") ? { access_token: "installer", guild: { id: guild, name: "Cool Server", system_channel_id: GENERAL } }
+      return { body: code.startsWith("install") ? { access_token: "installer", guild: { id: guild, name: "Cool Server", system_channel_id: GENERAL, ...(tokenPermissions === undefined ? {} : { roles: [{ managed: true, tags: { bot_id: APP }, permissions: tokenPermissions }] }) } }
         : { access_token: `token-${code.split(":")[0]}`, refresh_token: "refresh", expires_in: 3600 } };
     }
     if (req.path === "/users/@me") return { body: req.headers.authorization === "Bearer token-ana" ? ANA : BO };
-    if (req.path === "/users/@me/guilds") return { body: [GUILD, OWN].map(id => ({ id, name: "Cool Server", owner: true })) };
+    if (req.path === "/users/@me/guilds") return { body: [GUILD, OWN].map(id => ({ id, name: "Cool Server", owner: manages })) };
+    if (channelFailure && /\/guilds\/\d+\/channels$/.test(req.path)) return { status: 403, body: {} };
     if (/\/guilds\/\d+\/channels$/.test(req.path)) return { body: [{ id: GENERAL, name: "general", type: 0 }, { id: OTHER_CHANNEL, name: "games", type: 0 }] };
     if (/\/channels\/\d+$/.test(req.path)) return { body: { id: req.path.split("/").at(-1), guild_id: guild, name: "general", type: 0 } };
     if (req.method === "GET" && /\/commands$/.test(req.path)) return { body: [] };
@@ -100,7 +102,7 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal((await call("PUT", path, undefined, bo)).body.error.code, "owner_only");
     const on = await call("PUT", path); assert.equal(on.status, 200); code = new URL(on.body.url).pathname.split("/").at(-1)!;
     assert.match(code, /^[a-z0-9]{10}$/);
-    assert.deepEqual(on.body, { on: true, url: `${origin}/b/${code}`, canTurnOn: true, servers: 0 });
+    assert.deepEqual(on.body, { on: true, url: `${origin}/b/${code}`, canTurnOn: true, servers: 0, available: true });
     await db.query("insert into bot_profiles (bot, bio, set_by) values ($1, 'About <mochi>', $2)", [bot.id, ANA.id]);
     await db.query("update app_bots set picture_hash = repeat('a', 64) where bot = $1", [bot.id]);
     const pub = (await call("GET", `/api/public-bots/${code}`, undefined, "")).body;
@@ -117,7 +119,7 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     const link = await add(code, GUILD), state = decode(link.searchParams.get("state")!);
     assert.equal(link.searchParams.get("scope"), "bot applications.commands identify");
     assert.equal(link.searchParams.get("guild_id"), GUILD); assert.equal(link.searchParams.get("disable_guild_select"), "true");
-    assert.equal(state.k, "use"); assert.equal(state.c, code); assert.equal(state.b, bot.id); assert.equal(state.g, GUILD);
+    assert.equal(state.k, "use"); assert.equal(state.c, code); assert.equal(state.b, undefined); assert.equal(state.u, undefined); assert.equal(state.g, GUILD);
     assert.ok(state.e > Date.now() + 29 * 60_000 && state.e <= Date.now() + 30 * 60_000);
   });
   await t.test("public callback and pick bind only the release, with no hello", async () => {
@@ -125,21 +127,88 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     const response = await back((await add(code)).searchParams.get("state")!);
     assert.equal(response.status, 200, response.html); assert.match(response.html, new RegExp(`/b/${code}/add`));
     const token = pickToken(response.html); assert.ok(token); assert.equal(decode(token).p, code);
-    assert.equal(await count("bot_public_servers"), 1);
+    assert.equal(await count("bot_public_servers"), 0);
+    for (const hidden of [bot.id, ANA.id]) assert.ok(!JSON.stringify(decode(token)).includes(hidden));
+    assert.equal(BigInt((await add(code)).searchParams.get("permissions")!), botPermissions({}, { sharedApp: true }), "ask only for the release");
     const done = await pick(token); assert.equal(done.status, 200, done.html); assert.match(done.html, /@mochi is in #general/);
-    assert.match(done.html, /Make your own bot/); assert.match(done.html, new RegExp(`/new\\?ref=bot-${bot.id}`));
+    assert.match(done.html, /Make your own bot/); assert.match(done.html, new RegExp(`/b/${code}/make`));
+    for (const hidden of [bot.id, ANA.id]) assert.ok(!done.html.includes(hidden));
+    const make = (await fetch(`${base}/b/${code}/make`, { redirect: "manual" })).headers.get("location")!;
+    assert.equal(make, `/new?ref=public-${code}`);
     assert.equal((await db.query("select version from bot_releases where bot = $1", [bot.id])).rows[0].version, 1);
     assert.equal(await count("bot_versions"), 2);
     assert.equal((await db.query("select added_by from bot_public_servers where bot = $1", [bot.id])).rows[0].added_by, BO.id);
-    assert.equal((await db.query("select via from bot_installs where bot = $1 order by id desc limit 1", [bot.id])).rows[0].via, "public");
+    assert.equal(await count("bot_installs"), 0);
     const servers = (await call("GET", `/api/bots/${bot.id}/public-servers?q=COOL`)).body;
     assert.equal(servers.servers.length, 1); assert.equal(servers.servers[0].addedBy.name, "Bo");
     assert.equal(servers.servers[0].people7d, 0);
     const grant = await back((await add(code, GUILD)).searchParams.get("state")!, MODERATION_PERMISSIONS);
+    await pick(pickToken(grant.html)!);
     assert.equal(grant.status, 200);
     const consent = await publicServers(db, bot.id, origin);
-    assert.equal(consent.servers.get(GUILD), BOT_PERMISSIONS | SHARED_APP_PERMISSIONS | MODERATION_PERMISSIONS);
+    assert.equal(consent.servers.get(GUILD), BOT_PERMISSIONS | SHARED_APP_PERMISSIONS);
     assert.equal(await count("permission_notices", "and kind = 'public_add_queue'"), 1);
+  });
+  await t.test("a guild grant preserves permissions needed only by another Camel bot", async () => {
+    const other = (await call("POST", "/api/bots", { name: "union-guard", description: "guard" }, bo)).body;
+    await call("POST", `/api/bots/${other.id}/release`, {}, bo);
+    await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1", [other.id]);
+    await db.query("update bot_versions set manifest = manifest - 'moderation' where bot = $1 and version = 2", [bot.id]);
+    await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [other.id, GUILD, [GENERAL]]);
+    try {
+      const url = await add(code, GUILD);
+      assert.equal(BigInt(url.searchParams.get("permissions")!) & MODERATION_PERMISSIONS, MODERATION_PERMISSIONS);
+      await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1 and version = 1", [bot.id]);
+      tokenPermissions = url.searchParams.get("permissions")!;
+      await pick(pickToken((await back(url.searchParams.get("state")!)).html)!);
+      assert.equal(BigInt((await db.query("select permissions from bot_public_servers where bot = $1", [bot.id])).rows[0].permissions) & MODERATION_PERMISSIONS, 0n,
+        "a release while Discord is open cannot borrow the other bot's consent");
+    }
+    finally {
+      tokenPermissions = undefined;
+      await db.query("update bot_versions set manifest = manifest - 'moderation' where bot = $1 and version = 1", [bot.id]);
+      await new PgBotDirectory(db).unbind(other.id, GUILD);
+      await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1 and version = 2", [bot.id]);
+    }
+  });
+  await t.test("a guild grant includes other bots, but neither URL nor role can grant unasked bits", async () => {
+    assert.equal(BigInt((await add(code, GUILD)).searchParams.get("permissions")!) & MODERATION_PERMISSIONS, 0n, "guild links also use the release");
+    const other = (await call("POST", "/api/bots", { name: "guard", description: "guard" }, bo)).body;
+    await call("POST", `/api/bots/${other.id}/release`, {}, bo);
+    await db.query("update bot_versions set manifest = '{\"moderation\":true}' where bot = $1", [other.id]);
+    await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [other.id, GUILD, [GENERAL]]);
+    assert.equal(BigInt((await add(code, GUILD)).searchParams.get("permissions")!) & MODERATION_PERMISSIONS, MODERATION_PERMISSIONS);
+    await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1 and version = 1", [bot.id]);
+    await db.query("update bot_public_servers set permissions = 0 where bot = $1", [bot.id]);
+    tokenPermissions = String(BOT_PERMISSIONS);
+    const denied = await back((await add(code)).searchParams.get("state")!, MODERATION_PERMISSIONS);
+    await pick(pickToken(denied.html)!);
+    assert.equal(BigInt((await db.query("select permissions from bot_public_servers where bot = $1", [bot.id])).rows[0].permissions), BOT_PERMISSIONS);
+    tokenPermissions = undefined;
+    await db.query("update bot_versions set manifest = manifest - 'moderation' where bot = $1 and version = 1", [bot.id]);
+    await new PgBotDirectory(db).unbind(other.id, GUILD);
+  });
+  await t.test("a used pick cannot add again after the server removes the bot", async () => {
+    const token = pickToken((await back((await add(code)).searchParams.get("state")!)).html)!;
+    await pick(token);
+    await new PgBotDirectory(db).unbind(bot.id, GUILD);
+    assert.match((await pick(token)).html, /This add already finished/);
+    assert.equal(await count("discord_bindings"), 0);
+    await pick(pickToken((await back((await add(code)).searchParams.get("state")!)).html)!);
+  });
+  await t.test("listing 403 keeps other servers; only a real departure deletes them", async () => {
+    const directory = new PgBotDirectory(db);
+    channelFailure = true;
+    const listed = await call("GET", `/api/guilds/${GUILD}/channels?bot=${bot.id}`);
+    assert.equal(listed.status, 409, JSON.stringify(listed));
+    assert.equal(await count("bot_public_servers"), 1);
+    assert.equal(await directory.isInstalled(GUILD), false);
+    channelFailure = false;
+    await directory.guildRemoved(GUILD);
+    assert.equal(await count("bot_public_servers"), 1); assert.equal(await count("discord_bindings"), 1);
+    await directory.guildRemoved(GUILD, true);
+    assert.equal(await count("bot_public_servers"), 0); assert.equal(await count("discord_bindings"), 0);
+    await pick(pickToken((await back((await add(code)).searchParams.get("state")!)).html)!);
   });
   await t.test("server pages preserve timestamp precision and count people who used the bot", async () => {
     await db.query(`insert into bot_events (bot, version, kind, ok, wall_ms, node, user_id, guild, acted, worked, at)
@@ -175,6 +244,10 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal((await back(seal({ k: "use", b: bot.id, c: code, e: Date.now() - 1 }))).status, 400);
   });
   await t.test("owner binding takes the server back, and removal blocks public installs", async () => {
+    manages = false;
+    assert.equal((await call("POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: OTHER_CHANNEL })).status, 403);
+    assert.equal(await count("bot_public_servers"), 1);
+    manages = true;
     assert.equal((await call("POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: OTHER_CHANNEL })).status, 201);
     assert.equal(await count("bot_public_servers"), 0);
     const page = await back((await add(code)).searchParams.get("state")!); assert.ok(pickToken(page.html));
@@ -183,6 +256,7 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     const fresh = await back((await add(code)).searchParams.get("state")!); await pick(pickToken(fresh.html)!);
     assert.equal((await call("DELETE", `/api/bots/${bot.id}/public-servers/${GUILD}`, undefined, bo)).status, 204);
     assert.equal(await count("bot_public_servers"), 0); assert.equal(await count("discord_bindings"), 0);
+    assert.equal((await db.query("select detail from bot_changes where bot = $1 and kind = 'public_server_removed' order by id desc limit 1", [bot.id])).rows[0].detail.server, "Cool Server");
     assert.equal((await db.query("select blocked_by from bot_public_blocks where bot = $1", [bot.id])).rows[0].blocked_by, BO.id);
     assert.match((await back((await add(code)).searchParams.get("state")!)).html, /maker removed it from this server/);
     assert.equal(await new PgBotDirectory(db).isInstalled(GUILD), true);
@@ -191,18 +265,21 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   await t.test("conflicts, removal without a block, and leaving the server", async () => {
     const other = (await call("POST", "/api/bots", { name: "other", description: "other" }, bo)).body;
     assert.ok(other.id);
+    await call("POST", `/api/bots/${other.id}/release`, {}, bo);
+    await db.query("update bot_versions set manifest = manifest || '{\"moderation\":true}' where bot = $1", [other.id]);
     await db.query("update discord_bots set name = 'mochi' where bot = $1", [other.id]);
     await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [other.id, GUILD, [GENERAL]]);
     const page = await back((await add(code)).searchParams.get("state")!);
     assert.match(page.html, /Give the other bots back their permissions/);
     assert.match((await pick(pickToken(page.html)!)).html, /This server already has a Camel bot called mochi/);
+    assert.equal(await count("bot_public_servers"), 0, "name clashes leave no other-server row");
     await new PgBotDirectory(db).unbind(other.id, GUILD);
     await pick(pickToken(page.html)!);
     assert.equal((await call("DELETE", `${path}?remove=1`)).status, 200);
     assert.equal(await count("bot_public_servers"), 0); assert.equal(await count("bot_public_blocks"), 0); assert.equal(await count("discord_bindings"), 0);
     await call("PUT", path);
     await pick(pickToken((await back((await add(code)).searchParams.get("state")!)).html)!);
-    await new PgBotDirectory(db).guildRemoved(GUILD);
+    await new PgBotDirectory(db).guildRemoved(GUILD, true);
     assert.equal(await count("bot_public_servers"), 0); assert.equal(await count("discord_bindings"), 0);
     await pick(pickToken((await back((await add(code)).searchParams.get("state")!)).html)!);
     assert.equal((await call("DELETE", `/api/bots/${bot.id}/bindings/${GUILD}/${GENERAL}`)).status, 204);
@@ -250,22 +327,36 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal(await count("permission_notices", "and kind = 'public_add' and result = 'skipped'"), 5);
     assert.match(publicAddNotice({ id: bot.id, name: "mochi" }, "Cool Server", 1240, origin).text, /mochi was added to Cool Server \(1,240 members\). See where it's used in its Settings./);
   });
-  await t.test("flag off refuses routes and callback but keeps bindings", async () => {
+  await t.test("flag off refuses adds but preserves reading, removal and the kill switch", async () => {
     const state = (await add(code)).searchParams.get("state")!;
+    const token = pickToken((await back(state)).html)!;
     const kept = await count("discord_bindings");
     await node!.crash(); node = undefined;
-    // Test the same route layer with real auth and a disabled service; no second node startup is needed.
     const { createApi } = await import("../src/api/api.ts"); const { Auth } = await import("../src/api/auth.ts");
-    const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin, mode: "off" });
-    const api = createApi({ auth: new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: "t", sessionSecret: secret }), bots: {} as Bots, ideas: {} as never,
+    const bots = { worked: async () => ({ owner: ANA.id }), owned: async () => ({}), syncServer: async () => {} } as unknown as Bots;
+    const links = new PublicLinks({ db, bots, publicUrl: origin, mode: "off" });
+    const api = createApi({ auth: new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: "t", sessionSecret: secret }), bots, ideas: {} as never,
       directory: new PgBotDirectory(db), publicUrl: origin, discord: { clientId: APP, clientSecret: "t" }, publicLinks: links });
-    for (const url of [path, `${path}/code`, `/api/bots/${bot.id}/public-servers`, `/api/public-bots/${code}`, `/api/public-bots/${code}/report`, `/b/${code}`, `/b/${code}/add`]) {
-      for (const method of ["GET", "POST", "DELETE"]) {
-        const r = await api(new Request(origin + url, { method })); assert.equal(r?.status, 404); assert.equal((await r!.json()).error.code, "public_links_off");
-      }
+    const view = await api(new Request(origin + path, { headers: { cookie: ana } }));
+    assert.equal(view?.status, 200); assert.equal((await view!.json()).available, false);
+    assert.equal((await links.servers(bot.id)).servers.length, kept);
+    assert.deepEqual(await links.alreadyHere(guild, BO.id), []);
+    await assert.rejects(links.bindHere(bot.id, guild, OTHER_CHANNEL, BO.id), /Public links are off/);
+    await assert.rejects(links.turnOn(bot.id, ANA.id), /Public links are off/);
+    assert.equal((await links.turnOn(bot.id, ANA.id, true)).available, false);
+    for (const route of [`/b/${code}`, `/api/public-bots/${code}`, `/b/${code}/add`, `/auth/install/callback?state=${encodeURIComponent(state)}`]) {
+      assert.equal((await api(new Request(origin + route)))?.status, 404);
     }
-    const r = await api(new Request(`${origin}/auth/install/callback?state=${encodeURIComponent(state)}`)); assert.equal(r?.status, 404);
+    const picked = await api(new Request(origin + "/auth/install/channel", { method: "POST", headers: { origin }, body: new URLSearchParams({ t: token, channel: GENERAL }) }));
+    assert.equal(picked?.status, 404);
     assert.equal(await count("discord_bindings"), kept);
+    await links.remove(bot.id, guild, ANA.id);
+    assert.equal(await count("discord_bindings"), kept - 1);
+    const { opsHandler } = await import("../src/ops/api.ts");
+    const ops = opsHandler({ db, token: "test", publicLinks: links });
+    const killed = await ops(new Request(`${origin}/ops/public-links/${bot.id}/off`, { method: "POST", headers: { authorization: "Bearer test", "content-type": "application/json" }, body: JSON.stringify({ remove: true, reason: "test" }) }));
+    assert.equal(killed?.status, 200);
+    assert.equal(await count("discord_bindings"), 0);
   });
 });
 

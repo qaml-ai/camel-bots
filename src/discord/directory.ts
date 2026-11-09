@@ -230,7 +230,7 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * gives them (GUILD_CREATE, GUILD_UPDATE: guilds.ts); a detail left out keeps what was stored.
    */
   guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
-  guildRemoved(guild: Snowflake): Promise<void>;
+  guildRemoved(guild: Snowflake, left?: boolean): Promise<void>;
   /**
    * The shared app's roles in a server, or a role's permissions there, may have changed (from the gateway: a role that
    * now has Change Nickname, its own member's roles, or GUILD_CREATE: `change` null): a name Discord refused there is

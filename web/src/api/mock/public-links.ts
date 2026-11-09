@@ -30,6 +30,7 @@ function serversFor(count: number): PublicServer[] {
 export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "publicLink" | "setPublicLink" | "newPublicLinkCode" | "publicServers" | "removePublicServer" | "publicBot" | "reportPublicBot"> {
   const params = new URLSearchParams(search);
   const why = params.get("mockPublicWhy") as PublicLink["why"] | null;
+  const available = params.get("mockPublicAvailable") !== "false";
   const startOn = params.get("mockPublic");
   const startServers = Number(params.get("mockPublicServers") ?? 3);
   const find = (id: string) => {
@@ -50,9 +51,9 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
   const view = (bot: MockBot): PublicLink => {
     const link = linkOf(bot);
     const servers = link ? link.servers.filter((server) => !link.removed.has(server.guildId)).length : 0;
-    if (link?.on) return { on: true, url: `${window.location.origin}/b/${link.code}`, canTurnOn: true, servers };
+    if (link?.on) return { on: true, url: `${window.location.origin}/b/${link.code}`, canTurnOn: true, servers, available };
     const no = refusal(bot);
-    return no ? { on: false, url: null, canTurnOn: false, why: no, servers } : { on: false, url: null, canTurnOn: true, servers };
+    return no ? { on: false, url: null, canTurnOn: false, why: no, servers, available } : { on: false, url: null, canTurnOn: true, servers, available };
   };
   const words: Record<NonNullable<PublicLink["why"]>, (name: string) => string> = {
     not_live: (name) => `Publish ${name} first. People add the version that's live.`,
@@ -70,6 +71,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
       const bot = find(id);
       const link = linkOf(bot);
       if (on) {
+        if (!available) throw new ApiError(404, "public_links_off", "Public links are off.");
         const no = refusal(bot);
         if (no) throw new ApiError(409, no, words[no](bot.name));
         if (link) link.on = true;
@@ -81,6 +83,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
       return view(bot);
     },
     async newPublicLinkCode(id) {
+      if (!available) throw new ApiError(404, "public_links_off", "Public links are off.");
       await latency();
       const bot = find(id);
       const link = linkOf(bot);

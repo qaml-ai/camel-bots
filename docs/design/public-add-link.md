@@ -35,7 +35,7 @@ The link is `bots.camelai.com/b/<code>`.
    `addLinkPreview` does for camelBot today.
 2. **The page** needs no sign-in. It shows the bot's picture and name, what it does (the owner's description), its
    commands, the permissions it asks for, "Made with camelAI", **Add to server**, and **Make your own bot** (ref
-   `bot-<id>`).
+   `public-<code>`).
 3. **Add to server** opens Discord's screen for camelBot (scopes `bot applications.commands identify`, the bot's
    permissions). Discord lists only servers where they have Manage Server. No camelBots account is made.
 4. **The callback** gets state kind `use`, like the Roblox page's `rblx`. It exchanges the code, takes the server from
@@ -118,14 +118,14 @@ risk). The bot's one daily free amount bounds our cost. Watch `events_7d` and `h
 
 | Piece | Change |
 |---|---|
-| Link | Migration `bot_public_links` (bot, code, on, made_by, made_at, off_at). `GET /b/:code`: the page and Discord's preview. `GET /b/:code/add`: Discord's screen, state `{k: "use", b, l}`, no session. |
-| Callback | A `use` branch in `/auth/install/callback`: exchange, the checks in step 4, `bots.bind` (never `bots.add`), `recordInstall` with via `public`, `directory.guildInstalled`, and the pick page with a `use` claim. |
-| Bindings | `discord_bindings` gets `added_by` (Discord id), `added_public` and `granted` (capabilities at add). New `bot_blocked_servers` (bot, guild) for Remove. |
+| Link | Migration `bot_public_links` (bot, code, on, made_by, made_at, off_at). `GET /b/:code`: the page and Discord's preview. `GET /b/:code/add`: Discord's screen, state with the code, expiry and requested permissions (never the bot or owner id), no session. |
+| Callback | A `use` branch in `/auth/install/callback`: exchange, the checks in step 4, `directory.guildInstalled`, and a signed channel pick with the code, guild and granted permissions. A pending add is consumed with the binding (never `bots.add` or an owner install). |
+| Bindings | `bot_public_servers` keeps the installer and granted permissions beside a binding, written in one transaction. `bot_public_adds` keeps pending picks separate and prevents replay after removal. `bot_public_blocks` (bot, guild) for Remove. |
 | Host | In public servers, the capability check also needs `granted`, and Safety limits stay at their defaults. |
 | Credits | None: other servers spend from the bot's `bot:<id>` like its own. |
 | API | `PUT` and `DELETE /api/bots/:id/public` (owner only), `POST /api/bots/:id/public/code`, `GET /api/bots/:id/servers` with other servers, and Remove (unbind and block). |
 | Discord | `/camel add` autocomplete also lists bots already in the server. |
-| Notices, ops | Owner notices: added to a server. Funnel events `public_link` (view, add, done) and sign-ups with ref `bot-<id>`. The kill switch. |
+| Notices, ops | Owner notices: added to a server. Funnel events `public_link` (view, add, done) and sign-ups with ref `public-<code>`. The kill switch. |
 | Web | The switch and link in "Let people use", Other servers, the publish card's line. On Camel's app the row stops saying "Only you can add". |
 
 ## 5. Options
@@ -139,4 +139,4 @@ risk). The bot's one daily free amount bounds our cost. Watch `events_7d` and `h
 
 **Recommendation: B.** Put per-server consent in the first version, not later, and set no cap on servers. (Proposed: team first behind a flag. Decided: on at merge, `PUBLIC_LINKS=off` to roll back.) Measure link
 views, adds, bots used within 7 days of an add, public bots' AI spend and paid spend, reports, and new makers from
-`bot-<id>`.
+`public-<code>`.

@@ -14560,13 +14560,17 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "available": {
+                "type": "boolean"
               }
             },
             "required": [
               "on",
               "url",
               "canTurnOn",
-              "servers"
+              "servers",
+              "available"
             ]
           },
           {
@@ -14604,6 +14608,9 @@
                 "type": "integer",
                 "minimum": -9007199254740991,
                 "maximum": 9007199254740991
+              },
+              "available": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -14611,7 +14618,8 @@
               "url",
               "canTurnOn",
               "why",
-              "servers"
+              "servers",
+              "available"
             ]
           }
         ]

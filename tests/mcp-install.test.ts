@@ -190,6 +190,15 @@ test("ChatGPT app installs: the return page picks the channel, add_to_channel, a
   assert.deepEqual([added.bot.status, added.bot.publishedVersion, added.added], ["live", 1, { server: "Test server", serverId: GUILD, channel: "#playground", channelId: PLAYGROUND }]);
   assert.match(added.next, /@dice is live in #playground on Test server: type \/ there to use its commands, and ask a friend to try it\./);
   assert.deepEqual((({ via, where, guild, channel }) => ({ via, where, guild, channel }))(logged("install_completed", { where: "add_to_channel" })[0]!), { via: "mcp", where: "add_to_channel", guild: GUILD, channel: PLAYGROUND });
+  // A public binding and even an old public install are not evidence that the owner manages that server.
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $3), ($2, $3)", [greeter.id, added.bot.id, GUILD]);
+  await db.query("update bot_installs set via = 'public' where guild = $1", [GUILD]);
+  const publicCard = (await call("get_bot", { bot: "greeter" })).structuredContent;
+  assert.deepEqual(publicCard.servers, []);
+  assert.deepEqual(publicCard.bot.installedIn, []);
+  assert.equal(publicCard.picker, undefined);
+  assert.equal((await call("add_to_channel", { bot: "greeter", server: GUILD, channel: PLAYGROUND })).isError, true);
+  assert.equal((await db.query("select count(*)::int as n from bot_public_servers where guild = $1", [GUILD])).rows[0].n, 2);
   // The card's events: the event's name, for the person's own bot only.
   assert.deepEqual((await call("record_card_event", { bot: "dice", event: "picker_shown" })).structuredContent, { ok: true });
   assert.deepEqual((({ owner, bot, event }) => ({ owner, bot, event }))(logged("mcp_card_event")[0]!), { owner: ANA.id, bot: added.bot.id, event: "picker_shown" });

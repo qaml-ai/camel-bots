@@ -93,3 +93,20 @@ test("The public page: the bot, what it asks for, Add to server, Report; a link 
   await page.goto("/b/gone?fast");
   await expect(page.getByRole("heading", { name: "This link doesn't work anymore" })).toBeVisible();
 });
+
+
+test("Settings: disabled public links retain other-server removal", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&mockPublic=mochi&mockPublicServers=3&mockPublicAvailable=false");
+  await page.getByRole("tab", { name: "Settings" }).click();
+  const row = page.locator("#let-people-use");
+  await expect(row.getByRole("switch")).toHaveCount(0);
+  await expect(row.getByRole("link", { name: "mochi's link" })).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Replace link" })).toHaveCount(0);
+  await row.getByRole("button", { name: "In 3 other servers" }).click();
+  const list = page.getByRole("dialog", { name: "Other servers" });
+  await list.getByRole("listitem").first().getByRole("button", { name: "Remove" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await list.getByRole("button", { name: "Done" }).click();
+  await expect(row.getByRole("button", { name: "In 2 other servers" })).toBeVisible();
+});

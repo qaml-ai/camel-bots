@@ -2771,8 +2771,9 @@ export class Bots {
    * `auto`: every channel picked by the install (a voice bot that reads none, GuildBot.auto), not by its owner. A
    * channel picked into a server where it has one of those, or every channel its own app's joining gave it
    * (Binding.joined), takes its place; every channel picked by its owner stays.
+   * `save` commits public consent with the binding, after Discord checks; it does only database work.
    */
-  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string; public?: boolean } = {}) {
+  async bind(bot: string, guild: string, channel: string | string[] | typeof ALL_CHANNELS, options: { voice?: boolean; auto?: boolean; by?: string; public?: boolean; save?: () => Promise<void> } = {}) {
     const all = channel === ALL_CHANNELS;
     const wanted = all ? [] : [...new Set(typeof channel === "string" ? [channel] : channel)];
     if (!all && !wanted.length) throw badRequest("Name a channel to add the bot to");
@@ -2784,8 +2785,13 @@ export class Bots {
     let added = [] as string[] | "all";
     const run = previous.catch(() => undefined).then(async () => {
       const current = await this.deps.admin.directory.binding(bot, guild);
-      if (!all && current?.all && !current.auto && !current.joined) return;
-      try { await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])], { auto: all && options.auto === true }); }
+      if (!options.save && !all && current?.all && !current.auto && !current.joined) return;
+      try {
+        if (options.save) {
+          await options.save();
+          await this.deps.admin.registrar.syncGuild(guild, bot);
+        } else await bindBot(this.deps.admin, bot, guild, all ? ALL_CHANNELS : [...new Set([...current?.channels ?? [], ...wanted])], { auto: all && options.auto === true });
+      }
       catch (error) { throw this.conflict(error); }
       added = all ? (current?.all && !current.auto && !current.joined ? [] : "all") : wanted.filter(id => current?.all || !current?.channels.includes(id));
     });
@@ -2871,8 +2877,8 @@ export class Bots {
    * every other shared-app camel bot's there (sharedAppPermissions). When camel is in that server already, Discord sets
    * its role to exactly what is ticked, so the bot's alone would take away what the others need.
    */
-  async serverPermissions(guild: string, bot: string): Promise<bigint> {
-    return (await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, [bot]);
+  async serverPermissions(guild: string, bot: string, released?: bigint): Promise<bigint> {
+    return (released ?? await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, released === undefined ? [bot] : [], released === undefined ? [] : [bot]);
   }
 
   /**
@@ -2895,7 +2901,8 @@ export class Bots {
   async unpickedPermissions(user: string, bot: string): Promise<bigint> {
     const { rows } = await this.deps.db.query(`
       select distinct g.guild from discord_bindings g join app_bots b using (bot) join discord_bots d using (bot)
-      where b.owner = $1 and d.app is null limit 50`, [user]);
+      where b.owner = $1 and d.app is null
+        and not exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild) limit 50`, [user]);
     let permissions = await this.permissions(bot, "shared");
     for (const row of rows) permissions |= await sharedAppPermissions(this.deps.db, row.guild, [bot]);
     return permissions;
@@ -2915,6 +2922,10 @@ export class Bots {
       needsChannel: needsChannel(row.manifest, row.handlers),
       voice: voiceUse({ name: profile.name, sharedApp: !profile.app }, row.manifest, row.script ?? "", row.handlers),
     };
+  }
+
+  async syncServer(bot: string, guild: string): Promise<void> {
+    await this.deps.admin.registrar.syncGuild(guild, bot);
   }
 
   async unbindServer(bot: string, guild: string): Promise<void> {
@@ -2990,7 +3001,7 @@ export class Bots {
         discordStatus: error instanceof DiscordApiError ? error.status : null, discordCode: error instanceof DiscordApiError ? error.code ?? null : null,
         error: error instanceof DiscordApiError ? null : error instanceof Error ? error.name : String(error),
       }));
-      // The shared app left (the gateway missed it, or the row is older than it): say so where the UI looks.
+      // A listing can only mark the app absent. Only a gateway departure removes public bindings.
       if (failure.code === "app_not_installed" && !app) await this.deps.admin.directory.guildRemoved(guild);
       throw failure;
     }

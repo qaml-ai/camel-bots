@@ -3184,5 +3184,10 @@
   "Send report": "Send report",
   "It's free for your server. To take it out, use {command} in its channel.": "It's free for your server. To take it out, use {command} in its channel.",
   "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.",
-  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "A popular bot can use up its free AI fast. What it does without AI costs nothing."
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "A popular bot can use up its free AI fast. What it does without AI costs nothing.",
+  "{who} turned on its link anyone can post": "{who} turned on its link anyone can post",
+  "{who} turned off its link and took it out of other servers": "{who} turned off its link and took it out of other servers",
+  "{who} turned off its link anyone can post": "{who} turned off its link anyone can post",
+  "{who} replaced its link anyone can post": "{who} replaced its link anyone can post",
+  "{who} took it out of {server}": "{who} took it out of {server}"
 }

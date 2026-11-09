@@ -837,7 +837,7 @@ export class Builder {
       const { rowCount } = await this.config.db.query(`
         insert into builder_app_news (owner, key)
         select u.id, 'no_server' from users u
-        where u.id = $1 and u.manages_a_server = false and not exists (select 1 from app_bots b join discord_bindings g using (bot) where b.owner = u.id)
+        where u.id = $1 and u.manages_a_server = false and not exists (select 1 from app_bots b join discord_bindings g using (bot) where b.owner = u.id and not exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild))
         on conflict do nothing`, [owner]);
       if (!rowCount) return null;
       return [
@@ -2551,7 +2551,8 @@ export class Builder {
     const channels = listed.bindings.length;
     // Every channel by the install, as a voice bot that read none (Binding.auto), and now code that reads them: it hears
     // no channel there until the person picks, so it never starts reading every channel unnoticed.
-    const unpicked = listed.bindings.filter(binding => binding.pickChannels);
+    const { rows: others } = await this.config.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    const unpicked = listed.bindings.filter(binding => binding.pickChannels && !others.some(row => row.guild === binding.guildId));
     if (unpicked.length) {
       const links = unpicked.map(binding => `${binding.guildName ?? binding.guildId}: ${new URL(`/bots/${bot}?installed=1&guildId=${binding.guildId}`, this.config.publicUrl)}`).join("; ");
       return {
@@ -2837,6 +2838,8 @@ export class Builder {
   private async installs(owner: string, only?: string) {
     const { bots, db } = this.config;
     const listed = (await bots.list(owner)).filter(entry => !only || entry.id === only).slice(0, MAX_BOTS);
+    const { rows: others } = await db.query("select bot, guild from bot_public_servers where bot = any($1)", [listed.map(entry => entry.id)]);
+    for (const entry of listed) entry.bindings = entry.bindings.filter(binding => !others.some(row => row.bot === entry.id && row.guild === binding.guildId));
     const guilds = [...new Set(listed.flatMap(entry => entry.bindings.map(binding => binding.guildId)))];
     const shared = new Set((await db.query("select guild from discord_guilds where guild = any($1) and installed", [guilds])).rows.map(row => row.guild as string));
     // An own app's servers, as Discord says now: once per app.

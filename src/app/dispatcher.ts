@@ -1081,8 +1081,8 @@ export class Dispatcher {
   private voiceHost(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
     const consent = async (capability: "listen" | "speak", guild: string | null) => {
-      if (guild) discord.requirePublicCapability(capability, guild);
-      else for (const call of await voice.list(event.bot)) discord.requirePublicCapability(capability, call.guild);
+      if (guild) await discord.requirePublicCapability(capability, guild);
+      else for (const call of await voice.list(event.bot)) await discord.requirePublicCapability(capability, call.guild);
     };
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };

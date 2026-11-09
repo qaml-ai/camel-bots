@@ -212,11 +212,11 @@ export async function retryRefusedName(sql: Sql | Db, guild: Snowflake, change: 
  * asks for all of them, since Discord sets the role to exactly what is ticked: one bot's alone would take away what
  * the others need (a moderation bot's Kick Members, say).
  */
-export async function sharedAppPermissions(sql: Sql | Db, guild: Snowflake, also: string[] = []): Promise<bigint> {
+export async function sharedAppPermissions(sql: Sql | Db, guild: Snowflake, also: string[] = [], except: string[] = []): Promise<bigint> {
   const { rows } = await sql.query<{ manifest: Parameters<typeof botPermissions>[0] }>(`
     select distinct on (bot) manifest from bot_versions
-    where bot in (select g.bot from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and d.app is null) or bot = any ($2::text[])
-    order by bot, version desc`, [guild, also]);
+    where (bot in (select g.bot from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and d.app is null) or bot = any ($2::text[]))
+      and bot <> all($3::text[]) order by bot, version desc`, [guild, also, except]);
   return rows.reduce((all, row) => all | botPermissions(row.manifest, { sharedApp: true }), botPermissions(null, { sharedApp: true }));
 }
 

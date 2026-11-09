@@ -646,6 +646,7 @@ export type BotInvitation = z.output<typeof botInvitationSchema>;
  */
 export const PUBLIC_LINK_WHY = ["not_live", "own_app", "needs_server_storage", "name_reserved"] as const;
 export const publicLinkSchema = z.object({
+  available: z.boolean(),
   on: z.boolean(),
   url: z.string().nullable(),
   canTurnOn: z.boolean(),

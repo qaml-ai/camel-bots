@@ -68,10 +68,25 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
     },
   });
 
-  // A server without links (PUBLIC_LINKS off) answers 404: the row as it was.
-  if (link.isError) return link.error instanceof ApiError && link.error.status === 404 ? <>{fallback}</> : null;
+  if (link.isError) return null;
   const found = link.data;
   if (!found) return null;
+
+  const otherServers = (
+    <button
+      type="button"
+      onClick={() => setListing(true)}
+      className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      {found.servers === 1 ? t("In 1 other server") : t("In {count} other servers", { count: whole(found.servers, locale) })}
+      <ChevronRight aria-hidden className="size-3.5" />
+    </button>
+  );
+  if (!found.available) return <>
+    {fallback}
+    {found.servers > 0 ? otherServers : null}
+    <OtherServersDialog bot={bot} open={listing} onClose={() => setListing(false)} onRemoved={() => void link.refetch()} />
+  </>;
 
   if (!found.on && !found.canTurnOn) {
     if (found.why === "own_app") return null;
@@ -121,14 +136,7 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
               {found.servers === 0 ? (
                 <span className="inline-flex min-h-8 items-center text-sm text-muted-foreground">{t("Not in other servers yet")}</span>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setListing(true)}
-                  className="group inline-flex min-h-8 items-center gap-1 rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  {found.servers === 1 ? t("In 1 other server") : t("In {count} other servers", { count: whole(found.servers, locale) })}
-                  <ChevronRight aria-hidden className="size-3.5" />
-                </button>
+                otherServers
               )}
               </div>
               {owner ? <Button variant="grey" className={cn(small, "sm:ml-auto sm:self-start")} disabled={code.isPending} onClick={() => setAsking("code")}>{t("Replace link")}</Button> : null}

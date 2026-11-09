@@ -254,4 +254,7 @@ test("request_install, list_installs, GET /bots/:id/add and the changes to publi
     done: true, bot: { id: bot, name: "dice" }, guild: { id: GUILD, name: "Test server" }, allChannels: true,
   });
   assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers, [{ id: GUILD, name: "Test server", appInServer: true, channels: [], allChannels: true }]);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [bot, GUILD]);
+  assert.deepEqual((await call("list_installs", { bot: "dice" })).value.bots[0].servers, []);
+
 });

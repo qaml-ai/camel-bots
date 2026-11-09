@@ -1,5 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import type { Bots } from "./bots.ts";
@@ -9,13 +9,16 @@ import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { opsEvent } from "../ops/events.ts";
-import { invalidatePublicServers } from "../discord/public-consent.ts";
+import { bindChannels } from "../discord/pg-directory.ts";
+import { ALL_CHANNELS } from "../discord/directory.ts";
+import { queueGuilds } from "../discord/server-profiles.ts";
+import { invalidatePublicServers, lockPublicBot } from "../discord/public-consent.ts";
 
 export const PUBLIC_RESERVED_NAMES = new Set("discord support admin mod moderator staff system official nitro wumpus clyde automod mee6 dyno carl carlbot carl-bot probot wick arcane tickettool ticket-tool dank-memer dankmemer pokecord mudae rythm groovy".split(" "));
 export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Discord's first.";
 export const LINK_OFF = "This link doesn't work anymore.";
 export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved";
-export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number };
+export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number; available: boolean };
 type LinkBot = {
   bot: string; owner: string; name: string; app: string | null; version: number | null;
   manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null;
@@ -43,75 +46,86 @@ export class PublicLinks {
     if (this.options.mode === "off") throw new ApiError(404, "public_links_off", "Public links are off.");
   }
   url(code: string) { return new URL(`/b/${code}`, this.options.publicUrl).toString(); }
-  private async bot(bot: string): Promise<LinkBot> {
-    const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where b.bot = $1`, [bot]);
+  private async bot(bot: string, sql: Pick<Sql, "query"> = this.db): Promise<LinkBot> {
+    const { rows: [row] } = await sql.query<LinkBot>(`${SELECT} where b.bot = $1`, [bot]);
     if (!row) throw notFound();
     return row;
   }
-  async live(code: string): Promise<LinkBot> {
+  async live(code: string, sql: Pick<Sql, "query"> = this.db): Promise<LinkBot> {
     this.check();
-    const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where l.code = $1 and l."on"`, [code]);
+    const { rows: [row] } = await sql.query<LinkBot>(`${SELECT} where l.code = $1 and l."on"`, [code]);
     if (!row || whyNot(row)) throw new ApiError(404, "link_off", LINK_OFF);
     return row;
   }
   async view(bot: string): Promise<PublicLink> {
-    this.check();
     const row = await this.bot(bot), why = whyNot(row);
     const { rows: [count] } = await this.db.query("select count(*)::int as n from bot_public_servers where bot = $1", [bot]);
-    return why ? { on: false, url: null, canTurnOn: false, why, servers: count.n }
-      : { on: row.on === true, url: row.on && row.code ? this.url(row.code) : null, canTurnOn: true, servers: count.n };
+    return why ? { on: false, url: null, canTurnOn: false, why, servers: count.n, available: this.options.mode !== "off" }
+      : { on: row.on === true, url: row.on && row.code ? this.url(row.code) : null, canTurnOn: true, servers: count.n, available: this.options.mode !== "off" };
   }
   /** Serialize code changes, removals and public binds, including the callback's second page. */
-  private async locked<T>(bot: string, run: () => Promise<T>): Promise<T> {
+  private async locked<T>(bot: string, run: (sql: Sql) => Promise<T>): Promise<T> {
     return transaction(this.db, async sql => {
-      await sql.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`public-link:${bot}`]);
-      return run();
+      await lockPublicBot(sql, bot);
+      return run(sql);
     });
   }
   async turnOn(bot: string, user: string, reset = false): Promise<PublicLink> {
-    this.check();
-    await this.locked(bot, async () => {
-      const row = await this.bot(bot), why = whyNot(row);
+    if (!reset) this.check();
+    await this.locked(bot, async sql => {
+      const row = await this.bot(bot, sql), why = whyNot(row);
       if (why && !reset) throw refusal(why, row.name);
       for (;;) {
+        await sql.query("savepoint public_code");
         try {
-          await this.db.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, $2, $3, not $4)
+          await sql.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, $2, $3, not $4)
             on conflict (bot) do update set "on" = case when $4 then bot_public_links."on" else true end,
               code = case when $4 then excluded.code else bot_public_links.code end, changed_at = now()`, [bot, newCode(), user, reset]);
+          await sql.query("release savepoint public_code");
           break;
-        } catch (error) { if ((error as { code?: string; constraint?: string }).code !== "23505" || (error as { constraint?: string }).constraint !== "bot_public_links_code_key") throw error; }
+        } catch (error) {
+          // A collision must not leave the transaction aborted before the next code is tried.
+          await sql.query("rollback to savepoint public_code");
+          if ((error as { code?: string; constraint?: string }).code !== "23505" || (error as { constraint?: string }).constraint !== "bot_public_links_code_key") throw error;
+        }
       }
-      invalidatePublicServers(this.db, bot);
-      await recordChange(this.db, bot, user, reset ? "public_link_code" : "public_link_on");
     });
+    invalidatePublicServers(this.db, bot);
+    await recordChange(this.db, bot, user, reset ? "public_link_code" : "public_link_on");
     return this.view(bot);
   }
   async turnOff(bot: string, user: string, remove: boolean, block = false, reason?: string): Promise<PublicLink> {
-    this.check();
-    await this.locked(bot, async () => {
-      await this.bot(bot);
-      await this.db.query('update bot_public_links set "on" = false, changed_at = now() where bot = $1', [bot]);
-      if (remove) {
-        const { rows } = await this.db.query("select guild from bot_public_servers where bot = $1", [bot]);
-        for (const row of rows) await this.removeHere(bot, row.guild, user, block);
-      }
-      await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
+    const guilds = await this.locked(bot, async sql => {
+      await this.bot(bot, sql);
+      await sql.query('update bot_public_links set "on" = false, changed_at = now() where bot = $1', [bot]);
+      await sql.query("delete from bot_public_adds where code in (select code from bot_public_links where bot = $1)", [bot]);
+      return remove ? (await sql.query("select guild from bot_public_servers where bot = $1", [bot])).rows : [];
     });
+    for (const row of guilds) await this.removeHere(bot, row.guild, user, block);
+    invalidatePublicServers(this.db, bot);
+    await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
     return this.view(bot);
   }
   async remove(bot: string, guild: string, user: string): Promise<void> {
-    this.check();
-    await this.locked(bot, async () => {
-      if (!(await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) throw notFound();
-      await this.removeHere(bot, guild, user, true);
-    });
+    await this.removeHere(bot, guild, user, true, true);
   }
-  private async removeHere(bot: string, guild: string, user: string, block: boolean) {
-    if (block) await this.db.query(`insert into bot_public_blocks (bot, guild, blocked_by) values ($1, $2, $3)
-      on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, guild, user]);
-    await this.options.bots.unbindServer(bot, guild);
+  private async removeHere(bot: string, guild: string, user: string, block: boolean, required = false) {
+    const removed = await this.locked(bot, async sql => {
+      const { rows: [row] } = await sql.query(`select g.name from bot_public_servers p left join discord_guilds g using (guild)
+        where p.bot = $1 and p.guild = $2`, [bot, guild]);
+      if (!row) { if (required) throw notFound(); return null; }
+      if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) values ($1, $2, $3)
+        on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, guild, user]);
+      await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
+      await sql.query("delete from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+      await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
+      await queueGuilds(sql, [guild]);
+      return row;
+    });
+    if (!removed) return;
     invalidatePublicServers(this.db, bot);
-    await recordChange(this.db, bot, user, "public_server_removed", { guild, blocked: block });
+    await recordChange(this.db, bot, user, "public_server_removed", { guild, ...(removed.name ? { server: removed.name } : {}), blocked: block });
+    await this.options.bots.syncServer(bot, guild);
   }
   async publicBot(code: string) {
     const row = await this.live(code);
@@ -121,45 +135,50 @@ export class PublicLinks {
       asks: permissionNames(botPermissions(row.manifest, { sharedApp: true })),
     } };
   }
-  async allowed(code: string, guild: string) {
-    const row = await this.live(code);
-    if ((await this.db.query("select 1 from bot_public_blocks where bot = $1 and guild = $2", [row.bot, guild])).rowCount) {
+  async allowed(code: string, guild: string, sql: Pick<Sql, "query"> = this.db) {
+    const row = await this.live(code, sql);
+    if ((await sql.query("select 1 from bot_public_blocks where bot = $1 and guild = $2", [row.bot, guild])).rowCount) {
       throw new ApiError(403, "public_server_blocked", `${row.name}'s maker removed it from this server, so it can't be added here again.`);
     }
     return row;
   }
-  /** Existing owner/editor bindings stay theirs. Grants to an existing public server accumulate. */
-  async installed(code: string, guild: string, installer: { id: string; name: string } | null, permissions: bigint) {
+  /** The callback authorizes a pick; only binding makes an other server. */
+  async installed(code: string, guild: string, installer: { id: string; name: string } | null, expires: number) {
     const row = await this.live(code);
-    return this.locked(row.bot, async () => {
-      const current = await this.allowed(code, guild);
-      await this.db.query(`insert into bot_public_servers (bot, guild, added_by, added_by_name, permissions)
-        select $1, $2, $3, $4, $5 where not exists (select 1 from discord_bindings where bot = $1 and guild = $2)
-          or exists (select 1 from bot_public_servers where bot = $1 and guild = $2)
-        on conflict (bot, guild) do update set permissions = bot_public_servers.permissions | excluded.permissions`,
-      [row.bot, guild, installer?.id ?? null, installer?.name ?? null, String(permissions)]);
-      invalidatePublicServers(this.db, row.bot);
+    return this.locked(row.bot, async sql => {
+      const current = await this.allowed(code, guild, sql);
+      await sql.query("delete from bot_public_adds where expires <= $1", [Date.now()]);
+      await sql.query(`insert into bot_public_adds (code, guild, expires, added_by, added_by_name) values ($1, $2, $3, $4, $5)
+        on conflict do nothing`, [code, guild, expires, installer?.id ?? null, installer?.name ?? null]);
       return { ...current, needsChannel: needsChannel(current.manifest, current.handlers) };
     });
   }
-  async bind(code: string, guild: string, channel: string, auto = false) {
+  async bind(code: string, guild: string, channel: string, auto = false, grant?: { expires: number; permissions: bigint }) {
     const row = await this.live(code);
-    return this.locked(row.bot, async () => {
-      await this.allowed(code, guild);
-      const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true });
-      // Keep the first five in the existing notice ledger, even after a server leaves or changes expire.
-      await this.db.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, kind, incident)
+    const added = await this.options.bots.bind(row.bot, guild, channel, { auto, public: true, save: () => this.locked(row.bot, async sql => {
+      await this.allowed(code, guild, sql);
+      const { rows: [pending] } = await sql.query(`delete from bot_public_adds where code = $1 and guild = $2 and expires = $3
+        and expires > $4 returning added_by, added_by_name`, [code, guild, grant?.expires ?? 0, Date.now()]);
+      const { rows: [bound] } = await sql.query(`select p.bot from discord_bindings b left join bot_public_servers p using (bot, guild)
+        where b.bot = $1 and b.guild = $2`, [row.bot, guild]);
+      if (!pending && !bound?.bot) throw new ApiError(409, "public_add_expired", "This add already finished. Start again from the bot's link.");
+      await bindChannels(sql, row.bot, guild, channel === ALL_CHANNELS ? ALL_CHANNELS : [channel], { auto }, true);
+      // An owner binding stays theirs. Only a fresh callback can grant more permissions.
+      if (!bound || bound.bot) await sql.query(`insert into bot_public_servers (bot, guild, added_by, added_by_name, permissions)
+        values ($1, $2, $3, $4, $5) on conflict (bot, guild) do update set permissions = bot_public_servers.permissions | excluded.permissions`,
+        [row.bot, guild, pending?.added_by ?? null, pending?.added_by_name ?? null, String(pending ? grant!.permissions : 0n)]);
+      await sql.query(`insert into permission_notices (bot, user_id, channels, permission, via, result, kind, incident)
         select $1, $2, '{}', null, 'dm', 'pending', 'public_add_queue', $3
         where exists (select 1 from bot_public_servers where bot = $1 and guild = $3)
           and (select count(*) from permission_notices where bot = $1 and kind = 'public_add_queue') < 5
         on conflict do nothing`, [row.bot, row.owner, guild]);
-      console.log(JSON.stringify({ type: "public_link", stage: "done", bot: row.bot, guild }));
-      await opsEvent(this.db, "public_add", row.bot, { owner: row.owner, guild });
-      return added;
-    });
+    }) });
+    invalidatePublicServers(this.db, row.bot);
+    console.log(JSON.stringify({ type: "public_link", stage: "done", bot: row.bot, guild }));
+    await opsEvent(this.db, "public_add", row.bot, { owner: row.owner, guild });
+    return added;
   }
   async servers(bot: string, q = "", cursor?: string | null) {
-    this.check();
     let before: { at: string; guild: string } | null = null;
     if (cursor) {
       try { before = JSON.parse(Buffer.from(cursor, "base64url").toString()); } catch { throw badRequest("Invalid cursor"); }
@@ -184,12 +203,15 @@ export class PublicLinks {
     await this.db.query("insert into bot_public_reports (bot, reason, detail, reporter) values ($1, $2, $3, $4)", [row.bot, reason, detail ?? null, reporter]);
   }
   async bindHere(bot: string, guild: string, channel: string, user: string) {
-    return this.locked(bot, async () => {
-      if (!(await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) throw notFound();
-      await this.options.bots.bind(bot, guild, channel, { public: true, by: user });
-    });
+    this.check();
+    await this.options.bots.bind(bot, guild, channel, { public: true, by: user, save: () => this.locked(bot, async sql => {
+      this.check();
+      if (!(await sql.query("select 1 from bot_public_servers p join discord_bindings b using (bot, guild) where p.bot = $1 and p.guild = $2", [bot, guild])).rowCount) throw notFound();
+      await bindChannels(sql, bot, guild, [channel], {}, true);
+    }) });
   }
   async alreadyHere(guild: string, user: string) {
+    if (this.options.mode === "off") return [];
     const { rows } = await this.db.query(`select b.bot as id, d.name, l.code, s.permissions from bot_public_servers s
       join app_bots b using (bot) join discord_bots d using (bot) left join bot_public_links l using (bot)
       where s.guild = $1 and b.owner <> $2 and d.app is null`, [guild, user]);

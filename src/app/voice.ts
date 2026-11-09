@@ -1,3 +1,4 @@
+import { publicServers, requirePublicCapability } from "../discord/public-consent.ts";
 /**
  * Bots talking in voice channels (VOICE=on; camelRun's docs/guides/voice-calls.md). camelRun holds the call itself:
  * the voice WebSocket, the audio, Discord's end-to-end encryption, and its realtime brain (brain: "realtime", a
@@ -284,6 +285,18 @@ export class VoiceCalls {
       throw new HostError(`channel ${channel} isn't a voice channel in one of the bot's servers (or the bot can't see it)`);
     }
     if (raw.type !== VOICE_CHANNEL) throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
+    if (!profile.app) {
+      try {
+        const consent = await publicServers(db, bot, this.#options.publicUrl ?? "https://bots.camelai.com");
+        await requirePublicCapability(consent, raw.guild_id, "listen");
+        if (speak) await requirePublicCapability(consent, raw.guild_id, "speak");
+      } catch (error) {
+        await this.#hold(bot, raw.guild_id, "consent");
+        log("voice_consent_refused", { bot, guild: raw.guild_id, channel });
+        await this.#botLog(bot, "warn", (error as Error).message);
+        throw error;
+      }
+    }
     const app = profile.app ?? this.#options.sharedAppId;
     // What Discord would refuse without saying why (the join would wait 10 s, then fail): said now, with the grant link.
     const lacking = await this.#lacking(rest, raw.guild_id, raw, speak);

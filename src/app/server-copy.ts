@@ -103,10 +103,11 @@ export async function previewCopySelection(sql: Pick<Sql, "query">, owner: strin
         when cardinality(own.guilds) > 0 then case when cardinality(own.guilds) = 1 then own.guilds[1] end
         else case when cardinality(others.guilds) = 1 then others.guilds[1] end end as guild
     from app_bots a join discord_bots d on d.bot = a.bot left join preview_copies p on p.bot = a.bot
-    cross join lateral (select array_agg(g.guild order by g.guild) as guilds from discord_bindings g where g.bot = a.bot) own
+    cross join lateral (select array_agg(g.guild order by g.guild) as guilds from discord_bindings g where g.bot = a.bot and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)) own
     cross join lateral (select array_agg(distinct g.guild order by g.guild) as guilds
       from discord_bindings g join app_bots sibling on sibling.bot = g.bot join discord_bots sd on sd.bot = sibling.bot
-      where sibling.owner = a.owner and sibling.bot <> a.bot and sd.app is not distinct from d.app) others
+      where sibling.owner = a.owner and sibling.bot <> a.bot and sd.app is not distinct from d.app
+        and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)) others
     where a.bot = $1 and ${workedBy("a", "$2")} ${lock ? "for share of d" : ""}`, [bot, owner]);
   return row ?? null;
 }
@@ -140,7 +141,8 @@ export class PgServerCopies implements ServerCopies {
       app = owned.app;
       ({ guild, chosen } = await this.#resolve(owned.owner, bot, app));
       if (guild === null) return { source: { kind: "made-up", chosen }, copy: null };
-      const bound = (await this.#options.directory.botGuilds(bot)).includes(guild);
+      const other = (await this.#options.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
+      const bound = !other && (await this.#options.directory.botGuilds(bot)).includes(guild);
       if (!bound) {
         const { rows } = app === null
           ? await this.#options.db.query<{ installed: boolean }>("select installed from discord_guilds where guild = $1", [guild])
@@ -217,7 +219,8 @@ export class PgServerCopies implements ServerCopies {
       with used as (
         select b.guild, count(*) as bots from discord_bindings b join app_bots a on a.bot = b.bot
         join discord_bots d on d.bot = b.bot
-        where a.owner = $1 and d.app is not distinct from $2::text group by b.guild
+        where a.owner = $1 and d.app is not distinct from $2::text
+          and not exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = b.guild) group by b.guild
       ), candidates as (
         select guild from used union select guild from app_guilds where app = $2 and installed
       )
@@ -256,12 +259,14 @@ export class PgServerCopies implements ServerCopies {
   async #resolve(owner: string, bot: string, app: Snowflake | null): Promise<{ guild: Snowflake | null; chosen: boolean }> {
     const { rows } = await this.#options.db.query<{ guild: string | null }>("select guild from preview_copies where bot = $1", [bot]);
     if (rows[0]) return { guild: rows[0].guild, chosen: true };
-    const bound = await this.#options.directory.botGuilds(bot);
+    const { rows: othersHere } = await this.#options.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    const bound = (await this.#options.directory.botGuilds(bot)).filter(guild => !othersHere.some(row => row.guild === guild));
     if (bound.length) return { guild: bound.length === 1 ? bound[0]! : null, chosen: false };
     const others = await this.#options.db.query<{ guild: string }>(`
       select distinct b.guild from discord_bindings b
       join app_bots a on a.bot = b.bot join discord_bots d on d.bot = b.bot
-      where a.owner = $1 and a.bot <> $2 and d.app is not distinct from $3::text`, [owner, bot, app]);
+      where a.owner = $1 and a.bot <> $2 and d.app is not distinct from $3::text
+        and not exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = b.guild)`, [owner, bot, app]);
     return { guild: others.rows.length === 1 ? others.rows[0]!.guild : null, chosen: false };
   }
 

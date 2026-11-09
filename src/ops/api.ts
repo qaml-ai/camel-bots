@@ -93,7 +93,6 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     if (command === "public-links") {
       if (!config.publicLinks) return json({ error: "public_links_off" }, 404);
       try {
-        config.publicLinks.check();
         const wanted = request.method === "GET" ? url.searchParams.get("bot") : decodeURIComponent(rest[0] ?? "");
         const ids = wanted ? await Q.findBots(db, wanted) : [];
         if (wanted && !ids.length) return json({ error: `no bot ${wanted}` }, 404);

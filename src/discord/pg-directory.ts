@@ -8,7 +8,7 @@
  */
 
 import type { Db, Sql } from "../db.ts";
-import { invalidatePublicServers } from "./public-consent.ts";
+import { invalidatePublicServers, lockPublicBot } from "./public-consent.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type DmTalk, type GuildBot, type ModerationAction } from "./directory.ts";
@@ -73,6 +73,30 @@ async function checkGuilds(sql: Sql, p: BotProfile): Promise<void> {
   for (const guild of guilds) checkCollision(await guildProfiles(sql, guild), p);
 }
 
+/** Save a binding on the caller's transaction, so public consent becomes visible with it. */
+export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}, merge = false): Promise<void> {
+  const all = channels === ALL_CHANNELS;
+  let unique = all ? [] : validateChannels(channels);
+  await lockBot(sql, bot);
+  await lockGuilds(sql, [guild]);
+  if (merge) {
+    const { rows: [current] } = await sql.query("select channels, all_channels, all_auto, all_joined from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+    if (current?.all_channels && !current.all_auto && !current.all_joined) return;
+    if (!all) unique = [...new Set([...current?.channels ?? [], ...unique])];
+  }
+  const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
+  if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
+  if (rows[0].app) validateProfile(profile(rows[0]));
+  else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
+  await sql.query(
+    `insert into discord_bindings (guild, bot, channels, all_channels, all_auto, all_joined) values ($1, $2, $3, $4, $5, $6)
+     on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto,
+       all_joined = excluded.all_joined`,
+    [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
+  );
+  await queueGuilds(sql, [guild]);
+}
+
 export class PgBotDirectory implements BotDirectory {
   readonly #db: Db;
 
@@ -130,6 +154,7 @@ export class PgBotDirectory implements BotDirectory {
       await lockBot(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+      await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       return rows.map((r) => r.guild);
     });
@@ -161,6 +186,7 @@ export class PgBotDirectory implements BotDirectory {
   async removeBot(bot: string): Promise<Snowflake[]> {
     return transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
+      await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       await sql.query("delete from discord_bots where bot = $1", [bot]);
       await queueGuilds(sql, rows.map((r) => r.guild));
@@ -205,22 +231,9 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}): Promise<void> {
-    const all = channels === ALL_CHANNELS;
-    const unique = all ? [] : validateChannels(channels);
-    await transaction(this.#db, async (sql) => {
-      await lockBot(sql, bot);
-      await lockGuilds(sql, [guild]);
-      const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
-      if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
-      if (rows[0].app) validateProfile(profile(rows[0]));
-      else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
-      await sql.query(
-        `insert into discord_bindings (guild, bot, channels, all_channels, all_auto, all_joined) values ($1, $2, $3, $4, $5, $6)
-         on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto,
-           all_joined = excluded.all_joined`,
-        [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
-      );
-      await queueGuilds(sql, [guild]);
+    await transaction(this.#db, async sql => {
+      await lockPublicBot(sql, bot);
+      await bindChannels(sql, bot, guild, channels, options);
     });
   }
 
@@ -241,6 +254,8 @@ export class PgBotDirectory implements BotDirectory {
 
   async unbind(bot: string, guild: Snowflake): Promise<void> {
     await transaction(this.#db, async (sql) => {
+      await lockPublicBot(sql, bot);
+      await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
       const { rowCount } = await sql.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
       await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       if (rowCount) await queueGuilds(sql, [guild]);
@@ -417,10 +432,11 @@ export class PgBotDirectory implements BotDirectory {
       on conflict (app, channel) do nothing`, [key, seen.guild, seen.hidden]);
   }
 
-  async guildRemoved(guild: Snowflake): Promise<void> {
+  async guildRemoved(guild: Snowflake, left = false): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
     // Public bots leave with camelBot; rejoining later must not silently grant them the owner's budget.
-    await transaction(this.#db, async sql => {
+    if (left) await transaction(this.#db, async sql => {
+      await sql.query("delete from bot_public_adds where guild = $1", [guild]);
       await sql.query("delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)", [guild]);
       await sql.query("delete from bot_public_servers where guild = $1", [guild]);
     });

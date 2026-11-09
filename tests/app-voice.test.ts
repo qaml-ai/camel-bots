@@ -1259,3 +1259,27 @@ test("realtimeFailure: a voice on another provider that failed before its call g
   assert.equal(realtimeFailure({ ...early, startedAt: now - EARLY_FAILURE_MS }, "elevenlabs"), "dropped");
   for (const detail of ["media_crashed", "realtime_credit_failed", "realtime_unavailable", undefined]) assert.equal(realtimeFailure({ ...early, detail }, "elevenlabs"), null, String(detail));
 });
+
+
+test("public auto-join refuses missing consent and holds before trying another voice event", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER.replace("autoJoin: false,", "autoJoin: true,"));
+  await w.a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await w.a.db.query("insert into app_bots (bot, owner) values ('mochi', 'owner')");
+  await w.a.db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
+  const enter = (channel: string | null) => w.gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", {
+    guild_id: GUILD, channel_id: channel, user_id: USER.id, session_id: "s-public", member: { user: USER },
+  });
+  const before = w.voiceOps().length;
+  enter(VOICE);
+  await w.eventually(async () => (await w.a.db.query("select 1 from voice_auto_join_holds where bot = 'mochi'")).rowCount === 1);
+  assert.equal(w.voiceOps().length, before);
+  assert.deepEqual(await w.calls(), []);
+  const held = (await w.a.db.query("select until from voice_auto_join_holds where bot = 'mochi'")).rows[0].until;
+  enter(null); enter(LOUNGE);
+  // A following gateway event is a barrier: the earlier voice events have been handled.
+  w.gateway.dispatchTo(w.session(), "GUILD_CREATE", { id: GUILD, name: "Consent checked", channels: [] });
+  await w.eventually(async () => (await w.a.db.query("select name from discord_guilds where guild = $1", [GUILD])).rows[0]?.name === "Consent checked");
+  assert.equal(w.voiceOps().length, before);
+  assert.deepEqual((await w.a.db.query("select until from voice_auto_join_holds where bot = 'mochi'")).rows[0].until, held);
+});

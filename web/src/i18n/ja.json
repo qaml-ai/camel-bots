@@ -3184,5 +3184,10 @@
   "Send report": "通報を送信",
   "It's free for your server. To take it out, use {command} in its channel.": "あなたのサーバーでは無料で使えます。削除するには、ボットのチャンネルで{command}を使ってください。",
   "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "ほかのサーバーで使うAIは、{name}の毎日の無料AIから使われます。あなたのサーバーと共有です。その後は、あなたのクレジットを使います。",
-  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "人気のボットは無料AIをすぐに使い切ることがあります。AIを使わない機能は無料です。"
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "人気のボットは無料AIをすぐに使い切ることがあります。AIを使わない機能は無料です。",
+  "{who} turned on its link anyone can post": "{who}が誰でも共有できるリンクを有効にしました",
+  "{who} turned off its link and took it out of other servers": "{who}がリンクを無効にし、他のサーバーから削除しました",
+  "{who} turned off its link anyone can post": "{who}が誰でも共有できるリンクを無効にしました",
+  "{who} replaced its link anyone can post": "{who}が誰でも共有できるリンクを置き換えました",
+  "{who} took it out of {server}": "{who}が{server}から削除しました"
 }

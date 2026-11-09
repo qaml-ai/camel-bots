@@ -3184,5 +3184,10 @@
   "Send report": "Enviar denúncia",
   "It's free for your server. To take it out, use {command} in its channel.": "É grátis para seu servidor. Para removê-lo, use {command} no canal dele.",
   "AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.": "A IA que ele usa em outros servidores sai da IA grátis diária de {name}, dividida com os seus servidores. Depois, ele usa seus créditos.",
-  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "Um bot popular pode gastar a IA grátis rápido. O que ele faz sem IA não custa nada."
+  "A popular bot can use up its free AI fast. What it does without AI costs nothing.": "Um bot popular pode gastar a IA grátis rápido. O que ele faz sem IA não custa nada.",
+  "{who} turned on its link anyone can post": "{who} ativou o link que qualquer pessoa pode compartilhar",
+  "{who} turned off its link and took it out of other servers": "{who} desativou o link e removeu de outros servidores",
+  "{who} turned off its link anyone can post": "{who} desativou o link que qualquer pessoa pode compartilhar",
+  "{who} replaced its link anyone can post": "{who} substituiu o link que qualquer pessoa pode compartilhar",
+  "{who} took it out of {server}": "{who} removeu de {server}"
 }
