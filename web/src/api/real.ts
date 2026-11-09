@@ -110,8 +110,8 @@ export const realApi: Api = {
   createBot: async (input) => { await waitForLanguageSave(); return json(botSchema, "POST", "/api/bots", input); },
   sharing: id => json(botSharingSchema, "GET", `/api/bots/${enc(id)}/sharing`),
   setShared: (id, shared) => json(botSharingSchema, shared ? "PUT" : "DELETE", `/api/bots/${enc(id)}/sharing`),
-  invite: id => json(botInviteSchema, "POST", `/api/bots/${enc(id)}/invites`, {}),
-  revokeInvite: id => json(botSharingSchema, "DELETE", `/api/bots/${enc(id)}/invites`),
+  invite: (id, username) => json(botInviteSchema, "POST", `/api/bots/${enc(id)}/invites`, { username }),
+  cancelInvite: (id, inviteId) => json(botSharingSchema, "DELETE", `/api/bots/${enc(id)}/invites/${enc(inviteId)}`),
   async removeCollaborator(id, user) {
     await request("DELETE", `/api/bots/${enc(id)}/collaborators/${enc(user)}`);
   },

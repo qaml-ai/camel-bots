@@ -35,8 +35,8 @@ export function SharingRow({ bot }: { bot: Bot }) {
     void client.invalidateQueries({ queryKey: ["bots", bot.id, "activity"] });
   };
   const share = useMutation({ mutationFn: (on: boolean) => api.setShared(bot.id, on), onSuccess: (next) => { setLink(null); setConfirm(null); settle(next); }, onError: (error) => toast.error(errorText(error)) });
-  const invite = useMutation({ mutationFn: () => api.invite(bot.id), onSuccess: (made) => { setLink(made.url); void sharing.refetch(); settle(); }, onError: (error) => toast.error(errorText(error)) });
-  const revoke = useMutation({ mutationFn: () => api.revokeInvite(bot.id), onSuccess: (next) => { setLink(null); settle(next); }, onError: (error) => toast.error(errorText(error)) });
+  const invite = useMutation({ mutationFn: () => api.invite(bot.id, sharing.data?.invites[0]?.username ?? ""), onSuccess: (made) => { setLink(made.url); void sharing.refetch(); settle(); }, onError: (error) => toast.error(errorText(error)) });
+  const revoke = useMutation({ mutationFn: () => api.cancelInvite(bot.id, sharing.data?.invites[0]?.id ?? ""), onSuccess: (next) => { setLink(null); settle(next); }, onError: (error) => toast.error(errorText(error)) });
   const remove = useMutation({
     mutationFn: (user: string) => api.removeCollaborator(bot.id, user),
     onSuccess: (_done, user) => {
@@ -75,15 +75,15 @@ export function SharingRow({ bot }: { bot: Bot }) {
               <Input readOnly value={link} className="font-mono text-xs" aria-label={t("Invite link")} onFocus={(event) => event.target.select()} />
               <span className="text-[13px] text-muted-foreground"><T source={"Copy it now: it isn't shown again."} /></span>
             </div>
-          ) : view.invite ? (
-            <p className="text-[13px] text-muted-foreground">{t("An invite link works until {date}. {count} joined with it.", { date: new Date(view.invite.expiresAt).toLocaleDateString(locale), count: view.invite.joined })}</p>
+          ) : view.invites[0] ? (
+            <p className="text-[13px] text-muted-foreground">{t("An invite link works until {date}. {count} joined with it.", { date: new Date(view.invites[0].expiresAt).toLocaleDateString(locale), count: 0 })}</p>
           ) : null}
           <div className="flex flex-wrap gap-2">
             {link ? (
               <Button variant="grey" className={small} onClick={() => void navigator.clipboard.writeText(link).then(() => toast.success(t("Invite link copied")), () => toast.error(t("Couldn't copy: select the link and copy it.")))}><T source={"Copy"} /></Button>
             ) : null}
-            <Button variant="grey" className={small} disabled={invite.isPending} onClick={() => invite.mutate()}>{view.invite ? t("New invite link") : t("Make an invite link")}</Button>
-            {view.invite ? <Button variant="text-link" className={small} disabled={revoke.isPending} onClick={() => revoke.mutate()}><T source={"Revoke link"} /></Button> : null}
+            <Button variant="grey" className={small} disabled={invite.isPending} onClick={() => invite.mutate()}>{view.invites[0] ? t("New invite link") : t("Make an invite link")}</Button>
+            {view.invites[0] ? <Button variant="text-link" className={small} disabled={revoke.isPending} onClick={() => revoke.mutate()}><T source={"Revoke link"} /></Button> : null}
             <Button variant="text-link" className={small} onClick={() => setConfirm("unshare")}><T source={"Stop sharing"} /></Button>
           </div>
         </>

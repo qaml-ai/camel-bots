@@ -619,20 +619,26 @@ export type Bot = z.output<typeof botSchema>;
 /** Whether the signed-in person works on someone else's shared bot: what only its owner may do is hidden from them. */
 export const collaborates = (bot: Pick<Bot, "sharing">) => bot.sharing?.role === "collaborator";
 
-/** A shared bot's sharing (GET /api/bots/:id/sharing). */
+/** A bot's sharing and pending named invites (GET /api/bots/:id/sharing). */
+const pendingBotInviteSchema = z.object({ id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string() });
 export const botSharingSchema = z.object({
   bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
   owner: z.object({ id: z.string(), name: z.string().nullable() }),
-  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
-  invite: z.object({ id: z.string(), createdAt: z.string(), expiresAt: z.string(), joined: z.number() }).nullable(),
+  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
+  invites: z.array(pendingBotInviteSchema),
 });
 export type BotSharing = z.output<typeof botSharingSchema>;
-export const botInviteSchema = z.object({ url: z.string(), expiresAt: z.string() });
+export const botInviteSchema = z.object({ url: z.string(), expiresAt: z.string(), invite: pendingBotInviteSchema });
 export type BotInvite = z.output<typeof botInviteSchema>;
-export const botInvitationSchema = z.object({
-  bot: z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() }),
-  owner: z.object({ name: z.string().nullable() }), expiresAt: z.string(), joined: z.boolean(),
-});
+const invitationBotSchema = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() });
+export const botInvitationSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ok"), bot: invitationBotSchema, owner: z.object({ name: z.string().nullable() }), username: z.string(), expiresAt: z.string() }),
+  z.object({ status: z.literal("joined"), bot: invitationBotSchema }),
+  z.object({ status: z.literal("yours"), bot: invitationBotSchema, username: z.string() }),
+  z.object({ status: z.literal("not_for_you"), username: z.string(), you: z.string().nullable() }),
+  z.object({ status: z.literal("used") }),
+  z.object({ status: z.literal("ended") }),
+]);
 export type BotInvitation = z.output<typeof botInvitationSchema>;
 export const BRIEF_STATUSES = ["queued", "running", "done", "failed", "asked_back", "stopped"] as const;
 export const botActivitySchema = z.object({

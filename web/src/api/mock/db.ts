@@ -152,7 +152,7 @@ export function kindOf(description: string): Kind {
 }
 
 /** The signed-in person, as /api/me answers (mock/help.ts puts their email in). */
-export const ME: MeResponse = { id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
+export const ME: MeResponse & { username: string } = { username: "rowan", id: "200000000000000001", name: "Rowan", avatarUrl: null, preferredLocale: null, email: "rowan@example.com", emailSource: "discord", notifyOffline: true, notifyTips: true, notifyReferrals: true, notifyCreditsLow: false };
 /** A made-up server's picture, in the page itself (mock mode and its tests call nothing outside). */
 const serverPicture = (fill: string, art: string) =>
   `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/>${art}</svg>`)}`;

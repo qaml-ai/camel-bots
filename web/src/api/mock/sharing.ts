@@ -1,68 +1,109 @@
 import type { Api } from "../contract";
-import { ApiError, type BotSharing } from "../types";
+import { ApiError, type BotInvitation, type BotSharing } from "../types";
 import { ME } from "./db";
 
 /**
- * Shared bots in the mock (src/api/sharing.ts on the server): a bot shared, its invite link, who joined. Kept in this
- * tab only. `?mockShared=<bot id>` starts with that bot shared, with one collaborator and some activity.
+ * Named, one-use editor invites, kept in this tab. `?mockShared=<bot id>` starts shared, with Sam and some activity.
+ * `?mockInvites=pending` adds an invite for leo_builds there (or on mochi). `?mockInvite=<status>` previews any of the
+ * six invitation states with mochi's details, for any token; Join works for ok.
  */
-interface MockShare { invite: { id: string; createdAt: string; expiresAt: string; joined: number } | null; collaborators: BotSharing["collaborators"] }
-
-const PEOPLE = [{ id: "200000000000000002", name: "Sam", avatarUrl: null, joinedAt: new Date(Date.now() - 86_400_000).toISOString() }];
-
-/** The mock's shared bots, by id: kept in this tab only. */
+interface MockShare { shared: boolean; owner: BotSharing["owner"]; collaborators: BotSharing["collaborators"] }
+interface MockInvite { bot: string; invite: BotSharing["invites"][number]; revoked: boolean; used: boolean }
+const PEOPLE = [{ id: "200000000000000002", name: "Sam", username: "sam_rolls", avatarUrl: null, joinedAt: new Date(Date.now() - 86_400_000).toISOString() }];
 const shares = new Map<string, MockShare>();
 
-/** A bot's `sharing` as the server lists it (src/api/bots.ts): the signed-in person owns every shared bot in the mock. */
-export const mockSharingOf = (id: string) => shares.has(id) ? { role: "owner" as const, owner: ME.id, ownerName: ME.name } : undefined;
+/** A bot's sharing in the bot list; pending invites alone do not share it. */
+export const mockSharingOf = (id: string) => {
+  const share = shares.get(id);
+  return share?.shared ? { role: share.owner.id === ME.id ? "owner" as const : "collaborator" as const, owner: share.owner.id, ownerName: share.owner.name } : undefined;
+};
 
-export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{ id: string; name: string; avatarEmoji: string }>, search: string): Pick<Api, "sharing" | "setShared" | "invite" | "revokeInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
-  const seeded = new URLSearchParams(search).get("mockShared");
-  if (seeded) shares.set(seeded, { invite: null, collaborators: [...PEOPLE] });
+export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{ id: string; name: string; avatarEmoji: string }>, search: string): Pick<Api, "sharing" | "setShared" | "invite" | "cancelInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
+  const params = new URLSearchParams(search);
+  const seeded = params.get("mockShared");
+  const screenshot = params.get("mockInvite");
+  let screenshotJoined = false;
+  const invites = new Map<string, MockInvite>();
+  if (seeded) shares.set(seeded, { shared: true, owner: { id: ME.id, name: ME.name }, collaborators: PEOPLE.map(person => ({ ...person })) });
+  if (screenshot === "ok" || screenshot === "joined") shares.set("bot_mochi", {
+    shared: screenshot === "joined", owner: { id: PEOPLE[0]!.id, name: "Sam" },
+    collaborators: screenshot === "joined" ? [{ id: ME.id, name: ME.name, username: ME.username, avatarUrl: ME.avatarUrl ?? null, joinedAt: new Date().toISOString() }] : [],
+  });
   const bot = (id: string) => {
-    const found = bots().find((entry) => entry.id === id);
+    const found = bots().find(entry => entry.id === id);
     if (!found) throw new ApiError(404, "not_found", "No such bot");
     return found;
   };
-  const view = (id: string): BotSharing => {
+  const state = (id: string): MockShare => {
     bot(id);
-    const share = shares.get(id);
-    return { bot: id, shared: !!share, role: "owner", owner: { id: ME.id, name: ME.name }, collaborators: share?.collaborators ?? [], invite: share?.invite ?? null };
+    let share = shares.get(id);
+    if (!share) { share = { shared: false, owner: { id: ME.id, name: ME.name }, collaborators: [] }; shares.set(id, share); }
+    return share;
   };
+  const pending = (entry: MockInvite) => !entry.used && !entry.revoked && Date.parse(entry.invite.expiresAt) > Date.now();
+  const view = (id: string): BotSharing => {
+    const share = state(id);
+    const role = share.owner.id === ME.id ? "owner" : "collaborator";
+    if (role === "collaborator" && !share.collaborators.some(person => person.id === ME.id)) throw new ApiError(404, "not_found", "No such bot");
+    return {
+      bot: id, shared: share.shared, role, owner: { id: share.owner.id, name: share.owner.name }, collaborators: [...share.collaborators],
+      invites: role === "owner" ? [...invites.values()].filter(entry => entry.bot === id && pending(entry)).map(entry => ({ ...entry.invite }))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) : [],
+    };
+  };
+  const owner = (id: string, what: string) => {
+    if (view(id).role !== "owner") throw new ApiError(403, "owner_only", `Only the bot's owner can ${what}`);
+    return state(id);
+  };
+  const makeInvite = (id: string, username: string) => {
+    const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    const invite = { id: `inv_${crypto.randomUUID()}`, username, createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() };
+    invites.set(token, { bot: id, invite, revoked: false, used: false });
+    return { url: `${window.location.origin}/join/${token}`, expiresAt: invite.expiresAt, invite };
+  };
+  if (params.get("mockInvites") === "pending") makeInvite(seeded ?? "bot_mochi", "leo_builds");
+  const ended = () => new ApiError(404, "not_found", "This invite has ended. Ask whoever sent it for a new one.");
+  const used = () => new ApiError(410, "invite_used", "This invite was already used. Each one works once.");
   return {
     async sharing(id) { await latency(); return view(id); },
     async setShared(id, shared) {
       await latency();
-      bot(id);
-      if (shared && !shares.has(id)) shares.set(id, { invite: null, collaborators: [] });
-      if (!shared) shares.delete(id);
+      const share = owner(id, shared ? "share it" : "unshare it");
+      share.shared = shared;
+      if (!shared) {
+        share.collaborators = [];
+        for (const entry of invites.values()) if (entry.bot === id && !entry.used) entry.revoked = true;
+      }
       return view(id);
     },
-    async invite(id) {
+    async invite(id, input) {
       await latency();
-      bot(id);
-      const share = shares.get(id) ?? { invite: null, collaborators: [] };
-      const expiresAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
-      share.invite = { id: `inv_${Date.now()}`, createdAt: new Date().toISOString(), expiresAt, joined: 0 };
-      shares.set(id, share);
-      return { url: `${window.location.origin}/join/mock-${id}-${"x".repeat(20)}`, expiresAt };
+      const share = owner(id, "add editors");
+      const username = input.trim().replace(/^@/, "").toLowerCase();
+      if (!/^(?!.*\.\.)[a-z0-9_.]{2,32}$/.test(username)) throw new ApiError(400, "invalid_username", "That doesn't look like a Discord username. It's the @name on their profile, with no spaces.");
+      if (username === ME.username.toLowerCase()) throw new ApiError(400, "invalid_username", "That's your own username. Type your friend's.");
+      if (share.collaborators.some(person => person.username?.toLowerCase() === username)) throw new ApiError(409, "already_editor", `@${username} is already an editor.`);
+      for (const entry of invites.values()) if (entry.bot === id && entry.invite.username === username && !entry.used) entry.revoked = true;
+      return makeInvite(id, username);
     },
-    async revokeInvite(id) {
+    async cancelInvite(id, inviteId) {
       await latency();
-      const share = shares.get(id);
-      if (share) share.invite = null;
+      owner(id, "cancel invites");
+      const entry = [...invites.values()].find(entry => entry.bot === id && entry.invite.id === inviteId && pending(entry));
+      if (!entry) throw new ApiError(404, "not_found", "No such invite");
+      entry.revoked = true;
       return view(id);
     },
     async removeCollaborator(id, user) {
       await latency();
-      const share = shares.get(id);
-      if (!share?.collaborators.some((person) => person.id === user)) throw new ApiError(404, "not_found", "They aren't working on this bot");
-      share.collaborators = share.collaborators.filter((person) => person.id !== user);
+      if (view(id).role !== "owner" && user !== ME.id) throw new ApiError(403, "owner_only", "Only the bot's owner can remove people from it");
+      const share = state(id);
+      if (!share.collaborators.some(person => person.id === user)) throw new ApiError(404, "not_found", "They aren't working on this bot");
+      share.collaborators = share.collaborators.filter(person => person.id !== user);
     },
     async botActivity(id) {
       await latency();
-      bot(id);
-      if (!shares.has(id)) return { objective: null, briefs: [] };
+      if (!view(id).shared) return { objective: null, briefs: [] };
       const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
       return {
         objective: "A dice bot with a leaderboard",
@@ -72,15 +113,45 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{
         ],
       };
     },
-    async invitation(token) {
+    async invitation(token): Promise<BotInvitation> {
       await latency();
-      const id = /^mock-(.+)-x{20}$/.exec(token)?.[1];
-      const found = id ? bots().find((entry) => entry.id === id) : undefined;
-      if (!found || !shares.get(found.id)?.invite) throw new ApiError(404, "not_found", "This invite link doesn't work: it expired or was revoked. Ask the bot's owner for a new one.");
-      return { bot: { id: found.id, name: found.name, avatarEmoji: found.avatarEmoji }, owner: { name: ME.name }, expiresAt: shares.get(found.id)!.invite!.expiresAt, joined: true };
+      if (screenshot && ["ok", "joined", "yours", "not_for_you", "used", "ended"].includes(screenshot)) {
+        const found = bot("bot_mochi");
+        if (screenshot === "used" || screenshot === "ended") return { status: screenshot };
+        if (screenshot === "not_for_you") return { status: "not_for_you", username: "leo_builds", you: "kai_plays" };
+        if (screenshot === "yours") return { status: "yours", bot: found, username: "leo_builds" };
+        if (screenshot === "joined" || screenshotJoined) {
+          if (screenshotJoined && !state(found.id).collaborators.some(person => person.id === ME.id)) return { status: "used" };
+          return { status: "joined", bot: found };
+        }
+        return { status: "ok", bot: found, owner: { name: "Sam" }, username: ME.username, expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() };
+      }
+      const entry = invites.get(token);
+      if (!entry) return { status: "ended" };
+      const share = state(entry.bot);
+      const found = bot(entry.bot);
+      if (share.owner.id === ME.id) return { status: "yours", bot: found, username: entry.invite.username };
+      if (share.collaborators.some(person => person.id === ME.id)) return { status: "joined", bot: found };
+      if (entry.used) return { status: "used" };
+      if (!pending(entry)) return { status: "ended" };
+      if (ME.username.toLowerCase() !== entry.invite.username) return { status: "not_for_you", username: entry.invite.username, you: ME.username };
+      return { status: "ok", bot: found, owner: { name: share.owner.name }, username: entry.invite.username, expiresAt: entry.invite.expiresAt };
     },
     async joinBot(token) {
       const invitation = await this.invitation(token);
+      if (invitation.status === "ended") throw ended();
+      if (invitation.status === "used") throw used();
+      if (invitation.status === "not_for_you") throw new ApiError(403, "not_for_you", invitation.you
+        ? `This invite is for @${invitation.username}. You're signed in as @${invitation.you}.`
+        : `This invite is for @${invitation.username}. Sign out and back in, then open it again.`);
+      if (invitation.status === "ok") {
+        const share = state(invitation.bot.id);
+        if (screenshot === "ok") { share.owner = { id: PEOPLE[0]!.id, name: "Sam" }; screenshotJoined = true; }
+        share.shared = true;
+        share.collaborators.push({ id: ME.id, name: ME.name, username: ME.username, avatarUrl: ME.avatarUrl ?? null, joinedAt: new Date().toISOString() });
+        const entry = invites.get(token);
+        if (entry) entry.used = true;
+      }
       return view(invitation.bot.id);
     },
   };

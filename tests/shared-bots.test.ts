@@ -6,7 +6,7 @@
 // boundary and camelRun at its API and identity tokens.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
@@ -156,7 +156,7 @@ test("sharing a bot: its owner's camel-builder has it read-only, save refuses, a
   assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   const shared = await api("ana", "PUT", `/api/bots/${mochi}/sharing`);
   assert.equal(shared.status, 200);
-  assert.deepEqual([shared.body.shared, shared.body.role, shared.body.collaborators, shared.body.invite], [true, "owner", [], null]);
+  assert.deepEqual([shared.body.shared, shared.body.role, shared.body.collaborators, shared.body.invites], [true, "owner", [], []]);
   // The open draft went read-only at once.
   assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "ro"]);
   assert.equal((await call("save", {}, builders.ana)).value, `Error: ${sharedSave("mochi")}`);
@@ -172,45 +172,128 @@ test("sharing a bot: its owner's camel-builder has it read-only, save refuses, a
   assert.match((await call("open_bot", { bot: mochi }, builders.bo)).value, /No bot/);
 });
 
-test("invite links: joining, joining again, a second person, a new link, revoked and expired ones, and people who aren't in", async () => {
-  const made = await api("ana", "POST", `/api/bots/${mochi}/invites`, {});
+/** Make an invite without putting its token in test output. */
+async function namedInvite(bot: string, username: string, days?: number) {
+  const made = await api("ana", "POST", `/api/bots/${bot}/invites`, { username, ...(days === undefined ? {} : { days }) });
   assert.equal(made.status, 201);
-  const token = new URL(made.body.url).pathname.replace("/join/", "");
+  return { ...made.body, token: new URL(made.body.url).pathname.replace("/join/", "") };
+}
+
+test("a named invite shares the bot only when its editor joins, and works once", async () => {
+  await api("ana", "DELETE", `/api/bots/${mochi}/sharing`);
+  const made = await namedInvite(mochi, " @Bo ");
+  const { token } = made;
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
-  assert.ok(Date.parse(made.body.expiresAt) - Date.now() > 6.9 * 86_400_000);
-  // Kept as its hash only.
+  assert.equal(made.invite.username, "bo");
+  assert.equal(made.expiresAt, made.invite.expiresAt);
+  assert.ok(Date.parse(made.expiresAt) - Date.now() > 6.9 * 86_400_000);
+  const before = (await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body;
+  assert.deepEqual([before.shared, before.invites], [false, [made.invite]]);
+  assert.equal(mountOf(builders.ana.agent)?.mode, "rw");
   assert.equal((await db.query("select 1 from bot_invites where token_hash = $1", [token])).rowCount, 0);
+  assert.equal(JSON.stringify(before).includes(token), false);
   const looked = await api("bo", "GET", `/api/bot-invites/${token}`);
-  assert.deepEqual([looked.status, looked.body.bot.name, looked.body.owner.name, looked.body.joined], [200, "mochi", "Ana", false]);
-  const joined = await api("bo", "POST", `/api/bot-invites/${token}/join`);
-  assert.deepEqual([joined.status, joined.body.role, joined.body.collaborators.map((person: { id: string }) => person.id)], [200, "collaborator", [USERS.bo.id]]);
-  // Again: nothing more. A second person: in too. Its owner: nothing.
-  assert.equal((await api("bo", "POST", `/api/bot-invites/${token}/join`)).body.collaborators.length, 1);
-  assert.equal((await api("cy", "POST", `/api/bot-invites/${token}/join`)).body.collaborators.length, 2);
-  assert.equal((await api("ana", "POST", `/api/bot-invites/${token}/join`)).body.role, "owner");
+  assert.deepEqual([looked.status, looked.body.status, looked.body.bot.name, looked.body.owner.name, looked.body.username], [200, "ok", "mochi", "Ana", "bo"]);
+  const yours = await api("ana", "GET", `/api/bot-invites/${token}`);
+  assert.deepEqual([yours.body.status, yours.body.username], ["yours", "bo"]);
+  assert.equal((await api("ana", "POST", `/api/bot-invites/${token}/join`)).body.shared, false);
+  // Two simultaneous accepts create one collaborator and consume the invite once.
+  const joined = await Promise.all([api("bo", "POST", `/api/bot-invites/${token}/join`), api("bo", "POST", `/api/bot-invites/${token}/join`)]);
+  for (const answer of joined) assert.deepEqual([answer.status, answer.body.role, answer.body.shared, answer.body.invites], [200, "collaborator", true, []]);
+  assert.equal(mountOf(builders.ana.agent)?.mode, "ro");
   const view = (await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body;
-  assert.deepEqual([view.collaborators.length, view.invite.joined], [2, 2]);
-  assert.equal(JSON.stringify(view).includes(token), false);
-  // A collaborator sees it among their bots, and whose it is; never its invite link's dates.
+  assert.deepEqual([view.collaborators.length, view.collaborators[0].username, view.invites], [1, "bo", []]);
+  const consumed = (await db.query("select used_by, used_at, joined from bot_invites where id = $1", [made.invite.id])).rows[0];
+  assert.equal(consumed.used_by, USERS.bo.id);
+  assert.ok(consumed.used_at);
+  assert.equal(consumed.joined, 1);
+  assert.equal((await api("bo", "GET", `/api/bot-invites/${token}`)).body.status, "joined");
+  assert.deepEqual((await api("cy", "GET", `/api/bot-invites/${token}`)).body, { status: "used" });
   const theirs = (await api("bo", "GET", "/api/bots")).body.find((entry: { id: string }) => entry.id === mochi);
   assert.deepEqual(theirs.sharing, { role: "collaborator", owner: USERS.ana.id, ownerName: "Ana" });
-  assert.equal((await api("bo", "GET", `/api/bots/${mochi}/sharing`)).body.invite, null);
-  // A new link: the old one stops working. Revoked: that one too. Expired: refused, however it is asked.
-  const next = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, { days: 2 })).body.url).pathname.replace("/join/", "");
-  for (const who of ["dee", "bo"] as const) assert.equal((await api(who, "GET", `/api/bot-invites/${token}`)).status, 404);
-  assert.equal((await api("dee", "POST", `/api/bot-invites/${token}/join`)).status, 404);
-  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites`)).status, 200);
-  assert.equal((await api("dee", "POST", `/api/bot-invites/${next}/join`)).status, 404);
-  const third = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
-  await db.query("update bot_invites set expires_at = now() - interval '1 second' where bot = $1 and revoked_at is null", [mochi]);
-  assert.equal((await api("dee", "GET", `/api/bot-invites/${third}`)).status, 404);
-  assert.equal((await api("dee", "POST", `/api/bot-invites/${third}/join`)).status, 404);
-  for (const bad of ["x", "a".repeat(44), "../etc"]) assert.equal((await api("dee", "POST", `/api/bot-invites/${encodeURIComponent(bad)}/join`)).status, 404);
-  assert.equal((await api("ana", "POST", `/api/bots/${mochi}/invites`, { days: 31 })).status, 400);
-  // Someone who isn't in: nothing of it, from the web or their camel-builder.
+  await api("bo", "DELETE", `/api/bots/${mochi}/collaborators/${USERS.bo.id}`);
+  for (const who of ["bo", "cy"] as const) {
+    const again = await api(who, "POST", `/api/bot-invites/${token}/join`);
+    assert.deepEqual([again.status, again.body.error.code, again.body.error.message], [410, "invite_used", "This invite was already used. Each one works once."]);
+  }
+  // A fresh invitation is required after leaving.
+  await api("bo", "POST", `/api/bot-invites/${(await namedInvite(mochi, "bo")).token}/join`);
+});
+
+test("a wrong username sees no bot details and cannot join, including an account with no saved username", async () => {
+  const made = await namedInvite(mochi, "cy", 2);
+  assert.ok(Date.parse(made.expiresAt) - Date.now() < 2.01 * 86_400_000);
+  const looked = await api("dee", "GET", `/api/bot-invites/${made.token}`);
+  assert.deepEqual(looked, { status: 200, body: { status: "not_for_you", username: "cy", you: "dee" } });
+  const wrong = await api("dee", "POST", `/api/bot-invites/${made.token}/join`);
+  assert.deepEqual([wrong.status, wrong.body.error.code, wrong.body.error.message], [403, "not_for_you", "This invite is for @cy. You're signed in as @dee."]);
+  await db.query("update users set username = null where id = $1", [USERS.dee.id]);
+  try {
+    assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${made.token}`)).body, { status: "not_for_you", username: "cy", you: null });
+    const missing = await api("dee", "POST", `/api/bot-invites/${made.token}/join`);
+    assert.deepEqual([missing.status, missing.body.error.message], [403, "This invite is for @cy. Sign out and back in, then open it again."]);
+  } finally { await db.query("update users set username = 'dee' where id = $1", [USERS.dee.id]); }
+  // A current editor can follow someone else's invite without consuming it.
+  assert.equal((await api("bo", "GET", `/api/bot-invites/${made.token}`)).body.status, "joined");
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${made.token}/join`)).status, 200);
+  assert.equal((await db.query("select used_at from bot_invites where id = $1", [made.invite.id])).rows[0].used_at, null);
+  assert.equal((await api("cy", "POST", `/api/bot-invites/${made.token}/join`)).status, 200);
   for (const path of ["", "/sharing", "/activity", "/versions", "/files"]) assert.equal((await api("dee", "GET", `/api/bots/${mochi}${path}`)).status, 404, path);
   assert.match((await call("work_on_bot", { bot: mochi, task: "Make it louder" }, builders.dee)).value, /No bot/);
   assert.equal((await api("dee", "GET", "/api/bots")).body.length, 0);
+});
+
+test("pending invites coexist; reissuing replaces only that username and cancel targets one bot's pending invite", async () => {
+  const first = await namedInvite(mochi, "dee");
+  const other = await namedInvite(mochi, "leo_builds");
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body.invites, [first.invite, other.invite]);
+  assert.deepEqual((await api("bo", "GET", `/api/bots/${mochi}/sharing`)).body.invites, []);
+  const replacement = await namedInvite(mochi, "@DEE");
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body.invites, [other.invite, replacement.invite]);
+  assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${first.token}`)).body, { status: "ended" });
+  const ended = await api("dee", "POST", `/api/bot-invites/${first.token}/join`);
+  assert.deepEqual([ended.status, ended.body.error.code, ended.body.error.message], [404, "not_found", "This invite has ended. Ask whoever sent it for a new one."]);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${solo}/invites/${replacement.invite.id}`)).status, 404);
+  const cancelled = await api("ana", "DELETE", `/api/bots/${mochi}/invites/${replacement.invite.id}`);
+  assert.deepEqual([cancelled.status, cancelled.body.invites], [200, [other.invite]]);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${replacement.invite.id}`)).body.error.message, "No such invite");
+  assert.equal((await api("dee", "POST", `/api/bot-invites/${replacement.token}/join`)).status, 404);
+  await api("ana", "DELETE", `/api/bots/${mochi}/invites/${other.invite.id}`);
+});
+
+test("username validation refuses the owner and existing editors; expired, malformed and old unnamed invites have ended", async () => {
+  for (const username of ["", "a", "a".repeat(33), "two words", "a..b", "@@bo", "Üser", "a#12"]) {
+    const invalid = await api("ana", "POST", `/api/bots/${mochi}/invites`, { username });
+    assert.deepEqual([invalid.status, invalid.body.error.code, invalid.body.error.message], [400, "invalid_username", "That doesn't look like a Discord username. It's the @name on their profile, with no spaces."]);
+  }
+  const own = await api("ana", "POST", `/api/bots/${mochi}/invites`, { username: " @ANA " });
+  assert.deepEqual([own.status, own.body.error.code, own.body.error.message], [400, "invalid_username", "That's your own username. Type your friend's."]);
+  const existing = await api("ana", "POST", `/api/bots/${mochi}/invites`, { username: "@BO" });
+  assert.deepEqual([existing.status, existing.body.error.code, existing.body.error.message], [409, "already_editor", "@bo is already an editor."]);
+  assert.equal((await api("ana", "POST", `/api/bots/${mochi}/invites`, { username: "dee", days: 31 })).status, 400);
+  const expired = await namedInvite(mochi, "dee");
+  await db.query("update bot_invites set expires_at = now() - interval '1 second' where id = $1", [expired.invite.id]);
+  assert.deepEqual((await api("ana", "GET", `/api/bots/${mochi}/sharing`)).body.invites, []);
+  assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/invites/${expired.invite.id}`)).status, 404);
+  const legacy = randomBytes(32).toString("base64url");
+  await db.query(`insert into bot_invites (id, bot, token_hash, created_by, expires_at)
+    values ('legacy', $1, $2, $3, now() + interval '7 days')`, [mochi, createHash("sha256").update(legacy).digest("hex"), USERS.ana.id]);
+  for (const token of [expired.token, legacy, "x", "a".repeat(44), "a".repeat(43), "../etc"]) {
+    const path = `/api/bot-invites/${encodeURIComponent(token)}`;
+    assert.deepEqual(await api("dee", "GET", path), { status: 200, body: { status: "ended" } });
+    assert.equal((await api("dee", "POST", `${path}/join`)).status, 404);
+  }
+  // Existing access wins even for an expired invite.
+  assert.equal((await api("ana", "GET", `/api/bot-invites/${expired.token}`)).body.status, "yours");
+  assert.equal((await api("bo", "GET", `/api/bot-invites/${expired.token}`)).body.status, "joined");
+});
+
+test("unsharing a bot that has only pending invites cancels them too", async () => {
+  const made = await namedInvite(solo, "dee");
+  const stopped = await api("ana", "DELETE", `/api/bots/${solo}/sharing`);
+  assert.deepEqual([stopped.body.shared, stopped.body.invites], [false, []]);
+  assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${made.token}`)).body, { status: "ended" });
+  assert.equal((await api("dee", "POST", `/api/bot-invites/${made.token}/join`)).status, 404);
 });
 
 let anaBrief = "";
@@ -356,8 +439,8 @@ test("what only the owner may do is refused to a collaborator, in their camel-bu
     assert.equal(refused.error, true, name);
     assert.match(refused.value, /Only mochi's owner can/, name);
   }
-  for (const [method, path] of [["DELETE", ""], ["GET", "/secrets"], ["PUT", "/secrets/API_KEY"], ["GET", "/webhooks"], ["PUT", "/app"], ["DELETE", "/sharing"], ["POST", "/invites"], ["DELETE", "/invites"], ["DELETE", `/collaborators/${USERS.ana.id}`], ["PUT", "/made-with"]] as const) {
-    const answer = await api("cy", method, `/api/bots/${mochi}${path}`, method === "PUT" || method === "POST" ? (path === "/app" ? { appId: null } : path.startsWith("/secrets") ? { value: "x" } : path === "/made-with" ? { shown: false } : {}) : undefined);
+  for (const [method, path] of [["DELETE", ""], ["GET", "/secrets"], ["PUT", "/secrets/API_KEY"], ["GET", "/webhooks"], ["PUT", "/app"], ["DELETE", "/sharing"], ["POST", "/invites"], ["DELETE", "/invites/missing"], ["DELETE", `/collaborators/${USERS.ana.id}`], ["PUT", "/made-with"]] as const) {
+    const answer = await api("cy", method, `/api/bots/${mochi}${path}`, method === "PUT" || method === "POST" ? (path === "/app" ? { appId: null } : path.startsWith("/secrets") ? { value: "x" } : path === "/made-with" ? { shown: false } : path === "/invites" ? { username: "dee" } : {}) : undefined);
     assert.equal(answer.status, 403, `${method} ${path}: ${JSON.stringify(answer.body)}`);
     assert.equal(answer.body.error.code, "owner_only", `${method} ${path}`);
   }
@@ -383,10 +466,11 @@ test("what only the owner may do is refused to a collaborator, in their camel-bu
 });
 
 test("unsharing: its people leave, its manager agent stops and lets go of the draft, and its owner's camel-builder writes it again", async () => {
-  const token = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
+  const token = (await namedInvite(mochi, "dee")).token;
   assert.equal((await api("dee", "POST", `/api/bot-invites/${token}/join`)).status, 200);
   await call("open_bot", { bot: "mochi" }, builders.dee);
   await call("open_bot", { bot: "mochi" }, builders.ana);
+  const pending = await namedInvite(mochi, "leo_builds");
   const aborts = camelRun.agent(managerAgent)!.aborts ?? 0;
   const unshared = await api("ana", "DELETE", `/api/bots/${mochi}/sharing`);
   assert.deepEqual([unshared.status, unshared.body.shared, unshared.body.collaborators], [200, false, []]);
@@ -395,7 +479,9 @@ test("unsharing: its people leave, its manager agent stops and lets go of the dr
   assert.equal(mountOf(builders.dee.agent), undefined);
   assert.deepEqual([mountOf(builders.ana.agent)?.volumeId, mountOf(builders.ana.agent)?.mode], [await draftVolume(mochi), "rw"]);
   assert.equal((await api("dee", "GET", `/api/bots/${mochi}`)).status, 404);
-  assert.equal((await api("dee", "GET", `/api/bot-invites/${token}`)).status, 404);
+  assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${token}`)).body, { status: "used" });
+  assert.deepEqual((await api("dee", "GET", `/api/bot-invites/${pending.token}`)).body, { status: "ended" });
+  assert.deepEqual(unshared.body.invites, []);
   // Back to as it was: no shared note, save is camel-builder's, a change goes to its worker.
   assert.equal((await call("open_bot", { bot: "mochi" }, builders.ana)).value.shared, undefined);
   assert.notEqual((await call("save", {}, builders.ana)).value, `Error: ${sharedSave("mochi")}`);
@@ -410,7 +496,7 @@ test("unsharing: its people leave, its manager agent stops and lets go of the dr
 });
 
 test("a collaborator picks the test channel's server and gets the bot's hello; a web rollback waits for the manager agent", async () => {
-  const token = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
+  const token = (await namedInvite(mochi, "bo")).token;
   assert.equal((await api("bo", "POST", `/api/bot-invites/${token}/join`)).status, 200);
   // The test channel's server: Bo picks one he manages, where camel's app is.
   await db.query("insert into discord_guilds (guild, name, installed) values ($1, 'Bo''s server', true) on conflict do nothing", [BO_SERVER]);
@@ -523,7 +609,7 @@ test("giving a brief holds no lock or transaction across camelRun calls; a brief
 
 test("a requester with no credit left hears so, as for a message, and no brief is sent", async () => {
   assert.equal((await api("ana", "PUT", `/api/bots/${mochi}/sharing`)).status, 200);
-  const token = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
+  const token = (await namedInvite(mochi, "cy")).token;
   assert.equal((await api("cy", "POST", `/api/bot-invites/${token}/join`)).status, 200);
   const cy = camelRun.endUser(USERS.cy.id);
   const [spent, balance] = [cy.spent.builder, cy.balance];
@@ -572,7 +658,7 @@ test("a requester with no credit left hears so, as for a message, and no brief i
 });
 
 test("deleting a shared bot deletes its manager agent and closes it in everyone's camel-builder", async () => {
-  const token = new URL((await api("ana", "POST", `/api/bots/${mochi}/invites`, {})).body.url).pathname.replace("/join/", "");
+  const token = (await namedInvite(mochi, "bo")).token;
   await api("bo", "POST", `/api/bot-invites/${token}/join`);
   await call("open_bot", { bot: "mochi" }, builders.bo);
   assert.equal(mountOf(builders.bo.agent)?.mode, "ro");

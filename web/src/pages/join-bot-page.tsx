@@ -27,14 +27,14 @@ export function JoinBotPage({ token }: { token: string }) {
       <div className="grid w-full max-w-md gap-3 rounded-xl border bg-card p-5">
         {invitation.isPending ? <p aria-busy="true" className="text-sm text-muted-foreground"><T source={"Loading…"} /></p> : null}
         {invitation.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(invitation.error)}</p> : null}
-        {found ? (
+        {found && "bot" in found ? (
           <>
-            <h1 className="text-lg font-semibold text-dc-strong">{t("Work on {name} with {owner}", { name: `${found.bot.avatarEmoji ?? ""} ${found.bot.name}`.trim(), owner: found.owner.name ?? t("its owner") })}</h1>
+            <h1 className="text-lg font-semibold text-dc-strong">{t("Work on {name} with {owner}", { name: `${found.bot.avatarEmoji ?? ""} ${found.bot.name}`.trim(), owner: ("owner" in found ? found.owner.name : null) ?? t("its owner") })}</h1>
             <p className="text-sm text-muted-foreground"><T source={"You'll be able to change it, test it, publish it and add it to servers from your own camel-builder chat."} /></p>
             <p className="text-sm text-muted-foreground"><T source={"Everyone working on this bot shares one manager agent, so what you ask can show up in its notes and answers to others."} /></p>
             {join.isError ? <p role="alert" className="text-sm text-dc-red-text">{errorText(join.error)}</p> : null}
             <div>
-              {found.joined ? (
+              {found.status === "joined" || found.status === "yours" ? (
                 <Button variant="blurple" onClick={() => void navigate({ to: "/bots/$botId", params: { botId: found.bot.id } })}><T source={"Open the bot"} /></Button>
               ) : (
                 <Button variant="blurple" disabled={join.isPending} onClick={() => join.mutate()}><T source={"Join"} /></Button>

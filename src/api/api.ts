@@ -1369,8 +1369,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("PUT", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().share(signedIn(context).user.id, params.id)));
   route("DELETE", "/api/bots/:id/sharing", async (_request, params, context) => ok(S.BotSharing, await sharing().unshare(signedIn(context).user.id, params.id)));
   route("POST", "/api/bots/:id/invites", async (request, params, context) =>
-    ok(S.BotInvite, await sharing().invite(signedIn(context).user.id, params.id, (await body(request, S.BotInviteInput)).days), 201));
-  route("DELETE", "/api/bots/:id/invites", async (_request, params, context) => ok(S.BotSharing, await sharing().revokeInvite(signedIn(context).user.id, params.id)));
+    ok(S.BotInvite, await sharing().invite(signedIn(context).user.id, params.id, await body(request, S.BotInviteInput)), 201));
+  route("DELETE", "/api/bots/:id/invites/:invite", async (_request, params, context) => ok(S.BotSharing, await sharing().cancelInvite(signedIn(context).user.id, params.id, params.invite)));
   route("DELETE", "/api/bots/:id/collaborators/:user", async (_request, params, context) => {
     await sharing().remove(signedIn(context).user.id, params.id, params.user);
     return new Response(null, { status: 204 });
@@ -1379,7 +1379,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await sharing().access(signedIn(context).user.id, params.id);
     return ok(S.BotActivity, await builder().managers.activity(params.id));
   });
-  route("GET", "/api/bot-invites/:token", async (_request, params, context) => ok(S.BotInvitation, await sharing().invitation(params.token, context.session?.user.id)));
+  route("GET", "/api/bot-invites/:token", async (_request, params, context) => ok(S.BotInvitation, await sharing().invitation(params.token, signedIn(context).user.id)));
   route("POST", "/api/bot-invites/:token/join", async (_request, params, context) => ok(S.BotSharing, await sharing().join(signedIn(context).user.id, params.token)));
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
@@ -1765,15 +1765,15 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version, and the code files and commands changed since the live one", response: S.BotChanges },
-  { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, who owns it and who works on it, and (its owner only) its invite link's dates. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
+  { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
   { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },
-  { method: "DELETE", path: "/api/bots/{id}/sharing", summary: "Unshare the bot (its owner): its collaborators and invite link go, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator", response: S.BotSharing },
-  { method: "POST", path: "/api/bots/{id}/invites", summary: "A new invite link (its owner; shares the bot first if it isn't): returned only here; the one before stops working. 403 owner_only for a collaborator", body: S.BotInviteInput, response: S.BotInvite, status: 201 },
-  { method: "DELETE", path: "/api/bots/{id}/invites", summary: "Revoke the bot's invite link (its owner): people who joined stay. 403 owner_only for a collaborator", response: S.BotSharing },
+  { method: "DELETE", path: "/api/bots/{id}/sharing", summary: "Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator", response: S.BotSharing },
+  { method: "POST", path: "/api/bots/{id}/invites", summary: "Invite one Discord username (its owner): a one-use link, returned only here. Replaces only that username's pending invite; the first join shares the bot. 403 owner_only for a collaborator", body: S.BotInviteInput, response: S.BotInvite, status: 201 },
+  { method: "DELETE", path: "/api/bots/{id}/invites/{invite}", summary: "Cancel one pending invite (its owner): other invites and people who joined stay. 404 for no such pending invite. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "DELETE", path: "/api/bots/{id}/collaborators/{user}", summary: "Remove a collaborator (its owner), or leave the bot (a collaborator, as themselves). 403 owner_only for a collaborator removing someone else; 404 when they don't work on it", status: 204 },
   { method: "GET", path: "/api/bots/{id}/activity", summary: "A shared bot's activity: who asked its manager agent for what, newest first, with each brief's status and the manager agent's one-line summary; never anyone's words or brief. For its owner and collaborators", response: S.BotActivity },
-  { method: "GET", path: "/api/bot-invites/{token}", summary: "What an invite link is for: the bot, its owner's name, when it expires, and whether the signed-in user works on it already. 404 when it expired, was revoked, or its bot isn't shared any more", response: S.BotInvitation },
-  { method: "POST", path: "/api/bot-invites/{token}/join", summary: "Join the shared bot as the signed-in user (again, or as its owner, changes nothing). 404 when the link expired, was revoked, or its bot isn't shared any more", response: S.BotSharing },
+  { method: "GET", path: "/api/bot-invites/{token}", summary: "Preview a named invite for the signed-in person: ok, joined, yours, not_for_you, used or ended (always 200). A username mismatch reveals no bot or owner details", response: S.BotInvitation },
+  { method: "POST", path: "/api/bot-invites/{token}/join", summary: "Join once as the named Discord username; the first join shares the bot. Current editors and the owner change nothing. 404 for an ended invite, 410 for a used invite, 403 for a different username", response: S.BotSharing },
   { method: "POST", path: "/api/bots/{id}/bindings", summary: "Put the bot in a channel, or in every channel of a server (allChannels)", body: S.CreateBinding, response: S.Bot, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/bindings/{guildId}/{channelId}", summary: "Take the bot out of a channel; channelId \"all\": out of a server where it hears every channel", status: 204 },
   { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor", ignored: "hide: leave out what the bot ignored (an event's `ignored`); everything by default" }, response: S.EventPage },

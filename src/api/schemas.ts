@@ -255,20 +255,28 @@ export const Bot = z.object({
   updatedAt: z.string().describe("ISO 8601"),
 }).meta({ id: "Bot" });
 
-/** A shared bot's sharing, as its page shows it (src/api/sharing.ts). */
+/** A bot's sharing and pending named invites, including before its first editor joins. */
+const PendingBotInvite = z.object({ id: z.string(), username: z.string(), createdAt: z.string(), expiresAt: z.string() });
 export const BotSharing = z.object({
   bot: z.string(), shared: z.boolean(), role: z.enum(["owner", "collaborator"]),
   owner: z.object({ id: z.string(), name: z.string().nullable() }),
-  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
-  invite: z.object({ id: z.string(), createdAt: z.string(), expiresAt: z.string(), joined: z.number().int().describe("People who joined with it") }).nullable()
-    .describe("Its live invite link's dates (never its link, shown only when made): its owner's only; null when none"),
+  collaborators: z.array(z.object({ id: z.string(), name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), joinedAt: z.string() })),
+  invites: z.array(PendingBotInvite).describe("Pending invites, oldest first (never their tokens): the owner's only; empty for collaborators"),
 }).meta({ id: "BotSharing" });
-export const BotInviteInput = z.object({ days: z.number().int().min(1).max(30).optional().describe("How long it works: 1 to 30 days, 7 by default") }).meta({ id: "BotInviteInput" });
-export const BotInvite = z.object({ url: z.string().describe("The invite link: shown only now"), expiresAt: z.string() }).meta({ id: "BotInvite" });
-export const BotInvitation = z.object({
-  bot: z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() }),
-  owner: z.object({ name: z.string().nullable() }), expiresAt: z.string(), joined: z.boolean().describe("The signed-in user works on it already"),
-}).meta({ id: "BotInvitation" });
+export const BotInviteInput = z.object({
+  username: z.string().describe("The editor's Discord username (@handle)"),
+  days: z.number().int().min(1).max(30).optional().describe("How long it works: 1 to 30 days, 7 by default"),
+}).meta({ id: "BotInviteInput" });
+export const BotInvite = z.object({ url: z.string().describe("The invite link: shown only now"), expiresAt: z.string(), invite: PendingBotInvite }).meta({ id: "BotInvite" });
+const InvitationBot = z.object({ id: z.string(), name: z.string(), avatarEmoji: z.string().nullable() });
+export const BotInvitation = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ok"), bot: InvitationBot, owner: z.object({ name: z.string().nullable() }), username: z.string(), expiresAt: z.string() }),
+  z.object({ status: z.literal("joined"), bot: InvitationBot }),
+  z.object({ status: z.literal("yours"), bot: InvitationBot, username: z.string() }),
+  z.object({ status: z.literal("not_for_you"), username: z.string(), you: z.string().nullable() }),
+  z.object({ status: z.literal("used") }),
+  z.object({ status: z.literal("ended") }),
+]).meta({ id: "BotInvitation" });
 export const BotActivity = z.object({
   objective: z.string().nullable().describe("Its manager agent's one line on what it works toward now"),
   briefs: z.array(z.object({
