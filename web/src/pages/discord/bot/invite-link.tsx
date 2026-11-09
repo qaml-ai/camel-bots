@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Plug } from "lucide-react";
+import { ChevronRight, Plug } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { Bot, DiscordApp } from "@/api";
@@ -14,14 +14,18 @@ const small = "h-7 gap-1.5 px-2.5 text-[13px]";
 /** The use row's id: Editors' "Let people use it" scrolls to it. */
 export const USE_ROW_ID = "let-people-use";
 
-/** Scrolls to "Let people use {name}" and moves the focus to its title, so a screen reader reads it next. */
-export function showUseRow() {
-  const row = document.getElementById(USE_ROW_ID);
+/**
+ * Scrolls to a Settings row (`id`) and moves the focus to its title (`[data-row-title]`, else the row), so a screen
+ * reader reads it next: "Let people use {name}" from Editors, Secrets from the add-editor dialog.
+ */
+export function showRow(id: string) {
+  const row = document.getElementById(id);
   if (!row) return;
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   row.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
-  row.querySelector<HTMLElement>("[data-use-title]")?.focus({ preventScroll: true });
+  (row.querySelector<HTMLElement>("[data-row-title]") ?? row).focus({ preventScroll: true });
 }
+export const showUseRow = () => showRow(USE_ROW_ID);
 
 /**
  * Settings, right under "Discord app" (docs/discord-ui.md): how other people get to use the bot, for both apps. Its own
@@ -59,7 +63,8 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
         {onAdd && !addReady ? <p className="text-[13px] text-muted-foreground">{t("Ready to add once camel-builder gives it a command")}</p> : null}
         {onSwitchApp ? (
           <Disclosure label={t("Want a link anyone can post?")}>
-            <p className="text-[13px] text-muted-foreground">{t("Only you can add {name} while it's on Camel's app. Give it its own Discord app to get a link anyone can post. It's free.", { name: bot.name })}</p>
+            {/* Not "we walk you through it": Switch app only says where to make one and takes its token. */}
+            <p className="text-[13px] text-muted-foreground">{t("Only you can add {name} while it runs on Camel's app. To get a link anyone can post, move it to its own Discord app. It's free.", { name: bot.name })}</p>
             <div>
               <Button variant="grey" className={small} onClick={onSwitchApp}>{t("Set up its own app")}</Button>
             </div>
@@ -94,7 +99,7 @@ function UseRowFrame({ title, line, action, children }: { title: string; line: s
     <div id={USE_ROW_ID} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
         <div className="grid min-w-0 flex-1 gap-0.5 text-sm">
-          <h3 data-use-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{title}</h3>
+          <h3 data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none">{title}</h3>
           <p className="text-[13px] text-muted-foreground">{line}</p>
         </div>
         {action}
@@ -119,7 +124,8 @@ export function Disclosure({ label, children, className }: { label: string; chil
 
 /**
  * Discord's invite-link field: the link on one line (cut short with "…", never wrapping), and Copy inside its right
- * end, which turns green and says Copied for a moment. `follow`: the link opens (in a new tab) rather than being a
+ * end, which turns green and says Copied for a moment at the same width. Too narrow for both (a card on a phone), Copy
+ * goes under the field, full width, as TokenField's does. `follow`: the link opens (in a new tab) rather than being a
  * read-only box to select.
  */
 export function LinkField({ url, label, copyText, copyLabel, follow = false, icon, autoFocusCopy = false, onOpen, onCopied }: {
@@ -151,28 +157,35 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, ico
       },
       () => toast.error(t("Couldn't copy: select the link and copy it.")),
     );
+  // Narrow, the box lets go of its children (`contents`): the link takes the box's look on a line of its own, and Copy
+  // the line under it.
   return (
-    <div className="flex h-10 min-w-0 items-center gap-2 rounded-[8px] border border-input bg-dc-field pr-1 pl-3 has-[input:focus]:border-ring">
-      {icon}
-      {follow ? (
-        <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} title={url} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-          {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. */}
-          {url.replace(/^https:\/\//, "")}
-        </a>
-      ) : (
-        <input readOnly value={url} aria-label={label} onFocus={(event) => event.target.select()} className="h-full min-w-0 flex-1 truncate bg-transparent text-sm text-dc-strong outline-none" />
-      )}
-      <Button
-        type="button"
-        variant={copied ? "green" : "blurple"}
-        className="h-8 min-w-[84px] flex-none rounded-[6px] px-3 text-[13px]"
-        aria-label={copyLabel}
-        autoFocus={autoFocusCopy}
-        onClick={copy}
-      >
-        {copied ? <Check aria-hidden className="size-3.5" strokeWidth={3} /> : null}
-        {copied ? t("Copied") : copyText}
-      </Button>
+    <div className="@container min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-[8px] border border-input bg-dc-field pr-1 pl-3 has-[input:focus]:border-ring @max-[300px]:contents">
+          <div className="flex min-w-0 flex-1 items-center gap-2 @max-[300px]:h-10 @max-[300px]:basis-full @max-[300px]:rounded-[8px] @max-[300px]:border @max-[300px]:border-input @max-[300px]:bg-dc-field @max-[300px]:px-3 @max-[300px]:has-[input:focus]:border-ring">
+            {icon}
+            {follow ? (
+              <a href={url} target="_blank" rel="noreferrer" onClick={onOpen} title={url} aria-label={label} className="min-w-0 flex-1 truncate rounded-sm text-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                {/* Shown without its https://, as Discord shows invite links: more of what tells it apart fits. */}
+                {url.replace(/^https:\/\//, "")}
+              </a>
+            ) : (
+              <input readOnly value={url} aria-label={label} onFocus={(event) => event.target.select()} className="h-full min-w-0 flex-1 truncate bg-transparent text-sm text-dc-strong outline-none" />
+            )}
+          </div>
+          <Button
+            type="button"
+            variant={copied ? "green" : "blurple"}
+            className="h-8 w-[88px] flex-none rounded-[6px] px-3 text-[13px] @max-[300px]:h-10 @max-[300px]:w-full @max-[300px]:rounded-[8px] @max-[300px]:text-sm"
+            aria-label={copyLabel}
+            autoFocus={autoFocusCopy}
+            onClick={copy}
+          >
+            {copied ? t("Copied") : copyText}
+          </Button>
+        </div>
+      </div>
       {/* A toast (`onCopied`) says it already. */}
       {onCopied ? null : <span role="status" className="sr-only">{copied ? t("Link copied") : ""}</span>}
     </div>

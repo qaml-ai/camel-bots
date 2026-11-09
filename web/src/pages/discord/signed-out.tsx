@@ -34,10 +34,11 @@ const navigation = () => (performance.getEntriesByType?.("navigation")[0] as Per
 /**
  * The Discord-style UI signed out: Camel, Sign in with Discord, under it that signing in agrees to the Terms and
  * Privacy Policy (the button's sign-in says so: the server records it), and the camelAI Discord for questions.
- * `notice`: why the last sign-in didn't finish. `front`: it's the front door (`/`, the index route), whose views and
- * their sign-ins are counted with how the visit came (api.frontDoor).
+ * `notice`: why the last sign-in didn't finish. `hint`: what signing in opens here (an editor's invite), said plainly.
+ * `front`: it's the front door (`/`, the index route), whose views and their sign-ins are counted with how the visit
+ * came (api.frontDoor).
  */
-export function SignedOut({ notice, front = false }: { notice?: string; front?: boolean }) {
+export function SignedOut({ notice, hint, front = false }: { notice?: string; hint?: string; front?: boolean }) {
   const { t } = useI18n();
   const signIn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -69,7 +70,10 @@ export function SignedOut({ notice, front = false }: { notice?: string; front?: 
       <LanguagePicker className="absolute top-4 right-4" />
       <CamelAvatar className="size-18" />
       <h1 className="mt-1 text-2xl font-semibold text-dc-strong"><T source={"Camel"} /></h1>
-      <p className="mb-2 text-muted-foreground">{t("You're signed out.")}</p>
+      <div className="mb-2 grid gap-1">
+        <p className="text-muted-foreground">{t("You're signed out.")}</p>
+        {hint ? <p className="max-w-sm text-muted-foreground">{hint}</p> : null}
+      </div>
       {notice ? (
         <p role="alert" className="flex max-w-sm items-center gap-2 rounded-md border border-warning/25 bg-warning/10 px-2.5 py-2 text-left text-[13px] text-warning">
           <TriangleAlert className="size-4 shrink-0" />

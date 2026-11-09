@@ -21,6 +21,9 @@ const field = "h-8 w-full rounded-md border border-input bg-dc-field px-2.5 text
  * it reads as ctx.secrets.NAME. Names show here; a value goes in once and never comes back. `asked`: a name camel-builder
  * asked for (`?secret=NAME`, its request_bot_secret card), its form open and the value field focused.
  */
+/** The Secrets row's id: the add-editor dialog's "Secrets" link scrolls to it. */
+export const SECRETS_ROW_ID = "secrets";
+
 export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; asked?: string | undefined; askedHosts?: string | undefined; askedInBody?: boolean | undefined }) {
   const { t: translateMessage } = useMessageTranslation();
   const secrets = useBotSecrets(bot.id);
@@ -33,9 +36,9 @@ export function SecretsRow({ bot, asked, askedHosts, askedInBody }: { bot: Bot; 
   const list = secrets.data?.secrets ?? [];
   const full = !!secrets.data && list.length >= secrets.data.max;
   return (
-    <div ref={row} className="flex flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
+    <div ref={row} id={SECRETS_ROW_ID} className="flex scroll-mt-20 flex-col gap-3 border-t px-4 py-3.5 first:border-t-0">
       <div className="grid gap-0.5 text-sm">
-        <b className="font-semibold text-dc-strong"><T source={"Secrets"} /></b>
+        <b data-row-title tabIndex={-1} className="font-semibold text-dc-strong outline-none"><T source={"Secrets"} /></b>
         <span className="text-[13px] text-muted-foreground">
            <T source={"API keys and tokens for services"} /> {bot.name}  <T source={"calls. Its code reads each as"} /> <code className="font-mono text-foreground">ctx.secrets.NAME</code>  <T source={"and can only send it to those services."} /></span>
       </div>

@@ -284,7 +284,7 @@ const tokenRequest = createRoute({
   },
 });
 
-// A shared bot's invite link (src/api/sharing.ts): signed in, join it.
+// An editor's invite (src/api/sharing.ts): signed in, accept it; signed out, the sign-in page says what it opens.
 const JoinBotPage = lazy(() => import("@/pages/join-bot-page").then((module) => ({ default: module.JoinBotPage })));
 const joinBot = createRoute({
   getParentRoute: () => root,
@@ -292,7 +292,7 @@ const joinBot = createRoute({
   component: function JoinBot() {
     const { token } = joinBot.useParams();
     return (
-      <RequireMe>
+      <RequireMe hint={translateText("Sign in with Discord to open this invite.")}>
         {() => (
           <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
             <JoinBotPage token={token} />

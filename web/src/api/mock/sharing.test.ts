@@ -35,12 +35,13 @@ it("validates Discord usernames, the owner's name and a seeded editor", async ()
   expect((await api.sharing("bot_mochi")).collaborators[0]!.username).toBe("sam_rolls");
 });
 
-it.each(["ok", "joined", "yours", "not_for_you", "used", "ended"] as const)("previews the %s screenshot for any token", async status => {
+it.each(["ok", "joined", "yours", "not_for_you", "not_for_you_nouser", "used", "ended"] as const)("previews the %s screenshot for any token", async status => {
   const api = await setup(`?mockInvite=${status}`);
   const found = botInvitationSchema.parse(await api.invitation("any-token"));
-  expect(found.status).toBe(status);
-  if ("bot" in found) expect(found.bot).toEqual(bots()[0]);
-  if (status === "not_for_you") expect(found).toEqual({ status, username: "leo_builds", you: "kai_plays" });
+  expect(found.status).toBe(status === "not_for_you_nouser" ? "not_for_you" : status);
+  if ("bot" in found) expect(found.bot).toEqual({ ...bots()[0], avatarColor: null, picture: null });
+  if (status === "not_for_you") expect(found).toEqual({ status, you: "kai_plays" });
+  if (status === "not_for_you_nouser") expect(found).toEqual({ status: "not_for_you", you: null });
   if (status === "used" || status === "ended") expect(found).toEqual({ status });
 });
 
@@ -73,13 +74,17 @@ it("uses the same username check and one-use state when the mock's signed-in acc
   const token = tokenOf(made.url);
   try {
     ME.id = "friend"; ME.username = "kai_plays";
-    expect(await api.invitation(token)).toEqual({ status: "not_for_you", username: "leo_builds", you: "kai_plays" });
+    // Never who it's for.
+    expect(await api.invitation(token)).toEqual({ status: "not_for_you", you: "kai_plays" });
     await expect(api.joinBot(token)).rejects.toMatchObject({ status: 403 });
     ME.username = "Leo_Builds";
     expect((await api.invitation(token)).status).toBe("ok");
     expect((await api.joinBot(token)).shared).toBe(true);
     await api.removeCollaborator("bot_mochi", "friend");
     await expect(api.joinBot(token)).rejects.toMatchObject({ status: 410 });
+    // Someone else opening the used link hears only that it isn't theirs.
+    ME.username = "kai_plays";
+    expect(await api.invitation(token)).toEqual({ status: "not_for_you", you: "kai_plays" });
   } finally { Object.assign(ME, original); }
 });
 

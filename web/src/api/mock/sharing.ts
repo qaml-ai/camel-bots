@@ -7,7 +7,7 @@ import { ME } from "./db";
  * (`&mockEditors=2`: Mia too); with `&mockRole=collaborator` it's Sam's bot instead, and you and Leo are its editors.
  * `?mockInvites=pending` adds an invite for leo_builds there (or on mochi), `ended` one for kit_rolls that ran out two
  * days ago (`pending,ended` both). `?mockInvite=<status>` previews any of the six invitation states with mochi's
- * details, for any token; Join works for ok. As on the server, the last editor leaving unshares the bot, and links that
+ * details, for any token (`not_for_you_nouser`: one whose Discord username isn't known); Join works for ok. As on the server, the last editor leaving unshares the bot, and links that
  * ran out stay listed (`ended`) for 7 days.
  */
 interface MockShare { shared: boolean; owner: BotSharing["owner"]; collaborators: BotSharing["collaborators"] }
@@ -29,7 +29,11 @@ export const mockSharingOf = (id: string) => {
   return share?.shared ? { role: share.owner.id === ME.id ? "owner" as const : "collaborator" as const, owner: share.owner.id, ownerName: share.owner.name } : undefined;
 };
 
-export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{ id: string; name: string; avatarEmoji: string }>, search: string): Pick<Api, "sharing" | "setShared" | "invite" | "cancelInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
+type MockBot = { id: string; name: string; avatarEmoji: string; avatarColor?: string | null; picture?: string | null };
+/** A bot as the invite shows it to the named person. */
+const card = (found: MockBot) => ({ id: found.id, name: found.name, avatarEmoji: found.avatarEmoji, avatarColor: found.avatarColor ?? null, picture: found.picture ?? null });
+
+export function mockSharing(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "sharing" | "setShared" | "invite" | "cancelInvite" | "removeCollaborator" | "botActivity" | "invitation" | "joinBot"> {
   const params = new URLSearchParams(search);
   const seeded = params.get("mockShared");
   const screenshot = params.get("mockInvite");
@@ -139,10 +143,11 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{
     },
     async invitation(token): Promise<BotInvitation> {
       await latency();
-      if (screenshot && ["ok", "joined", "yours", "not_for_you", "used", "ended"].includes(screenshot)) {
-        const found = bot("bot_mochi");
+      if (screenshot && ["ok", "joined", "yours", "not_for_you", "not_for_you_nouser", "used", "ended"].includes(screenshot)) {
+        const found = card(bot("bot_mochi"));
         if (screenshot === "used" || screenshot === "ended") return { status: screenshot };
-        if (screenshot === "not_for_you") return { status: "not_for_you", username: "leo_builds", you: "kai_plays" };
+        if (screenshot === "not_for_you") return { status: "not_for_you", you: "kai_plays" };
+        if (screenshot === "not_for_you_nouser") return { status: "not_for_you", you: null };
         if (screenshot === "yours") return { status: "yours", bot: found, username: "leo_builds" };
         if (screenshot === "joined" || screenshotJoined) {
           if (screenshotJoined && !state(found.id).collaborators.some(person => person.id === ME.id)) return { status: "used" };
@@ -153,12 +158,13 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{
       const entry = invites.get(token);
       if (!entry) return { status: "ended" };
       const share = state(entry.bot);
-      const found = bot(entry.bot);
+      const found = card(bot(entry.bot));
       if (share.owner.id === ME.id) return { status: "yours", bot: found, username: entry.invite.username };
       if (share.collaborators.some(person => person.id === ME.id)) return { status: "joined", bot: found };
+      // As the server: anyone but the named person learns only that it isn't theirs, not whether it was used or ended.
+      if (ME.username.toLowerCase() !== entry.invite.username) return { status: "not_for_you", you: ME.username };
       if (entry.used) return { status: "used" };
       if (!pending(entry)) return { status: "ended" };
-      if (ME.username.toLowerCase() !== entry.invite.username) return { status: "not_for_you", username: entry.invite.username, you: ME.username };
       return { status: "ok", bot: found, owner: { name: share.owner.name }, username: entry.invite.username, expiresAt: entry.invite.expiresAt };
     },
     async joinBot(token) {
@@ -166,8 +172,8 @@ export function mockSharing(latency: () => Promise<unknown>, bots: () => Array<{
       if (invitation.status === "ended") throw ended();
       if (invitation.status === "used") throw used();
       if (invitation.status === "not_for_you") throw new ApiError(403, "not_for_you", invitation.you
-        ? `This invite is for @${invitation.username}. You're signed in as @${invitation.you}.`
-        : `This invite is for @${invitation.username}. Sign out and back in, then open it again.`);
+        ? `This invite is for a different Discord account. You're signed in as @${invitation.you}.`
+        : "We couldn't check your Discord account. Sign out and back in, then open this link again.");
       if (invitation.status === "ok") {
         const share = state(invitation.bot.id);
         if (screenshot === "ok") { share.owner = { ...SAM }; screenshotJoined = true; }

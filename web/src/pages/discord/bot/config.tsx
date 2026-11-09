@@ -9,7 +9,8 @@ import { editOf, valueOf, type ConfigEdit } from "./config-pickers";
 import { DurationField, PickerField, TimeZoneField, usePickerTargets } from "./config-picker-fields";
 import { useI18n } from "@/i18n";
 
-const fieldClass = "w-full rounded-md border border-input bg-dc-field px-2.5 py-1.5 text-sm text-dc-strong";
+// min-w-0: a select's longest choice (a time zone) never widens the card past a phone's screen.
+const fieldClass = "w-full min-w-0 max-w-full rounded-md border border-input bg-dc-field px-2.5 py-1.5 text-sm text-dc-strong";
 type ConfigContext = { preview: boolean; guild: string | null };
 
 export function ConfigRow({ bot }: { bot: Bot }) {
@@ -37,7 +38,7 @@ export function ConfigRow({ bot }: { bot: Bot }) {
     if (formState.dirty) setPendingContext(next);
     else switchContext(next);
   };
-  return <section className="grid gap-3 border-t px-4 py-3.5" aria-label="Configuration">
+  return <section className="grid min-w-0 grid-cols-1 gap-3 border-t px-4 py-3.5" aria-label="Configuration">
     <div className="flex flex-wrap items-end justify-between gap-3">
       <h3 className="text-sm font-semibold text-dc-strong">Configuration</h3>
       <label className="text-sm">Values for <select aria-label="Configuration mode" className={fieldClass} value={preview ? "preview" : "live"} disabled={formState.saving} onChange={event => {
@@ -135,8 +136,8 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
     groups.set(group, [...(groups.get(group) ?? []), key]);
   }
   if (!Object.keys(data.schema).length) return <p className="text-sm text-muted-foreground">This {preview ? "draft" : "released bot"} has no configurable settings{guild ? " for this server" : ""}.</p>;
-  return <form className="grid gap-4" onSubmit={event => { event.preventDefault(); submit(); }}>
-    {[...groups].map(([group, names]) => <fieldset className="grid gap-3" key={group} disabled={save.isPending}>
+  return <form className="grid min-w-0 grid-cols-1 gap-4" onSubmit={event => { event.preventDefault(); submit(); }}>
+    {[...groups].map(([group, names]) => <fieldset className="grid min-w-0 grid-cols-1 gap-3" key={group} disabled={save.isPending}>
       {group ? <legend className="mb-2 text-sm font-semibold">{group}</legend> : null}
       {names.map(key => {
         const option = data.schema[key]!;
@@ -148,14 +149,14 @@ export function ConfigForm({ bot, preview, data: latest, onStateChange, onSaved,
         // A picker in a server is chosen straight away (choosing is overriding); other fields need Override first.
         const disabled = guild !== null && !overridden && !isPickerField(option);
         const edit = Object.hasOwn(edits, key) && edits[key] !== null ? edits[key]! : editOf(option, value);
-        return <div className="grid gap-1" key={key}>
+        return <div className="grid min-w-0 grid-cols-1 gap-1" key={key}>
           <label className="text-sm font-medium" htmlFor={id}>{option.label}</label>
           {option.description ? <p id={`${id}-help`} className="text-xs text-muted-foreground">{option.description}</p> : null}
           <p id={`${id}-source`} className="text-xs text-muted-foreground">{guild ? overridden ? "Override for this server" : builtIn ? "Inherited built-in default" : "Inherited from bot defaults" : overridden ? "Bot default override" : "Built-in default"}</p>
           {guild ? <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={overridden} onChange={event => update(key, event.target.checked ? editOf(option, value) : null)} />Override {option.label} for this server</label> : null}
           {fieldControl({ option, id, description, value, edit, disabled, guild, targets: targets.forOption(option), onChange: next => update(key, next) })}
           {data.resetKeys.includes(key) ? <p className="text-xs text-muted-foreground">The saved value no longer fits this option. Its {guild ? "inherited value" : "default"} is in use.</p> : null}
-          <Button type="button" variant="ghost" className="justify-self-start" onClick={() => update(key, null)}>{guild ? `Use bot default for ${option.label}` : `Reset ${option.label} to default`}</Button>
+          <Button type="button" variant="ghost" className="h-auto min-h-9 max-w-full justify-self-start text-left whitespace-normal" onClick={() => update(key, null)}>{guild ? `Use bot default for ${option.label}` : `Reset ${option.label} to default`}</Button>
         </div>;
       })}
     </fieldset>)}

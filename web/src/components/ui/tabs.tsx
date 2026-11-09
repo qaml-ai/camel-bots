@@ -29,9 +29,12 @@ const tabsListVariants = cva(
       variant: {
         default: "bg-muted",
         line: "gap-1 bg-transparent",
-        // Discord's text tabs on a thin line (the Discord-style UI; colours from .discord in index.css).
+        // Discord's text tabs on a thin line (the Discord-style UI; colours from .discord in index.css), at their own
+        // size: a row too long for its width scrolls sideways, with no scrollbar and a fade at an edge with more behind
+        // it. The line is a background clipped to the content box, so it doesn't scroll, and the 8px of padding each
+        // side (taken back by the margin) leaves room for the keyboard's ring.
         underline:
-          "w-full justify-start gap-5 rounded-none border-b bg-transparent p-0 group-data-[orientation=horizontal]/tabs:h-auto",
+          "-mx-2 -mt-1 w-[calc(100%+1rem)] justify-start gap-5 overflow-x-auto overflow-y-hidden overscroll-x-contain rounded-none bg-transparent p-0 bg-[linear-gradient(var(--border),var(--border))] bg-[length:100%_1px] bg-bottom bg-no-repeat bg-clip-content px-2 pt-1 pb-0 [scrollbar-width:none] group-data-[orientation=horizontal]/tabs:h-auto [&::-webkit-scrollbar]:hidden data-[fade=both]:[mask-image:linear-gradient(to_right,transparent,#000_24px,#000_calc(100%-32px),transparent)] data-[fade=end]:[mask-image:linear-gradient(to_right,#000_calc(100%-32px),transparent)] data-[fade=start]:[mask-image:linear-gradient(to_right,transparent,#000_24px)]",
       },
     },
     defaultVariants: {
@@ -43,17 +46,71 @@ const tabsListVariants = cva(
 function TabsList({
   className,
   variant = "default",
+  ref,
   ...props
 }: React.ComponentProps<typeof TabsPrimitive.List> &
   VariantProps<typeof tabsListVariants>) {
+  const list = React.useRef<HTMLDivElement>(null)
+  const fade = useScrollRow(list, variant === "underline")
   return (
     <TabsPrimitive.List
+      ref={(node) => {
+        list.current = node
+        if (typeof ref === "function") ref(node)
+        else if (ref) ref.current = node
+      }}
       data-slot="tabs-list"
       data-variant={variant}
+      data-fade={fade}
       className={cn(tabsListVariants({ variant }), className)}
       {...props}
     />
   )
+}
+
+/**
+ * A row of tabs wider than its box (`on`): which edges hide more tabs (for the fade), and the picked tab kept in sight
+ * when it changes, by scrolling the row alone, never the page.
+ */
+function useScrollRow(list: React.RefObject<HTMLDivElement | null>, on: boolean) {
+  const [fade, setFade] = React.useState<"start" | "end" | "both" | undefined>(undefined)
+  React.useEffect(() => {
+    const row = list.current
+    if (!on || !row) return
+    const measure = () => {
+      const start = row.scrollLeft > 1
+      const end = row.scrollLeft + row.clientWidth < row.scrollWidth - 1
+      setFade(start && end ? "both" : start ? "start" : end ? "end" : undefined)
+    }
+    const reveal = (smooth: boolean) => {
+      const tab = row.querySelector<HTMLElement>("[role=tab][data-state=active]")
+      if (!tab) return
+      // Past the fade on either side.
+      const left = tab.offsetLeft - 24
+      const right = tab.offsetLeft + tab.offsetWidth + 32 - row.clientWidth
+      const target = row.scrollLeft > left ? left : row.scrollLeft < right ? right : null
+      if (target === null) return
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      row.scrollTo({ left: Math.max(0, target), behavior: smooth && !still ? "smooth" : "auto" })
+    }
+    reveal(false)
+    measure()
+    // A tab picked, or a tab's words changed (a count that appears): measure again.
+    const picked = new MutationObserver((changes) => {
+      if (changes.some((change) => change.attributeName === "data-state")) reveal(true)
+      measure()
+    })
+    picked.observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-state"] })
+    const resized = new ResizeObserver(measure)
+    resized.observe(row)
+    row.addEventListener("scroll", measure, { passive: true })
+    return () => {
+      picked.disconnect()
+      resized.disconnect()
+      row.removeEventListener("scroll", measure)
+    }
+  }, [list, on])
+  return fade
 }
 
 function TabsTrigger({
@@ -86,7 +143,7 @@ function TabsTrigger({
         "data-[state=active]:bg-background data-[state=active]:text-foreground dark:data-[state=active]:border-input dark:data-[state=active]:bg-input/30 dark:data-[state=active]:text-foreground",
         "after:absolute after:bg-foreground after:opacity-0 after:transition-opacity group-data-[orientation=horizontal]/tabs:after:inset-x-0 group-data-[orientation=horizontal]/tabs:after:bottom-[-5px] group-data-[orientation=horizontal]/tabs:after:h-0.5 group-data-[orientation=vertical]/tabs:after:inset-y-0 group-data-[orientation=vertical]/tabs:after:-right-1 group-data-[orientation=vertical]/tabs:after:w-0.5 group-data-[variant=line]/tabs-list:data-[state=active]:after:opacity-100",
         // Underline: a muted label, brighter on hover, the active one bright with a 2px line over the list's divider.
-        "group-data-[variant=underline]/tabs-list:-mb-px group-data-[variant=underline]/tabs-list:h-auto group-data-[variant=underline]/tabs-list:flex-none group-data-[variant=underline]/tabs-list:border-0 group-data-[variant=underline]/tabs-list:px-0 group-data-[variant=underline]/tabs-list:pt-0.5 group-data-[variant=underline]/tabs-list:pb-[9px] group-data-[variant=underline]/tabs-list:text-muted-foreground group-data-[variant=underline]/tabs-list:hover:text-foreground",
+        "group-data-[variant=underline]/tabs-list:h-auto group-data-[variant=underline]/tabs-list:flex-none group-data-[variant=underline]/tabs-list:border-0 group-data-[variant=underline]/tabs-list:px-0 group-data-[variant=underline]/tabs-list:pt-0.5 group-data-[variant=underline]/tabs-list:pb-[9px] group-data-[variant=underline]/tabs-list:text-muted-foreground group-data-[variant=underline]/tabs-list:hover:text-foreground",
         "group-data-[variant=underline]/tabs-list:data-[state=active]:bg-transparent group-data-[variant=underline]/tabs-list:data-[state=active]:text-dc-strong dark:group-data-[variant=underline]/tabs-list:data-[state=active]:bg-transparent dark:group-data-[variant=underline]/tabs-list:data-[state=active]:text-dc-strong",
         "group-data-[variant=underline]/tabs-list:after:rounded-full group-data-[variant=underline]/tabs-list:after:bg-dc-strong group-data-[orientation=horizontal]/tabs:group-data-[variant=underline]/tabs-list:after:bottom-0 group-data-[variant=underline]/tabs-list:data-[state=active]:after:opacity-100",
         // Its focus: a 2px ring with room around the label, ending above the line. It's drawn on ::before, so the tab
