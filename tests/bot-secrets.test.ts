@@ -176,6 +176,11 @@ test("secrets: added on the bot's page, sealed, names only; camel-builder asks w
   assert.deepEqual((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, ["api.example", "api.stripe.com"]);
   assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.inBody, true);
   assert.equal((await store.values(bot, ["STRIPE_KEY"])).STRIPE_KEY, KEY);
+  // Requesting a replacement also applies the supplied hosts before opening its form.
+  assert.ok((await call("request_bot_secret", { bot, name: "STRIPE_KEY", replace: true, hosts: ["api.stripe.com"], inBody: false }, { key: "s-replace-policy" })).asked);
+  assert.deepEqual((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.hosts, ["api.stripe.com"]);
+  assert.equal((await store.list(bot)).find(secret => secret.name === "STRIPE_KEY")?.inBody, false);
+  await call("request_bot_secret", { bot, name: "STRIPE_KEY", hosts: ["api.example", "api.stripe.com"] }, { key: "s-reset-policy" });
   // HMAC/platform secrets need no hosts, including custom names.
   for (const name of ["GITHUB_WEBHOOK_SECRET", "STRIPE_WEBHOOK_SECRET", "ROBLOX_GAME_SECRET", "ROBLOX_API_KEY", "ERLC_SERVER_KEY", "CUSTOM_SIGNING_KEY"]) {
     assert.equal((await api(ana, "PUT", `/api/bots/${bot}/secrets/${name}`, { value: "signing-key" })).status, 200);

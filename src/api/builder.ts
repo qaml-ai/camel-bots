@@ -1935,11 +1935,11 @@ export class Builder {
     const { secrets, available, max } = await bots.secrets(caller.owner, found.id);
     if (!available) throw new Error("Secrets aren't set up on this camel-bots server, so a bot can't have any here");
     const set = () => bots.secrets(caller.owner, found.id).then(now => now.secrets.some(secret => secret.name === args.name));
-    if (!args.replace && secrets.some(secret => secret.name === args.name)) {
+    if (secrets.some(secret => secret.name === args.name)) {
       if (args.hosts !== undefined || args.inBody !== undefined) {
         await bots.setSecret(caller.owner, found.id, args.name, undefined, args.hosts === undefined ? undefined : hosts, args.inBody);
       }
-      return { done: true, name: args.name };
+      if (!args.replace) return { done: true, name: args.name };
     }
     if (!secrets.some(secret => secret.name === args.name) && secrets.length >= max) {
       throw new Error(`@${found.name} has ${max} secrets, the most a bot can have (${secrets.map(secret => secret.name).join(", ")}): the person removes one on its page first`);
