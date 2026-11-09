@@ -19,7 +19,7 @@ test("Settings: turn on mochi's link after reading what it means, copy it, then 
   await ask.getByRole("button", { name: "Turn on" }).click();
   await expect(toggle).toBeChecked();
   await expect(row.getByRole("link", { name: "mochi's link" })).toHaveAttribute("href", /\/b\/[a-z0-9]+$/);
-  await expect(row.getByRole("button", { name: "Not in other servers yet" })).toBeVisible();
+  await expect(row.getByText("Not in other servers yet")).toBeVisible();
   // Off: no other servers, so nothing to take it out of.
   await toggle.click();
   const off = page.getByRole("alertdialog", { name: "Turn off mochi's link?" });
@@ -85,7 +85,9 @@ test("The public page: the bot, what it asks for, Add to server, Report; a link 
   const report = page.getByRole("dialog", { name: "Report mochi" });
   await expect(report).toContainText("not mochi's maker");
   await expect(report.getByRole("button", { name: "Send report" })).toBeDisabled();
-  await report.getByRole("radio", { name: "A scam or a fake giveaway" }).check();
+  // The radios are Discord's tiles: people press the row.
+  await report.getByText("A scam or a fake giveaway").click();
+  await expect(report.getByRole("radio", { name: "A scam or a fake giveaway" })).toBeChecked();
   await report.getByRole("button", { name: "Send report" }).click();
   await expect(page.getByText("Thanks. The camelBots team will look at it.")).toBeVisible();
 
