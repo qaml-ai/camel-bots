@@ -8,6 +8,36 @@ import type { StorageTurns } from "../src/app/storage-turns.ts";
 import type { MessageEvent, PageEvent } from "../src/types.ts";
 import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { crc32, inflateRawSync } from "node:zlib";
+import { DatabaseSync } from "node:sqlite";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { exportBotData } from "../src/app/export.ts";
+
+/** A zip's files by path (its local headers: deflated or stored), each checked against its checksum. */
+function unzip(archive: Buffer): Record<string, Buffer> {
+  const files: Record<string, Buffer> = {};
+  let at = 0;
+  while (archive.readUInt32LE(at) === 0x04034b50) {
+    const [method, size, nameLength, extra] = [archive.readUInt16LE(at + 8), archive.readUInt32LE(at + 18), archive.readUInt16LE(at + 26), archive.readUInt16LE(at + 28)];
+    const name = archive.subarray(at + 30, at + 30 + nameLength).toString();
+    const data = archive.subarray(at + 30 + nameLength + extra, at + 30 + nameLength + extra + size);
+    const content = method === 8 ? inflateRawSync(data) : Buffer.from(data);
+    assert.equal(crc32(content), archive.readUInt32LE(at + 14));
+    files[name] = content;
+    at += 30 + nameLength + extra + size;
+  }
+  assert.equal(archive.readUInt32LE(archive.length - 22), 0x06054b50);
+  return files;
+}
+
+/** What `sql` finds in an exported SQLite file. */
+function read(file: Buffer, sql: string): unknown[][] {
+  const path = join(tempDir(), "exported.sqlite");
+  writeFileSync(path, file);
+  const db = new DatabaseSync(path, { readOnly: true });
+  try { return db.prepare(sql).all().map(row => Object.values(row as object)); } finally { db.close(); }
+}
 
 test("server stores, shared fallback, previews, append-only migrations and legacy data", { timeout: 120_000 }, async () => {
   const rest = await new FakeRest().start();
@@ -160,4 +190,36 @@ test("a queued server event opens its database after idle eviction and keeps its
     await pending.catch(() => {});
     storeHost.open = open;
   }
+
+  // Its export: a zip of the shared database and each server's. A server without a database is not made one.
+  assert.deepEqual(await node.dispatcher.serverDatabases(bot), [guild]);
+  assert.equal(await node.dispatcher.exportServerDatabase(bot, "100000000000000009"), null);
+  assert.deepEqual(await node.dispatcher.serverDatabases(bot), [guild]);
+  const exported = await exportBotData(node.dispatcher, node.db, bot);
+  assert.equal(exported.zip, true);
+  const files = unzip(Buffer.from(exported.data));
+  assert.deepEqual(Object.keys(files), ["shared.sqlite", `servers/${guild}.sqlite`]);
+  for (const file of Object.values(files)) assert.equal(file.subarray(0, 15).toString(), "SQLite format 3");
+  assert.deepEqual(read(files[`servers/${guild}.sqlite`], "select value from items order by id"), [["before"], ["after"]]);
+  assert.deepEqual(read(files["shared.sqlite"], "select value from kv where key = 'latest'"), [['"after"']]);
+  assert.deepEqual(read(files["shared.sqlite"], "select count(*) from sqlite_schema where name = 'items'"), [[0]]);
+
+  // A bot with one database: its SQLite file itself, byte for byte what exportDatabase gives, as before.
+  const single = "single";
+  await node.directory.upsertBot({ id: single, name: single, description: "test" });
+  await node.directory.bind(single, guild, ["200000000000000001"]);
+  const plain = await bundleBot({ "bot.ts": `
+    export default { async message(e, ctx) {
+      await ctx.sql.exec("create table if not exists items (id integer primary key, value text)");
+      await ctx.sql.exec("insert into items (value) values (?)", e.message.content);
+    }};
+  ` }, "bot.ts", { pool: v8 });
+  await node.release(single, (await node.versions.create(single, plain.script, plain.manifest)).version);
+  const ran = await node.dispatcher.dispatch({ ...event("only"), bot: single });
+  assert.ok(ran.ran && ran.outcome.ok, JSON.stringify(ran));
+  const one = await exportBotData(node.dispatcher, node.db, single);
+  assert.equal(one.zip, false);
+  assert.ok(Buffer.from(one.data).equals(Buffer.from(await node.dispatcher.exportDatabase(single))), "the same bytes as the database's own export");
+  assert.deepEqual(read(Buffer.from(one.data), "select value from items"), [["only"]]);
+  assert.deepEqual(await node.dispatcher.serverDatabases(single), []);
 });

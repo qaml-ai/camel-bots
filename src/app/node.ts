@@ -924,6 +924,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
         bundle: files => bots.bundle("", Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")))),
         check: files => bots.checkDraft({ files, problems: [], ignored: [] }),
         exportDatabase: async bot => new Uint8Array(await dispatcher.exportDatabase(bot)),
+        exportServerDatabase: async (bot, guild) => { const copy = await dispatcher.exportServerDatabase(bot, guild); return copy && new Uint8Array(copy); },
         fetch: (bot, url, init) => outbound.fetch(bot, url, init),
         ...(secrets ? { secrets: (bot: string) => secrets.host(bot) } : {}),
       });

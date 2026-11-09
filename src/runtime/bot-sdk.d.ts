@@ -964,11 +964,11 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     reply(message: Message): Promise<{ id: Snowflake | null }>;
     /** Discord: messages, channels, members and servers (the Discord interface, and the four it extends). */
     discord: Discord;
-    /** The event's server database with storage: "server"; the shared database without a server. */
+    /** The bot's database. With storage: "server": the event's server's database, or the shared one when the event has no server. */
     sql: Sql;
     /** JSON values by key, in a `kv` table of the same database. */
     kv: Kv;
-    /** Bot-wide storage. Transactions cover one database only. */
+    /** The bot-wide database with storage: "server" (without it, the same database as ctx.sql). A transaction covers one database only. */
     shared: { sql: Sql; kv: Kv };
     /**
      * https only, to the public internet; 10 s, 60 requests and 200 MiB a minute. Text (`body`) is 1 MiB at most. A
@@ -1874,11 +1874,11 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
   }
   /** `export const manifest = { ... } satisfies Manifest`: the bot's slash commands and schedules. */
   export interface Manifest {
-    /** Opt in to a separate database per server. Existing bots default to "bot". */
+    /** "server": a database per server (ctx.sql, ctx.kv) and a bot-wide one (ctx.shared); "bot", the default: one database. Set it when the bot is new: data it already has stays in the shared database. */
     storage?: "bot" | "server";
-    /** SQL migrations, oldest first. Append new entries; keep applied entries unchanged. */
+    /** SQL migrations, oldest first, run on each database (each server's with storage: "server") before its next event. Append new entries; a changed or removed applied entry fails the bot's events. */
     migrations?: string[];
-    /** Migrations for the bot-wide database when using server storage. */
+    /** With storage: "server", the migrations of the bot-wide database (ctx.shared, and ctx.sql in an event with no server). */
     sharedMigrations?: string[];
     /** Editable owner settings. Values are independent of releases; each option needs a valid default. */
     config?: ConfigSchema;

@@ -542,7 +542,20 @@ export class Dispatcher {
     return this.onOwner(id, hops, () => this.options.store.destroy(id), "/internal/destroy", { id }, async () => undefined);
   }
 
-  /** A consistent copy of a bot's live database, read on its owner. */
+  /** The servers that have a database of the bot's (per-server storage), by id. */
+  async serverDatabases(bot: string): Promise<string[]> {
+    const { rows } = await this.options.db.query<{ bot: string }>("select bot from bot_owners where starts_with(bot, $1 || '--g') order by bot", [bot]);
+    return rows.map(row => row.bot.slice(bot.length + 3)).filter(isSnowflake);
+  }
+
+  /** A consistent copy of one server's database of the bot's, read on its owner; null when that server has none (opening it would make one). */
+  async exportServerDatabase(bot: string, guild: string): Promise<ArrayBuffer | null> {
+    if (!isSnowflake(guild)) return null;
+    const { rowCount } = await this.options.db.query("select 1 from bot_owners where bot = $1", [`${bot}--g${guild}`]);
+    return rowCount ? this.exportDatabase(`${bot}--g${guild}`) : null;
+  }
+
+  /** A consistent copy of a bot's live database (its shared one, with per-server storage), read on its owner. */
   exportDatabase(bot: string, hops = 0): Promise<ArrayBuffer> {
     return this.onOwner(bot, hops, async () => {
       const database = await this.options.store.open(bot);
