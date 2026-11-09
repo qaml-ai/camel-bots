@@ -13,6 +13,7 @@ import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/b
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor } from "../runtime/index.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
+import { storeGroup } from "../storage/store.ts";
 import { decisionLines, type Ai } from "./ai.ts";
 import { joinOptions, personAsked, recordOptions, RECORDING, type VoiceJoinOptions } from "./voice-options.ts";
 import type { BotAgents, StreamHost } from "./agents.ts";
@@ -539,7 +540,29 @@ export class Dispatcher {
     const { rows } = await this.options.db.query<{ bot: string }>(
       "select bot from bot_owners where starts_with(bot, $1 || '--preview-') and bot !~ '--g[0-9]+$'", [id]);
     for (const row of rows) await this.destroy(row.bot);
-    return this.onOwner(id, hops, () => this.options.store.destroy(id), "/internal/destroy", { id }, async () => undefined);
+    return this.onOwner(id, hops, () => this.destroyHere(id), "/internal/destroy", { id }, async () => undefined);
+  }
+
+  /**
+   * One server's database (`…--g<guild>`: a preview's, reset on its own) is deleted in its bot's storage turn, as an
+   * event of that bot or preview generation runs in it: never under a running event, which would write to a database
+   * that is gone, nor between an event's migrations and its handler. A whole bot's or generation's goes at once: it is
+   * never opened again.
+   */
+  private async destroyHere(id: string): Promise<void> {
+    const group = storeGroup(id);
+    if (group === id) return this.options.store.destroy(id);
+    const queue = this.storageQueue(group);
+    queue.users++;
+    let release: (() => void) | undefined;
+    try {
+      release = await queue.enter("interactive");
+      await this.options.store.destroy(id);
+    } finally {
+      queue.users--;
+      if (release) this.releaseStorageQueue(group, queue, release);
+      else if (!queue.users && !queue.queued && this.storageTurns.get(group) === queue) this.storageTurns.delete(group);
+    }
   }
 
   /** The servers that have a database of the bot's (per-server storage), by id. */

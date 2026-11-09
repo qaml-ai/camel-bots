@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Db } from "../db.ts";
 import type { BotHost, BotManifest, Json } from "../types.ts";
 import type { Ai } from "../app/ai.ts";
@@ -7,7 +10,7 @@ import type { CodeExecutor } from "../runtime/index.ts";
 import { SqliteWorkers } from "../storage/index.ts";
 import { clip, opsEvent, redactSecrets } from "./events.ts";
 import { healCandidates, type HealCandidate } from "./heal.ts";
-import { eventOf, replayEvents } from "./heal-replay.ts";
+import { replayEvents } from "./heal-replay.ts";
 import { HEAL_LIMITS, diffFiles, healDiffReason, failureSignature, healVerdict, type DiffStats, type HealLimits, type HealMode, type HealState, type ReplayResults, type ReplayRun } from "./heal-verdict.ts";
 
 /**
@@ -241,6 +244,8 @@ export class Healer {
     const sources = await this.options.sources(bot, candidate.version);
     if (!sources) throw new Error(`v${candidate.version}'s sources were not recorded`);
     const scratch = await this.options.scratch(bot, id, sources);
+    /** Where the attempt keeps its copies of servers' databases (per-server storage), once it has one. */
+    let copies: string | undefined;
     try {
       await db.query("update heal_attempts set volume = $2 where id = $1", [id, scratch.id]);
       const agent = await this.options.worker(bot, scratch);
@@ -308,23 +313,35 @@ export class Healer {
       if (!successRows.length) notes.push("no sampled successes available");
       const events = failedRows.map(row => ({ id: row.id as string, payload: row.payload as Json }));
       const successes = successRows.map(row => ({ id: row.id as string, payload: row.payload as Json }));
-      // Per-server storage: a copy of each replayed event's server's database too. A server with none starts empty and
-      // gets the migrations, as its first live event does.
-      const servers: Record<string, Uint8Array | null> = {};
-      if (perServer) {
-        const guilds = new Set([...events, ...successes].map(({ payload }) => eventOf(payload)?.guild).filter((guild): guild is string => typeof guild === "string"));
-        for (const guild of guilds) {
-          servers[guild] = await this.options.exportServerDatabase!(bot, guild).catch(error => {
-            if (kind === "state:sql_schema") throw error;
-            notes.push(`no copy of server ${guild}'s data (${clip(error, 120)}): replayed against an empty database`);
-            return null;
-          });
+      // Per-server storage: a copy of each replayed event's server's database too, taken when a replay first reaches
+      // that server and kept on disk, not in memory: both versions run against the same copy, read back for each use
+      // (the replay holds one server's at a time). A server with none starts empty and gets the migrations, as its
+      // first live event does.
+      const taken = new Map<string, Promise<string | null>>();
+      const server = async (guild: string): Promise<Uint8Array | null> => {
+        let file = taken.get(guild);
+        if (!file) {
+          file = (async () => {
+            const copy = await this.options.exportServerDatabase!(bot, guild).catch(error => {
+              if (kind === "state:sql_schema") throw error;
+              notes.push(`no copy of server ${guild}'s data (${clip(error, 120)}): replayed against an empty database`);
+              return null;
+            });
+            if (!copy) return null;
+            copies ??= await mkdtemp(join(tmpdir(), "camel-bots-heal-copies-"));
+            const path = join(copies, `${guild}.sqlite`);
+            await writeFile(path, copy);
+            return path;
+          })();
+          taken.set(guild, file);
         }
-      }
+        const path = await file;
+        return path ? new Uint8Array(await readFile(path)) : null;
+      };
       // Run the same payloads against the same snapshot on both versions. replayEvents rolls back each event,
       // including schema changes, so one replay cannot repair the baseline or poison a later sample.
       const replay = (script: string, manifest: BotManifest) => replayEvents({
-        bot, script, manifest, events: [...events, ...successes], database, ...(perServer ? { servers } : {}), signal, workers: this.workers,
+        bot, script, manifest, events: [...events, ...successes], database, ...(perServer ? { server } : {}), signal, workers: this.workers,
         ...(this.options.pool ? { pool: this.options.pool } : {}),
         ...(this.options.ai ? {
           ai: (request, options) => this.options.ai!.run({ bot, heal: { left: () => meter.left }, spent: usd => meter.add(usd) }, request, options),
@@ -344,6 +361,7 @@ export class Healer {
       const verdict = healVerdict(kind, results);
       return { ...base, costUsd: meter.spent, state: verdict.state, reason: verdict.reason, checkOk: true, replay: recorded };
     } finally {
+      if (copies) await rm(copies, { recursive: true, force: true }).catch(() => {});
       await scratch.remove().catch(error => console.error(JSON.stringify({ type: "heal_scratch_remove_failed", bot, attempt: id, error: clip(error, 200) })));
     }
   }

@@ -1658,7 +1658,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 }
 
 /** The routes, for openapi.json (scripts/openapi.ts): method, path, request and response schemas. */
-export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string }> = [
+export const API_ROUTES: Array<{ method: string; path: string; summary: string; body?: z.ZodType; response?: z.ZodType; status?: number; query?: Record<string, string>; produces?: string | string[] }> = [
   { method: "GET", path: "/api/creators/me", summary: "Creator eligibility, application, limits, growth and 10 newest videos", response: S.CreatorMe },
   { method: "GET", path: "/api/creators/code", summary: "Check a creator code while typing; 30 a minute per user", query: { code: "The creator code to check; trimmed and upper-cased" }, response: S.CreatorCodeCheck },
   { method: "POST", path: "/api/creators/apply", summary: "Apply for a creator account or edit a pending application; 10 attempts per user per minute", body: S.ApplyCreator, response: S.CreatorMe },
@@ -1819,7 +1819,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/events", summary: "Recent events, newest first", query: { cursor: "From a page's nextCursor", ignored: "hide: leave out what the bot ignored (an event's `ignored`); everything by default" }, response: S.EventPage },
   { method: "GET", path: "/api/bots/{id}/logs", summary: "Recent logs, newest first", query: { cursor: "From a page's nextCursor" }, response: S.LogPage },
   { method: "GET", path: "/api/bots/{id}/live", summary: "Server-sent events: `event` (a BotEvent) and `log` (a BotLog) as they are recorded", produces: "text/event-stream" },
-  { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live SQLite database", produces: "application/vnd.sqlite3" },
+  { method: "GET", path: "/api/bots/{id}/export", summary: "The bot's live data: its SQLite database, or with per-server storage a zip of shared.sqlite and servers/<guild>.sqlite (413 export_too_large past 16 GB)", produces: ["application/vnd.sqlite3", "application/zip"] },
   { method: "GET", path: "/api/template-starts/{id}", summary: "The owner's page start: slug, picks, arm and bot. 404 for another owner or after 24 hours", response: S.TemplateStart },
   { method: "POST", path: "/api/template-starts/{id}/start", summary: "Make and save the template bot once. 409 start_starting while claimed; 410 start_used after deletion. templated false falls back to a builder kickoff", body: S.StartTemplate, response: S.TemplateStarted, status: 201 },
   { method: "GET", path: "/api/ideas/{ideaId}", summary: "A new bot's idea the user opened a link with (GET /new?prompt=…&ref=…, which answers /new?idea={ideaId}): its prompt, and the bot made from it if one was. 404 when it is someone else's or a day old", response: S.Idea },

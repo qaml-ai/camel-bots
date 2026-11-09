@@ -29,7 +29,7 @@ export function openapi() {
     const status = String(route.status ?? 200);
     operation.responses = {
       [status]: status === "204" ? { description: "Done" }
-        : route.produces ? { description: "OK", content: { [route.produces]: { schema: { type: "string", format: route.produces === "text/event-stream" ? undefined : "binary" } } } }
+        : route.produces ? { description: "OK", content: Object.fromEntries([route.produces].flat().map(type => [type, { schema: { type: "string", format: type === "text/event-stream" ? undefined : "binary" } }])) }
         : { description: "OK", content: { "application/json": { schema: route.response ? toSchema(route.response) : {} } } },
       default: { description: "An error", content: { "application/json": { schema: { $ref: ref("Error") } } } },
     };

@@ -253,3 +253,15 @@ Still opt-in: nothing changes for a bot without `storage: "server"`.
   worker's schema instructions still describe fixing tables in code, not appending a migration.
 - **Guide.** `read_guide` server-data ("Per-server data" in docs/guides.md) is its own topic, since the `storage`
   guide had no room; the authoring prompt points a new multi-server bot to it.
+
+## Follow-ups (2026-11-09)
+
+- **Export is streamed.** The zip's entries are stored, not compressed, and written as the reader takes them: one
+  database is in memory at a time, and nothing is deflated on the main thread. Past 4 GiB it is zip64. All databases
+  together may be 16 GiB (`EXPORT_MAX_BYTES`): by their snapshots' sizes it is refused up front (413
+  `export_too_large`); one that grew past it since breaks the download off. The HTTP listener now waits for a slow
+  reader, and cuts the connection when a stream fails part-way.
+- **Heal copies.** A server's copy is exported when a replay first reaches that server and kept on disk for the attempt;
+  the replay opens one server's copy at a time.
+- **Reset of one server's test data** waits for the preview's storage turn, so it never deletes a database under a
+  running preview.
