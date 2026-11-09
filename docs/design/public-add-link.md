@@ -94,7 +94,8 @@ today (docs/credits-handoff.md). So:
 - **Consent per server.** The host checks only the bot's manifest (`requireCapability`), and camelBot's role is the
   union for every Camel bot in the server. So an update that adds `moderation` to a public bot could ban people in a
   server where another Camel bot was granted Ban Members, though nobody there agreed to it for this bot. Fix: the
-  binding keeps the capabilities granted when it was added (from the permissions Discord returned). In other servers
+  binding keeps the released capability names on the sealed agreement, filtered by the permissions Discord returned.
+  Bitless capabilities are declared too: history, members, presence and `recordVoice` (the existing recording flag). In other servers
   the host refuses one outside that set until a manager there grants it, with the Grant button `/camel add` shows
   today.
 
@@ -140,3 +141,24 @@ risk). The bot's one daily free amount bounds our cost. Watch `events_7d` and `h
 **Recommendation: B.** Put per-server consent in the first version, not later, and set no cap on servers. (Proposed: team first behind a flag. Decided: on at merge, `PUBLIC_LINKS=off` to roll back.) Measure link
 views, adds, bots used within 7 days of an add, public bots' AI spend and paid spend, reports, and new makers from
 `public-<code>`.
+
+## Consent after an add
+
+An other server stays an other server when its owner or an editor adds channels there. Only leaving removes its
+consent row. An owner's existing binding keeps its picked channels when someone uses the public link there.
+A grant through `/b/<code>/add?guild=` merges consent immediately, from the released names on that screen. Publishing
+more capabilities does not grant them in existing other servers. A missing managed camelBot role grants nothing;
+the redirect's permission field is never evidence of consent. The page lists capability phrases, not permission names.
+
+Calls into an other server, including reads, need an event or schedule from that same server. DMs there can go only
+to that event's person. Automatic voice bindings permit commands but do not open channels for history or posting.
+Roles and channel overwrites cannot grant more permission bits than that server agreed to.
+
+While any other server remains, releases keep `storage: "server"` and names stay outside the public reserved list,
+even with the link off. A rename can happen twice an hour; command syncs to other servers run in the background.
+A team block prevents turning on or replacing the link and drops events from other servers before handlers run.
+`public off --remove` removes all other bindings in one transaction; command syncs follow in the background.
+`public unblock` lifts the team block without turning the link on.
+
+Owners and editors see the installer's name only. Reports store HMAC-SHA256 of the UTC day and address with the session
+signing secret. Owner DMs escape server names and other stranger text as Markdown.

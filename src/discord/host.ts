@@ -5,7 +5,8 @@
  * the directory's ledger tells them apart), and every action counts against a per-event cap and a per-bot rate.
  */
 
-import { publicPermissions, requirePublicCapability, type PublicConsent } from "./public-consent.ts";
+import { lookupChannel } from "./channel-lookups.ts";
+import { hasPublicServers, publicPermissions, requirePublicCapability, type PublicConsent } from "./public-consent.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
@@ -26,7 +27,7 @@ import {
 import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker, type RawEmoji, type RawSticker } from "./expressions.ts";
 import { EVENT_LIMITS, EntityType, STATUS_CODES, checkScheduledEvent, scheduledEvent, type CheckedEvent, type RawScheduledEvent } from "./scheduled-events.ts";
 import { sendDepth } from "./hear-bots.ts";
-import { BREAKER_DEFAULTS, DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
+import { BREAKER_DEFAULTS, DESTRUCTIVE, PUBLIC_DESTRUCTIVE, actionsOf, breakerMessage, withOwnerLimits, type BreakerLimits, type DestructiveKind } from "./breaker.ts";
 import { SAFETY_DEFAULTS, SAFETY_RATE_CEILING, moderationRate, safetyRateCeiling, type SafetyLimits } from "../shared/safety-limits.ts";
 import { PersonaGone, asPersonaReply, replyLine, type Persona, type Personas } from "./personas.ts";
 import { DiscordApiError, RateLimitedError, isUnknownWebhook, type DiscordRest, type RequestOptions } from "./rest.ts";
@@ -442,15 +443,46 @@ export class DiscordBotHost implements DiscordHost {
     if (this.#userContext) return answeringOnly(this, ["commandPrefix"]);
   }
 
-  /** The dispatcher loads this snapshot once; checks follow the action's server, not its triggering event. */
+  /** Names are fixed by the agreement; only that server's own events may use them. */
   async requirePublicCapability(capability: string | string[], guild: string | null): Promise<void> {
     const any = Array.isArray(capability) ? capability.filter(c => this.#capabilities[c as Capability]) : capability;
+    await this.requirePublicGuild(guild);
     await requirePublicCapability(this.#publicConsent, guild, any);
   }
 
   async requirePublicChannelCapability(capability: string | string[], channel: Snowflake): Promise<void> {
-    if (!this.#publicConsent) return;
+    if (!await hasPublicServers(this.#publicConsent)) return;
     await this.requirePublicCapability(capability, await this.#guildOf(channel));
+  }
+
+  hasPublicServers(): Promise<boolean> { return hasPublicServers(this.#publicConsent); }
+
+  /** Other servers can only be reached from their own event (including a scoped schedule). */
+  async requirePublicGuild(guild: string | null): Promise<void> {
+    if (guild && guild !== this.#event.guild && await publicPermissions(this.#publicConsent, guild) !== undefined) {
+      throw new HostError("An other server can only be used from an event in that same server.");
+    }
+  }
+  async #publicChannel(channel: Snowflake): Promise<void> {
+    if (await hasPublicServers(this.#publicConsent)) await this.requirePublicGuild(await this.#guildOf(channel));
+  }
+  async #permissionBits(guild: Snowflake, bits: bigint, refuse = false): Promise<bigint> {
+    const granted = await publicPermissions(this.#publicConsent, guild);
+    if (granted === undefined) return bits;
+    if (refuse && (bits & ~granted) !== 0n) throw new HostError("That role asks for more permissions than this server allowed. Ask a server manager to grant them through the bot's link first.");
+    return bits & granted;
+  }
+  readonly #channels = new Map<string, Promise<RawChannel>>();
+  #rawChannel(channel: Snowflake): Promise<RawChannel> {
+    let read = this.#channels.get(channel);
+    if (!read) {
+      read = lookupChannel<RawChannel>(this.#rest, this.#bot, channel, () => this.#take()).catch(error => {
+        this.#channels.delete(channel);
+        throw error;
+      });
+      this.#channels.set(channel, read);
+    }
+    return read;
   }
 
   /** Read for each run, so command copy follows the bot's current name and app. */
@@ -547,6 +579,7 @@ export class DiscordBotHost implements DiscordHost {
 
   async #checkChannel(channel: unknown): Promise<Snowflake> {
     if (!isSnowflake(channel)) throw new HostError("channel must be a Discord channel id");
+    await this.#publicChannel(channel);
     if (channel === this.#event.channel) return channel;
     if (await this.#place(channel)) return channel;
     throw new HostError(notAddedMessage(channel, await this.#channelName(channel)));
@@ -557,7 +590,7 @@ export class DiscordBotHost implements DiscordHost {
    * servers too), else null.
    */
   async #channelName(channel: Snowflake): Promise<string | null> {
-    const raw = await this.#rest.get<RawChannel>(`/channels/${channel}`).catch(() => null);
+    const raw = await this.#rawChannel(channel).catch(error => { if (error instanceof HostError) throw error; return null; });
     if (typeof raw?.name !== "string" || !raw.name || !raw.guild_id) return null;
     return (await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id) ? raw.name : null;
   }
@@ -566,16 +599,18 @@ export class DiscordBotHost implements DiscordHost {
   async #made(id: Snowflake, kind: CreatedChannel["kind"] = "channel"): Promise<CreatedChannel | null> {
     const made = await this.#directory.createdChannel(this.#bot, id);
     if (!made || !(kind === "channel" ? made.kind === "channel" || made.kind === "thread" : made.kind === kind)) return null;
+    await this.requirePublicGuild(made.guild);
     return (await this.#directory.botGuilds(this.#bot)).includes(made.guild) ? made : null;
   }
 
   /** A thread's parent channel, or null for a channel that isn't one (or that the app can't see, or without the map). */
   async #parentOf(channel: Snowflake): Promise<Snowflake | null> {
-    return (await this.#threads?.parentOf(channel, this.#rest)) ?? null;
+    return (await this.#threads?.parentOf(channel, this.#rest, () => this.#take(), this.#bot)) ?? null;
   }
 
   /** Where `channel` stands for this bot, or null when it is none of its own. */
   async #place(channel: Snowflake): Promise<Place | null> {
+    await this.#publicChannel(channel);
     if (await this.#directory.isBoundChannel(this.#bot, channel)) return { kind: "bound" };
     const made = await this.#made(channel);
     if (made) return made.kind === "thread" && made.parent ? { kind: "thread", parent: made.parent, made } : { kind: "made", made };
@@ -586,6 +621,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!all.length) return null;
     const guild = channel === this.#event.channel ? this.#event.guild : await this.#everyChannelGuild(channel);
     if (!guild || !all.includes(guild)) return null;
+    if (await publicPermissions(this.#publicConsent, guild) !== undefined && (await this.#directory.binding(this.#bot, guild))?.auto) return null;
     return parent ? { kind: "thread", parent, made: null } : { kind: "bound" };
   }
 
@@ -596,7 +632,7 @@ export class DiscordBotHost implements DiscordHost {
    */
   async #everyChannelGuild(channel: Snowflake): Promise<Snowflake | null> {
     try {
-      return (await this.#rest.get<RawChannel>(`/channels/${channel}`)).guild_id ?? null;
+      return (await this.#rawChannel(channel)).guild_id ?? null;
     } catch (error) {
       if (error instanceof DiscordApiError && error.status === 403) {
         throw new HostError(`channel ${channel} is hidden from the bot's app: its role needs View Channel there (the channel's settings, Permissions) before the bot can use it`);
@@ -631,10 +667,11 @@ export class DiscordBotHost implements DiscordHost {
     const { mentionEveryone, mentionRoles } = this.#capabilities;
     if (this.#inDm(channel)) return this.#withoutRolePings(payload);
     if ((!mentionEveryone && !mentionRoles) || (edit && payload.allowed_mentions.roles === undefined)) return payload;
-    const guild = await this.#guildOf(channel);
+    const guild = await hasPublicServers(this.#publicConsent) ? await this.#guildOf(channel) : null;
     const granted = await publicPermissions(this.#publicConsent, guild);
-    const roles = mentionRoles && (granted === undefined || (granted & Permissions.MENTION_EVERYONE) !== 0n);
-    if (mentionRoles && !roles) {
+    const named = granted === undefined || this.#publicConsent?.capabilities?.get(guild!)?.has("mentionRoles");
+    const roles = mentionRoles && named && (granted === undefined || (granted & Permissions.MENTION_EVERYONE) !== 0n);
+    if (mentionRoles && named && !roles) {
       const ids = [...new Set([...JSON.stringify([payload.content, payload.components]).matchAll(/<@&(\d+)>/g)].map(match => match[1]!))];
       payload = await this.#rolePings({ ...payload, allowed_mentions: { ...payload.allowed_mentions, roles: ids } }, channel, true);
     }
@@ -975,9 +1012,9 @@ export class DiscordBotHost implements DiscordHost {
   /** The server a channel of the bot's is in (the event's, one it made, or Discord's answer), or null for a DM. */
   async #guildOf(channel: Snowflake): Promise<Snowflake | null> {
     if (channel === this.#event.channel) return this.#event.guild;
-    const place = await this.#place(channel);
-    if (place?.kind === "made" || (place?.kind === "thread" && place.made)) return place.made!.guild;
-    const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${channel}`));
+    const made = await this.#directory.createdChannel(this.#bot, channel);
+    if (made) return made.guild;
+    const raw = await this.#call("View Channel", null, () => this.#rawChannel(channel));
     return raw.guild_id ?? null;
   }
 
@@ -1029,6 +1066,7 @@ export class DiscordBotHost implements DiscordHost {
     const guilds = await this.#directory.botGuilds(this.#bot);
     const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
     for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+      if (await publicPermissions(this.#publicConsent, guild) !== undefined && (guild !== this.#event.guild || !("user" in this.#event) || this.#event.user?.id !== user)) continue;
       try {
         await this.#call("View Channel", guild, () => this.#rest.get(`/guilds/${guild}/members/${user}`));
         return guild;
@@ -1043,10 +1081,11 @@ export class DiscordBotHost implements DiscordHost {
     // The person whose Chat in DMs click this is (dmOpened) asked for the DM: no `messages: true` for them, as for an
     // ephemeral reply sent as a DM.
     const e = this.#event;
+    const requested = options.guild === undefined ? undefined : await this.#readable(options.guild, "dm");
     let ownerGuild: Snowflake | null = null;
     if (!this.#capabilities.messages && !(e.kind === "interaction" && e.dmOpened && e.user.id === user)) {
-      const guild = options.guild === undefined ? e.guild : await this.#readable(options.guild, "dm");
-      if (guild && (await this.getServer(guild).catch(() => null))?.owner === user) ownerGuild = guild;
+      const guild = requested ?? e.guild;
+      if (guild && await publicPermissions(this.#publicConsent, guild) === undefined && (await this.getServer(guild).catch(() => null))?.owner === user) ownerGuild = guild;
       if (!ownerGuild) requireCapability(this.#capabilities, "messages", "dm");
     }
     const member = await this.#user(user, "DM");
@@ -1054,7 +1093,8 @@ export class DiscordBotHost implements DiscordHost {
     const { files, ...payload } = this.#message(message, false, line);
     const guild = await this.#sharedGuild(member);
     if (!guild) throw new HostError("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
-    if (this.#capabilities.messages) await this.requirePublicCapability("messages", options.guild ?? e.guild ?? guild);
+    if (ownerGuild && await publicPermissions(this.#publicConsent, guild) !== undefined) requireCapability(this.#capabilities, "messages", "dm");
+    if (this.#capabilities.messages) await this.requirePublicCapability("messages", guild);
     if (ownerGuild && !(await this.#directory.claimOwnerDm(this.#bot, ownerGuild, member))) {
       throw new HostError("the owner was already DMed in the last 10 minutes; try again later");
     }
@@ -1146,6 +1186,7 @@ export class DiscordBotHost implements DiscordHost {
    * channel found gone is forgotten (`made`).
    */
   async #call<T>(needs: string, guild: Snowflake | null, call: () => Promise<T>, made?: Snowflake, does?: string): Promise<T> {
+    await this.requirePublicGuild(guild);
     try {
       return await call();
     } catch (error) {
@@ -1360,6 +1401,7 @@ export class DiscordBotHost implements DiscordHost {
       ...(opts.private ? [{ id: guild, type: 0, allow: "0", deny: String(Permissions.VIEW_CHANNEL) }, { id: me, type: 1, allow: String(SELF_ALLOW), deny: "0" }] : []),
       ...[...own.values()].map((o) => ({ id: o.id, type: o.type, allow: String(o.allow), deny: String(o.deny) })),
     ];
+    for (const overwrite of overwrites) overwrite.allow = String(await this.#permissionBits(guild, BigInt(overwrite.allow)));
     const id = await this.#create(
       { guild, parent: category, kind: "channel", name: opts.name },
       async () => (await this.#rest.get<RawChannel[]>(`/guilds/${guild}/channels`)).filter((c) => c.type === type && c.name === keptName(opts.name, opts.type) && (c.parent_id ?? null) === category),
@@ -1430,6 +1472,7 @@ export class DiscordBotHost implements DiscordHost {
     options: { everyone?: boolean; made?: boolean; reason?: string } = {}): Promise<void> {
     const id = "user" in target ? target.user : target.role;
     await this.requirePublicCapability(options.everyone ? "manageChannels" : "roles", guild);
+    if (bits) bits.allow = await this.#permissionBits(guild, bits.allow);
     if ("role" in target && !(options.everyone && target.role === guild)) await this.#checkRole(guild, target.role);
     else if ("user" in target && target.user === (await this.#me())) throw new HostError("a bot can't change its app's own permissions");
     const who = "user" in target ? `user ${id}` : id === guild ? "@everyone" : `role ${id}`;
@@ -1468,6 +1511,7 @@ export class DiscordBotHost implements DiscordHost {
     const id = snowflake(channel, "channel");
     const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${id}`), (await this.#made(id)) ? id : undefined);
     if (!raw.guild_id || !(await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id)) throw new HostError(`ctx.discord.${call} takes a channel in a server the bot is added to`);
+    await this.requirePublicGuild(raw.guild_id);
     if (!threads && THREAD_TYPES.has(raw.type)) throw new HostError(`ctx.discord.${call} takes a channel, not a thread (threads: editThread, deleteChannel)`);
     if (await publicPermissions(this.#publicConsent, raw.guild_id) !== undefined) {
       const made = await this.#made(id);
@@ -1502,7 +1546,7 @@ export class DiscordBotHost implements DiscordHost {
       if (category.type !== 4 || category.guild_id !== guild) throw new HostError("category must be a category of that server");
     }
     const said = Object.keys(edit as object).filter((key) => (edit as Record<string, unknown>)[key] !== undefined).join(", ");
-    await this.#act({ guild, action: "editChannel", target: raw.id, reason: reason ?? null }, `edited channel ${raw.id} (${said})`, async () => {
+    await this.#act({ guild, action: body.name !== undefined && await publicPermissions(this.#publicConsent, guild) !== undefined ? "renameChannel" : "editChannel", target: raw.id, reason: reason ?? null }, `edited channel ${raw.id} (${said})`, async () => {
       try {
         // A rename or a new topic Discord allows twice in 10 minutes: refused at once, not waited for.
         await this.#call("Manage Channels", guild, async () => this.#rest.patch(`/channels/${raw.id}`, { body, reason: await this.#reason(reason), retries: 0 }));
@@ -1531,6 +1575,7 @@ export class DiscordBotHost implements DiscordHost {
       denied |= bits;
       allow &= ~bits;
     } else denied &= ~bits;
+    allow = await this.#permissionBits(guild, allow);
     const self = overwrite(me);
     const keep = deny && (BigInt(self?.allow ?? "0") & KEEP_APP) !== KEEP_APP;
     const said = { lockChannel: "locked", unlockChannel: "unlocked", hideChannel: "hid", unhideChannel: "unhid" }[call];
@@ -1538,7 +1583,7 @@ export class DiscordBotHost implements DiscordHost {
       const why = await this.#reason(reason);
       if (keep) {
         await this.#rest.put(`/channels/${raw.id}/permissions/${me}`, {
-          body: { type: 1, allow: String(BigInt(self?.allow ?? "0") | KEEP_APP), deny: String(BigInt(self?.deny ?? "0") & ~KEEP_APP) }, reason: why,
+          body: { type: 1, allow: String(await this.#permissionBits(guild, BigInt(self?.allow ?? "0") | KEEP_APP)), deny: String(BigInt(self?.deny ?? "0") & ~KEEP_APP) }, reason: why,
         });
       }
       if (allow === 0n && denied === 0n) await this.#rest.delete(`/channels/${raw.id}/permissions/${guild}`, { reason: why });
@@ -1575,6 +1620,7 @@ export class DiscordBotHost implements DiscordHost {
       default_auto_archive_duration: raw.default_auto_archive_duration, position: raw.position,
     }).filter(([, value]) => value !== undefined && value !== null));
     const overwrites = (raw.permission_overwrites ?? []).map((o) => ({ id: o.id, type: Number(o.type) === 1 ? 1 : 0, allow: o.allow, deny: o.deny }));
+    for (const overwrite of overwrites) overwrite.allow = String(await this.#permissionBits(guild, BigInt(overwrite.allow)));
     let made = false;
     const id = await this.#create(
       { guild, parent, kind: "channel", name },
@@ -1610,6 +1656,7 @@ export class DiscordBotHost implements DiscordHost {
   async #guild(guild: unknown): Promise<Snowflake> {
     const id = snowflake(guild, "guild");
     if (!(await this.#directory.botGuilds(this.#bot)).includes(id)) throw new HostError("a bot moderates and manages roles only in servers it is added to");
+    await this.requirePublicGuild(id);
     return id;
   }
 
@@ -1634,20 +1681,23 @@ export class DiscordBotHost implements DiscordHost {
    * which trips it (its owner is told, and the team: owner-notices.ts, watcher.ts). A refused action is taken back.
    */
   async #guard(kind: DestructiveKind, entry: ModerationAction, key: string, fresh: boolean): Promise<void> {
-    let trip = await this.#directory.breaker(this.#bot);
+    const other = await publicPermissions(this.#publicConsent, entry.guild) !== undefined;
+    const scope = other ? entry.guild : undefined;
+    const limits = other ? BREAKER_DEFAULTS : this.#breaker;
+    let trip = await this.#directory.breaker(this.#bot, scope);
     if (!trip) {
       if (!fresh) return;
       const max = await publicPermissions(this.#publicConsent, entry.guild) !== undefined ? SAFETY_DEFAULTS.breaker[kind]
         : withOwnerLimits(this.#breaker, await this.#ownLimits(entry.guild)).max[kind];
-      const count = await this.#directory.destroyed(this.#bot, actionsOf(kind), this.#breaker.windowMin * 60_000);
+      const count = await this.#directory.destroyed(this.#bot, actionsOf(kind, other), limits.windowMin * 60_000, scope);
       if (count <= max) return;
-      trip = await this.#directory.tripBreaker(this.#bot, { kind, count, max, guild: entry.guild }, this.#breaker.cooloffMin * 60_000);
+      trip = await this.#directory.tripBreaker(this.#bot, { kind, count, max, guild: entry.guild }, limits.cooloffMin * 60_000, scope);
       console.log(JSON.stringify({ type: "metric", name: "moderation_breaker_tripped", bot: this.#bot, kind, count, max, guild: entry.guild, until: trip.until.toISOString() }));
-      this.#log(breakerMessage(trip, this.#breaker));
+      this.#log(breakerMessage(trip, limits));
     }
     if (fresh) await this.#directory.abortAction(this.#bot, key).catch(() => {});
     limitHit("moderation_breaker", this.#bot, null, trip.kind);
-    throw new HostError(breakerMessage(trip, this.#breaker));
+    throw new HostError(breakerMessage(trip, limits));
   }
 
   /** Its owner's raised safety limits, or null (the defaults): a failed read is the defaults too. */
@@ -1701,12 +1751,13 @@ export class DiscordBotHost implements DiscordHost {
     if (options.limiter === this.#dmLimiter) await this.#dmRoom();
     else if (options.limiter) options.limiter.take(this.#bot);
     else await this.#moderationRoom(entry.guild);
-    const prior = await this.#directory.startAction(this.#bot, key, entry);
+    const other = await publicPermissions(this.#publicConsent, entry.guild) !== undefined;
+    const prior = await this.#directory.startAction(this.#bot, key, { ...entry, publicServer: other });
     if (prior?.done && !options.again) {
       this.#acted = true;
       return;
     }
-    const destructive = DESTRUCTIVE[entry.action];
+    const destructive = (other ? PUBLIC_DESTRUCTIVE : DESTRUCTIVE)[entry.action];
     if (destructive) await this.#guard(destructive, entry, key, !prior);
     try {
       await call();
@@ -1812,6 +1863,7 @@ export class DiscordBotHost implements DiscordHost {
     const where = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
     if (!where) throw new HostError(`${call}: pass \`guild\`, the server it is for (this event has none, and the bot is in several)`);
     if (!guilds.includes(where)) throw new HostError(`${call} acts only for servers the bot is added to`);
+    await this.requirePublicCapability(action.startsWith("roblox") ? "robloxRanks" : "erlcCommands", where);
     await this.#act({ guild: where, action, target, reason: reason ?? null }, `${said} (for server ${where})`, act);
   }
 
@@ -1824,6 +1876,13 @@ export class DiscordBotHost implements DiscordHost {
     return (await this.#sharedGuild(id)) !== null;
   }
 
+  async #roleGrant(guild: Snowflake, id: Snowflake): Promise<void> {
+    if (await publicPermissions(this.#publicConsent, guild) === undefined) return;
+    this.#take();
+    const role = await this.#call("View Channel", guild, () => this.#rest.get<RawRole>(`/guilds/${guild}/roles/${id}`));
+    await this.#permissionBits(guild, BigInt(role.permissions ?? "0"), true);
+  }
+
   async #role(guild: Snowflake, user: Snowflake, role: Snowflake, options: ModerationOptions, add: boolean): Promise<void> {
     const call = add ? "addRole" : "removeRole";
     requireCapability(this.#capabilities, "roles", call);
@@ -1832,6 +1891,7 @@ export class DiscordBotHost implements DiscordHost {
     const { reason } = checkModeration(options);
     const member = snowflake(user, "user");
     const id = snowflake(role, "role");
+    if (add) await this.#roleGrant(where, id);
     if (id === where) throw new HostError("everyone has @everyone: it can't be given or taken");
     await this.#act({ guild: where, action: call, target: member, reason: reason ?? null }, `${add ? "gave" : "took"} role ${id} ${add ? "to" : "from"} user ${member} in server ${where}`,
       async () => this.#call("Manage Roles", where, async () => add
@@ -1865,6 +1925,7 @@ export class DiscordBotHost implements DiscordHost {
     if (!guild) throw new HostError("pass options.guild: this event has no server, and the bot is in several");
     await this.requirePublicCapability("roles", guild);
     if (!guilds.includes(guild)) throw new HostError("a bot makes roles only in servers it is added to");
+    if (body.permissions !== undefined) body.permissions = String(await this.#permissionBits(guild, BigInt(body.permissions), true));
     this.#take();
     await this.#moderationRoom(guild);
     const reason = await this.#reason();
@@ -1875,7 +1936,11 @@ export class DiscordBotHost implements DiscordHost {
       async () => {
         await this.#roomForRole(guild);
         await this.#roomToCreate();
-        const role = await this.#call("Manage Roles", guild, () => this.#rest.post<{ id: Snowflake }>(`/guilds/${guild}/roles`, { body, reason }));
+        let role: { id: Snowflake } | undefined;
+        const create = async () => { role = await this.#call("Manage Roles", guild, () => this.#rest.post<{ id: Snowflake }>(`/guilds/${guild}/roles`, { body, reason })); };
+        if (body.permissions !== undefined && await publicPermissions(this.#publicConsent, guild) !== undefined) {
+          await this.#act({ guild, action: "createRolePermissions", target: name, reason: null }, `made role with permissions in server ${guild}`, create);
+        } else await create();
         if (!isSnowflake(role?.id)) throw new Error("Discord didn't return the role");
         made = true;
         return role.id;
@@ -1906,6 +1971,7 @@ export class DiscordBotHost implements DiscordHost {
     // A role's id doesn't say its server: the event's first, then the bot's others.
     const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
     for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+      if (guild !== this.#event.guild && await publicPermissions(this.#publicConsent, guild) !== undefined) continue;
       let found: RawRole;
       try {
         found = await this.#call("View Channel", guild, () => this.#rest.get<RawRole>(`/guilds/${guild}/roles/${id}`));
@@ -1923,7 +1989,8 @@ export class DiscordBotHost implements DiscordHost {
   async editRole(role: Snowflake, edit: RoleEdit): Promise<void> {
     const { guild, id } = await this.#editableRole(role, "editRole");
     const { body, position } = checkRoleEdit(edit);
-    await this.#act({ guild, action: "editRole", target: id, reason: null }, `edited role ${id} in server ${guild}${position !== undefined ? ` (position ${position})` : ""}`,
+    if (body.permissions !== undefined) body.permissions = String(await this.#permissionBits(guild, BigInt(body.permissions), true));
+    await this.#act({ guild, action: body.permissions !== undefined && await publicPermissions(this.#publicConsent, guild) !== undefined ? "editRolePermissions" : "editRole", target: id, reason: null }, `edited role ${id} in server ${guild}${position !== undefined ? ` (position ${position})` : ""}`,
       async () => this.#call("Manage Roles", guild, async () => {
         const reason = await this.#reason();
         if (Object.keys(body).length) await this.#rest.patch(`/guilds/${guild}/roles/${id}`, { body, reason });
@@ -2059,6 +2126,7 @@ export class DiscordBotHost implements DiscordHost {
     const id = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
     if (!id) throw new HostError(`ctx.discord.${call}: pass the server (this event has none, and the bot is in several)`);
     if (!guilds.includes(id)) throw new HostError(`ctx.discord.${call} reads only servers the bot is added to`);
+    await this.requirePublicGuild(id);
     return id;
   }
 
@@ -2077,6 +2145,7 @@ export class DiscordBotHost implements DiscordHost {
   async listMembers(guild: Snowflake | null, options: MemberListOptions): Promise<GuildMember[]> {
     requireCapability(this.#capabilities, "members", "listMembers");
     const where = await this.#readable(guild, "listMembers");
+    await this.requirePublicCapability("members", where);
     const query = checkMemberList(options);
     this.#take();
     try {
@@ -2096,6 +2165,7 @@ export class DiscordBotHost implements DiscordHost {
     requireCapability(this.#capabilities, "presence", "getPresence");
     const member = snowflake(user, "user");
     const where = await this.#readable(guild, "getPresence");
+    await this.requirePublicCapability("presence", where);
     if (!this.#ownApp && !this.#sharedPresence) {
       throw new HostError("ctx.discord.getPresence works on a bot's own Discord app for now: Discord hasn't given camel's shared app its Presence intent yet. " +
         "Connect the bot's own app (with Bot > Presence Intent switched on in Discord's Developer Portal) to read statuses");
@@ -2177,6 +2247,7 @@ export class DiscordBotHost implements DiscordHost {
     requireCapability(this.#capabilities, "history", "fetchMessages");
     const target = snowflake(channel, "channel");
     const query = checkFetch(options);
+    await this.requirePublicChannelCapability("history", target);
     const place = await this.#place(target);
     // Said as every other call's refusal is (notAddedMessage), so the bot's page and camel-builder name the channel to
     // add. Unlike them, the event's own channel isn't enough: a command can be used in any channel of its server, and
@@ -2224,6 +2295,7 @@ export class DiscordBotHost implements DiscordHost {
   async leaveServer(guild: Snowflake): Promise<{ left: boolean }> {
     const where = snowflake(guild, "guild");
     if (!(await this.#directory.botGuilds(this.#bot)).includes(where)) return { left: false };
+    await this.requirePublicGuild(where);
     if (!this.#leave) throw new HostError("ctx.discord.leaveServer isn't available on this node");
     this.#take();
     await this.#leave(this.#bot, where);
@@ -2245,6 +2317,7 @@ export class DiscordBotHost implements DiscordHost {
     if (roles.length) {
       requireCapability(this.#capabilities, "roles", "addToServer with roles");
       await this.requirePublicCapability("roles", where);
+      for (const role of roles) await this.#roleGrant(where, role);
     }
     const { reason } = checkModeration({ ...(options?.reason !== undefined ? { reason: options.reason } : {}) });
     let token: string | null;
@@ -2324,6 +2397,7 @@ export class DiscordBotHost implements DiscordHost {
     const id = guild === undefined || guild === null ? (this.#event.guild ?? (guilds.length === 1 ? guilds[0]! : null)) : snowflake(guild, "guild");
     if (!id) throw new HostError(`ctx.discord.${call}: pass the server (this event has none, and the bot is in several)`);
     if (!guilds.includes(id)) throw new HostError(`ctx.discord.${call} works only in servers the bot is added to`);
+    await this.requirePublicGuild(id);
     return id;
   }
 
@@ -2332,6 +2406,7 @@ export class DiscordBotHost implements DiscordHost {
     const guilds = await this.#directory.botGuilds(this.#bot);
     const event = this.#event.guild && guilds.includes(this.#event.guild) ? [this.#event.guild] : [];
     for (const guild of [...event, ...guilds.filter((g) => g !== this.#event.guild)].slice(0, MANAGE_LIMITS.dmGuilds)) {
+      if (guild !== this.#event.guild && await publicPermissions(this.#publicConsent, guild) !== undefined) continue;
       try {
         return { guild, found: await this.#call("View Channel", guild, () => get(guild)) };
       } catch (error) {

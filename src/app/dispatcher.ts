@@ -445,8 +445,10 @@ export class Dispatcher {
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
     const { rows } = await db.query(`
-      select b.paused, a.status as app_status from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
-      where b.bot = $1`, [event.bot]);
+      select b.paused, a.status as app_status,
+        exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2) or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team'))) as public_blocked from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
+      where b.bot = $1`, [event.bot, event.guild]);
+    if (rows[0]?.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
     if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and guild is not distinct from $3 and resumed_at is null", [event.bot, event.name, event.guild])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
     }
@@ -897,6 +899,13 @@ export class Dispatcher {
       throw error;
     }
     try {
+      // Events may have waited in the queue since the route check. A team block wins before their handler starts.
+      if (metadata.hasOtherServers && event.guild && (await this.options.db.query(`select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+        and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
+          or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team'))`, [event.bot, event.guild])).rowCount) {
+        if (!queue) database.abortEvent();
+        return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
+      }
       if (queue) {
         const legacy = Promise.allSettled([...(this.legacyStorageTurns.get(event.bot) ?? [])]);
         if (event.kind === "page") {
@@ -1080,9 +1089,14 @@ export class Dispatcher {
    */
   private voiceHost(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
-    const consent = async (capability: "listen" | "speak", guild: string | null) => {
+    const consent = async (capability: "listen" | "speak" | "recordVoice" | "playAudio", guild: string | null) => {
       if (guild) await discord.requirePublicCapability(capability, guild);
       else for (const call of await voice.list(event.bot)) await discord.requirePublicCapability(capability, call.guild);
+    };
+    const recordConsent = async (id: string) => {
+      if (!await discord.hasPublicServers()) return;
+      const { rows: [row] } = await this.options.db.query("select guild from voice_recordings where bot = $1 and id = $2", [event.bot, id]);
+      if (row) await consent("recordVoice", row.guild);
     };
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };
@@ -1099,6 +1113,7 @@ export class Dispatcher {
         }
         await discord.requirePublicChannelCapability("listen", channel);
         if (manifest.speak) await discord.requirePublicChannelCapability("speak", channel);
+        if (manifest.recordVoice) await discord.requirePublicChannelCapability("recordVoice", channel);
         await progress(`Joining <#${channel}>…`);
         const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event), records: manifest.recordVoice === true });
         acted();
@@ -1113,34 +1128,40 @@ export class Dispatcher {
       },
       leave: async guild => {
         listens();
+        await consent("listen", guild ?? event.guild ?? null);
         return voice.leave(event.bot, guild ?? event.guild ?? null);
       },
       list: async () => {
         listens();
-        return voice.list(event.bot);
+        const calls = await voice.list(event.bot);
+        const allowed = [];
+        for (const call of calls) { try { await discord.requirePublicGuild(call.guild); allowed.push(call); } catch (error) { if (!(error instanceof HostError)) throw error; } }
+        return allowed;
       },
       stop: async guild => {
         listens();
+        await consent("listen", guild ?? event.guild ?? null);
         return voice.stop(event.bot, guild ?? event.guild ?? null);
       },
       record: {
         start: async (guild, options) => {
           records();
           // Starting posts camel's notice in the voice channel's chat: people see it, so it has acted.
-          await consent("listen", guild ?? event.guild ?? null);
+          await consent("recordVoice", guild ?? event.guild ?? null);
           const started = await voice.recordStart(event.bot, guild ?? event.guild ?? null, options);
           acted();
           return started;
         },
         stop: async guild => {
           records();
+          await consent("recordVoice", guild ?? event.guild ?? null);
           const stopped = await voice.recordStop(event.bot, guild ?? event.guild ?? null);
           acted();
           return stopped;
         },
-        get: async id => { records(); return voice.recording(event.bot, id); },
-        delete: async id => { records(); return voice.deleteRecording(event.bot, id); },
-        file: async (id, name) => { records(); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
+        get: async id => { records(); await recordConsent(id); return voice.recording(event.bot, id); },
+        delete: async id => { records(); await recordConsent(id); return voice.deleteRecording(event.bot, id); },
+        file: async (id, name) => { records(); await recordConsent(id); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
       },
       say: async (text, options) => {
         talks();
@@ -1159,6 +1180,7 @@ export class Dispatcher {
       play: async (source, { guild, ...options }) => {
         talks();
         if (manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+        await consent("playAudio", guild ?? event.guild ?? null);
         await consent("speak", guild ?? event.guild ?? null);
         const played = await voice.play(event.bot, guild ?? event.guild ?? null, source, options);
         acted();

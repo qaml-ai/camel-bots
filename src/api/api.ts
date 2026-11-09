@@ -1,3 +1,4 @@
+import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
@@ -297,7 +298,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (!config.publicLinks) throw new ApiError(404, "public_links_off", "Public links are off.");
     return config.publicLinks;
   };
-  const publicFailed = (message = LINK_OFF, status = 400) => installPage({ ok: false, title: message.replace(/\.$/, ""), detail: message, links: [] }, status);
+  const publicFailed = (message = LINK_OFF, status = 400, code?: string) => installPage({ ok: false, title: message.replace(/\.$/, ""), detail: message, links: code ? [{ label: "Start again", href: `/b/${code}/add` }] : [] }, status);
   const publicPreview = async (code: string) => {
     const value = await publicLinks().publicBot(code);
     return publicLinkPreview(value.bot, config.publicUrl);
@@ -370,7 +371,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const permissions = botPermissions(row.manifest, { sharedApp: true });
       const asked = guild ? await bots.serverPermissions(guild, row.bot, permissions) : permissions;
       // Keep this bot's asks separate from the union, even if it releases while Discord is open.
-      const claim = { k: "use", c: params.code, q: String(permissions), a: String(asked), e: Date.now() + INSTALL_MS, ...(guild ? { g: guild } : {}) };
+      const claim = { k: "use", c: params.code, capabilities: declaredCapabilities(row.manifest), q: String(permissions), a: String(asked), e: Date.now() + INSTALL_MS, ...(guild ? { g: guild } : {}) };
       console.log(JSON.stringify({ type: "public_link", stage: "add", bot: row.bot }));
       return new Response(null, { status: 302, headers: { location: installUrl({ clientId: config.discord.clientId, redirectUri: installRedirect,
         state: auth.seal(Buffer.from(JSON.stringify(claim)).toString("base64url")), permissions: asked,
@@ -614,7 +615,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   };
 
-  type UseClaim = { k: "use"; c: string; q: string; a: string; e: number; g?: string };
+  type UseClaim = { capabilities: string[]; k: "use"; c: string; q: string; a: string; e: number; g?: string };
   const publicSuccess = async (claim: PickClaim, channel: string, added: Awaited<ReturnType<typeof bots.bind>>) => {
     const binding = added.bindings.find(b => b.guildId === claim.g && (channel === ALL_CHANNELS || b.channelId === channel));
     return installPage({ ok: true, title: channel === ALL_CHANNELS ? `@${added.name} is in every channel` : `@${added.name} is in #${binding?.channelName ?? "your channel"}`,
@@ -631,6 +632,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return publicSuccess(claim, channel, added);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
+      if (error.code === "public_add_expired") return publicFailed(error.message, error.status, claim.p);
       if (error.code === "link_off" || error.code === "public_links_off" || error.code === "public_server_blocked") return publicFailed(error.message, error.status);
       const row = await publicLinks().live(claim.p!);
       return pickPage(claim, error.code === "conflict" ? `This server already has a Camel bot called ${row.name}.` : error.message);
@@ -639,7 +641,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   const publicInstalled = async (url: URL, state: string, claim: UseClaim): Promise<Response> => {
     try {
       const links = publicLinks();
-      if (typeof claim.c !== "string" || typeof claim.q !== "string" || !/^\d+$/.test(claim.q) || typeof claim.a !== "string" || !/^\d+$/.test(claim.a) || !Number.isFinite(claim.e) || claim.e <= Date.now()) return publicFailed("This install link expired. Start again.");
+      if (!Array.isArray(claim.capabilities) || !claim.capabilities.every(c => typeof c === "string") || typeof claim.c !== "string" || typeof claim.q !== "string" || !/^\d+$/.test(claim.q) || typeof claim.a !== "string" || !/^\d+$/.test(claim.a) || !Number.isFinite(claim.e) || claim.e <= Date.now()) return publicFailed("This install link expired. Start again.");
       const row = await links.live(claim.c);
       const redirect = readInstallRedirect(url, state);
       if (!redirect.ok) return publicFailed(redirect.error);
@@ -651,14 +653,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       await links.allowed(claim.c, guildId);
       if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, config.discord).catch(() => {});
       const was = await directory.isInstalled(guildId);
-      const union = await sharedAppPermissions(links.db, guildId, [], [row.bot]);
-      const ticked = (installed.permissions ?? redirect.permissions ?? 0n) & BigInt(claim.a);
+      const union = await sharedAppPermissions(links.db, guildId, [], [row.bot], true);
+      const ticked = (installed.permissions ?? 0n) & BigInt(claim.a);
+      if (installed.permissions == null) console.warn(JSON.stringify({ type: "public_link", stage: "no_managed_role", bot: row.bot, guild: guildId }));
+      const capabilities = installed.permissions == null ? [] : grantedCapabilities(claim.capabilities, ticked);
       const missing = was && (ticked & union) !== union;
       // Discord sets camelBot's role to exactly what a screen ticks: the grant asks for every Camel bot's there, this one's too.
       const everyone = union | botPermissions(row.manifest, { sharedApp: true });
       await directory.guildInstalled(guildId, guild.name ?? "");
       const expires = Date.now() + INSTALL_MS;
-      const added = await links.installed(claim.c, guildId, installed.installer, expires);
+      const added = await links.installed(claim.c, guildId, installed.installer, expires, { permissions: ticked & BigInt(claim.q), capabilities });
+      if (added.updated) return installPage({ ok: true, title: `Updated: ${added.name} can now ${capabilityPhrases(added.capabilities).map(p => p[0]!.toLowerCase() + p.slice(1)).join(", ") || "use only what needs no consent"} in ${guild.name ?? "your server"}.`, detail: "You can close this tab and go back to Discord.", links: [] });
       const pick: PickClaim = { k: "pick", g: guildId, e: expires, p: claim.c, q: String(ticked & BigInt(claim.q)),
         ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}), ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}),
         ...(missing ? { o: "The other Camel bots in this server need their permissions back.", h: grantUrl(config.discord.clientId, guildId, everyone) } : {}) };

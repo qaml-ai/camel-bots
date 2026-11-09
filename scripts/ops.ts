@@ -206,6 +206,13 @@ const commands: Record<string, () => Promise<void> | void> = {
     table(`${body.name} (${body.bot}), ${which}: ${body.files.length} files`, body.files, 120);
   },
   async public() {
+    if (rest[0] === "unblock") {
+      if (!rest[1]) die("usage: scripts/ops.ts public unblock <bot>");
+      const result = await get(`public-links/${encodeURIComponent(rest[1])}/unblock`, { method: "POST", body: {} });
+      if (asJson) return void console.log(JSON.stringify(result, null, 2));
+      kv({ public: "unblocked (link stays off)", servers: result.servers });
+      return;
+    }
     if (rest[0] === "off") {
       if (!rest[1]) die("usage: scripts/ops.ts public off <bot> [--remove] [reason...]");
       const result = await get(`public-links/${encodeURIComponent(rest[1])}/off`, { method: "POST", body: { remove: publicRemove, reason: rest.slice(2).join(" ") } });

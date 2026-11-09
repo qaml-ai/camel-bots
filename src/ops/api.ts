@@ -98,7 +98,8 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
         if (wanted && !ids.length) return json({ error: `no bot ${wanted}` }, 404);
         if (ids.length > 1) return json({ error: `${ids.length} bots are named ${wanted}: ask by id`, matches: ids }, 409);
         if (request.method === "GET") return json(await publicLinksReport(db, ids[0]));
-        if (request.method !== "POST" || rest.length !== 2 || rest[1] !== "off") return json({ error: "Use GET or POST /ops/public-links/:bot/off" }, 405);
+        if (request.method !== "POST" || rest.length !== 2 || !["off", "unblock"].includes(rest[1]!)) return json({ error: "Use GET or POST /ops/public-links/:bot/off" }, 405);
+        if (rest[1] === "unblock") return json(await config.publicLinks.unblock(ids[0]!, "team"));
         const input = await request.json().catch(() => null);
         if (!input || typeof input.remove !== "boolean" || typeof input.reason !== "string" || input.reason.length > 1000) return json({ error: "remove and reason are required" }, 400);
         return json(await config.publicLinks.turnOff(ids[0]!, "team", input.remove, true, input.reason));

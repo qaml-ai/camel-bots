@@ -290,6 +290,7 @@ export class VoiceCalls {
         const consent = await publicServers(db, bot, this.#options.publicUrl ?? "https://bots.camelai.com");
         await requirePublicCapability(consent, raw.guild_id, "listen");
         if (speak) await requirePublicCapability(consent, raw.guild_id, "speak");
+        if (records) await requirePublicCapability(consent, raw.guild_id, "recordVoice");
       } catch (error) {
         await this.#hold(bot, raw.guild_id, "consent");
         log("voice_consent_refused", { bot, guild: raw.guild_id, channel });

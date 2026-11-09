@@ -477,3 +477,22 @@ test("two groups may each have a command of the same name (/giveaway create, /em
   assert.ok(modalCustomId("b0123456789abcdef", "x".repeat(32), "y".repeat(32)).length <= 100, "within Discord's 100 characters");
 });
 
+
+test("round 2: publish and rename do not wait for other servers' command syncs", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.bind("mochi", GUILD, ["200000000000000001"]);
+  directory.otherServers.set("mochi", new Set([GUILD]));
+  const registrar = new CommandRegistrar({ rest: new DiscordRest({ token: "t", baseUrl: fake.url }), applicationId: APP, directory });
+  let finish!: () => void, attempts = 0;
+  const hold = new Promise<void>(resolve => { finish = resolve; });
+  registrar.syncGuild = async () => { attempts++; await hold; throw new Error("test server refused commands"); };
+  const admin = { directory, registrar };
+  const publish = releaseBot(admin, "mochi", { commands: [{ name: "hi", description: "Hi" }] });
+  const timeout = setTimeout(finish, 1000);
+  await publish;
+  assert.equal(attempts, 1);
+  await saveBotProfile(admin, { id: "mochi", name: "miso" });
+  assert.equal(attempts, 2);
+  clearTimeout(timeout); finish();
+});

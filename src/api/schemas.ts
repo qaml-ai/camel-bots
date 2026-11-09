@@ -853,7 +853,7 @@ export const PublicLink = z.discriminatedUnion("canTurnOn", [
 ]).meta({ id: "PublicLink" });
 export const PublicServer = z.object({
   guildId: snowflake, name: z.string().nullable(), iconUrl: z.string().nullable(), members: z.number().int().nullable(),
-  addedBy: z.object({ id: z.string(), name: z.string() }).nullable(), addedAt: z.string(), people7d: z.number().int(),
+  addedBy: z.object({ name: z.string() }).nullable(), addedAt: z.string(), people7d: z.number().int(),
 }).meta({ id: "PublicServer" });
 export const PublicServers = z.object({ servers: z.array(PublicServer), next: z.string().nullable() }).meta({ id: "PublicServers" });
 export const PublicBot = z.object({ code: z.string(), bot: z.object({

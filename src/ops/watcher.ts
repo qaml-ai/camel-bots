@@ -735,11 +735,11 @@ async function discordInvalidRequests(db: Db): Promise<Finding[]> {
  */
 async function moderationBreakers(db: Db): Promise<Finding[]> {
   const { rows } = await db.query(`
-    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips, s.limits
+    select m.bot, d.name, d.app, m.kind, m.count, m.max, m.guild, m.until, m.trips, m.scope, s.limits
     from moderation_breakers m left join discord_bots d using (bot) left join bot_safety_limits s using (bot) where m.until > now()`);
-  return rows.map(row => ({ ...row, raised: row.limits !== null && safetyLimitsRaised(safetyLimitsFrom(row.limits)) })).map(row => ({
-    key: `moderation_breaker:${row.bot}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
-    summary: `@${row.name ?? row.bot}: stopped from destructive actions until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.raised ? ", its owner's raised limit" : ""}${row.app ? "" : "; on the camel app"})`,
+  return rows.map(row => ({ ...row, raised: !row.scope && row.limits !== null && safetyLimitsRaised(safetyLimitsFrom(row.limits)) })).map(row => ({
+    key: `moderation_breaker:${row.bot}${row.scope ? `:${row.scope}` : ""}`, check: "moderation_breaker", severity: "warn", ...(row.app ? {} : { class: "platform_fault" as const }),
+    summary: `@${row.name ?? row.bot}: stopped from destructive actions${row.scope ? ` in server ${row.scope}` : ""} until ${(row.until as Date).toISOString().slice(11, 16)} UTC (${row.count} ${row.kind} against a limit of ${row.max}${row.raised ? ", its owner's raised limit" : ""}${row.app ? "" : "; on the camel app"})`,
     detail: { bot: row.bot, kind: row.kind, count: row.count, max: row.max, guild: row.guild, until: (row.until as Date).toISOString(), trips: row.trips, raised: row.raised },
     hits: row.trips as number,
   }));

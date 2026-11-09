@@ -870,13 +870,17 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
-    publicLinks = new PublicLinks({ db, bots, publicUrl, mode: config.publicLinks ?? "on" });
+    publicLinks = new PublicLinks({ db, bots, publicUrl, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on" });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
       alreadyHere: (guild, user) => publicLinks!.alreadyHere(guild, user),
       addPublic: (user, bot, guild, channel) => changesVia("discord", () => publicLinks!.bindHere(bot, guild, channel, user)),
       // /camel add and remove: changes made in Discord (src/api/bot-changes.ts).
       add: async (user, bot, guild, channel) => {
+        if ((await db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) {
+          await changesVia("discord", () => publicLinks!.bindHere(bot, guild, channel, user));
+          return;
+        }
         await changesVia("discord", () => bots.add(user, bot, guild, channel));
         // camel-builder isn't waiting on this add: its hello (if any) is offered in /camel add's private answer.
         const hello = await hellos.offerHere(user, bot).catch(error => {

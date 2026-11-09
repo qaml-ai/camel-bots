@@ -660,7 +660,7 @@ export const publicServerSchema = z.object({
   name: z.string().nullable(),
   iconUrl: z.string().nullable(),
   members: z.number().nullable(),
-  addedBy: z.object({ id: z.string(), name: z.string() }).nullable(),
+  addedBy: z.object({ name: z.string() }).nullable(),
   addedAt: z.string(),
   people7d: z.number(),
 });

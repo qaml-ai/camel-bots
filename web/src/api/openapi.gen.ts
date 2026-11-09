@@ -4330,7 +4330,6 @@ export interface components {
             iconUrl: string | null;
             members: number | null;
             addedBy: {
-                id: string;
                 name: string;
             } | null;
             addedAt: string;

@@ -570,6 +570,11 @@ test("a bot whose moderation breaker is tripped is a finding while it is stopped
   assert.match((await found())!.summary, /\(21 members against a limit of 20, its owner's raised limit\)$/);
   assert.equal((await found())!.detail!.raised, true);
   await db.query("delete from bot_safety_limits");
+  // Other servers remain separate findings, even with a bot-wide trip still open.
+  await db.query("insert into moderation_breakers (bot, kind, count, max, guild, scope, until) values ($1, 'members', 21, 20, $2, $2, now() + interval '30 minutes')", [BOT, GUILD]);
+  const scoped = (await detect(db)).filter(finding => finding.check === "moderation_breaker");
+  assert.equal(new Set(scoped.map(finding => finding.key)).size, 2);
+  assert.match(scoped.find(finding => finding.key.endsWith(`:${GUILD}`))!.summary, /in server/);
   // Lifted, or over: no longer found.
   await db.query("update moderation_breakers set until = now() where bot = $1", [BOT]);
   assert.equal(await found(), undefined);

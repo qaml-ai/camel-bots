@@ -32,7 +32,7 @@ import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-chan
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
-import { invalidatePublicServers } from "../discord/public-consent.ts";
+import { invalidatePublicServers, publicStorageProblem } from "../discord/public-consent.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
@@ -1160,7 +1160,7 @@ export class Bots {
       described = input.description !== undefined && input.description !== (current.description ?? "");
       if (input.name !== undefined && input.name !== current.name) {
         if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
-        if (PUBLIC_RESERVED_NAMES.has(input.name.toLowerCase()) && (await this.deps.db.query('select 1 from bot_public_links where bot = $1 and "on"', [bot])).rowCount) {
+        if (PUBLIC_RESERVED_NAMES.has(input.name.toLowerCase()) && (await this.deps.db.query('select 1 where exists (select 1 from bot_public_links where bot = $1 and "on") or exists (select 1 from bot_public_servers where bot = $1)', [bot])).rowCount) {
           throw new ApiError(409, "name_reserved", PUBLIC_NAME_RESERVED);
         }
         await this.nameFree(owner, input.name, bot, current.name);
@@ -1686,6 +1686,8 @@ export class Bots {
   async check(bot: string, draft?: Draft) {
     const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
     const checked = await this.checkDraft(files);
+    const storageProblem = checked.manifest && await publicStorageProblem(this.deps.db, bot, checked.manifest);
+    if (storageProblem) return { ...checked, ok: false, problems: [...checked.problems, { message: storageProblem }] };
     const warnings = [...(checked.warnings ?? []), ...await this.botWarnings(bot, checked, files.files)];
     return { ...checked, ...(warnings.length ? { warnings } : {}) };
   }
@@ -2567,6 +2569,8 @@ export class Bots {
     if (!bundled.ok || problems.length) {
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
+    const storageProblem = await publicStorageProblem(this.deps.db, bot, bundled.manifest);
+    if (storageProblem) throw new ApiError(422, "needs_server_storage", storageProblem);
     options.beforePin?.(bundled.manifest);
     const made = await this.deps.drafts.withReleaseSnapshot(bot, files, options.snapshot, pin =>
       labelled(options.label ?? null, () => this.deps.versions.create(bot, bundled.script, bundled.manifest, async version => ({
@@ -2643,6 +2647,11 @@ export class Bots {
   }
 
   private async publish(bot: string, version: number, healBase?: number) {
+    const target = await this.deps.versions.get(bot, version);
+    if (target) {
+      const problem = await publicStorageProblem(this.deps.db, bot, target.manifest);
+      if (problem) throw new ApiError(422, "needs_server_storage", problem);
+    }
     try { await this.deps.release(bot, version, healBase); }
     catch (error) {
       if (error instanceof ManifestError) throw new ApiError(422, "manifest_invalid", error.message);
@@ -2798,10 +2807,7 @@ export class Bots {
     this.binding.set(bot, run);
     try { await run; }
     finally { if (this.binding.get(bot) === run) this.binding.delete(bot); }
-    if (!options.public && options.by && await botAccess(this.deps.db, options.by, bot)) {
-      await this.deps.db.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
-      invalidatePublicServers(this.deps.db, bot);
-    }
+
     // Every channel's names, for its Activity: the listing has them.
     const named = all ? listing.channels : infos;
     await this.deps.db.query(`
@@ -2878,7 +2884,7 @@ export class Bots {
    * its role to exactly what is ticked, so the bot's alone would take away what the others need.
    */
   async serverPermissions(guild: string, bot: string, released?: bigint): Promise<bigint> {
-    return (released ?? await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, released === undefined ? [bot] : [], released === undefined ? [] : [bot]);
+    return (released ?? await this.permissions(bot, "shared")) | await sharedAppPermissions(this.deps.db, guild, released === undefined ? [bot] : [], released === undefined ? [] : [bot], released !== undefined);
   }
 
   /**

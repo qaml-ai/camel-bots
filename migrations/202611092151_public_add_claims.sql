@@ -4,6 +4,8 @@ create table bot_public_adds (
   code text not null references bot_public_links (code) on update cascade on delete cascade,
   guild text not null,
   expires bigint not null,
+  permissions bigint not null default 0,
+  capabilities text[] not null default '{}',
   added_by text,
   added_by_name text,
   primary key (code, guild, expires)

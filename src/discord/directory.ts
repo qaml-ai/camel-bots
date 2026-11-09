@@ -157,6 +157,7 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   /** A bot's binding in a guild (null: it isn't bound there), whichever app it runs under. */
   binding(bot: string, guild: Snowflake): Promise<Binding | null>;
   botGuilds(bot: string): Promise<Snowflake[]>;
+  publicGuilds(bot: string): Promise<Snowflake[]>;
   /** The guilds where a bot hears every channel (ALL_CHANNELS). */
   allChannelGuilds(bot: string): Promise<Snowflake[]>;
   /** Whether `channel` is one of the bot's channels by name (a guild's every channel, ALL_CHANNELS, isn't asked here: see `allChannelGuilds`). */
@@ -281,6 +282,8 @@ export interface CreatedChannels {
 /** A moderation or role action a bot takes (ban, addRole, …): what the ledger keeps. */
 export interface ModerationAction {
   guild: Snowflake;
+  /** The server was an other server when this action began; removal must not move it into the owner's counter. */
+  publicServer?: boolean;
   /** The call: "ban", "kick", "addRole", … */
   action: string;
   /** Its user, role or channel. */
@@ -303,11 +306,11 @@ export interface ModerationActions {
    * How many things (`n`, summed) a bot's `actions` destroyed in the last `windowMs`, done or under way. Those from
    * before its breaker last lifted don't count again.
    */
-  destroyed(bot: string, actions: string[], windowMs: number): Promise<number>;
+  destroyed(bot: string, actions: string[], windowMs: number, guild?: string): Promise<number>;
   /** A bot's breaker (breaker.ts), while it is tripped. */
-  breaker(bot: string): Promise<BreakerTrip | null>;
+  breaker(bot: string, guild?: string): Promise<BreakerTrip | null>;
   /** Trip a bot's breaker for `cooloffMs`; one already tripped stays as it is. */
-  tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number): Promise<BreakerTrip>;
+  tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number, guild?: string): Promise<BreakerTrip>;
   /** The safety limits its owner raised for it (src/shared/safety-limits.ts; bot_safety_limits), or null: the defaults. */
   safetyLimits(bot: string): Promise<SafetyLimits | null>;
 }
@@ -499,6 +502,9 @@ export class MemoryBotDirectory implements BotDirectory {
       manifest: this.#manifests.get(id) ?? null, ...this.#handlersOf(id),
     }));
   }
+
+  readonly otherServers = new Map<string, Set<string>>();
+  async publicGuilds(bot: string): Promise<Snowflake[]> { return [...(this.otherServers.get(bot) ?? [])]; }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {
     return [...this.#bindings].filter(([, bots]) => bots.has(bot)).map(([guild]) => guild);
@@ -706,7 +712,7 @@ export class MemoryBotDirectory implements BotDirectory {
     this.actions.set(bot, rows);
     const prior = rows.get(key);
     if (prior) return { done: prior.done };
-    rows.set(key, { ...action, done: false, at: Date.now() });
+    rows.set(key, { ...action, publicServer: action.publicServer ?? this.otherServers.get(bot)?.has(action.guild) ?? false, done: false, at: Date.now() });
     return null;
   }
 
@@ -728,22 +734,22 @@ export class MemoryBotDirectory implements BotDirectory {
     if (this.actions.get(bot)?.get(key)?.done === false) this.actions.get(bot)!.delete(key);
   }
 
-  async destroyed(bot: string, actions: string[], windowMs: number) {
-    const lifted = this.breakers.get(bot)?.until.getTime() ?? 0;
+  async destroyed(bot: string, actions: string[], windowMs: number, guild?: string) {
+    const lifted = this.breakers.get(guild ? `${bot}:${guild}` : bot)?.until.getTime() ?? 0;
     const since = Math.max(Date.now() - windowMs, lifted <= Date.now() ? lifted : 0);
-    return [...(this.actions.get(bot)?.values() ?? [])].filter(row => actions.includes(row.action) && row.at > since).reduce((sum, row) => sum + (row.n ?? 1), 0);
+    return [...(this.actions.get(bot)?.values() ?? [])].filter(row => actions.includes(row.action) && row.at > since && (guild ? row.guild === guild && row.publicServer : !row.publicServer)).reduce((sum, row) => sum + (row.n ?? 1), 0);
   }
 
-  async breaker(bot: string) {
-    const trip = this.breakers.get(bot);
+  async breaker(bot: string, guild?: string) {
+    const trip = this.breakers.get(guild ? `${bot}:${guild}` : bot);
     return trip && trip.until.getTime() > Date.now() ? trip : null;
   }
 
-  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number) {
-    const open = await this.breaker(bot);
+  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number, guild?: string) {
+    const open = await this.breaker(bot, guild);
     if (open) return open;
-    const tripped = { ...trip, until: new Date(Date.now() + cooloffMs) };
-    this.breakers.set(bot, tripped);
+    const tripped = { ...trip, ...(guild ? { scope: guild } : {}), until: new Date(Date.now() + cooloffMs) };
+    this.breakers.set(guild ? `${bot}:${guild}` : bot, tripped);
     return tripped;
   }
 

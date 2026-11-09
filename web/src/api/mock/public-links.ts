@@ -21,7 +21,7 @@ function serversFor(count: number): PublicServer[] {
     name: index < NAMES.length ? NAMES[index]! : `${NAMES[index % NAMES.length]} ${Math.floor(index / NAMES.length) + 1}`,
     iconUrl: null,
     members: [1240, 86, 12, 430, 3100, 57, 19, 760, 240, 33][index % 10]!,
-    addedBy: { id: String(800000000000000000n + BigInt(index)), name: PEOPLE[index % PEOPLE.length]! },
+    addedBy: { name: PEOPLE[index % PEOPLE.length]! },
     addedAt: new Date(Date.now() - (index * 7 + 2) * 3_600_000).toISOString(),
     people7d: [38, 4, 0, 17, 92, 2, 1, 25, 9, 0][index % 10]!,
   }));

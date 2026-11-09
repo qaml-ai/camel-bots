@@ -107,7 +107,7 @@ export const settingsLink = (publicUrl: string, bot: string) => new URL(`/bots/$
 export function publicAddNotice(bot: { id: string; name: string }, server: string, members: number | null, publicUrl: string): Notice {
   const text = `${bot.name} was added to ${server} (${members === null ? "unknown" : members.toLocaleString("en-US")} members). See where it's used in its Settings.`;
   const href = settingsLink(publicUrl, bot.id);
-  return { subject: `${bot.name} was added to ${server}`, text: `${text}\n${href}`,
+  return { subject: `${bot.name} was added to ${server}`, text: `${escapeMarkdown(bot.name)} was added to ${escapeMarkdown(server)} (${members === null ? "unknown" : members.toLocaleString("en-US")} members). See where it's used in its Settings.\n${href}`,
     html: userEmail({ title: `${bot.name} was added to ${server}`, preheader: text, publicUrl,
       body: [paragraph(text), button("Settings", href)], footer: noticeFooter(bot.name, publicUrl) }) };
 }
@@ -226,31 +226,36 @@ export function recoveredNotice(down: { bot: string; botName: string; appName: s
  * What the owner of a bot whose moderation breaker tripped is told (src/discord/breaker.ts): once per trip, by DM and
  * email, one try each (moderation_breakers.notified_at and notice).
  */
-export function breakerNotice(bot: { id: string; name: string }, trip: Pick<BreakerTrip, "kind" | "max" | "until">, publicUrl: string, windowMin = BREAKER_DEFAULTS.windowMin): Notice {
+export function breakerNotice(bot: { id: string; name: string }, trip: Pick<BreakerTrip, "kind" | "max" | "until" | "linkOff" | "scope">, publicUrl: string, windowMin = BREAKER_DEFAULTS.windowMin): Notice {
   const until = `${trip.until.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  const subject = `@${bot.name}: its ${stoppedActions()} are stopped until ${until}`;
+  const subject = `@${bot.name}: its ${stoppedActions(!!trip.scope)} are stopped until ${until}`;
   const page = new URL(`/bots/${bot.id}`, publicUrl).toString();
+  const linkOff = "Its link anyone can post is off now. Turn it on again in Settings.";
   const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
   return {
     subject,
     text: [
-      `Your bot @${bot.name} went past camel bots' limit: ${tripReason(trip, windowMin)}. Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`,
+      `Your bot @${bot.name} went past camel bots' limit: ${tripReason(trip, windowMin)}. Its ${stoppedActions(!!trip.scope)} are refused until ${until}. Everything else it does still works.`,
       "",
+      ...(trip.linkOff ? [linkOff, ""] : []),
+      ...(trip.scope ? ["This stop applies only in the server that tripped it.", ""] : []),
       `If a command or a loop went wrong, its logs show each action: ${page} (camel-builder can fix it). If you meant it, it works again after that time.`,
       "",
       `You get this because you run @${bot.name} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
     ].join("\n"),
     html: userEmail({
-      title: subject, preheader: `Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`, publicUrl,
+      title: subject, preheader: `Its ${stoppedActions(!!trip.scope)} are refused until ${until}. Everything else it does still works.`, publicUrl,
       body: [
         statusPill("stopped"),
+        ...(trip.linkOff ? [paragraph(linkOff)] : []),
+        ...(trip.scope ? [paragraph("This stop applies only in the server that tripped it.")] : []),
         heading(`@${bot.name} went past its limit`),
         paragraph("camel bots paused some of its actions to protect your server from a runaway bot. Everything else it does still works."),
         embed({
           color: COLORS.amber,
           fields: [
             [{ name: "Why", value: capital(tripReason(trip, windowMin)) }],
-            [{ name: `Refused until ${until}`, value: capital(stoppedActions()) }],
+            [{ name: `Refused until ${until}`, value: capital(stoppedActions(!!trip.scope)) }],
           ],
         }, 32),
         paragraph("If a command or a loop went wrong, its logs show each action, and camel-builder can fix it. If you meant it, it works again after that time."),
@@ -493,9 +498,9 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
   const shown = problem.channels.slice(0, PERMISSION_LIMITS.channels);
   const more = problem.channels.length - shown.length;
   const place = (channel: RefusedChannel) => channel.name ? `#${channel.name}${channel.guildName ? ` (${channel.guildName})` : ""}` : `a channel (id ${channel.id})`;
-  const where = shown.length
-    ? `${shown.map(place).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`
-    : "a channel";
+  const locations = (markdown: boolean) => shown.map(channel => place(markdown ? { ...channel, name: channel.name && escapeMarkdown(channel.name), guildName: channel.guildName && escapeMarkdown(channel.guildName) } : channel)).join(shown.length === 2 && !more ? " and " : ", ");
+  const places = (markdown: boolean) => shown.length ? `${locations(markdown)}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}` : "a channel";
+  const where = places(false);
   const permission = shown.find(channel => channel.permission)?.permission ?? null;
   // A message refused may lack more than Send Messages (an embed, a file, a thread): name what goes with it.
   const allow = permission === "Send Messages" || !permission ? SEND_ALLOW : `View Channel and ${permission}`;
@@ -510,11 +515,11 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
   return {
     subject,
     text: [
-      `Your bot ${at} can't ${verb} in ${where}. Discord blocked it ${problem.refused} times in the last hour (Missing Permissions): its role, ${role}, needs ${needs} there.`,
+      `Your bot ${at} can't ${verb} in ${places(true)}. Discord blocked it ${problem.refused} times in the last hour (Missing Permissions): its role, ${escapeMarkdown(role)}, needs ${needs} there.`,
       "",
       "To fix it, someone who manages that server:",
       "1. Opens the channel's settings > Permissions.",
-      `2. Adds the ${role} role (or picks it) and allows ${allow}.`,
+      `2. Adds the ${escapeMarkdown(role)} role (or picks it) and allows ${allow}.`,
       "Its next messages go through; nothing to change in the bot.",
       "",
       `Its page lists its recent errors: ${page}`,
@@ -605,7 +610,8 @@ export function hiddenNotice(problem: Pick<HiddenProblem, "bot" | "botName" | "a
   const shown = problem.channels.slice(0, PERMISSION_LIMITS.channels);
   const more = problem.channels.length - shown.length;
   const place = (channel: HiddenChannel) => `${channel.name ? `#${channel.name}` : `a channel (id ${channel.id})`}${channel.guildName ? ` (${channel.guildName})` : ""}`;
-  const where = `${shown.map(place).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`;
+  const places = (markdown: boolean) => `${shown.map(channel => place(markdown ? { ...channel, name: channel.name && escapeMarkdown(channel.name), guildName: channel.guildName && escapeMarkdown(channel.guildName) } : channel)).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`;
+  const where = places(false);
   const many = problem.channels.length > 1;
   const role = problem.appName ?? "camelBot";
   const page = new URL(`/bots/${problem.bot}`, publicUrl).toString();
@@ -617,11 +623,11 @@ export function hiddenNotice(problem: Pick<HiddenProblem, "bot" | "botName" | "a
   return {
     subject,
     text: [
-      `Your bot ${at} is added to ${where}, but its role, ${role}, isn't allowed to view ${them} (${many ? "they're" : "it's"} private). So it hears nothing there and can't post there; its slash commands still work.`,
+      `Your bot ${at} is added to ${places(true)}, but its role, ${escapeMarkdown(role)}, isn't allowed to view ${them} (${many ? "they're" : "it's"} private). So it hears nothing there and can't post there; its slash commands still work.`,
       "",
       "To fix it, someone who manages that server:",
       `1. Opens ${many ? "each" : "the"} channel's settings > Permissions.`,
-      `2. Adds the ${role} role (or picks it) and allows ${VIEW_ALLOW}.`,
+      `2. Adds the ${escapeMarkdown(role)} role (or picks it) and allows ${VIEW_ALLOW}.`,
       "It hears that channel from then on; nothing to change in the bot.",
       "",
       `Or, if it shouldn't be there, take ${them} off on its page: ${page}`,
@@ -728,9 +734,9 @@ export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName
     return {
       subject,
       text: [
-        `Your bot ${at} is live and added to channels in ${where}, but its Discord app, ${problem.appName}, isn't in ${problem.servers.length > 1 ? "those servers" : "that server"}. So it can't hear or answer anyone there yet.`,
+        `Your bot ${at} is live and added to channels in ${escapeMarkdown(where)}, but its Discord app, ${escapeMarkdown(problem.appName)}, isn't in ${problem.servers.length > 1 ? "those servers" : "that server"}. So it can't hear or answer anyone there yet.`,
         "",
-        `Add ${problem.appName} to the server in one click on its page: ${page}`,
+        `Add ${escapeMarkdown(problem.appName)} to the server in one click on its page: ${page}`,
         "",
         footer,
       ].join("\n"),
@@ -1073,7 +1079,7 @@ export class OwnerNotices {
       update moderation_breakers m set notified_at = now()
       from discord_bots d, app_bots b, users u
       where m.notified_at is null and m.tripped_at > now() - interval '1 day' and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
-      returning m.bot, m.kind, m.max, m.until, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
+      returning m.bot, m.kind, m.max, m.until, m.scope, m.link_off as "linkOff", d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
     let sent = 0;
     for (const row of rows) {
       const notice = breakerNotice({ id: row.bot, name: row.name }, row as BreakerTrip, publicUrl);
@@ -1092,7 +1098,7 @@ export class OwnerNotices {
           console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", breaker: row.kind, channel, error: clip(error, 200) }));
         }
       }
-      await db.query("update moderation_breakers set notice = $2 where bot = $1", [row.bot, results.join("; ")]);
+      await db.query("update moderation_breakers set notice = $2 where bot = $1 and scope = $3", [row.bot, results.join("; "), row.scope]);
     }
     return sent;
   }

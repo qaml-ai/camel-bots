@@ -83,7 +83,7 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
   const choices = async (user: string, guild: string | null | undefined): Promise<AddableBot[]> => {
     const owned = await bots.owned(user);
     const here = guild && bots.alreadyHere ? await bots.alreadyHere(guild, user) : [];
-    return [...owned, ...here.filter(bot => !owned.some(own => own.id === bot.id))];
+    return [...owned.map(bot => here.find(other => other.id === bot.id) ?? bot), ...here.filter(bot => !owned.some(own => own.id === bot.id))];
   };
   /** The add itself, and what it says; `took` gets what the add returned (its hello's card, if any). */
   async function add(invocation: CamelInvocation, place: { guild: Snowflake; channel: Snowflake }, took: (result: { hello?: { content: string; components: unknown[] } } | void) => void): Promise<CamelReply> {

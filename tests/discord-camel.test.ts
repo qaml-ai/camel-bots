@@ -350,3 +350,12 @@ test("/camel add offers public bots already here, binds without a release and us
   assert.equal(calls.length, 1, "another person's bot is unavailable without its row for this server");
   assert.deepEqual((await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value: "", focused: true }], { user: BO, guild: false }))).data.choices, []);
 });
+
+test("round 2: /camel add uses public consent even for the bot's owner", async () => {
+  const { bots, calls } = fakeBots();
+  bots.alreadyHere = async () => [{ id: "mochi1", name: "mochi", app: null, public: true, permissions: BOT_PERMISSIONS }];
+  bots.addPublic = async (user, bot, guild, channel) => { calls.push(`public ${user} ${bot} ${guild} ${channel}`); };
+  const handle = createCamelHandler({ subcommands: [addCommand(bots)], rest });
+  await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value: "mochi1" }], { user: ANA, permissions: MANAGE_CHANNELS }));
+  assert.deepEqual(calls, [`public ${ANA.id} mochi1 ${GUILD} ${CHANNEL}`]);
+});

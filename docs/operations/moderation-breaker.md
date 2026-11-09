@@ -1,7 +1,7 @@
 # The moderation breaker: a hard stop on a bot's destructive actions
 
 For operators. Code: src/discord/breaker.ts and `#guard` in src/discord/host.ts. Tables:
-migrations/066_moderation_breaker.sql.
+migrations/066_moderation_breaker.sql and 202611092100_public_links.sql.
 
 A bot with `moderation` can ban and kick. The `mass_moderation` finding only tells us afterwards. The breaker stops a
 bot while it is still going: the host counts each bot's destructive actions when they are called, and past a limit it
@@ -9,7 +9,7 @@ refuses them for a cool-off.
 
 ## What happens
 
-- **Counted** (in a rolling 10 minutes, per bot, across all its servers): members banned or kicked, channels deleted
+- **Counted** (in a rolling 10 minutes, per bot, across its owner servers): members banned or kicked, channels deleted
   that the bot didn't make (`deleteChannel` with `manageChannels`), roles deleted that it didn't make (`deleteRole`
   with `manageRoles`; ledger action `deleteServerRole`), emojis and stickers deleted that it didn't make
   (`deleteEmoji`/`deleteSticker` with `manageExpressions`; `deleteServerEmoji`, `deleteServerSticker`), scheduled events
@@ -21,7 +21,7 @@ refuses them for a cool-off.
   bans, kicks and unbans run (`ctx.roblox.erlc().command` with `erlcCommands`; ledger action `erlcBan`; other commands
   are `erlcCommand`, ledgered, not counted). Timeouts, roles, unbans, nicknames, DMs (their own 10
   a minute), locking, hiding, copying and editing channels, sends, replies and deletes of the bot's own messages and
-  channels are never counted and never stopped.
+  channels are never counted and never stopped in owner servers. Other servers also count the actions below.
 - **The limits**: 20 members, 5 channels, 5 roles, 10 emojis and stickers, 5 scheduled events, 500 messages, 50 people added (`MODERATION_BREAKER_JOINS`), 60 voice
   moves and disconnects (`MODERATION_BREAKER_VOICE`), 60 Roblox rank changes (`MODERATION_BREAKER_RANKS`), 20 ER:LC bans, kicks and unbans (`MODERATION_BREAKER_ERLC`). The call that would pass one trips the breaker (a bulk delete is refused
   whole).
@@ -42,6 +42,23 @@ refuses them for a cool-off.
 The count is the ledger's (`discord_actions`, summing its `n`), read just after the action's row goes in and before
 Discord is asked. Calls made at once can't all slip under the limit: each sees the others' rows. A refused action's row
 is taken back.
+
+## Other servers
+
+An other server (a `bot_public_servers` row) has its own counter and stop per bot and guild. Its default limits,
+10-minute window and 30-minute stop apply regardless of the owner's settings or node overrides. Its actions do not
+count toward the owner's servers' counter, and its stop does not stop the bot in another server.
+
+In addition to the actions above, these count there: timeouts and nickname changes as members (20); role removals
+and roles created or edited with permissions as roles (5); setPermissions, lock/unlock, hide/unhide and channel
+renames as channels (5). A stop refuses all these actions there. Owner servers retain the original action list.
+
+When a bot with any other server trips anywhere, its public link turns off and pending adds are discarded. Existing
+bindings remain. This is not a team block: the owner can turn it on in Settings. The trip notice says so.
+`moderation_breakers.scope` is the other server's id, or an empty string for the owner's servers. Use both bot and
+scope when lifting one stop. `link_off` records what the trip notice should say. `discord_actions.public_server`
+keeps each action in its original counter even after the bot leaves. The watcher uses `moderation_breaker:<bot>:<guild>`
+for an other server, so simultaneous trips stay separate.
 
 ## Why these numbers
 
@@ -80,7 +97,7 @@ delete from bot_safety_limits where bot = '<bot>';
 ```
 
 Environment overrides (whole numbers above 0): `MODERATION_BREAKER_MEMBERS`, `MODERATION_BREAKER_CHANNELS`, `MODERATION_BREAKER_ROLES`, `MODERATION_BREAKER_EXPRESSIONS`,
-`MODERATION_BREAKER_EVENTS`, `MODERATION_BREAKER_MESSAGES`, `MODERATION_BREAKER_JOINS`, `MODERATION_BREAKER_VOICE`, `MODERATION_BREAKER_RANKS`, `MODERATION_BREAKER_ERLC` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply to every bot. To set one in production,
+`MODERATION_BREAKER_EVENTS`, `MODERATION_BREAKER_MESSAGES`, `MODERATION_BREAKER_JOINS`, `MODERATION_BREAKER_VOICE`, `MODERATION_BREAKER_RANKS`, `MODERATION_BREAKER_ERLC` and `MODERATION_BREAKER_COOLOFF_MIN`. They apply in owner servers; other servers keep the defaults. To set one in production,
 add it to `app_env`'s default in infra/terraform/variables.tf by PR (not in prod.tfvars: a map there replaces the whole
 default), then `infra/apply.sh` and a roll ([README.md](README.md#changing-production-settings-infraapplysh)).
 
@@ -92,7 +109,8 @@ select * from moderation_breakers order by tripped_at desc;
 -- What it did (the ledger keeps 30 days).
 select action, n, guild, target, reason, done, at from discord_actions where bot = '<bot>' order by at desc limit 100;
 -- Lift the stop now. Its earlier actions don't count again.
-update moderation_breakers set until = now() where bot = '<bot>';
+update moderation_breakers set until = now() where bot = '<bot>' and scope = '<guild>';
+-- Use scope = '' for the owner servers' stop.
 ```
 
 Lift one only when the owner's use is real (a big cleanup they asked for). For a bot built to wreck servers, leave it
