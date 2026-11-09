@@ -68,6 +68,7 @@ import { dirname, join } from "node:path";
 import { healAttemptReport, healAttemptsReport, healReport } from "../src/ops/heal-report.ts";
 import { compactCreatorsReport } from "../src/ops/creators-report.ts";
 import { templateUpdatesReport } from "../src/ops/template-updates-report.ts";
+import { DECLINE_REASONS, VIDEO_REASONS } from "../src/shared/creators.ts";
 
 const TOKEN_FILE = join(homedir(), ".config", "camel-bots", "ops-token");
 const SECRET_ID = "camel-bots/OPS_TOKEN";
@@ -322,7 +323,11 @@ const commands: Record<string, () => Promise<void> | void> = {
     const [action, user, ...extra] = rest;
     if (!["approve", "decline", "remove", "extend", "approve-video", "reject-video"].includes(action) || !user
       || (action === "extend" || action === "approve-video" || action === "reject-video" ? extra.length !== 1 : action !== "remove" && extra.length > 0))
-      die("usage: scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT] | decline <user> [--reason not_about_camelbot|not_found|other] [--note TEXT] | extend <user> <days> | remove <user> [reason...] | approve-video <user> <videoId> [--note TEXT] | reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]");
+      die(`usage: scripts/ops.ts creator approve <user> [--code CODE] [--note TEXT] | decline <user> [--reason ${DECLINE_REASONS.join("|")}] [--note TEXT] | extend <user> <days> | remove <user> [reason...] | approve-video <user> <videoId> [--note TEXT] | reject-video <user> <videoId> [--reason ${VIDEO_REASONS.join("|")}] [--note TEXT]`);
+    if (creatorReason !== undefined && (action === "decline" || action === "reject-video")) {
+      const reasons = action === "decline" ? DECLINE_REASONS : VIDEO_REASONS;
+      if (!reasons.some(reason => reason === creatorReason)) die(`--reason must be one of: ${reasons.join(", ")}`);
+    }
     const result = await get("creators", { method: "POST", body: { action: action.replace("-", "_"), user, author: author(),
       ...(creatorCode !== undefined ? { code: creatorCode } : {}),
       ...(action === "extend" ? { days: Number(extra[0]) } : {}),

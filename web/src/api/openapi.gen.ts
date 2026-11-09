@@ -4082,7 +4082,7 @@ export interface components {
             appliedAt: string | null;
             activeUntil: string | null;
             /** @enum {string|null} */
-            declineReason: "not_about_camelbot" | "not_found" | "other" | null;
+            declineReason: "not_about_camelbot" | "missing_basics" | "not_found" | "other" | null;
             declineNote: string | null;
             suggestedCode: string | null;
             profiles: {
@@ -4100,7 +4100,7 @@ export interface components {
                 state: "waiting" | "approved" | "rejected";
                 note: string | null;
                 /** @enum {string|null} */
-                reason: "not_about_camelbot" | "not_found" | "other" | "not_new" | "not_yours" | null;
+                reason: "not_about_camelbot" | "missing_basics" | "not_found" | "other" | "not_new" | "not_yours" | null;
                 author: string | null;
                 /** @enum {string} */
                 authorCheck: "link" | "lookup" | "unchecked";

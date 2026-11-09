@@ -384,7 +384,7 @@ function busyVideos(report: OpsCreators, now: number): MockVideo[] {
   NAMES.slice(12, 37).forEach((name, i) => {
     const did = String(1700000000000000000n + BigInt(i)), handle = `${name.toLowerCase()}3`;
     report.declined.push({ id: did, name: `${name} Three`, username: handle, discord_url: discordProfileUrl(did), applied_at: at(-30 + i), decided_at: at(-29 + i), decided_by: i % 2 ? "illiana" : "Miguel",
-      reason: (["not_about_camelbot", "not_found", "other"] as const)[i % 3], note: NOTES[i % NOTES.length], code: `${name.toUpperCase()}3`, video_url: `https://www.tiktok.com/@${handle}/video/${8000 + i}`,
+      reason: DECLINE_REASONS[i % DECLINE_REASONS.length], note: NOTES[i % NOTES.length], code: `${name.toUpperCase()}3`, video_url: `https://www.tiktok.com/@${handle}/video/${8000 + i}`,
       profiles: [{ platform: "tiktok", handle, url: `https://www.tiktok.com/@${handle}` }], video_author: null, video_check: "unchecked" });
   });
   return all;

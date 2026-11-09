@@ -202,7 +202,11 @@ has changed in production, so a mistaken apply is undone by applying the previou
 
 ## Budgets and limits
 
-Creator accounts get higher builder and bot allowances while active; the greater of the tenant default, the owner's bot budget and the creator allowance applies. Approve, decline, extend, remove, approve a video (`scripts/ops.ts creator approve-video <user> <videoId> [--note TEXT]`) or reject one (`scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|not_found|not_new|not_yours|other] [--note TEXT]`) only on the operator's word. Application approvals and declines also accept `--note TEXT`; see [creators](../creators.md).
+Creator accounts get higher builder and bot allowances while active; the greater of the tenant default, the owner's bot budget and the creator allowance applies. Approve, decline (`scripts/ops.ts creator decline <user> [--reason not_about_camelbot|missing_basics|not_found|other] [--note TEXT]`), extend, remove, approve a video (`scripts/ops.ts creator approve-video <user> <videoId> [--note TEXT]`) or reject one (`scripts/ops.ts creator reject-video <user> <videoId> [--reason not_about_camelbot|missing_basics|not_found|not_new|not_yours|other] [--note TEXT]`) only on the operator's word. Application approvals also accept `--note TEXT`; see [creators](../creators.md).
+
+On every review, check the video says camelBot is a Discord bot builder, tags @usecamelAI and has #ad or #sponsored.
+Approved creators must also put their code in the caption. Use `missing_basics` when any of these is missing, for
+applications and weekly videos. The Creators tab shows the same checks beside each pending review.
 
 | Limit | Default | Where | Reviewed: date, why it exists, hits at last review |
 |---|---|---|---|

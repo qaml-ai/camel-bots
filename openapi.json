@@ -13740,6 +13740,7 @@
             "type": "string",
             "enum": [
               "not_about_camelbot",
+              "missing_basics",
               "not_found",
               "other"
             ]
@@ -13815,6 +13816,7 @@
                   "type": "string",
                   "enum": [
                     "not_about_camelbot",
+                    "missing_basics",
                     "not_found",
                     "other",
                     "not_new",
