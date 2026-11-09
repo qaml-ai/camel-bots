@@ -1,0 +1,140 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { ArrowLeft, Lock, Rocket } from "lucide-react";
+import { useState } from "react";
+import { api, ApiError, type Bot, type Me } from "@/api";
+import { keys, useBot } from "@/api/queries";
+import type { PageAs, PageScope } from "@/api/pages";
+import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
+import { faceOf } from "@/lib/rail";
+import { usePending, useRelease } from "../../bot/use-publish";
+import { buildInChat } from "../chat/chat-store";
+import { DashboardFrame } from "./page/frame";
+import { LoadError, serversOf, useTestServer } from "./page/page-tab";
+import { PageLoading, PageSurface } from "./page/surface";
+import { usePageView } from "./page/use-page";
+import { ViewAs, ViewingAsBar, viewAsPerson } from "./page/view-as";
+
+/**
+ * A bot's dashboard at full size, for its owner (/bots/$botId/dashboard): the frame and the open page fill the window.
+ * It shows what is live, in one of the bot's servers (`server`), on the page `page`. With `preview` it shows the
+ * unpublished draft with its test data instead, under a bar that says so, where the owner can also look at it as the
+ * test server's admin or member ("View as") and publish.
+ */
+export function BotDashboardPage({ botId, me }: { botId: string; me: Me }) {
+  const { t } = useI18n();
+  const bot = useBot(botId);
+  const navigate = useNavigate();
+  if (bot.isError) {
+    const missing = bot.error instanceof ApiError && bot.error.status === 404;
+    return <div className="grid min-h-dvh place-items-center p-6 text-center">
+      <div>
+        <h1 className="text-lg font-semibold text-dc-strong">{missing ? t("This bot isn't here anymore") : t("We couldn't load this bot")}</h1>
+        <Button className="mt-4" variant="grey" size="sm" onClick={() => (missing ? navigate({ to: "/" }) : bot.refetch())}>
+          {missing ? t("Back to camel-builder") : t("Try again")}
+        </Button>
+      </div>
+    </div>;
+  }
+  if (!bot.data) return <div className="h-dvh" aria-busy="true" />;
+  return <View key={bot.data.id} bot={bot.data} me={me} />;
+}
+
+function View({ bot, me }: { bot: Bot; me: Me }) {
+  const { t } = useI18n();
+  const search = useSearch({ from: "/bots/$botId/dashboard" });
+  const navigate = useNavigate({ from: "/bots/$botId/dashboard" });
+  const preview = search.preview === true;
+  // Who the owner looks at the draft as. What's live is always shown as theirs.
+  const [chosenAs, setAs] = useState<PageAs>("owner");
+  const as = preview ? chosenAs : "owner";
+
+  const servers = serversOf(bot);
+  const liveServer = bot.releasedVersion === null ? null : servers.find(server => server.id === search.server)?.id ?? servers[0]?.id ?? null;
+  const testServer = useTestServer(bot.id, preview);
+  const guild = preview ? testServer?.id ?? null : liveServer;
+  const scope: PageScope | null = guild === null ? null : { guild, preview, ...(as !== "owner" ? { as } : {}) };
+  // The list before stays while the next one loads (another server, another person), so the frame doesn't empty.
+  const pages = useQuery({
+    queryKey: keys.pages(bot.id, guild, preview, as), queryFn: () => api.botPages(bot.id, scope!),
+    enabled: scope !== null, refetchOnWindowFocus: false, retry: false, placeholderData: keepPreviousData,
+  });
+  const settled = !!pages.data && !pages.isPlaceholderData;
+  const shown = pages.data?.find(page => page.id === search.page)?.id ?? pages.data?.[0]?.id ?? null;
+  const view = usePageView(bot.id, shown, scope ?? { guild: null, preview }, scope !== null && settled);
+  // The draft's pages that no server has yet get the frame's mark. With nothing live to compare with, none do.
+  const comparedWith = preview && bot.draftChanged && bot.releasedVersion !== null ? servers[0]?.id ?? null : null;
+  const live = useQuery({
+    queryKey: keys.pages(bot.id, comparedWith, false), queryFn: () => api.botPages(bot.id, { guild: comparedWith, preview: false }),
+    enabled: comparedWith !== null, refetchOnWindowFocus: false, retry: false,
+  });
+
+  const toChat = () => {
+    buildInChat({ id: bot.id, name: bot.name });
+    void navigate({ to: "/" });
+  };
+  // The page and the server stay in the address, without a step back for each one looked at.
+  const open = (to: { page?: string; server?: string }) => void navigate({ search: prev => ({ ...prev, ...to }), replace: true });
+
+  return <div className="flex h-dvh flex-col bg-background">
+    {preview ? <PreviewBar bot={bot} me={me} as={as} onAs={setAs} onBack={toChat} /> : null}
+    <ViewingAsBar as={as} onBack={() => setAs("owner")} />
+    {/* The frame gets the room that is left and scrolls inside it, whatever stands above. */}
+    <div className="min-h-0 flex-1 overflow-auto">
+      <DashboardFrame
+        bot={{ name: bot.name, avatarUrl: faceOf(bot).picture }}
+        pages={(pages.data ?? []).map(page => ({
+          id: page.id, title: page.generated ? t("Settings") : page.title, access: page.access,
+          ...(live.data && !live.data.some(other => other.id === page.id) ? { unpublished: true } : {}),
+        }))}
+        page={shown}
+        onPage={page => open({ page })}
+        servers={preview ? (testServer ? [{ id: testServer.id, name: testServer.name ?? t("Test server") }] : []) : servers}
+        server={guild}
+        onServer={preview ? undefined : server => open({ server })}
+        viewer={viewAsPerson(as, me, t)}
+        onEdit={toChat}
+        note={preview ? <p className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"><Lock aria-hidden className="size-3 flex-none" />{t("Test data. Only you see this.")}</p> : undefined}
+      >
+        {scope === null
+          ? preview ? <PageLoading /> : <p className="text-sm text-muted-foreground">{t("Add this bot to a server to see its page there.")}</p>
+          : pages.isError ? <LoadError onRetry={() => void pages.refetch()} />
+          : !settled ? <PageLoading />
+          : shown === null ? <p className="text-sm text-muted-foreground">{t("Nothing here yet")}</p>
+          : view.isError ? <LoadError onRetry={() => void view.refetch()} />
+          : !view.data ? <PageLoading />
+          : <PageSurface key={`${guild}:${preview}:${as}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} reload={() => void view.refetch()} />}
+      </DashboardFrame>
+    </div>
+  </div>;
+}
+
+/**
+ * The bar over the draft's dashboard: the way back to the chat, what this is, who it is looked at as, and Publish
+ * (as the bot's own page offers it: once it has been published and there is something new). On a phone the name
+ * moves to a line of its own.
+ */
+function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageAs; onAs: (as: PageAs) => void; onBack: () => void }) {
+  const { t } = useI18n();
+  const pending = usePending(bot);
+  const release = useRelease(bot);
+  const publishes = bot.releasedVersion !== null && pending > 0;
+  const changes = useQuery({ queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt], queryFn: () => api.changes(bot.id), enabled: publishes });
+  const next = changes.data?.nextVersion;
+  return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:py-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+    <div className="flex items-center">
+      <Button type="button" variant="ghost" size="sm" className="pr-3 pl-2 text-foreground max-sm:h-10" onClick={onBack}><ArrowLeft aria-hidden />{t("Back to chat")}</Button>
+    </div>
+    <h1 className="flex min-w-0 items-center gap-2 text-sm leading-5 font-semibold text-dc-strong max-sm:order-last max-sm:basis-full max-sm:px-2 max-sm:pt-1 max-sm:pb-2">
+      <span className="truncate">{t("Preview of {bot}'s dashboard", { bot: bot.name })}</span>
+      {bot.releasedVersion !== null && bot.draftChanged ? <span className="flex-none rounded-full bg-brand/18 px-2 py-px text-xs font-semibold whitespace-nowrap text-dc-blurple-text">{t("Unpublished changes")}</span> : null}
+    </h1>
+    <div className="flex items-center justify-end gap-2 max-sm:ml-auto">
+      <ViewAs value={as} onChange={onAs} me={me} />
+      {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10" disabled={release.isPending} onClick={() => release.mutate({})}>
+        <Rocket aria-hidden />{next ? t("Publish v{version}", { version: next }) : t("Publish")}
+      </Button> : null}
+    </div>
+  </header>;
+}
