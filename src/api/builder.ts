@@ -645,7 +645,7 @@ export class Builder {
     });
     this.managers = new BotManagers({
       db: config.db, agents: this.agents, publicUrl: config.publicUrl, toolsUrl: new URL(TOOLS_PATH, config.publicUrl).toString(),
-      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(),
+      tenantId: () => this.tenantId(), call: (...args) => this.operatorCall(...args), draft: bot => this.drafts.volume(bot), dayUsed: () => this.dayUsed(), workers: this.workers,
       ...(config.model ? { model: config.model } : {}), ...(config.thinking ? { thinking: config.thinking } : {}),
       ...(config.templates === false ? { templates: false } : {}),
     });
@@ -1984,7 +1984,8 @@ export class Builder {
     await this.managers.remove(bot).catch(error => failures.push(error));
     // Its collaborators' camel-builders (a shared bot) have it no more either.
     const { rows: collaborators } = await this.config.db.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
-    for (const { person } of collaborators) await this.leftBot(bot, person).catch(error => failures.push(error));
+    // The bot is going, so close it for them even though their collaborator rows are still there.
+    for (const { person } of collaborators) await this.leftBot(bot, person, "off").catch(error => failures.push(error));
     const { rows: [found] } = await this.config.db.query("select b.owner, b.draft_volume, a.agent from app_bots b left join builder_agents a on a.owner = b.owner where b.bot = $1", [bot]);
     if (found?.agent && found.draft_volume) {
       await this.forOwner(found.owner, async sql => {
@@ -1999,25 +2000,27 @@ export class Builder {
   }
 
   /**
-   * The person's camel-builder with `bot` open, as its /bot now holds it: mounted again read-only (`ro`, a shared bot:
-   * its manager agent writes it), read-write (`rw`, its owner's own again), or taken off (`off`: they no longer work on
-   * it). Under their lock; nothing for a camel-builder with another bot (or none) open.
+   * Remount the person's open bot using access now, not the hook's earlier state: a shared bot read-only, an owner's
+   * unshared bot read-write, or off when they no longer work on it. A delayed retry must not restore stale access.
+   * Under their lock; nothing for a camel-builder with another bot (or none) open. `off`: close it whatever the tables
+   * say (the bot is being deleted, its rows not gone yet).
    */
-  private async remountOpen(person: string, bot: string, how: "ro" | "rw" | "off") {
+  private async remountOpen(person: string, bot: string, force?: "off") {
     await this.forOwner(person, async sql => {
       const { rows: [row] } = await sql.query("select a.agent, b.draft_volume from builder_agents a join app_bots b on b.bot = a.open_bot where a.owner = $1 and a.open_bot = $2", [person, bot]);
       if (!row?.draft_volume) return;
-      if (how === "off") {
+      const access = force === "off" ? null : await botAccess(sql, person, bot);
+      if (!access) {
         await unmountDraft(this.lockedMounts, row.agent, row.draft_volume);
         await sql.query("update builder_agents set open_bot = null, updated_at = now() where owner = $1 and open_bot = $2", [person, bot]);
-      } else await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: how });
+      } else await mountDraft(this.lockedMounts, row.agent, { id: row.draft_volume }, { replace: false, mode: access.shared ? "ro" : "rw" });
     });
   }
 
   /** The bot was shared (Sharing's hook): its owner's camel-builder has it read-only from now on. */
   private async sharedNow(bot: string) {
     const { rows: [row] } = await this.config.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
-    if (row) await this.remountOpen(row.owner, bot, "ro");
+    if (row) await this.untilDone(`share:${bot}`, [() => this.remountOpen(row.owner, bot)]);
   }
 
   /**
@@ -2027,8 +2030,8 @@ export class Builder {
   private async unsharedNow(bot: string, owner: string, removed: readonly string[]) {
     await this.untilDone(`unshare:${bot}`, [
       () => this.managers.stop(bot),
-      ...removed.map(person => () => this.remountOpen(person, bot, "off")),
-      () => this.remountOpen(owner, bot, "rw"),
+      ...removed.map(person => () => this.remountOpen(person, bot)),
+      () => this.remountOpen(owner, bot),
     ]);
   }
 
@@ -2036,8 +2039,14 @@ export class Builder {
    * Someone no longer works on the bot (removed, they left, or it was deleted): their briefs stop (the one its manager
    * agent runs for them too), and their camel-builder closes it.
    */
-  private async leftBot(bot: string, person: string) {
-    await this.untilDone(`left:${bot}:${person}`, [() => this.managers.removed(bot, person), () => this.remountOpen(person, bot, "off")]);
+  private async leftBot(bot: string, person: string, force?: "off") {
+    await this.untilDone(`left:${bot}:${person}`, [() => this.managers.removed(bot, person), () => this.remountOpen(person, bot, force)]);
+  }
+
+  /** A followed worker settled: a first join may have queued manager briefs behind it. */
+  async workerEnded(agent: string): Promise<void> {
+    const { rows: [row] } = await this.config.db.query<{ bot: string }>("select w.bot from bot_workers w join bot_shares s using (bot) where w.agent = $1", [agent]);
+    if (row) await this.managers.dispatch(row.bot);
   }
 
   /**

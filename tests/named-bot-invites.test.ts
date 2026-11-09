@@ -27,6 +27,7 @@ async function fixture(t: TestContext, legacy = false) {
       values ('old', 'mochi', $1, 'owner', now() + interval '7 days')`, [createHash("sha256").update(oldToken).digest("hex")]);
   }
   await pg.exec(migration);
+  await pg.exec(readFileSync(new URL("../migrations/202611091807_bot_changes.sql", import.meta.url), "utf8"));
   let inTransaction = false;
   const query = async (sql: string, params?: unknown[]) => {
     const result = params ? await pg.query(sql, params) : (await pg.exec(sql)).at(-1)!;
@@ -90,6 +91,7 @@ test("named joins share once after commit, reveal no details to the wrong accoun
   await sharing.join("owner", token);
   assert.equal(shared(), 1);
   assert.equal((await sharing.invitation(token, "friend")).status, "joined");
+  assert.deepEqual(await sharing.invitation(token, "owner"), { status: "used" });
   assert.deepEqual(await sharing.invitation(token, "wrong"), { status: "not_for_you", you: "kai_plays" });
   const row = (await db.query("select used_by, used_at, joined from bot_invites where id = $1", [made.invite.id])).rows[0];
   assert.equal(row.used_by, "friend");
@@ -112,6 +114,7 @@ test("validation, replacement, cancellation, expiry and unsharing preserve the o
   const replacement = await sharing.invite("owner", "mochi", { username: "@LEO_BUILDS", days: 1 });
   assert.deepEqual((await sharing.view("owner", "mochi")).invites.map(invite => invite.id), [second.invite.id, replacement.invite.id]);
   assert.deepEqual(await sharing.invitation(tokenOf(first.url), "friend"), { status: "ended" });
+  assert.deepEqual(await sharing.invitation(tokenOf(first.url), "owner"), { status: "ended" });
   await sharing.cancelInvite("owner", "mochi", second.invite.id);
   await assert.rejects(sharing.cancelInvite("owner", "mochi", second.invite.id), { status: 404, message: "No such invite" });
   assert.equal((await sharing.view("owner", "mochi")).invites.length, 1);
@@ -123,7 +126,7 @@ test("validation, replacement, cancellation, expiry and unsharing preserve the o
   await db.query("update bot_invites set expires_at = now() - interval '1 second' where id = $1", [expired.invite.id]);
   assert.deepEqual(await sharing.invitation(tokenOf(expired.url), "wrong"), { status: "ended" });
   await assert.rejects(sharing.join("wrong", tokenOf(expired.url)), { status: 404 });
-  assert.equal((await sharing.invitation(tokenOf(expired.url), "owner")).status, "yours");
+  assert.equal((await sharing.invitation(tokenOf(expired.url), "owner")).status, "ended");
   assert.equal((await sharing.invitation(tokenOf(expired.url), "friend")).status, "joined");
   const pending = await sharing.invite("owner", "mochi", { username: "kai_plays" });
   assert.deepEqual((await sharing.unshare("owner", "mochi")).invites, []);
@@ -131,10 +134,63 @@ test("validation, replacement, cancellation, expiry and unsharing preserve the o
   const beforeSharing = await sharing.invite("owner", "mochi", { username: "kai_plays" });
   await sharing.unshare("owner", "mochi");
   await assert.rejects(sharing.join("wrong", tokenOf(beforeSharing.url)), { status: 404 });
+  assert.deepEqual((await db.query("select kind, detail from bot_changes where kind = 'invite_cancelled' and detail->>'invite' = $1", [beforeSharing.invite.id])).rows,
+    [{ kind: "invite_cancelled", detail: { invite: beforeSharing.invite.id } }]);
   for (const token of ["malformed", "x".repeat(43)]) {
     assert.deepEqual(await sharing.invitation(token, "wrong"), { status: "ended" });
     await assert.rejects(sharing.join("wrong", token), { status: 404 });
   }
+});
+
+test("reconcile retires legacy empty shares through unshare once, after commit, with an audit row", async t => {
+  const { db, sharing } = await fixture(t, true);
+  const hooks: string[] = [];
+  sharing.hooks.unshared = async (bot, owner, removed) => {
+    assert.deepEqual([owner, removed], ["owner", []]);
+    assert.equal((await db.query("select 1 from bot_shares where bot = $1", [bot])).rowCount, 0);
+    hooks.push(bot);
+  };
+  const logs = t.mock.method(console, "log", () => {});
+  await sharing.reconcile();
+  await sharing.reconcile();
+  assert.deepEqual(hooks, ["mochi"]);
+  assert.equal((await sharing.view("owner", "mochi")).shared, false);
+  assert.deepEqual((await db.query("select person, kind, detail from bot_changes where kind = 'unshared'")).rows,
+    [{ person: "owner", kind: "unshared", detail: { editors: 0, why: "no_editors" } }]);
+  assert.deepEqual(logs.mock.calls.map(call => JSON.parse(String(call.arguments[0]))),
+    [{ type: "bot_unshared", bot: "mochi", owner: "owner", collaborators: 0, why: "no_editors" }]);
+});
+
+test("reconcile preserves an editor who joined after its scan and leaves active shares alone", async t => {
+  const { db, sharing } = await fixture(t, true);
+  const invite = await sharing.invite("owner", "mochi", { username: "leo_builds" });
+  const unshare = sharing.unshare.bind(sharing);
+  const calls = t.mock.method(sharing, "unshare", async (owner: string, bot: string, why?: "no_editors") => {
+    await sharing.join("friend", tokenOf(invite.url));
+    return unshare(owner, bot, why);
+  });
+  await sharing.reconcile();
+  assert.equal(calls.mock.callCount(), 1);
+  assert.equal((await sharing.view("owner", "mochi")).shared, true);
+  await sharing.reconcile();
+  assert.equal(calls.mock.callCount(), 1);
+  assert.equal((await db.query("select 1 from bot_changes where kind = 'unshared'")).rowCount, 0);
+});
+
+test("reconcile logs a failed unshare and continues with the other empty shares", async t => {
+  const { db, sharing } = await fixture(t, true);
+  await db.query("insert into app_bots (bot, owner) values ('other', 'owner')");
+  await db.query("insert into bot_shares (bot) values ('other')");
+  const unshare = sharing.unshare.bind(sharing);
+  t.mock.method(sharing, "unshare", async (owner: string, bot: string, why?: "no_editors") => {
+    if (bot === "mochi") throw new Error("injected unshare failure");
+    return unshare(owner, bot, why);
+  });
+  const logs = t.mock.method(console, "error", () => {});
+  await sharing.reconcile();
+  assert.deepEqual((await db.query("select bot from bot_shares")).rows, [{ bot: "mochi" }]);
+  assert.deepEqual(logs.mock.calls.map(call => JSON.parse(String(call.arguments[0]))),
+    [{ type: "bot_unshare_reconcile_failed", bot: "mochi", error: "injected unshare failure" }]);
 });
 
 test("the last editor leaving unshares the bot after commit; pending invites stay, and the next join shares it again", async t => {

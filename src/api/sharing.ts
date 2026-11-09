@@ -167,21 +167,37 @@ export class Sharing {
   /**
    * Unshare the bot (its owner): its collaborators leave, pending invites are revoked and its manager agent stops.
    * Its owner's camel-builder writes its code again. Its draft, saved code and versions stay as they are.
+   * `no_editors`: the startup reconcile, only if it is still shared without editors when the bot lock is taken.
    */
-  async unshare(person: string, bot: string): Promise<SharingView> {
-    const removed = await transaction(this.db, async sql => {
-      await this.owner(person, bot, "unshare it", sql);
+  async unshare(person: string, bot: string, why?: "no_editors"): Promise<SharingView> {
+    const { removed, revoked } = await transaction(this.db, async sql => {
+      const access = await this.owner(person, bot, "unshare it", sql);
       const { rows } = await sql.query<{ person: string }>("select person from bot_collaborators where bot = $1", [bot]);
-      await sql.query("update bot_invites set revoked_at = now() where bot = $1 and revoked_at is null and used_at is null", [bot]);
+      // Recheck under the same bot lock as join: an editor may have joined since the reconcile's scan.
+      if (why === "no_editors" && (!access.shared || rows.length)) return { removed: null, revoked: [] };
+      const { rows: revoked } = await sql.query<{ id: string }>("update bot_invites set revoked_at = now() where bot = $1 and revoked_at is null and used_at is null returning id", [bot]);
       const { rowCount } = await sql.query("delete from bot_shares where bot = $1", [bot]);
-      return rowCount ? rows.map(row => row.person) : null;
+      return { removed: rowCount ? rows.map(row => row.person) : null, revoked };
     });
     if (removed) {
-      console.log(JSON.stringify({ type: "bot_unshared", bot, owner: person, collaborators: removed.length }));
-      await recordChange(this.db, bot, person, "unshared", { editors: removed.length });
+      console.log(JSON.stringify({ type: "bot_unshared", bot, owner: person, collaborators: removed.length, ...(why ? { why } : {}) }));
+      await recordChange(this.db, bot, person, "unshared", { editors: removed.length, ...(why ? { why } : {}) });
       await this.hooks.unshared?.(bot, person, removed).catch(error => console.error(JSON.stringify({ type: "bot_unshared_hook_failed", bot, error: (error as Error).message })));
+    } else {
+      for (const invite of revoked) await recordChange(this.db, bot, person, "invite_cancelled", { invite: invite.id });
     }
     return this.view(person, bot);
+  }
+
+  /** Retire shares made before sharing began at the first editor's join. Called once after Builder wires its hooks. */
+  async reconcile(): Promise<void> {
+    const { rows } = await this.db.query<{ bot: string; owner: string }>(`select s.bot, b.owner from bot_shares s join app_bots b using (bot)
+      where not exists (select 1 from bot_collaborators c where c.bot = s.bot)`);
+    for (const { bot, owner } of rows) {
+      // Several nodes may scan the same bot: unshare deletes in a transaction and fires hooks/logs only if it deleted
+      // the share. Its locked recheck also preserves a join that committed after this scan.
+      await this.unshare(owner, bot, "no_editors").catch(error => console.error(JSON.stringify({ type: "bot_unshare_reconcile_failed", bot, error: (error as Error).message })));
+    }
   }
 
   /**
@@ -225,7 +241,7 @@ export class Sharing {
     return this.view(person, bot);
   }
 
-  /** The person's Discord username, refreshed at sign-in; null for accounts that have none saved yet. */
+  /** The person's Discord username, refreshed at sign-in and before an HTTP join; null when none is saved yet. */
   private async username(person: string, sql: Db | Sql = this.db): Promise<string | null> {
     const { rows: [row] } = await sql.query<{ username: string | null }>("select username from users where id = $1", [person]);
     return row?.username ?? null;
@@ -252,6 +268,8 @@ export class Sharing {
       // (which would read as "ask for a new one").
       const you = await this.username(person);
       if (you?.toLowerCase() !== row.for_username) return { status: "not_for_you", you };
+    }
+    if (access?.role !== "collaborator") {
       if (row.used_at) return { status: "used" };
       if (row.revoked_at || row.expired) return { status: "ended" };
     }

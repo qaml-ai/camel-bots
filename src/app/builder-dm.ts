@@ -1666,6 +1666,8 @@ export class BuilderDm {
       }
       if (!record && !await pause()) return false;
       if (!record) continue;
+      if (!worker.manager) await this.options.builder.workerEnded(worker.agent)
+        .catch(error => console.error(JSON.stringify({ type: "manager_dispatch_failed", agent: worker.agent, error: (error as Error).message })));
       worker.endedAt = Date.now();
       // Only while this node holds the turn.
       await this.options.db.query("update builder_dm_turns set worker = $2, updated_at = now() where id = $1 and lease_node = $3", [turn.id, JSON.stringify(worker), this.options.node]);

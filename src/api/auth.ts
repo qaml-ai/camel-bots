@@ -652,6 +652,20 @@ export class Auth {
     return this.cookie("", 0);
   }
 
+  /** A named invite checks today's Discord username. Discord unavailable: keep the stored one and allow the join. */
+  async refreshUsername(session: Session): Promise<void> {
+    let me: DiscordMe;
+    try {
+      me = await this.discord<DiscordMe>(await this.accessToken(session), "/users/@me");
+      if (me.id !== session.user.id || typeof me.username !== "string" || !me.username) throw new Error("invalid_discord_user");
+    } catch (error) {
+      console.error(JSON.stringify({ type: "bot_invite_username_refresh_failed", person: session.user.id, error: (error as Error).name, ...(error instanceof ApiError ? { code: error.code } : {}) }));
+      return;
+    }
+    // A database failure must still fail the request: don't accept a known-stale username after a successful lookup.
+    await this.config.db.query("update users set username = $2 where id = $1", [session.user.id, me.username]);
+  }
+
   /** The session's Discord access token, refreshed when it is about to expire. */
   async accessToken(session: Session): Promise<string> {
     const pending = this.refreshing.get(session.id);

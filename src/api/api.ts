@@ -30,7 +30,7 @@ import type { ContactEmails } from "./contact-email.ts";
 import type { FrontDoorCounts } from "./front-door.ts";
 import { TEST_SERVER_EVENTS_PER_MINUTE, type TestServerCounter } from "../app/test-server-counts.ts";
 import { ClientLimit } from "./client-limit.ts";
-import { APP_ERROR_PER_CLIENT } from "../ops/events.ts";
+import { APP_ERROR_PER_CLIENT, routeOf } from "../ops/events.ts";
 import type { Help } from "./help.ts";
 import { ApiError, badRequest, body, errorResponse, json, matcher, notFound, type Params, type Route } from "./http.ts";
 import { PREVIEW_WAIT_MS } from "../app/preview-runs.ts";
@@ -1410,7 +1410,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return ok(S.BotActivity, await builder().managers.activity(params.id));
   });
   route("GET", "/api/bot-invites/:token", async (_request, params, context) => ok(S.BotInvitation, await sharing().invitation(params.token, signedIn(context).user.id)));
-  route("POST", "/api/bot-invites/:token/join", async (_request, params, context) => ok(S.BotSharing, await sharing().join(signedIn(context).user.id, params.token)));
+  route("POST", "/api/bot-invites/:token/join", async (_request, params, context) => {
+    const session = signedIn(context);
+    await auth.refreshUsername(session);
+    return ok(S.BotSharing, await sharing().join(session.user.id, params.token));
+  });
   route("POST", "/api/bots/:id/bindings", async (request, params, context) => {
     const { session, bot } = await worked(context, params);
     const input = await body(request, S.CreateBinding);
@@ -1625,10 +1629,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (error instanceof AppError || error instanceof ProfileError) return errorResponse(new ApiError(error.status, error.code, error.message));
       // The database can't be reached: a 503 to ask again shortly (the web app does), not a 500.
       if (connectionLost(error)) {
-        console.error(JSON.stringify({ type: "api_database_unavailable", method: request.method, path, error: (error as Error).message }));
+        console.error(JSON.stringify({ type: "api_database_unavailable", method: request.method, path: routeOf(path), error: (error as Error).message }));
         return errorResponse(new ApiError(503, "database_unavailable", "camel bots can't reach its database right now. Try again in a few seconds.", undefined, DATABASE_RETRY_AFTER_S));
       }
-      console.error(JSON.stringify({ type: "api_error", method: request.method, path, error: (error as Error).message }));
+      console.error(JSON.stringify({ type: "api_error", method: request.method, path: routeOf(path), error: (error as Error).message }));
       return errorResponse(new ApiError(500, "internal", "Something went wrong"));
     }
   };
