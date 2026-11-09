@@ -5,7 +5,8 @@
 -- "there is no unique or exclusion constraint matching the ON CONFLICT specification". A failed alarm is deleted once
 -- its handler has run, so an alarm whose handler sets the next one (a chain) ended there: 56 failed events on 21 bots.
 --
--- For each alarm (the captured event says `once`) that failed so and has no row now, one alarm row due now, with the
+-- For each alarm (the captured event says `once`) that failed so and has no row now, one alarm row due in 10 minutes
+-- (after this deploy's rollout, on nodes that keep an alarm whose handler fails on the platform's side), with the
 -- data it was set with (bot_event_payloads keeps a failed event's payload 3 days: run by 2026-11-12 18:00 UTC, or
 -- nothing is found and nothing is done). Its handler runs once more and sets what it sets.
 --   - A name that has a row is left as it is: a manifest's schedule, one set with `every`, or an alarm the bot or its
@@ -27,7 +28,7 @@ with lost as (
   order by e.bot, e.name, e.id desc
 ), put_back as (
   insert into bot_schedules (bot, name, source, next_at, fire_at, data, guild)
-  select l.bot, l.name, 'alarm', now(), now(), nullif(l.data, 'null'::jsonb), null
+  select l.bot, l.name, 'alarm', now() + interval '10 minutes', now() + interval '10 minutes', nullif(l.data, 'null'::jsonb), null
   from lost l
   join app_bots b on b.bot = l.bot
   join bot_releases r on r.bot = l.bot

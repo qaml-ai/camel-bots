@@ -71,8 +71,8 @@ test("the repair puts back each lost alarm once, with its data, and touches noth
     assert.equal(row.guild, null);
     assert.equal(row.attempts, 0);
     assert.equal(row.claim, null);
-    // Due now: the scheduler fires it on its next round.
-    assert.ok(Math.abs(row.next_at.getTime() - before) < 60_000 && row.fire_at.getTime() === row.next_at.getTime());
+    // Due in 10 minutes: after the rollout that runs this.
+    assert.ok(Math.abs(row.next_at.getTime() - before - 600_000) < 60_000 && row.fire_at.getTime() === row.next_at.getTime(), `due ${row.next_at.getTime() - before} ms on`);
   }
 
   // What it put back is on record, and the node that ran it says so: a line each, and the count.
