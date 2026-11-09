@@ -106,9 +106,17 @@ function useScrollRow(list: React.RefObject<HTMLDivElement | null>, on: boolean)
     }
     reveal(false)
     measure()
-    // A tab picked, or a tab's words changed (a count that appears): measure again.
+    // A tab picked (in sight, smoothly); or tabs or their words changed (a tab that appears before it, a count), which
+    // can push the picked one out of sight: measure again.
     const picked = new MutationObserver((changes) => {
-      if (changes.some((change) => change.attributeName === "data-state")) reveal(true)
+      reveal(changes.some((change) => change.attributeName === "data-state"))
+      measure()
+    })
+    // The web font arriving after the first paint widens every tab.
+    let gone = false
+    void document.fonts?.ready.then(() => {
+      if (gone) return
+      reveal(false)
       measure()
     })
     picked.observe(row, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["data-state"] })
@@ -116,6 +124,7 @@ function useScrollRow(list: React.RefObject<HTMLDivElement | null>, on: boolean)
     resized.observe(row)
     row.addEventListener("scroll", measure, { passive: true })
     return () => {
+      gone = true
       picked.disconnect()
       resized.disconnect()
       row.removeEventListener("scroll", measure)

@@ -4546,6 +4546,53 @@
         }
       }
     },
+    "/api/bots/{id}/history": {
+      "get": {
+        "summary": "Who changed what on the bot, newest first, 50 at a time (?cursor for older ones), kept 90 days: who (display name, @username, picture; never an id), how and what, with names for servers, channels and editors. For its owner and editors; an editor sees neither the owner's invites nor secret names",
+        "operationId": "getApiBotsBy_idHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The previous page's nextCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BotHistory"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/bots/{id}/activity": {
       "get": {
         "summary": "A shared bot's activity: who asked its manager agent for what, newest first, with each brief's status and the manager agent's one-line summary; never anyone's words or brief. For its owner and collaborators",
@@ -7770,6 +7817,105 @@
         "required": [
           "objective",
           "briefs"
+        ]
+      },
+      "BotHistory": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "by": {
+                  "nullable": true,
+                  "description": "Who made it; null: nobody (an automatic template update)",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "nullable": true,
+                      "description": "Their display name",
+                      "type": "string"
+                    },
+                    "username": {
+                      "nullable": true,
+                      "description": "Their Discord @username",
+                      "type": "string"
+                    },
+                    "avatarUrl": {
+                      "nullable": true,
+                      "type": "string"
+                    },
+                    "you": {
+                      "type": "boolean",
+                      "description": "The signed-in person"
+                    },
+                    "role": {
+                      "nullable": true,
+                      "description": "Their part in the bot now; null: neither (they left, or manage a server it's in)",
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "editor"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "username",
+                    "avatarUrl",
+                    "you",
+                    "role"
+                  ]
+                },
+                "via": {
+                  "nullable": true,
+                  "description": "How: the web app, camel-builder, a shared bot's manager agent, the MCP endpoint (the ChatGPT app) or Discord; null: not known",
+                  "type": "string",
+                  "enum": [
+                    "web",
+                    "camel-builder",
+                    "manager",
+                    "mcp",
+                    "discord"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "What: created, renamed, picture, voice, settings, channel_added, released, editor_joined… (src/api/bot-changes.ts, BotChangeKind)"
+                },
+                "detail": {
+                  "type": "object",
+                  "additionalProperties": {},
+                  "description": "What the words need, per kind: old and new values (a name, an emoji, a voice), setting labels, server and channel names (null: not known), version numbers, an editor as a person; never an id"
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "by",
+                "via",
+                "kind",
+                "detail"
+              ]
+            },
+            "description": "Newest first"
+          },
+          "nextCursor": {
+            "nullable": true,
+            "description": "Pass as ?cursor for older ones",
+            "type": "string"
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
         ]
       },
       "CreateBot": {

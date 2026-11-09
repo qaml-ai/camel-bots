@@ -650,6 +650,22 @@ export const botActivitySchema = z.object({
   })),
 });
 export type BotActivity = z.output<typeof botActivitySchema>;
+/** Someone a bot's history names (src/api/bot-changes.ts): never an id; `role` is their part in the bot now. */
+export const historyPersonSchema = z.object({
+  name: z.string().nullable(), username: z.string().nullable(), avatarUrl: z.string().nullable(), you: z.boolean(), role: z.enum(["owner", "editor"]).nullable(),
+});
+export type HistoryPerson = z.output<typeof historyPersonSchema>;
+export const CHANGE_VIAS = ["web", "camel-builder", "manager", "mcp", "discord"] as const;
+/** Who changed what on a bot, newest first, a page at a time (`GET /api/bots/:id/history`). */
+export const botHistorySchema = z.object({
+  items: z.array(z.object({
+    id: z.string(), at: z.string(), by: historyPersonSchema.nullable(), via: z.enum(CHANGE_VIAS).nullable(), kind: z.string(),
+    detail: z.record(z.string(), z.unknown()),
+  })),
+  nextCursor: z.string().nullable(),
+});
+export type BotHistory = z.output<typeof botHistorySchema>;
+export type BotHistoryChange = BotHistory["items"][number];
 
 export const PRESENCE_STATUSES = ["online", "idle", "dnd", "invisible"] as const;
 export type PresenceStatus = (typeof PRESENCE_STATUSES)[number];

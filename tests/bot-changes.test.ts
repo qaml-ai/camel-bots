@@ -211,6 +211,103 @@ test("sharing: who invited whom, joined, changed the bot, removed someone and le
   assert.deepEqual((await changes(mochi)).slice(-2), [["shared", ana, "web", null], ["unshared", ana, "web", { editors: 0 }]]);
 });
 
+test("history: owners and editors see who changed what, newest first, by name and never by id; nobody else sees it", async () => {
+  const quiz = (await api("ana", "POST", "/api/bots", { name: "quiz", description: "Asks questions" })).body.id as string;
+  assert.equal((await api("ana", "PATCH", `/api/bots/${quiz}`, { name: "quiz-two" })).status, 200);
+  assert.equal((await api("ana", "PUT", `/api/bots/${quiz}/secrets/QUIZ_KEY`, { value: "not-a-real-key", hosts: ["api.example.com"] })).status, 200);
+  assert.equal((await api("ana", "POST", `/api/bots/${quiz}/bindings`, { guildId: GUILD, channelId: GENERAL })).status, 201);
+  await db.query("insert into bot_channels (channel, guild, name) values ($1, $2, 'general') on conflict (channel) do update set name = 'general'", [GENERAL, GUILD]);
+  const forBo = await invite(quiz, "bo");
+  const forCy = await invite(quiz, "cy");
+  assert.equal((await api("ana", "DELETE", `/api/bots/${quiz}/invites/${forCy.id}`)).status, 200);
+  assert.equal((await api("bo", "POST", `/api/bot-invites/${forBo.token}/join`)).status, 200);
+  assert.equal((await api("bo", "PATCH", `/api/bots/${quiz}`, { name: "raided" })).status, 200);
+  // A server's settings by their labels (the live version's), else by key: none is released here.
+  await changesVia("discord", () => recordChange(db, quiz, USERS.ana.id, "settings", { guild: GUILD, fields: ["welcome"], rights: "owner" }));
+  // Cy, who manages a server it's in, changed its settings there.
+  await recordChange(db, quiz, USERS.cy.id, "settings", { guild: GUILD, fields: ["prefix"], rights: "manager" });
+
+  const ana = await api("ana", "GET", `/api/bots/${quiz}/history`);
+  assert.equal(ana.status, 200);
+  const shown = (page: { items: Array<{ by: { name: string | null; you: boolean; role: string | null } | null; via: string | null; kind: string; detail: unknown }> }) =>
+    page.items.map(change => [change.kind, change.by && [change.by.name, change.by.you, change.by.role], change.via, change.detail]);
+  assert.deepEqual(shown(ana.body), [
+    ["settings", ["Cy", false, null], null, { server: "Test server", fields: ["prefix"], manager: true }],
+    ["settings", ["Ana", true, "owner"], "discord", { server: "Test server", fields: ["welcome"] }],
+    ["renamed", ["Bo", false, "editor"], "web", { name: { from: "quiz-two", to: "raided" } }],
+    // The first join's "shared" isn't here: Bo's join says it.
+    ["editor_joined", ["Bo", false, "editor"], "web", {}],
+    ["invite_cancelled", ["Ana", true, "owner"], "web", { username: "cy" }],
+    ["invite_made", ["Ana", true, "owner"], "web", { username: "cy" }],
+    ["invite_made", ["Ana", true, "owner"], "web", { username: "bo" }],
+    ["channel_added", ["Ana", true, "owner"], "web", { server: "Test server", channel: "general" }],
+    ["secret_set", ["Ana", true, "owner"], "web", { secret: "QUIZ_KEY" }],
+    ["renamed", ["Ana", true, "owner"], "web", { name: { from: "quiz", to: "quiz-two" } }],
+    ["created", ["Ana", true, "owner"], "web", { name: "quiz" }],
+  ]);
+  assert.equal(ana.body.nextCursor, null);
+  assert.deepEqual(ana.body.items[2].by, { name: "Bo", username: "bo", avatarUrl: null, you: false, role: "editor" });
+  // No account, server, channel or invite id, nor a secret's hosts, anywhere in it.
+  const ids = [...Object.values(USERS).map(user => user.id), GUILD, GENERAL, forBo.id, forCy.id, "api.example.com"];
+  for (const id of ids) assert.equal(JSON.stringify(ana.body).includes(id), false, id);
+
+  // Bo, an editor: the same changes, his own as his, without the owner's invites or the secret's name.
+  const bo = await api("bo", "GET", `/api/bots/${quiz}/history`);
+  assert.equal(bo.status, 200);
+  assert.deepEqual(shown(bo.body).map(([kind, by, , detail]) => [kind, by, detail]), [
+    ["settings", ["Cy", false, null], { server: "Test server", fields: ["prefix"], manager: true }],
+    ["settings", ["Ana", false, "owner"], { server: "Test server", fields: ["welcome"] }],
+    ["renamed", ["Bo", true, "editor"], { name: { from: "quiz-two", to: "raided" } }],
+    ["editor_joined", ["Bo", true, "editor"], {}],
+    ["channel_added", ["Ana", false, "owner"], { server: "Test server", channel: "general" }],
+    ["secret_set", ["Ana", false, "owner"], {}],
+    ["renamed", ["Ana", false, "owner"], { name: { from: "quiz", to: "quiz-two" } }],
+    ["created", ["Ana", false, "owner"], { name: "quiz" }],
+  ]);
+  for (const id of ids) assert.equal(JSON.stringify(bo.body).includes(id), false, id);
+
+  // Nobody else: Cy (whose invite was canceled), and anyone signed out, as for a bot that isn't there.
+  assert.equal((await api("cy", "GET", `/api/bots/${quiz}/history`)).status, 404);
+  assert.equal((await api("ana", "GET", "/api/bots/no-such-bot/history")).status, 404);
+  assert.equal((await fetch(`${node.url}/api/bots/${quiz}/history`)).status, 401);
+  assert.equal((await api("ana", "GET", `/api/bots/${quiz}/history?cursor=abc`)).status, 400);
+
+  // Removed, Bo is named in Ana's change, and is no longer an editor in it; he no longer sees the history; the last
+  // editor leaving unshares the bot, which isn't a change of its own here.
+  assert.equal((await api("ana", "DELETE", `/api/bots/${quiz}/collaborators/${USERS.bo.id}`)).status, 204);
+  const after = (await api("ana", "GET", `/api/bots/${quiz}/history`)).body;
+  assert.deepEqual(shown(after)[0], ["editor_removed", ["Ana", true, "owner"], "web", { editor: { name: "Bo", username: "bo", avatarUrl: null, you: false, role: null } }]);
+  assert.deepEqual(after.items.find((change: { kind: string }) => change.kind === "renamed").by.role, null);
+  assert.equal(after.items.some((change: { kind: string }) => change.kind === "unshared"), false);
+  assert.equal((await api("bo", "GET", `/api/bots/${quiz}/history`)).status, 404);
+});
+
+test("history: 50 a page, newest first, each page older than the last", async () => {
+  const busy = (await api("ana", "POST", "/api/bots", { name: "busy", description: "Changes a lot" })).body.id as string;
+  for (let n = 0; n < 60; n++) await recordChange(db, busy, USERS.ana.id, n % 2 ? "paused" : "resumed");
+  const first = (await api("ana", "GET", `/api/bots/${busy}/history`)).body;
+  assert.equal(first.items.length, 50);
+  assert.ok(first.nextCursor);
+  const second = (await api("ana", "GET", `/api/bots/${busy}/history?cursor=${first.nextCursor}`)).body;
+  // 60 recorded and its "created": 61.
+  assert.equal(second.items.length, 11);
+  assert.equal(second.nextCursor, null);
+  assert.equal(second.items.at(-1).kind, "created");
+  const ids = [...first.items, ...second.items].map((change: { id: string }) => Number(change.id));
+  assert.deepEqual(ids, [...ids].sort((a, b) => b - a));
+  assert.equal(new Set(ids).size, 61);
+});
+
+test("history: a server's settings by the live version's labels", { skip }, async () => {
+  const shop = (await api("ana", "POST", "/api/bots", { name: "shop", description: "Sells things" })).body.id as string;
+  assert.equal((await api("ana", "POST", `/api/bots/${shop}/release`, {})).status, 200);
+  await db.query(`update bot_versions set manifest = jsonb_set(manifest, '{config}', $2::jsonb) where bot = $1`,
+    [shop, JSON.stringify({ welcome: { type: "text", label: "Welcome message", default: "" } })]);
+  await recordChange(db, shop, USERS.ana.id, "settings", { guild: GUILD, fields: ["welcome", "gone"], reset: true });
+  const [latest] = (await api("ana", "GET", `/api/bots/${shop}/history`)).body.items;
+  assert.deepEqual([latest.kind, latest.detail], ["settings", { server: "Test server", fields: ["Welcome message", "gone"], reset: true }]);
+});
+
 test("camel-builder's changes are its person's, and a shared bot's manager agent's are the person whose brief it works on", async () => {
   const made = await call("create_bot", { description: "Counts things", name: "tally" }, builders.ana);
   assert.equal(made.error, false, made.value);
