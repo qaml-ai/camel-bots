@@ -673,6 +673,12 @@ export function load(): MockState {
     mochi.secretHosts = { STRIPE_KEY: ["api.stripe.com"] };
     save(state);
   }
+  // `?mockDraft=changed`: mochi's draft has changes nobody published (its preview has a page no server has yet).
+  const changed = params.get("mockDraft") === "changed" ? state.bots.find((entry) => entry.bot.id === "bot_mochi") : undefined;
+  if (changed) {
+    changed.bot.draftChanged = true;
+    save(state);
+  }
   return state;
 }
 
