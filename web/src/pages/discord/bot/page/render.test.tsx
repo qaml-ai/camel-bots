@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "@/api/mock/pages-trees";
 import type { PageNode } from "@shared/pages";
+import { axisStep } from "./chart";
 import { missingFields } from "./render";
 import { html, lit, ready, testHost, treeOf } from "./test-host";
 
@@ -91,10 +92,35 @@ describe("missing fields", () => {
 });
 
 describe("Section and Stat", () => {
-  it("lays out columns on md and above (one column on a phone)", () => {
+  it("lays out columns by the page's own width, never the window's", () => {
     const out = html({ tree: treeOf([node("Section", { title: lit("S"), description: lit("About"), columns: lit(3) }, [node("Text", {}, [lit("a")])])]) });
-    expect(out).toContain("md:grid-cols-3");
+    expect(out).toContain("dash-cols dash-cols-3");
     expect(out).toContain("About");
+    // No window breakpoints anywhere: they misfire in the chat's preview window.
+    const whole = html({ tree: LEADERBOARD_TREE, data: { 0: ready({ players: 5, total: 9, days: [{ day: "Mon", points: 1 }] }), 1: ready([{ user_id: "@mika", points: 1 }]) } });
+    for (const markup of [out, whole]) expect(markup).not.toMatch(/\b(sm|md|lg|xl|max-md):/);
+  });
+  it("puts Stats that follow each other in one row of tiles", () => {
+    const stat = (label: string) => node("Stat", { label: lit(label), value: lit(1) });
+    const four = html({ tree: treeOf([stat("a"), stat("b"), stat("c"), stat("d"), node("Text", {}, [lit("after")])]) });
+    expect(four.match(/class="dash-stats/g)).toHaveLength(1);
+    expect(four).toContain("dash-stats dash-stats-4");
+    expect(html({ tree: treeOf([stat("a"), stat("b")]) })).toContain('class="dash-stats"');
+    expect(html({ tree: treeOf([node("Section", { columns: lit(3) }, [stat("a"), stat("b"), stat("c")])]) })).toContain("dash-stats dash-stats-3");
+  });
+  it("draws a titled section as one card, with a table or list flush inside it", () => {
+    const out = html({ tree: treeOf([node("Section", { title: lit("Recent"), description: lit("Newest first") }, [
+      node("List", { of: lit([{ x: "one" }]) }, undefined, { row: node("Text", {}, [row("x")]) }),
+      node("Text", {}, [lit("after")]),
+    ])]) });
+    expect(out.match(/class="dash-card"/g)).toHaveLength(1);
+    expect(out).toContain('<h3 class="dash-card-title">Recent</h3>');
+    expect(out).toContain("Newest first");
+    expect(out).toContain('<div class="dash-card-body"><p');
+  });
+  it("gives a table, list or chart its own card when it stands by itself", () => {
+    const out = html({ tree: treeOf([node("List", { of: lit([{ x: "one" }]) }, undefined, { row: node("Text", {}, [row("x")]) })]) });
+    expect(out).toContain('<div class="dash-card"><ul class="dash-list">');
   });
   it("formats a Stat's value and shows its hint", () => {
     const out = one(node("Stat", { label: lit("Rate"), value: data(0, "r"), format: lit("percent"), hint: lit("last week") }), { 0: ready({ r: 0.256 }) });
@@ -112,6 +138,9 @@ describe("Table and List", () => {
     expect(out).toContain(">2,000<");
     expect(out).toContain(">1<");
     expect(out).toContain('scope="col"');
+    // Three columns fold under 560px of page width. Two stay a table.
+    expect(out).toContain("dash-table dash-table-fold");
+    expect(one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) })).toContain('class="dash-table"');
   });
   it("shows a — for a cell whose key isn't in the row", () => {
     const out = one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) });
@@ -139,10 +168,15 @@ describe("Table and List", () => {
 
 describe("Chart", () => {
   const rows = ready([{ d: "Mon", a: 1, b: 4 }, { d: "Tue", a: 3, b: 2 }]);
-  it("draws one rect per bar and a legend for several series", () => {
+  it("draws one bar per value and a legend for several series", () => {
     const out = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]), label: lit("Both") }), { 0: rows });
-    expect(out.match(/<rect /g)).toHaveLength(4);
+    expect(out.match(/<path data-series/g)).toHaveLength(4);
     expect(out).toContain('aria-label="Both"');
+    expect(out).toContain("dash-chart-legend");
+  });
+  it("steps the side of a chart in round numbers that reach past the largest value", () => {
+    expect([96, 3, 0, 1234].map(max => axisStep(max, true))).toEqual([40, 1, 1, 500]);
+    expect(axisStep(0.25)).toBeCloseTo(0.1);
   });
   it("draws a line per series and uses at most 4 series", () => {
     const out = one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit(["a", "b", "a", "b", "a"]) }), { 0: rows });
