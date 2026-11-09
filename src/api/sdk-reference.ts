@@ -68,6 +68,6 @@ const CONTENTS = BODIES.map((body, i) => `//   part ${i + 1}: ${declared(body).j
 export function sdkReference(part = 1): string {
   if (!Number.isInteger(part) || part < 1 || part > SDK_PARTS) return `No part ${part}: the bot SDK's types are in parts 1 to ${SDK_PARTS}.`;
   const header = `// The "camel-bots" module's types, part ${part} of ${SDK_PARTS}. Read every part before writing a bot's code` +
-    ` (read_sdk_reference with part: 1 to ${SDK_PARTS}): ctx, ctx.discord (the Discord interface and the four it extends: DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers), ctx.voice (Voice) and the Manifest are in different parts.\n${CONTENTS}\n`;
+    ` (read_sdk_reference with part: 1 to ${SDK_PARTS}): @camel/ui holds page props; the page compiler checks ui/*.tsx. ctx, ctx.discord (the Discord interface and the four it extends: DiscordMessages, DiscordChannels, DiscordMembers, DiscordServers), ctx.voice (Voice) and the Manifest are in different parts.\n${CONTENTS}\n`;
   return `${header}\n${BODIES[part - 1]}\n`;
 }

@@ -57,6 +57,7 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, userInstallUrl } from "../discord/index.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
 import { compilePages } from "./pages.ts";
+import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
@@ -874,16 +875,16 @@ export class Bots {
   }
 
   /** Load a page build without allowing a preview to fall through to the release. */
-  async pageBuild(user: string, bot: string, preview: boolean, guild: string | null) {
+  async pageBuild(user: string, bot: string, preview: boolean, guild: string | null, source?: { draft: Draft; build: Extract<Awaited<ReturnType<Bots["bundle"]>>, { ok: true }> }) {
     if (preview) {
       const { previewGeneration: generation } = await this.worked(user, bot);
       const choices = await this.configGuildChoices(user, bot, true);
       guild ??= choices.guilds[0].id;
       this.checkConfigGuild(guild, choices.guilds);
       const revision = await this.pageRevision(bot);
-      const draft = await reach(() => this.deps.drafts.read(bot));
+      const draft = source?.draft ?? await reach(() => this.deps.drafts.read(bot));
       if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
-      const build = await this.bundle(bot, draft.files);
+      const build = source?.build ?? await this.bundle(bot, draft.files);
       if (!build.ok) throw badRequest("Fix the draft before opening its preview");
       // Numeric on the wire for P5; include both draft content and reset generation.
       const version = parseInt(createHash("sha256").update(`${generation}:${sourceHash(draft.files)}`).digest("hex").slice(0, 12), 16);
@@ -895,6 +896,19 @@ export class Bots {
     if (!build) throw notFound("This bot has no released page");
     const config = await new BotConfig(this.deps.db).snapshot(bot, "live", build.manifest.config, guild, true);
     return { ...build, config, guild: { id: guild, name: guild }, generation: undefined };
+  }
+
+  /** The open draft against its isolated preview database, with the same authorization and read-only runtime as pages. */
+  async previewUi(user: { id: string; name: string }, bot: string, input: PreviewUiInput, draft: Draft) {
+    await this.owned(user.id, bot);
+    const build = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft.files);
+    if (!build.ok) return { mode: "browserless" as const, as: input.as ?? "owner", compileErrors: build.problems, warnings: "warnings" in build ? build.warnings ?? [] : [],
+      tree: null, data: [], dataErrors: [], callErrors: [], stepErrors: [], assertions: [], pages: [], outline: "Fix the compile errors before previewing this page." };
+    const loaded = await this.pageBuild(user.id, bot, true, null, { draft, build });
+    const persona = input.as ?? "owner";
+    const viewer = persona === "owner" ? user : persona === "manager" ? PREVIEW_PEOPLE.sam : PREVIEW_PEOPLE.alex;
+    const result = await previewPage(input, { ...loaded, pages: build.pages }, bot, viewer, event => this.runPage(bot, user.id, loaded, event));
+    return { ...result, compileErrors: [], warnings: build.warnings };
   }
 
   /** Only database metadata is read while a page owns a turn; never source or a bundle. */

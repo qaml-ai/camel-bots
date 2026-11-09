@@ -31,6 +31,7 @@ export interface SdkChange {
  * tells a conversation that read it before what to read again.
  */
 export const SDK_CHANGES: readonly SdkChange[] = [
+  { date: "2026-11-08", what: "Bot pages: `read_guide` pages, `read_sdk_reference` for Ui, PageCall and @camel/ui props; `preview_ui` checks the draft as owner, manager or member." },
   { date: "2026-10-30", what: "`event.permissions` on buttons, selects and forms: the presser's permissions, no lookup (`read_sdk_reference`)" },
   { date: "2026-10-30", what: "`pingRoles` on messages (a role ping per message, personas too) and `ctx.discord.getRole` (`mentionable`, no flag) (`read_sdk_reference`)" },
   { date: "2026-10-30", what: "`ctx.commandPrefix`; message `event.parent`/`mentionsEveryone`; `botRole`; owner DMs without `messages` (`read_sdk_reference`)" },
