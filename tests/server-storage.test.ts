@@ -197,7 +197,8 @@ test("a queued server event opens its database after idle eviction and keeps its
   assert.deepEqual(await node.dispatcher.serverDatabases(bot), [guild]);
   const exported = await exportBotData(node.dispatcher, node.db, bot);
   assert.equal(exported.zip, true);
-  const files = unzip(Buffer.from(exported.data));
+  assert.ok(exported.data instanceof ReadableStream, "streamed");
+  const files = unzip(Buffer.from(await new Response(exported.data).arrayBuffer()));
   assert.deepEqual(Object.keys(files), ["shared.sqlite", `servers/${guild}.sqlite`]);
   for (const file of Object.values(files)) assert.equal(file.subarray(0, 15).toString(), "SQLite format 3");
   assert.deepEqual(read(files[`servers/${guild}.sqlite`], "select value from items order by id"), [["before"], ["after"]]);
@@ -219,7 +220,22 @@ test("a queued server event opens its database after idle eviction and keeps its
   assert.ok(ran.ran && ran.outcome.ok, JSON.stringify(ran));
   const one = await exportBotData(node.dispatcher, node.db, single);
   assert.equal(one.zip, false);
+  assert.ok(one.data instanceof ArrayBuffer);
   assert.ok(Buffer.from(one.data).equals(Buffer.from(await node.dispatcher.exportDatabase(single))), "the same bytes as the database's own export");
   assert.deepEqual(read(Buffer.from(one.data), "select value from items"), [["only"]]);
   assert.deepEqual(await node.dispatcher.serverDatabases(single), []);
+
+  // One server's database is deleted in the bot's storage turn (a preview's, reset on its own): not under an event.
+  const turn = queueHost.storageQueue(bot), hold = await turn.enter("background");
+  let destroyed = false;
+  const destroying = node.dispatcher.destroy(store).then(() => { destroyed = true; });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(destroyed, false, "it waits for the turn");
+  assert.deepEqual(await node.dispatcher.serverDatabases(bot), [guild]);
+  queueHost.releaseStorageQueue(bot, turn, hold);
+  await destroying;
+  assert.deepEqual(await node.dispatcher.serverDatabases(bot), []);
+  const again = await node.dispatcher.dispatch(event("fresh"));
+  assert.ok(again.ran && again.outcome.ok, JSON.stringify(again));
+  assert.deepEqual((await node.dispatcher.previewQuery({ store, sql: "select value from items order by id" })).rows, [["fresh"]]);
 });

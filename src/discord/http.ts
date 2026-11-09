@@ -43,14 +43,20 @@ export function nodeListener(handler: (request: Request) => Promise<Response>, {
       });
       if (!response.body) return void res.end();
       // Written as it comes: a stream's parts reach the client at once.
+      // A reader slower than the stream holds it back (a large download isn't gathered in memory here).
       for await (const chunk of response.body) {
         if (res.destroyed) break;
-        res.write(chunk);
+        if (!res.write(chunk)) await new Promise<void>(resolve => {
+          const done = () => { res.off("drain", done); res.off("close", done); resolve(); };
+          res.once("drain", done); res.once("close", done);
+        });
       }
       res.end();
     } catch (error) {
       console.error("http handler:", error);
-      if (!res.headersSent) res.writeHead(500);
+      // A stream that broke part-way: cut the connection, so what arrived isn't taken for the whole of it.
+      if (res.headersSent) return void res.destroy();
+      res.writeHead(500);
       res.end();
     }
   };

@@ -248,8 +248,10 @@ test("replayEvents: per-server storage runs each event in its server's copy with
   // A server with a copy, the same again (its writes and the shared ones were rolled back), a server with no database
   // yet (empty, then the migrations), and an event with no server (the shared database as ctx.sql).
   const events = [G1, G1, G2, null].map((guild, index) => ({ id: String(index + 1), payload: capturePayload({ ...command(`50000000000000001${index}`, 1), guild }) }));
-  const input = { bot: "b-servers", events, ...serverData(), pool, workers };
+  const data = serverData(), asked: string[] = [];
+  const input = { bot: "b-servers", events, database: data.database, server: async (guild: string) => { asked.push(guild); return data.servers[guild] ?? null; }, pool, workers };
   const old = await replayEvents({ ...input, ...live });
+  assert.deepEqual(asked, [G1, G2], "a server's copy is read when its events are reached, once for those in a row");
   assert.deepEqual(old.map(run => [run.event, run.ok, run.kind]), [["1", false, "state:sql_schema"], ["2", false, "state:sql_schema"], ["3", false, "state:sql_schema"], ["4", true, undefined]], JSON.stringify(old));
   assert.match(old[0].error!, /no such column: points/);
   // The fix appends a migration: each server's copy gets it before the handler, and nothing of it is kept.
@@ -275,7 +277,7 @@ test("replayEvents: a bot with one database gets its migrations when it declares
     if (rows[0].n !== 3) throw new Error("lost existing data");
   } };`;
   const events = ["1", "2"].map(id => ({ id, payload: capturePayload(command(id, 1)) }));
-  const input = { bot: "b-one", events, database: database(3), servers: { [G1]: migrated([SCORES]) }, pool, workers };
+  const input = { bot: "b-one", events, database: database(3), server: async () => { throw new Error("a bot with one database has no server copies"); }, pool, workers };
   const without = await bundleBot({ "bot.ts": source("") }, "bot.ts", { pool });
   assert.deepEqual((await replayEvents({ ...input, ...without })).map(run => run.kind), ["state:sql_schema", "state:sql_schema"]);
   const declared = await bundleBot({ "bot.ts": source(', migrations: ["create table feeds (id integer primary key)"]') }, "bot.ts", { pool });

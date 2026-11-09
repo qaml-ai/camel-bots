@@ -4945,7 +4945,7 @@
     },
     "/api/bots/{id}/export": {
       "get": {
-        "summary": "The bot's live SQLite database",
+        "summary": "The bot's live data: its SQLite database, or with per-server storage a zip of shared.sqlite and servers/<guild>.sqlite (413 export_too_large past 16 GB)",
         "operationId": "getApiBotsBy_idExport",
         "parameters": [
           {
@@ -4962,6 +4962,12 @@
             "description": "OK",
             "content": {
               "application/vnd.sqlite3": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/zip": {
                 "schema": {
                   "type": "string",
                   "format": "binary"

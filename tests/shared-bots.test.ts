@@ -614,7 +614,9 @@ test("giving a brief holds no lock or transaction across camelRun calls; a brief
   assert.equal((await briefOf(lost)).resends, 1);
   endBrief(managerAgent, lost, null);
   // Sent again as often as it may be and still never shown: it fails, saying so, and the next one goes.
+  // A brief is marked sent before its prompt is posted: wait for the prompt, or it would land after this and be taken.
   const failing = await current([first, lost]);
+  await until(() => camelRun.agent(managerAgent)!.requests.has(failing), "the failing brief's prompt posted");
   camelRun.agent(managerAgent)!.requests.delete(failing);
   await db.query("update manager_briefs set resends = $2, sent_at = now() - interval '1 minute' where id = $1", [failing, NEVER_TAKEN.resends]);
   await until(async () => (await briefOf(failing)).state === "delivered", "the never-taken brief failed");
@@ -622,6 +624,8 @@ test("giving a brief holds no lock or transaction across camelRun calls; a brief
   const after = await current([first, lost, failing]);
   assert.ok(more.some(sent => sent.value.brief === after));
   // The rest stop with the bot unshared.
+  // Ended only once camelRun has its prompt: one that came after its end would start it again, for the next test.
+  await until(() => camelRun.agent(managerAgent)!.requests.has(after), "the next brief's prompt posted");
   assert.equal((await api("ana", "DELETE", `/api/bots/${mochi}/sharing`)).status, 200);
   endBrief(managerAgent, after, null);
 });

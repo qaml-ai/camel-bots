@@ -40,7 +40,7 @@ import { raisedText, safetyLimitsChanged, safetyLimitsFrom, safetyLimitsProblem,
 import { needsChannel, readsChannels, voiceUse, type StepsManifest, type VoiceUse } from "../shared/next-steps.ts";
 import { PreviewRuns, previewMessageChannel, type PreviewActor, type PreviewRun, type PreviewRunRequest } from "../app/preview-runs.ts";
 import { BOT_ID_SHAPE, isNameFrom, nameFromApp, nameFromWords, uniqueName } from "./names.ts";
-import { exportBotData } from "../app/export.ts";
+import { ExportTooLarge, exportBotData } from "../app/export.ts";
 import { AUDIT_ACTIONS, COMMAND_PERMISSION_BITS, notAddedChannel } from "../discord/manage.ts";
 import { DM_CHATS_SQL } from "../discord/pg-directory.ts";
 import { commandPath, fileTypeFits, findCommand, missingPermissions } from "../discord/commands.ts";
@@ -3286,7 +3286,13 @@ export class Bots {
   exportDatabase(bot: string) { return this.deps.dispatcher.exportDatabase(bot); }
 
   /** The bot's live data to download: its SQLite file, or with per-server storage a zip of them (exportBotData). */
-  exportData(bot: string) { return exportBotData(this.deps.dispatcher, this.deps.db, bot); }
+  async exportData(bot: string) {
+    try { return await exportBotData(this.deps.dispatcher, this.deps.db, bot); }
+    catch (error) {
+      if (error instanceof ExportTooLarge) throw new ApiError(413, "export_too_large", error.message);
+      throw error;
+    }
+  }
 }
 
 /** A Discord-side refusal as the API's error: an app's own error, an unusable app, a name or manifest that won't do. */
