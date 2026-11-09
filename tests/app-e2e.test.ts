@@ -150,6 +150,10 @@ test("the counter bot end to end on two nodes, surviving its owner's death", { s
   // A read of its data asked of node B runs on A; a statement's own error comes back as itself, not as a failed forward.
   assert.ok((await b.dispatcher.previewQuery({ store: "counter", sql: "select count(*) as n from sqlite_master" })).columns.includes("n"));
   await assert.rejects(b.dispatcher.previewQuery({ store: "counter", sql: "select nope from sqlite_master" }), (error: Error) => /^no such column: nope/.test(error.message));
+  // With a deadline (a live bot's tables, read for check: Bots.liveMissing) it reads as background work, or never
+  // begins once the deadline has passed.
+  assert.deepEqual((await b.dispatcher.previewQuery({ store: "counter", sql: "select 1 as one", deadline: Date.now() + 5_000 })).rows, [[1]]);
+  await assert.rejects(b.dispatcher.previewQuery({ store: "counter", sql: "select 1", deadline: Date.now() - 1 }), /expired while waiting/);
   await until(() => edits(click.token).length === 1, 15_000);
   assert.equal(edits(click.token)[0].body.content, "The count is **3**.");
   assert.deepEqual((await events(2)).map(event => event.node), ["node-a", "node-a"]);

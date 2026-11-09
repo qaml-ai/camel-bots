@@ -255,6 +255,12 @@ export interface PreviewRequest {
 export interface PreviewQueryResult { columns: string[]; rows: Array<Array<string | number | null>>; more?: number }
 export const PREVIEW_QUERY_LIMITS = Object.freeze({ rows: 200, valueCharacters: 500 });
 
+/**
+ * A read of a store (previewQuery). `deadline` (ms since the epoch): read as background work, read-only, and given up
+ * when its turn hasn't come by then; without it, it waits its turn as other callers do.
+ */
+export interface PreviewQueryRequest { store: string; sql: string; params?: SqlValue[]; deadline?: number }
+
 /** A value as shown: text cut to its limit, a blob by its size, a bigint as text. */
 function shownValue(value: SqlValue | undefined): string | number | null {
   if (value === null || value === undefined) return null;
@@ -499,7 +505,7 @@ export class Dispatcher {
    * A read of a preview's database (its test data), on its owner: the statement runs inside an event that is then
    * rolled back, so nothing it does is kept, with the store's own statement limits. Rows and values are capped.
    */
-  async previewQuery(request: { store: string; sql: string; params?: SqlValue[] }, hops = 0): Promise<PreviewQueryResult> {
+  async previewQuery(request: PreviewQueryRequest, hops = 0): Promise<PreviewQueryResult> {
     const answer = await this.previewQueryAnswer(request, hops);
     if ("error" in answer) throw new Error(answer.error);
     return answer;
@@ -509,10 +515,11 @@ export class Dispatcher {
    * previewQuery's answer, the statement's own error (no such column, a syntax error) as data: on another node, it is
    * the asker's mistake to show as such, not a failed forward (an HTTP 500 there).
    */
-  previewQueryAnswer(request: { store: string; sql: string; params?: SqlValue[] }, hops = 0): Promise<PreviewQueryResult | { error: string }> {
+  previewQueryAnswer(request: PreviewQueryRequest, hops = 0): Promise<PreviewQueryResult | { error: string }> {
     return this.onOwner(request.store, hops, async () => {
       const database = await this.options.store.open(request.store);
-      await database.beginEvent();
+      // With a deadline (a live bot's, read for check), it waits as background work and leaves the line at the deadline.
+      await (request.deadline === undefined ? database.beginEvent() : database.beginEvent("background", { readOnly: true, deadline: request.deadline }));
       try {
         let rows: SqlRow[];
         try { rows = await database.sql.query(request.sql, request.params ?? []); }

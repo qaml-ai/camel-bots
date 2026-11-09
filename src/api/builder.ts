@@ -3535,7 +3535,7 @@ export class Builder {
         },
       }),
       reset_test_data: tool({
-        description: "Start a bot's preview database afresh: later previews begin with no data, the person's too (their test channel shows the reset). Its live data is untouched.",
+        description: "Start a bot's preview database afresh: later previews begin with no data, the person's too (their test channel shows the reset). The live database is untouched: a live table keeps the columns it was made with, so a reset never fixes a live \"no such column\".",
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);

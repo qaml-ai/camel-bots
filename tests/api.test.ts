@@ -1355,7 +1355,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
   node = await createNode({
     node: "apps-node", database, dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "s", pool: v8,
     discord: { token: "bot-token", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-    camelRun: { url: camelRun.url, apiKey: "camelrun-key" },
+    camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
     web: { publicUrl, clientSecret: "client-secret", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
     ...(options.apps === false ? {} : { apps: { vault: new LocalTokenVault(randomBytes(32)) } }),
   });
@@ -1373,11 +1373,73 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };
-  return { node, discord, apps, camelRun, sourceRuntime: new Agents({ url: camelRun.url, apiKey: "camelrun-key" }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
+  return { node, discord, apps, camelRun, sourceRuntime: new Agents({ url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch }).runtime, db: pool(), call, create, ana: await signIn("ana"), bo: await signIn("bo") };
 }
 
 /** An API answer's status and error code. */
 const code = (answer: { status: number; body: any }) => [answer.status, answer.body?.error?.code];
+
+test("builder check and save warn when a draft declares a column missing from the live table", { skip, timeout: 60_000 }, async t => {
+  const { node, camelRun, sourceRuntime, db, call, create, ana } = await appsNode(t);
+  const bot = await create(ana, "schema-warning");
+  const session = await call(ana, "POST", "/api/builder/session");
+  assert.equal(session.status, 200, JSON.stringify(session.body));
+  const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
+  const tool = async (name: string, args: Record<string, unknown>) => {
+    const result = await camelRun.runtime.callTool(mcp, "https://bots.example/builder/mcp", name, args,
+      { subject: USERS.ana.id, context: { builder: "user" }, agent: session.body.agentId });
+    const text = (result.content[0] as { text: string }).text;
+    assert.ok(!result.isError, text);
+    return JSON.parse(text);
+  };
+  await tool("open_bot", { bot });
+  const { Drafts } = await import("../src/api/drafts.ts");
+  const draft = await new Drafts(db, sourceRuntime, id => draftKey("https://bots.example", id)).volume(bot);
+  const original = `import type { Bot, Manifest } from "camel-bots";
+export const manifest = { commands: [{ name: "add", description: "Add a row" }] } satisfies Manifest;
+export default {
+  async command(event, ctx) {
+    await ctx.sql.exec("create table if not exists t (id integer primary key, a text)");
+    await ctx.sql.exec("insert into t (a) values (?)", "live");
+  }
+} satisfies Bot;`;
+  const schemaWarnings = (result: { warnings?: string[] }) => (result.warnings ?? []).filter(warning => warning.includes("the live bot's"));
+  await draft.write("bot.ts", original);
+  const first = await tool("save", {});
+  assert.equal(first.saved, true);
+  assert.deepEqual(schemaWarnings(first), [], "an unreleased bot has no live schema");
+  const released = await call(ana, "POST", `/api/bots/${bot}/release`, {});
+  assert.equal(released.status, 200, JSON.stringify(released.body));
+  const ran = await node.dispatcher.dispatch({ kind: "command", bot, guild: GUILD, channel: CHANNEL,
+    user: { id: USERS.ana.id, name: "Ana" }, at: Date.now(), name: "add", options: {}, interaction: { id: snowflake(), token: "schema-test" } });
+  assert.equal(ran.ran, true);
+  assert.ok(ran.ran && ran.outcome.ok, JSON.stringify(ran));
+  assert.deepEqual((await node.dispatcher.previewQuery({ store: bot, sql: "select id, a from t" })).rows, [[1, "live"]]);
+
+  const changed = original.replace("a text)", "a text, b text)");
+  await draft.write("bot.ts", changed);
+  // Even fresh preview data has the new column; it says nothing about the live table.
+  await tool("reset_test_data", { bot });
+  assert.equal((await tool("preview", { bot, kind: "command", command: "add" })).outcome.ok, true);
+  const checked = await tool("check", { bot });
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  const warnings = schemaWarnings(checked);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0]!, /^bot\.ts:5: the live bot's `t` table has no `b` column/);
+  assert.match(warnings[0]!, /`alter table t add column b TEXT`/);
+  const saved = await tool("save", {});
+  assert.equal(saved.saved, true);
+  assert.deepEqual(schemaWarnings(saved), warnings);
+
+  await draft.write("bot.ts", changed.replace('    await ctx.sql.exec("insert', '    await ctx.sql.exec("alter table t add column b text");\n    await ctx.sql.exec("insert'));
+  const migrated = await tool("check", { bot });
+  assert.equal(migrated.ok, true, JSON.stringify(migrated));
+  assert.deepEqual(schemaWarnings(migrated), []);
+  const savedMigration = await tool("save", {});
+  assert.equal(savedMigration.saved, true);
+  assert.deepEqual(schemaWarnings(savedMigration), []);
+  assert.deepEqual((await node.dispatcher.previewQuery({ store: bot, sql: "select name from pragma_table_info('t')" })).rows, [["id"], ["a"]], "warnings only read the live table");
+});
 
 test("own-app setup: the token checked, both intents switched on by the app itself, each step logged without the token", { timeout: 60_000 }, async t => {
   const { apps, call, ana, bo } = await appsNode(t);

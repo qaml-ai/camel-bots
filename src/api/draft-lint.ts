@@ -272,6 +272,158 @@ function parsedSources(code: Record<string, string>): Sources {
 }
 const CODE_FILE = /\.(ts|mts|js|mjs)$/;
 
+/** A `create table if not exists` in the draft, as SQLite makes it: each column's name, type and what `alter table … add
+ *  column` needs to add it as declared (its type, and its default with NOT NULL). */
+export interface DeclaredTable { table: string; columns: Array<{ name: string; type: string; definition: string }>; path: string; line: number }
+/** What the draft's code says of its tables, for liveSchemaWarnings. */
+export interface DraftSchema {
+  tables: DeclaredTable[];
+  /** Columns an ALTER TABLE adds, by table (lowercase names). */
+  added: Map<string, Set<string>>;
+  /** Dropped tables or changes with runtime names; "all" when the table itself is unknown. */
+  unknown: Set<string> | "all";
+}
+
+/** Where a template's `${…}` made at run time stood: no SQL text has it, unlike `?`, a bound parameter. */
+const RUNTIME = "\u0001";
+
+/** A name as SQLite compares names: ASCII letters only are folded (SQLite's lower() leaves "É" as it is). */
+export const sqlLower = (name: string) => name.replace(/[A-Z]+/g, letters => letters.toLowerCase());
+
+/** A name as SQL text: bare when it can be, else double-quoted. */
+const sqlQuoted = (name: string) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
+
+/** One SQLite name, unquoted, and the text after it. */
+function sqlName(text: string): { name: string; rest: string } | undefined {
+  const match = /^\s*(?:"((?:[^"]|"")*)"|`((?:[^`]|``)*)`|\[([^\]]*)\]|'((?:[^']|'')*)'|([^\s().;"`\[\]']+))/.exec(text);
+  if (!match) return undefined;
+  const name = match[1]?.replace(/""/g, '"') ?? match[2]?.replace(/``/g, "`") ?? match[3] ?? match[4]?.replace(/''/g, "'") ?? match[5]!;
+  return { name, rest: text.slice(match[0].length) };
+}
+
+/** Tables declared anywhere in code, including constants and template modules' migrations. */
+export function draftSchema(code: Record<string, string>): DraftSchema {
+  const schema: DraftSchema = { tables: [], added: new Map(), unknown: new Set() };
+  const unknown = (table: string) => { if (schema.unknown !== "all") schema.unknown.add(table); };
+  const statement = (text: string, path: string, line: number) => {
+    // SQLite skips comments before a statement ("/* migrate */ alter table …"), and so does this.
+    const sql = text.replace(/^(?:\s*(?:--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/))*/, "");
+    if (/^\s*create\s+table\s+if\s+not\s+exists\b/i.test(sql)) {
+      // A name made at run time can't be read: skipped, rather than read as some other name.
+      if (sql.includes(RUNTIME)) return;
+      const db = new DatabaseSync(":memory:");
+      try {
+        classify(sql);
+        // Bound parameters (a default's `?`) become NULL; a `?` inside a quoted name or string stays.
+        db.exec(sql.replace(/("(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\])|\?/g, (match, quoted) => quoted ?? "NULL"));
+        for (const { name: table } of db.prepare("select name from pragma_table_list where schema = 'main' and type = 'table' and name not like 'sqlite\\_%' escape '\\'").all() as Array<{ name: string }>) {
+          // table_xinfo, not table_info: generated columns too, which table_info leaves out.
+          const columns = db.prepare("select name, type, \"notnull\", dflt_value from pragma_table_xinfo(?)").all(table) as Array<{ name: string; type: string; notnull: number; dflt_value: string | null }>;
+          schema.tables.push({ table, path, line, columns: columns.map(({ name, type, notnull, dflt_value: dflt }) => ({
+            name, type,
+            // ALTER TABLE takes NOT NULL only with a default; without one, existing rows would get NULL anyway.
+            definition: `${sqlQuoted(name)}${type ? ` ${type}` : ""}${dflt !== null ? `${notnull ? " NOT NULL" : ""} DEFAULT ${dflt}` : ""}`,
+          })) });
+        }
+      } catch {
+        // A statement with runtime names may not be SQL SQLite can read yet.
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    const change = /^\s*(alter|drop)\s+table\s+(?:if\s+exists\s+)?/i.exec(sql);
+    if (!change) return;
+    let table = sqlName(sql.slice(change[0].length));
+    // "alter table " + name + …: the literal ends before the name, which is made at run time.
+    if (!table || table.name.includes(RUNTIME)) { schema.unknown = "all"; return; }
+    // SQLite also accepts a schema before the table name (main.orders).
+    if (/^\s*\./.test(table.rest)) table = sqlName(table.rest.replace(/^\s*\./, ""));
+    if (!table || table.name.includes(RUNTIME)) { schema.unknown = "all"; return; }
+    const name = sqlLower(table.name);
+    if (change[1]!.toLowerCase() === "drop") return unknown(name);
+    const add = /^\s+add\s+(?:column\s+)?/i.exec(table.rest);
+    const column = add && sqlName(table.rest.slice(add[0].length));
+    // A column made at run time ("… add column " + name), or another change to the table (a rename): leave it alone.
+    if (!column || column.name.includes(RUNTIME)) return unknown(name);
+    const columns = schema.added.get(name) ?? new Set<string>();
+    columns.add(sqlLower(column.name));
+    schema.added.set(name, columns);
+  };
+  for (const [path, source] of parsedSources(code)) {
+    const seen = new Set<ts.Node>();
+    const visit = (node: ts.Node) => {
+      if (!seen.has(node) && ts.isExpression(node)) {
+        const expression = unwrapped(node);
+        if (!seen.has(expression)) {
+          const fixed = fixedText(expression);
+          const text = fixed?.text ?? (ts.isTemplateExpression(expression)
+            ? expression.head.text + expression.templateSpans.map(span => `${fixedText(span.expression)?.text ?? RUNTIME}${span.literal.text}`).join("")
+            : literal(expression)?.text);
+          if (text !== undefined) {
+            for (const part of fixed?.parts ?? [expression]) seen.add(part);
+            statement(text, path, source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return schema;
+}
+
+/**
+ * The declared columns a live table may lack, as lowercase (table, column) pairs: those nothing in the draft adds, of
+ * tables the draft doesn't change at run time. What the live database is asked about (Bots.botWarnings).
+ */
+export function schemaCandidates(schema: DraftSchema): Array<[string, string]> {
+  if (schema.unknown === "all") return [];
+  const pairs = new Map<string, [string, string]>();
+  for (const { table, columns } of schema.tables) {
+    const name = sqlLower(table);
+    if (schema.unknown.has(name)) continue;
+    for (const column of columns) {
+      const lower = sqlLower(column.name);
+      if (!schema.added.get(name)?.has(lower)) pairs.set(`${name}\u0000${lower}`, [name, lower]);
+    }
+  }
+  return [...pairs.values()];
+}
+
+/**
+ * Columns declared in the draft that an existing live table lacks, unless the draft adds them. `missing`: by lowercase
+ * table, the candidates (schemaCandidates) the live database says its existing tables don't have.
+ */
+export function liveSchemaWarnings(schema: DraftSchema, missing: Map<string, Set<string>>): string[] {
+  if (schema.unknown === "all") return [];
+  const tables = new Map<string, DeclaredTable>();
+  for (const declared of schema.tables) {
+    const name = sqlLower(declared.table), previous = tables.get(name);
+    if (!previous) tables.set(name, { ...declared, columns: [...declared.columns] });
+    else for (const column of declared.columns) {
+      if (!previous.columns.some(known => sqlLower(known.name) === sqlLower(column.name))) previous.columns.push(column);
+    }
+  }
+  const warnings: string[] = [];
+  for (const [name, { table, columns, path, line }] of tables) {
+    const lacking = missing.get(name);
+    if (!lacking || schema.unknown.has(name)) continue;
+    const absent = columns.filter(column => lacking.has(sqlLower(column.name)) && !schema.added.get(name)?.has(sqlLower(column.name)));
+    if (!absent.length) continue;
+    const names = absent.map(column => `\`${column.name}\``);
+    const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`;
+    const first = absent[0]!, plural = absent.length > 1;
+    warnings.push(`${path}:${line}: the live bot's \`${table}\` table has no ${list} ${plural ? "columns" : "column"}. ` +
+      "`create table if not exists` leaves a table that already exists as it is, so once released, statements using " +
+      `${plural ? "them" : "it"} fail with "no such column". Add ${plural ? "each" : "it"} with ` +
+      `\`alter table ${sqlQuoted(table)} add column ${first.definition}\` before ${plural ? "their" : "its"} first use, ` +
+      `skipping a column the table already has (\`pragma_table_info('${table.replace(/'/g, "''")}')\`). ` +
+      "Previews can't show this: their test data isn't the live database, reset or not.");
+  }
+  return warnings;
+}
+
 /** The bot's file a relative import names ("../core/index.ts" from lib/leveling/index.ts), when the bot has it. */
 function importedFile(from: string, specifier: string, sources: Sources): string | undefined {
   if (!specifier.startsWith(".")) return undefined;
