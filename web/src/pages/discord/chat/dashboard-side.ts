@@ -1,0 +1,281 @@
+import { PAGE_LIMITS, isPageNode, resolvePath, resolveValue, type PageNode, type PageTree, type PageValue } from "@shared/pages";
+import type { BotFile, CheckResult } from "@/api";
+import type { BotPageSummary, BotPageView, PageError } from "@/api/pages";
+import { keyPath } from "../bot/page/format";
+import { describeValue } from "../bot/page/host";
+
+/**
+ * The preview window's Dashboard side, the parts that are only rules: which side a bot's window opens on, which pages
+ * changed since the owner looked, what the side shows (the pages, the start card, "can't show"), and the things to fix
+ * with the words they are said in. The components (dashboard-panel.tsx, test-panel.tsx) draw what these decide.
+ */
+
+/** The app's translation: `t("…{name}…", { name })`. Named `t` where it is called, so check:i18n sees the words. */
+export type Translate = (source: string, values?: Record<string, string | number>) => string;
+
+// ── What this browser remembers, per bot ────────────────────────────────────────────────────────────────────────────
+
+export type Side = "channel" | "dashboard";
+type Store = Pick<Storage, "getItem" | "setItem">;
+
+const SIDE_KEY = "camel-bots:preview-side";
+const SEEN_KEY = "camel-bots:dashboard-seen";
+
+/** This browser's storage; null where it is off (private windows, blocked site data). */
+function storage(): Store | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function readMap(key: string, store: Store | null): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(store?.getItem(key) ?? "{}");
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeMap(key: string, map: Record<string, unknown>, store: Store | null) {
+  try {
+    store?.setItem(key, JSON.stringify(map));
+  } catch { /* Storage can be full or off: the choice then lasts as long as the window. */ }
+}
+
+/** The side a bot's preview window opens on: the one picked last in this browser, else its channel. */
+export function sideOf(bot: string, store: Store | null = storage()): Side {
+  return readMap(SIDE_KEY, store)[bot] === "dashboard" ? "dashboard" : "channel";
+}
+
+export function keepSide(bot: string, side: Side, store: Store | null = storage()) {
+  const map = readMap(SIDE_KEY, store);
+  if (side === "dashboard") map[bot] = side;
+  else delete map[bot];
+  writeMap(SIDE_KEY, map, store);
+}
+
+/** Each page's change id when the owner last had the dashboard open; null when they never have in this browser. */
+export function seenOf(bot: string, store: Store | null = storage()): Record<string, string> | null {
+  const kept = readMap(SEEN_KEY, store)[bot];
+  if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return null;
+  return Object.fromEntries(Object.entries(kept).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+}
+
+export function keepSeen(bot: string, pages: readonly PageChange[], store: Store | null = storage()) {
+  writeMap(SEEN_KEY, { ...readMap(SEEN_KEY, store), [bot]: Object.fromEntries(pages.map((page) => [page.id, page.change])) }, store);
+}
+
+// ── Unseen changes ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface PageChange { id: string; change: string }
+
+/** What tells one build of a page from the next: its source's hash (the page's own file), else the build it is from. */
+export const changeId = (view: Pick<BotPageView, "tree" | "version">): string => view.tree.sourceHash || `v${view.version}`;
+
+/**
+ * The pages that changed since the owner last looked, in the list's order: new ones, and ones whose change id moved.
+ * A page that went away is not a change to look at. Nothing kept yet (`seen` null) means nothing to compare with.
+ */
+export function changedPages(seen: Record<string, string> | null, now: readonly PageChange[]): string[] {
+  if (!seen) return [];
+  return now.filter((page) => seen[page.id] !== page.change).map((page) => page.id);
+}
+
+// ── What the side shows ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A page file of a bot, as its file list names it. */
+const PAGE_FILE = /^ui\/[a-z][a-z0-9-]{0,31}\.tsx$/;
+export const hasPageFile = (files: readonly Pick<BotFile, "path">[]): boolean => files.some((file) => PAGE_FILE.test(file.path));
+
+/** The page a bot with no page file gets: "Settings", with only its settings on it (src/api/pages.ts). */
+export function isGeneratedPage(tree: PageTree): boolean {
+  const children = tree.root.c ?? [];
+  const only = children[0];
+  return tree.id === "index" && children.length === 1 && !!only && isPageNode(only) && only.t === "Settings" && !only.p?.fields;
+}
+
+/**
+ * A bot whose dashboard has no pages of its own yet. The list is never empty (a bot without a page file gets the
+ * generated Settings page), so it is told by the files: none under `ui/`. The file list is the saved code and the
+ * pages are the draft's, which can be ahead of it, so the draft has to agree: one page, the generated one.
+ */
+export function startsEmpty(files: readonly Pick<BotFile, "path">[] | undefined, pages: readonly BotPageSummary[], view: Pick<BotPageView, "tree"> | undefined): boolean {
+  return !!files && !hasPageFile(files) && pages.length === 1 && pages[0]!.id === "index" && !!view && isGeneratedPage(view.tree);
+}
+
+export type Shows =
+  | { kind: "loading" }
+  /** The draft has a problem, so none of its pages can be drawn. `details`: the problem, as it was reported. */
+  | { kind: "broken"; details: string[] }
+  | { kind: "failed" }
+  | { kind: "pages"; start: boolean };
+
+/** The check's problems, one line each: "bot.ts, line 12. Unexpected token". */
+export function problemLines(check: Pick<CheckResult, "problems">, t: Translate): string[] {
+  return check.problems.map((problem) =>
+    problem.file && problem.line !== undefined ? t("{file}, line {line}. {message}", { file: problem.file, line: problem.line, message: problem.message })
+      : problem.file ? t("{file}. {message}", { file: problem.file, message: problem.message })
+        : problem.message);
+}
+
+/**
+ * What the Dashboard side shows. The preview answers 400 while the draft has a problem, and the check says what the
+ * problem is, so either one means "can't show". While camel-builder is working a draft is often broken for a moment:
+ * the last pages that loaded stay up (or the loading state), and "can't show" waits until it is done.
+ */
+export function dashboardShows(input: {
+  working: boolean;
+  check: Pick<CheckResult, "ok" | "problems"> | undefined;
+  pages: { data: readonly BotPageSummary[] | undefined; error: PageError | null };
+  view: { data: Pick<BotPageView, "tree"> | undefined; error: PageError | null };
+  files: readonly Pick<BotFile, "path">[] | undefined;
+}, t: Translate): Shows {
+  const { working, check, pages, view, files } = input;
+  const refused = [pages.error, view.error].find((error) => error?.status === 400) ?? null;
+  const failedCheck = !!check && !check.ok;
+  // A check that fails while the pages still load is about code the preview does not run: the pages win.
+  const broken = !!refused || (failedCheck && (!pages.data || !!pages.error));
+  if (broken && !working) {
+    const said = check && !check.ok ? problemLines(check, t) : [];
+    return { kind: "broken", details: said.length ? said : refused?.message ? [refused.message] : [] };
+  }
+  if (pages.data) return { kind: "pages", start: startsEmpty(files, pages.data, view.data) };
+  if (pages.error && !broken) return { kind: "failed" };
+  return { kind: "loading" };
+}
+
+// ── Things to fix ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type Fix =
+  /** A value a page shows that the bot's data does not have: `label`, the name it is shown under. */
+  | { kind: "field"; page: string; label: string }
+  /** A table column no row has a value for. */
+  | { kind: "column"; page: string; label: string }
+  /** A warning from the checker, shown word for word. */
+  | { kind: "note"; text: string };
+
+const literal = (value: unknown): string | null => {
+  const lit = typeof value === "object" && value !== null && "lit" in value ? (value as { lit: unknown }).lit : undefined;
+  return typeof lit === "string" && lit.trim() ? lit.trim() : null;
+};
+
+/** The values a node itself shows: its props (not what it lists, nor a call's arguments) and its text. */
+function shownValues(node: PageNode): PageValue[] {
+  const out: PageValue[] = [];
+  for (const [name, prop] of Object.entries(node.p ?? {})) if (!("args" in prop) && name !== "of") out.push(prop);
+  for (const child of node.c ?? []) if (!isPageNode(child)) out.push(child);
+  return out;
+}
+
+function eachNode(node: PageNode, visit: (node: PageNode) => void) {
+  visit(node);
+  for (const child of node.c ?? []) if (isPageNode(child)) eachNode(child, visit);
+  if (node.row) eachNode(node.row, visit);
+}
+
+/** A reported path's own name: `bot.data("week").best` is "best", `row.title` "title", `bot.data("top")` "top". */
+function pathName(path: string): string {
+  const trimmed = path.replace(/(\[\d+\])+$/, "");
+  const whole = /^bot\.data\("([^"]*)"\)$/.exec(trimmed);
+  if (whole) return whole[1]!;
+  return /\.([^.[\]]+)$/.exec(trimmed)?.[1] ?? trimmed;
+}
+
+/**
+ * The name the owner sees a missing value under: the label (or title) of the part of the page that shows it, as
+ * written in the page; else the field's own name. `path` is what the page reported (`bot.data("week").best`).
+ */
+export function fieldLabel(tree: PageTree, path: string): string {
+  let found: string | null = null;
+  eachNode(tree.root, (node) => {
+    if (found !== null || !shownValues(node).some((value) => describeValue(value, tree) === path)) return;
+    found = literal(node.p?.label) ?? literal(node.p?.title);
+  });
+  return found ?? pathName(path);
+}
+
+/**
+ * The columns of a page's tables that are empty in every row shown: a column the bot's data has no field for. A table
+ * with no rows says nothing either way. `data`: the answers so far, by `tree.data` index.
+ */
+export function emptyColumns(tree: PageTree, data: ReadonlyMap<number, unknown>): string[] {
+  const results: unknown[] = [];
+  for (const [index, value] of data) results[index] = value;
+  const out: string[] = [];
+  eachNode(tree.root, (node) => {
+    const of = node.p?.of, columns = node.p?.columns;
+    if (node.t !== "Table" || !of || !("data" in of) || !data.has(of.data) || !columns || !("lit" in columns) || !Array.isArray(columns.lit)) return;
+    const all = resolveValue(of, { data: results });
+    const limit = node.p?.limit && "lit" in node.p.limit && typeof node.p.limit.lit === "number" && Number.isFinite(node.p.limit.lit) ? Math.floor(node.p.limit.lit) : PAGE_LIMITS.rowsDefault;
+    const rows = Array.isArray(all) ? all.slice(0, Math.min(PAGE_LIMITS.rows, Math.max(1, limit))) : [];
+    if (!rows.length) return;
+    for (const entry of columns.lit) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const column = entry as Record<string, unknown>;
+      const key = column["key"], named = column["label"];
+      if (typeof key !== "string") continue;
+      const path = keyPath(key);
+      if (!rows.every((row) => resolvePath(row, path) === undefined)) continue;
+      const label = typeof named === "string" && named.trim() ? named.trim() : key;
+      if (!out.includes(label)) out.push(label);
+    }
+  });
+  return out;
+}
+
+/** One list of things to fix, each once: the pages' own (in the order given), then the checker's warnings. */
+export function fixList(found: readonly Fix[], warnings: readonly string[]): Fix[] {
+  const out: Fix[] = [];
+  const seen = new Set<string>();
+  for (const fix of [...found, ...warnings.map((text): Fix => ({ kind: "note", text }))]) {
+    const key = fix.kind === "note" ? `note\n${fix.text}` : `${fix.kind}\n${fix.page}\n${fix.label}`;
+    if (seen.has(key) || (fix.kind === "note" && !fix.text.trim())) continue;
+    seen.add(key);
+    out.push(fix);
+  }
+  return out;
+}
+
+/** A thing to fix as it is said: the page it is on (null for the checker's), and what is wrong. */
+export function fixWords(fix: Fix, bot: string, t: Translate): { page: string | null; text: string } {
+  if (fix.kind === "note") return { page: null, text: fix.text };
+  return {
+    page: t("{page}.", { page: fix.page }),
+    text: fix.kind === "column"
+      ? t("The \"{column}\" column is empty. {bot} doesn't keep track of it yet.", { column: fix.label, bot })
+      : t("\"{field}\" is empty. {bot} doesn't keep track of it yet.", { field: fix.label, bot }),
+  };
+}
+
+/** The line above the page: how many there are. */
+export function fixCount(count: number, t: Translate): string {
+  return count === 1 ? t("1 thing to fix on this dashboard.") : t("{count} things to fix on this dashboard.", { count });
+}
+
+/** What the app sends to camel-builder for a bot: said to it by name, as the person would. */
+const toBuilder = (bot: string, lines: readonly string[]) => `@${bot} ${lines.join("\n")}`;
+
+/** "Ask camel-builder to fix", on the things to fix: the list, one a line. */
+export function fixAsk(bot: string, fixes: readonly Fix[], t: Translate): string {
+  return toBuilder(bot, [t("Fix these on {bot}'s dashboard:", { bot }), ...fixes.map((fix) => {
+    const words = fixWords(fix, bot, t);
+    return words.page ? `${words.page} ${words.text}` : words.text;
+  })]);
+}
+
+/** "Ask camel-builder to fix", when the dashboard can't be shown: the problem, as it was reported. */
+export function brokenAsk(bot: string, details: readonly string[], t: Translate): string {
+  return toBuilder(bot, [t("The dashboard can't be shown. Fix this:"), ...details]);
+}
+
+/** "Suggest some pages". */
+export const suggestAsk = (bot: string, t: Translate): string => toBuilder(bot, [t("Suggest three pages for {bot}'s dashboard.", { bot })]);
+
+/** A page idea's chip. An idea is a whole sentence of its own ("Show who invited the most people"), so it follows. */
+export const ideaAsk = (bot: string, idea: string, t: Translate): string => toBuilder(bot, [t("Add a page to {bot}'s dashboard. {idea}", { bot, idea })]);
+
+/** What "Add a page" and "Something else" start the message box with, for the person to finish. */
+export const addPageStart = (bot: string, t: Translate): string => `${t("Add a page to {bot}'s dashboard that", { bot })} `;
