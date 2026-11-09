@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { BotManifest, ScheduleEvent } from "../types.ts";
 import { HostError } from "../discord/index.ts";
-import { transaction } from "../db.ts";
+import { retrying, transaction } from "../db.ts";
 import { resumeSchedules } from "../ops/schedule-pauses.ts";
 import { nextCron, parseCron } from "./cron.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -15,6 +15,13 @@ export const SCHEDULE_LIMITS = Object.freeze({
   dataBytes: 4_096,
   /** A claimed alarm the owner has not taken yet is claimable again after this, up to `alarmAttempts` claims in all. */
   alarmLeaseMs: 30_000, alarmAttempts: 10,
+  /**
+   * An alarm whose handler failed on the platform's side (`retry`) fires again after 2, 4, 8 and 16 minutes: 5 runs in
+   * all over 30 minutes, then it is dropped. Counted in `attempts`, which counts claims: a claim whose lease lapsed
+   * before its owner took it (`alarmLeaseMs`) uses one of the 5 and doubles the next wait, so such an alarm gets fewer
+   * runs, never more. Counting runs apart needs a column of their own.
+   */
+  alarmRetries: 5, alarmRetryMs: 120_000,
 });
 
 /** Server storage gets room for 50 schedules of each kind per installed server, still counted per bot. */
@@ -75,12 +82,18 @@ export function scheduleData(data: unknown): string | null {
   let json: string | undefined;
   try { json = JSON.stringify(data); } catch {}
   if (json === undefined) throw new HostError("A schedule's data is JSON");
+  // Postgres keeps no NUL in jsonb: said here, to the bot, not as its refusal of our statement.
+  let nul = false;
+  JSON.parse(json, (key, value) => { if (key.includes("\0") || (typeof value === "string" && value.includes("\0"))) nul = true; return value; });
+  if (nul) throw new HostError("A schedule's data can't hold a NUL character (\\u0000): take it out of its text");
   if (Buffer.byteLength(json) > SCHEDULE_LIMITS.dataBytes) throw new HostError(`A schedule's data is ${SCHEDULE_LIMITS.dataBytes} bytes of JSON at most`);
   return json;
 }
 
 export function checkName(name: unknown): asserts name is string {
   if (typeof name !== "string" || !name || name.length > SCHEDULE_LIMITS.nameLength) throw new HostError(`A schedule's name is 1-${SCHEDULE_LIMITS.nameLength} characters`);
+  // Postgres keeps no NUL in text.
+  if (name.includes("\0")) throw new HostError("A schedule's name can't hold a NUL character (\\u0000)");
 }
 
 /** The schedules and alarms one claim takes at most. */
@@ -105,8 +118,10 @@ export const next = (schedule: Spec, after = new Date()) => schedule.cron !== nu
  * The row goes once the handler has run (`done`), so an owner that dies mid-handler leaves it for the inbox's retry of
  * the same claim. When the event never reached its owner, the inbox retries it, and the lease lapses and the alarm is
  * claimed again, up to `alarmAttempts` times; it is then dropped. As with a repeating schedule, a handler that ran and
- * failed is not retried. Alarms due while no node ran fire when one is back, late: the event carries both
- * `scheduledAt` and `firedAt`.
+ * failed in the bot's own code (or out of CPU, time or memory) is not retried: the alarm is gone. One that failed on the
+ * platform's side (the sandbox or host, Postgres refusing a host call's statement of ours) is kept and fires again,
+ * `alarmRetries` runs in all (`retry`). Alarms due while no node ran fire when one is back, late: the event carries
+ * both `scheduledAt` and `firedAt`.
  *
  * A bot on its own Discord app that can't be used (Discord refused its token: needs_token; disabled; deleted) is not
  * dispatched to at all: its repeating schedules skip their times, and its alarms wait, until the app is ready again
@@ -268,6 +283,44 @@ export class Schedules {
   async done(event: ScheduleEvent): Promise<void> {
     if (!event.once) return;
     await this.db.query("delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4", [event.bot, event.name, event.claim ?? null, event.guild]);
+  }
+
+  /**
+   * After a taken alarm's handler failed on the platform's side (the sandbox or host, Postgres refusing a statement of
+   * ours), not in the bot's own code: keep it, to fire again after `alarmRetryMs`, doubled each time. Deleting it lost
+   * the alarm, and a chain that sets its next alarm in its handler ended there (2026-11-09: 56 events on 21 bots, a
+   * deploy's key change). The handler runs again in full, so what it did before failing is done twice. At
+   * `alarmRetries` attempts it is dropped, as one given up on is (`alarm_dropped`). `attempts` counts claims, so a
+   * claim never taken counts as a run here (SCHEDULE_LIMITS.alarmRetries). Nothing for one replaced or cancelled
+   * meanwhile. Whether it was kept.
+   *
+   * Its statements are asked again when the connection was lost (`retrying`), as this often runs while Postgres is the
+   * trouble: left as it was, the row stays taken, and is dropped an hour on. Each is safe twice: they match on the
+   * claim, which the first clears or deletes (then the alarm is kept or gone already, and this says not kept).
+   */
+  async retry(event: ScheduleEvent): Promise<boolean> {
+    if (!event.once) return false;
+    const { rows: [kept] } = await retrying(() => this.db.query<{ next_at: Date }>(`
+      update bot_schedules set claim = null, taken_at = null, next_at = now() + make_interval(secs => $5 * power(2, attempts - 1) / 1000.0)
+      where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 and attempts < $6 returning next_at`,
+      [event.bot, event.name, event.claim ?? null, event.guild, SCHEDULE_LIMITS.alarmRetryMs, SCHEDULE_LIMITS.alarmRetries]));
+    if (kept) {
+      console.log(JSON.stringify({ type: "alarm_retry", bot: event.bot, name: event.name, nextAt: kept.next_at.toISOString() }));
+      this.onSet?.(kept.next_at);
+      return true;
+    }
+    // Deleted and recorded in one statement: asked twice, the second finds no row and records nothing.
+    const { rows: [dropped] } = await retrying(() => this.db.query<{ attempts: number; fire_at: Date }>(`
+      with dropped as (
+        delete from bot_schedules where bot = $1 and name = $2 and source = 'alarm' and claim = $3 and guild is not distinct from $4 returning attempts, fire_at
+      ), recorded as (
+        insert into ops_events (kind, subject, detail)
+        select 'alarm_dropped', $1, jsonb_build_object('name', $2::text, 'attempts', attempts, 'failed', true, 'scheduledAt', fire_at) from dropped
+      )
+      select attempts, fire_at from dropped`, [event.bot, event.name, event.claim ?? null, event.guild]));
+    if (!dropped) return false;
+    console.error(JSON.stringify({ type: "alarm_dropped", bot: event.bot, name: event.name, attempts: dropped.attempts, failed: true, scheduledAt: dropped.fire_at.toISOString() }));
+    return false;
   }
 
   /** How long until the next schedule or alarm is due, in ms (0 when one is), by the database's clock; null when none is set. */
