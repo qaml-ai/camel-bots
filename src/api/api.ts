@@ -1391,6 +1391,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/next-steps", async (_request, params, context) => ok(S.NextSteps, await bots.nextSteps((await worked(context, params)).bot)));
   route("GET", "/api/bots/:id/reach", async (_request, params, context) => ok(S.BotReach, await bots.reach(signedIn(context).user.id, params.id)));
   route("GET", "/api/bots/:id/changes", async (_request, params, context) => ok(S.BotChanges, await bots.changes((await worked(context, params)).bot)));
+  route("GET", "/api/bots/:id/history", async (request, params, context) =>
+    ok(S.BotHistory, await bots.history(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("cursor") ?? undefined)));
 
   // Shared bots (src/api/sharing.ts): its owner shares it and invites people with a link; they and its owner keep their
   // own camel-builder chats, and its manager agent writes its code (src/api/bot-managers.ts).
@@ -1806,6 +1808,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/bots/{id}/invites", summary: "Invite one Discord username (its owner): a one-use link, returned only here. Replaces only that username's pending invite; the first join shares the bot. 403 owner_only for a collaborator", body: S.BotInviteInput, response: S.BotInvite, status: 201 },
   { method: "DELETE", path: "/api/bots/{id}/invites/{invite}", summary: "Cancel one pending invite (its owner): other invites and people who joined stay. 404 for no such pending invite. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "DELETE", path: "/api/bots/{id}/collaborators/{user}", summary: "Remove a collaborator (its owner), or leave the bot (a collaborator, as themselves). 403 owner_only for a collaborator removing someone else; 404 when they don't work on it", status: 204 },
+  { method: "GET", path: "/api/bots/{id}/history", summary: "Who changed what on the bot, newest first, 50 at a time (?cursor for older ones), kept 90 days: who (display name, @username, picture; never an id), how and what, with names for servers, channels and editors. For its owner and editors; an editor sees neither the owner's invites nor secret names", query: { cursor: "The previous page's nextCursor" }, response: S.BotHistory },
   { method: "GET", path: "/api/bots/{id}/activity", summary: "A shared bot's activity: who asked its manager agent for what, newest first, with each brief's status and the manager agent's one-line summary; never anyone's words or brief. For its owner and collaborators", response: S.BotActivity },
   { method: "GET", path: "/api/bot-invites/{token}", summary: "Preview a named invite for the signed-in person: ok, joined, yours, not_for_you, used or ended (always 200). A username mismatch reveals no bot or owner details", response: S.BotInvitation },
   { method: "POST", path: "/api/bot-invites/{token}/join", summary: "Join once as the named Discord username; the first join shares the bot. Current editors and the owner change nothing. 404 for an ended invite, 410 for a used invite, 403 for a different username", response: S.BotSharing },

@@ -6,7 +6,7 @@ import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
   creatorMeSchema, creatorCodeCheckSchema, creditsTodaySchema, referralInviteSchema, ApplyCreator, AddCreatorVideo, OpsCreator,
-  activitySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
+  activitySchema, botHistorySchema, appCheckSchema, AppErrorReport, CommunityCardAction, appGuildSchema, AppPatch, discordAppSchema, botFileSchema, botSchema, BotPatch, SafetyLimits, builderBudgetSchema, builderFileSchema, builderSessionSchema, builderStateSchema, channelSchema, checkSchema, emailCodeSentSchema, fileContentSchema, guildSchema, nextStepsSchema, helloSchema, helloResultSchema, HelloAction, HelpRequest, helpSentSchema, logSchema, camelBotSchema,
   templateStartSchema, templateStartedSchema, ideaSchema, ideaStartedSchema, meSchema, NewBot, StartIdea, PreviewRequest, previewFileSchema, previewQueryResultSchema, previewRunSchema, previewTablesSchema, previewRunsSchema, voiceTestSchema, VoiceTestOptions, previewScheduleSchema, ProfilePatch, serverBotsSchema, serverIdentitySchema, serverProfileSchema, botSecretSchema, botSecretsSchema, tokenRequestAnswerSchema, tokenRequestSchema, versionSchema, previewServerSchema,
 } from "./types";
 
@@ -38,6 +38,7 @@ export type Contract = [
   Check<Fits<S["HelloResult"], z.input<typeof helloResultSchema>>>,
   Check<Fits<{ action: HelloAction }, S["HelloEvent"]>>,
   Check<Fits<S["Bot"], z.input<typeof botSchema>>>,
+  Check<Fits<S["BotHistory"], z.input<typeof botHistorySchema>>>,
   Check<Fits<S["FileEntry"], z.input<typeof botFileSchema>>>,
   Check<Fits<S["FileContent"], z.input<typeof fileContentSchema>>>,
   Check<Fits<S["CheckResult"], z.input<typeof checkSchema>>>,

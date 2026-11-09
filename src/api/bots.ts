@@ -28,10 +28,10 @@ import { SECRET_LIMITS, SecretError, type BotSecrets, type SecretListing } from 
 import { appHealth, avatarUrl } from "./apps.ts";
 import { CamelBot } from "./camel-bot.ts";
 import { reach, type Draft, type Drafts } from "./drafts.ts";
-import { fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
+import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
-import { ownerOnly, workedBy, type BotRole } from "./sharing.ts";
+import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
 import { helloChannelOf } from "./first-users.ts";
@@ -1022,6 +1022,17 @@ export class Bots {
     if (declaration.version !== patch.schemaVersion || !Object.values(declaration.schema).some(isPickerField)) return;
     const stored = patch.resetAll ? {} : await new BotConfig(this.deps.db).stored(bot, "live", guild);
     await this.checkConfigTargets(bot, guild, declaration.schema, patch.values, stored, detailed);
+  }
+
+  /**
+   * Who changed what on the bot, newest first, a page at a time (src/api/bot-changes.ts, botHistory): for its owner and
+   * its editors (404 for anyone else, as the bot's other reads).
+   */
+  async history(user: string, bot: string, cursor?: string) {
+    if (cursor !== undefined && !/^\d{1,18}$/.test(cursor)) throw badRequest("cursor: the previous page's nextCursor");
+    const access = await botAccess(this.deps.db, user, bot);
+    if (!access) throw notFound("No such bot");
+    return botHistory(this.deps.db, user, access, { cursor });
   }
 
   /** Record a change to the bot made outside these methods (its webhooks, its own app's settings): src/api/bot-changes.ts. */

@@ -118,6 +118,8 @@ export interface Api {
   removeCollaborator(id: string, user: string): Promise<void>;
   /** Who asked its manager agent for what (a shared bot): never anyone's words. */
   botActivity(id: string): Promise<import("./types").BotActivity>;
+  /** Who changed what on it, newest first, 50 at a time (`cursor`: the last page's nextCursor). Its owner and editors. */
+  botHistory(id: string, cursor?: string): Promise<import("./types").BotHistory>;
   invitation(token: string): Promise<import("./types").BotInvitation>;
   joinBot(token: string): Promise<import("./types").BotSharing>;
   webhooks(id: string): Promise<Array<{ name: string; url: string }>>;

@@ -159,6 +159,13 @@ sent each, and the bot's Activity shows them); a preview's settings; Discord-sid
 channel deleted, an app's role). A row is written after the change and never fails it (a failed write is a
 `bot_change_failed` log line).
 
+Its owner and editors see it too: the Editors tab's last row, "See who changed what", opens it in a modal
+(web/src/pages/discord/bot/history.tsx), from `GET /api/bots/:id/history` (`botHistory`): newest first, 50 a page, in
+words ("Sam renamed it from screener to raided"). It names people by display name, @username and picture, and servers,
+channels and editors by name, never by id; a setting by the live version's label. It leaves out a code's hash, invite and
+app ids, a secret's hosts, rows another row already says (the first join's `shared`, the last editor's `unshared`) and
+start-up's cleanup of empty shares. An editor doesn't see the owner's invites or secret names.
+
 ## Where the data comes from
 
 Most of it is the product's own tables: `users`, `app_bots`, `discord_bots`, `discord_apps`, `bot_events`, `event_inbox`,
