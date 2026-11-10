@@ -22,8 +22,8 @@ test("the header: who it is, how it's doing, Build, and Publish changes once the
   await expect(header).not.toContainText("Up to date");
   await expect(header).not.toContainText("Unpublished changes");
   await expect(page.getByRole("button", { name: "Publish changes" })).toHaveCount(0);
-  // No Build | Dashboard tabs: the page is the dashboard.
-  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Page", "Channels", "Settings"]);
+  // The bot's pages are one tab, Dashboard (once "Page").
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Dashboard", "Channels", "Settings", "Editors"]);
   await expect(page.getByText("Last 24 hours")).toBeVisible();
   // 14 seeded, and the mock's live traffic may add some.
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
@@ -596,7 +596,7 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await expect(page.getByRole("tabpanel").getByLabel("Name", { exact: true })).toHaveValue("quizzy");
   // A single version: no Versions tab.
   await page.goto("/bots/bot_penny?fast");
-  await expect(page.getByRole("tab")).toHaveText(["Activity", "Page", "Channels", "Settings"]);
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Dashboard", "Channels", "Settings", "Editors"]);
 });
 
 test("Add to a channel: when a server's channels don't load, it says why and what to do", async ({ page }) => {
