@@ -42,8 +42,9 @@ export function ViewAs({ value, onChange, me, className }: { value: PageAs; onCh
   const named = value === "owner" ? t("View as you, the owner") : value === "admin" ? t("View as a server admin") : t("View as Sam, a member");
   const choices: Array<[PageAs, string]> = [["owner", t("You, the owner")], ["admin", t("You, as a server admin")], ["member", t("Sam, a member")]];
   return <DropdownMenu>
+    {/* Its focus ring is an outline, which the shared trigger hides after a click: the ring is the keyboard's. */}
     <DropdownMenuTrigger aria-label={named} className={cn(
-      "inline-flex h-8 flex-none items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground outline-none hover:bg-white/6 focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-white/6 max-sm:h-10 max-sm:gap-1 max-sm:px-1.5",
+      "inline-flex h-8 flex-none items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/6 max-sm:h-10 max-sm:gap-1 max-sm:px-1.5",
       className,
     )}>
       <span className="max-sm:hidden">{t("View as")}</span>

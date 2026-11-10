@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * A bot's dashboard at full size, for its owner (/bots/$botId/dashboard), against the mock's example pages: what is
@@ -9,6 +9,8 @@ import { expect, test, type Page } from "@playwright/test";
 const open = (page: Page, extra = "", bot = "bot_mochi", mock = "seeded") => page.goto(`/bots/${bot}/dashboard?mock=${mock}&fast${extra}`);
 /** A page in the frame's list. */
 const inList = (page: Page, title: string) => page.getByRole("navigation").getByRole("button", { name: title });
+/** How a control draws its focus just now: its outline's style, and its shadow (a ring drawn as one). */
+const focusRing = (control: Locator) => control.evaluate(el => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow]);
 const COZY_CORNER = "900000000000000001";
 const DICE_GOBLINS = "900000000000000002";
 /** A choice of the role setting in the open page's Settings form: each server has its own roles. */
@@ -146,7 +148,11 @@ test("View as: a member sees only the members' pages, an admin the admins' too, 
   await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
   const bar = page.getByRole("status").filter({ hasText: "Viewing as" });
   await expect(bar).toHaveText(/Viewing as Sam, a member\. Admin pages are hidden\./);
-  await expect(page.getByRole("button", { name: "View as Sam, a member", exact: true })).toBeVisible();
+  const asSam = page.getByRole("button", { name: "View as Sam, a member", exact: true });
+  await expect(asSam).toBeVisible();
+  // The menu hands focus back to its button, and after a click the button shows no ring: a ring is the keyboard's.
+  await expect(asSam).toBeFocused();
+  expect(await focusRing(asSam)).toEqual(["none", "none"]);
   // The admins' pages are gone from the list, and the open one gives way to the first a member has.
   await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
   await expect(inList(page, "Tickets")).toHaveCount(0);
@@ -212,5 +218,8 @@ test("dark mode and keyboard: the controls reach focus and take Enter", async ({
   // The menu moves its focus a moment after the key, so Enter waits for it.
   await expect(page.getByRole("menuitemradio", { name: "You, as a server admin" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "View as a server admin", exact: true })).toBeVisible();
+  const asAdmin = page.getByRole("button", { name: "View as a server admin", exact: true });
+  await expect(asAdmin).toBeFocused();
+  // Picked from the keyboard, the button shows its ring.
+  expect((await focusRing(asAdmin))[0]).toBe("solid");
 });
