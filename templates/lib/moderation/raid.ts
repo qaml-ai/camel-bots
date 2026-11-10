@@ -9,12 +9,12 @@
 import type { Ctx, Embed, InteractionEvent, MemberEvent, Row } from "camel-bots";
 import { COLORS, privately, type Events } from "../core/index.ts";
 import { BREAKER, RAID } from "./config.ts";
-import { CARD, RAID_TEXT, REPLY } from "./copy.ts";
+import { RAID_TEXT, REPLY } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { hasLinkOrMention, letterCount, youngerThan } from "./checks.ts";
 import { exempt, mayDo } from "./exempt.ts";
 import { auditReason, byChannel, deleteMessages, removeMember } from "./act.ts";
-import { alertsChannel, pingLine, nameOf } from "./cases.ts";
+import { alertsChannel, pingLine } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import type { Caught } from "./respond.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -226,10 +226,13 @@ function raidCard(row: RaidRow, options: { ended?: string; waiting?: number } = 
 /** Edit the raid card within 10 seconds (one edit for a burst of changes). */
 const editSoon = (core: ModCore, guild: string, id: number) => core.timers.set({ guild, kind: "raidcard", key: String(id), when: RAID.editMs, sooner: true });
 
+/** How a raid that is over ended, as its card says it: by itself, as not a raid, or ended by someone (a person, or a module by its name). */
+const endedLine = (row: RaidRow) => row.state === "quiet" ? RAID_TEXT.endedQuiet : row.state === "not" ? RAID_TEXT.notRaid(`<@${row.by}>`) : RAID_TEXT.ended(/^\d+$/.test(row.by) ? `<@${row.by}>` : row.by);
+
 export async function editCard(ctx: Ctx, core: ModCore, guild: string, id: number): Promise<void> {
   const row = await raidRow(ctx, guild, id);
   if (!row?.card_id) return;
-  const ended = row.state === "on" ? undefined : row.state === "quiet" ? RAID_TEXT.endedQuiet : row.state === "not" ? RAID_TEXT.notRaid(`<@${row.by}>`) : RAID_TEXT.ended(/^\d+$/.test(row.by) ? `<@${row.by}>` : row.by);
+  const ended = row.state === "on" ? undefined : endedLine(row);
   const waiting = row.state === "on" ? await core.queue.pending(guild, "timeout") : 0;
   try { await ctx.discord.edit(row.card_id, raidCard(row, { ended, waiting }), row.card_channel); } catch (error) { console.log(`[moderation] couldn't edit the raid card: ${(error as Error).message}`); }
 }
@@ -247,7 +250,7 @@ async function raidFor(ctx: Ctx, core: ModCore, guild: string, by: Actor, id: nu
 export async function endRaid(ctx: Ctx, core: ModCore, guild: string, by: Actor, id: number, not = false): Promise<Result> {
   const row = await raidFor(ctx, core, guild, by, id);
   if ("ok" in row) return row;
-  if (row.state !== "on") return refuse("handled", CARD.already(nameOf(row.by)));
+  if (row.state !== "on") return refuse("handled", endedLine(row));
   await core.raid.end(guild, by.id);
   if (not) {
     await ctx.sql.exec("update moderation_raids set state = 'not', by = ? where guild_id = ? and raid_id = ?", by.id, guild, id);

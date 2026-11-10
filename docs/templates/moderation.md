@@ -801,7 +801,8 @@ card's **What else to do** says how to lock by hand.
 - **What else to do**: "Pause invites in Discord too. It's in Server Settings > Safety Setup." Also: "To stop
   everyone posting for a while, lock channels by hand."
 - Row 1: **End raid mode** · **It's not a raid** (ends raid mode, lifts the holds and the raid timeouts, and doesn't
-  call a raid again in this server for 1 hour unless the signs are twice the line).
+  call a raid again in this server for 1 hour unless the signs are twice the line). Asked for a raid that is already
+  over, either one answers with how it ended, in the line the card shows.
 - Row 2: **Ban the 9 spam accounts** (danger; confirm "Ban 9 accounts and delete their messages from the last day?"
   **Ban them** / **Cancel**); queued at the paced rate (15 per 10 minutes, under camel's 20); the card counts "Banned
   9 of 9."

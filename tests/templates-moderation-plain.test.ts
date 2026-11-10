@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, ALERTS, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, HOUR, jobs, message, MODERATOR, newAccount, ok, pastStrike,
-  replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake, type Person, type Sent,
+  A, ADA, ALERTS, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount, ok,
+  pastStrike, replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
 
 // ── The tool: the plain functions, reachable from an event with no press ──
@@ -739,7 +739,7 @@ test("banRaiders and endRaid: only staff, only this server's raid; Ban takes the
     assert.equal(card.embeds?.[0]?.color, GREY);
     assert.equal(field(card, "Raid mode"), "Ended by <@300000000000000001>.");
     assert.deepEqual(card.components, []);
-    assert.deepEqual((await plain(rig, "endRaid", { raid: raidId })).answer, { ok: false, why: "handled", text: "Already handled by 300000000000000001." });
+    assert.deepEqual((await plain(rig, "endRaid", { raid: raidId })).answer, { ok: false, why: "handled", text: "Ended by <@300000000000000001>." });
   } finally { rig.close(); }
 });
 
@@ -760,4 +760,41 @@ test("endRaid, it's not a raid: the holds and the raiders' timeouts are lifted; 
     assert.ok(logged(not.run, "couldn't edit the raid card"), "said in the bot's log");
     assert.deepEqual((await plain(rig, "endRaid", { raid: raidId })).answer.why, "handled");
   } finally { rig.close(); }
+});
+
+test("endRaid on a raid that is already over answers with the line its card shows: ended by someone, said not to be a raid, or ended by itself", { skip, timeout: 180_000 }, async () => {
+  const files = await filesWithTool();
+  /** Core's raid mode runs out, and its timer ends it with nobody asking. */
+  const runsOut = async (rig: TemplateRig): Promise<Run> => {
+    const stored = JSON.parse(rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'core.raid'", IDS.guildA)[0]!.value) as { on: { until: number } };
+    stored.on.until = Date.now() - 1_000;
+    rig.exec("update core_settings set value = ? where guild = ? and module = 'core.raid'", JSON.stringify(stored), IDS.guildA);
+    const [run] = await fireTimers(rig, "raid");
+    assert.ok(run, "core's alarm wasn't set");
+    ok(run);
+    return run;
+  };
+  const over: Array<[state: string, line: string, end: (rig: TemplateRig, raid: number) => Promise<Run>]> = [
+    ["ended", "Ended by <@300000000000000001>.", async (rig, raid) => (await plain(rig, "endRaid", { raid })).run],
+    ["not", "<@300000000000000001> said it's not a raid. The holds and timeouts are lifted.", async (rig, raid) => (await plain(rig, "endRaid", { raid, not: true })).run],
+    ["quiet", "It ended by itself, 15 minutes after the last sign.", runsOut],
+  ];
+  for (const [state, line, end] of over) {
+    const { rig, raidId } = await raidByJoins(files);
+    try {
+      const cardId = raidRow(rig).card_id;
+      assert.ok(cardId);
+      const run = await end(rig, raidId);
+      assert.equal(raidRow(rig).state, state);
+      const card = calls(run, "edit").filter(call => call.args[1] === cardId).at(-1)?.args[2] as Sent | undefined;
+      assert.equal(field(card, "Raid mode"), line, "what the raid card says");
+      // Asked again, either way: the same line, and nothing is done.
+      for (const not of [false, true]) {
+        const again = await plain(rig, "endRaid", { raid: raidId, not });
+        assert.deepEqual(again.answer, { ok: false, why: "handled", text: line });
+        assert.deepEqual(calls(again.run, "edit"), []);
+      }
+      assert.equal(raidRow(rig).state, state);
+    } finally { rig.close(); }
+  }
 });
