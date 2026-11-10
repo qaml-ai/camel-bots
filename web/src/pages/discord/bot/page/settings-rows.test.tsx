@@ -166,8 +166,14 @@ describe("the rows", () => {
   });
   it("says so when a bot has no settings", () => {
     const out = draw(view({}, { schema: {} }));
-    expect(out).toContain("No settings here yet.");
+    expect(out).toContain('<p class="dash-sub">No settings yet.</p>');
+    expect(out).not.toContain("Ask camel-builder");
     expect(out).not.toContain("dash-setting-card");
+  });
+  it("tells the owner how to get one, in the bot's draft", () => {
+    const out = draw(view({}, { schema: {} }), NO_DRAFT, { preview: true });
+    expect(out).toContain('<p class="dash-sub">No settings yet.</p><p class="dash-sub">Ask camel-builder to add one.</p>');
+    expect(draw(view(), NO_DRAFT, { preview: true })).not.toContain("Ask camel-builder");
   });
 });
 

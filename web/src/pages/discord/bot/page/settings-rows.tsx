@@ -79,7 +79,7 @@ export function SettingsRows({ bot, preview, data: latest, onStateChange, onSave
     : save.error instanceof ApiError && save.error.code === "config_conflict" ? { kind: "conflict" } : { kind: "other", text: errorText(save.error) };
 
   return <SettingsView formId={formId} idBase={idBase} data={data} draft={draft} saving={save.isPending} failure={failure} asking={asking}
-    targetsFor={targets.forOption} botName={botName} serverName={serverName}
+    targetsFor={targets.forOption} botName={botName} serverName={serverName} preview={preview}
     onEdit={(key, raw, settle) => { dispatch({ type: "edit", latest, key, raw, settle }); save.reset(); }}
     onLeave={key => dispatch({ type: "leave", latest, key })}
     onResetRow={(key, byKeyboard) => {
@@ -126,12 +126,14 @@ function timeIn(timeZone: string): string {
  * Settings as it looks for a draft: everything SettingsRows shows, with nothing of its own to remember, so a test can
  * draw any state of it.
  */
-export function SettingsView({ formId, idBase, data, draft, saving, failure, asking, targetsFor, botName, serverName, onEdit, onLeave, onResetRow, onResetEdits, onSave, onLoadAgain, onAskResetAll, onResetAll }: {
+export function SettingsView({ formId, idBase, data, draft, saving, failure, asking, targetsFor, botName, serverName, preview, onEdit, onLeave, onResetRow, onResetEdits, onSave, onLoadAgain, onAskResetAll, onResetAll }: {
   formId: string; idBase: string; data: BotConfigView; draft: SettingsDraft; saving: boolean; failure: SettingsFailure | null;
   /** The "Use bot defaults for all settings" window is open. */
   asking: boolean;
   targetsFor: (option: ConfigOption) => PickerTargets;
   botName?: string; serverName?: string;
+  /** The bot's draft, where its owner looks: a bot with no settings also says how to get one. */
+  preview?: boolean;
   /** `settle`: a choice, whole at once; typed text settles when its field is left (`onLeave`). */
   onEdit: (key: string, raw: ConfigEdit, settle: boolean) => void;
   onLeave: (key: string) => void;
@@ -242,7 +244,10 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
         {failed && !dirty ? <p className="dash-setting-problem" role="alert">{failed}</p> : null}
         {failure?.kind === "conflict" && !dirty ? <button type="button" className="dash-setting-reset dash-focus" onClick={onLoadAgain}>{t("Load again")}</button> : null}
       </div> : null}
-    </fieldset> : <p className="dash-sub">{t("No settings here yet.")}</p>}
+    </fieldset> : <div className="dash-settings-none">
+      <p className="dash-sub">{t("No settings yet.")}</p>
+      {preview ? <p className="dash-sub">{t("Ask camel-builder to add one.")}</p> : null}
+    </div>}
     {dirty ? <UnsavedBar form={formId} saving={saving} alert={alert} again={failure?.kind === "conflict" ? { label: t("Load again"), run: onLoadAgain } : undefined} onReset={onResetEdits} /> : null}
     {asking ? <ConfirmWindow title={t("Use bot defaults for all settings")} text={t("Every setting here goes back to the bot's default. This can't be undone.")}
       action={t("Use bot defaults")} cancel={t("Cancel")} tone="danger" onConfirm={onResetAll} onCancel={() => onAskResetAll(false)} /> : null}

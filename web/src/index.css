@@ -962,6 +962,8 @@
   .dash-settings { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .dash-head + .dash-settings > .dash-settings-lead { margin-top: -16px; padding-bottom: 4px; }
   .dash-settings-set { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  /* A bot with no settings: its one or two lines stay together. */
+  .dash-settings-none { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .dash-settings-part { min-width: 0; }
   .dash-settings-group {
     margin-bottom: 8px;
