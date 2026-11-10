@@ -161,7 +161,8 @@ test("preview_ui compiles the open draft, prunes each persona and only reads pre
     assert.equal(who.preview, true);
     assert.equal(who.rows.length, 1);
     assert.equal(who.rows[0].value, "preview row");
-    // The test server is the owner's own: its manager is the owner with a manager's rights, and its member is Sam.
+    // The test server is the owner's own: its manager is the owner with a manager's rights, and its member is someone
+    // else (the test server's Sam: tests/page-api.test.ts checks the name).
     assert.equal(who.user === ANA.id, as !== "member");
     assert.match(result.dataErrors[0].message, /data handlers only read/);
     if (as !== "owner") assert.doesNotMatch(reply.text, /owner-only-value|"secret"/);
