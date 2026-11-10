@@ -16,7 +16,7 @@
  */
 import ts from "typescript";
 import {
-  PAGE_KIT, PAGE_LIMITS, PAGE_TREE_VERSION, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
+  PAGE_KIT, PAGE_LIMITS, PAGE_TREE_VERSION, isPageNode, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
   type PagePath, type PageProp, type PageRefresh, type PageTree, type PageValue,
 } from "./tree.ts";
 
@@ -71,8 +71,11 @@ interface PropRule {
   /** A `literal` that is fixed words: what to say when it is written as a value from data or the row. */
   fixed?: string;
 }
-/** What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template. */
-type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table";
+/**
+ * What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template, or
+ * a Button's window (what it asks before it acts).
+ */
+type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table" | "window";
 
 const ACCESSES = ["owner", "guildAdmin", "member"] as const;
 const REFRESHES = ["live", "off"] as const;
@@ -179,6 +182,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     props: {
       tone: { form: "literal", check: oneOf("tone", TONES) }, size: { form: "literal", check: oneOf("size", SIZES) }, format: FORMAT_RULE,
       quote: { form: "bare", write: "<Text quote>", kit: true },
+      title: { form: "bare", write: "<Text title>", kit: true },
     },
   },
   Stat: {
@@ -229,7 +233,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     },
   },
   Button: {
-    children: "none",
+    children: "window",
     props: {
       action: { form: "method", required: true },
       label: { form: "literal", required: true, check: textOf("label") },
@@ -280,6 +284,11 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
 
 /** The parts kit 2 added: an old tab draws nothing for one, and the tree that holds one says `kit: 2`. */
 const KIT_PARTS: ReadonlySet<Component> = new Set<Component>(["Person", "Tag", "DiscordLink"]);
+/** What a Button's window may hold, and how much: Discord's own windows ask for five things at most. */
+const WINDOW_PARTS: ReadonlySet<Component> = new Set<Component>(["Field", "Person", "Text"]);
+const WINDOW_PART_LIMIT = 8;
+const TEXT_FIELD_MAX = 4000;
+const TITLE_PLACE = "title is for a Text inside a Button, or first in a Window. It is the window's title. For a heading on the page, write <Section title=\"…\">.";
 /** A page holds ids, never an address: these are the props a builder reaches for first. */
 const ADDRESS_PROPS = ["href", "url", "to", "link"];
 const NO_ADDRESS = "a page can't hold a web address; use <DiscordLink> with ids: <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />";
@@ -414,6 +423,8 @@ class Compiler {
   private readonly warnings: PageWarning[] = [];
   /** The page uses something kit 2 added, so its tree says `kit: 2`. A page that uses nothing new compiles as before. */
   private usesKit = false;
+  /** Where each part was written, for a problem found only once the parts around it are read. */
+  private readonly where = new Map<PageNode, ts.Node>();
 
   constructor(file: ts.SourceFile, context: PageContext, path: string) {
     this.file = file;
@@ -534,11 +545,14 @@ class Compiler {
     const opening = ts.isJsxElement(element) ? element.openingElement : element;
     if (depth >= PAGE_LIMITS.depth) this.fail(opening, `the page nests more than ${PAGE_LIMITS.depth} components deep: put parts of it in a Section at the top, or in more pages`);
     const name = this.tag(opening.tagName);
+    if (parent === "Button" && name !== "Page" && !WINDOW_PARTS.has(name)) {
+      this.fail(opening, `a Button's window holds Field, Person and Text; put <${name}> on the page or in a Window`);
+    }
     if ((name === "List" || name === "Table") && rows.length) {
       this.fail(opening, `a ${name} can't be inside a template: a template has one row; put it outside, in its own Section`);
     }
     if (name === "Page" && parent !== undefined) this.fail(opening, "Page must be the root and appear exactly once");
-    if (name === "Field" && parent !== "Form") this.fail(opening, "Field is only allowed inside a Form");
+    if (name === "Field" && parent !== "Form" && parent !== "Button") this.fail(opening, "Field is only allowed inside a Form or a Button's window");
     if (name === "Tab" && parent !== "Tabs") this.fail(opening, "Tab is only allowed inside Tabs");
     if (parent === "Tabs" && name !== "Tab") this.fail(opening, `Tabs holds only Tab; <${name}> goes inside a <Tab>`);
     if (parent === "Form" && name !== "Field") this.fail(opening, `Form holds only Field; <${name}> goes next to the Form`);
@@ -565,6 +579,9 @@ class Compiler {
     if (name === "Text" && given.has("quote") && given.has("format")) this.fail(at.get("format")!, "quote is for someone's words. It takes no format. Take format out.");
     if (name === "DiscordLink") this.checkDiscordLink(opening, given);
     const node: PageNode = { t: name, p: props };
+    this.where.set(node, opening);
+    if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given);
+    if (name === "Field") this.checkField(node, at, given);
     const of = this.dataRefOf(props.of);
     const rowSchema = of ? this.rowSchema(of) : undefined;
     if ((name === "Table" || name === "Chart" || name === "List") && of) this.warnUnchecked(name, of, at.get("of")!);
@@ -572,7 +589,68 @@ class Compiler {
     if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
     if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
     if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
+    if (name === "Text" && given.has("title") && !node.c) this.fail(opening, "a title Text needs its words: <Text title>Ban {row.name}?</Text>");
+    if (name === "Button") this.checkButton(opening, node, given);
     return node;
+  }
+
+  /** `<Text title>` is a window's title. The window draws it its own way, so it takes no look of its own. */
+  private checkTitle(parent: Component | undefined, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>): void {
+    if (parent !== "Button") this.fail(at.get("title")!, TITLE_PLACE);
+    for (const prop of ["tone", "size", "format", "quote"]) {
+      if (given.has(prop)) this.fail(at.get(prop)!, `a title Text takes no ${prop}: the window styles its title. Take ${prop} out.`);
+    }
+  }
+
+  /** A Field's rules that need two of its props: a text Field's `max` counts characters, and a Field that can hide is never a must. */
+  private checkField(node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>): void {
+    const max = this.literalProp(node, "max");
+    if (this.literalProp(node, "type") === "text" && max !== undefined && !(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= TEXT_FIELD_MAX)) {
+      this.fail(at.get("max")!, `max on a text Field is the most characters: a whole number from 1 to 4,000; not ${show(max)}`);
+    }
+    if (given.has("when") && this.literalProp(node, "required") === true) {
+      this.fail(at.get("required")!, "a Field that can be hidden can't be required; check it in the method");
+    }
+  }
+
+  /**
+   * A Button's children are its window: what it shows and asks before it acts. A tab opened before kit 2 never looks
+   * at them, so the Button must ask with `confirm` there too, or one click would run it.
+   */
+  private checkButton(opening: ts.JsxOpeningLikeElement, node: PageNode, given: ReadonlySet<string>): void {
+    const confirm = this.literalProp(node, "confirm");
+    const asks = typeof confirm === "string" && !!confirm.trim();
+    const parts = (node.c ?? []).filter(isPageNode);
+    if (!parts.length) {
+      if (this.literalProp(node, "tone") === "danger" && !asks) {
+        this.warn(opening, "A red button asks first: add confirm=\"…\", one sentence that says what happens.");
+      }
+      return;
+    }
+    this.usesKit = true;
+    if (!asks) this.fail(opening, "a Button with parts inside needs confirm: add confirm=\"…\", one sentence that says what happens");
+    if (parts.length > WINDOW_PART_LIMIT) {
+      this.fail(this.where.get(parts[WINDOW_PART_LIMIT]!) ?? opening, `a Button's window holds ${WINDOW_PART_LIMIT} parts at most; not ${parts.length}. Put the rest on the page or in a Window.`);
+    }
+    const fields = parts.filter(part => part.t === "Field");
+    if (fields.length > PAGE_LIMITS.windowFields) {
+      this.fail(this.where.get(fields[PAGE_LIMITS.windowFields]!) ?? opening, `a Button's window has ${PAGE_LIMITS.windowFields} fields at most; not ${fields.length}. Ask for less, or use a Form on the page.`);
+    }
+    const args = node.p?.args;
+    const sent = args && "args" in args ? args.args : {};
+    const names = new Set<string>();
+    for (const field of fields) {
+      const name = this.literalProp(field, "name");
+      if (typeof name !== "string") continue;
+      const at = this.where.get(field) ?? opening;
+      if (Object.hasOwn(sent, name)) {
+        this.fail(at, `the field "${name}" has the name of one of the Button's args, and args win: the field would never be sent. Give the field another name.`);
+      }
+      if (names.has(name)) this.fail(at, `two fields in one window are named "${name}"; give each its own name`);
+      names.add(name);
+    }
+    const titles = parts.filter(part => part.t === "Text" && part.p?.title);
+    if (titles.length > 1) this.fail(this.where.get(titles[1]!) ?? opening, "a Button's window has one title; make the second a plain <Text>");
   }
 
   /** A DiscordLink goes to one place and has one kind of words: a plain `label`, or a `name` drawn as a mention. */
@@ -600,6 +678,9 @@ class Compiler {
     if (ts.isSpreadElement(initializer.expression)) this.fail(initializer.expression, NO_SPREAD);
     const value = this.value(initializer.expression, rows);
     if ("lit" in value) this.fail(attribute, WHEN_VALUE);
+    if (component === "Field" && "data" in value) {
+      this.fail(attribute, "a Field's when reads the row or config, not bot.data: the window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}.");
+    }
     return value;
   }
 
@@ -686,7 +767,7 @@ class Compiler {
       }
       if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) {
         if (children === "text") this.fail(child, "Text shows text and values only; a component goes in a Section");
-        if (children !== "content" && children !== "fields" && children !== "tabs") this.fail(child, `<${name}> holds no components; ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}`);
+        if (children !== "content" && children !== "fields" && children !== "tabs" && children !== "window") this.fail(child, `<${name}> holds no components; ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}`);
         items.push(this.readElement(child, name, rows, depth + 1));
         continue;
       }

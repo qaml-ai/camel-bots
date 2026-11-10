@@ -562,3 +562,127 @@ test("a Table column can be a person, a tag or a link into Discord: one kind a c
   const old = table(`[{ key: "name", label: "Member" }, { key: "status", label: "Status", format: "number", align: "end" }]`, context);
   assert.equal(old.ok && "kit" in old.tree, false);
 });
+
+const TITLE_PLACE = "title is for a Text inside a Button, or first in a Window. It is the window's title. For a heading on the page, write <Section title=\"…\">.";
+/** A Button with something inside it: `confirm` is there unless a case is about leaving it out. */
+const button = (inside: string, props = `confirm="Sure?"`) => page(`<Button action={bot.method("m")} label="Go" ${props}>${inside}</Button>`);
+const textField = (name: string, more = "") => `<Field name="${name}" label="A" type="text" ${more}/>`;
+
+test("a Button's children are its window: fields, a Person, lines of Text and one title", () => {
+  for (const name of ["button-window", "field-when"]) {
+    const result = kit2(name);
+    sameBytes(name);
+    onlyKnownShapes(result.tree);
+    assert.equal(result.tree.v, 1, name);
+    assert.equal(result.tree.kit, 2, name);
+    assert.deepEqual(result.warnings, [], name);
+  }
+  // The design's own tree for a Button with a title and a field, byte for byte.
+  assert.equal(inRow(`<Button action={bot.method("moderation_act")} label="Ban" tone="danger"
+      confirm="They can't join again until the ban is lifted." args={{ user: row.user_id, what: "ban" }}>
+      <Text title>Ban {row.name}?</Text>
+      <Field name="reason" label="Reason" type="text" multiline max={500} />
+    </Button>`),
+    `{"t":"Button","p":{"action":{"lit":"moderation_act"},"label":{"lit":"Ban"},"tone":{"lit":"danger"},"confirm":{"lit":"They can't join again until the ban is lifted."},` +
+    `"args":{"args":{"user":{"row":["user_id"]},"what":{"lit":"ban"}}}},"c":[{"t":"Text","p":{"title":{"lit":true}},"c":[{"lit":"Ban "},{"row":["name"]},{"lit":"?"}]},` +
+    `{"t":"Field","p":{"name":{"lit":"reason"},"label":{"lit":"Reason"},"type":{"lit":"text"},"multiline":{"lit":true},"max":{"lit":500}}}]}`);
+  // Fields alone are a window: they are the Button's `c`, and the tree says kit 2.
+  const asked = compiled(button(textField("why") + `<Field name="tell" label="Tell them" type="boolean" default={true} />`)).tree;
+  assert.equal(asked.kit, 2);
+  assert.deepEqual(childrenOf(childrenOf(asked.root)[0]!).map(part => part.t), ["Field", "Field"]);
+  // A line in the window may read data: the page asks for it when the window opens.
+  const line = compiled(button(`<Text>{bot.data("line").words}</Text><Person name={bot.data("who").name} />`)).tree;
+  assert.deepEqual(line.data.map(fetch => fetch.name), ["line", "who"]);
+  onlyKnownShapes(line);
+  // A Button with nothing inside is the tree it was.
+  const plain = compiled(page(`<Button action={bot.method("m")} label="Go" confirm="Sure?" />`)).tree;
+  assert.equal("kit" in plain, false);
+  assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Button","p":{"action":{"lit":"m"},"label":{"lit":"Go"},"confirm":{"lit":"Sure?"}}}`);
+});
+
+test("a Button's window: what it may hold, and what to write when it may not", () => {
+  const needsConfirm = `a Button with parts inside needs confirm: add confirm="…", one sentence that says what happens`;
+  const cases: Array<[string, string]> = [
+    [button(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]} />`), "a Button's window holds Field, Person and Text; put <Table> on the page or in a Window"],
+    [button(`<Section><Text>a</Text></Section>`), "a Button's window holds Field, Person and Text; put <Section> on the page or in a Window"],
+    [button(`<Button action={bot.method("m")} label="Again" />`), "a Button's window holds Field, Person and Text; put <Button> on the page or in a Window"],
+    [button(`<Tag text="New" />`), "a Button's window holds Field, Person and Text; put <Tag> on the page or in a Window"],
+    [page(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]}>{(row) => (
+      <Button action={bot.method("m")} label="Go" confirm="Sure?"><List of={bot.data("more")}>{(item) => <Text>{item.a}</Text>}</List></Button>)}</Table>`),
+      "a Button's window holds Field, Person and Text; put <List> on the page or in a Window"],
+    [button(textField("a"), ``), needsConfirm],
+    [button(textField("a"), `confirm=""`), needsConfirm],
+    [button(`<Text title>Sure?</Text>`, `tone="danger"`), needsConfirm],
+    [button(["a", "b", "c", "d", "e", "f"].map(name => textField(name)).join("")), "a Button's window has 5 fields at most; not 6. Ask for less, or use a Form on the page."],
+    [button(`<Text>a</Text>`.repeat(9)), "a Button's window holds 8 parts at most; not 9. Put the rest on the page or in a Window."],
+    [button(textField("id"), `confirm="Sure?" args={{ id: config.a }}`),
+      `the field "id" has the name of one of the Button's args, and args win: the field would never be sent. Give the field another name.`],
+    [button(textField("a") + textField("a")), `two fields in one window are named "a"; give each its own name`],
+    [button(`<Text title>One</Text><Text title>Two</Text>`), "a Button's window has one title; make the second a plain <Text>"],
+    [button(`<Text title tone="danger">Ban?</Text>`), "a title Text takes no tone: the window styles its title. Take tone out."],
+    [button(`<Text title size="lg">Ban?</Text>`), "a title Text takes no size: the window styles its title. Take size out."],
+    [button(`<Text title format="relative">{config.at}</Text>`), "a title Text takes no format: the window styles its title. Take format out."],
+    [button(`<Text quote title>Ban?</Text>`), "a title Text takes no quote: the window styles its title. Take quote out."],
+    [button(`<Text title />`), "a title Text needs its words: <Text title>Ban {row.name}?</Text>"],
+    [button(`<Text title={true}>Ban?</Text>`), "title takes no value. Write <Text title>."],
+    [button(`Ban them?`), "text belongs inside <Text>…</Text>; <Button> holds components"],
+    [button(`{config.line}`), "a value belongs inside <Text>…</Text>; <Button> holds components"],
+    // The title is a window's: on the page a heading is a Section's.
+    [page(`<Text title>Members</Text>`), TITLE_PLACE],
+    [page(`<Section><Text title>Members</Text></Section>`), TITLE_PLACE],
+    [page(`<List of={bot.data("rows")}>{(row) => <Text title>{row.name}</Text>}</List>`), TITLE_PLACE],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+  // Five fields and eight parts are the most, and they compile.
+  compiled(button(["a", "b", "c", "d", "e"].map(name => textField(name)).join("") + `<Text title>T</Text><Text>a</Text><Person name="Ada" />`));
+  // A field may be named like another Button's arg, or like a field in another Button's window.
+  compiled(page(`<Button action={bot.method("m")} label="One" confirm="Sure?" args={{ id: config.a }}>${textField("why")}</Button>
+    <Button action={bot.method("m")} label="Two" confirm="Sure?" args={{ why: config.a }}>${textField("id")}${textField("note")}</Button>`));
+});
+
+test("max on a text Field is the most characters: a whole number from 1 to 4,000", () => {
+  const form = (field: string) => page(`<Form action={bot.method("m")}>${field}</Form>`);
+  for (const max of [0, 4001, 1.5, -3]) {
+    const expected = `max on a text Field is the most characters: a whole number from 1 to 4,000; not ${max}`;
+    assert.equal(problem(button(textField("a", `max={${max}} `))).message, expected);
+    assert.equal(problem(form(textField("a", `max={${max}} `))).message, expected);
+  }
+  // It is no new shape, so a Form that uses it is the tree it was: no kit.
+  const tree = compiled(form(textField("a", `max={4000} `))).tree;
+  assert.equal("kit" in tree, false);
+  assert.deepEqual(childrenOf(childrenOf(tree.root)[0]!)[0]!.p!.max, { lit: 4000 });
+  assert.equal(compiled(form(textField("a", `max={1} `))).ok, true);
+  // On a number Field `max` is the largest number, as before.
+  assert.equal(compiled(form(`<Field name="n" label="N" type="number" min={0.5} max={9000.5} />`)).ok, true);
+});
+
+test("when on a Field: only in a Button's window, read from the row or config, never on a must", () => {
+  const inList = (field: string) => page(`<List of={bot.data("rows")}>{(row) => (
+    <Button action={bot.method("m")} label="Go" confirm="Sure?">${field}</Button>)}</List>`);
+  const tree = compiled(inList(`<Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
+    <Field name="note" label="Note" type="text" when={config.keepNotes} required={false} />`)).tree;
+  onlyKnownShapes(tree);
+  const fields = childrenOf(childrenOf(tree.root)[0]!.row!);
+  assert.equal(JSON.stringify(fields[0]),
+    `{"t":"Field","p":{"name":{"lit":"strike"},"label":{"lit":"Give a strike"},"type":{"lit":"boolean"},"default":{"lit":true},"when":{"row":["gives_strike"]}}}`);
+  assert.deepEqual(fields[1]!.p!.when, { config: "keepNotes" });
+  const cases: Array<[string, string]> = [
+    [inList(`<Field name="a" label="A" type="text" when={bot.data("rules").strikes} />`),
+      "a Field's when reads the row or config, not bot.data: the window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}."],
+    [inList(`<Field name="a" label="A" type="text" when={row.on} required />`), "a Field that can be hidden can't be required; check it in the method"],
+    [inList(`<Field name="a" label="A" type="text" required={true} when={row.on} />`), "a Field that can be hidden can't be required; check it in the method"],
+    [inList(`<Field name="a" label="A" type="text" when="yes" />`), "when needs a value from data, config or the row: when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out."],
+    [page(`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`),
+      "when on a Field works only inside a Button's window; a Form shows every Field. Take when out, or put the Field in a Button."],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+});
+
+test("a red Button with no confirm compiles, with a warning that says what to add", () => {
+  const warned = compiled(page(`<Button action={bot.method("m")} label="Wipe" tone="danger" />`));
+  assert.deepEqual(warned.warnings.map(warning => warning.message), [`A red button asks first: add confirm="…", one sentence that says what happens.`]);
+  assert.deepEqual([warned.warnings[0]!.path, warned.warnings[0]!.line], ["ui/index.tsx", 5]);
+  assert.equal("kit" in warned.tree, false);
+  assert.deepEqual(compiled(page(`<Button action={bot.method("m")} label="Wipe" tone="danger" confirm="Every score is cleared." />`)).warnings, []);
+  assert.deepEqual(compiled(page(`<Button action={bot.method("m")} label="Save" />`)).warnings, []);
+});
