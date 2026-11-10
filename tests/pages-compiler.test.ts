@@ -1329,6 +1329,32 @@ test("a Window's own level is not a row: a Section with a tone and a list go the
     /a Table can't be inside a template/);
 });
 
+test(`format="user" can't read a Window's own row; a list inside the Window still shows names with it`, () => {
+  const refused = `format="user" can't read a Window's row. Show the person with <Person name={row.name} avatar={row.avatar} />, or return the name from the list's handler.`;
+  // The two things the format is for, at the Window's own level: a Text's words and a Stat's value.
+  assert.equal(problem(windowed(`<Text format="user">{row.user_id}</Text>`)).message, refused);
+  assert.equal(problem(windowed(`<Stat label="Member" value={row.user_id} format="user" />`)).message, refused);
+  // Words beside the id, a Section further in, a fact: each still reads the Window's own row.
+  assert.equal(problem(windowed(`<Text>{row.name}</Text><Text format="user">by {row.mod_id}</Text>`)).message, refused);
+  assert.equal(problem(windowed(`<Text>{row.name}</Text><Section title="Who"><Section title="By" fact><Text format="user">{row.mod_id}</Text></Section></Section>`)).message, refused);
+  // The problem is on the part with the format.
+  assert.equal(problem(windowed(`<Text>{row.name}</Text>\n<Text>Banned by</Text>\n<Text tone="muted" format="user">{row.mod_id}</Text>`)).line, 8);
+  // The Window's row is read with every other format, and a Person shows who it is.
+  compiled(windowed(`<Person name={row.name} avatar={row.avatar} /><Text format="relative">{row.joined_at}</Text><Stat label="Strikes" value={row.strikes} format="number" />`));
+  // What the Window fetched is not its row: the id there is not sent anywhere.
+  compiled(windowed(`<Text>{row.name}</Text><Stat label="Banned by" value={${PERSON}.mod_id} format="user" /><Text format="user">{${PERSON}.mod_id}</Text>`));
+  // A fixed id or a setting is not the row either.
+  compiled(windowed(`<Text>{row.name}</Text><Text format="user">{config.owner}</Text><Stat label="Owner" value="100000000000000001" format="user" hint={row.name} />`));
+  // Inside a list in the Window the part reads that list's row, as on the page: a Text's words, a Stat's value, a Table's column.
+  const cases = `bot.data("cases", { member: row.user_id })`;
+  const listed = compiled(windowed(`<Text>{row.name}</Text><List of={${cases}}>{(item) => (
+    <Section><Text format="user">{item.mod_id}</Text><Stat label="By" value={item.mod_id} format="user" /></Section>)}</List>`)).tree;
+  assert.deepEqual(partsOf(listed.root).filter(part => part.p?.format).map(part => [part.t, part.p!.format]), [["Text", { lit: "user" }], ["Stat", { lit: "user" }]]);
+  compiled(windowed(`<Text>{row.name}</Text><Table of={${cases}} columns={[{ key: "mod_id", label: "By", format: "user" }]} />`));
+  // On the page, a list's row is read with it as it always was.
+  compiled(page(`<List of={bot.data("rows")}>{(row) => <Text format="user">{row.user_id}</Text>}</List>`));
+});
+
 test("a third Button in a Table's row is a warning", () => {
   const go = `<Button action={bot.method("m")} args={{ id: row.id }} label="Go" />`;
   const table = (buttons: number) => page(`<Table of={bot.data("rows")} columns={[{ key: "name", label: "Name" }]}>{(row) => (

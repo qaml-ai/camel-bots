@@ -393,6 +393,12 @@ const WINDOW_HEAD = "the first part of a Window reads the row; it is the window'
 const WINDOW_TITLE_FIRST = "a Window's title Text is its first part. Put it first, right inside the Window's Section (one with no title), or make it a plain <Text>.";
 const ROW_ARG = "bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template. For more about one row, open a Window from the list (opens=\"id\"): inside a Window, bot.data's args can use the Window's row.";
 const ROW_ARG_INNER = "bot.data's args can't use this row: inside a Window only the Window's own row can go in bot.data's args, and this is a List's or Table's row. Return what each row needs in the list's rows.";
+/**
+ * `format="user"` shows a name by rewriting the field in the rows of the list that holds it. A Window's row is the row
+ * of the list that opened it, and the Window's fetch sends that same field as an arg: a name there would reach the
+ * handler where it wants the id. So the Window's own row is not read with it; a list inside the Window still is.
+ */
+const WINDOW_ROW_USER = "format=\"user\" can't read a Window's row. Show the person with <Person name={row.name} avatar={row.avatar} />, or return the name from the list's handler.";
 /** A page holds ids, never an address: these are the props a builder reaches for first. */
 const ADDRESS_PROPS = ["href", "url", "to", "link"];
 const NO_ADDRESS = "a page can't hold a web address; use <DiscordLink> with ids: <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />";
@@ -731,6 +737,13 @@ class Compiler {
     }
     const windowScope = name === "Window" ? this.startWindow(opening, node, at) : undefined;
     this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth, windowScope);
+    // A part reads the row of the template it is right inside, so this is the Window's own row and no list's.
+    if (rows[rows.length - 1]?.window && this.literalProp(node, "format") === "user") {
+      // What the format is for: a Stat's value, or a Text's words.
+      const value = props.value;
+      const words = name === "Text" ? node.c ?? [] : [];
+      if ((value !== undefined && "row" in value) || words.some(word => !isPageNode(word) && "row" in word)) this.fail(at.get("format")!, WINDOW_ROW_USER);
+    }
     if (windowScope) this.checkWindow(opening, node, windowScope);
     if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
     if (name === "Table") this.checkRowButtons(opening, node);
