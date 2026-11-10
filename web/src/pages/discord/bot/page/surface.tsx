@@ -40,10 +40,15 @@ export function PageSurface({ bot, scope, view, reload, reportMissing }: {
 /** `<Settings/>`: the shipped settings form for the page's server and build, narrowed to `fields` when it has them. */
 function PageSettings({ bot, scope, fields }: { bot: Bot; scope: PageScope; fields?: readonly string[] }) {
   const { t } = useI18n();
-  const query = useQuery({ queryKey: keys.config(bot.id, scope.preview, scope.guild), queryFn: () => api.botConfig(bot.id, scope.preview, scope.guild), refetchOnWindowFocus: false });
+  // The preview's test server has no id here (the page routes pick it), so the bot's settings say which one it is.
+  const unnamed = scope.guild === null;
+  const named = useQuery({ queryKey: keys.config(bot.id, scope.preview), queryFn: () => api.botConfig(bot.id, scope.preview), enabled: unnamed, refetchOnWindowFocus: false });
+  const guild = scope.guild ?? named.data?.guilds[0]?.id ?? null;
+  const query = useQuery({ queryKey: keys.config(bot.id, scope.preview, guild), queryFn: () => api.botConfig(bot.id, scope.preview, guild), enabled: guild !== null, refetchOnWindowFocus: false });
   const noop = useCallback(() => {}, []);
-  if (query.isError) return <LoadError onRetry={() => void query.refetch()} />;
-  if (!query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
+  const failed = unnamed && named.isError ? named : query.isError ? query : null;
+  if (failed) return <LoadError onRetry={() => void failed.refetch()} />;
+  if (guild === null || !query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
   const data: BotConfigView = fields ? { ...query.data, schema: Object.fromEntries(Object.entries(query.data.schema).filter(([key]) => fields.includes(key))) } : query.data;
-  return <div className="rounded-lg border bg-card p-4"><ConfigForm key={`${scope.preview}:${scope.guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={noop} /></div>;
+  return <div className="rounded-lg border bg-card p-4"><ConfigForm key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={noop} /></div>;
 }

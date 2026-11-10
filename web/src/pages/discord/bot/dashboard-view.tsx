@@ -11,7 +11,7 @@ import { faceOf } from "@/lib/rail";
 import { usePending, useRelease } from "../../bot/use-publish";
 import { buildInChat } from "../chat/chat-store";
 import { DashboardFrame } from "./page/frame";
-import { LoadError, serversOf, useTestServer } from "./page/page-tab";
+import { LoadError, serversOf } from "./page/page-tab";
 import { PageLoading, PageSurface } from "./page/surface";
 import { usePageView } from "./page/use-page";
 import { ViewAs, ViewingAsBar, viewAsPerson } from "./page/view-as";
@@ -52,9 +52,11 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
 
   const servers = serversOf(bot);
   const liveServer = bot.releasedVersion === null ? null : servers.find(server => server.id === search.server)?.id ?? servers[0]?.id ?? null;
-  const testServer = useTestServer(bot.id, preview);
-  const guild = preview ? testServer?.id ?? null : liveServer;
-  const scope: PageScope | null = guild === null ? null : { guild, preview, ...(as !== "owner" ? { as } : {}) };
+  // The draft is looked at in its test server, which the server knows (it refuses any other): no server is sent.
+  const guild = preview ? null : liveServer;
+  const scope: PageScope | null = preview || guild !== null ? { guild, preview, ...(as !== "owner" ? { as } : {}) } : null;
+  // Its name, where the test channel copies a real server.
+  const testServer = useQuery({ queryKey: keys.previewServer(bot.id), queryFn: () => api.previewServer(bot.id), enabled: preview, refetchOnWindowFocus: false, retry: false });
   // The list before stays while the next one loads (another server, another person), so the frame doesn't empty.
   const pages = useQuery({
     queryKey: keys.pages(bot.id, guild, preview, as), queryFn: () => api.botPages(bot.id, scope!),
@@ -90,15 +92,15 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
         }))}
         page={shown}
         onPage={page => open({ page })}
-        servers={preview ? (testServer ? [{ id: testServer.id, name: testServer.name ?? t("Test server") }] : []) : servers}
-        server={guild}
+        servers={preview ? [{ id: "test", name: testServer.data?.copying?.name ?? t("Test server") }] : servers}
+        server={preview ? "test" : guild}
         onServer={preview ? undefined : server => open({ server })}
         viewer={viewAsPerson(as, me, t)}
         onEdit={toChat}
         note={preview ? <p className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"><Lock aria-hidden className="size-3 flex-none" />{t("Test data. Only you see this.")}</p> : undefined}
       >
         {scope === null
-          ? preview ? <PageLoading /> : <p className="text-sm text-muted-foreground">{t("Add this bot to a server to see its page there.")}</p>
+          ? <p className="text-sm text-muted-foreground">{t("Add this bot to a server to see its page there.")}</p>
           : pages.isError ? <LoadError onRetry={() => void pages.refetch()} />
           : !settled ? <PageLoading />
           : shown === null ? <p className="text-sm text-muted-foreground">{t("Nothing here yet")}</p>

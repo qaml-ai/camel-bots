@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Lightbulb, Lock, Pencil, Plus, Shield, Users } from "lucide-react";
-import { api, type Bot } from "@/api";
+import { api, ApiError, type Bot } from "@/api";
 import { keys } from "@/api/queries";
 import type { BotPageSummary } from "@/api/pages";
 import { Button } from "@/components/ui/button";
@@ -14,18 +14,6 @@ export function serversOf(bot: Pick<Bot, "bindings">): Array<{ id: string; name:
   const seen = new Map<string, string>();
   for (const binding of bot.bindings) if (!seen.has(binding.guildId)) seen.set(binding.guildId, binding.guildName);
   return [...seen].map(([id, name]) => ({ id, name }));
-}
-
-/**
- * The server a bot's draft is looked at in: the one its test channel copies (with its name), else the made-up one
- * ("preview", which has no name of its own). Null while that isn't known yet. Where copies are off (the read fails),
- * the made-up one.
- */
-export function useTestServer(botId: string, enabled = true): { id: string; name: string | null } | null {
-  const testServer = useQuery({ queryKey: keys.previewServer(botId), queryFn: () => api.previewServer(botId), enabled, refetchOnWindowFocus: false, retry: false });
-  const copying = testServer.data?.copying;
-  if (copying) return { id: copying.guild, name: copying.name };
-  return testServer.data || testServer.isError ? { id: "preview", name: null } : null;
 }
 
 /** A list or a page that didn't load, with a way to ask again. */
@@ -64,10 +52,10 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
   });
   // The draft is read only when it can hold a page that isn't live: it has changes, or nothing is live.
   const wantDraft = bot.draftChanged || liveGuild === null;
-  const draftGuild = useTestServer(bot.id, wantDraft)?.id ?? null;
+  // No server: the draft is looked at in its test server, which the server knows (it refuses any other).
   const draft = useQuery({
-    queryKey: keys.pages(bot.id, draftGuild, true), queryFn: () => api.botPages(bot.id, { guild: draftGuild, preview: true }),
-    enabled: wantDraft && draftGuild !== null, refetchOnWindowFocus: false, retry: false,
+    queryKey: keys.pages(bot.id, null, true), queryFn: () => api.botPages(bot.id, { guild: null, preview: true }),
+    enabled: wantDraft, refetchOnWindowFocus: false, retry: false,
   });
   const ask = (text: string) => {
     buildInChat({ id: bot.id, name: bot.name }, text);
@@ -76,7 +64,9 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
   const addPage = () => ask(t("Add a page to {bot}'s dashboard that ", { bot: bot.name }));
 
   // What's live must load. The draft only adds to it, so a draft that doesn't load leaves the live rows as they are.
-  const failed = liveGuild !== null ? live.isError : draft.isError;
+  // With nothing live, a draft that doesn't build yet (400) simply has no pages to list.
+  const unbuilt = draft.error instanceof ApiError && draft.error.status === 400;
+  const failed = liveGuild !== null ? live.isError : draft.isError && !unbuilt;
   const loading = !failed && ((liveGuild !== null && !live.data) || (wantDraft && !draft.data && !draft.isError));
   const rows: Row[] = [
     ...(live.data ?? []).map(page => ({ ...page, notLive: false })),

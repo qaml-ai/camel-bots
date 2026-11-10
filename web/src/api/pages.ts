@@ -8,6 +8,7 @@ import type { PageTree } from "@shared/pages";
 
 /** Which server and which build a page is for: a live one in a server, or the draft (`preview`) on the test server. */
 export interface PageScope {
+  /** Live: the server. Preview: null, and the server uses the bot's test server (it answers 400 or 404 to any other). */
   guild: string | null;
   preview: boolean;
   /**

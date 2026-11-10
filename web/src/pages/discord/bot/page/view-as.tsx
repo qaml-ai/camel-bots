@@ -13,8 +13,8 @@ import type { FramePerson } from "./frame";
  * ever shows less for them than for the owner, and only in the preview.
  *
  * To use it somewhere: keep a `PageAs` in state ("owner" to start), give it to <ViewAs>, put it in the page scope
- * (`{ guild, preview: true, as }`) that the list (keys.pages, api.botPages), usePageView and <PageSurface> take, give
- * the frame `viewAsPerson(as, me, t)` as its `viewer`, and put <ViewingAsBar> above the frame.
+ * (`{ guild: null, preview: true, as }`) that the list (keys.pages, api.botPages), usePageView and <PageSurface> take,
+ * give the frame `viewAsPerson(as, me, t)` as its `viewer`, and put <ViewingAsBar> above the frame.
  */
 const PEOPLE = {
   admin: { name: "Alex", tint: "#eb6834" },
