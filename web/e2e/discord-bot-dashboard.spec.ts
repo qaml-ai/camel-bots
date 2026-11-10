@@ -58,6 +58,13 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
   await expect(page.getByText("Test data. Only you see this.")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^View as/ })).toHaveCount(0);
+  // A changed switch has "Reset" beside it, 12px away like beside any other field: room for the switch's ring.
+  await enabled.click();
+  const gap = await enabled.evaluate(el => {
+    const reset = el.closest(".dash-setting")!.querySelector(".dash-setting-reset")!;
+    return Math.round(el.getBoundingClientRect().left - reset.getBoundingClientRect().right);
+  });
+  expect(gap).toBe(12);
 });
 
 test("a danger button confirms first, then calls the method and the table refetches", async ({ page }) => {
