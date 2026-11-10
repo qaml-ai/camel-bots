@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Lightbulb, Lock, Pencil, Plus, Shield, Users } from "lucide-react";
 import { api, ApiError, type Bot } from "@/api";
+import { collaborates } from "@/api/types";
 import { keys } from "@/api/queries";
 import type { BotPageSummary } from "@/api/pages";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../../chat/chat-store";
 import { GREY } from "./actions";
+import { PublicPageCard } from "./link-card";
 
 /**
  * The servers whose pages the bot's owner can open, once each: the servers the bot is in, without the ones someone
@@ -48,8 +50,10 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * server; only their data differs). A bot that isn't there yet has only its draft, so all of its pages are "Not live
  * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
  * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
+ *
+ * First, the bot's page on the web (`PublicPageCard`). `onUse`: open Settings at "Let people use {name}".
  */
-export function PageTab({ bot }: { bot: Bot }) {
+export function PageTab({ bot, onUse }: { bot: Bot; onUse?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
@@ -84,11 +88,13 @@ export function PageTab({ bot }: { bot: Bot }) {
   // The Settings page made from the bot's settings is not a page of its own.
   const hasOwn = rows.some(row => !row.generated);
 
-  if (failed) return <section aria-label={t("Dashboard")}><LoadError onRetry={() => { void live.refetch(); if (wantDraft) void draft.refetch(); }} /></section>;
-  if (loading) return <section aria-label={t("Dashboard")} aria-busy="true" className="grid gap-2">
+  const linkCard = <PublicPageCard bot={bot} owner={!collaborates(bot)} onUse={onUse} />;
+  if (failed) return <section aria-label={t("Dashboard")} className="grid gap-6">{linkCard}<LoadError onRetry={() => { void live.refetch(); if (wantDraft) void draft.refetch(); }} /></section>;
+  if (loading) return <section aria-label={t("Dashboard")} aria-busy="true" className="grid gap-6">{linkCard}<div className="grid gap-2">
     <span className="sr-only">{t("Loading…")}</span><Skeleton className="h-4 w-16" /><Skeleton className="h-[72px] w-full rounded-xl" /><Skeleton className="h-[72px] w-full rounded-xl" />
-  </section>;
+  </div></section>;
   return <section aria-label={t("Dashboard")} className="grid gap-6">
+    {linkCard}
     {hasOwn ? null : <div className={`${card} p-4`}>
       <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("Add pages to {bot}'s dashboard", { bot: bot.name })}</h3>
       <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Pages your members and admins open on the web.")}</p>

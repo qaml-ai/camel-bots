@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Flag, Link2Off } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { Check, ChevronDown, Flag, Link2Off, TriangleAlert } from "lucide-react";
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/api";
 import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicReportReason } from "@/api/types";
@@ -16,13 +16,18 @@ import { pictureColor } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 
-/** How many commands show before "and N more". */
+/** How many commands show before "Show N more". */
 const COMMANDS_SHOWN = 6;
+/** The calm card's one button, full width. */
+const gateCta = "mt-6 h-11 w-full text-base";
+/** Where a page with no bot to name sends people who want their own. */
+const MAKE_OFF = "/new?ref=public-link-off";
 
 /**
- * A bot's link anyone can post (`/b/<code>`, docs/design/public-add-link.md), as Discord shows an app before you add
- * it: one card in the middle with its picture, name, what it does, its commands and what it asks for, then Add to
- * server (Discord's own screen picks the server, then camelBots the channel). No sign-in, and nothing about its maker.
+ * A bot's page anyone can open (`/b/<code>`, docs/design/public-add-link.md), as the approved About boards draw it: a
+ * strip with the mark, the bot's card (banner in its colour, picture, name, what it does, Add to Discord), what it can
+ * do, what it can do in a server, then quiet facts and Report beside them. No sign-in, and nothing about its maker.
+ * A link that stopped working (turned off, replaced, or the team's block) and a page that didn't load are one calm card.
  */
 export function PublicBotPage({ code }: { code: string }) {
   const { t } = useI18n();
@@ -33,42 +38,80 @@ export function PublicBotPage({ code }: { code: string }) {
     if (name) document.title = t("Add {name} to Discord", { name });
   }, [name, t]);
 
-  let card: ReactNode;
+  const make = found.data ? `/b/${encodeURIComponent(found.data.code)}/make` : MAKE_OFF;
+  let body: ReactNode;
   if (found.isError) {
     const off = found.error instanceof ApiError && found.error.status === 404;
-    card = off ? (
-      <>
-        <span aria-hidden className="mb-4 grid size-16 place-items-center rounded-full bg-secondary text-dc-subtle"><Link2Off className="size-7" /></span>
-        <h1 className={title}>{t("This link doesn't work anymore")}</h1>
-        <p className="mt-2 text-[15px] text-pretty text-muted-foreground">{t("Ask whoever posted it for a new one.")}</p>
-        <Button asChild variant="blurple" className={cn(wide, "mt-6")}><a href="/new?ref=public-link-off">{t("Make your own bot")}</a></Button>
-      </>
+    body = off ? (
+      <Gate icon={<Link2Off aria-hidden className="size-8" />} title={t("This link doesn't work anymore")} note={t("Ask whoever posted it for a new one.")}>
+        <Button asChild variant="blurple" className={gateCta}><a href={MAKE_OFF}>{t("Make your own bot")}</a></Button>
+      </Gate>
     ) : (
-      <>
-        <p role="alert" className="text-sm text-dc-red-text">{errorText(found.error)}</p>
-        <Button variant="grey" className={cn(wide, "mt-6")} onClick={() => void found.refetch()}>{t("Try again")}</Button>
-      </>
+      <Gate icon={<TriangleAlert aria-hidden className="size-8" />} title={t("Couldn't load this bot")} note={<span role="alert">{errorText(found.error)}</span>}>
+        <Button variant="grey" className={gateCta} onClick={() => void found.refetch()}>{t("Try again")}</Button>
+      </Gate>
     );
   } else if (!found.data) {
-    card = <p aria-busy="true" className="py-10 text-sm text-muted-foreground">{t("Loading…")}</p>;
+    body = <Loading />;
   } else {
-    card = <BotCard data={found.data} onReport={() => setReporting(true)} />;
+    body = <About data={found.data} onReport={() => setReporting(true)} />;
   }
-  // Discord's invite card: 480px in the middle; on a phone, the whole screen with 16px sides.
   return (
-    <main className="grid min-h-dvh place-items-center bg-background px-4 py-8 max-sm:p-0">
-      <div
-        aria-live="polite"
-        className="grid w-full max-w-[480px] justify-items-center rounded-[12px] border border-input bg-popover px-8 py-8 text-center shadow-[0_16px_48px_rgb(0_0_0/0.6)] max-sm:min-h-dvh max-sm:max-w-none max-sm:content-center max-sm:rounded-none max-sm:border-0 max-sm:px-4 max-sm:shadow-none"
-      >
-        {card}
-      </div>
+    <div className="ab-page">
+      <header className="ab-top">
+        <a className="ab-mark ab-focus" href={make}>camelAI</a>
+      </header>
+      <div aria-live="polite" className="contents">{body}</div>
+      <footer className="ab-foot">
+        <p className="ab-made">{t("Made with camelAI.")} <a className="ab-link ab-focus" href={make}>{t("Build your own bot.")}</a></p>
+      </footer>
       {found.data ? <ReportDialog code={code} name={found.data.bot.name} open={reporting} onClose={() => setReporting(false)} /> : null}
+    </div>
+  );
+}
+
+/** One calm card a little above the middle: the link that stopped working, or the page that didn't load. */
+function Gate({ icon, title, note, children }: { icon: ReactNode; title: string; note: ReactNode; children: ReactNode }) {
+  return (
+    <main className="ab-gate-wrap">
+      <section className="ab-card ab-gate">
+        <div aria-hidden className="ab-gate-banner" />
+        <span aria-hidden className="ab-gate-pic">{icon}</span>
+        <h1 className="ab-gate-title">{title}</h1>
+        <p className="ab-gate-note">{note}</p>
+        {children}
+      </section>
     </main>
   );
 }
 
-function BotCard({ data, onReport }: { data: PublicBot; onReport: () => void }) {
+/** The card's shape while the bot loads, so nothing jumps when it comes. */
+function Loading() {
+  const { t } = useI18n();
+  return (
+    <main className="ab" aria-busy="true">
+      <div className="ab-col">
+        <span className="sr-only">{t("Loading…")}</span>
+        <section aria-hidden className="ab-card">
+          <div className="ab-banner" style={{ backgroundColor: "var(--dc-tile)", backgroundImage: "none" }} />
+          <div className="ab-hero-body">
+            <span className="ab-pic bg-secondary" />
+            <span className="ab-name"><span className="ab-skel block h-7 w-40" /></span>
+            <span className="ab-desc grid gap-2 pt-2"><span className="ab-skel block h-4 w-full max-w-[560px]" /><span className="ab-skel block h-4 w-2/3 max-w-[380px]" /></span>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+/** A bot's own colour, when it's one: the banner and its pictures take it. Anything else is the brand's. */
+const tintOf = (bot: PublicBot["bot"]) => {
+  const color = pictureColor(bot.avatarEmoji ?? "🤖", bot.avatarColor);
+  return color && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+};
+
+function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
   const { t } = useI18n();
   const { bot } = data;
   // What it asks for beyond reading and sending in its channels, by capability (src/discord/public-consent.ts).
@@ -88,82 +131,112 @@ function BotCard({ data, onReport }: { data: PublicBot; onReport: () => void }) 
   const [all, setAll] = useState(false);
   const shown = all ? bot.commands : bot.commands.slice(0, COMMANDS_SHOWN);
   const more = bot.commands.length - shown.length;
+  const tint = tintOf(bot);
+  const picture = (className: string) => (
+    <span aria-hidden className={className}>
+      <BotPicture picture={bot.picture} emoji={bot.avatarEmoji ?? "🤖"} color={tint} className="size-full text-[1em]" />
+    </span>
+  );
   return (
-    <>
-      <BotPicture picture={bot.picture} emoji={bot.avatarEmoji ?? "🤖"} color={pictureColor(bot.avatarEmoji ?? "🤖", bot.avatarColor)} className="mb-4 size-20 text-[80px]" />
-      <h1 className={title}>{bot.name}</h1>
-      <p className="mt-1 text-sm text-muted-foreground">{t("A Discord bot made with camelBots")}</p>
-      {bot.about ? <p className="mt-4 text-[15px] text-pretty whitespace-pre-line text-dc-text">{bot.about}</p> : null}
+    <main className="ab" style={tint ? ({ "--ab-tint": tint } as CSSProperties) : undefined}>
+      <div className="ab-col">
+        <section className="ab-card" aria-labelledby="ab-name">
+          <div aria-hidden className="ab-banner" />
+          <div className="ab-hero-body">
+            {picture("ab-pic")}
+            <div className="ab-name">
+              <h1 id="ab-name">{bot.name}</h1>
+              <span className="ab-app-tag">{t("APP")}</span>
+            </div>
+            <Button asChild variant="blurple" size="lg" className="ab-cta px-5">
+              <a href={data.addUrl}>{t("Add to Discord")}</a>
+            </Button>
+            <p className="ab-desc">{bot.about ?? t("A Discord bot made with camelBots.")}</p>
+            <p className="ab-quiet">{t("You need Manage Server. Discord's screen says camelBot, the app {name} runs in. Then you pick a channel.", { name: bot.name })}</p>
+          </div>
+        </section>
 
-      {bot.commands.length ? (
-        <Section heading={t("Commands")}>
-          <ul className="grid gap-3">
-            {shown.map((command) => (
-              <li key={command.name} className="grid">
-                <code className="font-mono text-[13px] text-dc-strong">{command.name}</code>
-                {command.description ? <span className="text-[13px] leading-[18px] text-muted-foreground">{command.description}</span> : null}
-              </li>
-            ))}
-          </ul>
-          {more > 0 ? (
-            <button type="button" onClick={() => setAll(true)} className="justify-self-start rounded-sm text-[13px] text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              {more === 1 ? t("Show 1 more") : t("Show {count} more", { count: String(more) })}
-            </button>
-          ) : null}
-        </Section>
-      ) : null}
+        <div className="ab-grid">
+          <div className="ab-main">
+            {bot.commands.length ? (
+              <section>
+                <h2 className="ab-caps ab-h">{t("What it can do")}</h2>
+                <div className="ab-card grid">
+                  <div className="ab-cmds-head">{picture("ab-cmds-pic")}<span className="ab-caps">{bot.name}</span></div>
+                  <ul className="ab-cmds-list">
+                    {shown.map((command) => (
+                      <li key={command.name} className="ab-cmd">
+                        <span className="ab-cmd-name">{command.name}</span>
+                        {command.description ? <span className="ab-cmd-desc">{command.description}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                  {more > 0 ? (
+                    <button type="button" onClick={() => setAll(true)} className="ab-more ab-link ab-focus">
+                      {more === 1 ? t("Show 1 more") : t("Show {count} more", { count: String(more) })}
+                    </button>
+                  ) : null}
+                </div>
+              </section>
+            ) : null}
 
-      <Section heading={t("In your server")}>
-        <p>{t("It reads and sends messages in the channels you pick.")}</p>
-        {asked.length ? (
-          <>
-            <p>{t("If you allow it on Discord's screen, it can also")}</p>
-            <ul className="grid list-disc gap-0.5 pl-5">{asked.map((words) => <li key={words}>{words}</li>)}</ul>
-          </>
-        ) : null}
-        <p>{withCommand(t("It's free for your server. To take it out, use {command} in its channel."))}</p>
-        <p className="text-muted-foreground">{t("Its maker can see what it reads there.")}</p>
-      </Section>
+            <section>
+              <h2 className="ab-caps ab-h">{t("What it can do in a server")}</h2>
+              <details className="ab-card ab-fold">
+                <summary>
+                  <span className="ab-when-closed">
+                    {asked.length === 0 ? t("Reads and sends messages.")
+                      : asked.length === 1 ? t("Reads and sends messages, and 1 more.")
+                      : t("Reads and sends messages, and {count} more.", { count: String(asked.length) })}
+                  </span>
+                  <span className="ab-when-open">
+                    {asked.length === 0 ? t("1 permission") : t("{count} permissions", { count: String(asked.length + 1) })}
+                  </span>
+                  <ChevronDown aria-hidden className="size-4" />
+                </summary>
+                <ul>
+                  <li className="ab-need"><Check aria-hidden className="size-4" />{t("Read and send messages in the channels you pick.")}</li>
+                  {asked.map((line) => <li key={line} className="ab-need"><Check aria-hidden className="size-4" />{line}</li>)}
+                </ul>
+                {asked.length ? <p className="ab-fold-note">{t("Discord's screen asks you to allow each of these when you add it.")}</p> : null}
+              </details>
+            </section>
+          </div>
 
-      <div className="mt-6 grid w-full gap-2">
-        <Button asChild variant="blurple" className={wide}>
-          <a href={data.addUrl}>{t("Add to server")}</a>
-        </Button>
-        <p className="text-[13px] text-muted-foreground">{t("You need Manage Server. Discord's screen says camelBot, the app {name} runs in. Then you pick a channel.", { name: bot.name })}</p>
+          <aside className="ab-side">
+            <section>
+              <h2 className="ab-caps ab-h">{t("In your server")}</h2>
+              <div className="ab-facts">
+                <p>{withCommand(t("It's free for your server. To take it out, use {command} in its channel."))}</p>
+                <p className="text-muted-foreground">{t("Its maker can see what it reads there.")}</p>
+              </div>
+            </section>
+            <section>
+              <h2 className="ab-caps ab-h">{t("Links")}</h2>
+              <ul className="ab-links">
+                <li>
+                  <button type="button" onClick={onReport} className="ab-focus"><Flag aria-hidden />{t("Report this bot")}</button>
+                </li>
+              </ul>
+            </section>
+          </aside>
+        </div>
       </div>
-      <div className="mt-6 flex w-full flex-wrap items-center justify-between gap-3 border-t pt-4 text-[13px]">
-        <a href={`/b/${encodeURIComponent(data.code)}/make`} className="rounded-sm text-dc-link hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">{t("Make your own bot")}</a>
-        <button type="button" onClick={onReport} className="inline-flex items-center gap-1.5 rounded-sm text-muted-foreground hover:text-dc-strong hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-          <Flag aria-hidden className="size-3.5" />
-          {t("Report")}
-        </button>
-      </div>
-    </>
+    </main>
   );
 }
 
-/** A sentence with `{command}` in it: /camel remove there, as the commands above show theirs, never broken across lines. */
+/** A sentence with `{command}` in it: /camel remove there, never broken across lines. */
 function withCommand(sentence: string) {
   const [before, after] = sentence.split("{command}");
   return (
     <>
       {before}
-      <code className="font-mono text-[13px] whitespace-nowrap text-dc-strong">/camel remove</code>
+      <code>/camel remove</code>
       {after}
     </>
   );
 }
-
-/** One of the card's parts, left-aligned under a small heading, as Discord's app card lists what an app can do. */
-function Section({ heading, children }: { heading: string; children: ReactNode }) {
-  return (
-    <section className="mt-5 grid w-full gap-2 rounded-[8px] bg-card px-4 py-3 text-left text-sm text-dc-text">
-      <h2 className="text-xs font-bold tracking-[0.02em] text-dc-subtle uppercase">{heading}</h2>
-      {children}
-    </section>
-  );
-}
-
 
 /** Report: one reason, a few words if they like. Nothing about who sent it is kept. */
 function ReportDialog({ code, name, open, onClose }: { code: string; name: string; open: boolean; onClose: () => void }) {
@@ -226,6 +299,3 @@ function ReportDialog({ code, name, open, onClose }: { code: string; name: strin
     </Dialog>
   );
 }
-
-const wide = "h-11 w-full text-base";
-const title = "text-2xl leading-[30px] font-semibold text-pretty wrap-anywhere text-dc-strong";

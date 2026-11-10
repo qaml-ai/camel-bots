@@ -1428,3 +1428,152 @@
   }
 }
 /* ==== end bot dashboards ==== */
+
+/* ==== A bot's public page (pages/public-bot-page.tsx), as the approved About boards ====
+ * What anyone sees at bots.camelai.com/b/<code>: a strip with the mark, the About body, a footer.
+ * The About body lays out by its own width (`ab`, container queries, never the window's):
+ *   900px and wider   the listing card, then two columns (the main part and a 300px side column)
+ *   600 to 900px      one column, the two side blocks next to each other under it
+ *   under 600px       compact, a phone's single column
+ * `--ab-tint` on `.ab` (or `.ab-gate`) is the bot's colour: its banner and its pictures.
+ */
+@layer components {
+  /* ---- The page frame */
+  .ab-page {
+    container: ab-page / inline-size;
+    display: flex;
+    flex-direction: column;
+    min-height: 100dvh;
+    background: var(--background);
+    color: var(--dc-text);
+  }
+  .ab-top { display: flex; flex: none; align-items: center; min-height: 52px; padding: 8px 24px; border-bottom: 1px solid var(--border); }
+  .ab-mark { border-radius: 4px; font-size: 16px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; color: var(--dc-strong); }
+  .ab-foot {
+    display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px;
+    padding: 18px 24px; border-top: 1px solid var(--border);
+    font-size: 13px; line-height: 20px; color: var(--muted-foreground);
+  }
+  .ab-made { margin-left: auto; }
+  .ab-link { border-radius: 2px; color: var(--dc-link); }
+  .ab-link:hover { text-decoration: underline; }
+  .ab-focus:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .ab-card { border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  .ab-caps { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: var(--muted-foreground); }
+  /* Discord's APP tag, at its real size. */
+  .ab-app-tag {
+    flex: none; height: 15px; padding: 0 5px; border-radius: 4px;
+    background: var(--brand); color: var(--brand-foreground);
+    font-size: 10px; line-height: 15px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase;
+  }
+  /* The banner: the bot's colour, with only a faint fall of light. */
+  .ab-banner, .ab-gate-banner {
+    background-color: var(--ab-tint, var(--brand));
+    background-image: linear-gradient(100deg, rgb(255 255 255 / 6%) 0%, rgb(255 255 255 / 0%) 50%, rgb(0 0 0 / 0%) 50%, rgb(0 0 0 / 10%) 100%);
+  }
+
+  /* ---- The About body */
+  .ab { container: ab / inline-size; flex: 1 0 auto; }
+  .ab-col { width: min(1040px, 100% - 48px); margin: 0 auto; padding: 32px 0 72px; }
+
+  /* The listing card. The picture sits half on the banner, ringed in the card's colour, as on a Discord profile. */
+  .ab-banner { height: 120px; border-radius: 7px 7px 0 0; }
+  .ab-hero-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "pic pic" "name cta" "desc desc" "quiet quiet";
+    column-gap: 24px;
+    padding: 0 24px 24px;
+  }
+  .ab-pic { grid-area: pic; display: block; justify-self: start; border-radius: 50%; width: 96px; height: 96px; margin-top: -48px; font-size: 96px; box-shadow: 0 0 0 6px var(--card); }
+  .ab-name { grid-area: name; display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 12px; align-self: center; }
+  .ab-name h1 { min-width: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.01em; color: var(--dc-strong); overflow-wrap: anywhere; text-wrap: pretty; }
+  .ab-cta { grid-area: cta; align-self: center; height: 40px; margin-top: 12px; padding: 0 20px; font-size: 14px; }
+  .ab-desc { grid-area: desc; max-width: 720px; margin-top: 8px; font-size: 16px; line-height: 24px; white-space: pre-line; text-wrap: pretty; overflow-wrap: anywhere; }
+  .ab-quiet { grid-area: quiet; max-width: 720px; margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: pretty; }
+
+  /* ---- Under the card: the main part and the side column */
+  .ab-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; margin-top: 24px; }
+  .ab-main, .ab-side { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+  .ab-h { margin-bottom: 8px; }
+
+  /* What it can do: the commands, as Discord's command picker lists them under the app's name. */
+  .ab-cmds-head { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+  .ab-cmds-head .ab-caps { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ab-cmds-pic { display: block; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 20px; }
+  .ab-cmds-list { padding: 4px 0; }
+  .ab-cmd { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; }
+  .ab-cmd-name { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--dc-strong); overflow-wrap: anywhere; }
+  .ab-cmd-desc { font-size: 13px; line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  .ab-more { margin: 0 12px 10px; justify-self: start; font-size: 13px; line-height: 18px; }
+
+  /* What it can do in a server: one row that opens. Closed, it says the first thing and how many more. */
+  .ab-fold > summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    min-height: 48px; padding: 0 16px; border-radius: 7px; list-style: none; cursor: pointer;
+    font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dc-strong);
+  }
+  .ab-fold > summary::-webkit-details-marker { display: none; }
+  .ab-fold > summary:hover { background: var(--muted); }
+  .ab-fold > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .ab-fold > summary > svg { flex: none; color: var(--muted-foreground); transition: transform 0.12s; }
+  .ab-fold[open] > summary { border-radius: 7px 7px 0 0; }
+  .ab-fold[open] > summary > svg { transform: rotate(180deg); }
+  .ab-fold:not([open]) .ab-when-open, .ab-fold[open] .ab-when-closed { display: none; }
+  .ab-need { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 14px; line-height: 20px; }
+  .ab-need > svg { flex: none; color: var(--muted-foreground); }
+  .ab-fold-note { padding: 12px 16px; border-top: 1px solid var(--border); font-size: 13px; line-height: 18px; color: var(--muted-foreground); text-wrap: pretty; }
+
+  /* The side column: quiet facts under the same small headings. */
+  .ab-facts { display: grid; gap: 8px; font-size: 14px; line-height: 20px; text-wrap: pretty; }
+  .ab-facts code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; color: var(--dc-strong); white-space: nowrap; }
+  .ab-links { margin: -6px 0; }
+  .ab-links a, .ab-links button {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0; border: 0; border-radius: 4px; background: none;
+    font-size: 14px; line-height: 20px; color: var(--dc-text); text-align: left; cursor: pointer;
+  }
+  .ab-links svg { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+  .ab-links a:hover, .ab-links button:hover { color: var(--dc-strong); text-decoration: underline; }
+
+  /* ---- The calm card: a link that stopped working, or one that didn't load. A little above the middle. */
+  .ab-gate-wrap { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; padding: 48px 16px 128px; }
+  .ab-gate { display: flex; flex-direction: column; align-items: center; width: min(440px, 100%); padding: 0 24px 32px; text-align: center; }
+  .ab-gate-banner { align-self: stretch; height: 96px; margin: 0 -24px; border-radius: 7px 7px 0 0; }
+  .ab-gate-pic {
+    display: grid; place-items: center; width: 80px; height: 80px; margin-top: -44px; border-radius: 50%;
+    background: var(--secondary); color: var(--dc-subtle); box-shadow: 0 0 0 6px var(--card);
+  }
+  .ab-gate-title { margin-top: 20px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--dc-strong); text-wrap: balance; }
+  .ab-gate-note { margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: balance; }
+
+  /* ---- Loading: the card's shape, quiet */
+  .ab-skel { border-radius: 4px; background: var(--dc-tile); }
+
+  /* ---- 600 to 900px: one column, the two side blocks next to each other */
+  @container ab (max-width: 900px) {
+    .ab-banner { height: 112px; }
+    .ab-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+    .ab-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+  }
+  /* ---- Compact: a phone, or a narrow window */
+  @container ab (max-width: 600px) {
+    .ab-col { width: calc(100% - 32px); padding: 16px 0 32px; }
+    .ab-banner { height: 96px; }
+    .ab-hero-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pic" "name" "desc" "cta" "quiet"; padding: 0 16px 16px; }
+    .ab-pic { width: 80px; height: 80px; margin-top: -40px; font-size: 80px; }
+    .ab-name h1 { font-size: 24px; line-height: 30px; }
+    .ab-desc { line-height: 22px; }
+    .ab-cta { width: 100%; margin-top: 16px; }
+    .ab-quiet { margin-top: 8px; font-size: 13px; line-height: 18px; }
+    .ab-grid { gap: 24px; }
+    .ab-side { display: flex; }
+    .ab-links { margin: -10px 0; }
+    .ab-links a, .ab-links button { min-height: 40px; }
+  }
+  @container ab-page (max-width: 600px) {
+    .ab-top { padding: 8px 16px; }
+    .ab-foot { padding: 12px 16px 16px; }
+    .ab-made { margin-left: 0; padding: 12px 0; }
+  }
+}
+/* ==== end public page ==== */

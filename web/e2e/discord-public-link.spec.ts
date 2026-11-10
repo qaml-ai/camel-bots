@@ -72,15 +72,21 @@ test("Settings: a bot without per-server storage says so, and Ask camel-builder 
   await expect(page).toHaveURL(/\/(\?|$)/);
 });
 
-test("The public page: the bot, what it asks for, Add to server, Report; a link that stopped working", async ({ page }) => {
+test("The public page: the bot, what it can do in a server, Add to Discord, Report; a link that stopped working", async ({ page }) => {
   await page.goto("/b/demo?fast");
-  await expect(page.getByRole("heading", { name: "mochi" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "mochi", level: 1 })).toBeVisible();
   await expect(page.getByText("/mochi roll")).toBeVisible();
-  await expect(page.getByText("Delete messages")).toBeVisible();
   await expect(page.getByText("Discord's screen says camelBot")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Add to server" })).toHaveAttribute("href", "/b/demo/add?t=mock-page");
-  await expect(page.getByRole("link", { name: "Make your own bot" })).toHaveAttribute("href", "/b/demo/make");
-  await page.getByRole("button", { name: "Report" }).click();
+  // What it can do in a server opens in place: the first thing, then each ability it asks for.
+  const fold = page.locator("details").filter({ hasText: "Reads and sends messages, and 2 more." });
+  await expect(fold.getByText("Delete messages")).toBeHidden();
+  await fold.getByText("Reads and sends messages, and 2 more.").click();
+  await expect(fold.getByText("3 permissions")).toBeVisible();
+  await expect(fold.getByText("Delete messages")).toBeVisible();
+  await expect(fold.getByText("Read message history")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Add to Discord" })).toHaveAttribute("href", "/b/demo/add?t=mock-page");
+  await expect(page.getByRole("link", { name: "Build your own bot." })).toHaveAttribute("href", "/b/demo/make");
+  await page.getByRole("button", { name: "Report this bot" }).click();
   const report = page.getByRole("dialog", { name: "Report mochi" });
   await expect(report).toContainText("not mochi's maker");
   await expect(report.getByRole("button", { name: "Send report" })).toBeDisabled();
@@ -92,6 +98,37 @@ test("The public page: the bot, what it asks for, Add to server, Report; a link 
 
   await page.goto("/b/gone?fast");
   await expect(page.getByRole("heading", { name: "This link doesn't work anymore" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Make your own bot" })).toHaveAttribute("href", "/new?ref=public-link-off");
+});
+
+test("The public page: a bot that asks for nothing more says so, closed and open", async ({ page }) => {
+  await page.goto("/b/demo?fast&mockPublicAsks=none");
+  const fold = page.locator("details").filter({ hasText: "Reads and sends messages." });
+  await fold.getByText("Reads and sends messages.").click();
+  await expect(fold.getByText("1 permission")).toBeVisible();
+  await expect(fold.getByText("Read and send messages in the channels you pick.")).toBeVisible();
+  await expect(fold.getByText("Discord's screen asks you")).toHaveCount(0);
+});
+
+test("Dashboard tab: the link card shows the link while it is on, and the way to Settings while it is off", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard&mockPublic=mochi");
+  const tab = page.getByRole("region", { name: "Dashboard", exact: true });
+  await expect(tab.getByRole("heading", { name: "mochi's link" })).toBeVisible();
+  await expect(tab.getByRole("link", { name: "Open mochi's page" })).toHaveAttribute("href", /\/b\/demo$/);
+  await expect(tab.getByRole("textbox", { name: "mochi's link" })).toHaveValue(/\/b\/demo$/);
+  await expect(tab.getByRole("button", { name: "Copy mochi's link" })).toBeVisible();
+
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard");
+  await expect(tab.getByRole("heading", { name: "A page anyone can open" })).toBeVisible();
+  await tab.getByRole("button", { name: "Open Settings" }).click();
+  const row = page.locator("#let-people-use");
+  await expect(row.getByRole("switch", { name: "Anyone can add mochi" })).toBeVisible();
+  await row.getByRole("switch", { name: "Anyone can add mochi" }).click();
+  await page.getByRole("alertdialog", { name: "Let anyone add mochi?" }).getByRole("button", { name: "Turn on" }).click();
+  await expect(row.getByRole("switch", { name: "Anyone can add mochi" })).toBeChecked();
+  // The same link, read once: back on the Dashboard tab the card has it at once.
+  await page.getByRole("tab", { name: "Dashboard" }).click();
+  await expect(tab.getByRole("heading", { name: "mochi's link" })).toBeVisible();
 });
 
 
