@@ -1065,10 +1065,10 @@ test("a Window is one row's record: a list's rows open it, and its fetches take 
   windowsAreSafeInAnOldTab(record, "a record's lists");
 });
 
-test("the moderation page compiles as the design wrote it: 149 parts, 8 fetches, nothing an old tab can't read", () => {
+test("the moderation page compiles as the design wrote it: 159 parts, 8 fetches, nothing an old tab can't read", () => {
   const source = fixtureText("kit2/moderation.tsx.txt");
-  assert.equal(Buffer.byteLength(source), 17920);
-  assert.equal(source.split("\n").length - 1, 278);
+  assert.equal(Buffer.byteLength(source), 19144);
+  assert.equal(source.split("\n").length - 1, 291);
   const result = kit2("moderation");
   sameBytes("moderation");
   onlyKnownShapes(result.tree);
@@ -1078,11 +1078,11 @@ test("the moderation page compiles as the design wrote it: 149 parts, 8 fetches,
   assert.equal(result.tree.order, 10);
   assert.deepEqual(result.warnings, []);
   const parts = partsOf(result.tree.root);
-  assert.equal(parts.length, 149);
+  assert.equal(parts.length, 159);
   const kinds: Record<string, number> = {};
   for (const part of parts) kinds[part.t] = (kinds[part.t] ?? 0) + 1;
   assert.deepEqual(kinds, {
-    Text: 59, Button: 24, Section: 23, Field: 13, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1,
+    Text: 69, Button: 24, Section: 23, Field: 13, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1,
   });
   assert.equal(parts.filter(part => part.t === "Section" && part.p?.fact).length, 8);
   assert.equal(result.tree.data.length, 8);
