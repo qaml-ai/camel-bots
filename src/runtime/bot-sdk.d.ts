@@ -1762,9 +1762,6 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     surface: "web" | "activity";
     instance: string | null;
     preview: boolean;
-  }
-  /** What a page handler's `run` gets as `call`: the trusted context, and `refuse`. A helper that says no takes this type. */
-  export interface PageHandlerCall extends PageCall {
     /**
      * Say no, in words the person who pressed can read: `call.refuse("You need Ban Members")`. It stops the handler,
      * undoes its database writes, and the page shows those words (plain text, cut at 200 characters). Works in a data
@@ -1789,7 +1786,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     input?: JsonSchema;
     output?: JsonSchema;
     /** Data only reads; methods change state. Results are at most 64,000 JSON characters. */
-    run(args: Args, ctx: Ctx, call: PageHandlerCall): Promise<unknown> | unknown;
+    run(args: Args, ctx: Ctx, call: PageCall): Promise<unknown> | unknown;
   }
   /** export const ui = { data: {...}, methods: {...} } satisfies Ui. */
   export interface Ui {

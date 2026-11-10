@@ -17,7 +17,8 @@ test("the SDK's types are the contract's, as a bot sees them", () => {
     type Same<A, B> = [A] extends [B] ? [B] extends [A] ? true : false : false;
     type Visible<K> = Extract<Host.BotVisibleEvent, { kind: K }>;
     type WithoutFiles<M> = M extends unknown ? Omit<M, "files"> : never;
-    export const pageCall: Same<Host.PageCall, Sdk.PageCall> = true;
+    // The host's call is plain data; the sandbox adds refuse to the call a handler gets.
+    export const pageCall: Same<Host.PageCall, Omit<Sdk.PageCall, "refuse">> = true;
     export const pageSchema: Same<Host.JsonSchema, Sdk.JsonSchema> = true;
     export const pageSpec: Same<Host.PageHandlerSpec, Sdk.PageHandlerSpec> = true;
     export const botRoleArgs: Same<Parameters<Host.BotHost["discord"]["botRole"]>, Parameters<Sdk.Ctx["discord"]["botRole"]>> = true;
@@ -360,11 +361,13 @@ test("games has its own typed namespace and normalized result", async () => {
 test("page handlers typecheck with trusted call context and @camel/ui props", async () => {
   const source = `import type { Ui, PageCall } from "camel-bots";
     import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, bot, config } from "@camel/ui";
+    // A helper that says no takes the call by the name a handler's call has: PageCall.
+    const staffOnly = (call: PageCall) => { if (call.rights === "member") call.refuse("You need Manage Server"); };
     export const ui = { data: { count: { access: "member", input: { type: "object" }, async run(args, ctx, call) {
       const trusted: PageCall = call;
       const rows = await ctx.sql.query("select count(*) as count from users where guild = ?", trusted.guild.id);
       return { count: Number(rows[0].count) };
-    } } }, methods: { join: { async run(args, ctx, call) { await ctx.kv.set(call.user.id, true); return null; } } } } satisfies Ui;
+    } } }, methods: { join: { async run(args, ctx, call) { staffOnly(call); await ctx.kv.set(call.user.id, true); return null; } } } } satisfies Ui;
     Page({ title: config.title, access: "member", refresh: "off", children: [
       Section({ columns: 2, title: "Stats", children: Text({ tone: "muted", size: "sm", format: "number", children: bot.data("count") }) }),
       Stat({ label: "Users", value: 1, hint: "Today", format: "number" }),
