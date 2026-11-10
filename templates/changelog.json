@@ -389,7 +389,7 @@
         "lib/moderation/staff.ts"
       ],
       "data": false,
-      "summary": "Moderation's staff actions (answering a flag, undoing, acting on a member, notes, appeals and raid mode) can now be run by other parts of the bot, not only from a Discord card, and the shared code is ready for modules that come with a dashboard page. Nothing changes in Discord."
+      "summary": "Moderation's staff actions can now be run from the bot's dashboard as well as from a Discord card, with two fixes on cards: an Unsure flag stays open when the Time out, Kick or Ban on its card was refused, and a raid that is already over says how it ended."
     }
   ]
 }
