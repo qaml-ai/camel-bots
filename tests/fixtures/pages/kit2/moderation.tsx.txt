@@ -136,20 +136,20 @@ export default (
         <Section>
           <Person name={row.name} avatar={row.avatar} detail={row.username} />
           <Section title="Account made" fact>
-            <Text format="date">{bot.data("moderation_person", { user: row.user_id }).account_at}</Text>
+            <Text format="date">{bot.data("moderation_person", { member: row.user_id }).account_at}</Text>
           </Section>
           <Section title="Joined" fact>
-            <Text format="date">{bot.data("moderation_person", { user: row.user_id }).joined_at}</Text>
+            <Text format="date">{bot.data("moderation_person", { member: row.user_id }).joined_at}</Text>
           </Section>
           <Section title="User ID" fact>
             <Text>{row.user_id}</Text>
           </Section>
           <Section>
-            <Stat label="Strikes now" value={bot.data("moderation_person", { user: row.user_id }).strikes} format="number" />
-            <Stat label="Next step" value={bot.data("moderation_person", { user: row.user_id }).next} />
+            <Stat label="Strikes now" value={bot.data("moderation_person", { member: row.user_id }).strikes} format="number" />
+            <Stat label="Next step" value={bot.data("moderation_person", { member: row.user_id }).next} />
           </Section>
           <Section title="Record">
-            <Button action={bot.method("moderation_act")} args={{ user: row.user_id, what: "note" }} label="Add a note"
+            <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "note" }} label="Add a note"
               confirm="Only staff see notes.">
               <Field name="note" label="Note" type="text" multiline max={500} required />
             </Button>
@@ -172,27 +172,27 @@ export default (
               )}
             </List>
           </Section>
-          <Button action={bot.method("moderation_act")} args={{ user: row.user_id, what: "warn" }} label="Warn"
-            when={bot.data("moderation_person", { user: row.user_id }).can_warn} confirm="They get a strike and a DM with your reason.">
+          <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "warn" }} label="Warn"
+            when={bot.data("moderation_person", { member: row.user_id }).can_warn} confirm="They get a strike and a DM with your reason.">
             <Text title>Warn {row.name}?</Text>
-            <Text>{bot.data("moderation_person", { user: row.user_id }).warn_line}</Text>
+            <Text>{bot.data("moderation_person", { member: row.user_id }).warn_line}</Text>
             <Field name="reason" label="Reason" type="text" multiline max={500} required />
           </Button>
-          <Button action={bot.method("moderation_act")} args={{ user: row.user_id, what: "timeout" }} label="Time out"
-            when={bot.data("moderation_person", { user: row.user_id }).can_timeout} confirm="They can't send messages or join voice until it ends.">
+          <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "timeout" }} label="Time out"
+            when={bot.data("moderation_person", { member: row.user_id }).can_timeout} confirm="They can't send messages or join voice until it ends.">
             <Text title>Time out {row.name}?</Text>
             <Field name="length" label="How long" type="select" default="1h"
               choices={[{ label: "10 mins", value: "10m" }, { label: "1 hour", value: "1h" }, { label: "1 day", value: "1d" },
                 { label: "1 week", value: "1w" }, { label: "28 days", value: "28d" }]} />
             <Field name="reason" label="Reason" type="text" multiline max={500} />
           </Button>
-          <Button action={bot.method("moderation_act")} args={{ user: row.user_id, what: "kick" }} label="Kick" tone="danger"
-            when={bot.data("moderation_person", { user: row.user_id }).can_kick} confirm="They are removed from the server. They can join again with an invite.">
+          <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "kick" }} label="Kick" tone="danger"
+            when={bot.data("moderation_person", { member: row.user_id }).can_kick} confirm="They are removed from the server. They can join again with an invite.">
             <Text title>Kick {row.name}?</Text>
             <Field name="reason" label="Reason" type="text" multiline max={500} />
           </Button>
-          <Button action={bot.method("moderation_act")} args={{ user: row.user_id, what: "ban" }} label="Ban" tone="danger"
-            when={bot.data("moderation_person", { user: row.user_id }).can_ban} confirm="They can't join again until the ban is lifted.">
+          <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "ban" }} label="Ban" tone="danger"
+            when={bot.data("moderation_person", { member: row.user_id }).can_ban} confirm="They can't join again until the ban is lifted.">
             <Text title>Ban {row.name}?</Text>
             <Field name="reason" label="Reason" type="text" multiline max={500} />
             <Field name="delete" label="Delete their messages" type="select" default="day"
@@ -202,8 +202,8 @@ export default (
               choices={[{ label: "Forever", value: "forever" }, { label: "1 day", value: "1d" },
                 { label: "7 days", value: "7d" }, { label: "30 days", value: "30d" }]} />
           </Button>
-          <Button action={bot.method("moderation_allow_appeals")} args={{ user: row.user_id }} label="Allow appeals again"
-            when={bot.data("moderation_person", { user: row.user_id }).can_allow} confirm="They can appeal again.">
+          <Button action={bot.method("moderation_allow_appeals")} args={{ member: row.user_id }} label="Allow appeals again"
+            when={bot.data("moderation_person", { member: row.user_id }).can_allow} confirm="They can appeal again.">
             <Text title>Allow appeals from {row.name}?</Text>
           </Button>
         </Section>

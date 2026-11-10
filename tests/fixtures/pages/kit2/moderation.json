@@ -78,7 +78,7 @@
     {
       "name": "moderation_person",
       "args": {
-        "user": {
+        "member": {
           "row": [
             "user_id"
           ]
@@ -1616,7 +1616,7 @@
                     },
                     "args": {
                       "args": {
-                        "user": {
+                        "member": {
                           "row": [
                             "user_id"
                           ]
@@ -1857,7 +1857,7 @@
                 },
                 "args": {
                   "args": {
-                    "user": {
+                    "member": {
                       "row": [
                         "user_id"
                       ]
@@ -1947,7 +1947,7 @@
                 },
                 "args": {
                   "args": {
-                    "user": {
+                    "member": {
                       "row": [
                         "user_id"
                       ]
@@ -2063,7 +2063,7 @@
                 },
                 "args": {
                   "args": {
-                    "user": {
+                    "member": {
                       "row": [
                         "user_id"
                       ]
@@ -2141,7 +2141,7 @@
                 },
                 "args": {
                   "args": {
-                    "user": {
+                    "member": {
                       "row": [
                         "user_id"
                       ]
@@ -2293,7 +2293,7 @@
                 },
                 "args": {
                   "args": {
-                    "user": {
+                    "member": {
                       "row": [
                         "user_id"
                       ]
