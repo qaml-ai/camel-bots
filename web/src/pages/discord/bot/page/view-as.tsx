@@ -18,7 +18,7 @@ import type { FramePerson } from "./frame";
  * give the frame `viewAsPerson(as, me, t)` as its `viewer`, and put <ViewingAsBar> above the frame with the same `me`
  * and what `hiddenFrom(as, the owner's own list)` says.
  */
-const SAM = { name: "Sam", tint: "var(--chart-3)" } as const;
+const SAM = { tint: "var(--chart-3)" } as const;
 
 /**
  * The width under which the place it is in is in its phone layout, where the button is 40px tall for a finger and
@@ -41,9 +41,10 @@ export function viewAsPerson(as: PageAs, me: Pick<Me, "name" | "avatarUrl">, t: 
 
 /** Who is looking: the owner's own picture, or Sam's round initial. Size it with `className`, font size included (`size-5 text-[20px]`). */
 function Face({ as, me, className }: { as: PageAs; me: Me; className?: string }) {
+  const { t } = useI18n();
   if (as !== "member") return <UserAvatar me={me} className={cn("flex-none", className)} initialClassName="text-[0.6em]" />;
   return <span aria-hidden className={cn("grid flex-none place-items-center rounded-full leading-none font-semibold text-white", className)} style={{ background: SAM.tint }}>
-    <span className="text-[0.6em]">{SAM.name.slice(0, 1)}</span>
+    <span className="text-[0.6em]">{Array.from(t("Sam"))[0]}</span>
   </span>;
 }
 
