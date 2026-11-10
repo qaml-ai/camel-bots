@@ -6,8 +6,8 @@
  *
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
- * from `builder`. The allowances are the free amounts a UTC day: `builder` BUILDER_DAILY_USD (50 in code), every
- * `bot:*` AI_DAILY_USD (1 in code), both 1 in production's app_env since paid credits launched (50 and 5 before); the
+ * from `builder`. src/shared/free-tier.ts sets the free amounts: 60 credits per builder (100 on the first two
+ * UTC days), 45 per bot, and 5 times the base for creators; the
  * separate `decide:*` allowance is DECIDE_DAILY_USD ($0.25 by default), then decisions use the normal bot wallet; the
  * triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather
  * than free.
@@ -98,9 +98,9 @@ export function refusedAtStart(error: unknown): "budget" | "service" | null {
 export interface CreditsOptions {
   db: pg.Pool;
   camelRun: CamelRunConfig;
-  /** Each person's camel-builder allowance per UTC day (BUILDER_DAILY_USD). */
+  /** Each person's camel-builder allowance per UTC day (src/shared/free-tier.ts). */
   builderDailyUsd: number;
-  /** Each bot's AI allowance per UTC day (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). */
+  /** Each bot's AI allowance per UTC day (src/shared/free-tier.ts), but for owners the team gave their own (users.ai_daily_usd). */
   botDailyUsd: number;
   /** Each bot's ctx.decide allowance per UTC day (DECIDE_DAILY_USD), independent of owner overrides. Default $0.25. */
   decideDailyUsd?: number;
@@ -175,23 +175,44 @@ export class EndUserCredits {
   /** Commit the retry mark first: camelRun may apply an update whose answer is lost. */
   async applyAllowances(owner: string, now = new Date(), change?: (sql: Sql) => Promise<void>): Promise<void> {
     await this.options.db.query("update creators set limits_dirty=true where user_id=$1", [owner]);
-    await transaction(this.options.db, async sql => {
-      await sql.query("select id from users where id=$1 for no key update", [owner]);
-      await sql.query("select user_id from creators where user_id=$1 for update", [owner]);
-      await change?.(sql);
-      const { builderDailyUsd, botDailyUsd } = this.options;
-      const { rows: [row] } = await sql.query(`select
-        ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
-        ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
-        ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
-      if (!row) return;
-      await this.endUsers.update(owner, { allowances: {
-        [BUILDER_BUCKET]: Number(row.builder) !== builderDailyUsd ? microUsd(Number(row.builder)) : null,
-        "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null,
-      } });
-      await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
-    });
+    await this.options.db.query(`insert into credit_allowances(user_id) select id from users where id=$1
+      on conflict (user_id) do update set dirty=true`, [owner]);
+    try {
+      await transaction(this.options.db, async sql => {
+        // Serialize allowance writers without holding up sessions and other ordinary account updates.
+        await sql.query("select pg_advisory_xact_lock(hashtextextended('credit-allowances:' || $1, 0))", [owner]);
+        await sql.query("select id from users where id=$1 for key share", [owner]);
+        await sql.query("select user_id from creators where user_id=$1 for update", [owner]);
+        await change?.(sql);
+        const { builderDailyUsd, botDailyUsd } = this.options;
+        const { rows: [row] } = await sql.query(`select
+          ${dailyAllowanceSql("u", "$2", "builder", "$4")} as builder,
+          ${dailyAllowanceSql("u", "$3", "bot", "$4")} as bot,
+          ${creatorActiveSql("u.id", "$4")} as active from users u where u.id=$1`, [owner, builderDailyUsd, botDailyUsd, now]);
+        if (!row) return;
+        await this.camelRun.endUserAllowances(owner, {
+          [BUILDER_BUCKET]: Number(row.builder) !== builderDailyUsd ? microUsd(Number(row.builder)) : null,
+          "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null,
+        });
+        await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false where user_id=$1`,
+          [owner, microUsd(Number(row.builder)), microUsd(Number(row.bot)), now]);
+        await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
+      });
+    } catch (error) {
+      // Another writer may have cleared our earlier mark while we waited for the allowance lock. Keep an ambiguous
+      // failure retryable even then; a later successful writer can safely clear this mark again.
+      await this.options.db.query("update credit_allowances set dirty=true where user_id=$1", [owner]).catch(() => {});
+      await this.options.db.query("update creators set limits_dirty=true where user_id=$1", [owner]).catch(() => {});
+      throw error;
+    }
     await creditResumed(this.options.db, owner);
+  }
+
+  /** Start a new account's first-days override without making sign-up wait on camelRun. The round retries failures. */
+  accountCreated(owner: string): void {
+    void this.applyAllowances(owner).catch(error => console.error(JSON.stringify({
+      type: "credit_allowances_signup_failed", owner, status: (error as { status?: number }).status ?? null,
+    })));
   }
 
   /** A person's credit now, with today's spend of each of `buckets`. */

@@ -3,6 +3,7 @@
 // starts a real turn on an agent of the preview's own (never the live bot's), its answer streams into the test channel's
 // run, its tool calls run on the test data (and show in the channel), and the draft's agent handler finishes the run;
 // the turn's cost comes out of the owner's camel-builder budget. Nothing reaches Discord. A reset deletes the agents.
+import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { avatarUrl } from "../src/discord/api.ts";
@@ -121,8 +122,8 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
   assert.match(agent.body.systemPrompt, /Help with orders/);
   const prompt = agent.prompts[0];
   assert.equal(prompt.text, "helper, where is order a-1?");
-  // A quarter of the day's camel-builder budget ($50), all of it left.
-  assert.deepEqual((prompt as { spendLimit?: unknown }).spendLimit, { usd: 12.5 });
+  // A quarter of the day's camel-builder budget (a new account's first-days amount), all of it left.
+  assert.deepEqual((prompt as { spendLimit?: unknown }).spendLimit, { usd: Math.round(FREE_TIER.firstDaysDailyUsd / 4 * 1_000_000) / 1_000_000 });
 
   // The answer's run shows at once, as the agent working; then what it writes, as it streams.
   const runs = async () => (await call("GET", `/api/bots/${bot.id}/preview`)).body.runs as Array<{ seq: number; actor: string; code: string; request: any; outcome: any; actions: any[]; costUsd: number }>;

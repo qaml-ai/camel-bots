@@ -92,13 +92,19 @@ export class Rewards {
       if (!account) throw new ApiError(404, "not_found", "Account not found.");
       if (account.rewards_blocked_at) throw new ApiError(403, "rewards_blocked", "Rewards are blocked for this account.");
       if (!row) throw new ApiError(404, "unknown_code", "Code not found.");
-      if (row.disabled_at || row.expires_at <= this.now()) throw new ApiError(410, "expired_code", "Code has expired.");
+      const now = this.now();
+      if (row.disabled_at || row.expires_at <= now) throw new ApiError(410, "expired_code", "Code has expired.");
       if ((await sql.query("select 1 from credit_rewards where key = $1", [key])).rowCount)
         throw new ApiError(409, "already_redeemed", "Code already redeemed.");
+      if ((await sql.query(`select 1 from credit_rewards where user_id=$1 and kind='code'
+        and earned_at >= $2 and earned_at < $3 limit 1`, [user, `${monthOf(now)}T00:00:00Z`, nextMonth(now)])).rowCount) {
+        limitHit("code_monthly", null, user, 1);
+        throw new ApiError(409, "code_monthly", "You already used a code this month. You can use another one next month.");
+      }
       const uses = Number((await sql.query("select count(*) from credit_rewards where kind = 'code' and subject = $1", [code])).rows[0].count);
       if (uses >= row.max_uses) throw new ApiError(409, "code_used_up", "Code has no uses left.");
       await sql.query(`insert into credit_rewards(key,user_id,kind,subject,credits,earned_at)
-        values($1,$2,'code',$3,$4,$5)`, [key, user, code, row.credits, this.now()]);
+        values($1,$2,'code',$3,$4,$5)`, [key, user, code, row.credits, now]);
       return row.credits as number;
     });
     try { await this.pay(key); }
@@ -181,7 +187,7 @@ export class Rewards {
         from referrals r join users f on f.id = r.friend join users u on u.id = r.referrer
         cross join lateral (select b.bot from app_bots b join bot_versions v using(bot)
           where b.owner = r.friend order by v.created_at, b.bot, v.version limit 1) first
-        where r.state <> 'void' and (not exists(select 1 from credit_rewards c where c.key = 'friend_bot:' || r.friend || ':friend')
+        where r.state not in ('void','pending') and (not exists(select 1 from credit_rewards c where c.key = 'friend_bot:' || r.friend || ':friend')
           or not exists(select 1 from credit_rewards c where c.key = 'friend_bot:' || r.friend || ':referrer'))
         order by r.claimed_at, r.friend for update of r`);
       const owners = [...new Set([...makers.rows.map(row => row.owner), ...friends.rows.flatMap(row => [row.friend, row.referrer])])].sort();

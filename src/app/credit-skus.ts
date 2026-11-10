@@ -2,7 +2,7 @@
  * The credit packs and the plan sold through Discord's Premium Apps (docs/paid-credits.md), and the numbers they sell
  * at. CREDIT_SKUS names the four SKUs: `pack500:<sku id>,pack1000:<sku id>,pack2500:<sku id>,plan:<sku id>` (the plan's
  * type-5 SKU, not the subscription group Discord makes beside it). Unset, paid credits are off: nothing offers them,
- * grants them or charges them, and the free amounts are whatever BUILDER_DAILY_USD and AI_DAILY_USD say.
+ * grants them or charges them, and the free amounts are set in src/shared/free-tier.ts.
  */
 import { ComponentType } from "../discord/api.ts";
 import { DiscordApiError } from "../discord/rest.ts";

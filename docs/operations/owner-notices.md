@@ -285,7 +285,7 @@ Only while paid credits are on (`CREDIT_SKUS` set: docs/paid-credits.md; `OwnerN
 such notice and `scripts/ops.ts notices` doesn't list them. Code: `deliverFreeAi`, `dueFreeAi`, `freeAiNotice`.
 
 - **When**: the bot's AI spend today (`bot_ai_spend`: ctx.ai, its agents and voice calls, what camelRun billed from the
-  bot's bucket) reached 99% of its free amount (`FREE_AI_LIMITS.usedShare`): `AI_DAILY_USD` ($1 at launch), or the
+  bot's bucket) reached 99% of its free amount (`FREE_AI_LIMITS.usedShare`): the code-defined 45 credits, or the
   owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`). camelRun refuses or cuts the bot's AI there unless its
   owner holds credits, so this is the day used up whichever way it showed: a `ctx.ai` error, an agent's turn stopped
   (`budget`), a voice call ending (`budget`). The spend record is one place for all of them; the failures aren't (a bot

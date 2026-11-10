@@ -225,7 +225,7 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
             </span>
             <div className="min-w-0">
               <h3 className="text-sm font-semibold text-dc-strong">{canInvite ? t("Get {credits} free credits", { credits: number(REFERRAL_CREDITS) }) : t("Invite friends, get {credits} free credits", { credits: number(REFERRAL_CREDITS) })}</h3>
-              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? t("Invite a friend who's new here. You each get {credits} when they sign up.", { credits: number(REFERRAL_CREDITS) }) : t("Publish your first bot to get your link. Then you and each friend you invite get {credits}.", { credits: number(REFERRAL_CREDITS) })}</p>
+              <p className="text-[13px] leading-[18px] text-dc-text">{canInvite ? t("Invite a friend who's new here. You each get {credits} when they start building.", { credits: number(REFERRAL_CREDITS) }) : t("Publish your first bot to get your link. Then you and each friend you invite get {credits}.", { credits: number(REFERRAL_CREDITS) })}</p>
             </div>
           </div>
         ) : null}
@@ -235,7 +235,7 @@ function Inviting({ invites, trigger, withHeading, earning, canApply }: { invite
           </div>
         ) : null}
       </div>
-      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{t("You've earned credits for 10 friends this month. Friends who sign up now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
+      {canInvite && invites.thisMonth >= invites.cap ? <p className="text-[13px] text-dc-text">{t("You've earned credits for 10 friends this month. Friends who start building now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
       {/* The other ways to earn, one line: the page has the rest. Someone who can apply to be a creator gets that line instead: they just ran out, which is when higher limits matter. */}
       {canApply ? (
         <p className="border-t border-brand/20 pt-2.5 text-[13px] leading-[18px] text-dc-text">

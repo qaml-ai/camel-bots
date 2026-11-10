@@ -772,7 +772,7 @@ export const Referrals = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
   friends: z.array(z.object({ name: z.string(), credits: z.number().int(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
-  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["pending", "granted", "deferred", "waiting"]) }).nullable(),
 }).meta({ id: "Referrals" });
 
 /** Credit totals are paid; waitingCredits is unpaid. thisMonth counts earnings, including unpaid, by UTC month. */
@@ -824,7 +824,7 @@ export const CreditLedger = z.object({
 }).meta({ id: "CreditLedger" });
 
 export const RedeemCode = z.object({ code: z.string() }).meta({ id: "RedeemCode" });
-export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boolean() }).meta({ id: "RedeemedCode" });
+export const RedeemedCode = z.object({ credits: z.number().int(), waiting: z.boolean(), pending: z.boolean().optional() }).meta({ id: "RedeemedCode" });
 
 export const CreatorMe = z.object({
   enabled: z.boolean(), status: z.enum(CREATOR_STATUSES), activeDays: z.number().int(), needDays: z.number().int(), live: z.boolean(),
@@ -834,7 +834,7 @@ export const CreatorMe = z.object({
   videos: z.array(z.object({ id: z.string(), url: z.string(), addedAt: z.string(), rejected: z.boolean(), state: z.enum(VIDEO_STATES), note: z.string().nullable(), reason: z.enum(VIDEO_REASONS).nullable(),
     author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS),
     newProfile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).nullable() })),
-  stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
+  stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), freeAiMultiplier: z.number().int().describe("Creators get 5 times the free AI, including first days"),
 }).meta({ id: "CreatorMe" });
 export const CreatorCodeCheck = z.object({
   code: z.string(), available: z.boolean(), reason: z.enum(["bad_code", "taken"]).nullable(), suggestion: z.string().nullable(),

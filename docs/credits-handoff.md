@@ -8,10 +8,11 @@ human-readable version is a shared doc; this file is the source for agents worki
 
 A person has two kinds of credit.
 
-1. **Daily free amounts.** $1 of AI a UTC day for camel-builder and $1 a day for each bot (175 credits each). Each is
-   spent only where it was given: never combined, so more bots don't add usable free AI and a busy camel-builder day
-   can't starve a bot. They reset every day and never stack. **Creators** (docs/creators.md) get 5×: $5 for
-   camel-builder and $5 for each bot.
+1. **Daily free amounts.** camel-builder gets 60 credits a UTC day, or 100 on the account's creation UTC day and
+   the next UTC day (`firstDays: 2`). Each bot gets 45. All numbers live in `src/shared/free-tier.ts`, with raw USD
+   derived at 175 credits per dollar of cost. Each amount stays in its bucket, resets at midnight UTC and never
+   stacks. **Creators** get 5 times the free AI, including the first days, never less than a team-set bot budget.
+   Sharing one bot amount across a person's bots is future work (qaml-ai/run#781).
 2. **Bought and rewarded credits.** Packs, the plan, credit drops, referrals and earned rewards go to one pool, spent on
    camel-builder or any bot, and stack. Packs never expire. Plus months end with their period. From the founder’s
    decision on 2026-11-10, new earned and invite grants last 30 days from the grant (`FREE_CREDIT_DAYS`). The updated
@@ -32,7 +33,7 @@ camelRun's end-user credits meter every call and hold balances; camelBots sets a
 | Piece | Today | Code |
 |---|---|---|
 | Buckets | `builder` (camel-builder's turns, workers, drawings, previews), `bot:<id>` (a bot's ctx.ai, agents, transcription, images). Internal: `decide:*` ($0.25 a day, then the bot's own), triage, heal. `*` is $0, so an untagged call is refused | `src/app/credits.ts`; buckets set where agents are made (`src/app/agents.ts`, `src/api/builder.ts`) |
-| Tenant free amounts | `builder` = `BUILDER_DAILY_USD`, `bot:*` = `AI_DAILY_USD`, both $1 in production | `EndUserCredits.allowances()`; `infra/terraform/variables.tf` |
+| Tenant free amounts | `builder` = 60 credits ($0.342857 raw), `bot:*` = 45 ($0.257143 raw); production ignores the old env amounts | `src/shared/free-tier.ts`; `src/app/main.ts`; `EndUserCredits.allowances()` |
 | Per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
 | Pool | The person's camelRun balance, spent after the bucket's free amount at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
 | Bought | Discord packs never expire. Plus stays at 1,250 a month in a camelRun lot ending with the period. Balance spend takes the soonest-expiring lot first, then credit that never expires | `src/app/purchases.ts`, `docs/paid-credits.md` |
@@ -46,15 +47,32 @@ Units: a credit is $0.01 of balance. Free amounts read at the same rate: `credit
 `dailyAllowanceSql(user, fallback, bucket)` is the single rule, used for camelRun overrides, turn budgets
 (`src/app/ai.ts`, `src/app/agents.ts`), owner notices and reports:
 
-- Not an active creator: `coalesce(users.ai_daily_usd, everyone's)` for bots (a team-set budget replaces everyone's,
-  higher or lower); everyone's for camel-builder.
-- Active creator (`creators.status = 'approved' and active_until > now()`): the greatest of everyone's, the team-set
-  budget and `CREATORS.builderDailyUsd` / `CREATORS.botDailyUsd` ($5), per bucket.
+- Builder base: 100 credits on the creation UTC day and next day, otherwise 60. Dates use the supplied `now`, in UTC.
+- Bot base: 45 credits. For someone without creator limits, `users.ai_daily_usd` replaces it, higher or lower.
+- Active creators get 5 times each free base, never less than a team-set bot budget. A pending video submitted before
+  their limit date keeps the creator multiplier on until review, as before.
 
-`applyAllowances(owner)` sends both buckets, each as an override only when it differs from the tenant's amount (null
-clears). It commits `creators.limits_dirty = true` before the camelRun call, so a lost answer is retried by the creator
-round (every 15 minutes, lease `credits:creators`). Node start (`configure`) reapplies everyone with a team budget or
-creator limits.
+`applyAllowances(owner)` sends both buckets, using null to clear an override when it equals the tenant default.
+It commits a dirty row in `credit_allowances` before calling camelRun. On success it records the builder and bot
+amounts in raw micro-USD and `applied_at`, clears dirty, and updates the creator's `limits_on` and `limits_dirty`.
+This preserves retries when camelRun applied a write but its answer was lost, even if the account ages out meanwhile.
+
+Web/ChatGPT sign-up (`Auth.save`) and Discord account creation (`Builder.discordUser`) start a best-effort write,
+without waiting for camelRun. A round every five minutes, on its own `credits:free-tier` lease, compares SQL's computed
+amounts with the table: missed new accounts, day-three resets, team budget changes, creator starts/ends, and failures.
+It runs once at node start, writes at most 200 people per round, stops on 429/503 and honors Retry-After (at least one
+round's delay), and logs one summary per round. Day-three removal happens on the first round after midnight UTC;
+large backlogs take further rounds. It never reads every person's camelRun credit to compare.
+
+Creators keep their 15-minute `credits:creators` round, minute expiry check and dirty flag. Node start's `configure()`
+sets tenant defaults and re-applies creators and team budgets, so the new amounts reach everyone on deploy. There is
+no new rollout flag and no infra apply is needed. The next infra apply removes the retired env entries.
+
+Repository audit: `main.ts` is the production entrypoint; `bots-next.camelai.com` is an alias of the same ECS service,
+not a separate staging configurer. `builder-eval.ts` restricts itself to its eval tenant and rejects `camel-bots`;
+`agents-live.ts` and `workers-live.ts` also reject that production tenant. Their explicit eval budgets remain local to
+those tenants. `dev-web.ts` uses its local fake camelRun. Tests use fake or isolated camelRun connections. No other
+production configurer was found in this repository; this audit does not inspect external services or secrets.
 
 ## Rules a restructure must keep
 
@@ -126,7 +144,7 @@ Stable bucket names and a labelled reason on every ledger entry make the log a r
 
 `scripts/expire-free-credits.ts` marks existing free balances as camelRun lots with one end date. Run it inside a
 production task through ECS Exec; the task supplies `DATABASE_URL`, `CAMELRUN_API_KEY`, `CAMELRUN_URL` and
-`OPS_MCP_USERS`. It skips team ids and `pw_` accounts. It subtracts live lots and every granted, non-test,
+`OPS_MCP_USERS` when set (otherwise the default team list in `src/ops/mcp.ts`, as the app does). It skips team ids and `pw_` accounts. It subtracts live lots and every granted, non-test,
 non-deleted pack purchase from the balance, assuming bought credits are unspent. Less than one free credit is left
 alone. Plus lots keep their own dates. Marking moves no balance now; camelRun expires the remainder on the chosen date.
 
@@ -156,6 +174,7 @@ Node 22, `TEST_DATABASE_URL` (see AGENTS.md), then:
 
 | Date | Change |
 |---|---|
+| 2026-11-10 | Founder approved the free tier for everyone on deploy: builder 60, first two UTC days 100, bots 45, creators 5 times the free AI; code constants and five-minute override reconciliation. Rewards 1/5/10/25, codes 25 by default and one per UTC month; invites 25 each on the first builder message. Monthly program budgets unchanged |
 | 2026-11-10 | Founder: new earned and invite credits expire 30 days after their grant. Existing free balances get one end date, 30 days after `scripts/expire-free-credits.ts` runs (updated Free Credits Terms); bought pack credits are kept and Plus months are unchanged |
 | 2026-11-03 | Handed to Miguel. Creators stay at 5× per bucket; a shared 875-credit creator extra was considered and dropped (no camelRun change needed for creators) |
 | 2026-11-02 | Creator program live, 5× for camel-builder and each bot (#619); `scripts/ops.ts budget` labels a creator's amount (#638) |

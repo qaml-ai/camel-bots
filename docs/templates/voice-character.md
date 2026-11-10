@@ -114,7 +114,7 @@ Ideas from the genre, not copies.
    model.
 5. **Frugal by design, honest when it runs out.** Talking costs about $2.30 an hour of call on the default voices, and
    much more with a character voice. The wake word, short answers, leaving quiet calls, and the default voices keep the
-   $5 day going as far as it can. When it's gone, the character says so in its own words and says when it's back.
+   daily free AI going as far as it can. When it's gone, the character says so in its own words and says when it's back.
 6. **One voice bot does it all.** On camel's shared app only one camel bot can be in voice in a server. So call notes
    are an option of this same bot, not a separate bot.
 
@@ -537,14 +537,15 @@ outbox is read.
   web search. Not in the figures above (an estimate).
 - **A listen-only bot** (`TALKS = false`) pays transcription alone, $0.0045 a minute of speech.
 
-The default AI budget is $5 a day a bot, shared by every server it's in and by its text replies. That is **about two
-hours of calls a day** with a Settings voice, and **under an hour** with a character voice.
+The default free AI is 45 credits a day per bot ($0.257143 raw, `src/shared/free-tier.ts`), shared by every server
+it's in and by its text replies. At the measured hourly costs above, that is about 7 minutes with a Settings voice
+or 2–3 minutes with a character voice, before other AI use. Bought or earned credits pay for calls after that.
 
 | A day | 100 members | 5,000 members | 50,000 members |
 |---|---|---|---|
 | Calls it's in (assumed) | 3 short calls, 20 minutes | 5 hours | all day |
-| Talking, Settings voice | about $0.80 | $11 wanted. The $5 lasts about 2 hours, then it stays out until midnight UTC. | The $5 goes in the first 2 hours of calls |
-| Talking, character voice | about $2 | The $5 lasts about 50 minutes | The $5 goes in the first 50 minutes |
+| Talking, Settings voice | about $0.80 | $11 wanted; the free amount lasts about 7 minutes. | The free amount goes in about 7 minutes |
+| Talking, character voice | about $2 | The free amount lasts about 2–3 minutes | The free amount goes in about 2–3 minutes |
 | Its agent | a few cents | about $0.20 | inside the cap |
 | Text replies | about $0.02 | about $0.20 | about $0.50 |
 | Notes, if on | about $0.01 | about $0.10 | about $0.25 |
@@ -653,7 +654,7 @@ against $0.05), see what's left of the budget, or split the budget per server.
   disconnect. The call record catches up on the next speech (another channel means a new call record).
 - **People move to another channel.** It never follows by itself and leaves the empty one after a minute; it joins the
   new one when someone else comes in, or on `voice join`.
-- **Many servers.** One call a server, any number of servers, one $5 budget for all. Persona and voice are the same
+- **Many servers.** One call a server, any number of servers, one 45-credit free amount for all. Persona and voice are the same
   everywhere; **What it should know**, notes, ignore lists and call notes are per server.
 - **Hard names.** Short or common names are misheard or said by accident (“Max”, “Will”, “Bob”). `names` take a
   nickname of two syllables or more, and names of five letters or more also match near misses. Never a word people say
@@ -908,7 +909,7 @@ a week of ops `voice` rows, and the ai-character, ai-helpdesk and games specs.
 
 **Questions only the founder can answer**
 - Should bot calls run on camelRun's mini realtime model (about $0.02 a minute against $0.05: about 2.5 times the talk
-  for the same $5)?
+  for the same free amount)?
 - Character voices bill silence at about $6 an hour. Keep them open to everyone with a warning, or cap them (a shorter
   silence limit, or only with a raised allowance)?
 - Should voice get its own allowance, so a long call can't silence the bot's text features for the rest of the day?

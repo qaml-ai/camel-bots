@@ -1,12 +1,12 @@
 /**
- * Referral credits (docs/referrals.md): when someone makes a new account through a person's link, both get the
+ * Referral credits (docs/referrals.md): when someone makes a new account through a person's link and sends their first builder message or publishes a bot, both get the
  * claim's promised credits. One referral per new account, never one's own; a referrer is paid for 10 a UTC month at most (past that,
  * never); and the program for REFERRALS_MONTHLY_USD a month (past that, the next month, oldest first). Each side is
  * reserved before its grant, so a retry never spends the cap or the budget twice. camelRun keeps the balance and the
  * idempotency keys; Postgres the budget, the cap and the work left to retry.
  *
- * The referrals rows' columns from the first design (friend_deferred, qualified_by, the pending and expired states)
- * stay unused: a claim is `qualified` at once. Granted credits expire in camelRun.
+ * Claims wait pending until a builder message or publication qualifies them. The sweep recovers missed
+ * hooks from builder_daily, recent builder_sends or bot_versions. Old qualified and granted claims keep their promises.
  */
 import { ApiError } from "../api/http.ts";
 import { CREATORS } from "../shared/creators.ts";
@@ -49,8 +49,12 @@ interface Row {
   friend_granted_at: Date | null; referrer_granted_at: Date | null;
   friend_refunded_at: Date | null; referrer_refunded_at: Date | null;
   friend_refund_amount: string | null; referrer_refund_amount: string | null;
-  friend_name: string; referrer_name: string;
+  friend_name: string; referrer_name: string; qualified_by: string | null;
 }
+const MESSAGED_SQL = (owner: string) => `(exists(select 1 from builder_daily d where d.owner=${owner} and d.messages > 0)
+  or exists(select 1 from builder_sends s where s.owner=${owner} and s.source <> 'heal'))`;
+const QUALIFIED_BY_SQL = (owner: string) => `case when ${MESSAGED_SQL(owner)} then 'message'
+  when exists(select 1 from app_bots b join bot_versions v using(bot) where b.owner=${owner}) then 'publish' end`;
 const DAY = 86_400_000;
 const ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const monthOf = (date: Date) => date.toISOString().slice(0, 7) + "-01";
@@ -61,7 +65,7 @@ const rowsSql = `select r.*, r.friend_month::text as friend_month, r.referrer_mo
  * came of the referrer's (capped too), but void; the referrer's while `qualified` (not yet reserved, capped or void).
  * The round, a claim's place in the queue (reserve) and reserve itself read this one rule.
  */
-export const DUE_SQL = (side: string) => `(r.state <> 'void' and case ${side}
+export const DUE_SQL = (side: string) => `(r.state not in ('void','pending') and case ${side}
   when 'friend' then r.friend_month is null
   else r.state = 'qualified' and r.referrer_month is null end)`;
 
@@ -120,7 +124,7 @@ export class Referrals {
     if (options.count && row.creator && this.covered(row.id)) await this.options.db.query("update creators set views=views+1 where user_id=$1 and status='approved'", [row.id]);
     return { referrer: { id: row.id, name: row.name }, creator: row.creator };
   }
-  async redeemCreatorCode(friend: string, input: string): Promise<{ credits: number; waiting: boolean }> {
+  async redeemCreatorCode(friend: string, input: string): Promise<{ credits: number; waiting: boolean; pending: boolean }> {
     const code = input.trim().toUpperCase();
     await transaction(this.options.db, async sql => {
       const { rows: [user] } = await sql.query("select * from users where id=$1 for update", [friend]);
@@ -138,19 +142,19 @@ export class Referrals {
         throw new ApiError(409, "own_code", "You can't use your own creator code.");
       if (!await this.insert(sql, friend, referrer.id, code)) throw new ApiError(409, "code_already_referred", "You already used an invite or creator code.");
     });
-    await this.payClaim(friend, true);
-    const { rows: [row] } = await this.options.db.query("select credits, friend_granted_at from referrals where friend=$1", [friend]);
-    return { credits: row.credits, waiting: !row.friend_granted_at };
+    await this.qualify(friend);
+    const { rows: [row] } = await this.options.db.query("select credits, state, friend_granted_at from referrals where friend=$1", [friend]);
+    return { credits: row.credits, waiting: !row.friend_granted_at, pending: row.state === "pending" };
   }
   async summary(user: string, publicUrl: string) {
     const enabled = this.covered(user);
     const resetsOn = new Date(Date.UTC(this.now().getUTCFullYear(), this.now().getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
     const { rows: [account] } = await this.options.db.query("select notify_referrals from users where id = $1", [user]);
     // Friend-side attribution is visible only while that referral's referrer is covered.
-    const { rows: [inviter] } = await this.options.db.query(`select r.referrer, u.name, r.credits, r.friend_deferred, r.friend_granted_at
+    const { rows: [inviter] } = await this.options.db.query(`select r.referrer, u.name, r.credits, r.state, r.friend_deferred, r.friend_granted_at
       from referrals r join users u on u.id = r.referrer where r.friend = $1 and r.state <> 'void'`, [user]);
     const invitedBy = inviter && this.covered(inviter.referrer) ? { name: inviter.name as string, amount: inviter.credits as number,
-      credits: inviter.friend_granted_at ? "granted" as const : inviter.friend_deferred ? "deferred" as const : "waiting" as const } : null;
+      credits: inviter.state === "pending" ? "pending" as const : inviter.friend_granted_at ? "granted" as const : inviter.friend_deferred ? "deferred" as const : "waiting" as const } : null;
     const base = { enabled, eligible: false, link: null as string | null, waiting: 0, thisMonth: 0, cap: 10 as const, totalCredits: 0,
       resetsOn, friends: [] as { name: string; credits: number; status: "pending" | "granted" | "waiting_budget" | "capped" | "expired" }[], invitedBy,
       notifyReferrals: account?.notify_referrals ?? true };
@@ -191,13 +195,20 @@ export class Referrals {
     const email = input.verifiedEmail ? referralEmail(input.email) : null;
     if (email && [referrer.email, referrer.contact_email].some(value => referralEmail(value) === email)) return refuse("same_email");
     if (!await this.insert(db, input.friend, referrer.id, code)) return refuse("existing_account");
-    if (this.covered(referrer.id)) await this.payClaim(input.friend);
+    if (this.covered(referrer.id)) await this.qualify(input.friend);
   }
   private async insert(sql: Sql | Db, friend: string, referrer: string, code: string): Promise<boolean> {
     const inserted = await sql.query(`insert into referrals(friend, referrer, code, claimed_at, state, qualified_at, friend_deferred, credits)
-      values ($1, $2, $3, $4, 'qualified', $4, false, $5) on conflict (friend) do nothing returning friend`, [friend, referrer, code, this.now(), REFERRAL_CREDITS]);
+      values ($1, $2, $3, $4, 'pending', null, false, $5) on conflict (friend) do nothing returning friend`, [friend, referrer, code, this.now(), REFERRAL_CREDITS]);
     return !!inserted.rowCount;
   }
+  /** Indexed no-op without a pending claim. A person's message or publication counts, never an automatic heal. */
+  async qualify(friend: string): Promise<void> {
+    const { rows } = await this.options.db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$2
+      where r.friend=$1 and r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null returning referrer`, [friend, this.now()]);
+    if (rows[0] && this.covered(rows[0].referrer)) await this.payClaim(friend, true);
+  }
+
   private async payClaim(friend: string, bestEffort = false): Promise<void> {
     for (const side of ["friend", "referrer"] as const) {
       try { await this.pay(friend, side); }
@@ -214,7 +225,7 @@ export class Referrals {
   private grant(row: Row, side: Side) {
     return this.options.credits.grant(row[side], { amount: microOfCredits(row.credits), key: `referral:${row.friend}:${side}`,
       expiresAt: this.now().getTime() + FREE_CREDIT_DAYS * DAY,
-      reference: side === "friend" ? `Welcome credits: referred by ${row.referrer_name}` : `Referral reward: ${row.friend_name} signed up`,
+      reference: side === "friend" ? `Welcome credits: referred by ${row.referrer_name}` : `Referral reward: ${row.friend_name} ${row.qualified_by === "message" ? "started building" : row.qualified_by === "publish" ? "published a bot" : "signed up"}`,
       metadata: { referral: row.friend, side } });
   }
   private notify(row: Row, monthCount: number, capped: boolean) {
@@ -281,6 +292,8 @@ export class Referrals {
 
   async round(): Promise<void> {
     const { db } = this.options;
+    await db.query(`update referrals r set state='qualified', qualified_by=${QUALIFIED_BY_SQL("r.friend")}, qualified_at=$1
+      where r.state='pending' and (${QUALIFIED_BY_SQL("r.friend")}) is not null`, [this.now()]);
     const attempt = async (friend: string, side: Side) => {
       try { await this.pay(friend, side); }
       catch (error) { console.error(JSON.stringify({ type: "referral_grant_failed", friend, side, error: clip(error) })); }

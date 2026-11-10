@@ -6,7 +6,7 @@ import { ApiError } from "../api/http.ts";
 import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { clip } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorCode, creatorLink, creatorNote, creatorVideoKey, type CreatorStatus, type CreatorsMode, type DeclineReason, type VideoReason, type VideoState } from "../shared/creators.ts";
+import { CREATORS, CREATOR_CODE, CREATOR_COPY, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS, RESERVED_CREATOR_CODES, creatorCode, creatorLink, creatorNote, creatorVideoKey, type CreatorStatus, type CreatorsMode, type DeclineReason, type VideoReason, type VideoState } from "../shared/creators.ts";
 import { CREATOR_ACTIVE_DAYS_SQL, creatorLimitsOnSql } from "./creator-sql.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import type { EndUserCredits } from "./credits.ts";
@@ -136,7 +136,7 @@ export class Creators {
       appliedAt: null as string | null, activeUntil: null as string | null, declineReason: null as DeclineReason | null, declineNote: null as string | null, suggestedCode: null as string | null,
       profiles: [] as Array<Pick<CreatorProfile, "platform" | "handle" | "url">>,
       videos: [] as Array<{ id: string; url: string; addedAt: string; rejected: boolean; state: VideoState; note: string | null; reason: VideoReason | null; author: string | null; authorCheck: VideoAuthorCheck; newProfile: Pick<CreatorProfile, "platform" | "handle" | "url"> | null }>,
-      stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS };
+      stats: { views: 0, signups: 0, makers: 0 }, freeAiMultiplier: CREATORS.freeAiMultiplier };
     if (!enabled || !account) return base;
     const { rows: [row] } = await db.query(`select c.*, ${creatorLimitsOnSql("c", "$2")} as on_now,
       (select count(*)::int from referrals r where r.referrer = c.user_id and r.state <> 'void' and r.claimed_at >= c.applied_at) as signups,

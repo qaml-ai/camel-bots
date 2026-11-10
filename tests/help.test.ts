@@ -6,6 +6,7 @@
 // with Discord, camelRun and the mailer faked. Then delivery on its own (a schema no node looks at): emails a stopped
 // node left unsent go when the next starts, or when the request is sent again; claims and the tries' limit hold, and
 // nodes looking at once send each email once.
+import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -169,7 +170,8 @@ test("with an email: stored once as HR-XXXX (201, then 200 for the same requestI
   assert.equal(context.page, `${publicUrl}/bots/${anaBot}`);
   assert.equal(context.browser, "Chrome 141 on macOS");
   assert.equal(context.screen, "1512x982");
-  assert.deepEqual(context.usage, { spentUsd: 0, dailyUsd: 50 });
+  // Ana signed up today: a new account's first-days camel-builder amount.
+  assert.deepEqual(context.usage, { spentUsd: 0, dailyUsd: Math.round(FREE_TIER.firstDaysDailyUsd * 1_000_000) / 1_000_000 });
   assert.deepEqual(context.release, { version: "0.0.0", sha: "0123456789ab" });
   assert.equal(context.node, "help-node");
   assert.deepEqual(context.unavailable, []);

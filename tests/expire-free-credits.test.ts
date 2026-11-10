@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import type pg from "pg";
-import { expireFreeCredits } from "../scripts/expire-free-credits.ts";
+import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
+import { expireFreeCredits, expiryTeam } from "../scripts/expire-free-credits.ts";
 import { freeCreditsToMark } from "../src/app/credits.ts";
 import { CREDIT_MICRO_USD as C } from "../src/app/credit-skus.ts";
 import type { EndUserLot } from "../src/app/camelrun.ts";
@@ -151,4 +152,10 @@ test("the one-off pages, protects packs, retries, resumes and reports only anony
   for (const output of [dry.output, applied.output, again.output, failure.output]) {
     for (const privateText of [...people.keys(), "person-gone", "person-failed", "private name", "test-private-key"]) assert(!output.includes(privateText), output);
   }
+});
+
+test("the one-off defaults to the app's team and honors an explicit team list", () => {
+  assert.deepEqual([...expiryTeam()], OPS_MCP_USERS);
+  assert.deepEqual([...expiryTeam("")], OPS_MCP_USERS);
+  assert.deepEqual([...expiryTeam(" first, second, ")], ["first", "second"]);
 });

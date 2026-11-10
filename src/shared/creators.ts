@@ -1,5 +1,5 @@
 /** The creator program (docs/creators.md), shared with the web app. No server imports. */
-import { creditsOfCostUsd } from "./paywall.ts";
+import { FREE_TIER } from "./free-tier.ts";
 
 export type CreatorsMode = "off" | "team" | "on";
 export const DEFAULT_CREATORS_MODE: CreatorsMode = "on";
@@ -13,9 +13,8 @@ export const CREATORS = {
   maxProfiles: 3,
   /** Days someone has to be active, with a published bot, before anything links to the offer: their first day and two returns (user_days). A soft limit: anyone sent to /creators can apply. */
   minActiveDays: 3,
-  /** Free AI a UTC day while a creator's limits run, at cost: camel-builder, and each bot. Everyone else has $1 of each. */
-  builderDailyUsd: 5,
-  botDailyUsd: 5,
+  /** Five times the person's free AI, including the first two UTC days. */
+  freeAiMultiplier: FREE_TIER.creatorMultiplier,
   /** Limits run this long after the team approves a video: the application's, then each weekly one. Videos don't stack. */
   weekDays: 7,
   /** How long after signing up someone can still type a creator's code. */
@@ -30,8 +29,6 @@ export const CREATORS = {
  * end. camelBot finds the role by its name, case aside, so the team makes and places it in Discord.
  */
 export const CREATOR_ROLE = { guild: "1223823540038668450", name: "camelCreator", invite: "https://discord.gg/7aMc7s9V3h" };
-/** What the limits read as, in credits (a free day for everyone else is 175). */
-export const CREATOR_DAILY_CREDITS = Math.round(creditsOfCostUsd(CREATORS.builderDailyUsd));
 
 export const CREATOR_CODE = /^[A-Z0-9]{3,20}$/;
 /** Codes that would read as ours. */
@@ -155,9 +152,9 @@ const day = (date: Date) => date.toLocaleDateString("en-US", { month: "long", da
 const withNote = (text: string, note?: string | null) => note ? `${text}\n**A note from the team:**\n>>> ${note}` : text;
 /** The listed reason, unless it's "other" and the team wrote their own. */
 const because = (reason: VideoReason, note?: string | null) => reason === "other" && note ? "" : `${DECLINE_WORDS[reason]} `;
-/** camelBot's DMs to creators. A new maker has no DM here: the invite program's 50 credits already sends one. */
+/** camelBot's DMs to creators. A new maker has no DM here: the invite program already sends one. */
 export const CREATOR_COPY = {
-  approved: (until: Date, code: string, link: string, note?: string | null) => withNote(`**You're a camelBot creator!** For the next week you get ${CREATOR_DAILY_CREDITS} free credits a day for camel-builder and ${CREATOR_DAILY_CREDITS} for each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. In every video, say camelBot is a Discord bot builder, tag @usecamelAI, add #ad or #sponsored and put your code in the caption. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`, note),
+  approved: (until: Date, code: string, link: string, note?: string | null) => withNote(`**You're a camelBot creator!** For the next week you get ${CREATORS.freeAiMultiplier} times the free AI for camel-builder and each bot, and the camelCreator role in the camelAI Discord. Add your next video by ${day(until)} to keep them. Your code is **${code}**. In every video, say camelBot is a Discord bot builder, tag @usecamelAI, add #ad or #sponsored and put your code in the caption. ${link}\nJoin the camelAI Discord to get your role and post your videos there: ${CREATOR_ROLE.invite}`, note),
   declined: (reason: DeclineReason, link: string, note?: string | null) => withNote(`**We couldn't approve your creator application yet.** ${because(reason, note)}You can post another video and apply again. ${link}`, note),
   ending: (until: Date, link: string) => `**Your creator limits and camelCreator role end on ${day(until)}.** Add your next video by then to keep them. ${link}`,
   ended: (code: string, link: string) => `**Your creator limits and camelCreator role ended.** Add a new video and they come back once we approve it. Your code ${code} still works. ${link}`,

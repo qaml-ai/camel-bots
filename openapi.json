@@ -13338,6 +13338,7 @@
               "credits": {
                 "type": "string",
                 "enum": [
+                  "pending",
                   "granted",
                   "deferred",
                   "waiting"
@@ -13986,6 +13987,9 @@
           },
           "waiting": {
             "type": "boolean"
+          },
+          "pending": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -14215,10 +14219,11 @@
               "makers"
             ]
           },
-          "dailyCredits": {
+          "freeAiMultiplier": {
             "type": "integer",
             "minimum": -9007199254740991,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "description": "Creators get 5 times the free AI, including first days"
           }
         },
         "required": [
@@ -14239,7 +14244,7 @@
           "profiles",
           "videos",
           "stats",
-          "dailyCredits"
+          "freeAiMultiplier"
         ]
       },
       "CreatorCodeCheck": {

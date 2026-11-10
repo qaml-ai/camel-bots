@@ -1,3 +1,4 @@
+import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
@@ -44,4 +45,8 @@ vi.mock("@/i18n", async (original) => {
     }),
     T: ({ source }: { source: string }) => source,
   };
+});
+
+test("pending invite welcome explains the first-message step", () => {
+  expect(referralNotice({ name: "Alex", amount: REFERRAL_CREDITS, credits: "pending" })).toBe(`Welcome! You and Alex each get ${REFERRAL_CREDITS} credits when you send your first message to camel-builder.`);
 });

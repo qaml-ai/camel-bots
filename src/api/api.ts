@@ -2,7 +2,7 @@ import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "..
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
-import { CREATORS, CREATOR_DAILY_CREDITS } from "../shared/creators.ts";
+import { CREATORS } from "../shared/creators.ts";
 import { CREATOR_ANNOUNCEMENT } from "../shared/announcements.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import type { Rewards } from "../app/rewards.ts";
@@ -1039,7 +1039,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       enabled: false, status: "locked", activeDays: 0, needDays: CREATORS.minActiveDays, live: false,
       code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null, activeUntil: null, declineReason: null, declineNote: null, suggestedCode: null,
       profiles: [], videos: [],
-      stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS,
+      stats: { views: 0, signups: 0, makers: 0 }, freeAiMultiplier: CREATORS.freeAiMultiplier,
     });
   });
   route("GET", "/api/creators/code", async (request, _params, context) => {
