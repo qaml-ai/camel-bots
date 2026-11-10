@@ -724,7 +724,8 @@ on its way to the sandbox, and the sandbox adds `refuse`.
 ### Who sees what
 
 Pruning is as before (`prunePage` in `tree.ts`): a part whose data or method the viewer may not use is left out. A
-Window is pruned by the same walk, so a member gets no Window whose data is for admins, and none of its fetches.
+Window is pruned by the same walk: a member still gets its fixed words and the pressed row's fields when its data is
+for admins, but none of its fetches or methods.
 `preview_ui` runs a Window's fetch with the first row of the first list that opens it and has a row, trying the lists
 in the page's order, and lists each Window after the page with what opens it. Only when every list that opens it is
 empty does it say "not run: no rows to open".

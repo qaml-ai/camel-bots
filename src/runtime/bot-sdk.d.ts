@@ -1766,6 +1766,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
      * Say no, in words the person who pressed can read: `call.refuse("You need Ban Members")`. It stops the handler,
      * undoes its database writes, and the page shows those words (plain text, cut at 200 characters). Works in a data
      * handler too. A Discord action already taken can't be undone, so check first, act after. Anything else thrown is a crash.
+     * Never pass an error's message: it can hold addresses or database text, and the words reach every viewer.
      */
     refuse(text: string): never;
   }

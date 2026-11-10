@@ -46,7 +46,7 @@ export interface PageContext {
 
 /** A problem in a page: where (1-based line and column) and what to do instead. */
 export interface PageProblem { path: string; line: number; column: number; message: string }
-/** Something a page does that checks only in a preview: today, a field of a data result with no `output` declared. */
+/** Something to check in a preview or in a handler; does not stop compilation. */
 export type PageWarning = PageProblem;
 
 export type PageCompileResult =
@@ -596,6 +596,7 @@ class Compiler {
   private readonly methods: string[] = [];
   private readonly configKeys: string[] = [];
   private readonly warnings: PageWarning[] = [];
+  private readonly warnedMemberRowData = new Set<string>();
   /** The page uses something kit 2 added, so its tree says `kit: 2`. A page that uses nothing new compiles as before. */
   private usesKit = false;
   /** Where each part was written, for a problem found only once the parts around it are read. */
@@ -1386,6 +1387,10 @@ class Compiler {
     }
     // A fetch that takes the Window's row is that Window's own: written twice in one Window it is one fetch, and another Window's is another.
     const owner = Object.values(args).some(value => "row" in value) ? `${rows[0]!.window!.id}\u0001` : "";
+    if (owner && this.context.data?.[name]?.access === "member" && !this.warnedMemberRowData.has(name)) {
+      this.warnedMemberRowData.add(name);
+      this.warn(call, `bot.data("${name}") is for members and takes the row's id, so any member can send any id here. Return only what every member may see about any row, or make the data guildAdmin.`);
+    }
     const key = `${owner}${name}\u0000${Object.keys(args).sort().map(argument => `${argument}=${canonical(args[argument]!)}`).join("\u0000")}`;
     const own = this.ownFetch;
     const found = own ? undefined : this.indexes.get(key);

@@ -1174,6 +1174,40 @@ test("a Window is one row's record: a list's rows open it, and its fetches take 
   windowsAreSafeInAnOldTab(record, "a record's lists");
 });
 
+test("a member data fetch that takes a Window's row warns once per data name per page", () => {
+  const context = (access: "member" | "guildAdmin" | "owner" | undefined): PageContext => ({
+    data: {
+      people: { output: { type: "array", items: { type: "object", properties: { id: { type: "string" }, name: { type: "string" } } } } },
+      ticket: { access, input: { type: "object", properties: { id: { type: "string" } } }, output: { type: "string" } },
+      profile: { access, input: { type: "object", properties: { id: { type: "string" } } }, output: { type: "string" } },
+    },
+  });
+  const message = (name: string) => `bot.data("${name}") is for members and takes the row's id, so any member can send any id here. Return only what every member may see about any row, or make the data guildAdmin.`;
+  const inside = `<Text>{row.name}</Text>\n<Text>{bot.data("ticket", { id: row.id })}</Text>`;
+  const source = windowed(inside);
+  assert.deepEqual(compiled(source, context("member")).warnings, [
+    { path: "ui/index.tsx", line: 7, column: 8, message: message("ticket") },
+  ]);
+  for (const access of ["guildAdmin", "owner", undefined] as const) {
+    assert.deepEqual(compiled(source, context(access)).warnings, [], access);
+  }
+  for (const fetch of [`bot.data("ticket")`, `bot.data("ticket", { id: "fixed" })`, `bot.data("ticket", { id: config.ticket })`]) {
+    assert.deepEqual(compiled(windowed(`<Text>{row.name}</Text><Text>{${fetch}}</Text>`), context("member")).warnings, [], fetch);
+  }
+  // Repeated calls, different row args and another Window still warn only once for that data name.
+  const repeated = page(`${PEOPLE}
+${PEOPLE.replace('opens="member"', 'opens="other"')}
+<Window id="member" title="Member">{(row) => <Section>${inside}
+<Text>{bot.data("ticket", { id: row.id })}</Text>
+<Text>{bot.data("ticket", { id: row.name })}</Text>
+<Text>{bot.data("profile", { id: row.id })}</Text></Section>}</Window>
+<Window id="other" title="Other">{(row) => <Section>${inside}</Section>}</Window>`);
+  for (const path of ["ui/index.tsx", "ui/other.tsx"]) {
+    assert.deepEqual(compiled(repeated, context("member"), path).warnings.map(warning => warning.message),
+      [message("ticket"), message("profile")]);
+  }
+});
+
 test("the moderation page compiles as the design wrote it: 159 parts, 8 fetches, nothing an old tab can't read", () => {
   const source = fixtureText("kit2/moderation.tsx.txt");
   assert.equal(Buffer.byteLength(source), 19144);
