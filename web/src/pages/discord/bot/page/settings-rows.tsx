@@ -29,8 +29,6 @@ export interface SettingsRowsProps {
   saveWith?: (patch: ConfigPatch) => Promise<BotConfigView>; cacheKey?: readonly unknown[];
   /** For the line above the rows ("How mochi works in Dice Goblins."). Without the bot's name there is no line. */
   botName?: string;
-  /** The server's name, when the settings don't carry it themselves. */
-  serverName?: string;
 }
 
 /** Why the last save didn't go through: the settings moved on meanwhile, or anything else in the server's own words. */
@@ -41,7 +39,7 @@ const isPick = (option: ConfigOption): option is PickOption => isPickerField(opt
 /** A row's own place in the page: its control's id, which its label, its notes and a save that needs it all point at. */
 const idBaseOf = (preview: boolean, guild: string | null) => `config-${preview ? "preview" : "live"}-${guild ?? "defaults"}`;
 
-export function SettingsRows({ bot, preview, data: latest, onStateChange, onSaved, saveWith, cacheKey, botName, serverName }: SettingsRowsProps) {
+export function SettingsRows({ bot, preview, data: latest, onStateChange, onSaved, saveWith, cacheKey, botName }: SettingsRowsProps) {
   const client = useQueryClient();
   const [draft, dispatch] = useReducer(draftReducer, NO_DRAFT);
   const [asking, setAsking] = useState(false);
@@ -83,7 +81,7 @@ export function SettingsRows({ bot, preview, data: latest, onStateChange, onSave
     : save.error instanceof ApiError && save.error.code === "config_conflict" ? { kind: "conflict" } : { kind: "other", text: errorText(save.error) };
 
   return <SettingsView formId={formId} idBase={idBase} data={data} draft={draft} saving={save.isPending} failure={failure} asking={asking}
-    targetsFor={targets.forOption} botName={botName} serverName={serverName} preview={preview}
+    targetsFor={targets.forOption} botName={botName} preview={preview}
     onEdit={(key, raw, settle) => { dispatch({ type: "edit", latest, key, raw, settle }); save.reset(); }}
     onLeave={key => dispatch({ type: "leave", latest, key })}
     onResetRow={(key, byKeyboard) => {
@@ -131,12 +129,12 @@ function timeIn(timeZone: string): string {
  * Settings as it looks for a draft: everything SettingsRows shows, with nothing of its own to remember, so a test can
  * draw any state of it.
  */
-export function SettingsView({ formId, idBase, data, draft, saving, failure, asking, targetsFor, botName, serverName, preview, onEdit, onLeave, onResetRow, onResetEdits, onSave, onLoadAgain, onAskResetAll, onResetAll }: {
+export function SettingsView({ formId, idBase, data, draft, saving, failure, asking, targetsFor, botName, preview, onEdit, onLeave, onResetRow, onResetEdits, onSave, onLoadAgain, onAskResetAll, onResetAll }: {
   formId: string; idBase: string; data: BotConfigView; draft: SettingsDraft; saving: boolean; failure: SettingsFailure | null;
   /** The "Use bot defaults for all settings" window is open. */
   asking: boolean;
   targetsFor: (option: ConfigOption) => PickerTargets;
-  botName?: string; serverName?: string;
+  botName?: string;
   /** The bot's draft, where its owner looks: a bot with no settings also says how to get one. */
   preview?: boolean;
   /** `settle`: a choice, whole at once; typed text settles when its field is left (`onLeave`). */
@@ -154,7 +152,7 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
   const values = shownValues(data, draft.edits);
   const groups = groupsOf(data, values);
   const dirty = isDirty(data, draft.edits);
-  const server = guild === null ? undefined : serverName ?? data.guilds.find(entry => entry.id === guild)?.name;
+  const server = guild === null ? undefined : data.guilds.find(entry => entry.id === guild)?.name;
   const lead = !botName ? null
     : guild === null ? t("How {bot} works in every server, unless a server changes it.", { bot: botName })
     : server ? t("How {bot} works in {server}.", { bot: botName, server }) : null;

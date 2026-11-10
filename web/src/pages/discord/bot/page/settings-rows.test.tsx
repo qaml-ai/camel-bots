@@ -181,7 +181,6 @@ describe("the rows", () => {
 describe("the line above the rows", () => {
   it("names the bot and the server in a server", () => {
     expect(draw(view())).toContain('<p class="dash-sub dash-settings-lead">How mochi works in Dice Goblins.</p>');
-    expect(draw(view(), NO_DRAFT, { serverName: "Pixel Pals" })).toContain("How mochi works in Pixel Pals.");
   });
   it("says the bot's own defaults are for every server", () => {
     expect(draw(view({}, { guild: null }))).toContain('<p class="dash-sub dash-settings-lead">How mochi works in every server, unless a server changes it.</p>');
@@ -447,12 +446,12 @@ describe("the keyboard", () => {
   });
 });
 
+// Not a test: this line is checked when the code is type-checked. Every prop ConfigForm has is one SettingsRows takes,
+// by the same name and kind, so a page swaps one for the other in one line.
+const swapped: (props: ComponentProps<typeof ConfigForm>) => unknown = SettingsRows;
+void swapped;
+
 describe("SettingsRows", () => {
-  it("takes everything ConfigForm is given, so the page swaps one for the other in one line", () => {
-    // Checked when the code is type-checked: every prop ConfigForm has is one SettingsRows takes, by the same name and kind.
-    const swapped: (props: ComponentProps<typeof ConfigForm>) => unknown = SettingsRows;
-    expect(swapped).toBe(SettingsRows);
-  });
   it("draws the rows from what ConfigForm is given, with the names for the line above", () => {
     const client = new QueryClient();
     const out = renderToStaticMarkup(createElement(QueryClientProvider, { client },
@@ -463,7 +462,7 @@ describe("SettingsRows", () => {
     expect(resets(out)).toEqual(["Cooldown"]);
     expect(out).toContain("Use bot defaults for all settings");
     expect(out).not.toContain("dash-save");
-    // In the test server the rows have their own place, so two Settings on a page never share a control.
+    // The test server's rows have ids of their own (`config-preview-…`), apart from a real server's (`config-live-…`).
     const preview = renderToStaticMarkup(createElement(QueryClientProvider, { client },
       createElement(SettingsRows, { bot: "bot_mochi", preview: true, data: view(), onStateChange: NOOP })));
     expect(tag(preview, "config-preview-g1-cooldown")).toContain('type="number"');

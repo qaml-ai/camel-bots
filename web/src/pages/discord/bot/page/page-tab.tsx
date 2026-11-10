@@ -48,10 +48,8 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * server; only their data differs). A bot that isn't there yet has only its draft, so all of its pages are "Not live
  * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
  * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
- *
- * `ideas`: pages to offer a bot that has none of its own. None are made yet, so it offers to suggest some.
  */
-export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string[] }) {
+export function PageTab({ bot }: { bot: Bot }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
@@ -93,13 +91,11 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
   return <section aria-label={t("Dashboard")} className="grid gap-6">
     {hasOwn ? null : <div className={`${card} p-4`}>
       <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("Add pages to {bot}'s dashboard", { bot: bot.name })}</h3>
-      <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{ideas.length ? t("Pages your members and admins open on the web. Pick one to start.") : t("Pages your members and admins open on the web.")}</p>
+      <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Pages your members and admins open on the web.")}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        {ideas.length
-          ? ideas.map(text => <Button key={text} type="button" variant="grey" className={idea} onClick={() => ask(text)}><Plus aria-hidden className="text-dc-subtle" />{text}</Button>)
-          : <Button type="button" variant="grey" className={idea} onClick={() => ask(t("Suggest three pages for {bot}'s dashboard.", { bot: bot.name }))}>
-            <Lightbulb aria-hidden className="text-dc-subtle" />{t("Suggest some pages")}
-          </Button>}
+        <Button type="button" variant="grey" className={idea} onClick={() => ask(t("Suggest three pages for {bot}'s dashboard.", { bot: bot.name }))}>
+          <Lightbulb aria-hidden className="text-dc-subtle" />{t("Suggest some pages")}
+        </Button>
         <Button type="button" variant="grey" className={idea} onClick={addPage}><Pencil aria-hidden className="text-dc-subtle" />{t("Something else")}</Button>
       </div>
     </div>}

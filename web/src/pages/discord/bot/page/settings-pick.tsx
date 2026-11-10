@@ -26,8 +26,8 @@ type Line = { key: string; id: string; target?: PickerTarget; none?: true };
 /** Discord's colour for a role as CSS; a role with none keeps the pill's own grey. */
 const roleColour = (color: number | undefined): CSSProperties | undefined => (color ? { "--role": `#${color.toString(16).padStart(6, "0")}` } as CSSProperties : undefined);
 
-export function SettingsPick({ id, option, value, targets, disabled, invalid, describedBy, onChange }: {
-  id: string; option: PickOption; value: string | readonly string[]; targets: PickerTargets; disabled?: boolean; invalid?: boolean; describedBy?: string;
+export function SettingsPick({ id, option, value, targets, invalid, describedBy, onChange }: {
+  id: string; option: PickOption; value: string | readonly string[]; targets: PickerTargets; invalid?: boolean; describedBy?: string;
   onChange: (next: string | string[]) => void;
 }) {
   const { t } = useI18n();
@@ -121,7 +121,7 @@ export function SettingsPick({ id, option, value, targets, disabled, invalid, de
   return <Popover.Root open={open} onOpenChange={show}>
     <Popover.Trigger asChild>
       <button id={id} type="button" role="combobox" className="dash-input dash-pick dash-focus" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
-        aria-invalid={invalid || undefined} aria-describedby={describedBy} disabled={disabled}
+        aria-invalid={invalid || undefined} aria-describedby={describedBy}
         // As the app's Select does: a field pressed with a mouse or finger shows no ring when the list closes and focus comes back to it.
         onPointerDown={event => { event.currentTarget.dataset.pointer = ""; }}
         onKeyDown={event => { delete event.currentTarget.dataset.pointer; }}
