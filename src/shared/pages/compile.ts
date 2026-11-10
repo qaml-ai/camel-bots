@@ -168,6 +168,7 @@ const FORMAT_RULE: PropRule = { form: "literal", check: oneOf("format", FORMATS)
 const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
 const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : `it is true or false; not ${show(value)}` };
 
+const SECTION_TONE = "A Section's tone is \"danger\" or \"warning\".";
 const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
   Page: {
     children: "content",
@@ -175,7 +176,11 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
   },
   Section: {
     children: "content",
-    props: { title: { form: "value" }, description: { form: "value" }, columns: { form: "literal", check: value => value === 1 || value === 2 || value === 3 ? null : `columns is 1, 2 or 3; not ${show(value)}` } },
+    props: {
+      title: { form: "value" }, description: { form: "value" }, columns: { form: "literal", check: value => value === 1 || value === 2 || value === 3 ? null : `columns is 1, 2 or 3; not ${show(value)}` },
+      tone: { form: "literal", fixed: SECTION_TONE, check: value => value === "danger" || value === "warning" ? null : SECTION_TONE, kit: true },
+      fact: { form: "bare", write: "<Section title=\"Joined\" fact>", kit: true },
+    },
   },
   Text: {
     children: "text",
@@ -284,6 +289,9 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
 
 /** The parts kit 2 added: an old tab draws nothing for one, and the tree that holds one says `kit: 2`. */
 const KIT_PARTS: ReadonlySet<Component> = new Set<Component>(["Person", "Tag", "DiscordLink"]);
+/** A Section with a tone is Discord's info box, and one with `fact` is a small label over one value: each holds only what it can draw. */
+const TONED_PARTS: ReadonlySet<string> = new Set(["Text", "DiscordLink", "Button"]);
+const FACT_PARTS: ReadonlySet<string> = new Set(["Text", "Tag", "DiscordLink", "Person"]);
 /** What a Button's window may hold, and how much: Discord's own windows ask for five things at most. */
 const WINDOW_PARTS: ReadonlySet<Component> = new Set<Component>(["Field", "Person", "Text"]);
 const WINDOW_PART_LIMIT = 8;
@@ -591,7 +599,32 @@ class Compiler {
     if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
     if (name === "Text" && given.has("title") && !node.c) this.fail(opening, "a title Text needs its words: <Text title>Ban {row.name}?</Text>");
     if (name === "Button") this.checkButton(opening, node, given);
+    if (name === "Section") this.checkSection(opening, node, at, given, rows);
     return node;
+  }
+
+  /** `fact` and `tone` on a Section: a fact is a title over one part, and a box with a tone holds words, links and buttons. */
+  private checkSection(opening: ts.JsxOpeningLikeElement, node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, rows: readonly RowScope[]): void {
+    const parts = (node.c ?? []).filter(isPageNode);
+    if (given.has("fact")) {
+      const title = node.p?.title;
+      if (!title || ("lit" in title && typeof title.lit === "string" && !title.lit.trim())) {
+        this.fail(opening, "A fact needs a title. It is the label: <Section title=\"Joined\" fact>.");
+      }
+      if (given.has("columns")) this.fail(at.get("columns")!, "A fact has no columns. Put the facts in a Section with columns.");
+      if (given.has("tone")) this.fail(at.get("tone")!, "A fact has no tone. Put the tone on the Text inside.");
+      if (given.has("description")) this.fail(at.get("description")!, "A fact is a title and one part. Leave description out.");
+      const other = parts.find(part => !FACT_PARTS.has(part.t));
+      if (other) this.fail(this.where.get(other) ?? opening, "A fact holds a Text, Tag, DiscordLink or Person. A Button goes after the fact, not in it.");
+      const second = parts[1];
+      if (parts.length !== 1) this.fail((second && this.where.get(second)) ?? opening, "A fact holds one part. For more, use a Section without fact.");
+      return;
+    }
+    if (!given.has("tone")) return;
+    if (given.has("columns")) this.fail(at.get("columns")!, "A Section with a tone has no columns. Take columns out.");
+    if (rows.length) this.fail(at.get("tone")!, "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text.");
+    const other = parts.find(part => !TONED_PARTS.has(part.t));
+    if (other) this.fail(this.where.get(other) ?? opening, `A Section with a tone holds Text, DiscordLink and Button. Put <${other.t}> after the Section.`);
   }
 
   /** `<Text title>` is a window's title. The window draws it its own way, so it takes no look of its own. */

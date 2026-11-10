@@ -686,3 +686,114 @@ test("a red Button with no confirm compiles, with a warning that says what to ad
   assert.deepEqual(compiled(page(`<Button action={bot.method("m")} label="Wipe" tone="danger" confirm="Every score is cleared." />`)).warnings, []);
   assert.deepEqual(compiled(page(`<Button action={bot.method("m")} label="Save" />`)).warnings, []);
 });
+
+test("a Section with a tone is the info box: danger or warning, around Text, DiscordLink and Button", () => {
+  const fixture = kit2("section-tone");
+  sameBytes("section-tone");
+  onlyKnownShapes(fixture.tree);
+  assert.equal(fixture.tree.kit, 2);
+  assert.deepEqual(fixture.warnings, []);
+  // The design's raid block: tone is fixed words in the Section's p, where it was written.
+  const raid = compiled(page(`<Section tone="danger" title="Possible raid" when={bot.data("moderation_overview").raid}>
+      <Text>{bot.data("moderation_overview").raid.started_line}</Text>
+      <Text>{bot.data("moderation_overview").raid.done_line}</Text>
+      <Button action={bot.method("moderation_raid")} args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "end" }} label="End raid mode" />
+      <Button action={bot.method("moderation_raid")} args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban" }} label="Ban the spam accounts" tone="danger" confirm="Their messages are deleted too." />
+    </Section>`)).tree;
+  const box = childrenOf(raid.root)[0]!;
+  assert.equal(JSON.stringify(box.p), `{"tone":{"lit":"danger"},"title":{"lit":"Possible raid"},"when":{"data":0,"path":["raid"]}}`);
+  assert.deepEqual(childrenOf(box).map(part => part.t), ["Text", "Text", "Button", "Button"]);
+  assert.equal(raid.kit, 2);
+  onlyKnownShapes(raid);
+  // It sits on the page, in a Tab and in a plain Section. A Button in it keeps its own window. It may hold nothing but its words.
+  const placed = compiled(page(`<Tabs><Tab title="Now"><Section tone="warning" title="Slow mode is on" description={config.slow_line} /></Tab></Tabs>
+    <Section title="Safety"><Section tone={"danger"}><Button action={bot.method("m")} label="End" confirm="Sure?"><Text title>End it?</Text></Button></Section></Section>`)).tree;
+  assert.equal(JSON.stringify(childrenOf(childrenOf(childrenOf(placed.root)[0]!)[0]!)[0]!.p),
+    `{"tone":{"lit":"warning"},"title":{"lit":"Slow mode is on"},"description":{"config":"slow_line"}}`);
+  assert.deepEqual(childrenOf(childrenOf(placed.root)[1]!)[0]!.p, { tone: { lit: "danger" } });
+  // A Section without a tone is the bytes it was.
+  const plain = compiled(page(`<Section title="Possible raid"><Text>a</Text></Section>`)).tree;
+  assert.equal("kit" in plain, false);
+  assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Section","p":{"title":{"lit":"Possible raid"}},"c":[{"t":"Text","p":{},"c":[{"lit":"a"}]}]}`);
+
+  const tone = `A Section's tone is "danger" or "warning".`;
+  const holds = (part: string) => `A Section with a tone holds Text, DiscordLink and Button. Put <${part}> after the Section.`;
+  const cases: Array<[string, string]> = [
+    [page(`<Section tone="info"><Text>a</Text></Section>`), tone],
+    [page(`<Section tone="success"><Text>a</Text></Section>`), tone],
+    [page(`<Section tone={config.tone}><Text>a</Text></Section>`), tone],
+    [page(`<Section tone={bot.data("overview").tone}><Text>a</Text></Section>`), tone],
+    [page(`<Section tone><Text>a</Text></Section>`), tone],
+    [page(`<Section tone="danger" columns={2}><Text>a</Text></Section>`), "A Section with a tone has no columns. Take columns out."],
+    [page(`<Section columns={1} tone="warning"><Text>a</Text></Section>`), "A Section with a tone has no columns. Take columns out."],
+    [page(`<Section tone="warning"><Text>a</Text><Stat label="A" value={config.a} /></Section>`), holds("Stat")],
+    [page(`<Section tone="warning"><Section><Text>a</Text></Section></Section>`), holds("Section")],
+    [page(`<Section tone="danger"><Tag text="New" /></Section>`), holds("Tag")],
+    [page(`<Section tone="danger"><Person name="Ada" /></Section>`), holds("Person")],
+    [page(`<Section tone="danger"><Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]} /></Section>`), holds("Table")],
+    // A fact is a Section, so it has no place in the box either.
+    [page(`<Section tone="danger"><Section title="Joined" fact><Text>a</Text></Section></Section>`), holds("Section")],
+    [page(`<List of={bot.data("rows")}>{(row) => <Section tone="danger"><Text>{row.a}</Text></Section>}</List>`),
+      "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text."],
+    [page(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]}>{(row) => <Section tone="warning"><Text>{row.a}</Text></Section>}</Table>`),
+      "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text."],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+});
+
+test("a fact is a Section with a title over one part: a Text, Tag, DiscordLink or Person", () => {
+  const fixture = kit2("section-fact");
+  sameBytes("section-fact");
+  onlyKnownShapes(fixture.tree);
+  assert.equal(fixture.tree.kit, 2);
+  assert.deepEqual(fixture.warnings, []);
+  // fact is `{ "lit": true }` beside the title; the one part is the Section's child, as any child.
+  const joined = compiled(page(`<Section title="Joined" fact><Text format="date">{bot.data("person").joined_at}</Text></Section>`)).tree;
+  assert.equal(JSON.stringify(childrenOf(joined.root)[0]),
+    `{"t":"Section","p":{"title":{"lit":"Joined"},"fact":{"lit":true}},"c":[{"t":"Text","p":{"format":{"lit":"date"}},"c":[{"data":0,"path":["joined_at"]}]}]}`);
+  assert.equal(joined.kit, 2);
+  // In a List's row, with when, and with a title that is a value.
+  assert.equal(inRow(`<Section title={row.label} fact when={row.value}><Text>{row.value}</Text></Section>`),
+    `{"t":"Section","p":{"title":{"row":["label"]},"fact":{"lit":true},"when":{"row":["value"]}},"c":[{"t":"Text","p":{},"c":[{"row":["value"]}]}]}`);
+  // Facts in a Section with columns, and a fact that is a sentence in one with columns={1}.
+  const record = compiled(page(`<Section title="Record" columns={3}>
+      <Section title="Status" fact><Tag text={bot.data("person").status} /></Section>
+      <Section title="Last seen in" fact><DiscordLink channel={bot.data("person").channel_id} name={bot.data("person").channel_name} /></Section>
+      <Section title="Invited by" fact><Person name={bot.data("person").inviter} /></Section>
+    </Section>
+    <Section columns={1}><Section title="Reason" fact when={bot.data("person").reason}><Text>{bot.data("person").reason}</Text></Section></Section>`)).tree;
+  onlyKnownShapes(record);
+  assert.deepEqual(childrenOf(childrenOf(record.root)[0]!).map(fact => [fact.p!.fact, childrenOf(fact)[0]!.t]),
+    [[{ lit: true }, "Tag"], [{ lit: true }, "DiscordLink"], [{ lit: true }, "Person"]]);
+  assert.deepEqual(childrenOf(record.root)[1]!.p, { columns: { lit: 1 } });
+  // A Section without fact is the bytes it was.
+  const plain = compiled(page(`<Section title="Joined"><Text>a</Text></Section>`)).tree;
+  assert.equal("kit" in plain, false);
+  assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Section","p":{"title":{"lit":"Joined"}},"c":[{"t":"Text","p":{},"c":[{"lit":"a"}]}]}`);
+
+  const noValue = `fact takes no value. Write <Section title="Joined" fact>.`;
+  const noTitle = `A fact needs a title. It is the label: <Section title="Joined" fact>.`;
+  const onePart = "A fact holds one part. For more, use a Section without fact.";
+  const kinds = "A fact holds a Text, Tag, DiscordLink or Person. A Button goes after the fact, not in it.";
+  const cases: Array<[string, string]> = [
+    [page(`<Section title="Joined" fact={true}><Text>a</Text></Section>`), noValue],
+    [page(`<Section title="Joined" fact="yes"><Text>a</Text></Section>`), noValue],
+    [page(`<Section title="Joined" fact={bot.data("person").on}><Text>a</Text></Section>`), noValue],
+    [page(`<Section fact><Text>a</Text></Section>`), noTitle],
+    [page(`<Section title="" fact><Text>a</Text></Section>`), noTitle],
+    [page(`<Section title="Joined" fact />`), onePart],
+    [page(`<Section title="Joined" fact></Section>`), onePart],
+    [page(`<Section title="Joined" fact><Text>a</Text><Text>b</Text></Section>`), onePart],
+    [page(`<Section title="Joined" fact><Text>a</Text><Tag text="New" /></Section>`), onePart],
+    [page(`<Section title="Joined" fact><Button action={bot.method("m")} label="Go" /></Section>`), kinds],
+    [page(`<Section title="Joined" fact><Text>a</Text><Button action={bot.method("m")} label="Go" /></Section>`), kinds],
+    [page(`<Section title="Joined" fact><Stat label="A" value={config.a} /></Section>`), kinds],
+    [page(`<Section title="Joined" fact><Section title="Inner" fact><Text>a</Text></Section></Section>`), kinds],
+    [page(`<Section title="Joined" fact columns={2}><Text>a</Text></Section>`), "A fact has no columns. Put the facts in a Section with columns."],
+    [page(`<Section title="Joined" columns={1} fact><Text>a</Text></Section>`), "A fact has no columns. Put the facts in a Section with columns."],
+    [page(`<Section title="Joined" fact tone="danger"><Text>a</Text></Section>`), "A fact has no tone. Put the tone on the Text inside."],
+    [page(`<Section title="Joined" tone="warning" fact><Text>a</Text></Section>`), "A fact has no tone. Put the tone on the Text inside."],
+    [page(`<Section title="Joined" description="When they came" fact><Text>a</Text></Section>`), "A fact is a title and one part. Leave description out."],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+});
