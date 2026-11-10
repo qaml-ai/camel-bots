@@ -801,9 +801,11 @@
   .dash-stat-hint { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
 
   /* A card. A table, list, chart or form sits flush in it; anything else gets the card's padding. */
-  /* A card is a container of its own (kit 2): a row and a table take their wide shape from the card they are in, not
-     from the page, so the chat's narrow preview window shows the stacked shapes. */
-  .dash-card { container: card / inline-size; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  .dash-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  /* Kit 2: a row and a table take their wide shapes from the room their card has, never from the page, so the chat's
+     narrow preview window shows the stacked shapes. room.ts writes it on the card (or a row window's body) as
+     `data-room="560 720 840"`, each step it reaches, and the rules below ask for it with :where(), which adds nothing
+     to a rule's weight. Not a container query: a size-contained card made Chrome lay a settings row out at no width. */
   .dash-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 56px; padding: 12px 16px; }
   .dash-card-words { flex: 1 1 auto; min-width: 0; }
   .dash-card-title { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
@@ -843,50 +845,50 @@
   .dash-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td { border-top: 0; }
   /* A table folds by its card (kit 2): one of more than three columns under 840px (below), any other under 560px. */
-  @container card (max-width: 559.98px) {
-    .dash-table-fold, .dash-table-fold tbody { display: block; }
-    .dash-table-fold tr { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
-    .dash-card > .dash-table-wrap:first-child .dash-table-fold tbody tr:first-child { border-top: 0; }
-    .dash-table-fold td, .dash-table-fold td.dash-num {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      width: auto;
-      padding: 4px 0;
-      border-top: 0;
-      font-size: 14px;
-      line-height: 20px;
-      text-align: right;
-      white-space: normal;
-    }
-    .dash-table-fold td::before {
-      content: attr(data-label);
-      flex: none;
-      max-width: 45%;
-      color: var(--muted-foreground);
-      font-weight: 400;
-      text-align: left;
-    }
-    .dash-table-fold .dash-rank + td { padding-left: 0; }
-    .dash-table-fold td.dash-table-act { display: block; padding: 6px 0 4px; text-align: left; }
-    .dash-table-fold td.dash-table-act::before, .dash-table-fold td.dash-table-go::before { content: none; }
-    .dash-table-fold td.dash-table-go { position: absolute; top: 50%; right: 16px; width: 32px; padding: 0; translate: 0 -50%; justify-content: flex-end; }
-    .dash-table-fold tr.is-opens { position: relative; padding-right: 48px; }
-    .dash-table-fold tbody tr:hover td { background: none; }
-    .dash-table-fold tbody tr.is-opens:hover { background: rgb(255 255 255 / 3%); }
-    /* A table that stays a table has no heading row here, so a number says what it counts under itself, small,
-       muted and in lower case (a number column: `align: "end"` or `format: "number"`). */
-    .dash-table:not(.dash-table-fold) td:is(.dash-num, .dash-count-cell)::after {
-      content: attr(data-label);
-      display: block;
-      color: var(--muted-foreground);
-      font-size: 12px;
-      line-height: 16px;
-      font-weight: 400;
-      text-transform: lowercase;
-    }
+  /* By the room the card has (data-room, room.ts). */
+  .dash-table-fold:not(:where([data-room~="560"] *)), .dash-table-fold tbody:not(:where([data-room~="560"] *)) { display: block; }
+  .dash-table-fold tr:not(:where([data-room~="560"] *)) { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
+  .dash-card > .dash-table-wrap:first-child .dash-table-fold tbody tr:first-child:not(:where([data-room~="560"] *)) { border-top: 0; }
+  .dash-table-fold td:not(:where([data-room~="560"] *)), .dash-table-fold td.dash-num:not(:where([data-room~="560"] *)) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    padding: 4px 0;
+    border-top: 0;
+    font-size: 14px;
+    line-height: 20px;
+    text-align: right;
+    white-space: normal;
   }
+  .dash-table-fold td:not(:where([data-room~="560"] *))::before {
+    content: attr(data-label);
+    flex: none;
+    max-width: 45%;
+    color: var(--muted-foreground);
+    font-weight: 400;
+    text-align: left;
+  }
+  .dash-table-fold .dash-rank + td:not(:where([data-room~="560"] *)) { padding-left: 0; }
+  .dash-table-fold td.dash-table-act:not(:where([data-room~="560"] *)) { display: block; padding: 6px 0 4px; text-align: left; }
+  .dash-table-fold td.dash-table-act:not(:where([data-room~="560"] *))::before, .dash-table-fold td.dash-table-go:not(:where([data-room~="560"] *))::before { content: none; }
+  .dash-table-fold td.dash-table-go:not(:where([data-room~="560"] *)) { position: absolute; top: 50%; right: 16px; width: 32px; padding: 0; translate: 0 -50%; justify-content: flex-end; }
+  .dash-table-fold tr.is-opens:not(:where([data-room~="560"] *)) { position: relative; padding-right: 48px; }
+  .dash-table-fold tbody tr:hover td:not(:where([data-room~="560"] *)) { background: none; }
+  .dash-table-fold tbody tr.is-opens:hover:not(:where([data-room~="560"] *)) { background: rgb(255 255 255 / 3%); }
+  /* A table that stays a table has no heading row here, so a number says what it counts under itself, small,
+     muted and in lower case (a number column: `align: "end"` or `format: "number"`). */
+  .dash-table:not(.dash-table-fold) td:is(.dash-num, .dash-count-cell):not(:where([data-room~="560"] *))::after {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    text-transform: lowercase;
+  }
+
 
   /* List: one row a thing, hairlines between. */
   .dash-list { overflow: hidden; border-top: 1px solid var(--border); }
@@ -1488,8 +1490,8 @@
   /* A field's line under it: what is wrong at the left, a long text's count at the right. */
   .dash-field-under { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-top: 4px; }
   .dash-field-under > .dash-error { margin-top: 0; }
-  .dash-count { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
-  .dash-count.is-over { color: var(--dc-red-soft); }
+  .dash-field-count { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+  .dash-field-count.is-over { color: var(--dc-red-soft); }
   /* A yes or no in a window: Discord's switch row. Its words at the left at 16/20, the switch at the right, the
      whole row to press. While the call runs it keeps its look. */
   .dash-switch-row { display: flex; align-items: center; gap: 16px; min-height: 40px; cursor: pointer; }
@@ -1643,21 +1645,21 @@
   .dash-step > svg { width: 16px; height: 16px; }
   .dash-step[aria-disabled="true"] { opacity: 0.5; cursor: default; }
   .dash-step[aria-disabled="true"]:hover { color: var(--foreground); }
-  @container card (max-width: 559.98px) {
-    /* A phone: Back, "Page 62 of 124", Next at 40px on one line. No count and no numbers. */
-    .dash-pager-row { padding: 4px 8px; }
-    .dash-pager-row > .dash-count { display: none; }
-    .dash-pager { flex: 1 1 100%; justify-content: space-between; margin: 0; }
-    .dash-pages { display: none; }
-    .dash-at { display: inline; }
-    .dash-step { height: 40px; }
-    .dash-search, .dash-pick { height: 40px; }
-    .dash-two-part { height: 34px; }
-    /* A two-part switch runs the full width, in equal halves. */
-    .dash-bar.is-stacked > .dash-picks > .dash-two-slot { flex: 1 1 auto; }
-    .dash-bar.is-stacked .dash-two-slot > .dash-two:not(.is-measure) { display: flex; flex: 1 1 auto; }
-    .dash-bar.is-stacked .dash-two:not(.is-measure) > .dash-two-part { flex: 1 1 0; }
-  }
+  /* By the room the card has (data-room, room.ts). */
+  /* A phone: Back, "Page 62 of 124", Next at 40px on one line. No count and no numbers. */
+  .dash-pager-row:not(:where([data-room~="560"] *)) { padding: 4px 8px; }
+  .dash-pager-row > .dash-count:not(:where([data-room~="560"] *)) { display: none; }
+  .dash-pager:not(:where([data-room~="560"] *)) { flex: 1 1 100%; justify-content: space-between; margin: 0; }
+  .dash-pages:not(:where([data-room~="560"] *)) { display: none; }
+  .dash-at:not(:where([data-room~="560"] *)) { display: inline; }
+  .dash-step:not(:where([data-room~="560"] *)) { height: 40px; }
+  .dash-search:not(:where([data-room~="560"] *)), .dash-pick:not(:where([data-room~="560"] *)) { height: 40px; }
+  .dash-two-part:not(:where([data-room~="560"] *)) { height: 34px; }
+  /* A two-part switch runs the full width, in equal halves. */
+  .dash-bar.is-stacked > .dash-picks > .dash-two-slot:not(:where([data-room~="560"] *)) { flex: 1 1 auto; }
+  .dash-bar.is-stacked .dash-two-slot > .dash-two:not(.is-measure):not(:where([data-room~="560"] *)) { display: flex; flex: 1 1 auto; }
+  .dash-bar.is-stacked .dash-two:not(.is-measure) > .dash-two-part:not(:where([data-room~="560"] *)) { flex: 1 1 0; }
+
   @media (pointer: coarse) {
     .dash-search > input { font-size: 16px; }
   }
@@ -1665,10 +1667,10 @@
   .dash-item.is-loading.has-pic { flex-direction: row; align-items: flex-start; justify-content: flex-start; gap: 12px; }
   .dash-skel-pic { width: 32px; height: 32px; border-radius: 50%; }
   .dash-skel-lines { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  @container card (min-width: 560px) {
-    .dash-item.is-loading.has-pic { gap: 16px; }
-    .dash-skel-pic { width: 40px; height: 40px; }
-  }
+  /* By the room the card has (data-room, room.ts). */
+  .dash-item.is-loading.has-pic:where([data-room~="560"] *) { gap: 16px; }
+  .dash-skel-pic:where([data-room~="560"] *) { width: 40px; height: 40px; }
+
 
   /* Buttons that follow each other share a line and wrap (spec 7.3), in a block and in a row. */
   .dash-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
@@ -1742,38 +1744,50 @@
   .dash-msg.is-block > .dash-msg-pic > .dash-avatar { --size: 40px; }
   .dash-msg.is-block > .dash-msg-body { display: flex; flex-direction: column; min-width: 0; }
   .dash-msg.is-block > .dash-msg-body > * { grid-column: auto; }
-  @container card (min-width: 560px) {
-    .dash-item.dash-msg { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 16px; }
-    .dash-list.has-go > .dash-item.dash-msg { grid-template-columns: 40px minmax(0, 1fr) auto 16px; }
-    .dash-msg-pic > .dash-avatar { --size: 40px; }
-  }
-  /* One side column (a tag and a chevron, or buttons alone): wide from a 720px card. The list is one grid and every row
-     takes its columns (subgrid), so a column is as wide as the widest in the list; without subgrid each row sizes its
-     own. A tag column is 120px; a buttons column as wide as its widest set. Both are pinned to the picture's height. */
-  @container card (min-width: 720px) {
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto auto; }
-    .dash-list.is-msgs.has-tag.has-go { grid-template-columns: 40px minmax(0, 1fr) 120px 16px; }
-    .dash-list.is-msgs.has-acts:not(.has-tag) { grid-template-columns: 40px minmax(0, 1fr) auto; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) > .dash-item.dash-msg { grid-column: 1 / -1; grid-template-columns: subgrid; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) .dash-msg-pic { grid-row: auto; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) .dash-msg-body { display: block; min-width: 0; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) .dash-msg-tag { grid-column: auto; grid-row: auto; align-self: start; margin-top: 10px; max-width: none; justify-content: flex-start; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) .dash-msg-acts { grid-column: auto; align-self: start; flex-wrap: nowrap; justify-content: flex-end; margin-top: 4px; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) .dash-msg-acts:empty { display: flex; }
-    .dash-list.is-msgs:is(.has-go, :not(.has-tag)) .dash-msg-go { grid-column: auto; grid-row: auto; justify-self: end; }
-  }
-  /* A tag and buttons: wide from an 840px card. */
-  @container card (min-width: 840px) {
-    .dash-list.is-msgs.has-tag { display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px auto; column-gap: 16px; }
-    .dash-list.is-msgs.has-tag.has-go { grid-template-columns: 40px minmax(0, 1fr) 120px 16px; }
-    .dash-list.is-msgs.has-tag > .dash-item.dash-msg { grid-column: 1 / -1; grid-template-columns: subgrid; }
-    .dash-list.is-msgs.has-tag .dash-msg-pic { grid-row: auto; }
-    .dash-list.is-msgs.has-tag .dash-msg-body { display: block; min-width: 0; }
-    .dash-list.is-msgs.has-tag .dash-msg-tag { grid-column: auto; grid-row: auto; align-self: start; margin-top: 10px; max-width: none; justify-content: flex-start; }
-    .dash-list.is-msgs.has-tag .dash-msg-acts { grid-column: auto; align-self: start; flex-wrap: nowrap; justify-content: flex-end; margin-top: 4px; }
-    .dash-list.is-msgs.has-tag .dash-msg-acts:empty { display: flex; }
-    .dash-list.is-msgs.has-tag .dash-msg-go { grid-column: auto; grid-row: auto; justify-self: end; }
-  }
+  /* By the room the card has (data-room, room.ts). */
+  .dash-item.dash-msg:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 16px; }
+  .dash-list.has-go > .dash-item.dash-msg:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto 16px; }
+  .dash-msg-pic > .dash-avatar:where([data-room~="560"] *) { --size: 40px; }
+
+  /* The wide shape. The list is one grid and every row takes its columns (subgrid), so a column is as wide as the
+     widest in the list; without subgrid each row sizes its own. The grid has an empty track at each edge, so a row
+     keeps its 16px sides inside its own hover fill. A tag column is 120px; a buttons column as wide as its widest
+     set; both are pinned to the picture's height. One side column (a tag, a chevron, or buttons alone): from a 720px
+     card. A tag and buttons: from an 840px card. */
+  /* By the room the card has (data-room, room.ts). */
+  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go):where([data-room~="720"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) auto 0; }
+  .dash-list.is-msgs.has-tag.has-go:where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 16px 0; }
+  .dash-list.is-msgs.has-tag:not(.has-go, .has-acts):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 0; }
+  .dash-list.is-msgs.has-go:not(.has-tag):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 16px 0; }
+
+  /* By the room the card has (data-room, room.ts). */
+  .dash-list.is-msgs.has-tag.has-acts:where([data-room~="840"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) 120px auto 0; }
+
+  /* By the room the card has (data-room, room.ts). */
+  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) > .dash-item.dash-msg:where([data-room~="720"] *) { grid-column: 1 / -1; grid-template-columns: subgrid; padding-inline: 0; }
+  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) .dash-msg-pic:where([data-room~="720"] *) { grid-column: 2; grid-row: auto; }
+  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) .dash-msg-body:where([data-room~="720"] *) { grid-column: 3; display: block; min-width: 0; }
+  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) :is(.dash-msg-tag, .dash-msg-acts, .dash-msg-go):where([data-room~="720"] *) { grid-column: 4; grid-row: auto; }
+  .dash-list.is-msgs.has-tag.has-go .dash-msg-go:where([data-room~="720"] *) { grid-column: 5; }
+
+  /* By the room the card has (data-room, room.ts). */
+  .dash-list.is-msgs.has-tag.has-acts > .dash-item.dash-msg:where([data-room~="840"] *) { grid-column: 1 / -1; grid-template-columns: subgrid; padding-inline: 0; }
+  .dash-list.is-msgs.has-tag.has-acts .dash-msg-pic:where([data-room~="840"] *) { grid-column: 2; grid-row: auto; }
+  .dash-list.is-msgs.has-tag.has-acts .dash-msg-body:where([data-room~="840"] *) { grid-column: 3; display: block; min-width: 0; }
+  .dash-list.is-msgs.has-tag.has-acts .dash-msg-tag:where([data-room~="840"] *) { grid-column: 4; grid-row: auto; }
+  .dash-list.is-msgs.has-tag.has-acts :is(.dash-msg-acts, .dash-msg-go):where([data-room~="840"] *) { grid-column: 5; grid-row: auto; }
+
+  /* By the room the card has (data-room, room.ts). */
+  .dash-list.is-msgs:not(.has-tag.has-acts) .dash-msg-tag:where([data-room~="720"] *) { align-self: start; margin-top: 10px; max-width: none; justify-content: flex-start; }
+  .dash-list.is-msgs:not(.has-tag.has-acts) .dash-msg-acts:where([data-room~="720"] *) { align-self: start; flex-wrap: nowrap; justify-content: flex-end; margin-top: 4px; }
+  .dash-list.is-msgs:not(.has-tag.has-acts) .dash-msg-acts:empty:where([data-room~="720"] *) { display: flex; }
+  .dash-list.is-msgs .dash-msg-go:where([data-room~="720"] *) { align-self: center; justify-self: end; }
+
+  /* By the room the card has (data-room, room.ts). */
+  .dash-list.is-msgs.has-tag.has-acts .dash-msg-tag:where([data-room~="840"] *) { align-self: start; margin-top: 10px; max-width: none; justify-content: flex-start; }
+  .dash-list.is-msgs.has-tag.has-acts .dash-msg-acts:where([data-room~="840"] *) { align-self: start; flex-wrap: nowrap; justify-content: flex-end; margin-top: 4px; }
+  .dash-list.is-msgs.has-tag.has-acts .dash-msg-acts:empty:where([data-room~="840"] *) { display: flex; }
+
   /* A tag in a cell or a column is cut with "…" when it is wider than its room. */
   :is(.dash-msg-tag, .dash-row-tags, td.dash-tag-col) .dash-tag { max-width: 100%; }
   .dash-table td.dash-tag-col, .dash-table th.dash-tag-col { width: 120px; max-width: 120px; }
@@ -1853,7 +1867,7 @@
   .dash-window-name { display: -webkit-box; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; unicode-bidi: isolate; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .dash-window-sub .dash-meta { font-size: 14px; line-height: 20px; }
   .dash-window-sub.is-person { padding-left: 52px; }
-  .dash-window-body { container: card / inline-size; display: flex; flex: 1 1 auto; flex-direction: column; gap: 20px; min-height: 0; padding: 0 24px 24px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--secondary) transparent; }
+  .dash-window-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 20px; min-height: 0; padding: 0 24px 24px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--secondary) transparent; }
   .dash-window-body .dash-stat { background: var(--popover); }
   .dash-window-body .dash-stat-value { font-size: 20px; line-height: 28px; letter-spacing: 0; }
   .dash-window-body > :is(.dash-list, .dash-table-wrap, .dash-listbox) { border-top: 1px solid var(--border); }
@@ -1921,59 +1935,59 @@
     .dash-item { min-height: 48px; }
   }
   /* A table unfolds by its card's room (kit 2), and its loading shape with it. */
-  @container card (min-width: 560px) {
-    .dash-table-wrap { overflow-x: auto; }
-    .dash-table thead { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-    .dash-card > .dash-table-wrap:first-child thead th { border-top: 0; }
-    .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td { border-top: 1px solid var(--border); }
-    .dash-table .dash-rank { width: 48px; }
-    .dash-table .dash-rank + td { padding-left: 16px; }
-    .dash-table .dash-num { width: 124px; }
-    .dash-table td.dash-num { font-size: 14px; }
-    /* A row is as tall as a list row. A cell's height is its least height. */
-    .dash-table td { height: 48px; }
-    .dash-skel-head { display: flex; }
-    .dash-skel-head + .dash-skel-row { border-top: 1px solid var(--border); }
-    .dash-skel-line { height: 47px; }
-    .dash-skel-rank { margin-right: 36px; }
-    .dash-skel-ends { gap: 84px; }
-    .dash-skel-end > .dash-skel + .dash-skel, .dash-skel-cell { display: none; }
-    .dash-table-loading.is-fold .dash-skel-row { padding: 0; }
-    .dash-table-loading.is-fold .dash-skel-line { display: flex; }
-  }
+  /* By the room the card has (data-room, room.ts). */
+  .dash-table-wrap:where([data-room~="560"] *) { overflow-x: auto; }
+  .dash-table thead:where([data-room~="560"] *) { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .dash-card > .dash-table-wrap:first-child thead th:where([data-room~="560"] *) { border-top: 0; }
+  .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td:where([data-room~="560"] *) { border-top: 1px solid var(--border); }
+  .dash-table .dash-rank:where([data-room~="560"] *) { width: 48px; }
+  .dash-table .dash-rank + td:where([data-room~="560"] *) { padding-left: 16px; }
+  .dash-table .dash-num:where([data-room~="560"] *) { width: 124px; }
+  .dash-table td.dash-num:where([data-room~="560"] *) { font-size: 14px; }
+  /* A row is as tall as a list row. A cell's height is its least height. */
+  .dash-table td:where([data-room~="560"] *) { height: 48px; }
+  .dash-skel-head:where([data-room~="560"] *) { display: flex; }
+  .dash-skel-head + .dash-skel-row:where([data-room~="560"] *) { border-top: 1px solid var(--border); }
+  .dash-skel-line:where([data-room~="560"] *) { height: 47px; }
+  .dash-skel-rank:where([data-room~="560"] *) { margin-right: 36px; }
+  .dash-skel-ends:where([data-room~="560"] *) { gap: 84px; }
+  .dash-skel-end > .dash-skel + .dash-skel:where([data-room~="560"] *), .dash-skel-cell:where([data-room~="560"] *) { display: none; }
+  .dash-table-loading.is-fold .dash-skel-row:where([data-room~="560"] *) { padding: 0; }
+  .dash-table-loading.is-fold .dash-skel-line:where([data-room~="560"] *) { display: flex; }
+
   /* A table folds by its card (kit 2): one of more than three columns under 840px, any other under 560px. */
-  @container card (max-width: 839.98px) {
-    .dash-table-fold.is-wide, .dash-table-fold.is-wide tbody { display: block; }
-    .dash-table-fold.is-wide thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-    .dash-table-fold.is-wide tr { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
-    .dash-card > .dash-table-wrap:first-child .dash-table-fold.is-wide tbody tr:first-child { border-top: 0; }
-    .dash-card > .dash-table-wrap .dash-table-fold.is-wide tbody tr > td { border-top: 0; }
-    .dash-table-fold.is-wide .dash-rank + td { padding-left: 0; }
-    .dash-table-fold.is-wide td, .dash-table-fold.is-wide td.dash-num {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      width: auto;
-      height: auto;
-      padding: 4px 0;
-      border-top: 0;
-      font-size: 14px;
-      line-height: 20px;
-      text-align: right;
-      white-space: normal;
-    }
-    .dash-table-fold.is-wide td::before { content: attr(data-label); flex: none; max-width: 45%; color: var(--muted-foreground); font-weight: 400; text-align: left; }
-    .dash-table-fold.is-wide td.dash-table-act { display: block; padding: 6px 0 4px; text-align: left; }
-    .dash-table-fold.is-wide td.dash-table-act::before, .dash-table-fold.is-wide td.dash-table-go::before { content: none; }
-    .dash-table-fold.is-wide td.dash-table-go { position: absolute; top: 50%; right: 16px; width: 32px; padding: 0; translate: 0 -50%; justify-content: flex-end; }
-    .dash-table-fold.is-wide tr.is-opens { padding-right: 48px; }
-    .dash-table-fold.is-wide tbody tr:hover td { background: none; }
-    .dash-table-fold.is-wide tbody tr.is-opens:hover { background: rgb(255 255 255 / 3%); }
-    .dash-table-loading.is-fold.is-wide .dash-skel-head, .dash-table-loading.is-fold.is-wide .dash-skel-line { display: none; }
-    .dash-table-loading.is-fold.is-wide .dash-skel-row { padding: 6px 16px; }
-    .dash-table-loading.is-fold.is-wide .dash-skel-cell { display: flex; }
+  /* By the room the card has (data-room, room.ts). */
+  .dash-table-fold.is-wide:not(:where([data-room~="840"] *)), .dash-table-fold.is-wide tbody:not(:where([data-room~="840"] *)) { display: block; }
+  .dash-table-fold.is-wide thead:not(:where([data-room~="840"] *)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .dash-table-fold.is-wide tr:not(:where([data-room~="840"] *)) { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
+  .dash-card > .dash-table-wrap:first-child .dash-table-fold.is-wide tbody tr:first-child:not(:where([data-room~="840"] *)) { border-top: 0; }
+  .dash-card > .dash-table-wrap .dash-table-fold.is-wide tbody tr > td:not(:where([data-room~="840"] *)) { border-top: 0; }
+  .dash-table-fold.is-wide .dash-rank + td:not(:where([data-room~="840"] *)) { padding-left: 0; }
+  .dash-table-fold.is-wide td:not(:where([data-room~="840"] *)), .dash-table-fold.is-wide td.dash-num:not(:where([data-room~="840"] *)) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    height: auto;
+    padding: 4px 0;
+    border-top: 0;
+    font-size: 14px;
+    line-height: 20px;
+    text-align: right;
+    white-space: normal;
   }
+  .dash-table-fold.is-wide td:not(:where([data-room~="840"] *))::before { content: attr(data-label); flex: none; max-width: 45%; color: var(--muted-foreground); font-weight: 400; text-align: left; }
+  .dash-table-fold.is-wide td.dash-table-act:not(:where([data-room~="840"] *)) { display: block; padding: 6px 0 4px; text-align: left; }
+  .dash-table-fold.is-wide td.dash-table-act:not(:where([data-room~="840"] *))::before, .dash-table-fold.is-wide td.dash-table-go:not(:where([data-room~="840"] *))::before { content: none; }
+  .dash-table-fold.is-wide td.dash-table-go:not(:where([data-room~="840"] *)) { position: absolute; top: 50%; right: 16px; width: 32px; padding: 0; translate: 0 -50%; justify-content: flex-end; }
+  .dash-table-fold.is-wide tr.is-opens:not(:where([data-room~="840"] *)) { padding-right: 48px; }
+  .dash-table-fold.is-wide tbody tr:hover td:not(:where([data-room~="840"] *)) { background: none; }
+  .dash-table-fold.is-wide tbody tr.is-opens:hover:not(:where([data-room~="840"] *)) { background: rgb(255 255 255 / 3%); }
+  .dash-table-loading.is-fold.is-wide .dash-skel-head:not(:where([data-room~="840"] *)), .dash-table-loading.is-fold.is-wide .dash-skel-line:not(:where([data-room~="840"] *)) { display: none; }
+  .dash-table-loading.is-fold.is-wide .dash-skel-row:not(:where([data-room~="840"] *)) { padding: 6px 16px; }
+  .dash-table-loading.is-fold.is-wide .dash-skel-cell:not(:where([data-room~="840"] *)) { display: flex; }
+
   @container dash (min-width: 720px) {
     /* One or two tiles keep the width of three across. They do not stretch over half the page each. */
     .dash-stats-few { grid-template-columns: repeat(3, minmax(0, 1fr)); }

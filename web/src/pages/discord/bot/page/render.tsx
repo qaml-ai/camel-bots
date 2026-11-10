@@ -12,6 +12,7 @@ import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
 import { FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, type RowShape } from "./message";
+import { useRoom } from "./room";
 import { useShown } from "./shown";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
@@ -162,7 +163,9 @@ function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
   const ends = columns.filter(column => column.align === "end");
   const rows = Math.min(5, limitOf(props.limit));
   const rank = numbered ? <Skel width={12} height={14} className="dash-skel-rank" /> : null;
-  return carded(place, <div className={cn("dash-table-loading", fold && "is-fold", columns.length > 3 && "is-wide")} aria-busy="true">
+  const room = useRef<HTMLDivElement>(null);
+  useRoom(room);
+  return carded(place, <div ref={room} className={cn("dash-table-loading", fold && "is-fold", columns.length > 3 && "is-wide")} aria-busy="true">
     {words}
     <div className="dash-skel-head">
       {numbered ? <Skel width={12} height={10} className="dash-skel-rank" /> : null}
@@ -192,7 +195,9 @@ export function firstPart(root: PageNode | undefined): PageNode | undefined {
  */
 function ListLoading({ node, words }: { node: PageNode; words?: ReactNode }) {
   const person = firstPart(node.row)?.t === "Person";
-  return <div className="dash-list" aria-busy="true">
+  const room = useRef<HTMLDivElement>(null);
+  useRoom(room);
+  return <div ref={room} className="dash-list" aria-busy="true">
     {words}
     {LOADING_WIDTHS.map(width => <div key={width} className={cn("dash-item is-loading", person && "has-pic")}>
       {person ? <span className="dash-skel dash-skel-pic" /> : null}
@@ -697,7 +702,9 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
   const opens = useOpens(props);
   const go = opens !== null && !node.row;
   const fold = columns.length > 2 || Boolean(node.row) || go;
-  return <div className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined}>
+  const room = useRef<HTMLDivElement>(null);
+  useRoom(room);
+  return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined}>
     <table role="table" className={cn("dash-table", fold && "dash-table-fold", columns.length > 3 && "is-wide", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
@@ -737,7 +744,9 @@ function TableRow({ node, row, index, columns, numbered, opens, go, locale }: { 
 function ListRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
   const opens = useOpens(props);
   const shape = rowShape(node.row, opens !== null);
-  return <ul className={cn("dash-list", shapeClasses(shape), dim && "is-stale")} aria-busy={dim || undefined}>
+  const room = useRef<HTMLUListElement>(null);
+  useRoom(room);
+  return <ul ref={room} className={cn("dash-list", shapeClasses(shape), dim && "is-stale")} aria-busy={dim || undefined}>
     <PlaceContext.Provider value="row">{rows.map((row, index) => <RowItem key={index} template={node.row} row={row} shape={shape} opens={opens} />)}</PlaceContext.Provider>
   </ul>;
 }
@@ -791,6 +800,7 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   latest.current = state;
   const steps = useRef(0);
   const box = useRef<HTMLDivElement>(null);
+  useRoom(box);
   const set = (next: ListState) => { latest.current = next; setState(next); };
   const timer = useMemo(() => new SearchTimer(q => {
     if (q === latest.current.q) return;

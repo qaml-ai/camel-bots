@@ -382,7 +382,7 @@ function Count({ text, max, locale }: { text: string; max: number; locale: strin
   const count = [...text].length;
   if (count < max - 20) return null;
   const number = new Intl.NumberFormat(locale);
-  return <span className={cn("dash-count", count > max && "is-over")}>{number.format(count)}/{number.format(max)}</span>;
+  return <span className={cn("dash-field-count", count > max && "is-over")}>{number.format(count)}/{number.format(max)}</span>;
 }
 
 /**
