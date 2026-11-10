@@ -675,9 +675,10 @@ know, ignores a prop it does not know, and refuses a tree whose `v` is not 1. Th
 
 Two things give the next pass more room. `resolveValue` answers `undefined` for a value shape it does not know (it
 used to throw). And a tree has an optional top-level `kit` number: the compiler writes `kit: 2` (`PAGE_KIT`) only when
-the page uses something from this section, so a newer renderer can tell an older tab to reload. The top-level keys are
-written in this order: `v`, `kit?`, `id`, `title`, `order?`, `access`, `refresh`, `data`, `methods`, `configKeys`,
-`sourceHash`, `root`.
+the page uses something from this section, so a newer renderer can tell an older tab to reload. A Page's `order` alone
+is not that: it only moves the page in the list, and an old tab shows the list in the order it gets, so a page from
+before that only gives its place has no `kit`. The top-level keys are written in this order: `v`, `kit?`, `id`,
+`title`, `order?`, `access`, `refresh`, `data`, `methods`, `configKeys`, `sourceHash`, `root`.
 
 The test of the rule is `onlyKnownShapes` in `tests/pages-compiler.test.ts`: it walks a tree and fails on a node key
 other than `t`, `p`, `c`, `row`, or a value that is not one of the five shapes. It runs on every fixture tree. Every
@@ -697,7 +698,7 @@ page fixture from before kit 2 compiles to the same bytes as before.
 | On | Prop | What it does, and what an old tab does |
 | --- | --- | --- |
 | every part but `Page`, `Tab`, `Window` | `when: V` | Hides the part while the value is false, 0, empty or missing. It is for looks: the handler still checks. On a Field it is allowed only in a Button's window, reads the row or a setting, and the Field can't also be `required`. Old tab: the part always shows. |
-| `Page` | `order: number` | Sorts a bot's pages: low first, pages with no `order` after them, then by file path (`compilePages` in `src/api/pages.ts`). The first page in the list is the one that opens. Old tab: pages in the new order, the server sorts. |
+| `Page` | `order: number` | Sorts a bot's pages: low first, pages with no `order` after them, then by file path (`compilePages` in `src/api/pages.ts`). `ui/index.tsx` with no `order` counts as 0 in that sort, so it is first unless another page asks to be, and nothing is written into its tree for it. The first page in the list is the one that opens, and the one `preview_ui` shows when no page is named. Old tab: pages in the new order, the server sorts. |
 | `Section` | `tone: "danger"\|"warning"` | A notice box for Text, DiscordLink and Buttons. No `columns` with it. On the page or in a Window, not in a row. Old tab: a plain Section. |
 | `Section` | `fact` (bare, with a `title`) | A small label over one Text, Tag, DiscordLink or Person. No `columns`, `tone` or `description` with it. Facts that follow each other share a row; a fact that is a sentence goes in `<Section columns={1}>`. In the tree: `"fact": { "lit": true }`. Old tab: a small card with the title over the value. |
 | `Text` | `title` (bare) | The title of a Button's window, or the first part of a Window. It takes no `tone`, `size`, `format` or `quote`. Old tab: the Button's label is the title, as before. |
@@ -716,15 +717,22 @@ Every compile refusal says what to write instead, because an AI builder reads it
 `call.refuse("You need Ban Members")` in a data handler or a method stops the handler and undoes its database writes.
 The page shows those words (plain text, cut at 200 characters) to whoever pressed. A Discord action already taken can't
 be undone, so a handler checks first and acts after. Anything else thrown is still a crash. The type is
-`PageHandlerCall.refuse` in `src/runtime/bot-sdk.d.ts`: a handler's `call` is a `PageHandlerCall`, which is `PageCall`
-(the trusted context the server sends, the same type on both sides) and `refuse`, which the sandbox adds.
+`PageCall.refuse` in `src/runtime/bot-sdk.d.ts`: a handler's `call` is the SDK's `PageCall`, the one name a bot's code
+uses. The server's `PageCall` in `src/shared/bot-ui.ts` is the same trusted context without `refuse`: it is plain data
+on its way to the sandbox, and the sandbox adds `refuse`.
 
 ### Who sees what
 
 Pruning is as before (`prunePage` in `tree.ts`): a part whose data or method the viewer may not use is left out. A
 Window is pruned by the same walk, so a member gets no Window whose data is for admins, and none of its fetches.
-`preview_ui` runs a Window's fetch with the first row of the first list that opens it, and lists each Window after the
-page with what opens it. With no row to open it says "not run: no rows to open".
+`preview_ui` runs a Window's fetch with the first row of the first list that opens it and has a row, trying the lists
+in the page's order, and lists each Window after the page with what opens it. Only when every list that opens it is
+empty does it say "not run: no rows to open".
+
+`format="user"` can't read a Window's own row (a Stat's `value` or a Text's words at the Window's level): the compiler
+refuses it. The name lookup rewrites the field in the rows of the list that holds it, and the Window's fetch sends that
+same field as an arg, so the handler would get a name where it wants the id. The Window shows the person with a
+`<Person>`, or the list's handler returns the name. A list inside the Window still takes `format="user"`.
 
 ### Versions and rolling back
 
