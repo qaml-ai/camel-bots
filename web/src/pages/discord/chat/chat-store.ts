@@ -44,6 +44,8 @@ export const chatUi = () => state;
 export const setDraftText = (text: string) => set({ draft: { ...state.draft, text } });
 export const setPinned = (id: string | null) => set({ pinned: id });
 export const setTrying = (trying: boolean) => set({ trying });
+/** Phones: whether the test channel is open over the chat. Only a change of that re-renders (not each key typed). */
+export const useTrying = () => useSyncExternalStore(subscribe, () => state.trying);
 /** The test panel shows this bot (the picker): it moves the pin there when one is pinned. */
 export const showBot = (id: string, since: string | null) => set(state.pinned ? { pinned: id } : { focus: { id, since } });
 /**
