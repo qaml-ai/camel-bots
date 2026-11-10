@@ -1,0 +1,271 @@
+import { createContext, Fragment, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import { isPageNode, resolveProps, resolveValue, type PageNode, type PageResolver } from "@shared/pages";
+import { cn } from "@/lib/utils";
+import { Avatar, DiscordLinkView, PersonTime } from "./cells";
+import { formatPageValue, plain } from "./format";
+import { dataIndexes, useFetchRow, usePageHost } from "./host";
+import { isCut, Tip } from "./tip";
+
+/**
+ * How a List's row is laid out (docs/design/pages.md, Kit 2; spec 13.1), and a message in a window or a section
+ * (13.5). Nothing in the tree says it: the renderer looks at the kind of each part, in the order written.
+ *
+ * A row that starts with a Person is drawn like a Discord message: the picture in a column of its own, the name and its
+ * time on the first line, the rest under the name. Its Tags and Buttons go to the right in their own columns once its
+ * card has the room (720px with one of them, 840px with both), and line up down the list; under that the Tag sits at
+ * the right of the name's line and the Buttons under the words. A row that starts with anything else stays parts one
+ * under another, with three rules: Buttons that follow each other share a line, small parts that follow each other
+ * share a line joined by " · ", and a Tag sits at the right end of the first line.
+ *
+ * Parts a row draws as it always did come back through `draw` (render.tsx), so this file needs nothing of it.
+ */
+
+export type Draw = (node: PageNode, key: number) => ReactNode;
+
+/** A part that joins the " · " line: a small Text, a DiscordLink. */
+export const isSmall = (node: PageNode) => node.t === "DiscordLink" || (node.t === "Text" && node.p?.size !== undefined && !("args" in node.p.size) && "lit" in node.p.size && node.p.size.lit === "sm" && node.p?.quote === undefined && node.p?.title === undefined);
+/**
+ * A fact (`<Section title fact>`, spec 7.7): a small label over one Text, Tag, DiscordLink or Person. A hand-made one
+ * the compiler would not have made (no title, two parts, a Button inside) is a plain Section.
+ */
+export const isFact = (node: PageNode) => node.t === "Section" && node.p?.fact !== undefined && node.p?.title !== undefined
+  && kidsOf(node).length === 1 && ["Text", "Tag", "DiscordLink", "Person"].includes(kidsOf(node)[0]!.t);
+/** Whether a fact is drawn in a row of facts (a `<dl>` around them), or alone (a `<dl>` of one). */
+export const FactsContext = createContext(false);
+
+/** Someone's words: a `<Text quote>`. */
+export const isQuote = (node: PageNode) => node.t === "Text" && node.p?.quote !== undefined;
+const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode);
+
+/**
+ * The parts of a row as written: the root's own when it is a Section (with no title), else the root alone. A titled
+ * Section keeps its heading (render.tsx draws it).
+ */
+export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
+
+/**
+ * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
+ * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window with
+ * no Button) end on a chevron.
+ */
+export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean }
+export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
+  const parts = rowParts(root);
+  const acts = parts.some(part => part.t === "Button");
+  return { person: parts[0]?.t === "Person", tag: parts.some(part => part.t === "Tag"), acts, go: opens && !acts };
+}
+
+/** The classes a list of these rows takes: the shape of its columns (index.css). */
+export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go");
+
+/**
+ * A row that opens a window (window.tsx): the whole row is the target, and its name (or first part) is a real button
+ * for the keyboard. The row's own press handler opens it, so the button only has to be there.
+ */
+export interface Opener { opens: true }
+
+/** A part's value, as words: a Text's children through its format; a DiscordLink's name or label. */
+function useWords(node: PageNode, scope: { row?: unknown }): { ready: boolean; at: PageResolver } {
+  const host = usePageHost();
+  const indexes = dataIndexes(node);
+  const { states } = host.useData(indexes, useFetchRow());
+  const data: unknown[] = [];
+  let ready = true;
+  for (const index of indexes) {
+    const state = states.get(index);
+    if (state?.status === "ready") data[index] = state.value;
+    else ready = false;
+  }
+  return { ready, at: { data, config: host.config, row: scope.row } };
+}
+
+/** A Text's words, as it shows them: each child through its format. */
+export function textOf(node: PageNode, at: PageResolver, locale: string): string {
+  const p = resolveProps(node, at);
+  const format = typeof p.format === "string" ? p.format as Parameters<typeof formatPageValue>[1] : undefined;
+  return (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+}
+
+/**
+ * One part of a " · " line. A part with nothing to show is left out, with its dot. The dot belongs to the part after it
+ * and is drawn in the 16px before it, so a line that wraps never starts or ends on one (index.css cuts the first 16px
+ * of the line). The dots are not read out.
+ */
+function MetaItem({ node, row }: { node: PageNode; row?: unknown }) {
+  const { locale } = usePageHost();
+  const { ready, at } = useWords(node, { row });
+  if (!ready) return null;
+  if (node.t === "DiscordLink") {
+    const p = resolveProps(node, at);
+    const named = node.p?.name !== undefined;
+    const name = named ? p.name : undefined;
+    if (named ? !plain(name ?? "") || name === null : !p.label) return null;
+    return <span className="dash-meta-i"><DiscordLinkView to={{ channel: p.channel, message: p.message, user: p.user }} label={p.label} name={named ? name ?? "" : undefined} kind={node.p?.channel !== undefined ? "channel" : "user"} /></span>;
+  }
+  const words = textOf(node, at, locale);
+  if (!words) return null;
+  const tone = resolveProps(node, at).tone;
+  return <span className={cn("dash-meta-i", tone === "success" && "is-success", tone === "warning" && "is-warning", tone === "danger" && "is-danger")}><span>{words}</span></span>;
+}
+
+/** Small parts that follow each other: one line, joined by " · ", wrapping. */
+export function MetaLine({ parts, row }: { parts: readonly PageNode[]; row?: unknown }) {
+  return <div className="dash-meta">{parts.map((part, index) => <MetaItem key={index} node={part} row={row} />)}</div>;
+}
+
+/** Someone's words: a 4px bar, the words 12px from it. In a row, three lines at most; in a window, whole. */
+function Quote({ node, row, whole }: { node: PageNode; row?: unknown; whole?: boolean }) {
+  const { locale } = usePageHost();
+  const { ready, at } = useWords(node, { row });
+  if (!ready) return <span className="dash-skel dash-quote-skel" />;
+  const words = textOf(node, at, locale);
+  if (!words) return null;
+  return <blockquote className={cn("dash-quote", whole && "is-whole")}>{words}</blockquote>;
+}
+
+/**
+ * A row's or a message's parts under the name, in the order written: a quote as a quote, small parts as one " · " line,
+ * Buttons that follow each other on one line, anything else as it always is.
+ */
+export function Flow({ parts, row, draw, whole, buttons = true }: { parts: readonly PageNode[]; row?: unknown; draw: Draw; whole?: boolean; buttons?: boolean }) {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (isQuote(part)) { out.push(<Quote key={i} node={part} row={row} whole={whole} />); continue; }
+    if (isSmall(part)) {
+      let end = i;
+      while (parts[end] && isSmall(parts[end]!)) end++;
+      out.push(<MetaLine key={i} parts={parts.slice(i, end)} row={row} />);
+      i = end - 1;
+      continue;
+    }
+    if (isFact(part)) {
+      let end = i;
+      while (parts[end] && isFact(parts[end]!)) end++;
+      out.push(<dl key={i} className="dash-facts"><FactsContext.Provider value={true}>{parts.slice(i, end).map((fact, k) => <Fragment key={k}>{draw(fact, k)}</Fragment>)}</FactsContext.Provider></dl>);
+      i = end - 1;
+      continue;
+    }
+    if (part.t === "Button" && buttons) {
+      let end = i;
+      while (parts[end]?.t === "Button") end++;
+      out.push(<div key={i} className="dash-btns">{parts.slice(i, end).map((button, k) => <Fragment key={k}>{draw(button, k)}</Fragment>)}</div>);
+      i = end - 1;
+      continue;
+    }
+    out.push(<Fragment key={i}>{draw(part, i)}</Fragment>);
+  }
+  return <>{out}</>;
+}
+
+/** A person's name in a message, as the button that opens the row's window when the row opens one. */
+function MessageName({ name, opener }: { name: string; opener?: Opener }) {
+  const label = <Tip text={line => (isCut(line) ? { main: name } : null)}><bdi className="dash-msg-name-text">{name}</bdi></Tip>;
+  if (!opener) return <span className="dash-msg-name">{label}</span>;
+  return <button type="button" className="dash-msg-name dash-open">{label}</button>;
+}
+
+/** The head of a message: the name, and its time beside it. */
+function Head({ person, row, opener }: { person: PageNode; row?: unknown; opener?: Opener }) {
+  const { ready, at } = useWords(person, { row });
+  const p = ready ? resolveProps(person, at) : {};
+  const name = plain(p.name ?? "") || "—";
+  return <div className="dash-msg-head">
+    <MessageName name={ready ? name : "…"} opener={opener} />
+    {person.p?.time !== undefined && ready ? <PersonTime value={p.time} /> : null}
+  </div>;
+}
+
+/** The picture of a message, in its column. */
+function Picture({ person, row }: { person: PageNode; row?: unknown }) {
+  const { ready, at } = useWords(person, { row });
+  const p = ready ? resolveProps(person, at) : {};
+  return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} className="dash-msg-avatar" /></div>;
+}
+
+/**
+ * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons
+ * go to their own cells; on a row that opens a window, the whole row is the target and the name is its button.
+ */
+export function MessageRow({ parts, row, shape, draw, opener }: { parts: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+  const person = parts[0]!;
+  const tags = parts.filter(part => part.t === "Tag");
+  const buttons = parts.filter(part => part.t === "Button");
+  const rest = parts.slice(1).filter(part => part.t !== "Tag" && part.t !== "Button");
+  return <>
+    <Picture person={person} row={row} />
+    <div className="dash-msg-body">
+      <Head person={person} row={row} opener={opener} />
+      <Flow parts={rest} row={row} draw={draw} />
+    </div>
+    {shape.tag ? <div className="dash-msg-tag">{tags.map((tag, index) => <Fragment key={index}>{draw(tag, index)}</Fragment>)}</div> : null}
+    {shape.acts ? <div className="dash-msg-acts">{buttons.map((button, index) => <Fragment key={index}>{draw(button, index)}</Fragment>)}</div> : null}
+    {shape.go ? <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span> : null}
+  </>;
+}
+
+/**
+ * A row that does not start with a Person: parts one under another, small parts on one " · " line, Buttons that
+ * follow each other on one line, a Tag at the right end of the first line. On a row that opens a window, its first
+ * part is the button that opens it.
+ */
+export function PlainRow({ parts, row, shape, draw, opener }: { parts: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+  const tags = parts.filter(part => part.t === "Tag");
+  // A row with neither: its parts as they always stood, with the two "follow each other" rules.
+  if (!tags.length && !opener) return <div className="dash-row"><Flow parts={parts} row={row} draw={draw} /></div>;
+  const rest = parts.filter(part => part.t !== "Tag");
+  const [first, ...after] = rest;
+  const words = opener && first?.t === "Text" && !isQuote(first);
+  const lead = !first ? null : words ? <OpenLead node={first} row={row} /> : <>
+    {isSmall(first) || isQuote(first) ? <Flow parts={[first]} row={row} draw={draw} /> : draw(first, 0)}
+    {opener ? <OpenHidden /> : null}
+  </>;
+  return <>
+    <div className="dash-row-body">
+      {first || tags.length ? <div className="dash-row-first">
+        <div className="dash-row-lead">{lead}</div>
+        {tags.length ? <div className="dash-row-tags">{tags.map((tag, index) => <Fragment key={index}>{draw(tag, index)}</Fragment>)}</div> : null}
+      </div> : null}
+      <Flow parts={after} row={row} draw={draw} />
+    </div>
+    {shape.go ? <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span> : null}
+  </>;
+}
+
+/** A row's first Text, as the real button that opens its window: its words, underlined on hover and focus. */
+function OpenLead({ node, row }: { node: PageNode; row?: unknown }) {
+  const { locale } = usePageHost();
+  const { ready, at } = useWords(node, { row });
+  const p = ready ? resolveProps(node, at) : {};
+  return <button type="button" className={cn("dash-open dash-open-lead", p.size === "sm" && "is-sm", p.tone === "muted" && "is-muted")}>{ready ? textOf(node, at, locale) : "…"}</button>;
+}
+/** For a row whose first part cannot be a button (a link, a tile): a button for the keyboard only. */
+function OpenHidden() {
+  const { t } = usePageHost();
+  return <button type="button" className="dash-open sr-only">{t("Open")}</button>;
+}
+
+/**
+ * A message outside a row (13.5): in a Window's body or a Section, a Person with `time` and a `<Text quote>` written
+ * right after it. It is that Person, the quote, and every Text and DiscordLink after the quote up to a part of another
+ * kind; drawn as a row is from 560px (a 40px picture, the name and its time, the rest under the name), with no tag or
+ * button columns, the quote whole. Decided from the tree as written, so nothing jumps while data loads.
+ */
+export function messageLength(parts: readonly PageNode[], at: number): number {
+  const person = parts[at];
+  if (person?.t !== "Person" || person.p?.time === undefined || !parts[at + 1] || !isQuote(parts[at + 1]!)) return 0;
+  let end = at + 2;
+  while (parts[end] && (parts[end]!.t === "Text" || parts[end]!.t === "DiscordLink")) end++;
+  return end - at;
+}
+export function MessageBlock({ parts, row, draw }: { parts: readonly PageNode[]; row?: unknown; draw: Draw }) {
+  const [person, ...rest] = parts;
+  return <div className="dash-msg is-block">
+    <Picture person={person!} row={row} />
+    <div className="dash-msg-body">
+      <Head person={person!} row={row} />
+      <Flow parts={rest} row={row} draw={draw} whole />
+    </div>
+  </div>;
+}
