@@ -3328,5 +3328,13 @@
   "Free credits last {value1} days and have no cash value.": "मुफ़्त क्रेडिट {value1} दिन तक चलते हैं और उनका नकद मूल्य नहीं है।",
   "Free credits": "मुफ़्त क्रेडिट",
   "{count} end {date}.": "{count} {date} को खत्म होंगे।",
-  "They last {value1} days.": "वे {value1} दिन तक चलते हैं।"
+  "They last {value1} days.": "वे {value1} दिन तक चलते हैं।",
+  "Couldn't tell if that worked. Try again.": "पता नहीं चला कि यह हुआ या नहीं। फिर कोशिश करें।",
+  "No matches.": "कोई मेल नहीं मिला।",
+  "Search": "खोजें",
+  "Showing {from}–{to} of {total}": "{total} में से {from}–{to}",
+  "Page {n}": "पेज {n}",
+  "Page {n} of {pages}": "{pages} में से पेज {n}",
+  "Next": "अगला",
+  "This page has parts this tab can't show yet. Reload the tab.": "इस पेज के कुछ हिस्से यह टैब अभी नहीं दिखा सकता। टैब दोबारा लोड करें।"
 }

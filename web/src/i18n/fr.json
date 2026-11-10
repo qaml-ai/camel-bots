@@ -3328,5 +3328,13 @@
   "Free credits last {value1} days and have no cash value.": "Les crédits gratuits durent {value1} jours et n’ont aucune valeur monétaire.",
   "Free credits": "Crédits gratuits",
   "{count} end {date}.": "{count} expirent le {date}.",
-  "They last {value1} days.": "Ils durent {value1} jours."
+  "They last {value1} days.": "Ils durent {value1} jours.",
+  "Couldn't tell if that worked. Try again.": "Impossible de savoir si ça a marché. Réessayez.",
+  "No matches.": "Aucun résultat.",
+  "Search": "Rechercher",
+  "Showing {from}–{to} of {total}": "{from}–{to} sur {total}",
+  "Page {n}": "Page {n}",
+  "Page {n} of {pages}": "Page {n} sur {pages}",
+  "Next": "Suivant",
+  "This page has parts this tab can't show yet. Reload the tab.": "Cette page contient des éléments que cet onglet ne peut pas encore afficher. Rechargez l'onglet."
 }

@@ -120,7 +120,7 @@ describe("a list with controls, drawn", () => {
     store.set("0:" + JSON.stringify({ view: "all", what: "all", page: 1, limit: 10 }), { typed: "zzz", q: "zzz", filters: { what: "all" }, page: 1 });
     const none = html({ tree: tree(list({ search: lit("Search"), filters: what })), byArgs: { [JSON.stringify({ view: "all", what: "all", page: 1, limit: 10, q: "zzz" })]: ready({ rows: [], total: 0 }) }, lists: store });
     expect(none).toContain("No matches.");
-    expect(none).toContain(">Clear<");
+    expect(none).toContain(">Show everything<");
     // The bar stays, so the search can be cleared.
     expect(none).toContain('value="zzz"');
     const empty = html({ tree: tree(list({ search: lit("Search"), filters: what })), data: { 0: ready({ rows: [], total: 0 }) } });

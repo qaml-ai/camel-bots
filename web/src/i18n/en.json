@@ -3328,5 +3328,13 @@
   "Free credits last {value1} days and have no cash value.": "Free credits last {value1} days and have no cash value.",
   "Free credits": "Free credits",
   "{count} end {date}.": "{count} end {date}.",
-  "They last {value1} days.": "They last {value1} days."
+  "They last {value1} days.": "They last {value1} days.",
+  "Couldn't tell if that worked. Try again.": "Couldn't tell if that worked. Try again.",
+  "No matches.": "No matches.",
+  "Search": "Search",
+  "Showing {from}–{to} of {total}": "Showing {from}–{to} of {total}",
+  "Page {n}": "Page {n}",
+  "Page {n} of {pages}": "Page {n} of {pages}",
+  "Next": "Next",
+  "This page has parts this tab can't show yet. Reload the tab.": "This page has parts this tab can't show yet. Reload the tab."
 }

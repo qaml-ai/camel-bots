@@ -172,8 +172,11 @@ function Confirm({ question, action, tone, busy, onConfirm, onCancel }: { questi
     tone={tone} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
-/** Where a control sits (render.tsx): by itself on the page, in a section's card, in a list row or table cell, in a row's window, or in its footer. */
-export type Place = "page" | "card" | "row" | "window" | "foot";
+/**
+ * Where a control sits (render.tsx): by itself on the page, in a section's card, in a list row or table cell, in a row's
+ * window or its footer, in an info box, or as a fact's value.
+ */
+export type Place = "page" | "card" | "row" | "window" | "foot" | "info" | "fact";
 
 /** On every dashboard button. A small one gets a phone's 16px sides under 560px of page room. */
 export const BTN = "dash-btn relative @max-[559.98px]/dash:px-4";
