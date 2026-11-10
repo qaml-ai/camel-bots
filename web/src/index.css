@@ -370,7 +370,7 @@
     overflow: hidden;
     border-radius: 50%;
     background: var(--brand);
-    color: #fff;
+    color: var(--brand-foreground);
     font-size: calc(var(--size) * 0.44);
     line-height: 1;
     font-weight: 600;
@@ -419,7 +419,7 @@
     padding: 0 4px;
     border-radius: 4px;
     background: var(--brand);
-    color: #fff;
+    color: var(--brand-foreground);
     font-size: 10px;
     line-height: 16px;
     font-weight: 600;
@@ -992,7 +992,7 @@
   .dash-field.is-alone > .dash-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* A field that must be filled in has a red star after its label. What is wrong with a field is said under it. */
   .dash-field.is-required > .dash-label::after { content: " *"; color: var(--dc-red-text); }
-  .dash-input[aria-invalid="true"], .dash-input[aria-invalid="true"]:focus { border-color: var(--destructive); }
+  .dash-input[aria-invalid="true"], .dash-input[aria-invalid="true"]:focus { border-color: var(--dc-red-soft); }
   .dash-error { margin-top: 4px; color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
   /* While a call runs, no field fades: a form's own call, and Settings while they save. (The select's look is the
      app's own classes, which win over these: dash-select.tsx says the same there.) */
@@ -1038,7 +1038,7 @@
     border: 0;
     border-radius: 12px;
     background-color: var(--dc-faint);
-    background-image: radial-gradient(circle at center, #fff 0, #fff 7.5px, transparent 8px);
+    background-image: radial-gradient(circle at center, var(--brand-foreground) 0, var(--brand-foreground) 7.5px, transparent 8px);
     background-repeat: no-repeat;
     background-position: 4px 4px;
     background-size: 16px 16px;
@@ -1081,7 +1081,6 @@
   .dash-setting-hint { color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
   .dash-setting-problem { color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
   .dash-setting-quiet { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
-  .dash-input[aria-invalid="true"] { border-color: var(--dc-red-soft); }
   /* A switch stays beside its words at every width. */
   .dash-setting.is-switch { flex-wrap: nowrap; align-items: center; gap: 16px; }
   .dash-setting.is-switch > .dash-setting-control { flex: none; }
@@ -1145,7 +1144,7 @@
   .dash-pick-arrow { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
   /* A role as Discord shows one: a pill with a dot in the role's colour. */
   .dash-role {
-    --role: #949ba4;
+    --role: var(--muted-foreground);
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -1367,7 +1366,7 @@
     cursor: pointer;
   }
   .dash-modal-btn:hover { background: var(--secondary); }
-  .dash-modal-btn:is(.is-action, .is-danger) { border-color: transparent; color: #fff; }
+  .dash-modal-btn:is(.is-action, .is-danger) { border-color: transparent; color: var(--brand-foreground); }
   .dash-modal-btn.is-action { background: var(--brand); }
   .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
   .dash-modal-btn.is-danger { background: var(--destructive); }
