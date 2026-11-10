@@ -3,11 +3,12 @@
  * tool answers. A bot still at the starter bot.ts (or with none) is made from the modules (assembleTemplate); any other
  * gets them added (addModules): new files only, never over one that differs (a conflict, left as it is), and bot.ts
  * rewritten only while it is as generated, else the lines to add. NOTES.md's `## Modules` section is made again for every
- * module the bot then has; the rest of NOTES.md stays. A plan that would bundle past BUNDLE_LIMITS is refused before
- * anything is written. Otherwise pure: the caller reads and writes the draft.
+ * module the bot then has; the rest of NOTES.md stays. Two plans are refused before anything is written: one that would
+ * bundle past BUNDLE_LIMITS, and a module with a dashboard page for a bot whose lib/core is from before pages
+ * (pagesProblem: the bot updates its template parts first). Otherwise pure: the caller reads and writes the draft.
  */
 import { BundleError, BUNDLE_LIMITS, builds } from "../runtime/build.ts";
-import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, type CatalogEntry } from "./assemble.ts";
+import { addModules, assembleTemplate, coreVersion, importLine, importName, isOffered, mergeNotes, moduleFacts, modulesSection, pagePath, pagesProblem, readCatalog, resolveModules, takesCoreFile, TEMPLATES, UI_EXPORT, type CatalogEntry } from "./assemble.ts";
 
 export interface TemplatePlan {
   /** `new`: the bot was the starter, and is made from the modules; `add`: they are added to the bot it is. */
@@ -98,16 +99,19 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   if (isStarter(files, options.starter)) {
     const made = await assembleTemplate(wanted, { dir, catalog });
     if (made.problems.length) throw new Error(made.problems.join("; "));
+    // A starter that had a lib/core already keeps it, and its version (1 before versions).
+    const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
+    const paged = made.modules.filter(id => Object.hasOwn(made.files, pagePath(id)));
+    const behind = pagesProblem(version ?? null, paged);
+    if (behind) throw new Error(behind);
     for (const [path, content] of Object.entries(made.files)) {
       if (path === "NOTES.md" || !takesCoreFile(files, path)) continue;
       if (path === "bot.ts" || !Object.hasOwn(files, path)) put(path, content);
       else if (files[path] !== content) conflicts.push(path);
     }
-    // A starter that had a lib/core already keeps its version (1 before versions).
-    const version = Object.hasOwn(files, "lib/core/index.ts") ? coreVersion(files["lib/core/version.ts"]) ?? 1 : undefined;
     put("NOTES.md", mergeNotes(files["NOTES.md"], await modulesSection(entries(made.modules), dir, version)));
     await checkBundle({ ...files, ...writes }, made.modules, undefined, { dir, catalog, ...(limit !== undefined ? { limit } : {}) });
-    const ui = made.modules.some(id => Object.hasOwn(made.files, pagePath(id)));
+    const ui = paged.length > 0;
     return { mode: "new", writes, conflicts, added: made.modules, already: [], modules: made.modules, botTs: { rewritten: true, imports: made.modules.map(importLine), compose: made.modules.map(importName), composes: true, ...(ui ? { ui: true as const } : {}) } };
   }
 

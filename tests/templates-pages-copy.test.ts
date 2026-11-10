@@ -1,7 +1,8 @@
 // Module pages, outside the sandbox: where a module's page.tsx goes in a bot (ui/<id>.tsx) and every reader of template
 // paths agreeing on it (assemble, use_template's plan, a bot's recorded copies, released.json, the changelog, updates);
-// that a bot with no module page is made exactly as before pages; the page budget; and the add-only record of released
-// page handlers. Files and esbuild only: tests/templates-pages.test.ts runs the handlers themselves.
+// that a bot with no module page is made exactly as before pages; that a bot whose lib/core is from before pages is
+// told to update first; the page budget; and the add-only record of released page handlers (names, shapes, and who may
+// run each). Files and esbuild only: tests/templates-pages.test.ts runs the handlers themselves.
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -12,8 +13,8 @@ import { TEMPLATE } from "../src/api/bots.ts";
 import type { Db } from "../src/db.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import {
-  addModules, assembleTemplate, botPath, botTs, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, readCatalog, resolveModules, sizeProblems,
-  templateFiles, templateModule, TEMPLATES, templateSource, UI_EXPORT, type CatalogEntry,
+  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, readCatalog, resolveModules,
+  sizeProblems, templateFiles, templateModule, TEMPLATES, templatesCoreVersion, templateSource, UI_EXPORT, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog } from "../src/templates/changelog.ts";
 import { planTemplate, templateAnswer } from "../src/templates/draft.ts";
@@ -22,7 +23,7 @@ import { latestOf, readReleased, releasedMatch } from "../src/templates/released
 import { currentUi, readReleasedUi, uiProblems, type ReleasedHandler, type ReleasedUi } from "../src/templates/released-ui.ts";
 import { planUpdate, TemplateUpdates, type TemplateUpdatesOptions } from "../src/templates/update.ts";
 import { ALL_IN_ONE, PAGE_BUDGET, pageBudgetProblems } from "./template-harness.ts";
-import { PAGEDEMO, PAGEDEMO_PAGE, pagedTemplates } from "./templates-pages-rig.ts";
+import { onRelease19, PAGEDEMO, PAGEDEMO_PAGE, pagedTemplates, PLAIN, release19Core } from "./templates-pages-rig.ts";
 
 /** A templates/ folder with the test module that has a page (pagedemo) and one that has none (plain), gone when the test ends. */
 function fixture(t: TestContext): { dir: string; catalog: CatalogEntry[] } {
@@ -235,6 +236,55 @@ test("use_template writes the page, names it, and gives the ui line for a bot.ts
   const told = await templateAnswer(adding, { written: Object.keys(adding.writes), changed: [] }, from.dir);
   assert.ok(typeof told.botTs === "object" && told.botTs.add.includes(UI_EXPORT), JSON.stringify(told.botTs));
   assert.deepEqual(told.pages?.files, ["ui/pagedemo.tsx"]);
+});
+
+test("a bot from before pages is not given a module with a page: use_template says to update first, and writes nothing", async t => {
+  const from = fixture(t);
+  const options = { starter: TEMPLATE, dir: from.dir, catalog: from.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) };
+  // The bot's lib/core is release 19's, every file of it, as templates/released.json records that release.
+  const recorded = Object.entries(readReleased().versions[BEFORE_PAGES]!).filter(([path]) => path.startsWith("lib/core/"));
+  assert.deepEqual(Object.entries(release19Core()).map(([path, content]) => [path, fileHash(content)]), recorded);
+  const old = onRelease19((await assembleTemplate(["plain"], from)).files);
+  assert.deepEqual(Object.keys(old).filter(path => path.startsWith("lib/core/")).sort(), recorded.map(([path]) => path));
+  assert.equal(coreVersion(old["lib/core/version.ts"]), 3);
+  assert.equal(templatesCoreVersion(from.dir), 4, "the first lib/core that holds a module's page");
+
+  // planTemplate is all use_template runs before it writes (src/api/builder.ts, useTemplate): a throw here writes nothing.
+  const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, from before pages (they need version 4). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  const BEHIND = behind("pagedemo comes with a dashboard page");
+  assert.deepEqual((await addModules(old, ["pagedemo"], from)).problems, [BEHIND]);
+  await assert.rejects(planTemplate(old, ["pagedemo"], options), { message: BEHIND });
+  await assert.rejects(planTemplate(old, ["plain", "pagedemo"], options), { message: BEHIND });
+  await assert.rejects(planTemplate({ ...old, "bot.ts": `${old["bot.ts"]}// mine\n` }, ["pagedemo"], options), { message: BEHIND }, "a bot.ts changed by hand is no way round");
+  // The whole call is refused, so no module of it is half added; and a module with a page that comes as another's need counts.
+  const bare = onRelease19((await assembleTemplate([], from)).files);
+  await assert.rejects(planTemplate(bare, ["plain", "pagedemo"], options), { message: BEHIND });
+  const needing = options.catalog.map(entry => entry.id === "plain" ? { ...entry, needs: ["pagedemo"] } : entry);
+  await assert.rejects(planTemplate(bare, ["plain"], { ...options, catalog: needing }), { message: BEHIND });
+  // A starter bot.ts beside an older lib/core keeps that core, so it is the same bot.
+  await assert.rejects(planTemplate({ ...release19Core(), "bot.ts": TEMPLATE }, ["pagedemo"], options), { message: BEHIND });
+  // A core from before versions (no version.ts) is version 1.
+  const { "lib/core/version.ts": _version, ...unversioned } = old;
+  await assert.rejects(planTemplate(unversioned, ["pagedemo"], options), { message: behind("pagedemo comes with a dashboard page", 1) });
+
+  // It refuses in that case only. The same bot takes a module without a page as it always has, on the core it has.
+  const plain = await planTemplate(bare, ["plain"], options);
+  assert.deepEqual([plain.mode, plain.added, plain.conflicts.filter(path => !path.startsWith("lib/core/"))], ["add", ["plain"], []]);
+  assert.equal(plain.writes["lib/plain/index.ts"], PLAIN);
+  assert.equal(plain.writes["bot.ts"], botTs(["plain"]));
+  assert.deepEqual(Object.keys(plain.writes).filter(path => path.startsWith("lib/core/") || path.startsWith("ui/")), []);
+  assert.match(plain.writes["NOTES.md"]!, /lib\/core is version 3 /);
+  const again = await planTemplate(old, ["plain"], options);
+  assert.deepEqual([again.added, again.already, again.writes], [[], ["plain"], {}], "asking for what it has is no refusal either");
+  const starter = await planTemplate({ ...release19Core(), "bot.ts": TEMPLATE }, ["plain"], options);
+  assert.deepEqual([starter.mode, starter.added], ["new", ["plain"]]);
+  // Two real modules without a page (pick two others if either gets one), on release 19's core.
+  const real = await addModules(onRelease19((await assembleTemplate(["dice"])).files), ["counting"]);
+  assert.deepEqual([real.problems, real.added, real.core], [[], ["counting"], { bot: 3, templates: templatesCoreVersion() }]);
+  // A bot on today's core, and a new bot, take the module with its page (the two tests above).
+  const current = (await assembleTemplate(["plain"], from)).files;
+  assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, []);
+  assert.equal((await planTemplate(current, ["pagedemo"], options)).writes["ui/pagedemo.tsx"], PAGEDEMO_PAGE);
 });
 
 test("released.json, the changelog and updates name a page as a bot has it, and an edited page blocks nothing", async t => {

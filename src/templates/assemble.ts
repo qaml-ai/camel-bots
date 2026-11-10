@@ -204,6 +204,21 @@ export function templatesCoreVersion(dir = TEMPLATES): number {
   return coreVersion(readFileSync(posix.join(dir, "lib", "core", "version.ts"), "utf8")) ?? 1;
 }
 
+/** The first lib/core that can hold a module's dashboard page (Module.ui, and compose's `ui` for bot.ts to export). */
+export const PAGES_CORE = 4;
+
+/**
+ * Why a bot can't be given these modules, each with a dashboard page, or null when it can. `bot` is its lib/core's
+ * version (null: it has no lib/core yet, and gets the templates'). A lib/core from before pages is never written over
+ * by an add, so the module and its page would not pass the bot's check beside it. The way through is the update owners
+ * already approve, so these words are for camel-builder to act on.
+ */
+export function pagesProblem(bot: number | null, paged: readonly string[]): string | null {
+  if (bot === null || bot >= PAGES_CORE || !paged.length) return null;
+  const has = paged.length > 1 ? `${paged.join(", ")} each come with a dashboard page` : `${paged[0]} comes with a dashboard page`;
+  return `This bot's ready-made parts are behind, so nothing is written. ${has}, and the bot's lib/core is version ${bot}, from before pages (they need version ${PAGES_CORE}). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+}
+
 /** A module id as a name in bot.ts: "ai-helpdesk" → aiHelpdesk. */
 export function importName(id: string): string {
   return id.replace(/-([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
@@ -352,12 +367,16 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
   // A generated bot.ts exports `ui` once a module with a page is in it, and keeps the export from then on.
   const exported = existing["bot.ts"] === botTs(before, true);
   const rewritten = exported || existing["bot.ts"] === botTs(before);
-  const pages = added.some(entry => Object.hasOwn(templateFiles(entry.id, dir), pagePath(entry.id)));
+  const paged = added.filter(entry => Object.hasOwn(templateFiles(entry.id, dir), pagePath(entry.id))).map(entry => entry.id);
+  const pages = paged.length > 0;
   if (rewritten && added.length) files["bot.ts"] = botTs(after, exported || pages);
+  const core = { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) };
+  // A lib/core from before pages can't hold a module's page, and an add never writes over it: the bot updates first.
+  const behind = pagesProblem(core.bot, paged);
+  if (behind) problems.push(behind);
   problems.push(...sizeProblems({ ...existing, ...files }));
   return {
-    files, conflicts, added: added.map(entry => entry.id), problems,
-    core: { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) },
+    files, conflicts, added: added.map(entry => entry.id), problems, core,
     botTs: { rewritten: rewritten && added.length > 0, imports: added.map(entry => importLine(entry.id)), compose: added.map(entry => importName(entry.id)), ...(pages ? { ui: true as const } : {}) },
     notes: await notesFor(added, dir),
   };
