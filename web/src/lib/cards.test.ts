@@ -115,3 +115,17 @@ it("reads a bot's hello card: the offer, then its words; a clear yes is Post it,
   expect(typedApprovalOf("make it shorter", hello(message), bots, 5_000)).toBeNull();
   expect(typedApprovalOf("yes", hello(message, 1_000), bots, 5_000)).toBeNull();
 });
+
+
+it("typed made-with approvals accept only the direction on the card", () => {
+  for (const shown of [true, false]) {
+    const args = { bot: bots[0]!.id, shown, credits: 100 };
+    const part = approval(args);
+    part.name = "bot__set_made_with";
+    part.input!.detail = { tool: part.name, arguments: args };
+    part.input!.expiresAt = 10_000;
+    expect(typedApprovalOf("yes", part, bots, 5_000)?.id).toBe("in");
+    expect(typedApprovalOf(shown ? "put it back" : "take it off", part, bots, 5_000)?.id).toBe("in");
+    expect(typedApprovalOf(shown ? "take it off" : "put it back", part, bots, 5_000)).toBeNull();
+  }
+});

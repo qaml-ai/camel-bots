@@ -27,6 +27,8 @@ const VERBS: Record<string, readonly string[]> = {
   delete_bot: ["delete", "remove", "destroy"],
   uninstall: ["remove", "uninstall"],
   add_all_channels: ["add", "every", "all", "channels"],
+  // set_made_with: its card's direction only (MADE_WITH_VERBS).
+  set_made_with: ["take", "off", "remove", "put", "back", "show", "restore"],
   enable_server_members: ["enable", "turn", "server", "members"],
   remove_app: ["remove", "delete", "app"],
   set_bot_profile: ["change", "set", "update", "apply", "look"],
@@ -35,21 +37,30 @@ const VERBS: Record<string, readonly string[]> = {
   post_hello: ["post", "send"],
 };
 const ACTIONS = new Set(Object.values(VERBS).flat());
+/**
+ * set_made_with's card goes one way, so only that way's words are a yes to it: "put it back" on a card that takes the
+ * line off is a new request, never a yes to the charge.
+ */
+const MADE_WITH_VERBS = { off: ["take", "off", "remove"], on: ["put", "back", "show", "restore"] } as const;
+/** What people call the line: these fit a yes to set_made_with's card ("take the tag off"), but say no yes alone. */
+const MADE_WITH_WORDS = new Set(["made", "with", "camelai", "line", "tag", "watermark"]);
 
 /**
  * Whether `text` is the person's clear yes to an approval card for `tool` (with or without `bot__`) about the bot
  * `names` (its name; any of them may be typed, with or without @).
  */
-export function typedApproval(text: string, tool: string, names: readonly string[] = []): boolean {
+export function typedApproval(text: string, tool: string, names: readonly string[] = [], args: { shown?: unknown } = {}): boolean {
   const said = text.trim().toLowerCase();
   if (!said || said.length > 80 || said.includes("?")) return false;
-  const verbs = VERBS[tool.replace(/^bot__/, "")];
+  const action = tool.replace(/^bot__/, "");
+  const madeWith = action === "set_made_with";
+  const verbs: readonly string[] | undefined = madeWith ? (args.shown === true ? MADE_WITH_VERBS.on : args.shown === false ? MADE_WITH_VERBS.off : undefined) : VERBS[action];
   if (!verbs) return false;
   const bots = new Set(names.map(name => name.toLowerCase().replace(/^@/, "")));
   const words = said.replace(/[’']/g, "").replace(/[^\p{L}\p{N}@_\-\s👍✅]/gu, " ").split(/\s+/).filter(Boolean).map(word => word.replace(/^@/, ""));
   if (!words.length || words.some(word => NO.has(word))) return false;
   const versioned = tool.endsWith("publish_bot") || tool.endsWith("rollback_bot");
-  const fits = (word: string) => YES.has(word) || FILLER.has(word) || verbs.includes(word) || bots.has(word) || (versioned && /^(?:v|version)?\d+$/.test(word)) || (versioned && word === "version");
+  const fits = (word: string) => YES.has(word) || FILLER.has(word) || verbs.includes(word) || bots.has(word) || (madeWith && MADE_WITH_WORDS.has(word)) || (versioned && /^(?:v|version)?\d+$/.test(word)) || (versioned && word === "version");
   if (!words.every(fits)) return false;
   // Another action's word ("publish" on a delete card) never gets here: it doesn't fit. Something must say yes.
   return words.some(word => YES.has(word) || ACTIONS.has(word)) || /\b(?:do it|go ahead|go for it)\b/.test(words.join(" "));

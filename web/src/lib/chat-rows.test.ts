@@ -46,6 +46,7 @@ describe("cards in the chat", () => {
     expect(secretRequestId("https://camel.example/client-secret/xyz/more")).toBeNull();
     expect(cardKind(tool("3", "bot__uninstall", { bot: "b1", guild: "g", channel: "c" }))).toBe("approval");
     expect(cardKind(tool("4", "bot__enable_server_members", { bot: "b1" }))).toBe("approval");
+    expect(cardKind(tool("5", "bot__set_made_with", { bot: "b1", shown: false, credits: 100 }))).toBe("approval");
   });
 
   it("show request_bot_secret as a card to the bot's page, by its path with a secret's name", () => {

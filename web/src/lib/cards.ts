@@ -101,5 +101,5 @@ export function typedApprovalOf(text: string, part: ToolPart | null, bots: reado
   const args = (input.detail.arguments ?? {}) as Record<string, unknown>;
   const bot = botById(bots, args.bot) ?? appBot(bots, args.app);
   if (typeof args.bot === "string" && !bot) return null;
-  return typedApproval(text, String(input.detail.tool ?? part.name), bot ? [bot.name] : []) ? input : null;
+  return typedApproval(text, String(input.detail.tool ?? part.name), bot ? [bot.name] : [], args) ? input : null;
 }

@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder, CHAT_PATH, DISCORD_DM_REF, HELLO_FORM, MAX_MESSAGE, TURN_LIMIT_REPLY, choiceForm, pickServerForm, pickServerMessage, userAgentKey } from "../src/api/builder.ts";
-import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
+import { BuilderDm, BUILDER_DM_LIMITS, CAMEL_CREATE_REF, CREATE_CARD_ABOVE, DM_TOKEN_REFUSED, GREETING, SEND_AGAIN, TERMS_AGREED, TERMS_CHANGED, TERMS_FIRST, builderToolStatus, callStatus, choicesCard, dmBlock, dmName, madeWithCard, lookCard, lookContext, pictureWords, progressLine, publishSummary } from "../src/app/builder-dm.ts";
 import { ownWords } from "../src/api/team-messages.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
@@ -24,6 +24,7 @@ import { buyRow, parseCreditSkus, type PaidCredits } from "../src/app/credit-sku
 const APP = "500000000000000001";
 const APP_USER = "999000000000000001";
 const USERS = {
+  mw: { id: "300000000000000061", username: "mw", global_name: "Mw", avatar: null },
   ana: { id: "300000000000000001", username: "ana", global_name: "Ana", avatar: "abc" },
   bo: { id: "300000000000000002", username: "bo", global_name: null, avatar: null },
   cy: { id: "300000000000000003", username: "cy", global_name: "Cy", avatar: null },
@@ -75,7 +76,7 @@ const USERS = {
 type Who = keyof typeof USERS;
 /** Each user's DM channel with the camel app. */
 const DMS: Record<Who, string> = {
-  ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
+  mw: "700000000000000061", ana: "700000000000000001", bo: "700000000000000002", cy: "700000000000000003", di: "700000000000000004", ed: "700000000000000005", fy: "700000000000000006", gu: "700000000000000007", hy: "700000000000000008", iz: "700000000000000009",
   jo: "700000000000000010", ka: "700000000000000011", lu: "700000000000000012", mo: "700000000000000013", ny: "700000000000000014", ol: "700000000000000015", pa: "700000000000000016", qu: "700000000000000017",
   rr: "700000000000000018", ss: "700000000000000019", tt: "700000000000000020", uu: "700000000000000021", vv: "700000000000000022",
   wx: "700000000000000023", ww: "700000000000000024", xa: "700000000000000025", xb: "700000000000000026", xy: "700000000000000027",
@@ -84,7 +85,7 @@ const DMS: Record<Who, string> = {
   zf: "700000000000000035", zg: "700000000000000036", zh: "700000000000000037", pc: "700000000000000038", lo: "700000000000000039", sp: "700000000000000040",
 };
 /** Those who agreed to the Terms before their first DM (everyone but the card's tests, which start without). */
-const AGREED: Who[] = ["ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
+const AGREED: Who[] = ["mw", "ana", "bo", "cy", "di", "ed", "fy", "gu", "hy", "iz", "wx", "xy", "yz", "za", "zb", "zc", "zd", "ze", "zg", "pc", "lo", "sp"];
 const publicUrl = "https://bots.example";
 
 const rest = await new FakeRest().start();
@@ -2034,6 +2035,65 @@ test("paid credits on: camel-builder's free AI nearly used up is said once a UTC
     person.spent.builder = 0;
     person.balance = 0;
   }
+});
+
+test("made-with DM cards: the charge the call names, its direction's button, and its line once approved", () => {
+  const off = { title: "**Take “Made with camelAI” off @mochi?**", detail: "This takes 100 credits now, then 100 every 30 days while you have them. If they run out, the line comes back.", yes: "Take it off" };
+  assert.deepEqual(madeWithCard({ shown: false, credits: 100 }, "mochi"), off);
+  assert.deepEqual(madeWithCard({ shown: false, credits: 0 }, "mochi"), { ...off, detail: "This is free right now, with camelBot Plus or time you already paid for." });
+  assert.deepEqual(madeWithCard({ shown: true }, "mochi"), {
+    title: "**Put “Made with camelAI” back on @mochi?**",
+    detail: "Its About me ends with “Made with camelAI · bots.camelai.com” again. Credits already spent on it aren't refunded.",
+    yes: "Put it back",
+  });
+  // An approved tool's line shows only once its card was answered yes.
+  assert.equal(callStatus("bot__set_made_with", { shown: false }, []), "");
+  assert.equal(callStatus("bot__set_made_with", { shown: false }, [{ tool: "set_made_with", state: "declined", bot: "mochi" }]), "");
+  assert.equal(callStatus("bot__set_made_with", { shown: false }, [{ tool: "set_made_with", state: "answered", bot: "mochi" }]), "🏷 taking “Made with camelAI” off @mochi");
+  assert.equal(builderToolStatus("bot__set_made_with", { shown: true }, "mochi"), "🏷 putting “Made with camelAI” back on @mochi");
+  assert.equal(builderToolStatus("bot__set_made_with", { shown: true }), "🏷 putting “Made with camelAI” back");
+});
+
+test("a made-with card in a DM shows the charge; yes runs it, and putting it back can be declined", async () => {
+  const bot = "b0000000000000061";
+  const lines = () => [...posts("mw"), ...edits("mw")].map(request => String(request.body.content ?? ""));
+  dm("mw", "take the camelai tag off mochi");
+  const prompt = await prompted("mw", "take the camelai tag off mochi");
+  const agent = agentOf("mw")!;
+  await db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, USERS.mw.id]);
+  await db.query("insert into discord_bots (bot, name) values ($1, 'mochi')", [bot]);
+
+  const off = { bot, shown: false, credits: 100 };
+  camelRun.emit(agent.id, prompt.requestId, { type: "tool_execution_start", toolCallId: "m1", toolName: "bot__set_made_with", args: off });
+  const [input] = camelRun.suspend(agent.id, prompt.requestId, [{ kind: "approval", message: "Allow bot__set_made_with to run?", detail: { tool: "bot__set_made_with", source: "bot", arguments: off } }]);
+  await until(() => posts("mw").some(request => request.body.content?.startsWith("**Take “Made with camelAI” off @mochi?**")), 8000);
+  const card = posts("mw").find(request => request.body.content?.startsWith("**Take “Made with camelAI” off @mochi?**"))!;
+  assert.equal(card.body.content, "**Take “Made with camelAI” off @mochi?**\n-# This takes 100 credits now, then 100 every 30 days while you have them. If they run out, the line comes back.");
+  assert.deepEqual(card.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Take it off", `cb:a:${input.id}:y`], ["Not now", `cb:a:${input.id}:n`]]);
+  assert.ok(!lines().some(line => line.includes("🏷")), "no line while the card waits");
+  await carded(prompt.requestId, input.id);
+  await interact("mw", `cb:a:${input.id}:y`);
+  await until(() => input.state === "answered");
+  const resumed = camelRun.resumeOf(prompt.requestId);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === resumed, 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_start", toolCallId: "m1", toolName: "bot__set_made_with", args: off });
+  await until(() => lines().includes("-# 🏷 taking “Made with camelAI” off @mochi"), 8000);
+  camelRun.emit(agent.id, resumed, { type: "tool_execution_end", toolCallId: "m1", toolName: "bot__set_made_with", result: {}, isError: false });
+
+  // In the same turn, a card that puts it back: its own words and button, and Not now declines it.
+  const on = { bot, shown: true };
+  const [back] = camelRun.suspend(agent.id, resumed, [{ kind: "approval", message: "Allow bot__set_made_with to run?", detail: { tool: "bot__set_made_with", source: "bot", arguments: on } }]);
+  await until(() => posts("mw").some(request => request.body.content?.startsWith("**Put “Made with camelAI” back on @mochi?**")), 8000);
+  const backCard = posts("mw").find(request => request.body.content?.startsWith("**Put “Made with camelAI” back on @mochi?**"))!;
+  assert.equal(backCard.body.content, "**Put “Made with camelAI” back on @mochi?**\n-# Its About me ends with “Made with camelAI · bots.camelai.com” again. Credits already spent on it aren't refunded.");
+  assert.deepEqual(backCard.body.components[0].components.map((button: any) => [button.label, button.custom_id]), [["Put it back", `cb:a:${back.id}:y`], ["Not now", `cb:a:${back.id}:n`]]);
+  await carded(prompt.requestId, back.id);
+  await interact("mw", `cb:a:${back.id}:n`);
+  await until(() => back.state === "declined");
+  const after = camelRun.resumeOf(resumed);
+  await eventually(async () => (await turnOf(prompt.requestId)).request === after, 8000);
+  camelRun.end(agent.id, after, { reply: "Done: mochi has no “Made with camelAI” now." });
+  await eventually(async () => (await turnOf(prompt.requestId)).state === "ended", 8000);
 });
 
 test("a turn whose node died goes on from its row on another node", async () => {

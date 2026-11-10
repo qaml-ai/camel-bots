@@ -8,12 +8,14 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
-import { resumeId } from "../src/api/builder.ts";
-import { TEMPLATE } from "../src/api/bots.ts";
+import { Builder, resumeId } from "../src/api/builder.ts";
+import { Bots, TEMPLATE, type BotsDeps } from "../src/api/bots.ts";
 import { botTs, readCatalog, templateFiles } from "../src/templates/assemble.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { DiscordApps, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
+import { DiscordApps, DiscordRest, PgBotDirectory, LocalTokenVault, MADE_WITH_LINE, MAX_APPS_PER_OWNER } from "../src/discord/index.ts";
+import { MadeWithOff } from "../src/app/made-with-off.ts";
+import { storeUrl, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
 import { fakeCamelRun } from "./camelrun.ts";
 import { FakeApps, FakeRest, ed25519 } from "./discord/fakes.ts";
 import { signIn as signInAt } from "./signin.ts";
@@ -90,7 +92,7 @@ const api = async (cookie: string, method: string, path: string, json?: unknown)
 };
 
 // The tools, as camelRun calls them: an identity token for the agent, and the call's idempotency key in _meta.
-type Identity = { subject: string; context: Record<string, unknown>; agent: string };
+type Identity = { subject: string; context: Record<string, unknown>; agent: string; rootAgentId?: string; parentAgentId?: string };
 const tools = `${publicUrl}/builder/mcp`;
 const mcp = camelRun.recorded(request => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit));
 const agentOf = async (cookie: string, user: keyof typeof USERS): Promise<Identity> =>
@@ -872,4 +874,172 @@ test("template update tools explain manual merges, enforce ownership and use the
     assert.match(answer.value.whatHappened, [/manual merge: lib\/core\/panel.ts/, /draft is in progress/, /failed its checks/, /files are current/][i]);
     call.mock.restore();
   }
+});
+
+
+test("set_made_with: approved owner calls, prices, retries, plan places and batched list_bots", { timeout: 60_000 }, async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  const owner = USERS.ana.id;
+  const directory = new PgBotDirectory(db);
+  let balance = 300, reads = 0, charges = 0, walletDown = false;
+  let plan: Wallet["plan"] = null;
+  const spent = new Set<string>();
+  const credits: PaidCredits = {
+    applicationId: APP, skus: { sku: { pack500: "1", pack1000: "2", pack2500: "3", plan: "4" }, product: new Map() },
+    wallet: async () => { reads++; if (walletDown) throw new Error("wallet offline"); return { credits: balance, plan }; },
+    spend: async (_owner, amount, key) => {
+      if (spent.has(key)) return true;
+      if (balance < amount) return false;
+      balance -= amount; charges++; spent.add(key); return true;
+    },
+  };
+  const madeWith = new MadeWithOff({ db, paidCredits: credits });
+  const bots = new Bots({ db, admin: { directory }, rest: new DiscordRest({ token: "bot-token", baseUrl: discord.url }), madeWith } as unknown as BotsDeps);
+  for (const as of [asAna, asBo]) {
+    await db.query("insert into users (id, name) values ($1, $2)", [as.subject, as.subject === owner ? "Ana" : "Bo"]);
+    await db.query("insert into builder_agents (owner, agent, setup) values ($1, $2, '')", [as.subject, as.agent]);
+  }
+  const make = async (id: string, name: string, look = true, person = owner) => {
+    await db.query("insert into app_bots (bot, owner) values ($1, $2)", [id, person]);
+    await directory.createBot({ id, name });
+    if (look) await bots.profiles.save(id, person, { bio: name });
+    return id;
+  };
+  const paidBot = await make("b00000000000000c1", "paid-bot");
+  const bare = await make("b00000000000000c2", "bare-bot", false);
+  const planBot = await make("b00000000000000c3", "plan-bot");
+  const shortBot = await make("b00000000000000c4", "short-bot");
+  const shared = await make("b00000000000000c5", "shared-bot", true, USERS.bo.id);
+  await db.query("insert into bot_shares (bot) values ($1)", [shared]);
+  await db.query("insert into bot_collaborators (bot, person) values ($1, $2)", [shared, owner]);
+  const config = { db, bots, auth: null as never, credits: null as never, publicUrl, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch } };
+  const builder = new Builder({ ...config, madeWithOff: true });
+  assert.equal((builder.toolset() as Record<string, { needsApproval?: unknown }>).set_made_with?.needsApproval, true);
+  let handler = await builder.toolServer();
+  const listTools = async (as: Identity, serve = handler) => (await (await serve(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, as))).json()).result.tools as Array<{ name: string }>;
+  assert.ok((await listTools(asAna)).some(tool => tool.name === "set_made_with"));
+  assert.ok(!(await listTools(asAna, await new Builder(config).toolServer())).some(tool => tool.name === "set_made_with"));
+  for (const context of [{ builder: "worker" }, { builder: "worker", heal: true }, { builder: "manager" }]) {
+    assert.ok(!(await listTools({ ...asAna, context })).some(tool => tool.name === "set_made_with"));
+  }
+  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; approved?: boolean; by?: string; request?: string } = {}) => {
+    const as = options.as ?? asAna;
+    const token = await camelRun.runtime.token(as, tools, { claims: {
+      ...(options.approved === false ? {} : { approval: { input: "in_made_with", by: { via: "api", from: options.by ?? as.subject }, at: Date.now() } }),
+      ...(options.request ? { req: options.request } : {}),
+    } });
+    const response = await handler(new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${token}` }, body: JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, _meta: { "agent-runtime/idempotencyKey": options.key ?? randomBytes(8).toString("hex") } },
+    }) }));
+    const result = (await response.json()).result;
+    if (result.resultType === "input_required") return { waiting: true, error: false, value: null };
+    return { waiting: false, error: result.isError === true, value: result.isError || name === "read_guide" ? result.content[0].text : JSON.parse(result.content[0].text) };
+  };
+  const set = (args: Record<string, unknown>, options?: Parameters<typeof call>[2]) => call("set_made_with", args, options);
+  assert.equal((await set({ bot: paidBot, shown: false, credits: 100 }, { approved: false })).waiting, true);
+  assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { by: USERS.bo.id })).value, /needs the person's own approval/);
+  assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { as: { ...asAna, agent: asBo.agent } })).value, /not its person's camel-builder/);
+  assert.match((await set({ bot: "paid-bot", shown: false, credits: 100 })).value, /Pass the bot's id/);
+  assert.match((await set({ bot: paidBot, shown: false })).value, /Pass credits/);
+  assert.match((await set({ bot: shared, shown: false, credits: 100 })).value, /Only shared-bot's owner.*owner's credits/);
+  assert.match((await set({ bot: paidBot, shown: false, credits: 100 }, { as: asBo })).value, /No bot/);
+  assert.match((await set({ bot: bare, shown: false, credits: 100 })).value, /Give it a look first \(set_bot_profile\)/);
+  assert.equal((await set({ bot: bare, shown: true })).value.madeWith.shown, true);
+  assert.equal(charges, 0);
+
+  const mismatch = await set({ bot: paidBot, shown: false, credits: 0 });
+  assert.equal(mismatch.error, true);
+  assert.match(mismatch.value, /now costs 100 credits.*set_made_with again with credits: 100/);
+  assert.doesNotMatch(mismatch.value, /page loaded/);
+  assert.equal(charges, 0);
+  assert.equal((await madeWith.view(owner, paidBot)).shown, true);
+  const paid = await set({ bot: paidBot, shown: false, credits: 100 }, { key: "paid-once" });
+  assert.equal(paid.error, false, paid.value);
+  assert.deepEqual(paid.value.bot, { id: paidBot, name: "paid-bot" });
+  assert.equal(paid.value.madeWith.shown, false);
+  assert.equal(paid.value.madeWith.why, "paid");
+  assert.ok(paid.value.madeWith.until);
+  assert.equal(paid.value.madeWith.storeUrl, undefined);
+  assert.equal(balance, 200);
+  await set({ bot: paidBot, shown: false, credits: 100 }, { key: "paid-once" });
+  assert.equal(charges, 1);
+  // A retry answers from today's view without performing the old switch-off again.
+  await set({ bot: paidBot, shown: true, credits: 100 });
+  assert.equal((await set({ bot: paidBot, shown: false, credits: 100 }, { key: "paid-once" })).value.madeWith.shown, true);
+  assert.equal(charges, 1);
+
+  balance = 0;
+  const short = await set({ bot: shortBot, shown: false, credits: 100 });
+  assert.equal(short.error, true);
+  assert.ok(short.value.includes(storeUrl(APP)));
+  assert.match(short.value, /you have 0/);
+  assert.equal(charges, 1);
+  assert.equal((await madeWith.view(owner, shortBot)).shown, true);
+  plan = { left: 1250, renewsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), endsAt: null };
+  // The call itself discovers Plus: its old paid card still needs a new free card.
+  const freeMismatch = await set({ bot: planBot, shown: false, credits: 100 });
+  assert.equal(freeMismatch.error, true);
+  assert.match(freeMismatch.value, /now costs 0 credits.*set_made_with again with credits: 0/);
+  assert.equal((await madeWith.view(owner, planBot)).shown, true);
+  const free = await set({ bot: planBot, shown: false, credits: 0 });
+  assert.deepEqual(free.value.madeWith, { shown: false, why: "plan", until: null, price: 0, plan: { used: 1, of: 3 } });
+  assert.equal(charges, 1);
+  const on = await set({ bot: planBot, shown: true });
+  assert.deepEqual(on.value.madeWith, { shown: true, why: "shown", until: null, price: 0, plan: { used: 0, of: 3 } });
+
+  // The price can change after the tool's fresh read too: the server's expect still refuses the charge.
+  const setMadeWith = bots.setMadeWith.bind(bots);
+  bots.setMadeWith = async (...args) => { plan = null; return setMadeWith(...args); };
+  try {
+    const changed = await set({ bot: planBot, shown: false, credits: 0 });
+    assert.equal(changed.error, true);
+    assert.match(changed.value, /now costs 100 credits.*credits: 100/);
+    assert.equal(charges, 1);
+    assert.equal((await madeWith.view(owner, planBot)).shown, true);
+  } finally {
+    bots.setMadeWith = setMadeWith;
+    plan = { left: 1250, renewsAt: new Date(Date.now() + 20 * 86400_000).toISOString(), endsAt: null };
+  }
+  reads = 0;
+  const listed = (await call("list_bots", {})).value.bots;
+  assert.equal(reads, 1);
+  assert.equal(listed.find((bot: any) => bot.id === paidBot).madeWith.price, 0);
+  assert.equal(listed.find((bot: any) => bot.id === bare).madeWith.needsLook, true);
+  assert.equal(listed.find((bot: any) => bot.id === shared).madeWith, undefined);
+  assert.equal(listed.find((bot: any) => bot.id === planBot).madeWith.needsLook, undefined);
+  walletDown = true;
+  const fallback = await call("list_bots", {});
+  assert.equal(fallback.error, false);
+  assert.equal(reads, 2);
+  assert.equal(fallback.value.bots.find((bot: any) => bot.id === planBot).madeWith.price, 0);
+  walletDown = false;
+  plan = null;
+  const withoutPlan = (await call("list_bots", {})).value.bots;
+  assert.equal(withoutPlan.find((bot: any) => bot.id === planBot).madeWith.price, 100);
+  assert.equal(withoutPlan.find((bot: any) => bot.id === paidBot).madeWith.price, 0, "paid days still cover it");
+  const readViews = bots.madeWithViews.bind(bots);
+  bots.madeWithViews = async () => { throw new Error("view unavailable"); };
+  try {
+    const withoutViews = await call("list_bots", {});
+    assert.equal(withoutViews.error, false);
+    assert.ok(withoutViews.value.bots.every((bot: any) => bot.madeWith === undefined));
+  } finally { bots.madeWithViews = readViews; }
+
+  await db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt)
+    values ('made-with-brief', $1, 'manager', $2, $3, 'request', 'manager-notice', 'task', 'prompt')`, [paidBot, owner, asAna.agent]);
+  assert.match((await set({ bot: paidBot, shown: false, credits: 0 }, { request: "manager-notice" })).value, /turn answers a manager agent's answer/);
+  assert.equal(charges, 1);
+  assert.match((await call("read_guide", { topic: "settings" })).value, /call set_made_with/);
+  await db.query("insert into bot_workers (bot, owner, agent) values ($1, $2, 'made-with-worker')", [paidBot, owner]);
+  const worker = await call("read_guide", { topic: "settings" }, { as: { subject: owner, agent: "made-with-worker", context: { builder: "worker", bot: paidBot }, rootAgentId: asAna.agent, parentAgentId: asAna.agent } });
+  assert.equal(worker.error, false, worker.value);
+  assert.doesNotMatch(worker.value, /set_made_with/);
+  assert.match(worker.value, /switch "Show 'Made with camelAI'"/);
+  handler = await new Builder(config).toolServer();
+  reads = 0;
+  const disabled = await call("list_bots", {});
+  assert.equal(disabled.error, false);
+  assert.ok(disabled.value.bots.every((bot: any) => bot.madeWith === undefined));
+  assert.equal(reads, 0);
 });

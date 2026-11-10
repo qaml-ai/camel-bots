@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import { MADE_WITH_OFF_CREDITS, MADE_WITH_PLAN_BOTS, storeUrl, type CreditSkus, type PaidCredits, type Wallet } from "../src/app/credit-skus.ts";
 import { MadeWithCreditsShort, MadeWithOff, MadeWithPriceChanged, RENEW_LEAD_MS } from "../src/app/made-with-off.ts";
 import { Bots, type BotsDeps } from "../src/api/bots.ts";
-import { BUILDER_INSTRUCTIONS, MADE_WITH_FIXED, MADE_WITH_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
+import { BUILDER_INSTRUCTIONS, MADE_WITH_FIXED, MADE_WITH_SWITCH, MADE_WITH_WORKER_SWITCH, withMadeWithSwitch } from "../src/api/builder.ts";
 import { readGuide } from "../src/api/guides.ts";
 import { ApiError } from "../src/api/http.ts";
 import { BIO_TEST, BIO_TEST_LINE, DiscordApps, DiscordRest, LocalTokenVault, MADE_WITH_LINE, PgBotDirectory, ServerProfiles, aboutMeForDiscord, bioArm, recordCreateRun } from "../src/discord/index.ts";
@@ -617,12 +617,17 @@ test("the API: a bot's madeWith, its switch, 402 credits_short with words, and 5
 test("camel-builder hears the line can come off only while paid credits are on: its prompt and the settings guide", () => {
   const fixed = MADE_WITH_FIXED;
   assert.ok(BUILDER_INSTRUCTIONS.includes(fixed) && readGuide("settings").includes(fixed));
-  assert.equal(withMadeWithSwitch(BUILDER_INSTRUCTIONS, false), BUILDER_INSTRUCTIONS);
+  assert.equal(withMadeWithSwitch(BUILDER_INSTRUCTIONS, false, "builder"), BUILDER_INSTRUCTIONS);
   for (const text of [BUILDER_INSTRUCTIONS, readGuide("settings")]) {
-    const on = withMadeWithSwitch(text, true);
+    const on = withMadeWithSwitch(text, true, "builder");
     assert.ok(on.includes(MADE_WITH_SWITCH) && !on.includes(fixed));
   }
-  assert.match(MADE_WITH_SWITCH, /"Show 'Made with camelAI'".*Settings.*100 credits every 30 days.*camelBot Plus makes it free on up to 3 of their bots/);
+  assert.match(MADE_WITH_SWITCH, /call set_made_with.*madeWith.price.*card shows the charge/);
+  assert.match(MADE_WITH_SWITCH, /100 credits every 30 days.*line comes back.*free on up to 3.*no confirm step/);
+  const worker = withMadeWithSwitch(readGuide("settings", "worker"), true, "worker");
+  assert.ok(worker.includes(MADE_WITH_WORKER_SWITCH));
+  assert.doesNotMatch(worker, /set_made_with/);
+  assert.match(MADE_WITH_WORKER_SWITCH, /"Show 'Made with camelAI'".*Settings.*100 credits every 30 days.*camelBot Plus makes it free on up to 3 of their bots/);
 });
 
 /** A plan as the fake wallet gives one: renewing in 20 days. */
@@ -1014,4 +1019,24 @@ test("a bot's price in its Settings is what switching it off then charges, in ev
     assert.deepEqual([full.why, full.price, full.plan], ["shown", 100, { used: 3, of: 3 }]);
     assert.equal((await offAtShownPrice(BO, c6)).price, 0, "all in use, paid days left");
   } finally { console.error = quiet; }
+});
+
+
+test("views reads one wallet for many bots, shares the plan count, and falls back when the wallet fails", async () => {
+  const w = await world();
+  const one = await w.lookBot("b00000000000000a1", ANA, "one", G1, "One.");
+  const two = await w.lookBot("b00000000000000a2", ANA, "two", G2, "Two.");
+  let reads = 0;
+  w.credits.onWallet = async () => { reads++; return { credits: 0, plan: PLAN() }; };
+  const views = await w.madeWith.views(ANA, [one, two]);
+  assert.equal(reads, 1);
+  assert.equal(views.size, 2);
+  for (const view of views.values()) assert.deepEqual(view, { shown: true, why: "shown", until: null, price: 0, plan: { used: 0, of: 3 }, storeUrl: STORE });
+  w.credits.onWallet = async () => { reads++; throw new Error("wallet offline"); };
+  assert.deepEqual(await w.madeWith.views(ANA, [one, two]), views);
+  assert.equal(reads, 2);
+  assert.deepEqual(await w.madeWith.view(ANA, one), views.get(one));
+  assert.equal(reads, 3);
+  assert.equal((await w.madeWith.views(ANA, [])).size, 0);
+  assert.equal(reads, 3);
 });

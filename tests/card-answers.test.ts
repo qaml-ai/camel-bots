@@ -12,6 +12,12 @@ test("a clear yes approves the waiting card; a question, a no, or another action
   // Its own action's words, versions and the bot__ prefix.
   assert.ok(typedApproval("publish v5", "bot__publish_bot"));
   assert.ok(typedApproval("roll back", "rollback_bot"));
+  // set_made_with: its card's direction only, and the line's name alone is no yes to a charge.
+  for (const text of ["yes", "take it off", "take Made with camelAI off @protect-bot", "remove the tag", "yes take the watermark off"]) assert.ok(typedApproval(text, "bot__set_made_with", ["protect-bot"], { shown: false }), text);
+  for (const text of ["put it back", "yes show it", "restore the line"]) assert.ok(typedApproval(text, "set_made_with", [], { shown: true }), text);
+  for (const text of ["put it back", "made with camelai", "the tag", "turn it off"]) assert.ok(!typedApproval(text, "set_made_with", [], { shown: false }), text);
+  for (const text of ["take it off", "remove it", "made with camelai"]) assert.ok(!typedApproval(text, "set_made_with", [], { shown: true }), text);
+  for (const text of ["not now", "don't take it off", "publish it", "take it off?", "yes"]) assert.ok(!typedApproval(text, "set_made_with"), text);
   assert.ok(!typedApproval("delete it", "publish_bot"));
   assert.ok(!typedApproval("yes", "switch_app"));
   assert.ok(!typedApproval(`yes ${"please ".repeat(20)}`, "publish_bot"));

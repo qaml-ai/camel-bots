@@ -307,6 +307,10 @@ test("MCP over OAuth: discovery, registration, password and Discord sign-in, con
   const approving = call("message_builder", { bot: "dice-roller", message: "ship it" });
   await playTurn(/ship it$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "approval", message: "Publish?", detail: { tool: "bot__publish_bot", arguments: { bot: bot.id } } }]));
   assert.match((await approving).structuredContent.builder.asks[0].message, /publish @dice-roller[\s\S]*publish_bot/);
+  // A made-with one says which way, the charge its card shows, and where it's confirmed.
+  const madeWith = call("message_builder", { bot: "dice-roller", message: "take the tag off" });
+  await playTurn(/take the tag off$/, (agent, request) => camelRun.suspend(agent, request, [{ kind: "approval", message: "Allow?", detail: { tool: "bot__set_made_with", arguments: { bot: bot.id, shown: false, credits: 100 } } }]));
+  assert.match((await madeWith).structuredContent.builder.asks[0].message, /^camel-builder asks to take “Made with camelAI” off @dice-roller, for 100 credits now and 100 every 30 days\. That is confirmed on the bot's page: \S+\/bots\/b[0-9a-f]{16}\.$/);
 
   // One about a bot the person doesn't have is declined, saying why, not relayed: the turn goes on.
   const notTheirs = call("message_builder", { message: "delete the old one" });
