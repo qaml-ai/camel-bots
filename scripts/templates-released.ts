@@ -70,7 +70,10 @@ export function releasedUiProblems(current: ReleasedUi, dir = TEMPLATES): string
   return uiProblems(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}, current);
 }
 
-/** Record the modules' page handlers as the released ones. Losing or changing a released one requires --force. */
+/**
+ * Record the modules' page handlers as the released ones. A release may add a permission to a handler's `needs`.
+ * Losing a released handler, changing its shape or taking a permission away from its `needs` requires --force.
+ */
 export function writeReleasedUi(current: ReleasedUi, options: { dir?: string; force?: boolean } = {}): string {
   const problems = releasedUiProblems(current, options.dir);
   if (problems.length && !options.force) throw new Error(ADD_ONLY(problems));

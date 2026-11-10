@@ -418,6 +418,7 @@ test("what a page gets before the module's tables exist fits the shape its data 
 
 // A module's handlers as one release recorded them, for the add-only rule below.
 const CASES: ReleasedHandler = {
+  needs: ["manageServer"],
   input: {
     type: "object", required: ["page"], additionalProperties: false,
     properties: { page: { type: "integer", minimum: 1, maximum: 50 }, kind: { type: "string", enum: ["warn", "ban"] }, q: { type: "string", maxLength: 100 } },
@@ -433,7 +434,7 @@ const CASES: ReleasedHandler = {
 const WAS: ReleasedUi = {
   demo: {
     data: { cases: CASES },
-    methods: { close: { input: { type: "object", required: ["id"], properties: { id: { type: "integer" } } } }, sweep: {} },
+    methods: { close: { needs: ["ban", "manageServer"], input: { type: "object", required: ["id"], properties: { id: { type: "integer" } } } }, sweep: { needs: [] } },
   },
 };
 /** WAS with one change made to it. */
@@ -449,20 +450,32 @@ test("released page handlers are add-only: the tree keeps every name and shape t
   assert.deepEqual(uiProblems(readReleasedUi(), current), [], "A released page data or method is gone or changed shape: bots keep pages that call it (templates/README.md)");
   assert.deepEqual(readReleasedUi(), current, "Page handlers were added or changed: add the release's changelog entry, then run npm run templates:released -- --current");
 
-  // What the record is made from: each catalog module's `ui`, names sorted, shapes only.
+  // What the record is made from: each catalog module's `ui`, names sorted: the permissions each handler needs (sorted
+  // too) and its shapes.
   const from = fixture(t);
   const demo = await currentUi(from.dir);
   assert.deepEqual(Object.keys(demo), ["pagedemo"], "a module without handlers is not in it");
   assert.deepEqual(Object.keys(demo.pagedemo!.data), ["notes", "seen", "sneak"]);
   assert.deepEqual(Object.keys(demo.pagedemo!.methods), ["add", "flag", "jot", "purge", "remove"]);
-  assert.deepEqual(demo.pagedemo!.methods.purge, {});
-  assert.deepEqual(demo.pagedemo!.data.seen, { input: { type: "object", properties: { note: { type: "string", maxLength: 100 } }, additionalProperties: false } });
+  assert.deepEqual(demo.pagedemo!.methods.purge, { needs: ["ban", "manageServer"] });
+  assert.deepEqual(demo.pagedemo!.methods.jot!.needs, [], "a handler anyone in the server may run is recorded as needing nothing");
+  assert.deepEqual(demo.pagedemo!.data.seen, { needs: [], input: { type: "object", properties: { note: { type: "string", maxLength: 100 } }, additionalProperties: false } });
   assert.deepEqual(uiProblems(demo, demo), []);
 
-  // The record is written whole, and refuses to lose a released handler unless forced.
+  // The record is written whole. A release that asks more of the people who run a handler is written like any other.
   assert.deepEqual(releasedUiProblems(WAS, from.dir), [], "nothing is recorded yet");
   writeReleasedUi(WAS, { dir: from.dir });
   assert.deepEqual(readReleasedUi(from.dir), WAS);
+  const stricter = changed(now => { now.demo.methods.close.needs = ["ban", "kick", "manageServer"]; });
+  writeReleasedUi(stricter, { dir: from.dir });
+  assert.deepEqual(readReleasedUi(from.dir), stricter);
+  // Taking a permission away again (who may close would widen) is refused unless forced by hand.
+  assert.deepEqual(releasedUiProblems(WAS, from.dir), ['demo ui.methods.close: needs: it no longer asks for "kick". A release may add a permission, never take one away']);
+  assert.throws(() => writeReleasedUi(WAS, { dir: from.dir }), /add-only[\s\S]*demo ui\.methods\.close: needs: it no longer asks for "kick"[\s\S]*--force/);
+  assert.deepEqual(readReleasedUi(from.dir), stricter, "a refusal writes nothing");
+  writeReleasedUi(WAS, { dir: from.dir, force: true });
+  assert.deepEqual(readReleasedUi(from.dir), WAS);
+  // So is losing a released handler.
   const less = changed(now => { delete now.demo.methods.sweep; });
   assert.throws(() => writeReleasedUi(less, { dir: from.dir }), /add-only[\s\S]*demo ui\.methods\.sweep: it was released and is gone/);
   assert.deepEqual(readReleasedUi(from.dir), WAS, "a refusal writes nothing");
@@ -470,7 +483,7 @@ test("released page handlers are add-only: the tree keeps every name and shape t
   assert.deepEqual(readReleasedUi(from.dir), less);
 });
 
-test("a released page handler can't lose its name, an argument or an answer field", () => {
+test("a released page handler can't lose its name, an argument, an answer field or a permission it needs", () => {
   const gone = (at: string) => `demo ui.${at}: it was released and is gone. Bots keep pages that call it: keep it, and add a new name beside it`;
   assert.deepEqual(breaks(now => { delete now.demo.data.cases; }), [gone("data.cases")]);
   assert.deepEqual(breaks(now => { now.demo.data.incidents = now.demo.data.cases; delete now.demo.data.cases; }), [gone("data.cases")], "a rename is a removal");
@@ -502,17 +515,32 @@ test("a released page handler can't lose its name, an argument or an answer fiel
   output(schema => { schema.properties.total = { type: "string" }; }, "output.total: it was integer and is now string");
   assert.deepEqual(breaks(now => { delete now.demo.data.cases.output; }), ["demo ui.data.cases: output: it was released with a shape and now has none"]);
 
-  // Both of a handler's shapes are checked, and every handler.
-  assert.deepEqual(breaks(now => { delete now.demo.data.cases.input.properties.q; delete now.demo.data.cases.output.properties.total; delete now.demo.methods.sweep; }), [
+  // Who may run it: a release may ask for more, never for less. Loosening who may ban is never an accident.
+  const needs = (at: string, ...taken: string[]) => `demo ui.${at}: needs: it no longer asks for ${taken.map(permission => `"${permission}"`).join(", ")}. A release may add a permission, never take one away`;
+  assert.deepEqual(breaks(now => { now.demo.methods.close.needs = ["manageServer"]; }), [needs("methods.close", "ban")]);
+  assert.deepEqual(breaks(now => { now.demo.methods.close.needs = []; }), [needs("methods.close", "ban", "manageServer")]);
+  assert.deepEqual(breaks(now => { delete now.demo.methods.close.needs; }), [needs("methods.close", "ban", "manageServer")], "none recorded is none asked");
+  assert.deepEqual(breaks(now => { now.demo.methods.close.needs = ["kick", "manageServer"]; }), [needs("methods.close", "ban")], "one permission in place of another takes one away");
+  assert.deepEqual(breaks(now => { now.demo.data.cases.needs = []; }), [needs("data.cases", "manageServer")], "a read's too");
+
+  // Both of a handler's shapes are checked with who may run it, and every handler.
+  assert.deepEqual(breaks(now => {
+    delete now.demo.data.cases.input.properties.q; delete now.demo.data.cases.output.properties.total; now.demo.data.cases.needs = [];
+    delete now.demo.methods.sweep;
+  }), [
+    needs("data.cases", "manageServer"),
     "demo ui.data.cases: input.q: an argument old pages send is gone",
     "demo ui.data.cases: output.total: a field old pages show is gone",
     gone("methods.sweep"),
   ]);
 });
 
-test("a release may add page handlers, optional arguments and answer fields, and loosen what it takes", () => {
+test("a release may add page handlers, optional arguments, answer fields and permissions a handler needs, and loosen what it takes", () => {
   const free: Array<[what: string, edit: (now: any) => void]> = [
     ["nothing", () => {}],
+    ["one more permission needed", now => { now.demo.methods.close.needs = ["ban", "kick", "manageServer"]; }],
+    ["a permission for a handler that needed none", now => { now.demo.methods.sweep.needs = ["manageServer"]; now.demo.data.cases.needs = ["administrator", "manageServer"]; }],
+    ["the same permissions in another order", now => { now.demo.methods.close.needs = ["manageServer", "ban"]; }],
     ["a new data name", now => { now.demo.data.more = {}; }],
     ["a new method", now => { now.demo.methods.reopen = { input: { type: "object", required: ["id"], properties: { id: { type: "integer" } } } }; }],
     ["a new module", now => { now.other = { data: {}, methods: { run: {} } }; }],

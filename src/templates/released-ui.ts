@@ -6,7 +6,10 @@
  * later release of its module. A released data or method keeps its name, still takes every argument it took, and still
  * answers every field it answered. New names, new optional arguments and new answer fields are free.
  *
- * Who may run a handler (its `needs`) is not recorded: no page depends on it, and it must stay free to tighten.
+ * Who may run a handler (its `needs`, the Discord permissions someone must hold) is recorded too, and only grows: a
+ * release may ask for one more permission, never for one less. No page depends on it. It is here so that loosening who
+ * may ban is never an accident: taking a permission away is refused like a lost name, and takes the release script's
+ * --force, by hand.
  * Names here are the module's own (`cases`); a bot has them as `<module id>_<name>` (templates/lib/core/compose.ts).
  * tests/templates-pages-copy.test.ts holds the tree to this; `npm run templates:released -- --current` writes the file.
  */
@@ -17,8 +20,8 @@ import { isDeepStrictEqual } from "node:util";
 import { readCatalog, TEMPLATES } from "./assemble.ts";
 
 type Schema = Record<string, unknown>;
-/** One handler's shapes, as its module declares them (a JSON Schema each, or none). */
-export interface ReleasedHandler { input?: Schema; output?: Schema }
+/** One handler as its module declares it: the permissions it needs (sorted; none recorded is none), and its shapes (a JSON Schema each, or none). */
+export interface ReleasedHandler { needs?: string[]; input?: Schema; output?: Schema }
 export interface ReleasedModuleUi { data: Record<string, ReleasedHandler>; methods: Record<string, ReleasedHandler> }
 /** By module id. A module with no page handlers is not in it. */
 export type ReleasedUi = Record<string, ReleasedModuleUi>;
@@ -41,7 +44,7 @@ export async function currentUi(dir = TEMPLATES): Promise<ReleasedUi> {
       { ui?: Partial<Record<typeof OPS[number], Record<string, ReleasedHandler>>> } | undefined;
     if (!module) throw new Error(`templates/lib/${entry.id}/index.ts has no default export`);
     const named = (op: typeof OPS[number]) => Object.fromEntries(Object.entries(module.ui?.[op] ?? {}).sort(([a], [b]) => a < b ? -1 : 1)
-      .map(([name, handler]): [string, ReleasedHandler] => [name, JSON.parse(JSON.stringify({ input: handler.input, output: handler.output }))]));
+      .map(([name, handler]): [string, ReleasedHandler] => [name, JSON.parse(JSON.stringify({ needs: [...handler.needs ?? []].sort(), input: handler.input, output: handler.output }))]));
     const data = named("data"), methods = named("methods");
     if (Object.keys(data).length || Object.keys(methods).length) ui[entry.id] = { data, methods };
   }
@@ -60,6 +63,9 @@ export function uiProblems(released: ReleasedUi, current: ReleasedUi): string[] 
           problems.push(`${at}: it was released and is gone. Bots keep pages that call it: keep it, and add a new name beside it`);
           continue;
         }
+        const kept = now.needs ?? [];
+        const taken = (was.needs ?? []).filter(permission => !kept.includes(permission));
+        if (taken.length) problems.push(`${at}: needs: it no longer asks for ${taken.map(permission => `"${permission}"`).join(", ")}. A release may add a permission, never take one away`);
         const takes = accepts(was.input ?? NO_INPUT, now.input ?? NO_INPUT, "input");
         if (takes) problems.push(`${at}: ${takes}`);
         if (was.output === undefined) continue;
