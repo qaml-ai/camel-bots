@@ -1216,7 +1216,8 @@
   .dash-save-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 16px; }
   .dash-save-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
   .dash-save-long { display: none; }
-  .dash-save-reset { flex: none; min-height: 40px; padding: 0 12px; border-radius: 4px; color: var(--foreground); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
+  /* 8px each side on a phone: with 12px the short words lose their end on a 375px screen (the bar is 343px there). */
+  .dash-save-reset { flex: none; min-height: 40px; padding: 0 8px; border-radius: 4px; color: var(--foreground); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
   .dash-save-reset:hover { text-decoration: underline; text-underline-offset: 4px; }
   .dash-save-reset:disabled { color: var(--dc-faint); text-decoration: none; cursor: default; }
   .dash-save-do { flex: none; }
