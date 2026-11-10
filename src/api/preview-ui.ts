@@ -10,7 +10,10 @@ export type PreviewUiStep =
   | { type: "assert"; text: string; visible?: boolean };
 export interface PreviewUiInput { page?: string; as?: PageRights; steps?: PreviewUiStep[]; viewport?: { width: number; height: number } }
 
-/** Why a Window's fetch was not run: it takes the row that was pressed, and the preview had no row to press. */
+/**
+ * Why a Window's fetch was not run. It takes the row that was pressed, and there was none to press: every list that
+ * opens the Window was empty, or no list opens it.
+ */
 const NO_ROWS = "not run: no rows to open";
 const NO_OPENER = "not run: no list opens its Window";
 
@@ -46,12 +49,21 @@ function pageWindows(tree: PageTree): PreviewWindow[] {
   return [...windows.values()];
 }
 
-/** The first row of the first list that opens a Window: the row the preview "presses". */
+/**
+ * The row the preview "presses" to open a Window: the first row of the first list that opens it and has a row. The
+ * lists are tried in the page's order, so a first list that is empty (a "Needs review" with nothing in it) does not
+ * leave the Window's data unrun while a later list has rows. `opened` with no row: every list that opens it is empty.
+ */
 function firstRow(window: PreviewWindow | undefined, config: Record<string, unknown>, data: unknown[]): { opened: boolean; row?: unknown } {
-  const of = window?.openers[0]?.list.p?.of;
-  if (!of || "args" in of) return { opened: false };
-  const rows = resolveValue(of, { config, data });
-  return Array.isArray(rows) && rows.length ? { opened: true, row: rows[0] } : { opened: true };
+  let opened = false;
+  for (const { list } of window?.openers ?? []) {
+    const of = list.p?.of;
+    if (!of || "args" in of) continue;
+    opened = true;
+    const rows = resolveValue(of, { config, data });
+    if (Array.isArray(rows) && rows.length) return { opened, row: rows[0] };
+  }
+  return { opened };
 }
 
 /** Browserless evidence only: no method, browser, external effect or released data is used. */
@@ -104,7 +116,7 @@ export async function previewPage(input: PreviewUiInput, build: {
       }
     };
     // The page's own fetches first, as the page loads them. A Window's fetch waits for a row: the first row of the
-    // first list that opens the Window stands in for the one a person would press.
+    // first list that opens the Window and has one stands in for the row a person would press.
     for (const [index, fetch] of tree.data.entries()) {
       if (takesRow(fetch)) data[index] = { name: fetch.name, args: argsOf(fetch), note: NO_ROWS };
       else await fetchData(index);
@@ -173,7 +185,7 @@ function pageOutline(tree: PageTree, config: Record<string, unknown>, data: unkn
     });
     const pressed = firstRow(window, config, data);
     visit(window.node, 0, pressed.row, [openers.length ? `opened by: ${openers.join(", ")}` : "opened by: nothing"]);
-    // Its parts are shown for the row the preview pressed: the first row of the first list that opens it.
+    // Its parts are shown for the row the preview pressed: the first row of the first list that opens it and has one.
     if (window.node.row) visit(window.node.row, 1, pressed.row);
   }
   return lines.join("\n");

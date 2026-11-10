@@ -75,7 +75,8 @@ export default (<Page title="Moderation" access="guildAdmin">
 <Window id="spare" title="Spare">{(row) => <Stat label="Notes" value={bot.data("person", { user: row.user_id }).notes} />}</Window>
 </Page>);`;
 
-async function previewWindows(people: unknown[], as: "owner" | "member" = "owner") {
+const FLO = [{ name: "Flo", user_id: "3" }];
+async function previewWindows(people: unknown[], flagged: unknown[] = FLO, as: "owner" | "member" = "owner") {
   const compiled = compilePages({ "ui/index.tsx": windowPage }, windowManifest);
   assert.deepEqual(compiled.problems, []);
   const events: Array<{ name: string; args: unknown }> = [];
@@ -83,15 +84,16 @@ async function previewWindows(people: unknown[], as: "owner" | "member" = "owner
     "bot", { id: "200000000000000001", name: "Owner" }, async event => {
       events.push({ name: event.name, args: event.args });
       if (event.name === "people") return { ok: true, result: people, wallMs: 0, logs: [] };
-      if (event.name === "flagged") return { ok: true, result: { rows: [{ name: "Flo", user_id: "3" }], total: 1 }, wallMs: 0, logs: [] };
+      if (event.name === "flagged") return { ok: true, result: { rows: flagged, total: flagged.length }, wallMs: 0, logs: [] };
       return { ok: true, result: { strikes: 2 }, wallMs: 0, logs: [] };
     });
   return { result, events };
 }
 
-test("a Window's fetch is run with the first row of the first list that opens it", async () => {
+test("a Window's fetch is run with the first row of the first list that opens it and has a row", async () => {
   const { result, events } = await previewWindows([{ name: "Ada", tag: "ada#1", user_id: "1" }, { name: "Bo", tag: "bo#2", user_id: "2" }]);
-  // The page's own fetches first, then the Window's with Ada's row: the first row of People, the first list that opens it.
+  // The page's own fetches first, then the Window's with Ada's row: the first row of People, the first list that opens
+  // it. Flagged has a row too, and it is not the one pressed.
   assert.deepEqual(events, [
     { name: "people", args: {} },
     { name: "flagged", args: { view: "open", page: 1, limit: 25 } },
@@ -122,9 +124,38 @@ test("a Window's fetch is run with the first row of the first list that opens it
   ].join("\n"));
 });
 
-test("a Window's fetch is listed as not run when the list that opens it has no rows", async () => {
+test("when the first list that opens a Window is empty, the next list that has a row opens it", async () => {
+  // People, the first list that opens the Window, has no rows. Flagged, the second, has Flo: her row is the one pressed.
   const { result, events } = await previewWindows([]);
-  // Flagged has a row, and the first list is the one that counts: nothing is guessed.
+  assert.deepEqual(events, [
+    { name: "people", args: {} },
+    { name: "flagged", args: { view: "open", page: 1, limit: 25 } },
+    { name: "person", args: { user: "3" } },
+  ]);
+  assert.deepEqual(result.data[2], { name: "person", args: { user: "3" }, value: { strikes: 2 } });
+  assert.equal("note" in result.data[2]!, false);
+  // The Window no list opens is still listed as that, not as empty.
+  assert.equal(result.data[3]!.note, "not run: no list opens its Window");
+  assert.deepEqual(result.dataErrors, []);
+  // The outline shows the Window for the same row.
+  assert.equal(result.outline, [
+    "Page: Moderation",
+    "  Tabs",
+    "    Tab: People",
+    "      List: 0 rows | opens: member",
+    "    Tab: Flagged",
+    "      Table: 1 rows | paged | search | filters: view | opens: member",
+    "Window: Member | opened by: People, Flagged",
+    "  Section",
+    "    Person: Flo",
+    "    Stat: Strikes | 2",
+    "Window: Spare | opened by: nothing",
+    "  Stat: Notes",
+  ].join("\n"));
+});
+
+test("a Window's fetch is listed as not run only when every list that opens it has no rows", async () => {
+  const { result, events } = await previewWindows([], []);
   assert.deepEqual(events.map(event => event.name), ["people", "flagged"]);
   assert.equal(result.data[2]!.name, "person");
   assert.equal(result.data[2]!.note, "not run: no rows to open");
@@ -133,6 +164,17 @@ test("a Window's fetch is listed as not run when the list that opens it has no r
   assert.deepEqual(result.dataErrors, []);
   // With no row, the Window's parts are listed with nothing in them.
   assert.match(result.outline, /Window: Member \| opened by: People, Flagged\n {2}Section\n {4}Person\n {4}Stat: Strikes\n/);
+  // A first list whose rows did not come (its handler failed) is passed over like an empty one.
+  const compiled = compilePages({ "ui/index.tsx": windowPage }, windowManifest);
+  const ran: unknown[] = [];
+  const failed = await previewPage({ as: "owner" }, { ...compiled, manifest: windowManifest, config: {}, guild: { id: "100000000000000001", name: "Preview" } },
+    "bot", { id: "200000000000000001", name: "Owner" }, async event => {
+      if (event.name === "people") return { ok: false, error: "people broke", wallMs: 0, logs: [] };
+      if (event.name === "person") ran.push(event.args);
+      return { ok: true, result: event.name === "flagged" ? { rows: FLO, total: 1 } : { strikes: 2 }, wallMs: 0, logs: [] };
+    });
+  assert.deepEqual(failed.dataErrors, [{ name: "people", message: "people broke" }]);
+  assert.deepEqual(ran, [{ user: "3" }]);
 });
 
 test("a member sees no Window whose data is for admins, and none of its fetches run", async () => {
