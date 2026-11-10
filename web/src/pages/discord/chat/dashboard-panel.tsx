@@ -1,21 +1,23 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { AlertTriangle, ChevronDown, Hash, LayoutDashboard, Lightbulb, Lock, Maximize2, Pencil, Plus } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { BotConfigView } from "@shared/bot-config";
 import { api, type Bot, type CheckResult, type Me } from "@/api";
-import { pageErrorOf, type BotPageView, type PageScope } from "@/api/pages";
+import { pageErrorOf, type BotPageSummary, type BotPageView, type PageAs, type PageScope } from "@/api/pages";
 import { errorText, keys, usePreviewServer } from "@/api/queries";
 import { CamelAvatar } from "@/components/discord/camel-mark";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
-import { ConfigForm } from "../bot/config";
 import { DashboardFrame } from "../bot/page/frame";
 import type { PageHost } from "../bot/page/host";
+import { LoadError } from "../bot/page/page-tab";
 import { PageView } from "../bot/page/render";
+import { PageLoading, PageSettings } from "../bot/page/surface";
 import { usePageSource } from "../bot/page/use-page";
+import { ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
 import { tookDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
 import {
   brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords, ideaAsk, isGeneratedPage, keepSeen, keepSide,
@@ -41,10 +43,13 @@ export interface Builder {
 }
 
 /**
- * How the draft's pages are asked for, every time (the list, a page, its data, a call, the settings form): with no
- * server. A preview picks its own test server and answers 400 to a request that names one.
+ * How the draft's pages are asked for, every time (the list, a page, its data, a call): with no server. A preview
+ * picks its own test server and answers 400 to a request that names one.
  */
 const DRAFT: PageScope = { guild: null, preview: true };
+/** The same, looked at as the test server's admin or its member ("View as"): it only ever shows less than the owner's. */
+const draftAs = (as: PageAs): PageScope => (as === "owner" ? DRAFT : { ...DRAFT, as });
+/** Every read of a bot's draft pages starts with this, whoever it is looked at as: the owner's own list is exactly it. */
 const draftPages = (bot: string) => keys.pages(bot, DRAFT.guild, DRAFT.preview);
 
 /** Reads of the draft's pages are asked for by this file alone: never again on their own (each one builds the draft). */
@@ -63,9 +68,10 @@ const usePhone = () => useSyncExternalStore(watchPhone, () => globalThis.matchMe
 
 /**
  * A bot's preview window: which side it is on, and its dashboard. The draft's pages are read when the Dashboard side
- * is open. On the channel side they are read only to tell whether one changed since the owner last looked, and only
- * once there is something to compare: they opened the dashboard in this browser before, or camel-builder just changed
- * the bot. Nothing is read while it works, apart from the page that is open.
+ * is open. On the channel side only their list is read, to tell whether one changed since the owner last looked (the
+ * list has each page's change id), and only once there is something to compare: they opened the dashboard in this
+ * browser before, or camel-builder just changed the bot. Nothing is read while it works, apart from the page that is
+ * open.
  */
 export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | undefined) {
   const { t } = useI18n();
@@ -75,6 +81,9 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
   const [picked, setPicked] = useState<string | null>(null);
   const [seen, setSeen] = useState(() => seenOf(bot.id));
   const [touched, setTouched] = useState(false);
+  // "View as": who the owner looks at the pages as. Their own view to start with.
+  const [as, setAs] = useState<PageAs>("owner");
+  const scope = useMemo(() => draftAs(as), [as]);
   // On phones the window is hidden until it is opened over the chat: nothing is looked at, so nothing is read.
   const phone = usePhone();
   const trying = useTrying();
@@ -98,19 +107,33 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
   // The server the test channel copies, for its name over the pages. The pages themselves are never asked for by server.
   const server = usePreviewServer(bot.id);
 
-  const list = useQuery({
+  // The owner's own list: every page the draft has. It tells what changed since they looked, whoever they look as.
+  const own = useQuery({
     queryKey: draftPages(bot.id),
     queryFn: () => api.botPages(bot.id, DRAFT),
     enabled: visible && (open || (armed && !working)),
     ...QUIET,
   });
+  // The list as an admin or a member has it. The list before stays up while it loads, so the frame doesn't empty.
+  const narrowed = useQuery({
+    queryKey: keys.pages(bot.id, scope.guild, scope.preview, scope.as),
+    queryFn: () => api.botPages(bot.id, scope),
+    enabled: open && as !== "owner",
+    placeholderData: keepPreviousData,
+    ...QUIET,
+  });
+  const list = as === "owner" ? own : narrowed;
+  // The list is the one asked for, not the one before it standing in: only then are its pages read.
+  const settled = !!list.data && !list.isPlaceholderData;
   const pages = list.data;
   const shown = pages?.find((page) => page.id === picked)?.id ?? pages?.[0]?.id ?? null;
+  // Pages are read on the Dashboard side alone: the open one, and the others (for what they have to fix) once
+  // camel-builder rests.
   const views = useQueries({
     queries: (pages ?? []).map((page) => ({
-      queryKey: keys.page(bot.id, page.id, DRAFT.guild, DRAFT.preview),
-      queryFn: () => api.botPage(bot.id, page.id, DRAFT),
-      enabled: visible && (open ? page.id === shown || !working : armed && !working),
+      queryKey: keys.page(bot.id, page.id, scope.guild, scope.preview, scope.as),
+      queryFn: () => api.botPage(bot.id, page.id, scope),
+      enabled: open && settled && (page.id === shown || !working),
       ...QUIET,
     })),
   });
@@ -142,8 +165,8 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
     void client.invalidateQueries({ queryKey: draftPages(bot.id), predicate: (query) => query.state.dataUpdatedAt < old }, { cancelRefetch: false });
   }, [open, client, bot.id]);
 
-  // Unseen changes: where the pages stand now against where they stood when the owner last had this side open.
-  const now = pages ? pageChanges(pages, views.map((entry) => entry.data)) : null;
+  // Unseen changes: where the owner's pages stand now against where they stood when they last had this side open.
+  const now = own.data ? pageChanges(own.data) : null;
   const signature = now ? JSON.stringify(now) : null;
   const [known, setKnown] = useState<PageChange[] | null>(null);
   const kept = useRef<string | null>(null);
@@ -185,6 +208,7 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
       return entry && views[at]?.data?.version === entry.version ? entry.fixes : [];
     }),
     views.flatMap((entry) => entry.data?.warnings ?? []),
+    own.data ?? pages ?? [],
   );
 
   const reload = useCallback(() => void client.invalidateQueries({ queryKey: draftPages(bot.id) }), [client, bot.id]);
@@ -203,17 +227,21 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
     unseen: unseen.length > 0,
     shows,
     pages,
-    views,
     shown,
     show: setPicked,
     view,
+    /** Who the pages are looked at as, how they are asked for as that person, and whether their list is in yet. */
+    as,
+    viewAs: setAs,
+    scope,
+    settled,
     server: server.data,
     fixes,
     onFound,
     reload,
     retry,
-    /** Where "Open full size" goes; null while there is no page to open. */
-    fullSize: shows.kind === "pages" && shown ? `/bots/${bot.id}/dashboard?preview=true&page=${shown}` : null,
+    /** The page "Open full size" opens; null while there is none to open. */
+    fullSize: shows.kind === "pages" ? shown : null,
   };
 }
 export type Dashboard = ReturnType<typeof useDashboard>;
@@ -250,13 +278,23 @@ export function SideSwitch({ channel, side, unseen, onSide }: { channel: string;
   );
 }
 
-/** "Open full size", in the window's top row: the page on its own, as the draft. Off while there is no page to open. */
-export function FullSize({ href }: { href: string | null }) {
+/**
+ * "Open full size", in the window's top row: the bot's dashboard on its own (/bots/$botId/dashboard), as the draft, on
+ * `page`. Off while there is no page to open.
+ */
+export function FullSize({ bot, page }: { bot: string; page: string | null }) {
   const { t } = useI18n();
   const look = "grid size-8 flex-none place-items-center rounded-lg text-muted-foreground max-[900px]:hidden";
   const icon = <Maximize2 aria-hidden className="size-5" />;
-  if (!href) return <span role="link" aria-disabled="true" aria-label={t("Open full size")} className={cn(look, "opacity-45")}>{icon}</span>;
-  return <a href={href} aria-label={t("Open full size")} title={t("Open full size")} className={cn(look, "hover:bg-white/5 hover:text-dc-strong", ring)}>{icon}</a>;
+  if (!page) return <span role="link" aria-disabled="true" aria-label={t("Open full size")} className={cn(look, "opacity-45")}>{icon}</span>;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Link to="/bots/$botId/dashboard" params={{ botId: bot }} search={{ preview: true, page }} aria-label={t("Open full size")} className={cn(look, "hover:bg-white/5 hover:text-dc-strong", ring)}>{icon}</Link>
+      </TooltipTrigger>
+      <TooltipContent>{t("Open full size")}</TooltipContent>
+    </Tooltip>
+  );
 }
 
 /** A button that sends camel-builder a message for the person: one at a time, and it says so when it could not. */
@@ -282,31 +320,6 @@ function useAsk(builder: Builder, onSent: () => void) {
   return { send, off: builder.busy || sending, problem };
 }
 
-function Loading() {
-  const { t } = useI18n();
-  return <div aria-busy="true" className="grid gap-3"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /><Skeleton className="h-40 w-full" /></div>;
-}
-
-// LoadError, PageSettings and the page's host below are the owner tab's (bot/page/page-tab.tsx), which is being rewritten.
-function LoadError({ onRetry }: { onRetry: () => void }) {
-  const { t } = useI18n();
-  return <div role="alert" className="grid justify-items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
-    <p>{t("Couldn't load this. Try again")}</p>
-    <Button type="button" size="sm" variant="grey" onClick={onRetry}>{t("Retry")}</Button>
-  </div>;
-}
-
-/** `<Settings>` in a page: the draft's settings form, asked for like its pages. */
-function PageSettings({ bot, fields }: { bot: Bot; fields?: readonly string[] }) {
-  const { t } = useI18n();
-  const query = useQuery({ queryKey: keys.config(bot.id, DRAFT.preview, DRAFT.guild), queryFn: () => api.botConfig(bot.id, DRAFT.preview, DRAFT.guild), refetchOnWindowFocus: false });
-  const noop = useCallback(() => {}, []);
-  if (query.isError) return <LoadError onRetry={() => void query.refetch()} />;
-  if (!query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
-  const data: BotConfigView = fields ? { ...query.data, schema: Object.fromEntries(Object.entries(query.data.schema).filter(([key]) => fields.includes(key))) } : query.data;
-  return <div className="rounded-lg border bg-card p-4"><ConfigForm bot={bot.id} preview={DRAFT.preview} data={data} onStateChange={noop} /></div>;
-}
-
 /**
  * The page's host, noting every answer its parts get as they get it: what tells an empty table column. The parts ask
  * for their own data (so only what is on screen is fetched); this listens in and asks for nothing itself.
@@ -324,14 +337,20 @@ function useWatched(base: PageHost, note: (index: number, value: unknown) => voi
   }), [base, note]);
 }
 
-/** A loaded page, drawn, telling what it found missing: values its data does not have, and table columns left empty. */
-function Surface({ bot, page, title, view, reload, onFound }: {
-  bot: Bot; page: string; title: string; view: BotPageView; reload: () => void; onFound: (page: string, version: number, fixes: Fix[]) => void;
+/**
+ * A loaded page, drawn as `scope` says (the owner's own view, or as an admin or a member), telling what it found
+ * missing: values its data does not have, and table columns left empty. Its Settings are the dashboard's own rows
+ * (bot/page/surface.tsx), for the test server.
+ */
+function Surface({ bot, scope, page, title, view, reload, onFound }: {
+  bot: Bot; scope: PageScope; page: string; title: string; view: BotPageView; reload: () => void; onFound: (page: string, version: number, fixes: Fix[]) => void;
 }) {
   const [missing, setMissing] = useState<readonly string[]>([]);
   const reportMissing = useCallback((path: string) => setMissing((old) => (old.includes(path) ? old : [...old, path])), []);
-  const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} fields={fields} />, [bot]);
-  const base = usePageSource(bot.id, view, DRAFT, { isOwner: true, renderSettings, reload, reportMissing });
+  const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} />, [bot, scope]);
+  // Looking as someone else, errors say what that person would read, not what the bot told its owner.
+  const isOwner = !scope.as || scope.as === "owner";
+  const base = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, reportMissing });
   const [answers, setAnswers] = useState<ReadonlyMap<number, unknown>>(() => new Map());
   const note = useCallback((index: number, value: unknown) => setAnswers((old) => (old.has(index) && old.get(index) === value ? old : new Map(old).set(index, value))), []);
   const host = useWatched(base, note);
@@ -444,7 +463,7 @@ export function StartCard({ bot, ideas, builder, onElse, onSent }: { bot: Bot; i
         <CamelAvatar className="size-5 flex-none" />
         {t("Add pages to {bot}'s dashboard", { bot: bot.name })}
       </h2>
-      <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">{t("Pages your members and admins open on the web. Pick one to start.")}</p>
+      <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">{ideas.length ? t("Pages your members and admins open on the web. Pick one to start.") : t("Pages your members and admins open on the web.")}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {ideas.map((idea) => (
           <Button key={idea} type="button" variant="grey" className={button} disabled={ask.off} onClick={() => void ask.send(ideaAsk(bot.name, idea, t))}>
@@ -477,33 +496,43 @@ const NO_IDEAS: readonly string[] = [];
  */
 export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { bot: Bot; me: Me; builder: Builder; dash: Dashboard; onAddPage: () => void; onSent: () => void }) {
   const { t } = useI18n();
-  const { shows, pages, views, shown, view, server, fixes } = dash;
+  const { shows, pages, shown, view, server, fixes, as, scope } = dash;
   if (shows.kind === "broken") return <Broken bot={bot} details={shows.details} builder={builder} onSent={onSent} />;
   if (shows.kind === "failed") return <div className="min-h-0 flex-1 p-4"><LoadError onRetry={dash.retry} /></div>;
-  if (shows.kind === "loading" || !pages) return <div className="min-h-0 flex-1 p-4"><Loading /></div>;
-  const title = pages.find((page) => page.id === shown)?.title ?? "";
+  if (shows.kind === "loading" || !pages) return <div className="min-h-0 flex-1 p-4"><PageLoading /></div>;
+  // The Settings page a bot gets without writing one is named in the reader's language, as everywhere it is listed.
+  const titleOf = (page: BotPageSummary) => (page.generated ? t("Settings") : page.title);
+  const open = pages.find((page) => page.id === shown);
+  // Whoever the pages are looked at as, the person looking is the bot's owner or one of its editors.
+  const viewer = viewAsPerson(as, me, t);
+  const face = faceOf(bot);
   // The test server, named as the server it copies. It is only a name here: one server shows no menu.
   const place = { id: server?.copying?.guild ?? "test", name: server?.copying?.name ?? t("Test server"), iconUrl: server?.copying?.iconUrl ?? null };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {fixes.length ? <FixLine bot={bot} fixes={fixes} builder={builder} onSent={onSent} /> : null}
+      <ViewingAsBar as={as} me={me} onBack={() => dash.viewAs("owner")} />
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <DashboardFrame
-          bot={{ name: bot.name, avatarUrl: faceOf(bot).picture }}
-          pages={pages.map((page, at) => ({ id: page.id, title: page.title, access: views[at]?.data?.tree.access }))}
+          bot={{ name: bot.name, avatarUrl: face.picture, face }}
+          pages={pages.map((page) => ({ id: page.id, title: titleOf(page), access: page.access }))}
           page={shown}
           onPage={dash.show}
           servers={[place]}
           server={place.id}
-          viewer={{ name: me.name, avatarUrl: me.avatarUrl ?? null, role: bot.sharing?.role === "collaborator" ? t("Editor") : t("Owner") }}
+          viewer={as === "owner" && bot.sharing?.role === "collaborator" ? { ...viewer, role: t("Editor") } : viewer}
           tabsEnd={<AddPage onClick={onAddPage} />}
           note={<p className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"><Lock aria-hidden className="size-3 flex-none" />{t("Test data. Only you see this.")}</p>}
+          pagesOnTop
         >
           <div className="grid gap-6">
-            {shows.start ? <StartCard bot={bot} ideas={NO_IDEAS} builder={builder} onElse={onAddPage} onSent={onSent} /> : null}
-            {view?.data && shown ? <Surface key={`${shown}:${view.data.version}`} bot={bot} page={shown} title={title} view={view.data} reload={dash.reload} onFound={dash.onFound} />
-              : view?.error && pageErrorOf(view.error).status !== 400 ? <LoadError onRetry={() => void view.refetch()} />
-                : <Loading />}
+            {/* The start card is the builder's own, so it shows in their own view only. */}
+            {shows.start && as === "owner" ? <StartCard bot={bot} ideas={NO_IDEAS} builder={builder} onElse={onAddPage} onSent={onSent} /> : null}
+            {!dash.settled ? <PageLoading />
+              : !open ? <p className="text-sm text-muted-foreground">{t("Nothing here yet")}</p>
+                : view?.data ? <Surface key={`${as}:${open.id}:${view.data.version}`} bot={bot} scope={scope} page={open.id} title={titleOf(open)} view={view.data} reload={dash.reload} onFound={dash.onFound} />
+                  : view?.error && pageErrorOf(view.error).status !== 400 ? <LoadError onRetry={() => void view.refetch()} />
+                    : <PageLoading />}
           </div>
         </DashboardFrame>
       </div>

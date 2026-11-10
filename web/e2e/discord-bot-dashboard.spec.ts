@@ -13,7 +13,9 @@ const inList = (page: Page, title: string) => page.getByRole("navigation").getBy
 const focusRing = (control: Locator) => control.evaluate(el => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow]);
 const COZY_CORNER = "900000000000000001";
 const DICE_GOBLINS = "900000000000000002";
-/** A choice of the role setting in the open page's Settings form: each server has its own roles. */
+/** Opens the role setting's list in the open page's Settings: the list opens from its field. */
+const openRoles = (page: Page) => page.getByRole("combobox", { name: "Roles to ping", exact: true }).click();
+/** A choice in that list: each server has its own roles. A role is drawn as Discord draws one, without the "@". */
 const role = (page: Page, name: string) => page.getByRole("listbox", { name: "Choices for Roles to ping", exact: true }).getByRole("option", { name });
 
 test("the leaderboard: stats, table and chart; bot text is text; Manage has the button and the settings", { tag: "@smoke" }, async ({ page }) => {
@@ -27,7 +29,7 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   await expect(page.getByRole("img", { name: "Points per day" })).toBeVisible();
   await page.getByRole("tab", { name: "Manage" }).click();
   await expect(page.getByRole("button", { name: "Reset this week" })).toBeVisible();
-  await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the shipped settings form
+  await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the bot's settings, as rows
   // What is live has no preview bar, and is only ever looked at as the owner.
   await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
   await expect(page.getByText("Test data. Only you see this.")).toHaveCount(0);
@@ -82,17 +84,20 @@ test("the list of pages opens each, and the address keeps the open one", async (
 test("the server is in the address: each server's page has that server's settings", async ({ page }) => {
   await open(page, `&server=${COZY_CORNER}`, "bot_mochi", "looks");
   await page.getByRole("tab", { name: "Manage" }).click();
-  await expect(role(page, "@Mods")).toBeVisible();
-  await expect(role(page, "@Game Master")).toHaveCount(0);
+  await openRoles(page);
+  await expect(role(page, "Mods")).toBeVisible();
+  await expect(role(page, "Game Master")).toHaveCount(0);
   await open(page, `&server=${DICE_GOBLINS}`, "bot_mochi", "looks");
   await page.getByRole("tab", { name: "Manage" }).click();
-  await expect(role(page, "@Game Master")).toBeVisible();
-  await expect(role(page, "@Mods")).toHaveCount(0);
+  await openRoles(page);
+  await expect(role(page, "Game Master")).toBeVisible();
+  await expect(role(page, "Mods")).toHaveCount(0);
   // No server, or one the bot isn't in: its first one.
   for (const server of ["", "&server=900000000000000009"]) {
     await open(page, server, "bot_mochi", "looks");
     await page.getByRole("tab", { name: "Manage" }).click();
-    await expect(role(page, "@Game Master")).toBeVisible();
+    await openRoles(page);
+    await expect(role(page, "Game Master")).toBeVisible();
   }
 });
 
@@ -100,14 +105,13 @@ test("the frame's server menu changes the server, and the address follows", asyn
   await open(page, "", "bot_mochi", "looks");
   await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
   const menu = page.getByRole("group", { name: "Server", exact: true }).getByRole("button");
-  // The frame's stand-in (before the real frame lands) has no server menu to click.
-  test.skip((await menu.count()) === 0, "this frame has no server menu");
   await menu.click();
   await page.getByRole("menuitemradio", { name: "Cozy Corner" }).click();
   await expect(page).toHaveURL(new RegExp(`[?&]server=${COZY_CORNER}`));
   await page.getByRole("tab", { name: "Manage" }).click();
-  await expect(role(page, "@Mods")).toBeVisible();
-  await expect(role(page, "@Game Master")).toHaveCount(0);
+  await openRoles(page);
+  await expect(role(page, "Mods")).toBeVisible();
+  await expect(role(page, "Game Master")).toHaveCount(0);
 });
 
 test("preview=true: the draft with its test data, under a bar that says so", async ({ page }) => {
@@ -186,13 +190,16 @@ test("a bot without a page of its own shows the Settings page made for it, live 
   await open(page, "", "bot_quizzy");
   await expect(page.getByRole("heading", { name: "Settings", exact: true }).first()).toBeVisible();
   await expect(inList(page, "Settings")).toHaveAttribute("aria-current", "page");
-  await expect(page.getByText("This released bot has no configurable settings for this server.")).toBeVisible();
+  await expect(page.getByText("No settings yet.", { exact: true })).toBeVisible();
+  // What is live is not camel-builder's to change from here.
+  await expect(page.getByText("Ask camel-builder to add one.")).toHaveCount(0);
   // Never published and in no server: nothing is live, and its draft is its test server's.
   await open(page, "", "bot_penny");
   await expect(page.getByText("Add this bot to a server to see its page there.")).toBeVisible();
   await open(page, "&preview=true", "bot_penny");
   await expect(page.getByRole("heading", { level: 1, name: "Preview of penny's dashboard" })).toBeVisible();
-  await expect(page.getByText("This draft has no configurable settings for this server.")).toBeVisible();
+  await expect(page.getByText("No settings yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Ask camel-builder to add one.", { exact: true })).toBeVisible();
   await expect(page.getByText("Unpublished changes")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Publish/ })).toHaveCount(0);
 });

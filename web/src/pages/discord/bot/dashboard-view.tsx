@@ -50,6 +50,7 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
   const [chosenAs, setAs] = useState<PageAs>("owner");
   const as = preview ? chosenAs : "owner";
 
+  const face = faceOf(bot);
   const servers = serversOf(bot);
   const liveServer = bot.releasedVersion === null ? null : servers.find(server => server.id === search.server)?.id ?? servers[0]?.id ?? null;
   // The draft is looked at in its test server, which the server knows (it refuses any other): no server is sent.
@@ -85,7 +86,7 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
     {/* The frame gets the room that is left and scrolls inside it, whatever stands above. */}
     <div className="min-h-0 flex-1 overflow-auto">
       <DashboardFrame
-        bot={{ name: bot.name, avatarUrl: faceOf(bot).picture }}
+        bot={{ name: bot.name, avatarUrl: face.picture, face }}
         pages={(pages.data ?? []).map(page => ({
           id: page.id, title: page.generated ? t("Settings") : page.title, access: page.access,
           ...(live.data && !live.data.some(other => other.id === page.id) ? { unpublished: true } : {}),

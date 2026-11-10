@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * The preview window's Dashboard side, next to the bot's test channel: the switch, the draft's pages, things to fix,
@@ -13,6 +13,10 @@ const dashboardSide = (page: Page, bot: string) => sides(page, bot).getByRole("b
 const mine = (page: Page, text: string) => page.getByRole("article", { name: "Rowan" }).filter({ hasText: text });
 const fullSize = (page: Page, bot: string) => panel(page, bot).getByRole("link", { name: "Open full size" });
 const toFix = (page: Page, bot: string) => panel(page, bot).getByRole("region", { name: "Things to fix" });
+/** A page in the window's row of pages. */
+const tab = (page: Page, bot: string, title: string) => panel(page, bot).getByRole("navigation", { name: "Pages" }).getByRole("button", { name: title });
+/** How a control draws its focus just now: its outline's style, and its shadow (a ring drawn as one). */
+const focusRing = (control: Locator) => control.evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow]);
 
 const WARNING = 'ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)';
 
@@ -93,7 +97,9 @@ test("a bot with no pages of its own gets the start card, and its two buttons", 
   await dashboardSide(page, "penny").click();
   const card = panel(page, "penny").getByRole("region", { name: "Add pages" });
   await expect(card.getByRole("heading", { name: "Add pages to penny's dashboard" })).toBeVisible();
-  await expect(card).toContainText("Pages your members and admins open on the web. Pick one to start.");
+  // No ideas to pick from here, so the card doesn't say to pick one.
+  await expect(card).toContainText("Pages your members and admins open on the web.");
+  await expect(card).not.toContainText("Pick one to start.");
   await expect(card.getByRole("button")).toHaveText(["Suggest some pages", "Something else"]);
   // Nothing to fix on a dashboard nobody wrote.
   await expect(toFix(page, "penny")).toHaveCount(0);
@@ -127,13 +133,13 @@ test("things to fix: one closed line above the page, its details, and a button t
 
   await line.click();
   await expect(line).toHaveAttribute("aria-expanded", "true");
-  // The checker's warning, word for word.
-  await expect(fix.getByRole("listitem")).toHaveText([WARNING]);
+  // The checker's warning, word for word, after the name of the page whose file it is about.
+  await expect(fix.getByRole("listitem")).toHaveText([`Leaderboard. ${WARNING}`]);
 
   await fix.getByRole("button", { name: "Ask camel-builder to fix" }).click();
   const sent = mine(page, "Fix these on mochi's dashboard:");
   await expect(sent).toHaveCount(1);
-  await expect(sent).toContainText(`@mochi Fix these on mochi's dashboard: ${WARNING}`);
+  await expect(sent).toContainText(`@mochi Fix these on mochi's dashboard: Leaderboard. ${WARNING}`);
 });
 
 test("things to fix name what a page shows that the bot keeps no track of", async ({ page }) => {
@@ -146,7 +152,7 @@ test("things to fix name what a page shows that the bot keeps no track of", asyn
   await expect(fix.getByRole("listitem")).toHaveText([
     'Leaderboard. "Best streak" is empty. mochi doesn\'t keep track of it yet.',
     'Leaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.',
-    WARNING,
+    `Leaderboard. ${WARNING}`,
   ]);
 
   await fix.getByRole("button", { name: "Ask camel-builder to fix" }).click();
@@ -155,6 +161,81 @@ test("things to fix name what a page shows that the bot keeps no track of", asyn
   await expect(sent).toContainText('Leaderboard. "Best streak" is empty. mochi doesn\'t keep track of it yet.');
   await expect(sent).toContainText('Leaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.');
   await expect(sent).toContainText(WARNING);
+});
+
+test("View as: the draft's pages as a member or a server admin has them, under a bar that says so", async ({ page }) => {
+  await open(page, "mochi");
+  await dashboardSide(page, "mochi").click();
+  const mochi = panel(page, "mochi");
+  await expect(tab(page, "mochi", "Tickets")).toBeVisible();
+  await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await expect(page.getByRole("menuitemradio")).toContainText(["You, the owner", "You, as a server admin", "Sam, a member"]);
+  await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
+  const bar = mochi.getByRole("status").filter({ hasText: "Viewing as" });
+  await expect(bar).toHaveText(/Viewing as Sam, a member\. Admin pages are hidden\./);
+  const asSam = mochi.getByRole("button", { name: "View as Sam, a member", exact: true });
+  // The menu hands focus back to its button, and after a click the button shows no ring: a ring is the keyboard's.
+  await expect(asSam).toBeFocused();
+  expect(await focusRing(asSam)).toEqual(["none", "none"]);
+  // The admins' pages are gone from the row, and the page left is drawn as a member gets it.
+  await expect(tab(page, "mochi", "Leaderboard")).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, "mochi", "Tickets")).toHaveCount(0);
+  await expect(tab(page, "mochi", "Game night")).toHaveCount(0);
+  await expect(mochi.getByRole("cell", { name: "@rowan" })).toBeVisible();
+  await expect(asSam).toContainText("Sam");
+  // The page at full size is still a link: it opens as the owner's, where "View as" is offered again.
+  await expect(fullSize(page, "mochi")).toHaveAttribute("href", "/bots/bot_mochi/dashboard?preview=true&page=index");
+
+  await bar.getByRole("button", { name: "Back to you" }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(tab(page, "mochi", "Tickets")).toBeVisible();
+  await expect(tab(page, "mochi", "Game night")).toBeVisible();
+
+  await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
+  await expect(bar).toContainText("Viewing as a server admin.");
+  await expect(tab(page, "mochi", "Tickets")).toBeVisible();
+  await expect(tab(page, "mochi", "Game night")).toBeVisible();
+
+  // A bot with only the Settings page it was given: a member has no page at all, and the start card is its owner's.
+  await message(page).fill("@penny ");
+  await dashboardSide(page, "penny").click();
+  const penny = panel(page, "penny");
+  const card = penny.getByRole("region", { name: "Add pages" });
+  await expect(card).toBeVisible();
+  await penny.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
+  await expect(penny.getByText("Nothing here yet", { exact: true })).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(fullSize(page, "penny")).toHaveAttribute("aria-disabled", "true");
+  await penny.getByRole("status").filter({ hasText: "Viewing as" }).getByRole("button", { name: "Back to you" }).click();
+  await expect(card).toBeVisible();
+  await expect(penny.getByText("Nothing here yet")).toHaveCount(0);
+});
+
+test("a reply that changed a page gets a button that opens the Dashboard side on that page", async ({ page }) => {
+  await open(page, "mochi");
+  await message(page).fill("@mochi Sort the Tickets page by age");
+  await message(page).press("Enter");
+  // Under camel-builder's reply, named as the draft names the page now.
+  const log = page.getByRole("log", { name: "Messages with camel-builder" });
+  const button = log.getByRole("button", { name: "Open Tickets", exact: true });
+  await expect(button).toBeVisible();
+  await expect(log.getByRole("button", { name: "Open Leaderboard", exact: true })).toHaveCount(0);
+  // The window stays on the channel until asked.
+  await expect(channelSide(page, "mochi")).toHaveAttribute("aria-current", "page");
+  await button.click();
+  await expect(dashboardSide(page, "mochi")).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, "mochi", "Tickets")).toHaveAttribute("aria-current", "page");
+  await expect(panel(page, "mochi").getByText("No open tickets")).toBeVisible();
+
+  // A bot with no page of its own changed none: nothing to open under that reply.
+  await message(page).fill("@penny Add a page to the dashboard");
+  await message(page).press("Enter");
+  await expect(mine(page, "@penny Add a page to the dashboard")).toHaveCount(1);
+  // Its reply is in, and the only "Open" button in the chat is still the one from before.
+  await expect(log.getByRole("article", { name: "camel-builder" }).last()).toContainText("@penny");
+  await expect(log.getByRole("button", { name: /^Open / })).toHaveText(["Open Tickets"]);
 });
 
 test("a draft with a problem: the dashboard can't be shown, and camel-builder is one button away", async ({ page }) => {

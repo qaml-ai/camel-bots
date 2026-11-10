@@ -5,9 +5,9 @@ import { keys } from "@/api/queries";
 import type { BotPageView, PageScope } from "@/api/pages";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
-import { ConfigForm } from "../config";
 import { LoadError } from "./page-tab";
 import { PageView } from "./render";
+import { SettingsRows } from "./settings-rows";
 import { usePageSource } from "./use-page";
 import type { BotConfigView } from "@shared/bot-config";
 
@@ -37,8 +37,11 @@ export function PageSurface({ bot, scope, view, reload, reportMissing }: {
   return <PageView host={host} />;
 }
 
-/** `<Settings/>`: the shipped settings form for the page's server and build, narrowed to `fields` when it has them. */
-function PageSettings({ bot, scope, fields }: { bot: Bot; scope: PageScope; fields?: readonly string[] }) {
+/**
+ * `<Settings/>`: the bot's settings for the page's server and build as rows, narrowed to `fields` when it has them.
+ * The rows bring their own cards, so nothing is drawn around them.
+ */
+export function PageSettings({ bot, scope, fields }: { bot: Bot; scope: PageScope; fields?: readonly string[] }) {
   const { t } = useI18n();
   // The preview's test server has no id here (the page routes pick it), so the bot's settings say which one it is.
   const unnamed = scope.guild === null;
@@ -50,5 +53,5 @@ function PageSettings({ bot, scope, fields }: { bot: Bot; scope: PageScope; fiel
   if (failed) return <LoadError onRetry={() => void failed.refetch()} />;
   if (guild === null || !query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
   const data: BotConfigView = fields ? { ...query.data, schema: Object.fromEntries(Object.entries(query.data.schema).filter(([key]) => fields.includes(key))) } : query.data;
-  return <div className="rounded-lg border bg-card p-4"><ConfigForm key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={noop} /></div>;
+  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={noop} botName={bot.name} />;
 }

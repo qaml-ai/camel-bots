@@ -37,6 +37,12 @@ test("phone: the preview window's two sides, the dashboard's things to fix, and 
   await expect(mochi.getByRole("button", { name: "Add a page" })).toBeVisible();
   // "Open full size" is for a wider screen: the window is already the whole screen here.
   await expect(mochi.getByRole("link", { name: "Open full size" })).toBeHidden();
+  // View as is the row's last thing: on the screen, clear of the two sides, and as tall to tap as they are.
+  const viewAs = mochi.getByRole("button", { name: "View as you, the owner", exact: true });
+  const viewBox = (await viewAs.boundingBox())!, dashBox = (await dashboard.boundingBox())!;
+  expect(viewBox.x).toBeGreaterThanOrEqual(dashBox.x + dashBox.width);
+  expect(viewBox.x + viewBox.width).toBeLessThanOrEqual(390);
+  expect(viewBox.height).toBeGreaterThanOrEqual(40);
 
   // Things to fix: the line, with its button under it where the two don't fit side by side.
   const fix = mochi.getByRole("region", { name: "Things to fix" });

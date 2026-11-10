@@ -10,6 +10,7 @@ import type { BuilderChat, BuilderSnapshot } from "../contract";
 import type { BuilderState, PreviewRequest, PreviewRun, ProfilePatch, ServerIdentity } from "../types";
 import { COMMANDS } from "./commands";
 import { fast, KIND_FEATURES, ME, type MockBot, type MockState, type MockTurn, save, sourceFor } from "./db";
+import { mockPageFile } from "./pages";
 
 /**
  * A pretend camel-builder: the person's one chat about all their bots, as camelRun's chat client shows the real one
@@ -333,6 +334,12 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
       // A bot with no code yet gets it written; one with code, changed.
       await step({ name: first ? "write" : "edit", args: { path: "/bot/bot.ts" }, result: "ok" }, 900);
       if (stopped) return null;
+      // Asked about its dashboard, it changes a page's file too, which puts "Open Leaderboard" under its reply.
+      const pageFile = /\b(dashboard|page)\b/i.test(asked) ? mockPageFile(target.bot.id, asked) : null;
+      if (pageFile) {
+        await step({ name: "edit", args: { path: pageFile }, result: "ok" }, 600);
+        if (stopped) return null;
+      }
       await step({ name: "bot__check", args: { bot: name }, result: about(target, { ok: true, checks: 3, problems: [] }) }, 700);
       // Tried in the bot's test channel, where the person sees it, marked as the builder's.
       const previewed = { name: "bot__preview", args: { bot: name, kind: "command", command: tryCommand } };

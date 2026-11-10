@@ -24,9 +24,13 @@ export type PageAs = "owner" | "admin" | "member";
  * `GET /api/bots/:id/pages`: the pages this viewer can open. `generated` is on the Settings page made from the bot's
  * settings, which a bot has while its code has no page of its own. `sourceHash` is the page's change id, the same as
  * its tree's: new whenever the page's file changes, so one read of the list tells which pages did.
+ *
+ * The server always sends `access` and `sourceHash`. They are optional here because a node from before them answers
+ * this page for the minutes of a deploy (types.ts, the ops rows): its list still reads. Without `access` a page gets
+ * no audience mark, and without `sourceHash` nothing says it changed. Neither is made up for by reading every page.
  */
 export const botPageSummarySchema = z.object({
-  id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]), sourceHash: z.string(),
+  id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]).optional(), sourceHash: z.string().optional(),
   generated: z.boolean().optional(),
 });
 export type BotPageSummary = z.infer<typeof botPageSummarySchema>;

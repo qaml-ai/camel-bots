@@ -2,7 +2,7 @@ import type { PageNode, PageTree } from "@shared/pages";
 import { describe, expect, it } from "vitest";
 import type { PageError } from "@/api/pages";
 import {
-  type Fix, type Translate, addPageStart, brokenAsk, changeId, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords,
+  type Fix, type Translate, addPageStart, brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords,
   hasPageFile, ideaAsk, isGeneratedPage, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
 } from "./dashboard-side";
 
@@ -55,11 +55,6 @@ describe("what a browser remembers about a bot's preview window", () => {
 });
 
 describe("pages changed since the owner looked", () => {
-  it("are told by the page's source, else the build it is from", () => {
-    expect(changeId({ tree: tree("index", [], [], "abc"), version: 3 })).toBe("abc");
-    expect(changeId({ tree: tree("index", [], [], ""), version: 3 })).toBe("v3");
-  });
-
   it("are new pages and pages whose source moved, never a page that went away", () => {
     const now = [{ id: "index", change: "a2" }, { id: "shop", change: "b" }, { id: "rolls", change: "c" }];
     expect(changedPages({ index: "a", shop: "b", gone: "g" }, now)).toEqual(["index", "rolls"]);
@@ -70,15 +65,19 @@ describe("pages changed since the owner looked", () => {
     expect(changedPages(null, [])).toEqual([]);
   });
 
-  it("are counted once every page has loaded, and never the Settings page a bot gets without writing one", () => {
-    const pages = [{ id: "index", title: "Leaderboard" }, { id: "shop", title: "Shop" }];
-    const index = { tree: tree("index", [{ t: "Stat" }], [], "a"), version: 1 }, shop = { tree: tree("shop", [], [], ""), version: 4 };
-    expect(pageChanges(pages, [index, undefined])).toBeNull();
-    expect(pageChanges(pages, [index, shop])).toEqual([{ id: "index", change: "a" }, { id: "shop", change: "v4" }]);
+  it("are read off the list of pages (no page is opened for it), never the Settings page a bot gets without writing one", () => {
+    const pages = [{ id: "index", title: "Leaderboard", sourceHash: "a" }, { id: "shop", title: "Shop", sourceHash: "b" }];
+    expect(pageChanges(pages)).toEqual([{ id: "index", change: "a" }, { id: "shop", change: "b" }]);
     // A new bot's dashboard: nothing on it to have seen, so nothing is unseen.
-    const settings = pageChanges([{ id: "index", title: "Settings" }], [{ tree: generated, version: 1 }]);
+    const settings = pageChanges([{ id: "index", title: "Settings", sourceHash: "made", generated: true }]);
     expect(settings).toEqual([]);
     expect(changedPages(null, settings!)).toEqual([]);
+    expect(pageChanges([])).toEqual([]);
+  });
+
+  it("are not told at all while a node from before the list had change ids answers (a deploy runs both for a while)", () => {
+    expect(pageChanges([{ id: "index", title: "Leaderboard", sourceHash: "a" }, { id: "shop", title: "Shop" }])).toBeNull();
+    expect(pageChanges([{ id: "index", title: "Settings" }])).toBeNull();
   });
 });
 
@@ -170,13 +169,29 @@ describe("things to fix", () => {
   ];
 
   it("lists each once, the pages' own before the checker's", () => {
-    expect(fixList([...fixes, fixes[0]!], ["One warning", "One warning", " ", "Another"])).toEqual([...fixes, { kind: "note", text: "One warning" }, { kind: "note", text: "Another" }]);
+    expect(fixList([...fixes, fixes[0]!], ["One warning", "One warning", " ", "Another"]))
+      .toEqual([...fixes, { kind: "note", page: null, text: "One warning" }, { kind: "note", page: null, text: "Another" }]);
+  });
+
+  it("gives a checker's warning the name of the page whose file it starts with", () => {
+    const pages = [{ id: "index", title: "Leaderboard" }, { id: "my-rolls", title: "My rolls" }];
+    const warnings = ['ui/index.tsx: "rank" isn\'t a field', "ui/my-rolls.tsx:12: unused", "ui/gone.tsx: old", "bot.ts: other", "ui/shared/card.tsx: helper"];
+    expect(fixList([], warnings, pages)).toEqual([
+      { kind: "note", page: "Leaderboard", text: 'ui/index.tsx: "rank" isn\'t a field' },
+      { kind: "note", page: "My rolls", text: "ui/my-rolls.tsx:12: unused" },
+      // A file that is no page of the draft (any more), another file of the bot, a helper under ui/: no page to name.
+      { kind: "note", page: null, text: "ui/gone.tsx: old" },
+      { kind: "note", page: null, text: "bot.ts: other" },
+      { kind: "note", page: null, text: "ui/shared/card.tsx: helper" },
+    ]);
   });
 
   it("says them in the board's words", () => {
     expect(fixWords(fixes[0]!, "mochi", t)).toEqual({ page: "Leaderboard.", text: 'The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.' });
     expect(fixWords(fixes[1]!, "mochi", t)).toEqual({ page: "My rolls.", text: '"Best streak" is empty. mochi doesn\'t keep track of it yet.' });
-    expect(fixWords({ kind: "note", text: 'ui/index.tsx: "rank" isn\'t a field' }, "mochi", t)).toEqual({ page: null, text: 'ui/index.tsx: "rank" isn\'t a field' });
+    // The checker's warning is shown word for word, after its page's name when it has one.
+    expect(fixWords({ kind: "note", page: "Leaderboard", text: 'ui/index.tsx: "rank" isn\'t a field' }, "mochi", t)).toEqual({ page: "Leaderboard.", text: 'ui/index.tsx: "rank" isn\'t a field' });
+    expect(fixWords({ kind: "note", page: null, text: "bot.ts: other" }, "mochi", t)).toEqual({ page: null, text: "bot.ts: other" });
     expect(fixCount(1, t)).toBe("1 thing to fix on this dashboard.");
     expect(fixCount(2, t)).toBe("2 things to fix on this dashboard.");
   });
@@ -184,8 +199,8 @@ describe("things to fix", () => {
 
 describe("what the buttons say to camel-builder", () => {
   it("names the bot, as a person would, and puts one thing on a line", () => {
-    expect(fixAsk("mochi", [{ kind: "column", page: "Leaderboard", label: "Natural 20s" }, { kind: "note", text: "A warning" }], t))
-      .toBe('@mochi Fix these on mochi\'s dashboard:\nLeaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.\nA warning');
+    expect(fixAsk("mochi", [{ kind: "column", page: "Leaderboard", label: "Natural 20s" }, { kind: "note", page: "Shop", text: "ui/shop.tsx: A warning" }, { kind: "note", page: null, text: "Another" }], t))
+      .toBe('@mochi Fix these on mochi\'s dashboard:\nLeaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.\nShop. ui/shop.tsx: A warning\nAnother');
     expect(brokenAsk("mochi", ["bot.ts, line 3. Unexpected token"], t)).toBe("@mochi The dashboard can't be shown. Fix this:\nbot.ts, line 3. Unexpected token");
     expect(suggestAsk("penny", t)).toBe("@penny Suggest three pages for penny's dashboard.");
     expect(ideaAsk("penny", "Show who invited the most people.", t)).toBe("@penny Add a page to penny's dashboard. Show who invited the most people.");

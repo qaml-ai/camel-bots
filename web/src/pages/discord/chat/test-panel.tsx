@@ -37,6 +37,7 @@ import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
 import { VoicePanel } from "../../bot/preview/voice-panel";
 import { tookServerPicker, useServerPickerAsk } from "./chat-store";
+import { ViewAs } from "../bot/page/view-as";
 import { DashboardSide, FullSize, SideSwitch, useDashboard, type Builder } from "./dashboard-panel";
 import { ServerCopyDialog } from "./server-copy-dialog";
 
@@ -270,8 +271,9 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
         {dash.side === "dashboard" ? (
           <>
             <span className="flex-1" />
-            {/* "View as" mounts here: its menu's button, before "Open full size" (on phones it is the row's last thing). */}
-            <FullSize href={dash.fullSize} />
+            {/* On phones "Open full size" is not shown, so "View as" is the row's last thing. */}
+            <ViewAs value={dash.as} onChange={dash.viewAs} me={me} />
+            <FullSize bot={bot.id} page={dash.fullSize} />
           </>
         ) : (
           <>

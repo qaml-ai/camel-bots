@@ -107,10 +107,10 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
                 <ArrowUpRight aria-hidden className="size-3.5 flex-none text-muted-foreground transition-colors group-hover/row:text-dc-strong" />
               </span>
               <span className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground max-sm:flex-wrap max-sm:gap-y-1">
-                <Audience access={row.access} />
+                {row.access ? <Audience access={row.access} /> : null}
                 {row.notLive ? <span className={`${tag} px-[7px] text-muted-foreground shadow-[inset_0_0_0_1px_rgb(255_255_255/0.14)]`}>{t("Not live yet")}</span> : null}
                 {row.generated ? <>
-                  <span aria-hidden className="max-sm:hidden">·</span>
+                  {row.access || row.notLive ? <span aria-hidden className="max-sm:hidden">·</span> : null}
                   <span className="min-w-0 text-pretty max-sm:basis-full sm:truncate">{t("Made for you from {bot}'s settings.", { bot: bot.name })}</span>
                 </> : null}
               </span>
@@ -138,7 +138,7 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
 }
 
 /** Who a page is for, as a small tag. */
-function Audience({ access }: { access: BotPageSummary["access"] }) {
+function Audience({ access }: { access: NonNullable<BotPageSummary["access"]> }) {
   const { t } = useI18n();
   const Icon = access === "member" ? Users : access === "guildAdmin" ? Shield : Lock;
   return <span className={`${tag} bg-dc-tile pr-[7px] pl-1.5 text-dc-subtle`}>

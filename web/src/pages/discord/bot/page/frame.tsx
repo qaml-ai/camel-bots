@@ -13,6 +13,8 @@ export type FramePage = { id: string; title: string; access?: FrameAccess; unpub
 export type FrameServer = { id: string; name: string; iconUrl?: string | null };
 /** The person looking. `role` is the line under their name ("Owner", "Admin", "Member"), already translated. */
 export type FramePerson = { name: string; avatarUrl?: string | null; role?: string };
+/** What stands in for a bot with no picture, as everywhere in the app: its emoji on its colour (lib/rail.ts, faceOf). */
+export type FrameFace = { emoji: string; color?: string | null };
 
 /**
  * The dashboard around a page: the bot's name, the server menu, the list of pages and the person looking, with the
@@ -23,7 +25,8 @@ export type FramePerson = { name: string; avatarUrl?: string | null; role?: stri
  * New optional props are fine. Renaming or removing one is not.
  */
 export type DashboardFrameProps = {
-  bot: { name: string; avatarUrl?: string | null };
+  /** `face`: shown while the bot has no picture. Missing: the first letter of its name. */
+  bot: { name: string; avatarUrl?: string | null; face?: FrameFace };
   pages: readonly FramePage[];
   /** The open page's id. */
   page: string | null;
@@ -41,6 +44,11 @@ export type DashboardFrameProps = {
   tabsEnd?: ReactNode;
   /** One line above the page: "Test data. Only you see this." */
   note?: ReactNode;
+  /**
+   * Keeps the row of page tabs on top however wide the frame is, for a place that is a window of its own beside
+   * something else (the chat's preview window). The page stays centred, never wider than 960px of content.
+   */
+  pagesOnTop?: boolean;
   /** On the frame's own box. `--dash-bg` there sets the surface it sits on (black unless given). */
   className?: string;
   children: ReactNode;
@@ -51,12 +59,15 @@ const MADE_WITH_URL = "https://bots.camelai.com";
 
 const initials = (name: string, count: number) => name.trim().split(/\s+/).slice(0, count).map(word => Array.from(word)[0] ?? "").join("");
 
-/** A round picture of the bot or a person; a square one of a server. Its first letters when there is no picture. */
-function Picture({ name, url, letters = 1, className }: { name: string; url?: string | null; letters?: number; className?: string }) {
+/**
+ * A round picture of the bot or a person; a square one of a server. With no picture (or one that doesn't load): the
+ * bot's `face` when it has one, else the name's first letters.
+ */
+function Picture({ name, url, face, letters = 1, className }: { name: string; url?: string | null; face?: FrameFace; letters?: number; className?: string }) {
   const [broken, setBroken] = useState<string | null>(null);
-  return <span className={cn("dash-pic", className)} aria-hidden="true">
-    {url && broken !== url ? <img src={url} alt="" referrerPolicy="no-referrer" onError={() => setBroken(url)} /> : initials(name, letters)}
-  </span>;
+  if (url && broken !== url) return <span className={cn("dash-pic", className)} aria-hidden="true"><img src={url} alt="" referrerPolicy="no-referrer" onError={() => setBroken(url)} /></span>;
+  if (face) return <span className={cn("dash-pic dash-pic-emoji", className)} style={face.color ? { background: face.color } : undefined} aria-hidden="true">{face.emoji}</span>;
+  return <span className={cn("dash-pic", className)} aria-hidden="true">{initials(name, letters)}</span>;
 }
 const ServerIcon = ({ server }: { server: FrameServer }) => <Picture name={server.name} url={server.iconUrl} letters={2} className="dash-server-icon" />;
 
@@ -93,14 +104,14 @@ type Group = { key: string; heading: string | null; pages: readonly FramePage[] 
 
 /**
  * The frame fills its parent and the page scrolls inside it, so give it a box with a height. From 900px of its own
- * width it is the side list; under that, the top bar and the row of tabs.
+ * width it is the side list; under that (and always with `pagesOnTop`), the top bar and the row of tabs.
  */
 export function DashboardFrame(props: DashboardFrameProps) {
   // Its own, so the tips work wherever the frame is put. They wait as long as the app's.
   return <TooltipProvider delayDuration={300}><Frame {...props} /></TooltipProvider>;
 }
 
-function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, className, children }: DashboardFrameProps) {
+function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
   const { t } = useI18n();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -151,11 +162,11 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
     return admins ? { main: admins, side } : null;
   };
 
-  return <div ref={setRoot} className={cn("dash-frame", className)}>
+  return <div ref={setRoot} className={cn("dash-frame", pagesOnTop && "dash-frame-tabs", className)}>
     <div className="dash-app">
       <div className="dash-top">
         <div className="dash-bot">
-          <Picture name={bot.name} url={bot.avatarUrl} />
+          <Picture name={bot.name} url={bot.avatarUrl} face={bot.face} />
           <div className="dash-bot-id">
             <Tip text={name => isCut(name) ? { main: bot.name } : null}><span className="dash-bot-name">{bot.name}</span></Tip>
             <span className="dash-app-tag">{t("APP")}</span>

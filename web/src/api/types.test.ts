@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { botPageSummarySchema } from "./pages";
 import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
@@ -46,6 +47,16 @@ it("reads a server's look from an API older or newer than the page (a deploy run
   const { grantUrl: _, ...older } = server;
   expect(serverIdentitySchema.parse({ ...older, state: "applied" }).grantUrl).toBeUndefined();
   expect(serverIdentitySchema.parse({ ...server, state: "something_new" })).toMatchObject({ state: "pending", error: "About me updated here, name not yet." });
+});
+
+it("reads a bot's list of pages from a node older than this page (a deploy runs both for a while)", () => {
+  // Today's node says who each page is for and its change id. The node before sent the id and the title alone.
+  const now = [{ id: "index", title: "Leaderboard", access: "member", sourceHash: "abc" }, { id: "index", title: "Settings", access: "guildAdmin", sourceHash: "def", generated: true }];
+  expect(botPageSummarySchema.array().parse(now)).toEqual(now);
+  const older = [{ id: "index", title: "Leaderboard" }, { id: "tickets", title: "Tickets" }];
+  expect(botPageSummarySchema.array().parse(older)).toEqual(older);
+  // Something else in their place is still refused.
+  expect(botPageSummarySchema.safeParse({ id: "index", title: "Leaderboard", access: "everyone" }).success).toBe(false);
 });
 
 it("reads versions, events and logs", () => {

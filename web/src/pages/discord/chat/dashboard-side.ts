@@ -72,9 +72,6 @@ export function keepSeen(bot: string, pages: readonly PageChange[], store: Store
 
 export interface PageChange { id: string; change: string }
 
-/** What tells one build of a page from the next: its source's hash (the page's own file), else the build it is from. */
-export const changeId = (view: Pick<BotPageView, "tree" | "version">): string => view.tree.sourceHash || `v${view.version}`;
-
 /**
  * The pages that changed since the owner last looked, in the list's order: new ones, and ones whose change id moved.
  * A page that went away is not a change to look at. Nothing kept yet (`seen` null) means they never opened the
@@ -86,15 +83,19 @@ export function changedPages(seen: Record<string, string> | null, now: readonly 
 }
 
 /**
- * Where a bot's pages stand, to keep and to compare: each page's change id, once every one of them has loaded (null
- * until then). The Settings page every bot gets without writing one is left out: nobody made it, so it is never news.
+ * Where a bot's pages stand, to keep and to compare: each page's change id, which is the hash of its own file as the
+ * list of pages gives it (so a change in the bot's other code alone is not one). The Settings page every bot gets
+ * without writing one is left out: nobody made it, so it is never news.
+ *
+ * Null when a page comes without its hash: a node from before the list had it answered (the minutes of a deploy).
+ * There is nothing to compare then, so nothing is kept and nothing is said to have changed. No page is read to find out.
  */
-export function pageChanges(pages: readonly BotPageSummary[], views: readonly (Pick<BotPageView, "tree" | "version"> | undefined)[]): PageChange[] | null {
+export function pageChanges(pages: readonly BotPageSummary[]): PageChange[] | null {
   const out: PageChange[] = [];
-  for (const [index, page] of pages.entries()) {
-    const view = views[index];
-    if (!view) return null;
-    if (!isGeneratedPage(view.tree)) out.push({ id: page.id, change: changeId(view) });
+  for (const page of pages) {
+    if (page.generated) continue;
+    if (!page.sourceHash) return null;
+    out.push({ id: page.id, change: page.sourceHash });
   }
   return out;
 }
@@ -167,8 +168,8 @@ export type Fix =
   | { kind: "field"; page: string; label: string }
   /** A table column no row has a value for. */
   | { kind: "column"; page: string; label: string }
-  /** A warning from the checker, shown word for word. */
-  | { kind: "note"; text: string };
+  /** A warning from the checker, shown word for word. `page`: the page it is about, when it names that page's file. */
+  | { kind: "note"; page: string | null; text: string };
 
 const literal = (value: unknown): string | null => {
   const lit = typeof value === "object" && value !== null && "lit" in value ? (value as { lit: unknown }).lit : undefined;
@@ -239,11 +240,21 @@ export function emptyColumns(tree: PageTree, data: ReadonlyMap<number, unknown>)
   return out;
 }
 
-/** One list of things to fix, each once: the pages' own (in the order given), then the checker's warnings. */
-export function fixList(found: readonly Fix[], warnings: readonly string[]): Fix[] {
+/** The page file a checker's warning starts with: "ui/index.tsx: …" is about the page `index`. */
+const NOTE_FILE = /^ui\/([a-z][a-z0-9-]{0,31})\.tsx\b/;
+
+/**
+ * One list of things to fix, each once: the pages' own (in the order given), then the checker's warnings. `pages`
+ * gives a warning the name of the page whose file it names, as the owner knows it.
+ */
+export function fixList(found: readonly Fix[], warnings: readonly string[], pages: readonly Pick<BotPageSummary, "id" | "title">[] = []): Fix[] {
   const out: Fix[] = [];
   const seen = new Set<string>();
-  for (const fix of [...found, ...warnings.map((text): Fix => ({ kind: "note", text }))]) {
+  const note = (text: string): Fix => {
+    const file = NOTE_FILE.exec(text)?.[1];
+    return { kind: "note", page: pages.find((page) => page.id === file)?.title ?? null, text };
+  };
+  for (const fix of [...found, ...warnings.map(note)]) {
     const key = fix.kind === "note" ? `note\n${fix.text}` : `${fix.kind}\n${fix.page}\n${fix.label}`;
     if (seen.has(key) || (fix.kind === "note" && !fix.text.trim())) continue;
     seen.add(key);
@@ -252,9 +263,9 @@ export function fixList(found: readonly Fix[], warnings: readonly string[]): Fix
   return out;
 }
 
-/** A thing to fix as it is said: the page it is on (null for the checker's), and what is wrong. */
+/** A thing to fix as it is said: the page it is on (null when the checker's names none), and what is wrong. */
 export function fixWords(fix: Fix, bot: string, t: Translate): { page: string | null; text: string } {
-  if (fix.kind === "note") return { page: null, text: fix.text };
+  if (fix.kind === "note") return { page: fix.page ? t("{page}.", { page: fix.page }) : null, text: fix.text };
   return {
     page: t("{page}.", { page: fix.page }),
     text: fix.kind === "column"
