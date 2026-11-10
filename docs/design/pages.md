@@ -593,8 +593,13 @@ server. A live request must choose an installed server. Preview versions are num
 preview generation, rather than live release numbers. Errors use the existing API envelope; batch errors carry
 `status`, `code`, `message` and optional `retryAfterMs` individually.
 
-A list entry is `{id, title, access, generated?}`: `access` is who the page is for (`member`, `guildAdmin` or `owner`),
-and `generated` marks the Settings page made from the bot's settings. A preview takes no other server than its test
+A list entry is `{id, title, access, sourceHash, generated?}`: `access` is who the page is for (`member`, `guildAdmin`
+or `owner`), and `generated` marks the Settings page made from the bot's settings. `sourceHash` is the page's change id,
+the same value as its tree's `sourceHash`, on the live routes and in the preview alike. It is new whenever the page's
+file changes, so one read of the list tells which pages changed, without opening each (the preview window's "unseen
+changes" dot compares it with what this browser last saw). It comes from the build the list already makes. It is the
+page's own file only: a change in `bot.ts` leaves it as it was, and the generated Settings page always has the same
+one. A preview takes no other server than its test
 server, so the web sends none. On the preview routes the owner may add `as=owner|admin|member`. `admin` is the owner
 themself with only a server admin's rights (the test server is theirs; Alex and Sam are plain members), and `member` is
 Sam (`previewPageViewer` in src/api/bots.ts, which `preview_ui`'s manager and member use too). It only shows less than

@@ -4181,6 +4181,8 @@ export interface components {
              * @enum {string}
              */
             access: "owner" | "guildAdmin" | "member";
+            /** @description The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes */
+            sourceHash: string;
             /** @description true on the Settings page made from the bot's settings, when its code has no page of its own */
             generated?: boolean;
         };

@@ -97,7 +97,7 @@ function checkVersion(scope: PageScope, version: number) {
 export const mockPages = {
   list(bot: string, viewer: PageViewer = "owner", preview = false): BotPageSummary[] {
     return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
-      .map(({ id, title, tree }) => ({ id, title, access: tree.access, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
+      .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: tree.sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);

@@ -22,10 +22,12 @@ export type PageAs = "owner" | "admin" | "member";
 
 /**
  * `GET /api/bots/:id/pages`: the pages this viewer can open. `generated` is on the Settings page made from the bot's
- * settings, which a bot has while its code has no page of its own.
+ * settings, which a bot has while its code has no page of its own. `sourceHash` is the page's change id, the same as
+ * its tree's: new whenever the page's file changes, so one read of the list tells which pages did.
  */
 export const botPageSummarySchema = z.object({
-  id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]), generated: z.boolean().optional(),
+  id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]), sourceHash: z.string(),
+  generated: z.boolean().optional(),
 });
 export type BotPageSummary = z.infer<typeof botPageSummarySchema>;
 

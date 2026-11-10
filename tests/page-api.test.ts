@@ -307,9 +307,27 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.deepEqual(accessOf((await request(`?guild=${G}`)).value), { admins: "guildAdmin", index: "member" });
   who = U;
 
+  // Every summary carries its page's change id: the one the page itself answers, whoever looks, live and in the preview.
+  const hashOf = (pages: Array<{ id: string; sourceHash: string }>) => Object.fromEntries(pages.map(page => [page.id, page.sourceHash]));
+  const hashes = hashOf(mine.value);
+  assert.equal(hashes.index, whole.value.tree.sourceHash);
+  assert.equal(new Set(Object.values(hashes)).size, 3, "each page has its own");
+  assert.deepEqual(hashOf(live.value), hashes, "the release is this draft");
+  assert.equal(hashOf((await request("?preview=true&as=member")).value).index, asMember.value.tree.sourceHash);
+  assert.equal(asMember.value.tree.sourceHash, hashes.index);
+  // It is new when the page's file changes, and only that page's.
+  files = { ...files, "ui/index.tsx": `${viewPages["ui/index.tsx"]}\n` };
+  const edited = hashOf((await request("?preview=true")).value);
+  assert.notEqual(edited.index, hashes.index);
+  assert.equal(edited.index, (await request("/index?preview=true")).value.tree.sourceHash);
+  assert.deepEqual({ ...edited, index: hashes.index }, hashes);
+  assert.deepEqual(hashOf((await request(`?guild=${G}`)).value), hashes, "the servers' pages are still the release's");
+
   // A bot with no page of its own: the generated Settings page says so, in the draft and once released.
   files = { "bot.ts": viewSource };
-  const settingsOnly = [{ id: "index", title: "Settings", access: "guildAdmin", generated: true }];
+  const generatedHash = (await request("/index?preview=true")).value.tree.sourceHash;
+  assert.notEqual(generatedHash, edited.index);
+  const settingsOnly = [{ id: "index", title: "Settings", access: "guildAdmin", sourceHash: generatedHash, generated: true }];
   assert.deepEqual((await request("?preview=true")).value, settingsOnly);
   assert.deepEqual((await request("?preview=true&as=admin")).value, settingsOnly);
   assert.deepEqual((await request("?preview=true&as=member")).value, []);

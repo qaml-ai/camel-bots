@@ -133,8 +133,9 @@ export class PageRoutes {
         this.guard.take(bot, session.user.id);
         data[tree.title.data] = await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version));
       }
+      // `sourceHash` is the tree's own, from the one build above: a reader can tell which pages changed without opening each.
       return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—"), access: tree.access,
-        ...(isGeneratedPage(tree) ? { generated: true } : {}) };
+        sourceHash: tree.sourceHash, ...(isGeneratedPage(tree) ? { generated: true } : {}) };
     }));
   }
 
@@ -227,6 +228,7 @@ export function pageScope(request: Request): Scope {
 export const PageSummary = z.object({
   id: z.string(), title: z.string(),
   access: z.enum(["owner", "guildAdmin", "member"]).describe("Who the page is for: the bot's owner, its servers' admins, or their members"),
+  sourceHash: z.string().describe("The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes"),
   generated: z.boolean().optional().describe("true on the Settings page made from the bot's settings, when its code has no page of its own"),
 }).meta({ id: "PageSummary" });
 export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional() }).meta({ id: "PageView" });

@@ -19,10 +19,12 @@ const fetchTop = async (scope: { guild: string | null; preview: boolean } = live
 
 describe("the mock's pages", () => {
   test("bot_mochi has the doc's two pages; any other bot has only its Settings", async () => {
-    expect(await api.botPages("bot_mochi", live)).toEqual([{ id: "index", title: "Leaderboard", access: "member" }, { id: "tickets", title: "Tickets", access: "guildAdmin" }]);
+    // Each entry carries its page's change id, the same one the page itself answers.
+    const leaderboard = await api.botPage("bot_mochi", "index", live);
+    expect(await api.botPages("bot_mochi", live)).toEqual([{ id: "index", title: "Leaderboard", access: "member", sourceHash: leaderboard.tree.sourceHash }, { id: "tickets", title: "Tickets", access: "guildAdmin", sourceHash: "mock-tickets" }]);
     const generated = await api.botPage("bot_quizzy", "index", { ...live, guild: "900000000000000001" });
     expect(generated.tree.root.c).toEqual([{ t: "Settings" }]);
-    expect(await api.botPages("bot_quizzy", { ...live, guild: "900000000000000001" })).toEqual([{ id: "index", title: "Settings", access: "guildAdmin", generated: true }]);
+    expect(await api.botPages("bot_quizzy", { ...live, guild: "900000000000000001" })).toEqual([{ id: "index", title: "Settings", access: "guildAdmin", sourceHash: generated.tree.sourceHash, generated: true }]);
   });
 
   test("the draft has a page no server has yet, and the owner can look at it as its admin or member", async () => {
