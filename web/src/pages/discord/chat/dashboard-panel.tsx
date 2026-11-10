@@ -343,17 +343,17 @@ function Surface({ bot, page, title, view, reload, onFound }: {
   return <PageView host={host} />;
 }
 
-/** "Add a page", after the page tabs: starts the message to camel-builder for the person to finish. */
+/**
+ * "Add a page", after the page tabs: starts the message to camel-builder for the person to finish. The frame sets it
+ * apart from the tabs itself (the push to the end and the line before it), so this is the button alone.
+ */
 function AddPage({ onClick }: { onClick: () => void }) {
   const { t } = useI18n();
   return (
-    <span className="ml-auto flex flex-none items-center gap-3 pl-2">
-      <span aria-hidden className="h-4 w-px bg-input" />
-      <button type="button" onClick={onClick} className={cn("flex h-7 items-center gap-1 rounded-md px-2 text-[13px] leading-5 font-medium whitespace-nowrap text-muted-foreground hover:bg-white/5 hover:text-dc-strong max-[900px]:h-10", ring)}>
-        <Plus aria-hidden className="size-3.5" />
-        {t("Add a page")}
-      </button>
-    </span>
+    <button type="button" onClick={onClick} className={cn("flex h-7 flex-none items-center gap-1 rounded-md px-2 text-[13px] leading-5 font-medium whitespace-nowrap text-muted-foreground hover:bg-white/5 hover:text-dc-strong max-[900px]:h-10", ring)}>
+      <Plus aria-hidden className="size-3.5" />
+      {t("Add a page")}
+    </button>
   );
 }
 
