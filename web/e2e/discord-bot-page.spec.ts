@@ -975,7 +975,9 @@ test("kit 2: a Ban with a reason and a pick is refused in place and keeps what w
   const reason = ban.getByRole("textbox", { name: "Reason" });
   await expect(reason).toBeFocused();
   await reason.fill("Third scam link this month");
-  await ban.getByRole("radio", { name: "7 days" }).check();
+  // A cell is pressed by its words; the radio inside it is the keyboard's.
+  await ban.locator("label", { hasText: "7 days" }).click();
+  await expect(ban.getByRole("radio", { name: "7 days" })).toBeChecked();
   await ban.getByRole("combobox", { name: "Delete their messages" }).click();
   await page.getByRole("option", { name: "The last hour" }).click();
   await ban.getByRole("button", { name: "Ban", exact: true }).click();
