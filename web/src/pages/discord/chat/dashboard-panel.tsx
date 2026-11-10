@@ -366,7 +366,7 @@ function Surface({ bot, scope, page, title, view, reload, onFound }: {
 }) {
   const [missing, setMissing] = useState<readonly string[]>([]);
   const reportMissing = useCallback((path: string) => setMissing((old) => (old.includes(path) ? old : [...old, path])), []);
-  const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} />, [bot, scope]);
+  const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
   const base = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, reportMissing });

@@ -44,13 +44,16 @@ export function ServerPages({ guild, bot, onStateChange }: { guild: string; bot:
 
 function ServerSurface({ guild, bot, view, reload, onChanged }: { guild: string; bot: ConfigurableBot; view: BotPageView; reload: () => void; onChanged: () => void }) {
   const scope = useMemo(() => ({ guild, preview: false }), [guild]);
-  const renderSettings = useCallback((fields?: readonly string[]) => <ServerSettingsForm guild={guild} bot={bot.id} fields={fields} onChanged={onChanged} />, [guild, bot.id, onChanged]);
+  const renderSettings = useCallback((fields?: readonly string[]) => <ServerSettingsForm guild={guild} bot={bot.id} fields={fields} onChanged={onChanged} onSaved={reload} />, [guild, bot.id, onChanged, reload]);
   const host = usePageSource(bot.id, view, scope, { isOwner: bot.rights === "owner", renderSettings, reload });
   return <PageView host={host} />;
 }
 
-/** A Settings node uses the manager APIs, including for a bot owner in this server surface. The rows are the dashboard's own. */
-function ServerSettingsForm({ guild, bot, fields, onChanged }: { guild: string; bot: string; fields?: readonly string[]; onChanged: () => void }) {
+/**
+ * A Settings node uses the manager APIs, including for a bot owner in this server surface. The rows are the dashboard's
+ * own. `onSaved`: the page is read again after a save, so what it shows of a setting elsewhere follows.
+ */
+function ServerSettingsForm({ guild, bot, fields, onChanged, onSaved }: { guild: string; bot: string; fields?: readonly string[]; onChanged: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   // The block tells the page's guard what it has unsaved, and the screen hears that something changed.
   const report = useUnsavedReport();
@@ -65,6 +68,6 @@ function ServerSettingsForm({ guild, bot, fields, onChanged }: { guild: string; 
     {settings.error ? <div role="alert">{errorText(settings.error)} <Button variant="ghost" onClick={() => void settings.refetch()}>{t("Try again")}</Button></div> : null}
     {settings.data ? <SettingsRows bot={bot} preview={false}
       data={fields ? narrowedTo(settings.data, fields) : settings.data}
-      onStateChange={onStateChange} cacheKey={cacheKey} saveWith={patch => api.setServerBotSettings(guild, bot, patch)} /> : null}
+      onStateChange={onStateChange} onSaved={onSaved} cacheKey={cacheKey} saveWith={patch => api.setServerBotSettings(guild, bot, patch)} /> : null}
   </>;
 }
