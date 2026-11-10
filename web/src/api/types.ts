@@ -647,6 +647,11 @@ export type BotInvitation = z.output<typeof botInvitationSchema>;
  * ready to turn on or not yet, saying why. `servers`: the other servers it's in now (added through the link).
  */
 export const PUBLIC_LINK_WHY = ["not_live", "own_app", "needs_server_storage", "name_reserved", "team_blocked"] as const;
+export type PublicTextKind = "terms" | "privacy";
+const publicTextLinkSchema = z.object({ url: z.string(), edited: z.boolean(), updatedAt: z.string() });
+export const publicPageSchema = z.object({ url: z.string().nullable(), ownApp: z.boolean(), portalUrl: z.string().nullable(),
+  terms: publicTextLinkSchema.nullable(), privacy: publicTextLinkSchema.nullable(), why: z.enum(PUBLIC_LINK_WHY).optional() });
+export type PublicPage = z.output<typeof publicPageSchema>;
 export const publicLinkSchema = z.object({
   available: z.boolean(),
   on: z.boolean(),
@@ -654,6 +659,8 @@ export const publicLinkSchema = z.object({
   canTurnOn: z.boolean(),
   why: z.enum(PUBLIC_LINK_WHY).optional(),
   servers: z.number(),
+  /** Absent on older nodes; refused own-app pages include why and have null links. */
+  page: publicPageSchema.nullable().optional(),
 });
 export type PublicLink = z.output<typeof publicLinkSchema>;
 /** A server it was added to through its link: what we know of it, who added it, and how many people used it there this week. */
@@ -673,6 +680,7 @@ export type PublicServers = z.output<typeof publicServersSchema>;
 export const publicBotSchema = z.object({
   code: z.string(),
   addUrl: z.string(),
+  ownApp: z.boolean().optional(),
   bot: z.object({
     name: z.string(),
     avatarEmoji: z.string().nullable(),
@@ -684,6 +692,12 @@ export const publicBotSchema = z.object({
   }),
 });
 export type PublicBot = z.output<typeof publicBotSchema>;
+export const legalFactsSchema = z.object({ storage: z.enum(["bot", "server"]), sharedData: z.boolean(), messages: z.enum(["none", "all", "addressed"]),
+  dms: z.boolean(), history: z.boolean(), members: z.boolean(), presence: z.boolean(), listen: z.boolean(), recordVoice: z.boolean(),
+  ownApp: z.boolean().optional(), reactions: z.boolean().optional(), edits: z.boolean().optional(), voice: z.boolean().optional() });
+export const publicBotTextSchema = z.object({ code: z.string(), ownApp: z.boolean().optional(), bot: publicBotSchema.shape.bot,
+  kind: z.enum(["terms", "privacy"]), text: z.string().nullable(), facts: legalFactsSchema.optional(), updatedAt: z.string() });
+export type PublicBotText = z.output<typeof publicBotTextSchema>;
 export const PUBLIC_REPORT_REASONS = ["spam", "scam", "harmful", "impersonation", "other"] as const;
 export type PublicReportReason = (typeof PUBLIC_REPORT_REASONS)[number];
 export const BRIEF_STATUSES = ["queued", "running", "done", "failed", "asked_back", "stopped"] as const;

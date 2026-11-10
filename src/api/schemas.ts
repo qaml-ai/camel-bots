@@ -1,5 +1,6 @@
 import { CREATOR_STATUSES, CREATOR_PLATFORMS, VIDEO_AUTHOR_CHECKS, VIDEO_STATES, CREATOR_NOTE_MAX, DECLINE_REASONS, VIDEO_REASONS } from "../shared/creators.ts";
 import { z } from "zod";
+import { PUBLIC_TEXT_KINDS, PUBLIC_TEXT_MAX } from "../shared/bot-legal.ts";
 import { BotConfigViewSchema, ConfigPatchSchema, ConfigSchemaSchema } from "../runtime/config-schema.ts";
 import { CONFIG_CHANNEL_KINDS } from "../shared/bot-config.ts";
 import { CREDIT_PRODUCTS, PAYWALL_ACTIONS, PAYWALL_TRIGGERS } from "../shared/paywall.ts";
@@ -848,17 +849,31 @@ export const OpsCreator = z.object({ action: z.enum(["approve", "decline", "remo
   reason: z.string().max(1000).optional(), note: z.string().max(CREATOR_NOTE_MAX).optional(), days: z.number().int().positive().optional(),
 }).meta({ id: "OpsCreator" });
 
+const PublicLinkWhy = z.enum(["not_live", "own_app", "needs_server_storage", "name_reserved", "team_blocked"]);
+const PublicTextLink = z.object({ url: z.string(), edited: z.boolean(), updatedAt: z.iso.date() });
+export const PublicPage = z.object({ url: z.string().nullable(), ownApp: z.boolean(), portalUrl: z.string().nullable(),
+  terms: PublicTextLink.nullable(), privacy: PublicTextLink.nullable(), why: PublicLinkWhy.optional() }).meta({ id: "PublicPage" });
 export const PublicLink = z.discriminatedUnion("canTurnOn", [
-  z.object({ on: z.boolean(), url: z.string().nullable(), canTurnOn: z.literal(true), servers: z.number().int(), available: z.boolean() }),
-  z.object({ on: z.literal(false), url: z.null(), canTurnOn: z.literal(false), why: z.enum(["not_live", "own_app", "needs_server_storage", "name_reserved", "team_blocked"]), servers: z.number().int(), available: z.boolean() }),
+  z.object({ on: z.boolean(), url: z.string().nullable(), canTurnOn: z.literal(true), servers: z.number().int(), available: z.boolean(), page: PublicPage.nullable() }),
+  z.object({ on: z.literal(false), url: z.null(), canTurnOn: z.literal(false), why: PublicLinkWhy, servers: z.number().int(), available: z.boolean(), page: PublicPage.nullable() }),
 ]).meta({ id: "PublicLink" });
 export const PublicServer = z.object({
   guildId: snowflake, name: z.string().nullable(), iconUrl: z.string().nullable(), members: z.number().int().nullable(),
   addedBy: z.object({ name: z.string() }).nullable(), addedAt: z.string(), people7d: z.number().int(),
 }).meta({ id: "PublicServer" });
 export const PublicServers = z.object({ servers: z.array(PublicServer), next: z.string().nullable() }).meta({ id: "PublicServers" });
-export const PublicBot = z.object({ code: z.string(), addUrl: z.string(), bot: z.object({
+export const PublicBotLook = z.object({
   name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable(),
   about: z.string().nullable(), commands: z.array(z.object({ name: z.string(), description: z.string() })), asks: z.array(z.string()),
-}) }).meta({ id: "PublicBot" });
-export const PublicBotReport = z.object({ reason: z.enum(["spam", "scam", "harmful", "impersonation", "other"]), detail: z.string().max(1000).optional() }).meta({ id: "PublicBotReport" });
+});
+export const PublicBot = z.object({ code: z.string(), ownApp: z.boolean(), addUrl: z.string(), bot: PublicBotLook }).meta({ id: "PublicBot" });
+export const PublicTextKind = z.enum(PUBLIC_TEXT_KINDS);
+export const LegalFacts = z.object({ storage: z.enum(["bot", "server"]), sharedData: z.boolean(), messages: z.enum(["none", "all", "addressed"]),
+  dms: z.boolean(), history: z.boolean(), members: z.boolean(), presence: z.boolean(), listen: z.boolean(), recordVoice: z.boolean(),
+  ownApp: z.boolean(), reactions: z.boolean(), edits: z.boolean(), voice: z.boolean() });
+export const PublicBotText = z.object({ code: z.string(), ownApp: z.boolean(), bot: PublicBotLook, kind: PublicTextKind,
+  text: z.string().nullable(), facts: LegalFacts.optional(), updatedAt: z.iso.date() }).meta({ id: "PublicBotText" });
+// Bound raw input before cleaning; setText also checks the normalized code-point limit.
+export const PutPublicText = z.object({ text: z.string().max(2 * PUBLIC_TEXT_MAX) }).meta({ id: "PutPublicText" });
+export const PublicBotReport = z.object({ reason: z.enum(["spam", "scam", "harmful", "impersonation", "other"]), detail: z.string().max(1000).optional(),
+  page: z.enum(["about", "terms", "privacy"]).optional() }).meta({ id: "PublicBotReport" });

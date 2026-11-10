@@ -142,12 +142,17 @@ export class PgBotDirectory implements BotDirectory {
 
   async setApp(bot: string, app: Snowflake | null): Promise<void> {
     await transaction(this.#db, async (sql) => {
+      await lockPublicBot(sql, bot);
       await lockBot(sql, bot);
       const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
       if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
       if (!app) await checkGuilds(sql, { ...profile(rows[0]), app: undefined });
       try {
         await sql.query("update discord_bots set app = $2, updated_at = now() where bot = $1", [bot, app]);
+        // An on code becomes the own-app address on attach, or a live Camel link on detach.
+        // PublicLinks refuses dead Camel codes and replaces them at the next owner's read.
+        if (app && !rows[0].app) await sql.query('update bot_public_links set ever_public = false where bot = $1 and "on" and ever_public', [bot]);
+        if (!app) await sql.query('update bot_public_links set ever_public = true where bot = $1 and "on" and not ever_public', [bot]);
         await queueBotGuilds(sql, bot);
       } catch (error) {
         if ((error as { code?: string }).code === "23505") throw new BindingConflict("that Discord app already serves another bot");
@@ -155,13 +160,16 @@ export class PgBotDirectory implements BotDirectory {
         throw error;
       }
     });
+    invalidatePublicServers(this.#db, bot);
   }
 
   async leaveApp(bot: string): Promise<Snowflake[]> {
     const guilds = await transaction(this.#db, async (sql) => {
+      await lockPublicBot(sql, bot);
       await lockBot(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+      await sql.query('update bot_public_links set ever_public = true where bot = $1 and "on" and not ever_public', [bot]);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       return rows.map((r) => r.guild);
@@ -595,7 +603,9 @@ export class PgBotDirectory implements BotDirectory {
           trips = moderation_breakers.trips + 1, notified_at = null, notice = null, link_off = false
           where moderation_breakers.until <= now()
         returning kind, count, max, guild, until, scope, link_off as "linkOff"`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs, guild ?? ""]);
-      const turnedOff = await sql.query(`update bot_public_links set "on" = false, changed_at = now() where bot = $1 and "on" and $2 <> ''
+      const turnedOff = await sql.query(`update bot_public_links set "on" = false, changed_at = now(),
+        ever_public = ever_public or ("on" and (select app is null from discord_bots where bot = $1))
+        where bot = $1 and "on" and $2 <> ''
         and (select count(*) from moderation_breakers where bot = $1 and scope <> '' and tripped_at > now() - interval '24 hours') >= 2
         returning bot`, [bot, guild ?? ""]);
       if (turnedOff.rowCount) {

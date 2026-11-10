@@ -3,7 +3,7 @@ import { botPageSummarySchema, botPageViewSchema, pageCallResponseSchema, pageDa
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
-import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicLinkSchema, publicServersSchema } from "./types";
+import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicBotTextSchema, publicLinkSchema, publicServersSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -136,6 +136,8 @@ export const realApi: Api = {
     await request("DELETE", `/api/bots/${enc(id)}/public-servers/${enc(guildId)}`);
   },
   publicBot: code => json(publicBotSchema, "GET", `/api/public-bots/${enc(code)}`),
+  publicBotText: (code, kind) => json(publicBotTextSchema, "GET", `/api/public-bots/${enc(code)}/${kind}`),
+  setPublicText: (id, kind, text) => json(publicLinkSchema, text === null ? "DELETE" : "PUT", `/api/bots/${enc(id)}/public-texts/${kind}`, text === null ? undefined : { text }),
   async reportPublicBot(code, report) {
     await request("POST", `/api/public-bots/${enc(code)}/report`, report);
   },

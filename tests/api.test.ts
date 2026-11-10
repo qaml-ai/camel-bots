@@ -39,11 +39,15 @@ test("openapi.json is generated from the API's schemas (npm run openapi)", () =>
   assert.deepEqual(JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")), JSON.parse(JSON.stringify(openapi())));
 });
 
-test("OpenAPI describes public links, other servers and anonymous reports", () => {
+test("OpenAPI describes public links, policies, other servers and anonymous reports", () => {
   const api = openapi();
   for (const path of ["/api/bots/{id}/public-link", "/api/bots/{id}/public-link/code", "/api/bots/{id}/public-servers", "/api/bots/{id}/public-servers/{guild}", "/api/public-bots/{code}", "/api/public-bots/{code}/report"]) {
     assert.ok(api.paths[path], path);
   }
+  assert.ok(api.paths["/api/bots/{id}/public-texts/{kind}"]?.put);
+  assert.ok(api.paths["/api/bots/{id}/public-texts/{kind}"]?.delete);
+  assert.ok(api.paths["/api/public-bots/{code}/terms"]?.get);
+  assert.ok(api.paths["/api/public-bots/{code}/privacy"]?.get);
 });
 
 /** A zip's files by path, in order (its local headers: deflated or stored). */

@@ -112,7 +112,11 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal((await call("PUT", path, undefined, bo)).body.error.code, "owner_only");
     const on = await call("PUT", path); assert.equal(on.status, 200); code = new URL(on.body.url).pathname.split("/").at(-1)!;
     assert.match(code, /^[a-z0-9]{10}$/);
-    assert.deepEqual(on.body, { on: true, url: `${origin}/b/${code}`, canTurnOn: true, servers: 0, available: true });
+    assert.deepEqual(on.body, { on: true, url: `${origin}/b/${code}`, canTurnOn: true, servers: 0, available: true, page: {
+      url: `${origin}/b/${code}`, ownApp: false, portalUrl: null,
+      terms: { url: `${origin}/b/${code}/terms`, edited: false, updatedAt: on.body.page.terms.updatedAt },
+      privacy: { url: `${origin}/b/${code}/privacy`, edited: false, updatedAt: on.body.page.privacy.updatedAt },
+    } });
     await db.query("insert into bot_profiles (bot, bio, set_by) values ($1, 'About <mochi>', $2)", [bot.id, ANA.id]);
     await db.query("update app_bots set picture_hash = repeat('a', 64) where bot = $1", [bot.id]);
     const pub = (await call("GET", `/api/public-bots/${code}`, undefined, "")).body;
@@ -120,6 +124,20 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal(pub.bot.about, "About <mochi>");
     for (const hidden of [bot.id, ANA.id, BO.id, "PRIVATE DESCRIPTION", "owner"]) assert.ok(!JSON.stringify(pub).includes(hidden), hidden);
     assert.equal((await call("PATCH", `/api/bots/${bot.id}`, { name: "dyno" })).body.error.code, "name_reserved");
+  });
+  await t.test("own-app name checks leave existing Camel links and turn-on checks alone", async () => {
+    const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
+    try {
+      for (const name of ["midjourney", "camelbot", "mee6-bot", "camelbot-support", "camelai-official", "camelbuilder-helper", "camelb0t", "came1ai", "carnelbot", "official-camelbot", "dyn0", "rnee6", "camel-dice"]) {
+        await db.query("update discord_bots set name = $2 where bot = $1", [bot.id, name]);
+        assert.equal((await call("GET", `/api/public-bots/${code}`, undefined, "")).status, 200, name);
+        assert.equal((await call("GET", `/api/public-bots/${code}/terms`, undefined, "")).status, 200, name);
+        assert.equal((await links.allowed(code, GUILD)).name, name);
+        assert.equal((await links.view(bot.id)).page?.url, `${origin}/b/${code}`);
+        await links.turnOff(bot.id, ANA.id, false);
+        assert.equal((await links.turnOn(bot.id, ANA.id)).page?.url, `${origin}/b/${code}`, name);
+      }
+    } finally { await db.query("update discord_bots set name = 'mochi' where bot = $1", [bot.id]); }
   });
   await t.test("Discord previews, SPA and add state", async () => {
     const preview = await fetch(`${base}/b/${code}`, { headers: { "user-agent": "Discordbot/2.0" } });

@@ -1,5 +1,6 @@
 import type { Api } from "../contract";
-import { ApiError, type PublicLink, type PublicServer } from "../types";
+import { ApiError, type Bot, type PublicLink, type PublicServer, type PublicTextKind } from "../types";
+import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, publicTextChars } from "@shared/bot-legal";
 
 /**
  * Links anyone can post (src/api/public-links.ts), kept in this tab. A released bot on Camel's app can turn its link
@@ -9,12 +10,14 @@ import { ApiError, type PublicLink, type PublicServer } from "../types";
  * `?mockPublicCommands=<n>` gives the page n made-up commands ("/mochi cmd1" …, an emoji in each description) instead
  * of its four.
  */
-type MockBot = { id: string; name: string; avatarEmoji: string; avatarColor?: string | null; picture?: string | null; app: unknown; releasedVersion: number | null };
+type MockBot = Pick<Bot, "id" | "name" | "avatarEmoji" | "app" | "releasedVersion" | "sharing"> & { avatarColor?: string | null; picture?: string | null };
 interface MockLink { code: string; on: boolean; removed: Set<string>; servers: PublicServer[] }
 
 const NAMES = ["Cozy Corner", "Pixel Pals", "The Study Hall", "Night Owls", "Anime Club", "Minecraft Builders", "Lo-fi Lounge", "Speedrun HQ", "Art Dump", "Chess Nerds"];
 const PEOPLE = ["kit_rolls", "leo_builds", "mia_draws", "nova", "jay", "sunny_d"];
 const links = new Map<string, MockLink>();
+const texts = new Map<string, Partial<Record<PublicTextKind, { text: string; updatedAt: string }>>>();
+const releasedAt = "2026-11-10T21:04:00.000Z";
 let made = 0;
 
 function serversFor(count: number): PublicServer[] {
@@ -29,7 +32,7 @@ function serversFor(count: number): PublicServer[] {
   }));
 }
 
-export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "publicLink" | "setPublicLink" | "newPublicLinkCode" | "publicServers" | "removePublicServer" | "publicBot" | "reportPublicBot"> {
+export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "publicLink" | "setPublicLink" | "newPublicLinkCode" | "publicServers" | "removePublicServer" | "publicBot" | "publicBotText" | "setPublicText" | "reportPublicBot"> {
   const params = new URLSearchParams(search);
   const why = params.get("mockPublicWhy") as PublicLink["why"] | null;
   const available = params.get("mockPublicAvailable") !== "false";
@@ -43,20 +46,29 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
   };
   const linkOf = (bot: MockBot) => {
     let link = links.get(bot.id);
-    if (!link && startOn && (startOn === bot.name || startOn === bot.id)) {
-      link = { code: bot.name === "mochi" ? "demo" : `k3j9x${(made++).toString(36)}qz2m`, on: true, removed: new Set(), servers: serversFor(startServers) };
+    if (!link && ((bot.app && bot.releasedVersion !== null) || (startOn && (startOn === bot.name || startOn === bot.id)))) {
+      link = { code: bot.name === "mochi" ? "demo" : `k3j9x${(made++).toString(36)}qz2m`, on: !bot.app, removed: new Set(), servers: bot.app ? [] : serversFor(startServers) };
       links.set(bot.id, link);
     }
     return link;
   };
   const refusal = (bot: MockBot): PublicLink["why"] | undefined =>
-    bot.app ? "own_app" : bot.releasedVersion === null ? "not_live" : why ?? undefined;
+    why === "team_blocked" ? why : bot.releasedVersion === null ? "not_live" : bot.app ? "own_app" : why ?? undefined;
+  const pageOn = (bot: MockBot) => available && bot.releasedVersion !== null && why !== "team_blocked" && why !== "name_reserved"
+    && (!!bot.app || (!!linkOf(bot)?.on && !refusal(bot)));
+  const textLink = (bot: MockBot, code: string, kind: PublicTextKind) => ({ url: `${window.location.origin}/b/${code}/${kind}`,
+    edited: !!texts.get(bot.id)?.[kind], updatedAt: texts.get(bot.id)?.[kind]?.updatedAt ?? legalTextUpdatedAt(releasedAt) });
   const view = (bot: MockBot): PublicLink => {
     const link = linkOf(bot);
     const servers = link ? link.servers.filter((server) => !link.removed.has(server.guildId)).length : 0;
-    if (link?.on) return { on: true, url: `${window.location.origin}/b/${link.code}`, canTurnOn: true, servers, available };
+    const portalUrl = bot.app ? `https://discord.com/developers/applications/${bot.app.id}/information` : null;
+    const refused = why === "team_blocked" ? why : bot.releasedVersion === null ? "not_live" : why === "name_reserved" ? why : null;
+    const page: PublicLink["page"] = available && bot.app && refused ? { url: null, ownApp: true, portalUrl, terms: null, privacy: null, why: refused }
+      : link && pageOn(bot) ? { url: `${window.location.origin}/b/${link.code}`, ownApp: !!bot.app, portalUrl,
+      terms: textLink(bot, link.code, "terms"), privacy: textLink(bot, link.code, "privacy") } : null;
     const no = refusal(bot);
-    return no ? { on: false, url: null, canTurnOn: false, why: no, servers, available } : { on: false, url: null, canTurnOn: true, servers, available };
+    return no ? { on: false, url: null, canTurnOn: false, why: no, servers, available, page }
+      : { on: !!link?.on, url: link?.on ? `${window.location.origin}/b/${link.code}` : null, canTurnOn: true, servers, available, page };
   };
   const words: Record<NonNullable<PublicLink["why"]>, (name: string) => string> = {
     not_live: (name) => `Publish ${name} first. People add the version that's live.`,
@@ -65,6 +77,34 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     name_reserved: () => "Pick a name that isn't another bot's or Discord's first.",
     team_blocked: (name) => `The camelBots team turned off ${name}'s link. Ask in the camelAI server if you think that's wrong.`,
   };
+  const writable = (bot: MockBot) => {
+    if (!available) throw new ApiError(404, "public_links_off", "Public links are off.");
+    if (bot.sharing?.role === "collaborator") throw new ApiError(403, "owner_only", "Only its owner can change this.");
+    if (why === "team_blocked") throw new ApiError(403, "public_link_blocked", words.team_blocked(bot.name));
+  };
+  const publicBot = (code: string) => {
+    const bot = code === "demo" ? bots().find(entry => entry.name === "mochi") : bots().find(entry => linkOf(entry)?.code === code);
+    // /b/demo is the mock's standalone public-page fixture, even before Settings has been opened.
+    if (!bot || !available || why === "team_blocked" || why === "name_reserved" || bot.releasedVersion === null
+      || (links.has(bot.id) && links.get(bot.id)!.code !== code)
+      || (code !== "demo" && !pageOn(bot)) || (code === "demo" && links.has(bot.id) && !pageOn(bot))) {
+      throw new ApiError(404, "link_off", "This link doesn't work anymore.");
+    }
+    return bot;
+  };
+  const publicView = (bot: MockBot, code: string) => ({
+    code, ownApp: !!bot.app, addUrl: `/b/${encodeURIComponent(code)}/add${bot.app ? "" : "?t=mock-page"}`,
+    bot: { name: bot.name, avatarEmoji: bot.avatarEmoji, avatarColor: bot.avatarColor ?? null, picture: bot.picture ?? null,
+      about: "Rolls dice, flips coins and keeps score for your game nights. Ask it for a random pick when nobody can decide.",
+      commands: (madeUp !== null
+        ? Array.from({ length: madeUp }, (_, index) => ({ name: `cmd${index + 1}`, description: `Made-up command ${index + 1}, to try paging 🎲` }))
+        : [
+          { name: "roll", description: "Roll dice, like 2d6" }, { name: "flip", description: "Flip a coin" },
+          { name: "pick", description: "Pick one of your choices at random" }, { name: "score", description: "Show the scoreboard" },
+        ]).map(command => ({ ...command, name: `/${bot.app ? "" : `${bot.name} `}${command.name}` })),
+      asks: params.get("mockPublicAsks") === "none" ? [] : ["messages", "history"],
+    },
+  });
   return {
     async publicLink(id) {
       await latency();
@@ -73,6 +113,8 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     async setPublicLink(id, on, options = {}) {
       await latency();
       const bot = find(id);
+      if (bot.sharing?.role === "collaborator") throw new ApiError(403, "owner_only", "Only its owner can change this.");
+      if (on) writable(bot);
       const link = linkOf(bot);
       if (on) {
         if (!available) throw new ApiError(404, "public_links_off", "Public links are off.");
@@ -90,6 +132,8 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
       if (!available) throw new ApiError(404, "public_links_off", "Public links are off.");
       await latency();
       const bot = find(id);
+      writable(bot);
+      if (bot.app) throw new ApiError(409, "link_fixed", `${bot.name}'s own app gives this link to Discord, so it can't change.`);
       const link = linkOf(bot);
       if (link) link.code = `n${(made++).toString(36)}w8x2pq7`;
       return view(bot);
@@ -108,28 +152,30 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     },
     async publicBot(code) {
       await latency();
-      const bot = code === "demo" ? bots().find((entry) => entry.name === "mochi") : bots().find((entry) => links.get(entry.id)?.code === code && links.get(entry.id)?.on);
-      if (!bot || (code !== "demo" && !links.get(bot.id)?.on)) throw new ApiError(404, "link_off", "This link doesn't work anymore.");
-      return {
-        code,
-        addUrl: `/b/${encodeURIComponent(code)}/add?t=mock-page`,
-        bot: {
-          name: bot.name, avatarEmoji: bot.avatarEmoji, avatarColor: bot.avatarColor ?? null, picture: bot.picture ?? null,
-          about: "Rolls dice, flips coins and keeps score for your game nights. Ask it for a random pick when nobody can decide.",
-          commands: madeUp !== null
-            ? Array.from({ length: madeUp }, (_, index) => ({ name: `/${bot.name} cmd${index + 1}`, description: `Made-up command ${index + 1}, to try paging 🎲` }))
-            : [
-              { name: `/${bot.name} roll`, description: "Roll dice, like 2d6" },
-              { name: `/${bot.name} flip`, description: "Flip a coin" },
-              { name: `/${bot.name} pick`, description: "Pick one of your choices at random" },
-              { name: `/${bot.name} score`, description: "Show the scoreboard" },
-            ],
-          asks: params.get("mockPublicAsks") === "none" ? [] : ["messages", "history"],
-        },
-      };
+      return publicView(publicBot(code), code);
     },
-    async reportPublicBot() {
+    async publicBotText(code, kind) {
       await latency();
+      const bot = publicBot(code), edited = texts.get(bot.id)?.[kind];
+      return { ...publicView(bot, code), kind, text: edited?.text ?? null, updatedAt: edited?.updatedAt ?? legalTextUpdatedAt(releasedAt),
+        ...(edited ? {} : { facts: legalFacts({ storage: why === "needs_server_storage" ? "bot" : "server", history: params.get("mockPublicAsks") !== "none" }, ["message"], !!bot.app) }) };
+    },
+    async setPublicText(id, kind, given) {
+      await latency();
+      const bot = find(id); writable(bot);
+      if (given !== null && given.length > 2 * PUBLIC_TEXT_MAX) throw new ApiError(400, "text_too_long", `Shorten it to 20,000 characters. It has ${given.length.toLocaleString("en-US")}.`);
+      const text = normalizePublicText(given ?? ""), chars = publicTextChars(text);
+      if (chars > PUBLIC_TEXT_MAX) throw new ApiError(400, "text_too_long", `Shorten it to 20,000 characters. It has ${chars.toLocaleString("en-US")}.`);
+      const saved = texts.get(id) ?? {};
+      if ((saved[kind]?.text ?? "") === text) return view(bot);
+      if (text) saved[kind] = { text, updatedAt: new Date().toISOString().slice(0, 10) };
+      else delete saved[kind];
+      texts.set(id, saved);
+      return view(bot);
+    },
+    async reportPublicBot(code) {
+      await latency();
+      publicBot(code);
     },
   };
 }
@@ -137,5 +183,6 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
 /** Forget every link, for tests. */
 export const resetMockPublicLinks = () => {
   links.clear();
+  texts.clear();
   made = 0;
 };
