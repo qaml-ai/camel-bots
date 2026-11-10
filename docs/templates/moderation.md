@@ -742,8 +742,8 @@ No files or images are kept: file names only.
   const [result] = await core.emit("tickets:open", data);
   ```
 
-  The answer `emit` gives back says what happened: `{ opened: { number, channel } }` (moderation keeps `number` in the
-  case's `appeal` JSON, and answers the member in the DM: "Your appeal is with the staff of
+  The answer `emit` gives back says what happened: `{ opened: { number, channel } }` (moderation keeps both in the
+  case's `appeal` JSON, as `ticket` and `ticketChannel`, and answers the member in the DM: "Your appeal is with the staff of
   {server}. They opened a ticket for it: #appeal-12."), `{ refused }`, or nothing at all when the bot has no Tickets
   module. On `refused` or nothing, it posts its appeal card as usual. Accept and Keep it act exactly as on the card
   (their customIds are moderation's, so compose routes the clicks here, and they check `core.isStaff`), then emit

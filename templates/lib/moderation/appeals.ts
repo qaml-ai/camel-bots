@@ -17,7 +17,7 @@ import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 import { formText, isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
-interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; answer?: "accepted" | "kept"; note?: string; unbanned?: boolean }
+interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; ticketChannel?: string; answer?: "accepted" | "kept"; note?: string; unbanned?: boolean }
 
 const appealOf = (c: Case): Appeal | null => (c.appeal ? (JSON.parse(c.appeal) as Appeal) : null);
 const goneKinds = ["kick", "ban"];
@@ -85,7 +85,7 @@ export async function deliverAppeal(ctx: Ctx, core: ModCore, c: Case, appeal: Ap
     lines: [`${whatHappened(c)} Decided by ${c.by_id ? "staff" : "the bot"}.`], rows: [answerRow(c)], answer: false,
   });
   if (!result || !("opened" in result)) return null;
-  await saveAppeal(ctx, c, { ...appeal, ticket: result.opened.number });
+  await saveAppeal(ctx, c, { ...appeal, ticket: result.opened.number, ticketChannel: result.opened.channel });
   await tell(ctx, c.user_id, APPEAL.ticket(server, `<#${result.opened.channel}>`));
   return result.opened.channel;
 }

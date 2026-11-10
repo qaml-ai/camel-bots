@@ -702,6 +702,19 @@ test("answerAppeal with Tickets: the appeal's ticket is closed with the answer a
   } finally { rig.close(); }
 });
 
+test("an appeal that became a ticket keeps the ticket's number and its channel on the case, before and after it is answered", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith(await filesWithTool({ "lib/probe/index.ts": PROBE, "bot.ts": botTs(["moderation", "probe"]) }));
+  try {
+    await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" });
+    const caseId = cases(rig, IDS.bo)[0]!.case_id;
+    const stored = () => JSON.parse(rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", IDS.guildA, caseId)[0]!.appeal) as { ticket?: number; ticketChannel?: string; answer?: string };
+    ok(await inDm(rig, `moderation:appeal:${IDS.guildA}:${caseId}`, { modal: "moderation-appeal", fields: { what: "I was quiet", why: "Please" } }));
+    assert.deepEqual([stored().ticket, stored().ticketChannel, stored().answer], [12, "200000000000000099", undefined]);
+    assert.equal((await plain(rig, "answerAppeal", { case: caseId, accept: false })).answer.ok, true);
+    assert.deepEqual([stored().ticket, stored().ticketChannel, stored().answer], [12, "200000000000000099", "kept"]);
+  } finally { rig.close(); }
+});
+
 // ── Raids ──
 
 test("banRaiders and endRaid: only staff, only this server's raid; Ban takes the person's own Ban Members and queues the spam accounts once; End raid mode ends it, the raid card is drawn ended where it was posted, and once only", { skip, timeout: 120_000 }, async () => {
