@@ -1,0 +1,226 @@
+import { describe, expect, it } from "vitest";
+import { prunePage, type PageNode, type PageTree } from "@shared/pages";
+import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
+import { html, lit, ready, treeOf } from "./test-host";
+import { windowLayout, windowsOf } from "./window";
+
+/** Kit 2 as the page draws it (docs/design/pages.md, Kit 2): `when`, tiles, the info box, facts, rows, windows, the reload line. */
+
+const row = (...path: Array<string | number>) => ({ row: path });
+const data = (index: number, ...path: Array<string | number>) => ({ data: index, path });
+const node = (t: PageNode["t"], p: PageNode["p"] = {}, c?: PageNode["c"], extra: Partial<PageNode> = {}): PageNode => ({ t, p, ...(c ? { c } : {}), ...extra });
+const text = (words: string, p: PageNode["p"] = {}) => node("Text", p, [lit(words)]);
+const button = (label: string, p: PageNode["p"] = {}) => node("Button", { action: lit("m"), label: lit(label), ...p });
+const failed = (code = "handler_error", message = "boom") => ({ status: "error" as const, error: { status: code === "refused" ? 400 : 500, code, message } });
+const tree = (kids: PageNode[], fetches = 2) => treeOf(kids, Array.from({ length: fetches }, (_, i) => ({ name: `d${i}`, args: {} })));
+const fixture = (id: string) => KIT2_TREES.find(t => t.id === id)!;
+
+describe("when (7.2)", () => {
+  it("hides a part for each nothing: false, 0, empty, null, missing, an empty list", () => {
+    for (const value of [false, 0, "", null, [], undefined]) {
+      const out = html({ tree: tree([text("shown?", { when: data(0, "x") })]), data: { 0: ready(value === undefined ? {} : { x: value }) } });
+      expect(out).not.toContain("shown?");
+    }
+    expect(html({ tree: tree([text("shown?", { when: data(0, "x") })]), data: { 0: ready({ x: "yes" }) } })).toContain("shown?");
+  });
+  it("hides a part while its when loads and when it fails: no loading shape, no error", () => {
+    const loading = html({ tree: tree([text("shown?", { when: data(0, "x") })]) });
+    expect(loading).not.toContain("shown?");
+    expect(loading).not.toContain("aria-busy");
+    const broken = html({ tree: tree([text("shown?", { when: data(0, "x") })]), data: { 0: failed() } });
+    expect(broken).not.toContain("shown?");
+    expect(broken).not.toContain("role=\"alert\"");
+  });
+  it("hides a Section whose every part is hidden, with its title", () => {
+    const out = html({ tree: tree([node("Section", { title: lit("Raid mode") }, [text("a", { when: data(0, "x") }), button("End", { when: data(0, "x") })])]), data: { 0: ready({ x: false }) } });
+    expect(out).not.toContain("Raid mode");
+  });
+  it("puts Buttons that follow each other on one line, and a hidden one leaves no gap", () => {
+    const out = html({ tree: tree([button("One"), button("Two", { when: data(0, "no") }), button("Three"), button("Four")]), data: { 0: ready({ no: false }) } });
+    expect(out.match(/class="dash-btns"/g)).toHaveLength(1);
+    expect(out).toMatch(/class="dash-btns">(?:(?!<\/div>).)*One(?:(?!<\/div>).)*Three(?:(?!<\/div>).)*Four/s);
+    expect(out).not.toContain(">Two<");
+  });
+});
+
+describe("a row of tiles (K9, 7.5)", () => {
+  const stats = (indexes: number[]) => indexes.map((index, i) => node("Stat", { label: lit(`Tile ${i}`), value: data(index, "n") }));
+  it("says one message with one Retry when every tile failed", () => {
+    const out = html({ tree: tree(stats([0, 0, 0, 0])), data: { 0: failed() } });
+    expect(out.match(/Couldn&#x27;t load this\. Try again\./g)).toHaveLength(1);
+    expect(out.match(/>Retry</g)).toHaveLength(1);
+    expect(out).toContain("dash-row-failed is-tall");
+  });
+  it("keeps the good tiles and the one tile's own error when only some failed", () => {
+    const out = html({ tree: tree(stats([0, 0, 1, 1])), data: { 0: ready({ n: 5 }), 1: failed() } });
+    expect(out.match(/>5</g)).toHaveLength(2);
+    expect(out.match(/Couldn&#x27;t load this/g)).toHaveLength(2);
+    expect(out).not.toContain("dash-row-failed");
+  });
+  it("says the bot's words once when every tile was refused with the same ones", () => {
+    const out = html({ tree: tree(stats([0, 0, 0, 0])), data: { 0: failed("refused", "Only staff can see this.") } });
+    expect(out.match(/Only staff can see this\./g)).toHaveLength(1);
+    expect(out).not.toContain("Couldn&#x27;t load this");
+  });
+});
+
+describe("a Section with a tone (7.6)", () => {
+  it("draws Discord's info box for both tones, its buttons on their own line under its words", () => {
+    for (const tone of ["danger", "warning"]) {
+      const out = html({ tree: tree([node("Section", { tone: lit(tone), title: lit("Possible raid") }, [text("Started 4 minutes ago."), button("End raid mode"), button("Ban the spam accounts", { tone: lit("danger") })])]) });
+      expect(out).toContain(`class="dash-info is-${tone}"`);
+      expect(out).toContain('role="group" aria-label="Possible raid"');
+      expect(out).toMatch(/class="dash-info-text">.*Started 4 minutes ago\..*<\/div><div class="dash-info-acts">.*End raid mode.*Ban the spam accounts/s);
+    }
+  });
+  it("is a plain Section for a tone it does not know", () => {
+    const out = html({ tree: tree([node("Section", { tone: lit("info"), title: lit("Note") }, [text("words")])]) });
+    expect(out).not.toContain("dash-info");
+    expect(out).toContain("dash-card");
+  });
+  it("is hidden while its when's data loads", () => {
+    const out = html({ tree: tree([node("Section", { tone: lit("danger"), title: lit("Possible raid"), when: data(0, "raid") }, [text("x")])]) });
+    expect(out).not.toContain("dash-info");
+    // A polite line for a screen reader is always there, empty until the box shows.
+    expect(out).toContain('aria-live="polite"');
+  });
+});
+
+describe("facts (7.7)", () => {
+  const fact = (title: string, value: PageNode, p: PageNode["p"] = {}) => node("Section", { title: lit(title), fact: lit(true), ...p }, [value]);
+  it("draws a small label over its value with no card, the same on the page and in a card", () => {
+    const page = html({ tree: tree([fact("Joined", text("June 14, 2023"))]) });
+    expect(page).toContain('<dl class="dash-facts"><div class="dash-fact"><dt class="dash-fact-label">Joined</dt><dd class="dash-fact-value">');
+    expect(page).not.toContain("dash-card");
+    const card = html({ tree: tree([node("Section", { title: lit("Member") }, [fact("Joined", text("x")), fact("User ID", text("1"))])]) });
+    // A titled Section that holds only facts stays a card.
+    expect(card.match(/class="dash-card"/g)).toHaveLength(1);
+    expect(card).toContain("dash-fact-label\">User ID<");
+  });
+  it("puts facts that follow each other in one row, and a hidden one leaves no hole", () => {
+    const out = html({ tree: tree([fact("A", text("1")), fact("B", text("2"), { when: data(0, "no") }), fact("C", text("3"))]), data: { 0: ready({ no: false }) } });
+    expect(out.match(/<dl class="dash-facts">/g)).toHaveLength(1);
+    expect(out.match(/class="dash-fact"/g)).toHaveLength(2);
+  });
+  it("puts each fact in a one-across Section on its own row", () => {
+    expect(html({ tree: tree([node("Section", { columns: lit(1) }, [fact("Why", text("Because.")), fact("Reason", text("Spam."))])]) })).toContain('<dl class="dash-facts is-one">');
+  });
+  it("draws a hand-made fact with two parts as a plain Section", () => {
+    const out = html({ tree: tree([node("Section", { title: lit("Broken"), fact: lit(true) }, [text("a"), text("b")])]) });
+    expect(out).not.toContain("dash-fact");
+    expect(out).toContain("dash-card");
+  });
+  it("says one message when every fact in a row failed", () => {
+    const out = html({ tree: tree([fact("A", node("Text", {}, [data(0, "a")])), fact("B", node("Text", {}, [data(0, "b")]))]), data: { 0: failed() } });
+    expect(out.match(/Couldn&#x27;t load this/g)).toHaveLength(1);
+  });
+});
+
+describe("a List's row (13.1)", () => {
+  const list = (template: PageNode, rows: unknown[], p: PageNode["p"] = {}, kids: PageNode[] = []) => html({ tree: tree([node("List", { of: data(0), ...p }, undefined, { row: template }), ...kids]), data: { 0: ready(rows) } });
+  const flagged = node("Section", {}, [
+    node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }),
+    node("Tag", { text: row("tag"), tone: row("tone") }),
+    node("Text", { quote: lit(true) }, [row("text")]),
+    node("Text", { size: lit("sm"), tone: lit("muted") }, [row("rule")]),
+    node("Text", { size: lit("sm"), tone: lit("muted"), when: row("ai_line") }, [row("ai_line")]),
+    node("DiscordLink", { channel: row("channel_id"), name: row("channel_name") }),
+    button("Undo"),
+  ]);
+  const mika = { name: "mika", avatar: null, at: Date.now(), tag: "Removed", tone: "default", text: "free nitro", rule: "No scam links", ai_line: "", channel_id: "930000000000000001", channel_name: "trading" };
+  it("draws a row that starts with a Person as a message: picture column, name, quote, a dot line, side cells", () => {
+    const out = list(flagged, [mika]);
+    expect(out).toContain('class="dash-list is-msgs has-tag has-acts"');
+    expect(out).toContain('class="dash-item dash-msg"');
+    expect(out).toContain('class="dash-msg-pic"');
+    expect(out).toMatch(/class="dash-msg-name"><bdi[^>]*>mika</);
+    expect(out).toContain('<blockquote class="dash-quote">free nitro</blockquote>');
+    expect(out).toMatch(/class="dash-msg-tag">.*Removed/s);
+    expect(out).toMatch(/class="dash-msg-acts">.*Undo/s);
+  });
+  it("joins small parts with a dot each, and a hidden one takes its dot with it", () => {
+    const out = list(flagged, [mika]);
+    const line = /<div class="dash-meta">(.*?)<\/div>/s.exec(out)![1]!;
+    expect(line.match(/class="dash-meta-i"/g)).toHaveLength(2);
+    expect(line).toContain("No scam links");
+    expect(line).toContain(">trading</bdi>");
+  });
+  it("ends every row on a chevron when it opens a window and has no Button, even when when hides a row's Button", () => {
+    const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
+    const history = node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), node("Text", { size: lit("sm") }, [row("case_line")])]);
+    const opens = list(history, [mika, mika], { opens: lit("case") }, [window]);
+    expect(opens.match(/class="dash-msg-go"/g)).toHaveLength(2);
+    expect(opens).toMatch(/<button type="button" class="dash-msg-name dash-open">/);
+    const withButton = node("Section", {}, [...(history.c as PageNode[]), button("Undo", { when: row("can_undo") })]);
+    expect(list(withButton, [mika], { opens: lit("case") }, [window])).not.toContain("dash-msg-go");
+  });
+  it("is no button at all when its Window is not in the tree this tab got", () => {
+    const history = node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar") })]);
+    const out = list(history, [mika], { opens: lit("case") });
+    expect(out).not.toContain("dash-open");
+    expect(out).not.toContain("is-opens");
+    expect(out).not.toContain("dash-msg-go");
+  });
+  it("keeps a row that does not start with a Person as parts, with its Tag at the end of the first line", () => {
+    const record = node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag"), tone: row("tone") }), node("Text", { size: lit("sm") }, [row("by")]), node("Text", { size: lit("sm") }, [row("case_line")])]);
+    const out = list(record, [{ what: "Warned", tag: "Strike", tone: "warning", by: "by Rowan", case_line: "Case 987" }]);
+    expect(out).toMatch(/class="dash-row-first"><div class="dash-row-lead"><p[^>]*>Warned<\/p><\/div><div class="dash-row-tags">/);
+    expect(out).toMatch(/<div class="dash-meta"><span class="dash-meta-i"><span>by Rowan<\/span><\/span><span class="dash-meta-i"><span>Case 987/);
+  });
+  it("draws a Person with a time and a quote after it in a Section as one message, and the Text after a Tag outside it", () => {
+    const out = html({ tree: tree([node("Section", {}, [node("Person", { name: lit("dax"), avatar: lit(null), time: lit(Date.now()) }), node("Text", { quote: lit(true) }, [lit("free skins")]), node("Text", { size: lit("sm") }, [lit("It had a file.")]), node("Tag", { text: lit("Urgent"), tone: lit("danger") }), text("after the tag")])]) });
+    expect(out.match(/class="dash-msg is-block"/g)).toHaveLength(1);
+    expect(out).toMatch(/dash-msg is-block.*free skins.*It had a file\..*<\/div><\/div>.*Urgent.*after the tag/s);
+    expect(out).toContain('<blockquote class="dash-quote is-whole">free skins</blockquote>');
+  });
+});
+
+describe("a Window (6.4)", () => {
+  it("is found in the page by id, and opens only from rows whose Window is there", () => {
+    expect([...windowsOf(fixture("moderation").root).keys()]).toEqual(["member", "case"]);
+    const out = html({ tree: fixture("window"), data: { 0: ready({ rows: [{ name: "mika", avatar: null, strikes: 3, user_id: "218340561972840448" }], total: 1 }), 1: ready([{ name: "noor", avatar: null, at: Date.now(), text: "hi" }]) } });
+    // The Table's first cell and the List's name are the rows' buttons.
+    expect(out.match(/dash-open/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(out).toContain("dash-table-go");
+  });
+  it("lays out the member window: the Person is the head, the record a part of the body, the acts its footer", () => {
+    const member = windowsOf(fixture("moderation").root).get("member")!;
+    const layout = windowLayout(member.row);
+    expect(layout.head?.t).toBe("Person");
+    expect(layout.foot.map(b => (b.p?.label as { lit: string }).lit)).toEqual(["Allow appeals", "Warn", "Time out", "Kick", "Ban"]);
+    expect(layout.body.some(part => part.t === "Person")).toBe(false);
+  });
+  it("lays out the case window: its <Text title> is the head, its two small lines the second line", () => {
+    const layout = windowLayout(windowsOf(fixture("moderation").root).get("case")!.row);
+    expect(layout.head?.p?.title).toEqual(lit(true));
+    expect(layout.sub).toHaveLength(2);
+    expect(layout.foot.map(b => (b.p?.label as { lit: string }).lit)).toEqual(["Stop appeals", "Right call", "Undo", "Accept", "Keep it"]);
+    expect(layout.body[0]?.t).toBe("Section");
+  });
+  it("for a member: a Window whose every part is an admin's is gone and its rows are not buttons; one pruned part by part still opens", () => {
+    const opens: PageNode = node("List", { of: data(0), opens: lit("w") }, undefined, { row: node("Section", {}, [node("Text", {}, [row("name")])]) });
+    const page = (window: PageNode): PageTree => ({ ...treeOf([opens, window], [{ name: "people", args: {} }, { name: "secret", args: { member: row("id") } }]), access: "member" });
+    const access = { data: { people: "member" as const, secret: "guildAdmin" as const } };
+    const adminOnly = node("Window", { id: lit("w"), title: lit("Member") }, undefined, { row: node("Stat", { label: lit("Strikes"), value: data(1, "n") }) });
+    const gone = prunePage(page(adminOnly), "member", access)!;
+    expect(windowsOf(gone.root).has("w")).toBe(false);
+    expect(html({ tree: gone, data: { 0: ready([{ name: "mika", id: "1" }]) } })).not.toContain("dash-open");
+    const partly = node("Window", { id: lit("w"), title: lit("Member") }, undefined, { row: node("Section", {}, [node("Person", { name: row("name") }), node("Stat", { label: lit("Strikes"), value: data(1, "n") })]) });
+    const kept = prunePage(page(partly), "member", access)!;
+    expect(windowsOf(kept.root).has("w")).toBe(true);
+    expect(html({ tree: kept, data: { 0: ready([{ name: "mika", id: "1" }]) } })).toContain("dash-open");
+  });
+});
+
+describe("the reload line (1.3)", () => {
+  it("shows above a page that needs a newer kit than this tab's, and not on one it knows", () => {
+    expect(html({ tree: { ...tree([text("hi")]), kit: 3 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the tab.");
+    expect(html({ tree: { ...tree([text("hi")]), kit: 2 } })).not.toContain("Reload the tab");
+  });
+});
+
+describe("every kit 2 fixture page", () => {
+  it("draws without throwing, with its data loading", () => {
+    for (const page of KIT2_TREES) expect(() => html({ tree: page })).not.toThrow();
+  });
+});

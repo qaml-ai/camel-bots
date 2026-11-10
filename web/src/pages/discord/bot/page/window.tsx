@@ -18,7 +18,7 @@ export interface Windows {
   /** Whether a Window with this id is in the tree: rows that name it open it. */
   has(id: string): boolean;
   /** Opens it for a row (a copy is kept: the list under it may reload, page or lose the row). `from` gets focus back. */
-  open(id: string, row: unknown, from: HTMLElement): void;
+  open(id: string, row: unknown, from: HTMLElement | null): void;
 }
 export const WindowsContext = createContext<Windows>({ has: () => false, open: () => {} });
 export const useWindows = () => useContext(WindowsContext);
