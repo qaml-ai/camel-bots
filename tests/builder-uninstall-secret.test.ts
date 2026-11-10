@@ -367,7 +367,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     assert.equal((await db.query("select count(*)::int as n from bot_public_servers where bot = $1", [tally])).rows[0].n, 2);
   });
 
-  await t.test("builder logs and failures omit other-server events, including their logs and channel advice", async () => {
+  await t.test("builder logs and failures still include other-server events, but the bot's server list and channel advice leave them out", async () => {
     for (const [guild, channel, error] of [[GUILD, GENERAL, "Owned failure"], [OTHER, OTHER_CHANNEL, notAddedMessage(OTHER_CHANNEL, "visitors")]]) {
       const { rows: [event] } = await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, guild, channel, wall_ms, node)
         values ($1, 1, 'command', false, 'code', $2, $3, $4, 1, 'test') returning id`, [bot, error, guild, channel]);
@@ -378,12 +378,12 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const logs = (await call("logs", { bot })).value;
     assert.ok(logs.events.some((event: { error: string }) => event.error === "Owned failure"));
     assert.ok(logs.logs.some((line: { message: string }) => line.message === "Owned failure"));
-    assert.ok(!JSON.stringify(logs).includes("visitors"));
-    assert.ok(!JSON.stringify(logs).includes(OTHER_CHANNEL));
+    assert.ok(logs.events.some((event: { error: string }) => event.error.includes("visitors")));
+    assert.ok(logs.logs.some((line: { message: string }) => line.message.includes("visitors")));
     assert.equal(logs.notAdded, undefined);
     const failures = (await call("failures", { bot })).value;
     assert.ok(failures.groups.some((group: { error: string }) => group.error === "Owned failure"));
-    assert.ok(!JSON.stringify(failures).includes("visitors"));
+    assert.ok(failures.groups.some((group: { error: string }) => group.error.includes("visitors")), "a failure in an other server is in the answer");
     const listed = (await call("list_bots", {})).value.bots.find((entry: { id: string }) => entry.id === bot);
     assert.equal(listed.notAdded, undefined);
   });

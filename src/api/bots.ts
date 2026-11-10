@@ -3300,27 +3300,24 @@ export class Bots {
    * what it ignored (IGNORED_SQL), so a page holds only rows that show, and says whether it left any out of the span it
    * covers (`hidden`: back to its last row, or to the start when it's the last page).
    */
-  async events(bot: string, cursor?: string, { hideIgnored = false, ownServers = false } = {}) {
+  async events(bot: string, cursor?: string, { hideIgnored = false } = {}) {
     const before = cursor ? cursorOf(cursor) : null;
     const { rows } = await this.deps.db.query(`
       select ${EVENT_COLUMNS} from bot_events e left join bot_channels c on c.channel = e.channel
-      where e.bot = $1 and ($2::bigint is null or e.id < $2) and not ($3 and ${IGNORED_SQL("e")})
-        ${ownServers ? `and not ${otherServerSql("e.bot", "e.guild")}` : ""} order by e.id desc limit 51`,
+      where e.bot = $1 and ($2::bigint is null or e.id < $2) and not ($3 and ${IGNORED_SQL("e")}) order by e.id desc limit 51`,
       [bot, before, hideIgnored]);
     const items = rows.slice(0, 50).map(eventView);
     const nextCursor = rows.length > 50 ? items.at(-1)!.id : null;
     if (!hideIgnored) return { items, nextCursor };
     const { rows: [left] } = await this.deps.db.query(`
       select exists (select 1 from bot_events e where e.bot = $1 and ($2::bigint is null or e.id < $2) and ($3::bigint is null or e.id > $3)
-        and ${IGNORED_SQL("e")} ${ownServers ? `and not ${otherServerSql("e.bot", "e.guild")}` : ""}) as hidden`, [bot, before, nextCursor]);
+        and ${IGNORED_SQL("e")}) as hidden`, [bot, before, nextCursor]);
     return { items, nextCursor, hidden: left.hidden as boolean };
   }
 
-  async logs(bot: string, cursor?: string, limit = 100, { ownServers = false } = {}) {
+  async logs(bot: string, cursor?: string, limit = 100) {
     const { rows } = await this.deps.db.query(`
-      select id, event_id, level, message, at from bot_logs l where bot = $1 and ($2::bigint is null or id < $2)
-        ${ownServers ? `and not exists (select 1 from bot_events e where e.id = l.event_id and ${otherServerSql("e.bot", "e.guild")})` : ""}
-      order by id desc limit $3`,
+      select id, event_id, level, message, at from bot_logs where bot = $1 and ($2::bigint is null or id < $2) order by id desc limit $3`,
       [bot, cursor ? cursorOf(cursor) : null, limit + 1]);
     const items = rows.slice(0, limit).map(row => ({ id: String(row.id), eventId: String(row.event_id), level: row.level, message: row.message, at: iso(row.at) }));
     return { items, nextCursor: rows.length > limit ? items.at(-1)!.id : null };

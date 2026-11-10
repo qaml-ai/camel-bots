@@ -444,7 +444,7 @@ const channelOf = ({ camelInstalled: _, other: __, ...binding }: z.infer<typeof 
 const ownBindings = (listed: { bindings: z.infer<typeof S.Binding>[] }) => listed.bindings.filter(binding => !binding.other);
 const otherServersOf = (listed: { bindings: z.infer<typeof S.Binding>[] }) => {
   const count = new Set(listed.bindings.filter(binding => binding.other).map(binding => binding.guildId)).size;
-  return count ? { otherServers: `In ${count} other ${count === 1 ? "server" : "servers"} people added it to with its public link (its owner manages those in the bot's Settings on the website).` } : {};
+  return count ? { otherServers: `In ${count} other ${count === 1 ? "server" : "servers"} people added it to with its public link (you manage those in the bot's Settings on the website).` } : {};
 };
 /**
  * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,
@@ -3424,7 +3424,7 @@ export class Builder {
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
-          const [events, logs, listed] = await Promise.all([bots.events(found.id, undefined, { ownServers: true }), bots.logs(found.id, undefined, 50, { ownServers: true }), bots.get(actor.owner, found.id, { ownServers: true })]);
+          const [events, logs, listed] = await Promise.all([bots.events(found.id), bots.logs(found.id, undefined, 50), bots.get(actor.owner, found.id, { ownServers: true })]);
           return {
             bot: found,
             ...notAddedOf(listed),
@@ -3438,7 +3438,7 @@ export class Builder {
         input: schema.Object({ bot }),
         execute: async (args, context) => {
           const found = await this.ownedBot(context.identity, args.bot);
-          return { bot: found, ...await failureGroups(db, found.id, 72, 10, { ownServers: true }) };
+          return { bot: found, ...await failureGroups(db, found.id, 72) };
         },
       }),
       versions: tool({
