@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { CREATORS, CREATOR_STATUSES, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, discordProfileUrl } from "@shared/creators";
+import { CREATORS, CREATOR_STATUSES, CREATOR_NOTE_MAX, discordProfileUrl } from "@shared/creators";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { CREATOR_ANNOUNCEMENT } from "@shared/announcements";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "../types";
@@ -19,7 +19,7 @@ test("all creator states parse; locked is absent on Me and approved has the shar
     expect(mockMeResponse(state).creator).toBe(status === "locked" ? undefined : status);
   }
   state.creatorStatus = "approved";
-  expect(mockCreatorMe(state)).toMatchObject({ code: "SKY", dailyCredits: CREATOR_DAILY_CREDITS, stats: { views: 41, signups: 6, makers: 2 } });
+  expect(mockCreatorMe(state)).toMatchObject({ code: "SKY", freeAiMultiplier: CREATORS.freeAiMultiplier, stats: { views: 41, signups: 6, makers: 2 } });
 });
 
 test("code checks use mock ownership, reserve pending codes and suggest the next free suffix", () => {

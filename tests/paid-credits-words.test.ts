@@ -1,5 +1,7 @@
+import { FREE_TIER } from "../src/shared/free-tier.ts";
+import { REFERRAL_CREDITS, REFERRAL_COPY } from "../src/shared/referral-copy.ts";
+import { REWARDS, REWARD_COPY } from "../src/shared/rewards.ts";
 import { FREE_CREDIT_DAYS } from "../src/shared/rewards.ts";
-import { REFERRAL_COPY } from "../src/shared/referral-copy.ts";
 // What people read about paid credits (docs/paid-credits.md) where they meet them: camel-builder's free AI used up (its
 // words, the same in DMs, the web and the ChatGPT app), what camel-builder is told, a worker's line,
 // the owner notice of a bot's free AI used, and /api/me's credits (which never wait long on camelRun). No database.
@@ -31,12 +33,11 @@ test("camel-builder's free AI nearly used up: about how much is left, when it co
   assert.equal(builderFreeLow(at19), "About 4 messages of today's free AI left. It comes back at midnight UTC (in 5 hours), or buy credits to keep going.");
 });
 
-test("camel-builder is told the free amounts as configured, where credits are bought, and never to promise free AI", () => {
+test("camel-builder is told the code-defined free amounts, where credits are bought, and never to promise free AI", () => {
   const note = creditsNote(APP, { builderUsd: 1, botUsd: 1 });
-  assert.match(note, /175 credits of yours \(about 20 messages\)/);
-  assert.match(note, /175 credits for each of the person's bots/);
+  assert.ok(note.includes(`${FREE_TIER.builderCredits} credits of yours (about 7 messages), ${FREE_TIER.firstDaysCredits} on a person's first two days, and ${FREE_TIER.botCredits} credits for each of the person's bots`));
   const other = creditsNote(APP, { builderUsd: 2, botUsd: 0.5 });
-  assert.match(other, /350 credits of yours \(about 40 messages\) and 88 credits for each of the person's bots/);
+  assert.equal(other, note);
   assert.match(other, /1,050 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
@@ -160,4 +161,16 @@ test("POST /api/me/paywall requires a session, checks all enums, and records acc
   signedIn = false;
   assert.equal((await send(event))!.status, 401);
   assert.equal(recorded.length, 2);
+});
+
+test("invite copy pays at the first message, and one-credit rewards use the singular", () => {
+  assert.equal(REFERRAL_COPY.discord("https://example/r/A", 0, 3), `**Invite friends to camelBot**\nYour link: https://example/r/A\nWhen a friend makes a new camelBot account with it and sends their first message, you each get ${REFERRAL_CREDITS} credits. You each get ${REWARDS.friend_bot.credits} more when they publish their first bot. Up to 10 friends a month.\nEarned this month: 3 of 10`);
+  assert.equal(REFERRAL_COPY.welcome.pending("Alex"), `Welcome! You and Alex each get ${REFERRAL_CREDITS} credits when you send your first message to camel-builder.`);
+  for (const text of [REWARD_COPY.first(1, "link"), REWARD_COPY.weekly(1, "link"), REWARD_COPY.maker(1, "link"), REWARD_COPY.friend_bot(1, "link", true), REWARD_COPY.friend_bot(1, "link", false)]) {
+    assert.match(text, /1 (?:more )?free credit[. ]/);
+    assert.doesNotMatch(text, /1 (?:more )?free credits/);
+  }
+  const note = creditsNote(APP, { builderUsd: 1, botUsd: 1 }, true, true);
+  assert.ok(note.includes(`When a friend makes a new account with their link and sends you their first message, both get ${REFERRAL_CREDITS} credits, and ${REWARDS.friend_bot.credits} more each when the friend publishes their first bot, for up to 10 friends a month.`));
+  assert.match(note, /5 times the free AI/);
 });

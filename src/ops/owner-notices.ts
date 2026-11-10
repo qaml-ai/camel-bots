@@ -1,3 +1,4 @@
+import { FREE_TIER } from "../shared/free-tier.ts";
 import { dailyAllowanceSql } from "../app/creator-sql.ts";
 import { REFERRAL_COPY } from "../shared/referral-copy.ts";
 import { notAddedChannel } from "../discord/manage.ts";
@@ -880,7 +881,7 @@ export interface OwnerNoticesOptions {
   /** The same cached forecast the rail and menu read. */
   creditLedger?: Pick<CreditLedger, "today" | "latestGrantAt">;
   referrals?: boolean;
-  /** Each bot's free AI a UTC day in USD (AI_DAILY_USD), but for owners the team gave their own (users.ai_daily_usd). $1 unless given. */
+  /** Each bot's free AI a UTC day in USD (src/shared/free-tier.ts), but for owners the team gave their own (users.ai_daily_usd). 45 credits unless given. */
   botDailyUsd?: number;
 }
 
@@ -1348,7 +1349,7 @@ export class OwnerNotices {
       where s.day = (now() at time zone 'utc')::date and ${dailyAllowanceSql("u", "$1")} > 0
         and (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $2 or (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $4 and ${REFUSED_TODAY_SQL}))
         and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
-      order by s.bot`, [this.options.botDailyUsd ?? 1, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
+      order by s.bot`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
     const wallets = new Map<string, Promise<number | null>>();
     const due = [];
     for (const row of rows) {

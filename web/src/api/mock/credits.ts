@@ -1,3 +1,4 @@
+import { FREE_TIER } from "@shared/free-tier";
 import type { CreditLedger, CreditRange, CreditResource } from "../types";
 import type { MockState } from "./db";
 import { mockCreditsToday } from "./usage";
@@ -16,7 +17,7 @@ export function mockCredits(state: MockState, search: string, options: { range?:
   const pools = [{ id: "builder", kind: "builder" as const, name: "camel-builder", deleted: false }, ...bots];
   const decide = (pool: string, index: number) => (pool === "builder" ? null : index === 1 ? { freeCredits: 43.75, usedCredits: 6.5, leftCredits: 37.25 } : { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 });
   if (new URLSearchParams(search).get("mockLedger") === "empty") {
-    return { balance: 0, lots: [], expiring: null, pools, today: { day, resetsAt: usage.resetsAt, pools: pools.map(pool => ({ pool: pool.id, freeCredits: 175, usedCredits: 0, leftCredits: 175, paidCredits: 0, decide: pool.kind === "bot" ? { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 } : null })) }, spend: { range, from: new Date(now - 86_400_000).toISOString(), to: new Date(now).toISOString(), truncated: false, rows: [] }, days: [], history: { rows: [], next: null } };
+    return { balance: 0, lots: [], expiring: null, pools, today: { day, resetsAt: usage.resetsAt, pools: pools.map(pool => ({ pool: pool.id, freeCredits: pool.kind === "builder" ? FREE_TIER.firstDaysCredits : FREE_TIER.botCredits, usedCredits: 0, leftCredits: pool.kind === "builder" ? FREE_TIER.firstDaysCredits : FREE_TIER.botCredits, paidCredits: 0, decide: pool.kind === "bot" ? { freeCredits: 43.75, usedCredits: 0, leftCredits: 43.75 } : null })) }, spend: { range, from: new Date(now - 86_400_000).toISOString(), to: new Date(now).toISOString(), truncated: false, rows: [] }, days: [], history: { rows: [], next: null } };
   }
   const planEnds = new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)).toISOString();
   const held = usage.balance ?? 0;

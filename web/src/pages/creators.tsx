@@ -100,21 +100,14 @@ function Page({ title, lead, notice, action, children }: { title: string; lead: 
  * ended), with what they get for now.
  */
 function Tiles({ off = false }: { off?: boolean }) {
-  const { t, number } = useI18n();
   const copy = useCreatorCopy();
-  // "{credits} credits" in their language, with the number set apart from the word around it.
-  const [before, after] = t("{credits} credits", { credits: "\u0000" }).split("\u0000");
   return (
     // Side by side; one over the other where two would squeeze their words onto three lines.
     <div className="@container">
       <div className="grid grid-cols-2 gap-3 @max-[440px]:grid-cols-1 @max-[440px]:gap-2">
         {copy.tiles.map((tile) => (
           <Card key={tile.what} className="grid content-start gap-1 px-4 pt-3.5 pb-4 @max-[440px]:pt-3 @max-[440px]:pb-3.5">
-            <p className="flex flex-wrap items-baseline gap-x-1.5">
-              {before ? <span className="text-base font-semibold text-dc-text">{before}</span> : null}
-              <span className={cn("text-[32px] leading-10 font-bold tracking-[-0.01em] tabular-nums @max-[440px]:text-[28px] @max-[440px]:leading-9", off ? "text-muted-foreground" : "text-dc-strong")}>{number(tile.credits)}</span>
-              {after ? <span className={cn("text-base font-semibold", off ? "text-muted-foreground" : "text-dc-text")}>{after.trim()}</span> : null}
-            </p>
+            <p className={cn("text-xl leading-7 font-bold", off ? "text-muted-foreground" : "text-dc-strong")}>{tile.amount}</p>
             <p className="text-sm leading-[18px] text-dc-text">{tile.what}</p>
             <p className="pt-0.5 text-xs leading-4 text-muted-foreground">{off ? tile.ended : tile.note}</p>
           </Card>

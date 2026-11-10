@@ -1,3 +1,4 @@
+import { FREE_TIER } from "../shared/free-tier.ts";
 import { publicLinksReport, type PublicLinks } from "../api/public-links.ts";
 import { creatorsReport } from "./creators-report.ts";
 import { creatorAction, creatorCodeTaken, lockCreditCodes, type Creators } from "../app/creators.ts";
@@ -40,7 +41,7 @@ export interface OpsApiConfig {
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
-  /** For `budget`: everyone's daily AI budget per bot (AI_DAILY_USD), what a person has without their own. */
+  /** For `budget`: everyone's daily AI budget per bot (src/shared/free-tier.ts), what a person has without their own. */
   aiDailyUsd?: number;
   /** For `builder`: camel-builder's history in camelRun. */
   camelRun?: CamelRun;
@@ -377,7 +378,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   }
 
   async function budgetOf(person: { id: string; name: string }) {
-    const { rows: [own] } = await db.query(`select ai_daily_usd, ${dailyAllowanceSql("users", "$2")} as effective from users where id = $1`, [person.id, config.aiDailyUsd ?? 1]);
+    const { rows: [own] } = await db.query(`select ai_daily_usd, ${dailyAllowanceSql("users", "$2")} as effective from users where id = $1`, [person.id, config.aiDailyUsd ?? FREE_TIER.botDailyUsd]);
     const { rows: bots } = await db.query(`
       select b.bot, d.name, coalesce(s.usd - s.decide_usd, 0) as spent from app_bots b
       left join discord_bots d on d.bot = b.bot

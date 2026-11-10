@@ -219,6 +219,8 @@ export interface BotsDeps {
   dispatcher: Dispatcher;
   /** The node's release: point the bot at a version, sync schedules, then its manifest and commands. */
   release(bot: string, version: number, healBase?: number): Promise<void>;
+  /** Best-effort qualification after publishing, including template starts without a builder message. */
+  qualifyReferral?: (owner: string) => Promise<void>;
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
@@ -2733,7 +2735,9 @@ export class Bots {
       if (error instanceof AgentRefusedError) throw new ApiError(422, "agents_refused", error.message);
       throw error;
     }
-    await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
+    const { rows: [published] } = await this.deps.db.query("update app_bots set updated_at = now() where bot = $1 returning owner", [bot]);
+    if (published?.owner) void this.deps.qualifyReferral?.(published.owner)
+      .catch(error => console.error(JSON.stringify({ type: "referral_qualify_failed", owner: published.owner, error: (error as Error).message.slice(0, 200) })));
     if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_created"));
   }
 

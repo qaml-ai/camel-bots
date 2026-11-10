@@ -219,7 +219,7 @@ unset op
   service's spending limit has been reached", and nodes log `ai_spend_limit` with `limit: "service"` (src/app/ai.ts
   tells it from a bot's daily budget by what the run spent). The builder stops answering. Everything else goes on: bot code without `ctx.ai`, slash commands, buttons, schedules, saving and
   releasing. Raising the cap lets it resume.
-- **Each bot's own daily AI budget**: `AI_DAILY_USD` (`var.app_env`, default $5), per bot per UTC day, enforced here.
+- **Each bot's own daily AI budget**: 45 credits per bot per UTC day, from `src/shared/free-tier.ts`, metered by camelRun. Builder gets 60, or 100 on the first two UTC days; creators get 5 times the free AI. The amounts deploy with code; no infra apply needed.
   One person's bots can have their own instead: `scripts/ops.ts budget <user> <usd>` (`users.ai_daily_usd`).
 - **The bots' model**: `BOT_MODEL` (set in `var.app_env`'s default: `openrouter/deepseek/deepseek-v4.1-flash`, with `BOT_MODEL_FALLBACK` `azure/gpt-6-luna`), a camelRun model id: what
   every bot's `ctx.ai` and agents run on, live and in previews. Bots can't choose one, and camel-builder isn't told

@@ -1,3 +1,4 @@
+import { FREE_TIER } from "@shared/free-tier";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Bot as BotIcon, ChevronDown, ChevronRight, Clock, Coins } from "lucide-react";
@@ -41,14 +42,11 @@ export function CreditsPage({ embedded = false }: { embedded?: boolean }) {
 export function CreditsView({ ledger, today = null, bots = [], offerFree = false, older, onOlder, now = Date.now(), embedded = false }: {
   ledger: CreditLedger; today?: CreditsToday | null; bots?: readonly Bot[]; offerFree?: boolean; older: number[]; onOlder(next: number): void; now?: number; embedded?: boolean;
 }) {
-  const { t, locale } = useI18n();
-  const free = ledger.today?.pools.find(row => row.pool === "builder")?.freeCredits ?? today?.pools.find(row => row.pool === "builder")?.freeCredits;
+  const { t, number } = useI18n();
   const faces = { bots, ledger };
   const sections = (
     <>
-      {free !== undefined ? (
-        <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">{t("camel-builder and each bot get {free} credits of free AI a day. After that, they use your credits.", { free: whole(free, locale) })}</p>
-      ) : null}
+      <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">{t("The standard free AI is {builder} credits a day for camel-builder and {bot} for each bot. After that, they use your credits.", { builder: number(FREE_TIER.builderCredits), bot: number(FREE_TIER.botCredits) })} {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}</p>
       <Balance ledger={ledger} offerFree={offerFree} />
       <Today ledger={ledger} today={today} faces={faces} now={now} />
       <LastSevenDays ledger={ledger} faces={faces} now={now} />

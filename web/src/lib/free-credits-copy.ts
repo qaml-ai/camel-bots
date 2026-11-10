@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
-import { FREE_CREDIT_DAYS, REWARDS } from "@shared/rewards";
+import { FREE_CREDIT_DAYS, REWARDS, freeCreditWords } from "@shared/rewards";
 
 const count = (n: number) => n.toLocaleString("en-US");
 /** The free credits page (web/src/pages/free-credits.tsx). */
@@ -11,7 +11,7 @@ export const FREE_CREDITS_COPY = {
   loadFailed: "Couldn't load this page. Refresh to try again.",
   title: "Get free credits",
   lead: "Invite friends and get your bots out there. Credits keep camel-builder and your bots going after the day's free AI.",
-  earned: (credits: number) => translateText("You've earned {value1} free credits so far.", { value1: String(count(credits)) }),
+  earned: (credits: number) => translateText(`You've earned {value1} ${freeCreditWords(credits)} so far.`, { value1: String(count(credits)) }),
   waiting: (credits: number) => translateText("{value1} more are on the way. We'll add them next month.", { value1: String(count(credits)) }),
   firstBot: "Publish your first bot to start earning.",
   makeBot: "Make a bot",
@@ -21,14 +21,14 @@ export const FREE_CREDITS_COPY = {
   invite: {
     title: "Invite a friend",
     tag: `+${REFERRAL_CREDITS} each`,
-    line: `You each get ${REFERRAL_CREDITS} credits when they make a new camelBot account. You each get ${REWARDS.friend_bot.credits} more when they publish their first bot.`,
+    line: `You each get ${REFERRAL_CREDITS} credits when they make a new camelBot account and send their first message. You each get ${REWARDS.friend_bot.credits} more when they publish their first bot.`,
     friends: (n: number) => translateText("See your friends ({value1})", { value1: String(n) }),
     justLink: "Copy just the link",
   },
   people: {
     title: "Get people using your bots",
     tag: `+${REWARDS.person.credits} a person`,
-    line: `You get ${REWARDS.person.credits} credits the first time someone else runs a command, presses a button or talks to one of your bots. Each person counts once. Try it with friends, or add your bot to another server.`,
+    line: `You get ${REWARDS.person.credits} ${freeCreditWords(REWARDS.person.credits)} the first time someone else runs a command, presses a button or talks to one of your bots. Each person counts once. Try it with friends, or add your bot to another server.`,
     month: (n: number, cap: number) => translateText("People this month: {value1} (up to {value2})", { value1: String(n), value2: String(cap) }),
     full: (date: string) => translateText("That's the most for this month. Your count starts again on {value1}.", { value1: String(date) }),
   },
@@ -59,6 +59,7 @@ export const FREE_CREDITS_COPY = {
     refused: {
       unknown_code: "That code doesn't work. Check the spelling and try again.",
       expired_code: "That code has ended. Look for a new one in the camelAI Discord.",
+      code_monthly: "You already used a code this month. You can use another one next month.",
       already_redeemed: "You've already used this code.",
       code_used_up: "That code has run out. Look for a new one in the camelAI Discord.",
       rewards_blocked: "Your account can't use codes. Use Get help if that looks wrong.",

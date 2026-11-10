@@ -1,11 +1,9 @@
-import { CREATOR_DAILY_CREDITS as DAILY, CREATORS } from "@shared/creators";
-import { creditsOfCostUsd } from "@shared/paywall";
+import { CREATORS } from "@shared/creators";
+import { FREE_TIER } from "@shared/free-tier";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { REWARDS } from "@shared/rewards";
 import { useI18n } from "@/i18n";
 
-/** What everyone else gets a day: production's BUILDER_DAILY_USD and AI_DAILY_USD, $1 each. */
-const EVERYONE = Math.round(creditsOfCostUsd(1));
 
 /** The creator page (web/src/pages/creators.tsx) and the places that lead to it. */
 export const CREATOR_WORDS = {
@@ -13,12 +11,12 @@ export const CREATOR_WORDS = {
   closed: "Creator accounts aren't open yet.",
   removed: { title: "Your creator account has ended", line: "Use Get help if that looks wrong." },
   offer: {
-    title: "Post videos, get 5× the free AI",
+    title: "Post videos, get 5 times the free AI",
     lead: "Post a video about camelBot each week and get much higher limits. You don't need a big following.",
   },
   tiles: [
-    { credits: DAILY, what: "a day for camel-builder", note: `Everyone else gets ${EVERYONE}`, ended: `You get ${EVERYONE} for now` },
-    { credits: DAILY, what: "a day for each bot", note: `Everyone else gets ${EVERYONE}`, ended: `You get ${EVERYONE} for now` },
+    { amount: "5 times the free AI", what: "a day for camel-builder", note: "Includes the free AI on your first two days.", ended: "Your standard free AI applies for now." },
+    { amount: "5 times the free AI", what: "a day for each bot", note: "Resets at midnight UTC.", ended: "Your standard free AI applies for now." },
   ],
   how: {
     title: "How it works",
@@ -38,7 +36,7 @@ export const CREATOR_WORDS = {
     say: { item: "Say camelBot is a Discord bot builder", title: "Say camelBot is a Discord bot builder", line: "Out loud or on screen, in the language you post in." },
     tag: { item: "Tag @usecamelAI", title: "Tag @usecamelAI", line: "In your caption. We're @usecamelAI on TikTok, YouTube, Instagram and X." },
     ad: { item: "#ad or #sponsored", title: "Add #ad or #sponsored", line: "At the start of your caption, so it isn't hidden behind “more”. If the app you post on has a paid partnership label, turn it on too." },
-    code: { item: "Your code in the caption", title: "Put your code in your caption", line: (code: string) => `Use your code, ${code}, or your link. The ready-made caption has both. You earn credits when people sign up with it.` },
+    code: { item: "Your code in the caption", title: "Put your code in your caption", line: (code: string) => `Use your code, ${code}, or your link. The ready-made caption has both. You earn credits when people start building with it.` },
     /** Before approval: the code only works once they're in, and the first video is posted before they apply. */
     later: { tag: "Once you're in", line: "Your code works once we approve you. Your first video doesn't need it." },
     caption: {
@@ -115,7 +113,7 @@ export const CREATOR_WORDS = {
     videoHint: "tiktok.com/@you/video/…",
     code: "Pick your code",
     codeHint: "YOURCODE",
-    codeHelp: (link: string) => `3 to 20 letters and numbers. New people type it, or go to ${link}, and get ${REFERRAL_CREDITS} free credits.`,
+    codeHelp: (link: string) => `3 to 20 letters and numbers. New people type it, or go to ${link}, and get ${REFERRAL_CREDITS} free credits when they send their first message to camel-builder.`,
     codeFree: (code: string) => `${code} is available.`,
     codeTaken: (code: string) => `Someone already has ${code}.`,
     useCode: (code: string) => `Use ${code}`,
@@ -180,7 +178,7 @@ export const CREATOR_WORDS = {
   },
   code: {
     title: "Your code",
-    line: `Only new accounts can use it, in their first ${CREATORS.codeWindowDays} days. They get ${REFERRAL_CREDITS} free credits. They type it on the free credits page, or use your link.`,
+    line: `Only new accounts can use it, in their first ${CREATORS.codeWindowDays} days. They get ${REFERRAL_CREDITS} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.`,
     /** The button's word, as Discord's invite box has it; the full names below are what a screen reader hears. */
     button: "Copy",
     copy: "Copy code",
@@ -193,7 +191,7 @@ export const CREATOR_WORDS = {
     views: "Views of your link",
     signups: "Signed up",
     makers: "Made a bot",
-    invites: `You still earn invite credits too. You get ${REFERRAL_CREDITS} for each person who signs up, for up to 10 people a month. You get ${REWARDS.friend_bot.credits} more when they publish a bot.`,
+    invites: `You still earn invite credits too. You get ${REFERRAL_CREDITS} for each person who starts building, for up to 10 people a month. You get ${REWARDS.friend_bot.credits} more when they publish a bot.`,
   },
   videos: {
     title: "Your videos",
@@ -243,19 +241,19 @@ export const CREATOR_WORDS = {
   /** The card on the free credits page. */
   card: {
     offer: {
-      title: "Post videos, get 5× the free AI",
-      tag: `${DAILY} a day`,
-      line: `Post a video about camelBot each week and get ${DAILY} credits a day for camel-builder and for each bot. You don't need a big following.`,
+      title: "Post videos, get 5 times the free AI",
+      tag: "5 times the free AI",
+      line: `Post a video about camelBot each week and get ${FREE_TIER.creatorMultiplier} times the free AI for camel-builder and each bot. You don't need a big following.`,
       button: "See how it works",
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
     pending: { title: "Your creator application", line: "We're watching your video. camelBot will DM you with the answer.", button: "See my application" },
-    approved: { title: "You're a creator", tag: `${DAILY} a day`, line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`,
+    approved: { title: "You're a creator", tag: "5 times the free AI", line: (code: string, date: string) => `Your code is ${code}. Your higher limits run until ${date}.`,
       held: (code: string) => `Your code is ${code}. We're watching your new video.`, button: "Add a video" },
     ended: { title: "Your creator limits ended", line: "Add a new video. Once we approve it, your higher limits are back on for a week.", button: "Add a video" },
   },
   /** The paywall's one line, in place of the bots' line, for someone who can apply. */
-  paywall: { line: `Make videos? Creators get ${DAILY} free credits a day.`, all: "See how" },
+  paywall: { line: `Make videos? Creators get ${FREE_TIER.creatorMultiplier} times the free AI.`, all: "See how" },
 };
 
 type T = (source: string, values?: Record<string, string | number>) => string;
@@ -270,14 +268,8 @@ function localize(value: unknown, t: T): unknown {
 export function useCreatorCopy() {
   const { t, number } = useI18n();
   const words = localize(CREATOR_WORDS, t) as typeof CREATOR_WORDS;
-  words.tiles = CREATOR_WORDS.tiles.map(tile => ({
-    ...tile,
-    what: t(tile.what),
-    note: t("Everyone else gets {credits}", { credits: number(Math.round(creditsOfCostUsd(1))) }),
-    ended: t("You get {credits} for now", { credits: number(Math.round(creditsOfCostUsd(1))) }),
-  }));
   words.how.steps[2] = t("Once you're in, add a new video each week. We watch each one, and approving it keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
-  words.basics.code.line = code => t("Use your code, {code}, or your link. The ready-made caption has both. You earn credits when people sign up with it.", { code });
+  words.basics.code.line = code => t("Use your code, {code}, or your link. The ready-made caption has both. You earn credits when people start building with it.", { code });
   words.recipe.last.line = code => t("Say camelBot is a Discord bot builder. Then say your code, {code}, or your link.", { code });
   words.basics.caption.live = (code, link) => t("#ad Made with camelBot, the Discord bot builder by @usecamelAI 🐫 Use code {code} for {credits} free credits: {link}", { code, link, credits: number(REFERRAL_CREDITS) });
   words.recipe.script.sayLive = link => t("camelBot is a Discord bot builder. Go to {link} for {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
@@ -285,7 +277,7 @@ export function useCreatorCopy() {
   words.form.platformLabel = n => t("App for profile {n}", { n });
   words.form.handleLabel = n => t("Profile {n}", { n });
   words.form.removeProfile = n => t("Remove profile {n}", { n });
-  words.form.codeHelp = link => t("3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits.", { link, credits: number(REFERRAL_CREDITS) });
+  words.form.codeHelp = link => t("3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits when they send their first message to camel-builder.", { link, credits: number(REFERRAL_CREDITS) });
   words.form.codeFree = code => t("{code} is available.", { code });
   words.form.codeTaken = code => t("Someone already has {code}.", { code });
   words.form.useCode = code => t("Use {code}", { code });
@@ -296,18 +288,18 @@ export function useCreatorCopy() {
   words.profileTaken = (handle, platform, help) => t("Another creator already has @{handle} on {platform}. If it's really yours, tell us with {help}.", { handle, platform, help });
   words.approved.lead = date => t("Your higher limits run until {date}. Add your next video by then to keep them.", { date });
   words.approved.waiting = date => t("Your higher limits run until {date}. We're watching your new video, and camelBot will DM you when we're done.", { date });
-  words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
-  words.numbers.invites = t("You still earn invite credits too. You get {credits} for each person who signs up, for up to 10 people a month. You get {botCredits} more when they publish a bot.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
+  words.code.line = t("Only new accounts can use it, in their first {days} days. They get {credits} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.", { days: number(CREATORS.codeWindowDays), credits: number(REFERRAL_CREDITS) });
+  words.numbers.invites = t("You still earn invite credits too. You get {credits} for each person who starts building, for up to 10 people a month. You get {botCredits} more when they publish a bot.", { credits: number(REFERRAL_CREDITS), botCredits: number(REWARDS.friend_bot.credits) });
   words.videos.line = t("Each approved video keeps your higher limits on for {days} more days.", { days: number(CREATORS.weekDays) });
   words.videos.older = n => t("Show {n} older videos", { n: number(n) });
   words.videos.checkAccount = handle => t("We'll check @{handle} is yours when we watch this one. You can add your next video after that.", { handle });
   words.videos.ask.title = (handle, platform) => t("This video is from @{handle} on {platform}", { handle, platform });
   words.videos.ask.line = code => t("Is that your account too? We'll check when we watch it. Saying your code, {code}, in the video shows it's you.", { code });
-  words.card.offer.tag = t("{credits} a day", { credits: number(DAILY) });
-  words.card.offer.line = t("Post a video about camelBot each week and get {credits} credits a day for camel-builder and for each bot. You don't need a big following.", { credits: number(DAILY) });
-  words.card.approved.tag = t("{credits} a day", { credits: number(DAILY) });
+  words.card.offer.tag = t("5 times the free AI");
+  words.card.offer.line = t("Post a video about camelBot each week and get 5 times the free AI for camel-builder and each bot. You don't need a big following.");
+  words.card.approved.tag = t("5 times the free AI");
   words.card.approved.line = (code, date) => t("Your code is {code}. Your higher limits run until {date}.", { code, date });
   words.card.approved.held = code => t("Your code is {code}. We're watching your new video.", { code });
-  words.paywall.line = t("Make videos? Creators get {credits} free credits a day.", { credits: number(DAILY) });
+  words.paywall.line = t("Make videos? Creators get 5 times the free AI.");
   return words;
 }

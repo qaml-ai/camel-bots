@@ -16,8 +16,8 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
 3. **Review.** The team approves or declines on `/ops` (Creators tab) or with `scripts/ops.ts creator`. Each application
    emails the team, with the applicant's Discord profile. Nothing is approved by itself: approvals are what bound the
    program's cost. A decision can carry a note, the team's own words, which camelBot's DM quotes after its own.
-4. **Limits.** While a creator's limits run, they get $5 of free AI a UTC day (875 credits) for camel-builder and $5 for
-   each bot, 5× everyone's $1.
+4. **Limits.** While a creator's limits run, they get 5 times the free AI for camel-builder and each bot,
+   including the first two UTC days. `src/shared/free-tier.ts` supplies the multiplier and bases.
 5. **Weekly videos.** Approval records the application video and starts 7 days of higher limits. An approved creator
    adds a new video link and it waits for the team, like an application (founder, 2026-11-05: to give feedback each
    week and turn down a video that repeats the last one). Each new video emails the team. Approving it sets the date to
@@ -143,8 +143,8 @@ holds its code.
 - **Typed**, in the free credits page's code box (`POST /api/rewards/redeem`). It works for 14 days after the account was
   made, once, on an account with no referral. It is a normal referral claim from there.
 
-The viewer gets the invite's 100 credits. The creator keeps the normal invite rewards: 100 per sign-up (10 a month) and
-50 per published bot (no cap). Otherwise their old invite link would pay better than their code. Their `/api/referrals`
+The viewer gets the invite's 25 credits when they send their first builder message. The creator keeps the normal
+invite rewards: 25 per friend who starts building (10 a month) and 25 per published bot (no cap). Otherwise their old invite link would pay better than their code. Their `/api/referrals`
 link becomes the code's. The old link still works.
 
 ## What it costs and what limits it
@@ -152,7 +152,7 @@ link becomes the code's. The old link still works.
 | Limit | Value | Why this number |
 |---|---|---|
 | Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02. Soft: anyone can apply at `/creators` |
-| Creator free AI | $5 a day for camel-builder, $5 for each bot | 5× is felt at once and rarely reached. With $50 and $5 limits, the heaviest person in 14 days used $39 in all ($2.80 a day) |
+| Creator free AI | 5 times the free AI for camel-builder and each bot, including first days | The multiplier follows the current base amounts; never lowers a team-set budget |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
 | Ending DM (`endingNoticeDays`) | 2 days before, every 15-minute round | Time to post the next video. Not sent while one waits |
 | Profiles (`maxProfiles` on applications) | 1 to 3 when applying; no cap after approval | Each later profile comes with a video for the team to review; one video waits at a time |
@@ -217,7 +217,8 @@ leaves a retry mark. A round (every 15 minutes, lease `credits:creators`) posts 
 Between rounds, a check every minute (on the same lease) ends the limits and role of anyone past their date or removed,
 and sends the ended DM, so neither outlasts the date by more than a minute. A new video turns them back on at once.
 `EndUserCredits.applyAllowances(owner)` is the one place a person's allowances are written. It reads `users.ai_daily_usd`
-and the creator row and sends both buckets, so a team-set budget above $5 stays and one below it waits underneath.
+and the creator row and sends both buckets, so a team-set budget above the multiplied free amount stays and one below it waits underneath.
+The five-minute `credits:free-tier` round also reconciles the first-days change and missed writes (docs/credits-handoff.md).
 
 ## Operations
 

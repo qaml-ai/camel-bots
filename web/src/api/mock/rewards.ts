@@ -12,9 +12,9 @@ export function mockRewards(state: MockState, search: string): Rewards {
   const now = new Date(), empty = !enabled || !live || mode === "empty";
   const people = empty ? 0 : mode === "cap" ? REWARDS.person.cap : 37;
   const servers = empty ? 0 : mode === "cap" ? REWARDS.server.cap : 2;
-  const waiting = !empty && mode === "waiting" ? 70 : 0;
-  const paidPeople = people * REWARDS.person.credits - (waiting ? 20 : 0);
-  const paidServers = servers * REWARDS.server.credits - (waiting ? 50 : 0);
+  const waiting = !empty && mode === "waiting" ? 7 : 0;
+  const paidPeople = people * REWARDS.person.credits - (waiting ? 2 : 0);
+  const paidServers = servers * REWARDS.server.credits - (waiting ? 5 : 0);
   const codeCredits = (state.redeemedCodes?.length ?? 0) * REWARDS.code.credits;
   return { enabled, live, totalCredits: paidPeople + paidServers + codeCredits, waitingCredits: waiting,
     resetsOn: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10),
@@ -35,8 +35,11 @@ export function mockRedeemCode(state: MockState, input: string) {
     state.creatorReferred = true; save(state); return { credits: REFERRAL_CREDITS, waiting: false };
   }
   if (code === "USED" || state.redeemedCodes?.includes(code)) throw new ApiError(409, "already_redeemed", "Code already redeemed.");
-  if (code !== "CAMEL50") throw new ApiError(404, "unknown_code", "Code not found.");
+  if (!["CAMEL50", "CAMEL25"].includes(code)) throw new ApiError(404, "unknown_code", "Code not found.");
+  const month = new Date().toISOString().slice(0, 7);
+  if (state.redeemedCodeMonth === month) throw new ApiError(409, "code_monthly", "You already used a code this month. You can use another one next month.");
   (state.redeemedCodes ??= []).push(code);
+  state.redeemedCodeMonth = month;
   save(state);
   return { credits: REWARDS.code.credits, waiting: false };
 }

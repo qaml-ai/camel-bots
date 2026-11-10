@@ -78,6 +78,7 @@ export interface MockState {
   referralsMode?: string;
   rewardsMode?: string;
   redeemedCodes?: string[];
+  redeemedCodeMonth?: string;
   bots: MockBot[];
   installed: string[];
   seq: number;

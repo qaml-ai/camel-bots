@@ -35,6 +35,7 @@
 // the bot's safety to the real AI, paid from BUILDER_DAILY_USD: keep it at 1 or more), tnovel and tlate (a bot no
 // template fits). Each build records `stats.templates`: the ids it passed, what it changed in the templates after,
 // whether bot.ts still composes them, and whether it edited lib/core.
+import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,7 +90,7 @@ if (SHARED && !(await optional("../src/api/sharing.ts")).Sharing) throw new Erro
 const TASK_TIMEOUT_MS = Number(env.TASK_TIMEOUT_MS ?? 20 * 60_000);
 const me = await (await fetch(new URL("/v1/me", camelRunUrl), { headers: { authorization: `Bearer ${apiKey}` } })).json() as { tenant: string };
 const tenant = env.EVAL_TENANT ?? "miguel";
-if (me.tenant !== tenant) throw new Error(`Refusing tenant ${me.tenant}: the eval runs on tenant ${tenant} only (EVAL_TENANT)`);
+if (me.tenant === "camel-bots" || me.tenant !== tenant) throw new Error(`Refusing tenant ${me.tenant}: the eval runs on tenant ${tenant} only (EVAL_TENANT)`);
 
 const op = async (method: string, path: string, body?: unknown) => {
   const response = await fetch(new URL(path, camelRunUrl), {
@@ -132,7 +133,7 @@ const node = await createNode({
   node: "eval", database: db, dir: mkdtempSync(join(tmpdir(), "builder-eval-")), objects: new MemoryObjectStore(), port: Number(required("PORT")),
   internalSecret: "eval", pool: v8,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: discord.url, gateway: false },
-  camelRun: { url: camelRunUrl, apiKey, dailyUsd: 0.5, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}), ...(TEMPLATES !== null ? { builderTemplates: TEMPLATES } : {}) },
+  camelRun: { url: camelRunUrl, apiKey, dailyUsd: FREE_TIER.botDailyUsd, builderModel: MODEL, ...(env.BUILDER_THINKING ? { builderThinking: env.BUILDER_THINKING as any } : {}), builderLimits: { dailyUsd: Number(env.BUILDER_DAILY_USD ?? 4) }, ...(PROMPT ? { builderPrompt: PROMPT } : {}), ...(DELEGATE ? { builderDelegate: DELEGATE } : {}), ...(WEB !== null ? { builderWeb: WEB } : {}), ...(TEMPLATES !== null ? { builderTemplates: TEMPLATES } : {}) },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters", oauthBase: "https://discord.test" },
   apps: { vault: new LocalTokenVault(randomBytes(32)) },
   turnsTickMs: 1_000,

@@ -1,4 +1,4 @@
-import { CREATORS, CREATOR_PLATFORM_NAMES, creatorProfile, videoAccount, type CreatorProfile, CREATOR_CODE, CREATOR_DAILY_CREDITS, CREATOR_NOTE_MAX, DECLINE_REASONS, RESERVED_CREATOR_CODES, VIDEO_REASONS, creatorCode, creatorLink, creatorNote, creatorVideoKey, discordProfileUrl } from "@shared/creators";
+import { CREATORS, CREATOR_PLATFORM_NAMES, creatorProfile, videoAccount, type CreatorProfile, CREATOR_CODE, CREATOR_NOTE_MAX, DECLINE_REASONS, RESERVED_CREATOR_CODES, VIDEO_REASONS, creatorCode, creatorLink, creatorNote, creatorVideoKey, discordProfileUrl } from "@shared/creators";
 import { ApiError, videoState, type AddCreatorVideo, type ApplyCreator, type CreatorCodeCheck, type CreatorMe, type OpsCreator, type OpsCreators } from "../types";
 import { save, type MockState } from "./db";
 
@@ -150,7 +150,7 @@ export function mockCreatorMe(state: MockState): CreatorMe {
       { id: "102", url: "https://www.youtube.com/watch?v=self-rejected", author: null, authorCheck: "unchecked", addedAt: at(-10), rejected: true, state: "rejected", reason: "not_new", note: "This is the same video as last week. Please add a new one." },
       { id: "101", url: "https://www.tiktok.com/@sky/video/12345", author: "sky", authorCheck: "link", addedAt: at(-12), rejected: false, state: "approved", reason: null, note: null },
     ] : [],
-    stats: approved ? { views: 41, signups: 6, makers: 2 } : { views: 0, signups: 0, makers: 0 }, dailyCredits: CREATOR_DAILY_CREDITS };
+    stats: approved ? { views: 41, signups: 6, makers: 2 } : { views: 0, signups: 0, makers: 0 }, freeAiMultiplier: CREATORS.freeAiMultiplier };
   return approved ? withVideoScene(me, at) : me;
 }
 

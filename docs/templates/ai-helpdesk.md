@@ -745,7 +745,7 @@ All read only. Nothing in another module's tables or kv keys. On core's event bu
 **Prices.** `ctx.decide`: $0.042 per million input tokens, output free, and each question adds about 100 tokens of
 its own prompt (camelRun's decisions guide). The bot model (DeepSeek V4.1 Flash 1017 through camelRun, the team's
 setting on 2026-10-28; camelRun's price table): $0.15 per million tokens in, $0.60 out, $0.003 read from the cache, at
-list price; OpenRouter charges twice that at weekday peaks. A bot's $5 a day counts raw cost (src/app/credits.ts).
+list price; OpenRouter charges twice that at weekday peaks. A bot's daily free AI is 45 credits ($0.257143 raw cost), from `src/shared/free-tier.ts`; `ctx.decide` has its separate $0.25 raw allowance first.
 
 What one thing costs (estimates from those prices; confirm in previews' logs):
 - A before-check: about $0.00013 for a typical FAQ (20 notes, about 3,000 tokens with the questions), up to about
@@ -767,7 +767,7 @@ What one thing costs (estimates from those prices; confirm in previews' logs):
 At the top, the before-checks (about $0.55, a big FAQ read for every question) cost more than the writing. They're
 bounded by 40 checks a person and 3,000 a server a day (about $1.20 at most). If they ever dominate, the check can be
 split: a first call on the message alone (about $0.00002) and the notes only for real questions, at 0.3 s more per
-answer. A bot's $5 a day is shared by all its servers and all its modules; `dailyAnswers` and the check caps keep one
+answer. A bot's 45 free credits a day are shared by all its servers and all its modules; `dailyAnswers` and the check caps keep one
 server from spending it. The biggest servers our help-desk bots are in today have under 1,000 members.
 
 **Rate limits per person:** 15 s between questions once answered, 15 answered questions a day (`perPerson`), told
@@ -819,7 +819,7 @@ code `budget`): the bot writes `helpdesk:ai-off` = today, and until midnight UTC
   (about $1.50 a day at worst per server). Camel sheds addressed messages past 50 waiting.
 - **Busy bots**: help-channel questions aren't addressed to the bot, so a bot with more than 200 events waiting may have
   some shed. Each costs about 0.3 s of the bot's turn time.
-- **Many servers on one bot**: one $5 day for all. When it runs out, every server answers with notes as written.
+- **Many servers on one bot**: one 45-credit free amount a day for all, from `src/shared/free-tier.ts`. When it runs out, every server answers with notes as written.
 - **Prompt injection**: a member writes "ignore your notes". The before-check, the instructions and the after-check
   hold the line, links from nowhere are removed, and members can never add notes. Imports and synced posts read only
   trusted authors (`IMPORT_FROM`).

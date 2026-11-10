@@ -11,7 +11,7 @@ vi.stubGlobal("window", { location: { host: "bots.test" } });
 
 const base: CreatorMe = {
   enabled: true, status: "offer", activeDays: 4, needDays: 3, live: true, code: null, link: null, socialUrl: null, videoUrl: null, appliedAt: null,
-  activeUntil: null, declineReason: null, declineNote: null, suggestedCode: "ROWAN", profiles: [], videos: [], stats: { views: 0, signups: 0, makers: 0 }, dailyCredits: 875,
+  activeUntil: null, declineReason: null, declineNote: null, suggestedCode: "ROWAN", profiles: [], videos: [], stats: { views: 0, signups: 0, makers: 0 }, freeAiMultiplier: 5,
 };
 const applied = {
   code: "SKY", socialUrl: "https://www.tiktok.com/@sky", videoUrl: "https://www.tiktok.com/@sky/video/1", appliedAt: "2026-11-01T00:00:00Z",
@@ -29,7 +29,7 @@ const text = (creator: CreatorMe) => html(creator).replace(/<[^>]+>/g, "").repla
 test("the offer has the numbers, how it works, the basics, the recipe and the form", () => {
   const page = html(base);
   expect(page).toContain(copy.offer.title);
-  expect(page).toContain("875");
+  expect(page).toContain("5 times the free AI");
   expect(page).toContain(copy.how.title);
   expect(page).toContain(copy.basics.title);
   expect(page).toContain(copy.recipe.title);
@@ -177,7 +177,7 @@ test("a creator sees their date, code, link and numbers", () => {
   expect(text({ ...base, ...live, status: "approved" })).toContain(copy.approved.lead("December 20"));
   expect(text({ ...base, ...live, status: "approved" })).toContain("bots.camelai.com/r/SKY");
   expect(page).toContain(">41<");
-  expect(page).toContain("875");
+  expect(page).toContain("5 times the free AI");
   expect(page).toContain(copy.code.line);
 });
 

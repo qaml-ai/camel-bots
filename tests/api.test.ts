@@ -1,4 +1,5 @@
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
+import { REWARDS } from "../src/shared/rewards.ts";
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
 import { test, after } from "node:test";
 import { Agents } from "@camelai/run";
@@ -267,7 +268,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await call(null, "GET", "/api/rewards")).status, 401);
   const rewards = (await call(ana, "GET", "/api/rewards")).body;
   assert.equal(rewards.enabled, true); assert.equal(rewards.live, false);
-  assert.equal(rewards.people.credits, 10); assert.equal(rewards.servers.minMembers, 10);
+  assert.equal(rewards.people.credits, REWARDS.person.credits); assert.equal(rewards.servers.minMembers, 10);
   node.rewards.options.mode = "team"; node.rewards.options.team = [USERS.ana.id];
   assert.equal((await call(bo, "GET", "/api/rewards")).body.enabled, false);
   assert.equal((await call(bo, "GET", "/api/me")).body.rewards, undefined);
