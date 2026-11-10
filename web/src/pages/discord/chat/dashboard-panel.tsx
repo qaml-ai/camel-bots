@@ -20,7 +20,7 @@ import { usePageSource } from "../bot/page/use-page";
 import { hiddenFrom, ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
 import { tookDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
 import {
-  brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, ideaAsk, isGeneratedPage, keepSeen, keepSide,
+  brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, ideaAsk, keepSeen, keepSide, onlyGenerated,
   pageChanges, seenOf, sideOf, suggestAsk, type Fix, type PageChange, type Shows, type Side,
 } from "./dashboard-side";
 import type { PageButton } from "./turn-pages";
@@ -183,14 +183,14 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
   const unseen = open || !known ? [] : changedPages(seen, known);
 
   // A bot with only the Settings page it was given: its files say whether it has a page of its own yet.
-  const lone = pages?.length === 1 && pages[0]!.id === "index" && !!view?.data && isGeneratedPage(view.data.tree);
+  const lone = onlyGenerated(pages);
   const files = useQuery({ queryKey: [...keys.bot(bot.id), "files"], queryFn: () => api.files(bot.id), enabled: open && lone, refetchOnWindowFocus: false });
 
   const shows: Shows = dashboardShows({
     working,
     check,
     pages: { data: pages, error: list.error ? pageErrorOf(list.error) : null },
-    view: { data: view?.data, error: view?.error ? pageErrorOf(view.error) : null },
+    view: { error: view?.error ? pageErrorOf(view.error) : null },
     files: files.data,
   }, t);
   // A start with no setting to show either: the start card stands alone, so "nothing here yet" is said once. These are

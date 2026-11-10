@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { resolveValue, type PageTree } from "@shared/pages";
 import { api } from "@/api";
 import { keys } from "@/api/queries";
-import { pageErrorOf, type BotPageView, type PageError, type PageScope } from "@/api/pages";
+import { pageErrorOf, viewedAs, type BotPageView, type PageError, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
 import { errorHeadline, type DataState, type PageHost } from "./host";
 
@@ -37,7 +37,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   const { tree, version, config } = view;
   const { guild, preview } = scope;
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
-  const as = scope.as && scope.as !== "owner" ? scope.as : undefined;
+  const as = viewedAs(scope.as);
   const { isOwner, renderSettings, reload, reportMissing } = extra;
 
   const useData = useCallback((indexes: readonly number[]) => {

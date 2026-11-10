@@ -1,6 +1,6 @@
 import { PAGE_LIMITS, isPageNode, resolvePath, resolveValue, type PageNode, type PageTree, type PageValue } from "@shared/pages";
 import type { BotFile, CheckResult } from "@/api";
-import type { BotPageSummary, BotPageView, PageError } from "@/api/pages";
+import type { BotPageSummary, PageError } from "@/api/pages";
 import { keyPath } from "../bot/page/format";
 import { describeValue } from "../bot/page/host";
 
@@ -106,20 +106,16 @@ export function pageChanges(pages: readonly BotPageSummary[]): PageChange[] | nu
 const PAGE_FILE = /^ui\/[a-z][a-z0-9-]{0,31}\.tsx$/;
 export const hasPageFile = (files: readonly Pick<BotFile, "path">[]): boolean => files.some((file) => PAGE_FILE.test(file.path));
 
-/** The page a bot with no page file gets: "Settings", with only its settings on it (src/api/pages.ts). */
-export function isGeneratedPage(tree: PageTree): boolean {
-  const children = tree.root.c ?? [];
-  const only = children[0];
-  return tree.id === "index" && children.length === 1 && !!only && isPageNode(only) && only.t === "Settings" && !only.p?.fields;
-}
+/** A list of one page, the Settings page a bot with no page file is given. The list says so itself (`generated`). */
+export const onlyGenerated = (pages: readonly BotPageSummary[] | undefined): boolean => pages?.length === 1 && pages[0]!.generated === true;
 
 /**
  * A bot whose dashboard has no pages of its own yet. The list is never empty (a bot without a page file gets the
  * generated Settings page), so it is told by the files: none under `ui/`. The file list is the saved code and the
  * pages are the draft's, which can be ahead of it, so the draft has to agree: one page, the generated one.
  */
-export function startsEmpty(files: readonly Pick<BotFile, "path">[] | undefined, pages: readonly BotPageSummary[], view: Pick<BotPageView, "tree"> | undefined): boolean {
-  return !!files && !hasPageFile(files) && pages.length === 1 && pages[0]!.id === "index" && !!view && isGeneratedPage(view.tree);
+export function startsEmpty(files: readonly Pick<BotFile, "path">[] | undefined, pages: readonly BotPageSummary[]): boolean {
+  return !!files && !hasPageFile(files) && onlyGenerated(pages);
 }
 
 export type Shows =
@@ -147,7 +143,7 @@ export function dashboardShows(input: {
   working: boolean;
   check: Pick<CheckResult, "ok" | "problems"> | undefined;
   pages: { data: readonly BotPageSummary[] | undefined; error: PageError | null };
-  view: { data: Pick<BotPageView, "tree"> | undefined; error: PageError | null };
+  view: { error: PageError | null };
   files: readonly Pick<BotFile, "path">[] | undefined;
 }, t: Translate): Shows {
   const { working, check, pages, view, files } = input;
@@ -156,7 +152,7 @@ export function dashboardShows(input: {
     const said = check && !check.ok ? problemLines(check, t) : [];
     return { kind: "broken", details: said.length ? said : refused.message ? [refused.message] : [] };
   }
-  if (pages.data) return { kind: "pages", start: startsEmpty(files, pages.data, view.data) };
+  if (pages.data) return { kind: "pages", start: startsEmpty(files, pages.data) };
   if (pages.error && !refused) return { kind: "failed" };
   return { kind: "loading" };
 }

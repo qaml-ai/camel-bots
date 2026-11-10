@@ -19,6 +19,8 @@ export interface PageScope {
 }
 /** Who the owner looks at their preview as. "owner" is the same as leaving it out. */
 export type PageAs = "owner" | "admin" | "member";
+/** `as` the way it is sent and kept in the cache: left out for the owner's own view. The one place that says so. */
+export const viewedAs = (as?: PageAs): Exclude<PageAs, "owner"> | undefined => (as && as !== "owner" ? as : undefined);
 
 /**
  * `GET /api/bots/:id/pages`: the pages this viewer can open. `generated` is on the Settings page made from the bot's

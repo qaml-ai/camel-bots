@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { botPageSummarySchema } from "./pages";
+import { botPageSummarySchema, viewedAs } from "./pages";
 import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
@@ -57,6 +57,10 @@ it("reads a bot's list of pages from a node older than this page (a deploy runs 
   expect(botPageSummarySchema.array().parse(older)).toEqual(older);
   // Something else in their place is still refused.
   expect(botPageSummarySchema.safeParse({ id: "index", title: "Leaderboard", access: "everyone" }).success).toBe(false);
+});
+
+it("leaves `as` out for the owner's own view: the one rule for what is sent and what the cache keeps", () => {
+  expect([viewedAs(), viewedAs("owner"), viewedAs("admin"), viewedAs("member")]).toEqual([undefined, undefined, "admin", "member"]);
 });
 
 it("reads versions, events and logs", () => {

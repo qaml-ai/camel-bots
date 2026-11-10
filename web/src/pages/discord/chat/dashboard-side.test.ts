@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PageError } from "@/api/pages";
 import {
   type Fix, type Translate, addPageStart, brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, fixWords,
-  hasPageFile, ideaAsk, isGeneratedPage, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
+  hasPageFile, ideaAsk, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
 } from "./dashboard-side";
 
 const t: Translate = (source, values = {}) => source.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ""));
@@ -17,7 +17,6 @@ const tree = (id: string, children: PageNode["c"], data: string[] = [], sourceHa
   v: 1, id, title: { lit: id }, access: "member", refresh: "live", data: data.map((name) => ({ name, args: {} })), methods: [], configKeys: [], sourceHash,
   root: { t: "Page", p: { title: { lit: id } }, c: children },
 } as PageTree);
-const generated = tree("index", [{ t: "Settings" }]);
 const refused: PageError = { status: 400, code: "invalid_request", message: "Fix the draft before opening its preview" };
 const down: PageError = { status: 502, code: "unavailable", message: "Try again" };
 
@@ -95,7 +94,7 @@ describe("what the Dashboard side shows", () => {
     expect(dashboardShows({ working: false, check, pages: { data: undefined, error: refused }, view: none, files: undefined }, t))
       .toEqual({ kind: "broken", details: ["ui/index.tsx, line 12. Unexpected token", "bot.ts. No default export", "Too big"] });
     // The check reads the saved code, which can be fine while the draft is not: the preview's own words then.
-    expect(dashboardShows({ working: false, check: { ok: true, problems: [] }, pages: { data: pages, error: null }, view: { data: undefined, error: refused }, files: undefined }, t))
+    expect(dashboardShows({ working: false, check: { ok: true, problems: [] }, pages: { data: pages, error: null }, view: { error: refused }, files: undefined }, t))
       .toEqual({ kind: "broken", details: ["Fix the draft before opening its preview"] });
   });
 
@@ -107,7 +106,7 @@ describe("what the Dashboard side shows", () => {
   });
 
   it("waits for camel-builder to finish before saying a draft is broken", () => {
-    expect(dashboardShows({ working: true, check: undefined, pages: { data: pages, error: null }, view: { data: undefined, error: refused }, files: undefined }, t)).toEqual({ kind: "pages", start: false });
+    expect(dashboardShows({ working: true, check: undefined, pages: { data: pages, error: null }, view: { error: refused }, files: undefined }, t)).toEqual({ kind: "pages", start: false });
     expect(dashboardShows({ working: true, check: undefined, pages: { data: undefined, error: refused }, view: none, files: undefined }, t)).toEqual({ kind: "loading" });
   });
 
@@ -116,21 +115,18 @@ describe("what the Dashboard side shows", () => {
   });
 
   it("starts a bot with no page file on the start card, once its files and its one generated page are here", () => {
-    const only = [{ id: "index", title: "Settings" }];
+    // The list says itself which page is the one made from the bot's settings.
+    const only = [{ id: "index", title: "Settings", generated: true }];
     const files = [{ path: "bot.ts" }, { path: "ui/shared/card.tsx" }];
     expect(hasPageFile(files)).toBe(false);
     expect(hasPageFile([{ path: "ui/shop.tsx" }])).toBe(true);
-    expect(isGeneratedPage(generated)).toBe(true);
-    expect(isGeneratedPage(tree("index", [{ t: "Settings", p: { fields: { lit: ["a"] } } }]))).toBe(false);
-    expect(isGeneratedPage(tree("index", [{ t: "Text", c: [{ lit: "Hi" }] }, { t: "Settings" }]))).toBe(false);
-    expect(startsEmpty(files, only, { tree: generated })).toBe(true);
-    expect(startsEmpty(undefined, only, { tree: generated })).toBe(false);
-    expect(startsEmpty(files, only, undefined)).toBe(false);
+    expect(startsEmpty(files, only)).toBe(true);
+    expect(startsEmpty(undefined, only)).toBe(false);
     // The draft is ahead of the saved files: it has a page of its own already.
-    expect(startsEmpty(files, only, { tree: tree("index", [{ t: "Text", c: [{ lit: "Hi" }] }]) })).toBe(false);
-    expect(startsEmpty(files, [...only, { id: "shop", title: "Shop" }], { tree: generated })).toBe(false);
-    expect(startsEmpty([{ path: "ui/index.tsx" }], only, { tree: generated })).toBe(false);
-    expect(dashboardShows({ working: false, check: { ok: true, problems: [] }, pages: { data: only, error: null }, view: { data: { tree: generated }, error: null }, files }, t)).toEqual({ kind: "pages", start: true });
+    expect(startsEmpty(files, [{ id: "index", title: "Home" }])).toBe(false);
+    expect(startsEmpty(files, [...only, { id: "shop", title: "Shop" }])).toBe(false);
+    expect(startsEmpty([{ path: "ui/index.tsx" }], only)).toBe(false);
+    expect(dashboardShows({ working: false, check: { ok: true, problems: [] }, pages: { data: only, error: null }, view: none, files }, t)).toEqual({ kind: "pages", start: true });
   });
 });
 
