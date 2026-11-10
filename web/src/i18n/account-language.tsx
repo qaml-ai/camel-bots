@@ -23,20 +23,20 @@ export function AccountLanguage({ children }: { children: ReactNode }) {
   });
   useEffect(() => {
     if (!me) {
-      if (me === null) trackLanguageSave(Promise.resolve());
+      if (me === null) trackLanguageSave(() => Promise.resolve());
       return;
     }
     // An older API node during a rolling deploy cannot save this field yet.
     if (me.preferredLocale === undefined) {
-      trackLanguageSave(Promise.resolve());
+      trackLanguageSave(() => Promise.resolve());
       return;
     }
     if (requestedLocale) {
       const key = `${me.id}:${requestedLocale}:${preferenceRevision}`;
       if (attempted.current === key) return;
       attempted.current = key;
-      if (me.preferredLocale !== requestedLocale || save.isPending) trackLanguageSave(save.mutateAsync(requestedLocale));
-      else trackLanguageSave(Promise.resolve());
+      if (me.preferredLocale !== requestedLocale || save.isPending) trackLanguageSave(() => save.mutateAsync(requestedLocale));
+      else trackLanguageSave(() => Promise.resolve());
     } else {
       const preferred = validLocale(me.preferredLocale);
       if (preferred && preferred !== locale) accountLocale(preferred);
