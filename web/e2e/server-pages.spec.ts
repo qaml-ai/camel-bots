@@ -29,7 +29,12 @@ test("a manager opens another owner's member page with fixed server context and 
   await expect(dialog.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("Greeting", { exact: true })).toHaveValue("Hello Dice Goblins");
   await expect(dialog.getByRole("button", { name: "Reset Greeting", exact: true })).toBeVisible();
-  await dialog.getByLabel("Page", { exact: true }).selectOption("tickets");
+  // The page picker is the dashboard's own drop-down, with the open page's title on it.
+  const picker = dialog.getByRole("combobox", { name: "Page", exact: true });
+  await expect(picker).toHaveText("Leaderboard");
+  await picker.click();
+  await page.getByRole("option", { name: "Tickets", exact: true }).click();
+  await expect(picker).toHaveText("Tickets");
   await expect(dialog.getByRole("heading", { name: "Tickets", exact: true })).toBeVisible();
 });
 
