@@ -63,6 +63,10 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
     card, `postCard` in `cases.ts` adds `pingLine` to removal cards too.
 12. **The founder's decisions**: `GENTLE`, `MINORS_DELETE_AT_ONCE` and `PINGS_START_WITH_OWNER` at the top of
     `config.ts`, one line each.
+13. **A staff action from somewhere else** (another command, a page): call its plain function, listed at the top of
+    `staff.ts`. Each takes the server, the person acting and ids, checks that person itself (staff, their own Discord
+    permission, the roles, camel's cap) and returns done or the refusal a card gives. Don't write to the tables
+    around them.
 
 ## camel's limits
 

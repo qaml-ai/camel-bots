@@ -4,12 +4,11 @@
 import type { Manifest, Modal } from "camel-bots";
 import { defineModule, idParts, privately } from "../core/index.ts";
 import { ROLE_PINGS } from "./config.ts";
-import { CARD, RESPONSES } from "./copy.ts";
+import { RESPONSES } from "./copy.ts";
 import { SETTINGS } from "./settings.ts";
 import { MIGRATIONS } from "./store.ts";
 import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
-import { mayPress } from "./exempt.ts";
 import { queueStepAgain, runJob } from "./respond.ts";
 import { cardButton, deleteHeld } from "./buttons.ts";
 import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
@@ -17,12 +16,13 @@ import { COMMANDS, command, recordStaffAction } from "./commands.ts";
 import { rulesClick } from "./rules.ts";
 import { setupClick } from "./setup.ts";
 import { editCard, onJoin, onRaidEnded, onRaidStarted, raidBanJob, raidButton, renewHolds } from "./raid.ts";
-import { postIntro, postSummary, slash } from "./cases.ts";
+import { postIntro, postSummary } from "./cases.ts";
 import { panelText } from "./status.ts";
 import { sweep } from "./sweep.ts";
 import { removeMember, auditReason } from "./act.ts";
 import { activeStrikes } from "./strikes.ts";
 
+const UNUSED = "This button isn't used any more.";
 const reason = { id: "reason", label: "Reason (they'll see it)", style: "short", required: false, max: 300 } as const;
 const MODALS: Record<string, Modal> = {
   "moderation-timeout": { title: "Time out this member", fields: [
@@ -65,7 +65,8 @@ export default defineModule({
   description: "The server's rules, cards for staff with Undo and Ban, strikes, appeals and raid protection.",
   migrations: MIGRATIONS,
   settings: SETTINGS,
-  // Staff buttons check mayPress (exempt.ts); "today" and the summary's times follow the server's time zone.
+  // Staff buttons check mayPress (exempt.ts; staff.ts for the actions that are plain functions); "today" and the
+  // summary's times follow the server's time zone.
   staff: true,
   timezone: true,
   manifest: MANIFEST,
@@ -90,13 +91,15 @@ export default defineModule({
     if (!event.guild) return;
     if (area === "setup") return setupClick(event, ctx, core, parts);
     if (area === "rules") return rulesClick(event, ctx, core, parts);
-    if (area === "raid" || area === "acc" || area === "keep" || area === "noappeal") {
-      if (!(await mayPress(ctx, core, event.guild, event.user.id))) return void (await ctx.reply(privately(CARD.notStaff(slash(core, "setup")))));
-      if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
-      if (area === "noappeal") return stopAppeals(event, ctx, first);
-      return answerAppeal(event, ctx, core, area === "acc", Number(first));
+    if (area === "raid") return raidButton(event, ctx, core, first, Number(second));
+    // An appeal's Accept, Keep it and Stop their appeals: plain functions, which check the presser themselves.
+    if (area === "acc" || area === "keep" || area === "noappeal") {
+      const by = { id: event.user.id, name: event.user.name };
+      const result = area === "noappeal" ? await stopAppeals(ctx, core, event.guild, by, first)
+        : await answerAppeal(ctx, core, event.guild, by, Number(first), area === "acc", event.fields?.note ?? "", event.message?.id ?? "");
+      return void (await ctx.reply(privately(result.text || UNUSED)));
     }
-    if (!(await cardButton(event, ctx, core, parts))) await ctx.reply(privately("This button isn't used any more."));
+    if (!(await cardButton(event, ctx, core, parts))) await ctx.reply(privately(UNUSED));
   },
 
   async timer(timer, ctx, core) {

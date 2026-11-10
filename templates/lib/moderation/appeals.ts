@@ -3,7 +3,8 @@
 // shared server. A member still in the server (a strike or a timeout) gets a ticket when the Tickets module is in the
 // bot (`tickets:open`, with Accept and Keep it on its row); otherwise, and always for kicks and bans, staff get an
 // appeal card. A kicked or banned member sees the answer with Check my appeal on their DM. Moderators are never named
-// to the member.
+// to the member. Answering an appeal and stopping a member's appeals are plain functions (answerAppeal, stopAppeals:
+// see staff.ts), which take no Discord event.
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
 import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
@@ -14,6 +15,7 @@ import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
+import { formText, isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; answer?: "accepted" | "kept"; note?: string; unbanned?: boolean }
 
@@ -107,25 +109,43 @@ async function postAppealCard(ctx: Ctx, core: ModCore, server: Server, settings:
   if (sent.ok) await setCaseNotes(ctx, server.guild, c.case_id, { ...((c.notes ? JSON.parse(c.notes) : {}) as CardNotes), appealCard: sent.id, appealChannel: channel });
 }
 
-/** Accept or Keep it, submitted (staff checked by the caller): undo or keep, tell them, and close the ticket. */
-export async function answerAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, accept: boolean, caseId: number): Promise<void> {
-  const guild = event.guild!;
+/** An appeal card, answered: grey, who answered and what the member was told, and no buttons. */
+const answeredCard = (c: Case, accept: boolean, line: string) => ({ embeds: [{ title: `${accept ? CARD.handled.accepted : CARD.handled.kept} Appeal · case ${c.case_id} · ${c.user_name}`, color: COLORS.muted, description: line }], components: [] });
+
+/**
+ * The staff's appeal card drawn answered, from where its case says it is: for an answer that didn't come from the
+ * card, so has no press to go by. Quiet when the card is gone; nothing to draw when the appeal went to a ticket.
+ */
+async function markAppealCard(ctx: Ctx, c: Case, accept: boolean, line: string): Promise<void> {
+  const notes = JSON.parse(c.notes || "{}") as Partial<CardNotes>;
+  if (!notes.appealCard) return;
+  try { await ctx.discord.edit(notes.appealCard, answeredCard(c, accept, line), notes.appealChannel || undefined); }
+  catch (error) { console.log(`[moderation] couldn't edit appeal card ${notes.appealCard}: ${(error as Error).message}`); }
+}
+
+/**
+ * Answer an appeal, Accept or Keep it: undo or keep, tell them (with `note`, a few words for them), and close the
+ * ticket. `pressed`: the message the answer's button was on, an appeal card or a ticket's row; without one (no press
+ * asked), the appeal card kept on the case is drawn answered.
+ */
+export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: Actor, caseId: number, accept: boolean, words = "", pressed?: string): Promise<Result> {
+  const stop = await notStaff(ctx, core, guild, by.id);
+  if (stop) return stop;
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const c = await getCase(ctx, guild, caseId);
   const appeal = c && appealOf(c);
-  if (!c || !appeal) return void (await ctx.reply(privately("That appeal is gone.")));
-  if (appeal.answer) return void (await ctx.reply(privately(CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"))));
-  const by = { id: event.user.id, name: event.user.name };
-  const note = (event.fields?.note ?? "").trim();
+  if (!c || !appeal) return refuse("gone", "That appeal is gone.");
+  if (appeal.answer) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
+  const note = formText(words, 500);
   // Unbanning takes the answerer's own Ban Members, as the card's Ban does.
-  if (accept && c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return void (await ctx.reply(privately(REPLY.noPermission("Ban Members", "unban"))));
+  if (accept && c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   let done: Awaited<ReturnType<typeof undo>> = null;
   if (accept) {
     const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);
     const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : c.kind === "timeout" ? await timeoutMember(ctx, guild, who, 0, reason) : null;
     // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again.
-    if (refused && refused.why !== "gone") return void (await ctx.reply(privately(refusedWords(refused, "Press Accept again in a minute."))));
+    if (refused && refused.why !== "gone") return refuse("discord", refusedWords(refused, "Press Accept again in a minute."));
     if (c.kind !== "ban" && c.kind !== "kick") done = await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted" });
     else await handle(ctx, guild, [c.case_id], ["open", "right"], "accepted", by.id);
   } else await handle(ctx, guild, [c.case_id], ["open", "right"], "kept", by.id);
@@ -136,11 +156,10 @@ export async function answerAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
   if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned))) ? APPEAL.toldDm : APPEAL.toldNot;
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
   const line = fitText([`${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}. ${told}`, ...(done?.lost ?? [])].join("\n"), 1900);
+  if (pressed === undefined) await markAppealCard(ctx, c, accept, line);
   // Only its own appeal card is edited (Accept on a ticket's row is on tickets' card).
-  if (event.message && (JSON.parse(c.notes || "{}") as CardNotes).appealCard === event.message.id) {
-    await ctx.discord.edit(event.message.id, { embeds: [{ title: `${accept ? CARD.handled.accepted : CARD.handled.kept} Appeal · case ${c.case_id} · ${c.user_name}`, color: COLORS.muted, description: line }], components: [] }).catch(() => undefined);
-  }
-  await ctx.reply(privately(line));
+  else if (pressed && (JSON.parse(c.notes || "{}") as CardNotes).appealCard === pressed) await ctx.discord.edit(pressed, answeredCard(c, accept, line)).catch(() => undefined);
+  return { ok: true, text: line };
 }
 
 /** What the member is told of the answer (moderators unnamed). */
@@ -162,7 +181,10 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
 }
 
 /** Stop their appeals (harassment): later ones are refused. */
-export async function stopAppeals(event: InteractionEvent, ctx: Ctx, user: string): Promise<void> {
-  await ctx.sql.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", event.guild!, user, Date.now());
-  await ctx.reply(privately("Their appeals will be refused from now on."));
+export async function stopAppeals(ctx: Ctx, core: ModCore, guild: string, by: Actor, user: string): Promise<Result> {
+  const stop = await notStaff(ctx, core, guild, by.id);
+  if (stop) return stop;
+  if (!isId(user)) return refuse("nothing", "");
+  await ctx.sql.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", guild, user, Date.now());
+  return { ok: true, text: "Their appeals will be refused from now on." };
 }

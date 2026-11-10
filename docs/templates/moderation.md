@@ -1196,8 +1196,15 @@ costs a query of its own, it is read only for messages that could be a raid (ste
 it found out; mostly today's `rules.ts`), `automod.ts` (the message and edit path), `ai.ts` (`judge()`: questions from
 rules, first pass, second look, the budget pause), `act.ts` (doing a response), `strikes.ts` (steps), `cases.ts`
 (cases and cards), `buttons.ts` (card buttons and forms), `rules.ts` (the rules panel and test), `raid.ts`,
-`appeals.ts` (with `deliverAppeal`), `logs.ts`, `commands.ts`, `setup.ts`, `README.md`. `act.ts` is the only file
-that deletes others' messages, kicks or bans, so the breaker counts live in one place.
+`appeals.ts` (with `deliverAppeal`), `logs.ts`, `commands.ts`, `setup.ts`, `staff.ts` (what a staff action answers,
+and the list of the plain functions), `README.md`. `act.ts` is the only file that deletes others' messages, kicks or
+bans, so the breaker counts live in one place.
+
+Every staff action is a plain function that takes the server, the person acting and ids, with no Discord event:
+`answerFlag`, `undoCase` and `actOnMember` (`buttons.ts`), `removeStrike` and `addNote` (`commands.ts`),
+`answerAppeal` and `stopAppeals` (`appeals.ts`), `endRaid` and `banRaiders` (`raid.ts`). Each makes every check itself
+(who may, the action's own Discord permission read fresh, the roles, camel's cap, "someone already did") and returns
+done, or a refusal in the words a card gives. A card's button only calls one and shows its answer.
 
 ### Batching, deletes and camel's limits
 
