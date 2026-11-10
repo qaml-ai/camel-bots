@@ -316,3 +316,40 @@ test("a Text with a forbidden binding is removed as a whole, including its confi
   const page = node(`<Text>Private {bot.data("secret")}{config.name}</Text>`);
   assert.equal(prunePage(page, "member", { data: { secret: "owner" } }), null);
 });
+
+/** A members' list whose rows open a Window with `inside` in it. */
+const windowed = (inside: string): PageTree => tree(`import { Page, Section, Text, List, Stat, Person, Window, bot } from "@camel/ui";
+export default (<Page title="t" access="member">
+<List of={bot.data("people")} opens="member">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="member" title="Member">{(row) => (<Section>${inside}</Section>)}</Window>
+</Page>);`, {});
+const WINDOW_ACCESS = { data: { people: "member", person: "guildAdmin", cases: "guildAdmin" } } as const;
+
+test("a member gets no Window whose data is for admins; the list's opens is left, and opens nothing", () => {
+  const page = windowed(`<Stat label="Strikes" value={bot.data("person", { user: row.user_id }).strikes} />
+<List of={bot.data("cases", { member: row.user_id })}>{(item) => <Text>{item.reason}</Text>}</List>`);
+  assert.deepEqual(page.data.map(fetch => fetch.name), ["people", "person", "cases"]);
+  const admin = prunePage(page, "guildAdmin", WINDOW_ACCESS)!;
+  assert.deepEqual(children(admin).map(entry => entry.t), ["List", "Window"]);
+  assert.equal(admin.data.length, 3);
+  // Every part of the Window reads admin data, so nothing is left of its content, and the Window goes with it.
+  const member = prunePage(page, "member", WINDOW_ACCESS)!;
+  assert.deepEqual(children(member).map(entry => entry.t), ["List"]);
+  assert.deepEqual(member.data, [{ name: "people", args: {} }]);
+  assert.doesNotMatch(JSON.stringify(member), /Window|"person"|"cases"|user_id/);
+  // The list still says which Window its rows open. A renderer opens a row only when it finds that Window, so this is harmless.
+  assert.deepEqual(child(member).p!.opens, { lit: "member" });
+  assert.equal(member.kit, PAGE_KIT);
+});
+
+test("what a member keeps of a Window is the parts that read only its row", () => {
+  const page = windowed(`<Person name={row.name} /><Stat label="Strikes" value={bot.data("person", { user: row.user_id }).strikes} />`);
+  const member = prunePage(page, "member", WINDOW_ACCESS)!;
+  assert.deepEqual(children(member).map(entry => entry.t), ["List", "Window"]);
+  const kept = child(member, 1);
+  assert.deepEqual(kept.p, { id: { lit: "member" }, title: { lit: "Member" } });
+  // The Person shows what the row already has. The admins' fetch, and the Stat that read it, are gone.
+  assert.deepEqual(kept.row, { t: "Section", p: {}, c: [{ t: "Person", p: { name: { row: ["name"] } } }] });
+  assert.deepEqual(member.data, [{ name: "people", args: {} }]);
+  assert.doesNotMatch(JSON.stringify(member), /"person"|user_id|Strikes/);
+});
