@@ -8,7 +8,9 @@
  * - a Button's or a Form's `action` is a method's name as `{lit: name}`, with `tree.methods` the list a viewer may call
  *   (the doc's value union has no method case, and a page has no other use for the name);
  * - an `args` prop is `{args: {key: value}}`, because an argument can be the row (`args={{ id: t.id }}`), which a plain
- *   literal can't hold.
+ *   literal can't hold;
+ * - a fetch's arg can be `{row: path}`, inside a Window only: a field of the row that was pressed. Such a fetch is that
+ *   Window's own, and a tab from before kit 2 never runs it, because it never draws the Window.
  *
  * It fails fast, with the first problem: later ones are often guesses about code that won't be written once the first
  * is fixed. `sourceHash` is a local FNV-1a hash of the page's source (no `node:crypto` in `src/shared`), enough to tell
@@ -51,7 +53,7 @@ export type PageCompileResult =
   | { ok: false; problems: PageProblem[]; warnings: PageWarning[] };
 
 const COMPONENTS = ["Page", "Section", "Text", "Stat", "Table", "List", "Chart", "Form", "Field", "Button", "Tabs", "Tab",
-  "Image", "Settings", "Person", "Tag", "DiscordLink"] as const;
+  "Image", "Settings", "Person", "Tag", "DiscordLink", "Window"] as const;
 type Component = (typeof COMPONENTS)[number];
 const isComponent = (name: string): name is Component => (COMPONENTS as readonly string[]).includes(name);
 
@@ -72,10 +74,10 @@ interface PropRule {
   fixed?: string;
 }
 /**
- * What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template, or
- * a Button's window (what it asks before it acts).
+ * What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template,
+ * a Button's window (what it asks before it acts), or a Window's one template for the row that was pressed (`row`).
  */
-type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table" | "window";
+type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table" | "window" | "row";
 
 const ACCESSES = ["owner", "guildAdmin", "member"] as const;
 const REFRESHES = ["live", "off"] as const;
@@ -198,6 +200,19 @@ const FILTERS: Check = value => {
   return null;
 };
 
+/** A Window's id, as `opens` names it: a plain name, fixed on the page. */
+const PLAIN_ID = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
+const WINDOW_ID: Check = value => {
+  if (typeof value !== "string" || !PLAIN_ID.test(value)) {
+    return `a Window's id is a plain name, like "member": letters, digits, _ and - (up to 32, starting with a letter); not ${show(value)}`;
+  }
+  return RESERVED.has(value) ? `a Window can't have the id "${value}". Give it another, like "member".` : null;
+};
+const WINDOW_TITLE: Check = value =>
+  typeof value === "string" && value.trim() ? null : `a Window's title is its name, in quotes, like title="Member"; not ${show(value)}`;
+const OPENS: Check = value =>
+  typeof value === "string" && PLAIN_ID.test(value) ? null : `opens is a Window's id, in quotes, like opens="member"; not ${show(value)}`;
+
 const FIELD_LIST: Check = value => {
   if (!Array.isArray(value) || value.some(entry => typeof entry !== "string" || !entry)) return "fields is a list of config keys, in quotes, like [\"welcome\", \"channel\"]";
   return null;
@@ -215,6 +230,11 @@ const REFRESH_RULE: PropRule = { form: "literal", check: oneOf("refresh", REFRES
 const FORMAT_RULE: PropRule = { form: "literal", check: oneOf("format", FORMATS) };
 const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
 const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : `it is true or false; not ${show(value)}` };
+/** `opens="id"` on a Table or a List: a press on a row opens that Window. An old tab ignores it, and its rows don't open. */
+const OPENS_RULE: PropRule = {
+  form: "literal", kit: true, check: OPENS,
+  fixed: "opens is a Window's id, in quotes: opens=\"member\". It can't come from data, config or the row: every row of the list opens the same Window.",
+};
 
 const SECTION_TONE = "A Section's tone is \"danger\" or \"warning\".";
 const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
@@ -253,6 +273,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       paged: { form: "bare", write: "<Table paged>", kit: true },
       search: { form: "literal", fixed: SEARCH_WORDS, check: SEARCH, kit: true },
       filters: { form: "literal", fixed: FILTERS_FIXED, check: FILTERS, kit: true },
+      opens: OPENS_RULE,
     },
   },
   List: {
@@ -262,6 +283,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       paged: { form: "bare", write: "<List paged>", kit: true },
       search: { form: "literal", fixed: SEARCH_WORDS, check: SEARCH, kit: true },
       filters: { form: "literal", fixed: FILTERS_FIXED, check: FILTERS, kit: true },
+      opens: OPENS_RULE,
     },
   },
   Chart: {
@@ -341,10 +363,18 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       name: { form: "value", check: textOf("name") },
     },
   },
+  // Its id and title are a must, said in startWindow with an example of the whole tag.
+  Window: {
+    children: "row",
+    props: {
+      id: { form: "literal", check: WINDOW_ID, fixed: "a Window's id is fixed words, in quotes: id=\"member\". A Table or List opens it with opens=\"member\"." },
+      title: { form: "literal", check: WINDOW_TITLE, fixed: "a Window's title is fixed words, in quotes: title=\"Member\". For a title from the row, write <Text title>{row.name}</Text> first in the Window." },
+    },
+  },
 };
 
 /** The parts kit 2 added: an old tab draws nothing for one, and the tree that holds one says `kit: 2`. */
-const KIT_PARTS: ReadonlySet<Component> = new Set<Component>(["Person", "Tag", "DiscordLink"]);
+const KIT_PARTS: ReadonlySet<Component> = new Set<Component>(["Person", "Tag", "DiscordLink", "Window"]);
 /** A Section with a tone is Discord's info box, and one with `fact` is a small label over one value: each holds only what it can draw. */
 const TONED_PARTS: ReadonlySet<string> = new Set(["Text", "DiscordLink", "Button"]);
 const FACT_PARTS: ReadonlySet<string> = new Set(["Text", "Tag", "DiscordLink", "Person"]);
@@ -353,6 +383,11 @@ const WINDOW_PARTS: ReadonlySet<Component> = new Set<Component>(["Field", "Perso
 const WINDOW_PART_LIMIT = 8;
 const TEXT_FIELD_MAX = 4000;
 const TITLE_PLACE = "title is for a Text inside a Button, or first in a Window. It is the window's title. For a heading on the page, write <Section title=\"…\">.";
+/** A Window's head (its first part, and the small Texts right after it) is whole the moment the window opens. */
+const WINDOW_HEAD = "the first part of a Window reads the row; it is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
+const WINDOW_TITLE_FIRST = "a Window's title Text is its first part. Put it first, right inside the Window's Section (one with no title), or make it a plain <Text>.";
+const ROW_ARG = "bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template. For more about one row, open a Window from the list (opens=\"id\"): inside a Window, bot.data's args can use the Window's row.";
+const ROW_ARG_INNER = "bot.data's args can't use this row: inside a Window only the Window's own row can go in bot.data's args, and this is a List's or Table's row. Return what each row needs in the list's rows.";
 /** A page holds ids, never an address: these are the props a builder reaches for first. */
 const ADDRESS_PROPS = ["href", "url", "to", "link"];
 const NO_ADDRESS = "a page can't hold a web address; use <DiscordLink> with ids: <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />";
@@ -377,8 +412,16 @@ const WHEN_VALUE = "when needs a value from data, config or the row: when={bot.d
 const NO_WHEN: Partial<Record<Component, string>> = {
   Page: "<Page> takes no when: a page always shows. Put when on the parts inside.",
   Tab: "a Tab takes no when: tabs always show. Put when on the parts inside the Tab.",
+  Window: "a Window takes no when: it shows when a row is pressed. Put when on the parts inside.",
 };
 const TOO_COMPLEX = "this page is too complex to compile (its nesting is too deep): split it into more pages (ui/<id>.tsx), with Sections at the top";
+
+/** A Window as it is read: what it reads of its row (checked against each list that opens it) and its title Texts. */
+interface WindowScope {
+  id: string;
+  reads: Array<{ param: string; path: PagePath; node: ts.Node }>;
+  titles: PageNode[];
+}
 
 interface RowScope {
   /** The template's parameter (usually `row`). */
@@ -386,6 +429,8 @@ interface RowScope {
   /** The data it is a row of, for messages, and that data's declared row schema when known. */
   name: string;
   output?: PageSchema;
+  /** Set on a Window's row, the row that was pressed: the one row that may go in `bot.data`'s args. */
+  window?: WindowScope;
 }
 
 /** What a data reference names: the fetch's index, its `ui.data` name and the path into its result. */
@@ -491,6 +536,9 @@ class Compiler {
   private readonly where = new Map<PageNode, ts.Node>();
   /** Set while a list with controls reads its `of`: that fetch is the list's own, merged with no other part's. */
   private ownFetch = false;
+  /** Each Window by its id, and each `opens`. They are matched once the page is read: a Window is written after the lists that open it. */
+  private readonly windows = new Map<string, { at: ts.Node; scope: WindowScope; opened: boolean }>();
+  private readonly openers: Array<{ id: string; at: ts.Node; schema: PageSchema | undefined; data: string }> = [];
 
   constructor(file: ts.SourceFile, context: PageContext, path: string) {
     this.file = file;
@@ -513,6 +561,7 @@ class Compiler {
     }
     if (!root) this.fail(0, "a page is export default (<Page>…</Page>); this file has no default export");
     const page = root;
+    this.checkWindows();
     const id = pageIdOf(this.path)!;
     const title = page.p?.title;
     if (!title || "args" in title) this.fail(0, "Page's title is a value: text, config.KEY or bot.data(\"name\")");
@@ -604,6 +653,7 @@ class Compiler {
     if (name === "dangerouslySetInnerHTML") return `<${component}> takes no dangerouslySetInnerHTML: a page shows plain text only (a Text's children)`;
     if (ADDRESS_PROPS.includes(name)) return NO_ADDRESS;
     if (CONTROL_PROPS.includes(name)) return `${name} is for a Table or a List: <${component}> takes no ${name}. Put it on the Table or List that shows the rows.`;
+    if (name === "opens") return `opens is for a Table or a List: <${component}> takes no opens. Put it on the Table or List whose rows open the Window.`;
     const props = Object.keys(RULES[component].props);
     return props.length ? `<${component}> takes ${props.join(", ")}; not "${name}"` : `<${component}> takes no props; not "${name}"`;
   }
@@ -612,10 +662,21 @@ class Compiler {
     const opening = ts.isJsxElement(element) ? element.openingElement : element;
     if (depth >= PAGE_LIMITS.depth) this.fail(opening, `the page nests more than ${PAGE_LIMITS.depth} components deep: put parts of it in a Section at the top, or in more pages`);
     const name = this.tag(opening.tagName);
+    // Set anywhere inside a Window's content: the Window's row is always the first scope, since a Window is the Page's own child.
+    const inWindow = rows[0]?.window;
+    if (name === "Window") {
+      if (inWindow) this.fail(opening, "a Window can't be inside a Window: one window at a time. Write each Window right inside <Page>, and open it with opens=\"id\" on a Table or List.");
+      if (parent !== undefined && parent !== "Page") {
+        this.fail(opening, `a Window goes right inside <Page>, not inside <${parent}>. Write it once, after the page's parts, and open it with opens="id" on a Table or List.`);
+      }
+    }
     if (parent === "Button" && name !== "Page" && !WINDOW_PARTS.has(name)) {
       this.fail(opening, `a Button's window holds Field, Person and Text; put <${name}> on the page or in a Window`);
     }
-    if ((name === "List" || name === "Table") && rows.length) {
+    if (inWindow && name === "Tabs") this.fail(opening, "a Window holds no Tabs: it is one row's record, read top to bottom. Use Sections with titles inside the Window.");
+    if (inWindow && name === "Settings") this.fail(opening, "Settings goes on the page, not in a Window: a Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page.");
+    // A record is a list, so a List or Table may sit in a Window's own row. In a list's template it is refused, as before.
+    if ((name === "List" || name === "Table") && rows.length && !rows[rows.length - 1]!.window) {
       this.fail(opening, `a ${name} can't be inside a template: a template has one row; put it outside, in its own Section`);
     }
     if (name === "Page" && parent !== undefined) this.fail(opening, "Page must be the root and appear exactly once");
@@ -652,20 +713,111 @@ class Compiler {
     if (name === "DiscordLink") this.checkDiscordLink(opening, given);
     const node: PageNode = { t: name, p: props };
     this.where.set(node, opening);
-    if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given);
+    if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given, node, rows);
     if (name === "Field") this.checkField(node, at, given);
     const of = this.dataRefOf(props.of);
     if (controlled && of && (name === "Table" || name === "List")) this.checkControls(name, node, at, given, of);
     const rowSchema = of ? this.rowSchema(of) : undefined;
     if ((name === "Table" || name === "Chart" || name === "List") && of) this.warnUnchecked(name, of, at.get("of")!);
-    this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth);
+    if (given.has("opens")) {
+      if (inWindow) this.fail(at.get("opens")!, "a Table or List inside a Window can't open a Window: one window at a time. Take opens out, and show what the row needs in the row.");
+      this.openers.push({ id: String(this.literalProp(node, "opens")), at: at.get("opens")!, schema: rowSchema, data: of ? this.meta[of.index]!.name : "" });
+    }
+    const windowScope = name === "Window" ? this.startWindow(opening, node, at) : undefined;
+    this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth, windowScope);
+    if (windowScope) this.checkWindow(opening, node, windowScope);
     if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
+    if (name === "Table") this.checkRowButtons(opening, node);
     if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
     if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
     if (name === "Text" && given.has("title") && !node.c) this.fail(opening, "a title Text needs its words: <Text title>Ban {row.name}?</Text>");
     if (name === "Button") this.checkButton(opening, node, given);
     if (name === "Section") this.checkSection(opening, node, at, given, rows);
     return node;
+  }
+
+  /** A Window's own rules: an id and a title, an id no other Window has, and eight Windows on a page at most. */
+  private startWindow(opening: ts.JsxOpeningLikeElement, node: PageNode, at: ReadonlyMap<string, ts.Node>): WindowScope {
+    const id = this.literalProp(node, "id");
+    if (typeof id !== "string") this.fail(opening, "<Window> needs an id: <Window id=\"member\" title=\"Member\">. A Table or List opens it with opens=\"member\".");
+    if (typeof this.literalProp(node, "title") !== "string") this.fail(opening, "<Window> needs a title, in quotes: <Window id=\"member\" title=\"Member\">. It is the window's name.");
+    if (this.windows.has(id)) this.fail(at.get("id")!, `two Windows have the id "${id}"; give each its own`);
+    if (this.windows.size >= PAGE_LIMITS.windows) {
+      this.fail(opening, `a page has ${PAGE_LIMITS.windows} Windows at most. Put some of the lists and their Windows on another page (ui/<id>.tsx).`);
+    }
+    const scope: WindowScope = { id, reads: [], titles: [] };
+    this.windows.set(id, { at: opening, scope, opened: false });
+    return scope;
+  }
+
+  /**
+   * A Window's head is whole the moment it opens. The head is the first part when that is a Person or a title Text,
+   * and the small Texts at the start or right after it: each reads the row or config, never a fetch. The first part
+   * is the content's root, or the first child of a root Section that has no title. A title Text is that first part
+   * or it is no title.
+   */
+  private checkWindow(opening: ts.JsxOpeningLikeElement, node: PageNode, scope: WindowScope): void {
+    const root = node.row;
+    if (!root) this.fail(opening, "<Window> needs its content: {(row) => <Section>…</Section>} as its child. row is the row that was pressed.");
+    const parts = root.t === "Section" && !root.p?.title ? (root.c ?? []).filter(isPageNode) : [root];
+    const first = parts[0];
+    for (const title of scope.titles) {
+      if (title !== first) this.fail(this.where.get(title) ?? opening, WINDOW_TITLE_FIRST);
+    }
+    const head: PageNode[] = [];
+    let next = 0;
+    if (first && (first.t === "Person" || (first.t === "Text" && first.p?.title))) {
+      head.push(first);
+      next = 1;
+    }
+    for (; next < parts.length; next++) {
+      const part = parts[next]!;
+      if (part.t !== "Text" || this.literalProp(part, "size") !== "sm") break;
+      head.push(part);
+    }
+    const fetched = head.find(readsData);
+    if (fetched) this.fail(this.where.get(fetched) ?? opening, WINDOW_HEAD);
+  }
+
+  /** A Table's row has room for two Buttons. A third still shows and the row gets wide, so it is a warning, said once. */
+  private checkRowButtons(opening: ts.JsxOpeningLikeElement, node: PageNode): void {
+    const buttons: PageNode[] = [];
+    const walk = (part: PageNode): void => {
+      if (part.t === "Button") {
+        buttons.push(part);
+        return;
+      }
+      for (const child of part.c ?? []) if (isPageNode(child)) walk(child);
+    };
+    if (node.row) walk(node.row);
+    const third = buttons[2];
+    if (third) this.warn(this.where.get(third) ?? opening, "A Table row has room for two buttons. Put the rest in the row's window, or use a List.");
+  }
+
+  /**
+   * Once the page is read: each `opens` names a Window, a Window reads only fields that every list that opens it has
+   * (when the bot declares the list's rows), and a Window nothing opens is likely a typo.
+   */
+  private checkWindows(): void {
+    const ids = [...this.windows.keys()];
+    for (const opener of this.openers) {
+      const found = this.windows.get(opener.id);
+      if (!found) {
+        this.fail(opener.at, ids.length
+          ? `opens="${opener.id}" names no Window on this page (have: ${ids.join(", ")}). Use one of those, or write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page.`
+          : `opens="${opener.id}" names no Window: this page has none. Write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`);
+      }
+      found.opened = true;
+      for (const read of found.scope.reads) {
+        const problem = missingField(opener.schema, read.path);
+        if (!problem) continue;
+        const fields = problem.fields.length ? problem.fields.join(", ") : "none";
+        this.fail(read.node, `the Window "${opener.id}" reads ${read.param}.${read.path.join(".")}, and the rows of bot.data("${opener.data}"), which opens it, have no "${problem.missing}" (fields: ${fields}). Add it to that data's rows, or fetch it in the Window with bot.data.`);
+      }
+    }
+    for (const [id, found] of this.windows) {
+      if (!found.opened) this.warn(found.at, `nothing opens the Window "${id}": add opens="${id}" to the Table or List whose rows open it, or take the Window out`);
+    }
   }
 
   /**
@@ -758,14 +910,22 @@ class Compiler {
     }
     if (!given.has("tone")) return;
     if (given.has("columns")) this.fail(at.get("columns")!, "A Section with a tone has no columns. Take columns out.");
-    if (rows.length) this.fail(at.get("tone")!, "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text.");
+    if (rows.length && !rows[rows.length - 1]!.window) this.fail(at.get("tone")!, "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text.");
     const other = parts.find(part => !TONED_PARTS.has(part.t));
     if (other) this.fail(this.where.get(other) ?? opening, `A Section with a tone holds Text, DiscordLink and Button. Put <${other.t}> after the Section.`);
   }
 
-  /** `<Text title>` is a window's title. The window draws it its own way, so it takes no look of its own. */
-  private checkTitle(parent: Component | undefined, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>): void {
-    if (parent !== "Button") this.fail(at.get("title")!, TITLE_PLACE);
+  /**
+   * `<Text title>` is a window's title: a Button's, or a Window's when it is the Window's first part (checked once the
+   * Window is read). The window draws it its own way, so it takes no look of its own.
+   */
+  private checkTitle(parent: Component | undefined, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, node: PageNode, rows: readonly RowScope[]): void {
+    if (parent !== "Button") {
+      // In a Window's own row, not in the row of a list inside it.
+      const scope = rows.length === 1 ? rows[0]!.window : undefined;
+      if (!scope) this.fail(at.get("title")!, TITLE_PLACE);
+      scope.titles.push(node);
+    }
     for (const prop of ["tone", "size", "format", "quote"]) {
       if (given.has(prop)) this.fail(at.get(prop)!, `a title Text takes no ${prop}: the window styles its title. Take ${prop} out.`);
     }
@@ -911,7 +1071,7 @@ class Compiler {
     }
   }
 
-  private readChildren(element: ts.JsxElement | ts.JsxSelfClosingElement, name: Component, children: Children, node: PageNode, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, depth: number): void {
+  private readChildren(element: ts.JsxElement | ts.JsxSelfClosingElement, name: Component, children: Children, node: PageNode, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, depth: number, windowScope?: WindowScope): void {
     const items: Array<PageNode | PageValue> = [];
     for (const child of ts.isJsxElement(element) ? element.children : []) {
       if (ts.isJsxText(child)) {
@@ -925,9 +1085,9 @@ class Compiler {
         if (!child.expression) continue;
         if (ts.isSpreadElement(child.expression)) this.fail(child, NO_SPREAD);
         if (ts.isArrowFunction(this.unwrap(child.expression))) {
-          if (children !== "list" && children !== "table") this.fail(child, TEMPLATE_ONLY);
+          if (children !== "list" && children !== "table" && children !== "row") this.fail(child, TEMPLATE_ONLY);
           if (node.row) this.fail(child, `<${name}> has one (row) => <…> template`);
-          node.row = this.readTemplate(child.expression, rows, of, rowSchema, name, depth + 1);
+          node.row = this.readTemplate(child.expression, rows, of, rowSchema, name, depth + 1, windowScope);
           continue;
         }
         if (children !== "text") this.fail(child, `a value belongs inside <Text>…</Text>; <${name}> holds components`);
@@ -936,6 +1096,7 @@ class Compiler {
       }
       if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) {
         if (children === "text") this.fail(child, "Text shows text and values only; a component goes in a Section");
+        if (children === "row") this.fail(child, "a Window's content is one template: <Window id=\"member\" title=\"Member\">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.");
         if (children !== "content" && children !== "fields" && children !== "tabs" && children !== "window") this.fail(child, `<${name}> holds no components; ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}`);
         items.push(this.readElement(child, name, rows, depth + 1));
         continue;
@@ -945,7 +1106,7 @@ class Compiler {
     if (items.length) node.c = items;
   }
 
-  private readTemplate(expression: ts.Expression, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, container: Component, depth: number): PageNode {
+  private readTemplate(expression: ts.Expression, rows: readonly RowScope[], of: DataRef | undefined, rowSchema: PageSchema | undefined, container: Component, depth: number, windowScope?: WindowScope): PageNode {
     const arrow = this.unwrap(expression);
     if (!ts.isArrowFunction(arrow)) this.fail(arrow, TEMPLATE_ONLY);
     if (arrow.modifiers?.length) this.fail(arrow, "a template isn't async: write (row) => <…>");
@@ -962,7 +1123,8 @@ class Compiler {
     if (ts.isBlock(arrow.body)) this.fail(arrow.body, "a template is one component: (row) => <Section>…</Section>");
     const body = this.unwrap(arrow.body);
     if (!ts.isJsxElement(body) && !ts.isJsxSelfClosingElement(body)) this.fail(body, "a template is one component: (row) => <Section>…</Section>");
-    return this.readElement(body, container, [...rows, { param: parameter.name.text, name: of ? this.meta[of.index]!.name : "", output: rowSchema }], depth);
+    const scope: RowScope = { param: parameter.name.text, name: of ? this.meta[of.index]!.name : "", output: rowSchema, ...(windowScope ? { window: windowScope } : {}) };
+    return this.readElement(body, container, [...rows, scope], depth);
   }
 
   /** A value: a literal, `config.KEY`, `bot.data(...)` and its fields, or the row and its fields. */
@@ -978,7 +1140,11 @@ class Compiler {
           this.requireImport("config", node);
           this.fail(node, CONFIG_ONE_KEY);
         }
-        if (this.rowOf(rows, node.text)) return { row: [] };
+        const row = this.rowOf(rows, node.text);
+        if (row) {
+          this.readRow(rows, row, [], node);
+          return { row: [] };
+        }
       }
       if (ts.isCallExpression(node)) return { data: this.dataCall(node, rows), path: [] };
       this.fail(node, COMPUTE);
@@ -992,6 +1158,7 @@ class Compiler {
       }
       const row = this.rowOf(rows, base.text);
       if (row) {
+        this.readRow(rows, row, path, base);
         this.checkRowPath(row, path, base);
         return { row: path };
       }
@@ -1004,6 +1171,18 @@ class Compiler {
       return { data: index, path };
     }
     this.fail(base, COMPUTE);
+  }
+
+  /**
+   * A read of a row. A value is `{ row: path }` with no "which row", so a part reads the row of the template it is
+   * right inside: a list's template inside a Window can't reach the Window's row. What a Window reads of its row is
+   * kept, to check against each list that opens it.
+   */
+  private readRow(rows: readonly RowScope[], row: RowScope, path: PagePath, node: ts.Node): void {
+    if (rows[rows.length - 1] !== row) {
+      this.fail(node, `${row.param} is the Window's row, and inside a List's or Table's template a page can read only that list's own row. Return what each row needs in the list's rows.`);
+    }
+    if (row.window) row.window.reads.push({ param: row.param, path, node });
   }
 
   private rowOf(rows: readonly RowScope[], name: string): RowScope | undefined {
@@ -1045,7 +1224,9 @@ class Compiler {
       const have = Object.keys(this.context.data);
       this.fail(call, `bot.data("${name}") isn't in ui.data (have: ${have.length ? have.join(", ") : "none"})`);
     }
-    const key = `${name}\u0000${Object.keys(args).sort().map(argument => `${argument}=${canonical(args[argument]!)}`).join("\u0000")}`;
+    // A fetch that takes the Window's row is that Window's own: written twice in one Window it is one fetch, and another Window's is another.
+    const owner = Object.values(args).some(value => "row" in value) ? `${rows[0]!.window!.id}\u0001` : "";
+    const key = `${owner}${name}\u0000${Object.keys(args).sort().map(argument => `${argument}=${canonical(args[argument]!)}`).join("\u0000")}`;
     const own = this.ownFetch;
     const found = own ? undefined : this.indexes.get(key);
     if (found !== undefined) return found;
@@ -1092,7 +1273,11 @@ class Compiler {
         const argument = this.propertyName(property.name);
         if (Object.hasOwn(given, argument)) this.fail(property, `the argument "${argument}" is written twice`);
         const value = this.value(property.initializer, rows);
-        if ("row" in value) this.fail(property, "bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template");
+        if ("row" in value) {
+          // The one place a fetch takes a row: a Window's own, the row that was pressed.
+          if (!rows[0]?.window) this.fail(property, ROW_ARG);
+          if (rows.length > 1) this.fail(property, ROW_ARG_INNER);
+        }
         if ("data" in value) this.fail(property, "bot.data's args can't come from another data result; fetch both in one handler");
         Object.defineProperty(given, argument, { value, enumerable: true, writable: true, configurable: true });
       }
@@ -1281,6 +1466,17 @@ function requiredForm(spec: PropRule): string {
   if (spec.form === "method") return "bot.method(\"name\")";
   if (spec.form === "args") return "{ key: value }";
   return "a value (text, config.KEY, bot.data(\"name\") or the row)";
+}
+
+/** Whether a part itself reads a fetch: in a prop (its `when` too) or among a Text's values. */
+function readsData(node: PageNode): boolean {
+  const values: PageValue[] = [];
+  for (const prop of Object.values(node.p ?? {})) {
+    if ("args" in prop) values.push(...Object.values(prop.args));
+    else values.push(prop);
+  }
+  for (const child of node.c ?? []) if (!isPageNode(child)) values.push(child);
+  return values.some(value => "data" in value);
 }
 
 function countNodes(node: PageNode): number {

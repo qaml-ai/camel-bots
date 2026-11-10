@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compilePage, pageIdOf, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
-import { PAGE_LIMITS, type PageNode, type PageTree } from "../src/shared/pages/tree.ts";
+import { PAGE_LIMITS, type PageNode, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
 import { filePath } from "../src/api/bots.ts";
 
 const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
@@ -84,7 +84,7 @@ function problem(source: string, context: PageContext = {}, path = "ui/index.tsx
 
 /** A page with every `@camel/ui` name imported, so a case writes only the component it is about. */
 const page = (body: string, attributes = `title="Test"`) =>
-  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, bot, config } from "@camel/ui";
+  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, Window, bot, config } from "@camel/ui";
 
 export default (
   <Page ${attributes}>
@@ -983,4 +983,335 @@ test("a list's controls warn when the handler's input or output would not take t
   const notes = page(`<List of={bot.data("notes")} search="Search notes" filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}>{(row) => <Text>{row.text}</Text>}</List>`);
   assert.deepEqual(warnings({ data: { notes: { input: input(), output: { type: "array", items: { type: "object", properties: { text: {} } } } } } }, notes),
     [`bot.data("notes")'s input doesn't list q, kind, which this List sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
+});
+
+/** Every part of a tree: the page's, each row's and each Window's. */
+const partsOf = (node: PageNode): PageNode[] =>
+  [node, ...(node.c ?? []).flatMap(child => "t" in child ? partsOf(child) : []), ...(node.row ? partsOf(node.row) : [])];
+
+/** The fetches the parts read. With `outsideWindows`, only by parts a tab from before kit 2 draws: it draws no Window. */
+function fetchesReadBy(node: PageNode, outsideWindows: boolean, into = new Set<number>()): Set<number> {
+  if (outsideWindows && node.t === "Window") return into;
+  const see = (value: PageValue) => {
+    if ("data" in value) into.add(value.data);
+  };
+  for (const prop of Object.values(node.p ?? {})) {
+    if ("args" in prop) Object.values(prop.args).forEach(see);
+    else see(prop);
+  }
+  for (const child of node.c ?? []) {
+    if ("t" in child) fetchesReadBy(child, outsideWindows, into);
+    else see(child);
+  }
+  if (node.row) fetchesReadBy(node.row, outsideWindows, into);
+  return into;
+}
+/** The fetches that take the row that was pressed. */
+const rowFetches = (tree: PageTree) => tree.data.flatMap((fetch, index) => Object.values(fetch.args).some(value => "row" in value) ? [index] : []);
+
+/** Rule 1.2 for a Window: its own props are fixed words, and no part outside a Window reads a fetch that takes a row. */
+function windowsAreSafeInAnOldTab(tree: PageTree, name: string): void {
+  for (const part of partsOf(tree.root)) {
+    if (part.t !== "Window") continue;
+    for (const [prop, value] of Object.entries(part.p ?? {})) assert.equal("lit" in value, true, `${name}: a Window's ${prop}`);
+  }
+  const outside = fetchesReadBy(tree.root, true);
+  assert.deepEqual(rowFetches(tree).filter(index => outside.has(index)), [], name);
+}
+
+/** A list whose rows open a Window, and the Window with these parts in its Section. */
+const PEOPLE = `<List of={bot.data("people")} opens="member">{(row) => <Text>{row.name}</Text>}</List>`;
+const windowed = (inside: string, opener = PEOPLE, props = `id="member" title="Member"`) =>
+  page(`${opener}\n<Window ${props}>{(row) => (<Section>${inside}</Section>)}</Window>`);
+const PERSON = `bot.data("person", { user: row.user_id })`;
+
+test("a Window is one row's record: a list's rows open it, and its fetches take the row that was pressed", () => {
+  for (const [name, taking] of [["window", 2], ["window-title", 1]] as const) {
+    const result = kit2(name);
+    sameBytes(name);
+    onlyKnownShapes(result.tree);
+    assert.equal(result.tree.v, 1, name);
+    assert.equal(result.tree.kit, 2, name);
+    assert.deepEqual(result.warnings, [], name);
+    assert.equal(rowFetches(result.tree).length, taking, name);
+    windowsAreSafeInAnOldTab(result.tree, name);
+  }
+  // The Window is the Page's child, with its content where a List's template lives. The list holds the Window's id.
+  const tree = compiled(windowed(`<Stat label="Strikes" value={${PERSON}.strikes} /><Text>{${PERSON}.note}</Text>`)).tree;
+  assert.equal(tree.v, 1);
+  assert.equal(tree.kit, 2);
+  onlyKnownShapes(tree);
+  const [list, window] = childrenOf(tree.root);
+  assert.deepEqual(list!.p!.opens, { lit: "member" });
+  assert.equal(JSON.stringify(window),
+    `{"t":"Window","p":{"id":{"lit":"member"},"title":{"lit":"Member"}},"row":{"t":"Section","p":{},"c":[{"t":"Stat","p":{"label":{"lit":"Strikes"},"value":{"data":1,"path":["strikes"]}}},{"t":"Text","p":{},"c":[{"data":1,"path":["note"]}]}]}}`);
+  // Written twice in one Window it is one fetch, and its arg is the row's field.
+  assert.deepEqual(tree.data, [{ name: "people", args: {} }, { name: "person", args: { user: { row: ["user_id"] } } }]);
+  // The same words in another Window are that Window's own fetch: each one belongs to one Window.
+  const two = compiled(page(`${PEOPLE}
+<List of={bot.data("flagged")} opens="other">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="member" title="Member">{(row) => <Stat label="Strikes" value={${PERSON}.strikes} />}</Window>
+<Window id="other" title="Other">{(row) => <Stat label="Strikes" value={${PERSON}.strikes} />}</Window>`));
+  assert.deepEqual(two.tree.data.map(fetch => fetch.name), ["people", "flagged", "person", "person"]);
+  assert.deepEqual(two.warnings, []);
+  // A record has lists of its own: a List or a Table in a Window, each row its own.
+  const record = compiled(windowed(`<List of={bot.data("cases", { member: row.user_id }).rows} paged limit={10}>{(row) => (
+  <Section><Text>{row.what}</Text><Button action={bot.method("undo")} args={{ id: row.id }} label="Undo" /></Section>)}</List>
+<Table of={bot.data("notes", { member: row.user_id })} columns={[{ key: "text", label: "Note" }]} />`)).tree;
+  assert.deepEqual(record.data.slice(1), [
+    { name: "cases", args: { member: { row: ["user_id"] }, page: { lit: 1 }, limit: { lit: 10 } } },
+    { name: "notes", args: { member: { row: ["user_id"] } } },
+  ]);
+  windowsAreSafeInAnOldTab(record, "a record's lists");
+});
+
+test("the moderation page compiles as the design wrote it: 149 parts, 8 fetches, nothing an old tab can't read", () => {
+  const source = fixtureText("kit2/moderation.tsx.txt");
+  assert.equal(Buffer.byteLength(source), 17920);
+  assert.equal(source.split("\n").length - 1, 278);
+  const result = kit2("moderation");
+  sameBytes("moderation");
+  onlyKnownShapes(result.tree);
+  windowsAreSafeInAnOldTab(result.tree, "moderation");
+  assert.equal(result.tree.v, 1);
+  assert.equal(result.tree.kit, 2);
+  assert.equal(result.tree.order, 10);
+  assert.deepEqual(result.warnings, []);
+  const parts = partsOf(result.tree.root);
+  assert.equal(parts.length, 149);
+  const kinds: Record<string, number> = {};
+  for (const part of parts) kinds[part.t] = (kinds[part.t] ?? 0) + 1;
+  assert.deepEqual(kinds, {
+    Text: 59, Button: 24, Section: 23, Field: 13, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1,
+  });
+  assert.equal(parts.filter(part => part.t === "Section" && part.p?.fact).length, 8);
+  assert.equal(result.tree.data.length, 8);
+  assert.deepEqual(result.tree.data.map(fetch => fetch.name), [
+    "moderation_overview", "moderation_cases", "moderation_people", "moderation_cases", "moderation_cases",
+    "moderation_person", "moderation_cases", "moderation_case",
+  ]);
+  assert.deepEqual(rowFetches(result.tree), [5, 6, 7]);
+  // Two Windows, the Page's own children. The case window's first part is its title Text.
+  const windows = childrenOf(result.tree.root).filter(part => part.t === "Window");
+  assert.deepEqual(windows.map(window => window.p?.id), [{ lit: "member" }, { lit: "case" }]);
+  assert.equal(JSON.stringify(childrenOf(windows[1]!.row!)[0]), `{"t":"Text","p":{"title":{"lit":true}},"c":[{"row":["headline"]}]}`);
+  assert.equal(parts.filter(part => part.p?.opens).length, 4);
+});
+
+test("bot.data's args take a Window's own row, and no other row", () => {
+  const outside = page(`<List of={bot.data("rows")}>{(row) => <Stat label="a" value={bot.data("week", { id: row.id }).total} />}</List>`);
+  assert.equal(problem(outside).message,
+    `bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template. For more about one row, open a Window from the list (opens="id"): inside a Window, bot.data's args can use the Window's row.`);
+  // A list inside a Window has its own row, and a fetch can't take that one.
+  const cases = `bot.data("cases", { member: row.user_id })`;
+  const inner = windowed(`<List of={${cases}}>{(row) => <Stat label="a" value={bot.data("case", { id: row.id }).total} />}</List>`);
+  assert.equal(problem(inner).message,
+    "bot.data's args can't use this row: inside a Window only the Window's own row can go in bot.data's args, and this is a List's or Table's row. Return what each row needs in the list's rows.");
+  const table = windowed(`<Table of={${cases}} columns={[{ key: "what", label: "What" }]}>{(row) => <Stat label="a" value={bot.data("case", { id: row.id }).total} />}</Table>`);
+  assert.match(problem(table).message, /bot\.data's args can't use this row/);
+  // And from in there the Window's row is out of reach, under another name too: a row's value says no "which row".
+  const reach = "row is the Window's row, and inside a List's or Table's template a page can read only that list's own row. Return what each row needs in the list's rows.";
+  assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Text>{row.name}</Text>}</List>`)).message, reach);
+  assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Text>{row}</Text>}</List>`)).message, reach);
+  assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Stat label="a" value={bot.data("case", { id: row.user_id }).total} />}</List>`)).message, reach);
+  assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Button action={bot.method("m")} args={{ user: row.user_id }} label="Go" />}</List>`)).message, reach);
+  // A fetch's arg still can't come from another fetch, in a Window too.
+  assert.match(problem(windowed(`<Stat label="a" value={bot.data("case", { id: ${PERSON}.last }).total} />`)).message, /bot\.data's args can't come from another data result/);
+});
+
+test("opens names a Window on the page, on a Table or a List", () => {
+  const cases: Array<[string, string]> = [
+    [page(PEOPLE), `opens="member" names no Window: this page has none. Write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`],
+    [windowed(`<Text>{row.name}</Text>`, PEOPLE, `id="person" title="Person"`),
+      `opens="member" names no Window on this page (have: person). Use one of those, or write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page.`],
+    [page(`<Table of={bot.data("people")} opens="member" columns={[{ key: "name", label: "Name" }]} />`),
+      `opens="member" names no Window: this page has none. Write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`],
+    [page(`<Section opens="member"><Text>a</Text></Section>`), "opens is for a Table or a List: <Section> takes no opens. Put it on the Table or List whose rows open the Window."],
+    [page(`<Button action={bot.method("m")} label="Go" opens="member" />`), "opens is for a Table or a List: <Button> takes no opens. Put it on the Table or List whose rows open the Window."],
+    [page(`<List of={bot.data("people")} opens={config.window}>{(row) => <Text>{row.name}</Text>}</List>`),
+      `opens is a Window's id, in quotes: opens="member". It can't come from data, config or the row: every row of the list opens the same Window.`],
+    [page(`<List of={bot.data("people")} opens="2nd one">{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member"; not "2nd one"`],
+    [page(`<List of={bot.data("people")} opens>{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member"; not true`],
+    [windowed(`<List of={bot.data("cases", { member: row.user_id })} opens="member">{(row) => <Text>{row.what}</Text>}</List>`),
+      "a Table or List inside a Window can't open a Window: one window at a time. Take opens out, and show what the row needs in the row."],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+  // The problem is at the opens that names it.
+  assert.equal(problem(page(PEOPLE)).line, 5);
+  // A list without opens is the tree it was.
+  const plain = compiled(page(`<List of={bot.data("people")}>{(row) => <Text>{row.name}</Text>}</List>`)).tree;
+  assert.equal("kit" in plain, false);
+});
+
+test("a Window goes right inside the Page, with an id, a title and one template", () => {
+  const content = `{(row) => <Text>{row.name}</Text>}`;
+  const place = (parent: string) => `a Window goes right inside <Page>, not inside <${parent}>. Write it once, after the page's parts, and open it with opens="id" on a Table or List.`;
+  const cases: Array<[string, string]> = [
+    [page(`<Section><Window id="member" title="Member">${content}</Window></Section>`), place("Section")],
+    [page(`<Tabs><Tab title="T"><Window id="member" title="Member">${content}</Window></Tab></Tabs>`), place("Tab")],
+    [page(`<Tabs><Window id="member" title="Member">${content}</Window></Tabs>`), place("Tabs")],
+    [button(`<Window id="member" title="Member">${content}</Window>`), place("Button")],
+    [page(`<List of={bot.data("people")}>{(row) => <Window id="member" title="Member">${content}</Window>}</List>`), place("List")],
+    [windowed(`<Window id="other" title="Other">${content}</Window>`),
+      `a Window can't be inside a Window: one window at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
+    [page(`<Window title="Member">${content}</Window>`), `<Window> needs an id: <Window id="member" title="Member">. A Table or List opens it with opens="member".`],
+    [page(`<Window id="member">${content}</Window>`), `<Window> needs a title, in quotes: <Window id="member" title="Member">. It is the window's name.`],
+    [page(`<Window id="2 people" title="Member">${content}</Window>`),
+      `a Window's id is a plain name, like "member": letters, digits, _ and - (up to 32, starting with a letter); not "2 people"`],
+    [page(`<Window id="${"a".repeat(33)}" title="Member">${content}</Window>`),
+      `a Window's id is a plain name, like "member": letters, digits, _ and - (up to 32, starting with a letter); not "${"a".repeat(33)}"`],
+    [page(`<Window id="constructor" title="Member">${content}</Window>`), `a Window can't have the id "constructor". Give it another, like "member".`],
+    [page(`<Window id={config.id} title="Member">${content}</Window>`), `a Window's id is fixed words, in quotes: id="member". A Table or List opens it with opens="member".`],
+    [page(`<Window id="member" title={row.name}>${content}</Window>`),
+      `a Window's title is fixed words, in quotes: title="Member". For a title from the row, write <Text title>{row.name}</Text> first in the Window.`],
+    [page(`<Window id="member" title=" ">${content}</Window>`), `a Window's title is its name, in quotes, like title="Member"; not " "`],
+    [page(`<Window id="member" title="Member">${content}</Window>\n<Window id="member" title="Again">${content}</Window>`), `two Windows have the id "member"; give each its own`],
+    [page(`<Window id="member" title="Member"><Section><Text>a</Text></Section></Window>`),
+      `a Window's content is one template: <Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.`],
+    [page(`<Window id="member" title="Member" />`), "<Window> needs its content: {(row) => <Section>…</Section>} as its child. row is the row that was pressed."],
+    [page(`<Window id="member" title="Member">${content}${content}</Window>`), "<Window> has one (row) => <…> template"],
+    [page(`<Window id="member" title="Member" when={config.on}>${content}</Window>`), "a Window takes no when: it shows when a row is pressed. Put when on the parts inside."],
+    [page(`<Window id="member" title="Member" size="lg">${content}</Window>`), `<Window> takes id, title; not "size"`],
+    [windowed(`<Tabs><Tab title="T"><Text>a</Text></Tab></Tabs>`), "a Window holds no Tabs: it is one row's record, read top to bottom. Use Sections with titles inside the Window."],
+    [windowed(`<Section title="More"><Tabs><Tab title="T"><Text>a</Text></Tab></Tabs></Section>`),
+      "a Window holds no Tabs: it is one row's record, read top to bottom. Use Sections with titles inside the Window."],
+    [windowed(`<Settings />`), "Settings goes on the page, not in a Window: a Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page."],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+  // Eight Windows on a page, and no more.
+  const windows = (count: number) => page(Array.from({ length: count }, (_, index) => `<Window id="w${index}" title="W">${content}</Window>`).join("\n"));
+  assert.equal(compiled(windows(PAGE_LIMITS.windows)).tree.kit, 2);
+  assert.equal(problem(windows(PAGE_LIMITS.windows + 1)).message, "a page has 8 Windows at most. Put some of the lists and their Windows on another page (ui/<id>.tsx).");
+  // An id takes letters, digits, _ and -.
+  compiled(page(`<Window id="case-2_b" title="Case">${content}</Window>`));
+});
+
+test("a Window reads only fields that the rows that open it have", () => {
+  const rowsOf = (...fields: string[]) => ({ type: "array", items: { type: "object", properties: Object.fromEntries(fields.map(field => [field, {}])) } });
+  const source = page(`<List of={bot.data("people")} opens="member">{(row) => <Text>{row.name}</Text>}</List>
+<Table of={bot.data("flagged").rows} paged opens="member" columns={[{ key: "name", label: "Name" }]} />
+<Window id="member" title="Member">{(row) => (<Section><Person name={row.name} avatar={row.avatar} /><Stat label="Strikes" value={${PERSON}.strikes} /></Section>)}</Window>`);
+  const context = (people: string[], flagged: string[]): PageContext => ({
+    data: {
+      people: { output: rowsOf(...people) },
+      flagged: { output: { type: "object", properties: { rows: rowsOf(...flagged), total: { type: "integer" } } } },
+      person: { output: { type: "object", properties: { strikes: { type: "integer" } } } },
+    },
+  });
+  const all = ["name", "avatar", "user_id"];
+  assert.deepEqual(compiled(source, context(all, [...all, "text"])).warnings, []);
+  // The second list that opens it has no avatar: the Window would show nothing there.
+  const missing = problem(source, context(all, ["name", "user_id"]));
+  assert.equal(missing.message,
+    `the Window "member" reads row.avatar, and the rows of bot.data("flagged"), which opens it, have no "avatar" (fields: name, user_id). Add it to that data's rows, or fetch it in the Window with bot.data.`);
+  assert.equal(missing.line, 7);
+  // A field that is only a fetch's arg is read too.
+  assert.equal(problem(source, context(["name", "avatar"], all)).message,
+    `the Window "member" reads row.user_id, and the rows of bot.data("people"), which opens it, have no "user_id" (fields: name, avatar). Add it to that data's rows, or fetch it in the Window with bot.data.`);
+  // Rows the bot doesn't describe are not checked against the Window: the page compiles, and the warnings are the ones
+  // every undescribed data entry gets (they name the data, never the Window).
+  const undescribed = compiled(source, { data: { people: {}, flagged: {}, person: {} } }).warnings.map(warning => warning.message);
+  assert.ok(undescribed.length > 0);
+  for (const message of undescribed) assert.match(message, /give bot\.data\("(people|flagged|person)"\) an output in ui\.data/, message);
+  assert.deepEqual(compiled(source).warnings, []);
+});
+
+test("a Window nothing opens is a warning, and its parts count toward the page's limits", () => {
+  const unopened = compiled(page(`<Window id="member" title="Member">{(row) => <Text>{row.name}</Text>}</Window>`));
+  assert.deepEqual(unopened.warnings.map(warning => warning.message),
+    [`nothing opens the Window "member": add opens="member" to the Table or List whose rows open it, or take the Window out`]);
+  assert.equal(unopened.warnings[0]!.line, 5);
+  // Page, List, its row's Text, Window, Section and 600 Texts.
+  assert.match(problem(windowed("<Text>a</Text>".repeat(PAGE_LIMITS.nodes))).message, /the page has 605 components \(at most 600\)/);
+  let deep = "<Text>a</Text>";
+  for (let index = 0; index < PAGE_LIMITS.depth; index++) deep = `<Section>${deep}</Section>`;
+  assert.match(problem(windowed(deep)).message, /nests more than 24 components deep/);
+});
+
+test("a Window's head reads the row: its first part, and the small Texts right after", () => {
+  const HEAD = "the first part of a Window reads the row; it is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
+  const refused = [
+    `<Person name={${PERSON}.name} />`,
+    `<Person name={row.name} when={${PERSON}.known} />`,
+    `<Text title>{${PERSON}.name}</Text>`,
+    `<Text title>Case of {row.name}, {${PERSON}.strikes} strikes</Text>`,
+    `<Text size="sm">{${PERSON}.joined}</Text>`,
+    `<Person name={row.name} /><Text size="sm">{${PERSON}.joined}</Text>`,
+    `<Text title>{row.name}</Text><Text size="sm">{row.tag}</Text><Text size="sm" when={${PERSON}.known}>{row.joined}</Text>`,
+  ];
+  for (const inside of refused) assert.equal(problem(windowed(inside)).message, HEAD, inside);
+  // The content's root can be the head itself.
+  assert.equal(problem(page(`${PEOPLE}\n<Window id="member" title="Member">{(row) => <Person name={${PERSON}.name} />}</Window>`)).message, HEAD);
+  // The row and config are there the moment the window opens. Further down, a part reads what the Window fetches.
+  const allowed = [
+    `<Person name={row.name} detail={config.weekStart} /><Text>{${PERSON}.note}</Text>`,
+    `<Person name={row.name} /><Text size="sm">{row.tag}</Text><Stat label="Strikes" value={${PERSON}.strikes} /><Text size="sm">{${PERSON}.joined}</Text>`,
+    `<Text title>{row.name}</Text><Text size="sm" when={row.tag}>{row.tag}</Text><Text>{${PERSON}.note}</Text>`,
+    `<Stat label="Strikes" value={${PERSON}.strikes} />`,
+    `<Text>{${PERSON}.note}</Text>`,
+    `<Section title="Record"><Text size="sm">{${PERSON}.joined}</Text></Section>`,
+  ];
+  for (const inside of allowed) assert.deepEqual(compiled(windowed(inside)).warnings, [], inside);
+  // A root Section with a title is the first part itself, so the window's head is its title words.
+  compiled(page(`${PEOPLE}\n<Window id="member" title="Member">{(row) => <Section title="Record"><Text size="sm">{${PERSON}.joined}</Text></Section>}</Window>`));
+});
+
+test("a title Text is a Window's first part, or no title", () => {
+  const titled = compiled(windowed(`<Text title>Case of {row.name}</Text><Text>{row.note}</Text>`)).tree;
+  onlyKnownShapes(titled);
+  const first = childrenOf(childrenOf(titled.root)[1]!.row!)[0];
+  assert.equal(JSON.stringify(first), `{"t":"Text","p":{"title":{"lit":true}},"c":[{"lit":"Case of "},{"row":["name"]}]}`);
+  // The content's root can be the title itself.
+  compiled(page(`${PEOPLE}\n<Window id="member" title="Member">{(row) => <Text title>{row.name}</Text>}</Window>`));
+  const FIRST = "a Window's title Text is its first part. Put it first, right inside the Window's Section (one with no title), or make it a plain <Text>.";
+  const refused = [
+    `<Text>{row.note}</Text><Text title>{row.name}</Text>`,
+    `<Text title>{row.name}</Text><Text title>{row.tag}</Text>`,
+    `<Person name={row.name} /><Text title>{row.name}</Text>`,
+    `<Section title="About"><Text title>{row.name}</Text></Section>`,
+    `<Section><Text title>{row.name}</Text></Section>`,
+  ];
+  for (const inside of refused) assert.equal(problem(windowed(inside)).message, FIRST, inside);
+  // In a root Section with a title, the Section is the first part.
+  assert.equal(problem(page(`${PEOPLE}\n<Window id="member" title="Member">{(row) => <Section title="About"><Text title>{row.name}</Text></Section>}</Window>`)).message, FIRST);
+  // In the row of a list inside the Window it is no window's title.
+  assert.equal(problem(windowed(`<List of={bot.data("cases", { member: row.user_id })}>{(row) => <Text title>{row.what}</Text>}</List>`)).message, TITLE_PLACE);
+  // The window draws its title its own way.
+  assert.equal(problem(windowed(`<Text title size="sm">{row.name}</Text>`)).message, "a title Text takes no size: the window styles its title. Take size out.");
+  // A Button in a Window, or in a row of a list in a Window, has its own window and its own title.
+  compiled(windowed(`<Text title>{row.name}</Text>
+<Button action={bot.method("ban")} args={{ user: row.user_id }} label="Ban" confirm="They are banned."><Text title>Ban {row.name}?</Text></Button>
+<List of={bot.data("cases", { member: row.user_id })}>{(row) => (
+  <Button action={bot.method("undo")} args={{ id: row.id }} label="Undo" confirm="It is taken back."><Text title>Undo {row.what}?</Text></Button>)}</List>`));
+});
+
+test("a Window's own level is not a row: a Section with a tone and a list go there, and not in a list's row", () => {
+  const cases = `bot.data("cases", { member: row.user_id })`;
+  compiled(windowed(`<Section tone="danger" title="Banned"><Text>{row.why}</Text></Section>`));
+  assert.equal(problem(windowed(`<List of={${cases}}>{(row) => <Section tone="danger"><Text>{row.what}</Text></Section>}</List>`)).message,
+    "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text.");
+  assert.match(problem(windowed(`<List of={${cases}}>{(row) => <List of={bot.data("b")}>{(inner) => <Text>{inner.x}</Text>}</List>}</List>`)).message,
+    /a List can't be inside a template/);
+  assert.match(problem(windowed(`<List of={${cases}}>{(row) => <Table of={bot.data("b")} columns={[{ key: "x", label: "X" }]} />}</List>`)).message,
+    /a Table can't be inside a template/);
+});
+
+test("a third Button in a Table's row is a warning", () => {
+  const go = `<Button action={bot.method("m")} args={{ id: row.id }} label="Go" />`;
+  const table = (buttons: number) => page(`<Table of={bot.data("rows")} columns={[{ key: "name", label: "Name" }]}>{(row) => (
+  <Section>${go.repeat(buttons)}</Section>)}</Table>`);
+  const warnings = (source: string) => compiled(source).warnings.map(warning => warning.message);
+  assert.deepEqual(warnings(table(1)), []);
+  assert.deepEqual(warnings(table(2)), []);
+  assert.deepEqual(warnings(table(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
+  // Said once, however many there are.
+  assert.deepEqual(warnings(table(6)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
+  assert.equal(compiled(table(3)).warnings[0]!.line, 6);
+  // A List's row is as tall as it needs to be.
+  assert.deepEqual(warnings(page(`<List of={bot.data("rows")}>{(row) => (<Section>${go.repeat(7)}</Section>)}</List>`)), []);
+  // In a Window too: the Table's row is counted, the Window's own Buttons are not.
+  const inWindow = (buttons: number) => windowed(`${go.repeat(4)}<Table of={bot.data("cases", { member: row.user_id })} columns={[{ key: "what", label: "What" }]}>{(row) => (
+  <Section>${go.repeat(buttons)}</Section>)}</Table>`);
+  assert.deepEqual(warnings(inWindow(2)), []);
+  assert.deepEqual(warnings(inWindow(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
 });
