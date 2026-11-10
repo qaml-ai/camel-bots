@@ -589,20 +589,6 @@
   .dash-viewer-id { flex: 1 1 0; min-width: 0; }
   .dash-viewer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 18px; font-weight: 600; }
   .dash-viewer-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
-  .dash-icon-btn {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 32px;
-    height: 32px;
-    border-radius: 6px;
-    color: var(--dc-subtle);
-    cursor: pointer;
-  }
-  .dash-icon-btn:hover { background: var(--dc-tile); color: var(--dc-strong); }
-  .dash-icon-btn svg { width: 18px; height: 18px; }
-  .dash-viewer .dash-icon-btn svg { width: 20px; height: 20px; }
   @container dash-wide (min-width: 900px) {
     .dash-app {
       grid-template-columns: 248px minmax(0, 1fr);

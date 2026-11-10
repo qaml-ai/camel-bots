@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, LogOut, Pencil, Shield } from "lucide-react";
+import { Check, ChevronDown, Pencil, Shield } from "lucide-react";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
@@ -42,8 +42,6 @@ export type DashboardFrameProps = {
   viewer?: FramePerson | null;
   /** The owner's "Edit": opens the chat with camel-builder. Missing: no Edit. */
   onEdit?: () => void;
-  /** Missing: no "Sign out". */
-  onSignOut?: () => void;
   /** After the page list, set apart from it: the builder's "Add a page". */
   tabsEnd?: ReactNode;
   /** One line above the page: "Test data. Only you see this." */
@@ -94,7 +92,7 @@ export function DashboardFrame(props: DashboardFrameProps) {
   return <TooltipProvider delayDuration={300}><Frame {...props} /></TooltipProvider>;
 }
 
-function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
+function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
   const { t } = useI18n();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -113,7 +111,10 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
     return () => { box.removeEventListener("scroll", measure); observer?.disconnect(); };
   }, [pages, tabsEnd]);
 
-  // Keep the open page's tab in view. Only the row (narrow) or the list (wide) moves, never the window.
+  // Keep the open page's tab in view. Only the row (narrow) or the list (wide) moves, never the window. It moves when
+  // another page opens or the pages themselves change, never because the same pages came again as a new list (the
+  // chat's window draws again with every word camel-builder writes): a row scrolled by hand stays where it was put.
+  const ids = pages.map(item => item.id).join("\n");
   useEffect(() => {
     const current = row.current?.querySelector<HTMLElement>('[aria-current="page"]');
     if (!current) return;
@@ -125,7 +126,7 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
       if (item.top < view.top) box.scrollTop -= view.top - item.top + 8;
       else if (item.bottom > view.bottom) box.scrollTop += item.bottom - view.bottom + 8;
     }
-  }, [page, pages]);
+  }, [page, ids]);
 
   const of = (access: FrameAccess) => pages.filter(item => (item.access ?? "member") === access);
   const groups: Group[] = pages.some(item => item.access)
@@ -164,8 +165,8 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
           </div>
         </div>
         <ServerControl servers={servers} server={server} onServer={onServer} />
-        {viewer ? onEdit || onSignOut
-          ? <ViewerMenu viewer={viewer} botName={bot.name} container={root} onEdit={onEdit} onSignOut={onSignOut} />
+        {viewer ? onEdit
+          ? <ViewerMenu viewer={viewer} botName={bot.name} container={root} onEdit={onEdit} />
           : <span className="dash-viewer-pic"><Person viewer={viewer} /></span> : null}
       </div>
       <nav ref={nav} className="dash-pages" aria-label={t("Pages")}>
@@ -191,12 +192,6 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
           <Tip text={name => isCut(name) ? { main: viewer.name, side: "top" } : null}><div className="dash-viewer-name">{viewer.name}</div></Tip>
           {viewer.role ? <div className="dash-viewer-role">{viewer.role}</div> : null}
         </div>
-        {/* The tip is on a wrapper, not the button, so a screen reader does not hear "Sign out" twice. */}
-        {onSignOut ? <Tip text={() => ({ main: t("Sign out"), side: "top" })}>
-          <span className="inline-flex flex-none rounded-md">
-            <button type="button" className="dash-icon-btn dash-focus" aria-label={t("Sign out")} onClick={onSignOut}><LogOut aria-hidden="true" /></button>
-          </span>
-        </Tip> : null}
       </div> : null}
       <div className="dash-main">
         <div className="dash-content">
@@ -272,7 +267,7 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
 }
 
 /** Narrow: the viewer's picture opens a sheet from the bottom of the frame with what they can do. */
-function ViewerMenu({ viewer, botName, container, onEdit, onSignOut }: { viewer: FramePerson; botName: string; container: HTMLElement | null; onEdit?: () => void; onSignOut?: () => void }) {
+function ViewerMenu({ viewer, botName, container, onEdit }: { viewer: FramePerson; botName: string; container: HTMLElement | null; onEdit: () => void }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const run = (action: () => void) => () => { setOpen(false); action(); };
@@ -290,8 +285,7 @@ function ViewerMenu({ viewer, botName, container, onEdit, onSignOut }: { viewer:
           </div>
         </div>
         <div className="dash-sheet-list">
-          {onEdit ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onEdit)}><Pencil aria-hidden="true" /><span className="min-w-0 truncate">{t("Edit {name}", { name: botName })}</span></button> : null}
-          {onSignOut ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onSignOut)}><LogOut aria-hidden="true" /><span className="min-w-0 truncate">{t("Sign out")}</span></button> : null}
+          <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onEdit)}><Pencil aria-hidden="true" /><span className="min-w-0 truncate">{t("Edit {name}", { name: botName })}</span></button>
         </div>
       </Dialog.Content>
     </Dialog.Portal>

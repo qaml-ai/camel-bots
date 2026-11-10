@@ -74,9 +74,9 @@ describe("the page list", () => {
     expect(out).toContain('aria-label="Admins only"');
   });
   it("leaves the browser's own tips out, for the app's", () => {
-    const out = frame({ servers: SERVERS, server: "g2", onServer: () => {}, viewer: { name: "Illiana Reyes" }, onSignOut: () => {} });
+    const out = frame({ servers: SERVERS, server: "g2", onServer: () => {}, viewer: { name: "Illiana Reyes" }, onEdit: () => {} });
     expect(out).not.toContain("title=");
-    // Every page, the bot's name, the server button, the viewer's name and Sign out can show one.
+    // Every page, the bot's name, Edit, the server button and the viewer's name can show one.
     expect(count(out, /data-slot="tooltip-trigger"/g)).toBe(PAGES.length + 4);
   });
   it("says when a page is only in the draft", () => {
@@ -121,14 +121,9 @@ describe("what only some people get", () => {
     expect(text.indexOf("dash-app-tag")).toBeGreaterThan(0);
     expect(text.indexOf("dash-edit")).toBeGreaterThan(text.indexOf("dash-app-tag"));
   });
-  it("shows Sign out only when there is something for it to do", () => {
-    expect(frame({ viewer })).not.toContain("Sign out");
-    expect(frame({ viewer, onEdit: () => {} })).not.toContain("Sign out");
-    expect(frame({ viewer, onSignOut: () => {} })).toContain('aria-label="Sign out"');
-  });
   it("opens the viewer's menu from their picture only when it has something in it", () => {
     expect(frame({ viewer })).not.toContain('aria-haspopup="dialog"');
-    expect(frame({ viewer, onSignOut: () => {} })).toContain('aria-haspopup="dialog"');
+    expect(frame({ viewer, onEdit: () => {} })).toContain('aria-haspopup="dialog"');
   });
   it("shows who is looking, and nothing about them when nobody is given", () => {
     const out = frame({ viewer });

@@ -147,6 +147,23 @@ test("Add a page starts the message to camel-builder, for the person to finish",
   await expect(mine(page, "Add a page to mochi's dashboard")).toHaveCount(0);
 });
 
+test("the row of pages stays where it was scrolled to while the window draws again", async ({ page }) => {
+  await open(page, "mochi");
+  await dashboardSide(page, "mochi").click();
+  await expect(tab(page, "mochi", "Leaderboard")).toHaveAttribute("aria-current", "page");
+  const row = panel(page, "mochi").locator(".dash-pages-row");
+  // Narrow enough to scroll, and scrolled away from the open page.
+  await row.evaluate((el) => { (el as HTMLElement).style.maxWidth = "200px"; el.scrollLeft = el.scrollWidth; });
+  const at = await row.evaluate((el) => el.scrollLeft);
+  expect(at).toBeGreaterThan(0);
+  // Each key typed draws the window again, with the same pages as a new list.
+  await message(page).focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type("make it louder");
+  await expect(message(page)).toHaveValue("@mochi make it louder");
+  expect(await row.evaluate((el) => el.scrollLeft)).toBe(at);
+});
+
 test("a bot with no pages of its own gets the start card, and its two buttons", async ({ page }) => {
   await open(page, "penny");
   await dashboardSide(page, "penny").click();
