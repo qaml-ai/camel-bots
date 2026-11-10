@@ -243,7 +243,14 @@ function Page({ bot }: { bot: Bot }) {
             <VersionsPanel bot={bot} />
           </TabsContent>
           <TabsContent value="dashboard">
-            <PageTab bot={bot} />
+            <PageTab
+              bot={bot}
+              // Its link card's "Open Settings": the row that turns the link on.
+              onUse={() => {
+                flushSync(() => setSection("settings"));
+                showUseRow();
+              }}
+            />
           </TabsContent>
           <TabsContent value="channels">
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />

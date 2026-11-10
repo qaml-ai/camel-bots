@@ -382,6 +382,47 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     } finally { copies.knownError = undefined; }
   });
 
+  await t.test("other servers are absent from the picker and refused before a saved copy is read", async () => {
+    copies.sources.set(bot, source);
+    const offered = await call("pick_test_server", { bot }, { key: "now-other" });
+    assert.ok(offered.asked.input_1.params.requestedSchema.properties.server.oneOf.some((choice: { const: string }) => choice.const === GUILD));
+    await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [bot, GUILD]);
+    await db.query("insert into preview_copies (bot, guild) values ($1, $2) on conflict (bot) do update set guild = excluded.guild", [bot, GUILD]);
+    try {
+      const before = copies.calls.length;
+      const read = await call("read_test_server", { bot });
+      assert.equal(read.error, true);
+      assert.equal(read.value, "Error: Its test channel copies someone else's server. Call pick_test_server to copy one of yours.");
+      assert.equal(copies.calls.length, before, "no real server copy is read");
+      const offered = await call("pick_test_server", { bot });
+      const choices = offered.asked.input_1.params.requestedSchema.properties.server.oneOf;
+      assert.ok(!choices.some((choice: { const: string }) => choice.const === GUILD));
+      assert.equal(choices.length, 5, "three allowed servers, Another server and Lots of servers");
+      const chosenBefore = copies.calls.filter(call => call.method === "choose").length;
+      const answered = await call("pick_test_server", { bot }, { key: "now-other", answers: choose(GUILD) });
+      assert.equal(answered.error, true);
+      assert.match(answered.value, /someone else's server.*public link/);
+      assert.equal(copies.calls.filter(call => call.method === "choose").length, chosenBefore);
+
+      counts.length = 0;
+      const another = await call("pick_test_server", { bot }, { key: "replace-other", answers: choose("another") });
+      assert.equal(another.error, false, another.value);
+      assert.equal(another.asked.input_2.params.url, `${publicUrl}/?copyServer=${bot}`);
+      const guild = "100000000000000003";
+      await db.query("update preview_copies set guild = $2 where bot = $1", [bot, guild]);
+      copies.sources.set(bot, { ...source, guild, name: "Server 2", chosen: true });
+      const replaced = await call("pick_test_server", { bot }, {
+        key: "replace-other", answers: { ...choose("another"), input_2: { action: "accept" } },
+      });
+      assert.equal(replaced.error, false, replaced.value);
+      assert.deepEqual(replaced.value, { done: true, bot: found, testServer: { copies: "Server 2", guild, chosen: true } });
+      assert.deepEqual(counts.map(([kind]) => kind), ["card_another", "card_another_picked"]);
+    } finally {
+      await db.query("delete from preview_copies where bot = $1", [bot]);
+      await db.query("delete from bot_public_servers where bot = $1", [bot]);
+    }
+  });
+
   await t.test("owners read and pick only their bots; workers read only their assigned bot", async () => {
     const before = copies.calls.length;
     const beforeCounts = counts.length;
