@@ -266,3 +266,37 @@ test("Chat in DMs, through the node: the click opens the DM talking to the bot, 
   assert.equal(rest.find("POST", `/webhooks/${APP}/${plain.token}`)[0]!.body.content, "plain click again");
   assert.equal(rest.find("POST", "/users/@me/channels").length, 2, "the click's, and the greeting's");
 });
+
+test("round 3: dispatch skips consent reads until the first other server, then closes cross-server sends", { skip, timeout: 60_000 }, async () => {
+  const rest = await new FakeRest().start(), v8 = new V8Exec({ prespawn: 1 });
+  let node: BotsNode | undefined;
+  after(async () => { await node?.crash(); v8.close(); await rest.stop(); });
+  rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] }
+    : req.path === `/channels/${SHARED}` ? { body: { id: SHARED, guild_id: GUILD, type: 0 } } : undefined;
+  const { pool } = await testDatabase();
+  node = await createNode({ node: "consent-test", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test", pool: v8,
+    discord: { token: "test", applicationId: APP, publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "test", configureCredits: false } });
+  const { db, directory, versions, dispatcher } = node;
+  await db.query("insert into users (id, name) values ($1, 'Ana')", [USER.id]);
+  await directory.upsertBot({ id: "consent", name: "consent" });
+  await db.query("insert into app_bots (bot, owner) values ('consent', $1)", [USER.id]);
+  await directory.bind("consent", GUILD, [SHARED]);
+  const build = await bundleBot({ "bot.ts": `export const manifest = { storage: "server", dmChat: true };
+    export default { async message(event, ctx) { await ctx.discord.send("${SHARED}", "hello"); } };` }, "bot.ts", { pool: v8 });
+  await node.release("consent", (await versions.create("consent", build.script, build.manifest)).version);
+  const originalQuery = db.query.bind(db);
+  let reads = 0;
+  db.query = ((sql: string, ...args: unknown[]) => { if (typeof sql === "string" && sql.startsWith("select guild, capabilities, permissions from bot_public_servers")) reads++; return (originalQuery as Function)(sql, ...args); }) as typeof db.query;
+  const event = () => ({ kind: "message" as const, bot: "consent", guild: null, channel: LEGACY, user: { id: USER.id, name: "Ana" }, at: Date.now(), message: { id: snowflake(), content: "hi", mentionsBot: true } });
+  const before = await dispatcher.dispatch(event());
+  assert.ok(before.ran && before.outcome.ok, JSON.stringify(before));
+  assert.equal(reads, 0);
+  // A different connection adds it; neither the cached immutable bundle nor an empty host snapshot can hide this.
+  await pool().query("insert into bot_public_servers (bot, guild) values ('consent', $1)", [GUILD]);
+  const next = await dispatcher.dispatch(event());
+  assert.ok(next.ran && !next.outcome.ok, JSON.stringify(next));
+  assert.match(next.ran ? next.outcome.error ?? "" : "", /event in that same server/);
+  assert.equal(reads, 1);
+  assert.equal(rest.find("POST", `/channels/${SHARED}/messages`).length, 1);
+});

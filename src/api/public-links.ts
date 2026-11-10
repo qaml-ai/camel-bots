@@ -2,6 +2,7 @@ import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
+import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
@@ -39,7 +40,7 @@ const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
 const newCode = () => Array.from({ length: 10 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[randomInt(36)]).join("");
 
 export class PublicLinks {
-  readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string };
+  readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string; voice?: Pick<VoiceCalls, "leave"> };
   constructor(options: PublicLinks["options"]) { this.options = options; }
   get db() { return this.options.db; }
   check() {
@@ -104,8 +105,9 @@ export class PublicLinks {
       await sql.query(`update bot_public_links set "on" = false, changed_at = now(),
         blocked_at = case when $2 then now() else blocked_at end, blocked_by = case when $2 then $3 else blocked_by end where bot = $1`, [bot, block, user]);
       await sql.query("delete from bot_public_adds where code in (select code from bot_public_links where bot = $1)", [bot]);
-      if (!remove) return [] as string[];
+      if (!remove && !block) return [] as string[];
       const guilds = (await sql.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(r => r.guild as string);
+      if (!remove) return guilds;
       if (block) await sql.query(`insert into bot_public_blocks (bot, guild, blocked_by) select bot, guild, $2 from bot_public_servers where bot = $1
         on conflict (bot, guild) do update set blocked_by = excluded.blocked_by, blocked_at = now()`, [bot, user]);
       await sql.query("delete from discord_bindings where bot = $1 and guild = any($2::text[])", [bot, guilds]);
@@ -113,7 +115,11 @@ export class PublicLinks {
       await queueGuilds(sql, guilds);
       return guilds;
     });
-    for (const guild of guilds) this.syncLater(bot, guild);
+    // Start every leave even if one server's gateway is unavailable.
+    await Promise.all(guilds.map(async guild => {
+      if (remove) this.syncLater(bot, guild);
+      await this.options.voice?.leave(bot, guild);
+    }));
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
     return this.view(bot);
@@ -147,6 +153,7 @@ export class PublicLinks {
       return row;
     });
     if (!removed) return;
+    await this.options.voice?.leave(bot, guild);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_server_removed", { guild, ...(removed.name ? { server: removed.name } : {}), blocked: block });
     this.syncLater(bot, guild);
@@ -231,7 +238,8 @@ export class PublicLinks {
   async report(code: string, reason: string, detail: string | undefined, address: string) {
     const row = await this.live(code);
     if (!this.options.reportSecret) throw new Error("Public reports need the session signing secret");
-    const reporter = createHmac("sha256", this.options.reportSecret).update(`${new Date().toISOString().slice(0, 10)}\0${address}`).digest("hex");
+    const key = createHmac("sha256", this.options.reportSecret).update("camel-bots:public-report:v1").digest();
+    const reporter = createHmac("sha256", key).update(`${new Date().toISOString().slice(0, 10)}\0${address}`).digest("hex");
     await this.db.query("insert into bot_public_reports (bot, reason, detail, reporter) values ($1, $2, $3, $4)", [row.bot, reason, detail ?? null, reporter]);
   }
   async bindHere(bot: string, guild: string, channel: string, user: string) {

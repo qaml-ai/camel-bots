@@ -103,11 +103,18 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       const turn = await db.query(`
         select id, guild, channel, user_id, user_name from bot_agent_turns where agent_id = $1 and state = 'running' order by created_at limit 1`, [identity.agent]);
       const origin = turn.rows[0];
+      // A running turn, including a DM or bot-wide turn, owns its origin. Only a voice call's recorded agent
+      // may inherit that call's guild when there is no turn; bot-chosen keys carry no authority.
+      const voice = origin ? undefined : (await db.query("select guild from voice_calls where bot = $1 and agent_id = $2 and state = 'live'", [bot, identity.agent])).rows[0];
+      // Calls started before voice_calls kept their agent: a `voice-<guild>` key still names the server, but only one
+      // of the owner's own (bound, and not an other server), where the bot may act anyway. Never an other server.
+      const keyed = !origin && !voice ? /^voice-(\d{17,20})$/.exec(key)?.[1] : undefined;
+      const ownServer = keyed ? (await db.query(`select 1 from discord_bindings g where g.bot = $1 and g.guild = $2
+        and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)`, [bot, keyed])).rowCount : 0;
       const event: ToolEvent = {
         kind: "tool", bot, at: Date.now(), name, args: args ?? {},
         call: { id: context.idempotencyKey, agent: { name: agent, key }, turn: origin?.id ?? null },
-        // A voice call's agent (key voice-<guild>) runs no turn of the bot's: its server is in its key.
-        guild: origin?.guild ?? /^voice-(\d{17,20})$/.exec(key)?.[1] ?? null, channel: origin?.channel ?? null, user: origin?.user_id ? { id: origin.user_id, name: origin.user_name ?? "" } : null,
+        guild: (origin ? origin.guild : voice?.guild ?? (ownServer ? keyed : null)) ?? null, channel: origin?.channel ?? null, user: origin?.user_id ? { id: origin.user_id, name: origin.user_name ?? "" } : null,
       };
       const result = await config.dispatch(event);
       if (!result.ran) return failure(`The tool did not run: ${result.reason}`);

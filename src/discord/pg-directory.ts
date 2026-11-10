@@ -1,6 +1,4 @@
-import { PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "../api/public-links.ts";
-import { ApiError } from "../api/http.ts";
-import { limitHit } from "../ops/limit-hits.ts";
+import { publicRename } from "./public-names.ts";
 import { PUBLIC_CAPABILITIES } from "./public-consent.ts";
 /**
  * The Postgres `BotDirectory` (tables in migrations/001_discord.sql). Collisions are checked with `checkCollision`
@@ -114,17 +112,7 @@ export class PgBotDirectory implements BotDirectory {
       await lockPublicBot(sql, p.id);
       await lockBot(sql, p.id);
       const { rows: [before] } = await sql.query("select name from discord_bots where bot = $1", [p.id]);
-      if (before && before.name !== p.name && (await sql.query("select 1 from bot_public_servers where bot = $1 limit 1", [p.id])).rowCount) {
-        if (PUBLIC_RESERVED_NAMES.has(p.name.toLowerCase())) throw new ApiError(409, "name_reserved", PUBLIC_NAME_RESERVED);
-        const { rows: recent } = await sql.query("select at from bot_public_renames where bot = $1 and at > now() - interval '1 hour' order by at", [p.id]);
-        if (recent.length >= 2) {
-          const minutes = Math.max(1, Math.ceil((recent[recent.length - 2].at.getTime() + 3_600_000 - Date.now()) / 60_000));
-          limitHit("public_rename", p.id, null, 2);
-          throw new ApiError(429, "public_rename", `${before.name} is in other servers, so its name can change twice an hour. Try again in ${minutes} minutes.`);
-        }
-        await sql.query("delete from bot_public_renames where bot = $1 and at <= now() - interval '1 hour'", [p.id]);
-        await sql.query("insert into bot_public_renames (bot) values ($1)", [p.id]);
-      }
+      if (before && before.name !== p.name) await publicRename(sql, p.id, before.name, p.name);
       const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [p.id])).rows[0]?.app;
       if (!app) await checkGuilds(sql, p);
       await sql.query(
@@ -224,7 +212,8 @@ export class PgBotDirectory implements BotDirectory {
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
     const { rows } = await this.#db.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; capabilities: string[] | null; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
       `select ${BOT_COLUMNS}, g.channels, g.all_channels, g.all_auto, b.manifest, v.handlers, p.capabilities from discord_bindings g join discord_bots b using (bot) ${RELEASED} left join bot_public_servers p on p.bot = g.bot and p.guild = g.guild
-       where g.guild = $1 and b.app is null order by b.bot`,
+       where g.guild = $1 and b.app is null
+         and not (p.bot is not null and exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null)) order by b.bot`,
       [guild],
     );
     return rows.map((row) => ({
@@ -564,8 +553,9 @@ export class PgBotDirectory implements BotDirectory {
           trips = moderation_breakers.trips + 1, notified_at = null, notice = null, link_off = false
           where moderation_breakers.until <= now()
         returning kind, count, max, guild, until, scope, link_off as "linkOff"`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs, guild ?? ""]);
-      const turnedOff = await sql.query(`update bot_public_links set "on" = false, changed_at = now() where bot = $1
-        and exists (select 1 from bot_public_servers where bot = $1) returning bot`, [bot]);
+      const turnedOff = await sql.query(`update bot_public_links set "on" = false, changed_at = now() where bot = $1 and "on" and $2 <> ''
+        and (select count(*) from moderation_breakers where bot = $1 and scope <> '' and tripped_at > now() - interval '24 hours') >= 2
+        returning bot`, [bot, guild ?? ""]);
       if (turnedOff.rowCount) {
         await sql.query("update moderation_breakers set link_off = true where bot = $1 and scope = $2", [bot, guild ?? ""]);
         await sql.query("delete from bot_public_adds where code in (select code from bot_public_links where bot = $1)", [bot]);

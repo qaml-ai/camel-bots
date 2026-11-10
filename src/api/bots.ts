@@ -32,7 +32,7 @@ import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-chan
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
 import { PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
-import { invalidatePublicServers, publicStorageProblem } from "../discord/public-consent.ts";
+import { publicStorageProblem } from "../discord/public-consent.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
 import { labelProblem } from "../shared/version-label.ts";
@@ -968,7 +968,10 @@ export class Bots {
   }
 
   private async configGuildChoices(user: string, bot: string, preview: boolean) {
-    if (!preview) return { guilds: await configGuilds(this.deps.db, bot), selection: null };
+    if (!preview) {
+      const others = new Set((await this.deps.db.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(row => row.guild));
+      return { guilds: (await configGuilds(this.deps.db, bot)).filter(guild => !others.has(guild.id)), selection: null };
+    }
     const selection = this.deps.copies ? JSON.stringify(await previewCopySelection(this.deps.db, user, bot)) : null;
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
     if (selection !== null && JSON.stringify(await previewCopySelection(this.deps.db, user, bot)) !== selection) {
@@ -2897,8 +2900,6 @@ export class Bots {
     const there = current.bindings.find(binding => binding.guildId === guild && ((binding.allChannels && !binding.joined) || binding.channelId === channel));
     // In channels there its owner picked already (or every one): the install changes nothing, never turning them into its own.
     if (options.auto && current.bindings.some(binding => binding.guildId === guild && !binding.auto && !binding.joined)) {
-      await this.deps.db.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
-      invalidatePublicServers(this.deps.db, bot);
       return current;
     }
     if (!there) {

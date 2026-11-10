@@ -51,7 +51,7 @@ export class ThreadMap {
    * The parent of a thread, or null for a channel that isn't one (or that we can't see). `rest` looks unknown channels
    * up with another app's token (a bring-your-own app sees servers the shared app may not be in).
    */
-  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest, take: () => void = () => {}, bot = "thread-map"): Promise<Snowflake | null> {
+  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest, take: () => void | Promise<void> = () => {}, bot = "thread-map"): Promise<Snowflake | null> {
     const known = this.#parents.get(channel);
     if (known !== undefined) return known;
     if (!rest) return null;

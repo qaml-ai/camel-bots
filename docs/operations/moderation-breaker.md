@@ -53,8 +53,9 @@ In addition to the actions above, these count there: timeouts and nickname chang
 and roles created or edited with permissions as roles (5); setPermissions, lock/unlock, hide/unhide and channel
 renames as channels (5). A stop refuses all these actions there. Owner servers retain the original action list.
 
-When a bot with any other server trips anywhere, its public link turns off and pending adds are discarded. Existing
-bindings remain. This is not a team block: the owner can turn it on in Settings. The trip notice says so.
+Only trips in at least two different other servers within 24 hours turn off the public link and discard pending adds.
+Owner-scope trips never turn it off, and repeated trips in one other server do not suffice. Existing bindings remain.
+This is not a team block: the owner can turn it on in Settings. The trip notice says so.
 `moderation_breakers.scope` is the other server's id, or an empty string for the owner's servers. Use both bot and
 scope when lifting one stop. `link_off` records what the trip notice should say. `discord_actions.public_server`
 keeps each action in its original counter even after the bot leaves. The watcher uses `moderation_breaker:<bot>:<guild>`

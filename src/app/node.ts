@@ -872,7 +872,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
-    publicLinks = new PublicLinks({ db, bots, publicUrl, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on" });
+    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on" });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
       alreadyHere: (guild, user) => publicLinks!.alreadyHere(guild, user),

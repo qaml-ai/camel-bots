@@ -12,7 +12,7 @@ import { recordChange } from "./bot-changes.ts";
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
- * - `owner`: the bot's owner (Bots.owned's rule), in or out of that server;
+ * - `owner`: the bot's owner or editors, in or out of an owner server; in other servers they must be managers;
  * - `manager`: the server's owner, an Administrator or Manage Server (`managesGuild`), as Discord says now, while the bot
  *   is installed there (configGuilds' rule: the shared app or the bot's own app is in the server);
  * - `none`: anyone else, including a session with no Discord tokens (a password or MCP sign-in) that doesn't own it.
@@ -106,33 +106,34 @@ export class GuildAccess {
     catch (error) { throw failClosed(error); }
   }
 
-  /** Pages admit ordinary members only to explicitly member-access handlers. No Discord failure grants access. */
+  /** Other-server pages require its managers. Owner servers also admit members to member-access handlers. */
   async pageRights(session: Session, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     const installed = row ? await configGuilds(this.db, bot) : [];
     const choice = installed.find(entry => entry.id === guild);
     if (!row || !choice) throw notFound("No such bot in that server");
-    // A shared bot's collaborators count as its owners here too (src/api/sharing.ts).
-    if (row.owner === session.user.id || await botAccess(this.db, session.user.id, bot)) return { rights: "owner" as const, guild: choice };
+    const other = !!(await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
+    if (!other && (row.owner === session.user.id || await botAccess(this.db, session.user.id, bot))) return { rights: "owner" as const, guild: choice };
     const guilds = await (snapshot ? snapshot() : this.memberGuilds(session)) as ListedGuild[];
     const member = guilds.find(entry => entry.id === guild);
-    if (!member) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    if (!member || (other && !managesGuild(member))) throw new ApiError(403, "page_forbidden", "You no longer have access");
     return { rights: managesGuild(member) ? "manager" as const : "member" as const, guild: choice };
   }
 
-  /** The person's rights over `bot` in `guild`. Asks Discord only for someone who isn't the owner, while the bot is installed there. */
+  /** Rights while the bot is installed there. Owners and editors bypass Discord only in owner servers. */
   async rights(session: Session, bot: string, guild: string): Promise<GuildRights> {
     const { rows: [row] } = await this.db.query<{ owner: string }>("select owner from app_bots where bot = $1", [bot]);
     if (!row) return "none";
     return this.#rightsAmong(session, row.owner, await configGuilds(this.db, bot), guild, bot);
   }
 
-  /** `rights` with what the caller already read: one bot owner, one list of the bot's servers, no second query. */
+  /** `rights` with the owner and installation list the caller already read. */
   async #rightsAmong(session: Session, owner: string, installed: Array<{ id: string }>, guild: string, bot?: string): Promise<GuildRights> {
     if (!installed.some(choice => choice.id === guild)) return "none";
     // A shared bot's collaborators count as its owners here (src/api/sharing.ts).
-    if (owner === session.user.id || (bot && await botAccess(this.db, session.user.id, bot))) return "owner";
+    const other = bot && (await this.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
+    if (!other && (owner === session.user.id || (bot && await botAccess(this.db, session.user.id, bot)))) return "owner";
     return (await this.managedGuilds(session)).some(managed => managed.id === guild) ? "manager" : "none";
   }
 
@@ -159,7 +160,8 @@ export class GuildAccess {
   async bots(session: Session, guild: string): Promise<{ guild: { id: string; name: string }; bots: ServerBot[] }> {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const installed = await installedBots(this.db, guild);
-    const owned = installed.filter(entry => entry.owner === session.user.id);
+    const others = new Set((await this.db.query("select bot from bot_public_servers where guild = $1", [guild])).rows.map(row => row.bot));
+    const owned = installed.filter(entry => entry.owner === session.user.id && !others.has(entry.bot));
     // Discord is asked unless every bot there is theirs anyway; it names the server when no bot is installed.
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
     const visible = managing ? installed : owned;
@@ -173,9 +175,9 @@ export class GuildAccess {
       guild: { id: guild, name: installed[0]?.guildName ?? managing?.name ?? guild },
       bots: rows.map(row => ({
         id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
-        rights: visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "manager",
+        rights: owned.some(entry => entry.bot === row.bot) ? "owner" : "manager",
         hasPage: row.pages?.length
-          ? row.pages.some(page => prunePage(page, visible.find(entry => entry.bot === row.bot)!.owner === session.user.id ? "owner" : "guildAdmin", { data: Object.fromEntries(Object.entries(row.ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(row.ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
+          ? row.pages.some(page => prunePage(page, owned.some(entry => entry.bot === row.bot) ? "owner" : "guildAdmin", { data: Object.fromEntries(Object.entries(row.ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(row.ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
           : Object.values(row.config ?? {}).some(isServerField),
       })),
     };

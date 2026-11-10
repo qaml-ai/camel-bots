@@ -192,6 +192,9 @@ export class PgServerCopies implements ServerCopies {
   async choose(owner: string, bot: string, guild: Snowflake | null): Promise<CopySource> {
     const owned = await this.#owned(owner, bot);
     if (!owned) throw notFound("No such bot");
+    if (guild !== null && (await this.#options.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) {
+      throw new ApiError(403, "other_server", "An other server cannot be used as a test-server copy");
+    }
     if (guild !== null && !await this.#present(bot, owned.app, guild)) {
       const names = await this.#names(owned.app, guild);
       throw new NotAddedError(`${names.app} isn't in ${names.guild} yet`, this.#addUrl(owned.app, guild));
@@ -205,6 +208,7 @@ export class PgServerCopies implements ServerCopies {
       if (!before || current.preview_generation !== owned.generation || before.app !== owned.app) {
         throw new ApiError(409, "preview_changed", "The bot or its test data changed. Reload the test server choices and try again.");
       }
+      if (guild && (await sql.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) throw new ApiError(403, "other_server", "An other server cannot be used as a test-server copy");
       await sql.query(`insert into preview_copies (bot, guild) values ($1, $2)
         on conflict (bot) do update set guild = excluded.guild, chosen_at = now()`, [bot, guild]);
       if (before.guild !== guild) await sql.query("delete from preview_server where bot = $1 and generation = $2", [bot, owned.generation]);
@@ -333,6 +337,7 @@ export class PgServerCopies implements ServerCopies {
   }
 
   async #present(bot: string, app: Snowflake | null, guild: Snowflake): Promise<boolean> {
+    if ((await this.#options.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) return false;
     if ((await this.#ready(bot, app, [guild])).has(guild)) return true;
     try {
       const { rest } = await this.#client(app);

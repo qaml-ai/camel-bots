@@ -160,6 +160,18 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal(theirs.status, 200);
   const theirScope = { preview: true, guild: null, version: theirs.value.version };
   assert.equal((await call("collaborator-preview-1", "add", theirScope)).status, 200);
+  // In an other server, ownership and editing alone cannot make web-origin events there.
+  await node.db.query("insert into bot_public_servers (bot, guild) values ('pages', $1)", [G]);
+  for (const person of [U, C]) {
+    who = person; member = true; manager = false;
+    assert.equal((await call(`public-denied-${person}`)).status, 403);
+    manager = true;
+    const allowed = await call(`public-manager-${person}`);
+    assert.equal(allowed.status, 200, JSON.stringify(allowed));
+    assert.equal(allowed.value.result.rights, "manager");
+  }
+  await node.db.query("delete from bot_public_servers where bot = 'pages'");
+  who = C; member = false; manager = false;
   await node.db.query("delete from bot_collaborators where bot = 'pages' and person = $1", [C]);
   assert.equal((await request("/index?preview=true")).status, 404);
   assert.equal((await call("removed-preview-1", "add", theirScope)).status, 404);

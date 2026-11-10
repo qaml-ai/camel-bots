@@ -154,7 +154,7 @@ async function hostFixture(guild = GUILD, maxActionsPerEvent = 200) {
   const consent = { name: "mochi", url: null, servers: new Map([[ELSEWHERE, botPermissions(all)]]), capabilities: new Map([[ELSEWHERE, new Set(Object.keys(all))]]) };
   fake.handler = req => {
     if (req.path === "/users/@me") return { body: { id: APP } };
-    if (/^\/channels\/\d+$/.test(req.path)) return { body: { id: req.path.split("/").at(-1), guild_id: req.path.includes(ELSE_CHANNEL) ? ELSEWHERE : GUILD, type: 0, permission_overwrites: [] } };
+    if (/^\/channels\/\d+$/.test(req.path)) return { body: { id: req.path.split("/").at(-1), guild_id: req.path.includes(ELSE_CHANNEL) ? ELSEWHERE : req.path.endsWith("200000000000000003") ? "100000000000000003" : GUILD, type: 0, permission_overwrites: [] } };
     if (/\/roles\//.test(req.path)) return { body: { id: ROLE, permissions: String(Permissions.ADMINISTRATOR) } };
     if (/\/members\//.test(req.path)) return { body: { user: { id: PERSON }, roles: [] } };
     if (/\/guilds\/\d+$/.test(req.path)) return { body: { id: guild, name: "Server", owner_id: PERSON } };
@@ -162,9 +162,9 @@ async function hostFixture(guild = GUILD, maxActionsPerEvent = 200) {
     if (req.method === "GET") return { body: [] };
     return undefined;
   };
-  const make = (server = guild) => new DiscordBotHost({ directory, rest: new DiscordRest({ token: "test", baseUrl: fake.url, maxRetries: 0 }), applicationId: APP,
-    limiter: new SendLimiter({ limit: 10000 }), capabilities: all, publicConsent: consent, maxActionsPerEvent,
-    event: { kind: "message", bot: "mochi", guild: server, channel: server === GUILD ? CHANNEL : ELSE_CHANNEL, at: Date.now(), user: { id: OWNER, name: "Ana" }, message: { id: snowflake(), content: "hi", mentionsBot: true } } });
+  const make = (server = guild, options: Partial<ConstructorParameters<typeof DiscordBotHost>[0]> = {}) => new DiscordBotHost({ directory, rest: new DiscordRest({ token: "test", baseUrl: fake.url, maxRetries: 0 }), applicationId: APP,
+    limiter: new SendLimiter({ limit: 10000 }), capabilities: all, publicConsent: consent, maxActionsPerEvent, ...options,
+    event: { kind: "message", bot: "mochi", guild: server, channel: server === GUILD ? CHANNEL : server === ELSEWHERE ? ELSE_CHANNEL : "200000000000000003", at: Date.now(), user: { id: OWNER, name: "Ana" }, message: { id: snowflake(), content: "hi", mentionsBot: true } } });
   return { directory, fake, make, consent, all };
 }
 
@@ -321,7 +321,7 @@ test("round 2: team blocks stick and removal commits before any command sync fin
   assert.equal((await links.turnOn("mochi", OWNER)).on, true);
 });
 
-test("round 2: each other server has its own breaker and a trip turns the link off", async () => {
+test("round 3: each other server has its own breaker and two trips turn the link off", async () => {
   const { db } = await fixture(), directory = new PgBotDirectory(db);
   const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
   await links.turnOn("mochi", OWNER);
@@ -331,12 +331,14 @@ test("round 2: each other server has its own breaker and a trip turns the link o
   assert.equal(await directory.destroyed("mochi", ["timeout"], 60_000, GUILD), 1);
   await directory.tripBreaker("mochi", { kind: "members", count: 21, max: 20, guild: GUILD }, 60_000, GUILD);
   assert.ok(await directory.breaker("mochi", GUILD)); assert.equal(await directory.breaker("mochi", ELSEWHERE), null); assert.equal(await directory.breaker("mochi"), null);
+  assert.equal((await links.view("mochi")).on, true);
+  await directory.tripBreaker("mochi", { kind: "members", count: 21, max: 20, guild: ELSEWHERE }, 60_000, ELSEWHERE);
   await db.query("delete from bot_public_servers where bot = 'mochi' and guild = $1", [GUILD]);
   assert.equal(await directory.destroyed("mochi", ["timeout"], 60_000), 0, "removing an other server never moves its actions to the owner counter");
   assert.equal((await links.view("mochi")).on, false);
   assert.equal((await db.query("select blocked_at from bot_public_links")).rows[0].blocked_at, null);
   const { breakerNotice } = await import("../src/ops/owner-notices.ts");
-  assert.match(breakerNotice({ id: "mochi", name: "mochi" }, (await directory.breaker("mochi", GUILD))!, origin).text, /Its link anyone can post is off now. Turn it on again in Settings./);
+  assert.match(breakerNotice({ id: "mochi", name: "mochi" }, (await directory.breaker("mochi", ELSEWHERE))!, origin).text, /Its link anyone can post is off now. Turn it on again in Settings./);
 });
 
 test("round 2: permission changes, removals, timeouts, nicknames and channel renames hit the other-server breaker", async () => {
@@ -367,7 +369,7 @@ test("round 2: reports use a keyed daily hash", async () => {
   const on = await links.turnOn("mochi", OWNER), code = new URL(on.url!).pathname.split("/").at(-1)!;
   await links.report(code, "spam", undefined, "192.0.2.3");
   const { createHmac } = await import("node:crypto");
-  assert.equal((await db.query("select reporter from bot_public_reports")).rows[0].reporter, createHmac("sha256", secret).update(`${new Date().toISOString().slice(0, 10)}\0${"192.0.2.3"}`).digest("hex"));
+  assert.equal((await db.query("select reporter from bot_public_reports")).rows[0].reporter, createHmac("sha256", createHmac("sha256", secret).update("camel-bots:public-report:v1").digest()).update(`${new Date().toISOString().slice(0, 10)}\0${"192.0.2.3"}`).digest("hex"));
 });
 
 test("round 2: channel overwrites never allow more than the server granted", async () => {
@@ -429,13 +431,13 @@ test("round 2: bindHere accepts the all-channels sentinel", async () => {
   assert.equal((await directory.binding("mochi", GUILD))!.all, true);
 });
 
-test("round 2: an owner's-server breaker trip turns off the link without removing servers", async () => {
+test("round 3: an owner's-server breaker trip keeps the link on", async () => {
   const { db } = await fixture(), directory = new PgBotDirectory(db);
   const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
   await links.turnOn("mochi", OWNER);
   await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [ELSEWHERE]);
   await directory.tripBreaker("mochi", { kind: "members", count: 21, max: 20, guild: GUILD }, 60_000);
-  assert.equal((await links.view("mochi")).on, false);
+  assert.equal((await links.view("mochi")).on, true);
   assert.equal((await db.query("select count(*)::int as n from bot_public_servers")).rows[0].n, 1);
   assert.equal((await db.query("select blocked_at from bot_public_links")).rows[0].blocked_at, null);
 });
@@ -480,4 +482,180 @@ test("channel probes retry transient failures in the same event", async () => {
   fake.handler = () => ({ body: { id: channel, guild_id: ELSEWHERE, type: 0 } });
   await host.requirePublicChannelCapability("history", channel);
   assert.equal(fake.find("GET", `/channels/${channel}`).length, 2);
+});
+
+test("round 3: an owner's automatic install preserves other-server consent", async () => {
+  const { db } = await fixture();
+  await db.query("insert into bot_public_servers (bot, guild, capabilities) values ('mochi', $1, '{history}')", [GUILD]);
+  const bots = new Bots({ db } as ConstructorParameters<typeof Bots>[0]);
+  bots.get = async () => ({ bindings: [{ guildId: GUILD, channelId: CHANNEL }] }) as Awaited<ReturnType<Bots["get"]>>;
+  const { ALL_CHANNELS } = await import("../src/discord/directory.ts");
+  await bots.add(OWNER, "mochi", GUILD, ALL_CHANNELS, { auto: true });
+  assert.deepEqual((await db.query("select capabilities from bot_public_servers")).rows.map(r => r.capabilities), [["history"]]);
+});
+
+test("round 3: public profile display names reject reserved words and share the rename budget", async () => {
+  const { db } = await fixture();
+  const { ServerProfiles } = await import("../src/discord/server-profiles.ts");
+  const profiles = new ServerProfiles({ db, rest: {} as DiscordRest });
+  await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
+  await assert.rejects(profiles.save("mochi", OWNER, { displayName: "Support" }), /Pick a name/);
+  await profiles.save("mochi", OWNER, { displayName: "Miso" });
+  await profiles.save("mochi", OWNER, { displayName: "Miso", bio: "Same name" });
+  await new PgBotDirectory(db).upsertBot({ id: "mochi", name: "miso" });
+  await assert.rejects(profiles.save("mochi", OWNER, { displayName: "Third" }), /name can change twice an hour/);
+  await assert.rejects(profiles.clear("mochi"), /name can change twice an hour/);
+  await db.query("delete from bot_public_servers");
+  await profiles.save("mochi", OWNER, { displayName: "Support" });
+});
+
+test("round 3: only trips in two distinct other servers within a day disable the link", async () => {
+  const { db } = await fixture(), directory = new PgBotDirectory(db);
+  const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
+  await links.turnOn("mochi", OWNER);
+  await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1), ('mochi', $2)", [GUILD, ELSEWHERE]);
+  const trip = (guild: string, scope?: string) => directory.tripBreaker("mochi", { kind: "members", count: 21, max: 20, guild }, 60_000, scope);
+  await trip(GUILD);
+  assert.equal((await links.view("mochi")).on, true, "owner-scope trips do not turn the link off");
+  await trip(GUILD, GUILD);
+  await db.query("update moderation_breakers set until = now() - interval '1 second' where scope = $1", [GUILD]);
+  await trip(GUILD, GUILD);
+  assert.equal((await links.view("mochi")).on, true, "one other server cannot keep the link off");
+  await db.query("update moderation_breakers set tripped_at = now() - interval '25 hours' where scope = $1", [GUILD]);
+  await trip(ELSEWHERE, ELSEWHERE);
+  assert.equal((await links.view("mochi")).on, true, "old trips do not count");
+  await db.query("update moderation_breakers set until = now() - interval '1 second' where scope = $1", [GUILD]);
+  assert.equal((await trip(GUILD, GUILD)).linkOff, true);
+  assert.equal((await links.view("mochi")).on, false);
+});
+
+test("round 3: team blocks hide public bindings and refuse explicit voice joins", async () => {
+  const { db } = await fixture(), directory = new PgBotDirectory(db), fake = await new FakeRest().start();
+  after(() => fake.stop());
+  await directory.bind("mochi", ELSEWHERE, [ELSE_CHANNEL]);
+  await db.query("insert into bot_public_servers (bot, guild, capabilities, permissions) values ('mochi', $1, '{listen,speak}', $2)", [GUILD, String(Permissions.CONNECT | Permissions.SPEAK)]);
+  await db.query("insert into bot_public_links (bot, code, made_by, blocked_at) values ('mochi', 'testcode', $1, now())", [OWNER]);
+  assert.deepEqual(await directory.guildBots(GUILD), []);
+  assert.equal((await directory.guildBots(ELSEWHERE)).length, 1);
+  fake.handler = req => req.path === `/channels/${CHANNEL}` ? { body: { id: CHANNEL, guild_id: GUILD, type: 2 } } : undefined;
+  const voice = new VoiceCalls({ db, directory, node: "test", sharedAppId: APP, internalSecret: "test", accept: async () => true,
+    webhookSecret: "test", camelRun: { url: "http://127.0.0.1:1", apiKey: "test" }, restOf: async () => new DiscordRest({ token: "test", baseUrl: fake.url }) });
+  await assert.rejects(voice.join("mochi", CHANNEL), /team blocked/);
+});
+
+test("round 3: removal and team blocks end voice only in other servers", async t => {
+  for (const mode of ["owner-remove", "off-remove", "team-remove", "team-keep", "off-keep"]) await t.test(mode, async () => {
+    const { db } = await fixture(), directory = new PgBotDirectory(db);
+    await directory.bind("mochi", ELSEWHERE, [ELSE_CHANNEL]);
+    await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
+    const left: string[] = [];
+    const links = new PublicLinks({ db, bots: { syncServer: async () => {} } as unknown as Bots, publicUrl: origin,
+      voice: { leave: async (bot: string, guild: string | null) => { assert.equal(bot, "mochi"); left.push(guild!); return { left: true }; } } } as ConstructorParameters<typeof PublicLinks>[0]);
+    await links.turnOn("mochi", OWNER);
+    if (mode === "owner-remove") await links.remove("mochi", GUILD, OWNER);
+    else await links.turnOff("mochi", mode.startsWith("team") ? "team" : OWNER, mode.endsWith("remove"), mode.startsWith("team"));
+    assert.deepEqual(left, mode === "off-keep" ? [] : [GUILD]);
+    assert.ok((await directory.botGuilds("mochi")).includes(ELSEWHERE));
+  });
+});
+
+test("round 3: grants show new bitless abilities and seal exactly what was shown", async () => {
+  const { db } = await fixture();
+  const { createApi } = await import("../src/api/api.ts"), { Auth } = await import("../src/api/auth.ts");
+  await db.query(`update bot_versions set manifest = '{"storage":"server","history":true,"members":true,"recordVoice":true}'`);
+  await db.query("insert into bot_public_servers (bot, guild, capabilities) values ('mochi', $1, '{history}')", [GUILD]);
+  const bots = { serverPermissions: async (_g: string, _b: string, p: bigint) => p } as unknown as Bots;
+  const links = new PublicLinks({ db, bots, publicUrl: origin });
+  const on = await links.turnOn("mochi", OWNER), code = new URL(on.url!).pathname.split("/").at(-1)!;
+  const auth = new Auth({ db, publicUrl: origin, clientId: APP, clientSecret: "test", sessionSecret: "s".repeat(32) });
+  const api = createApi({ auth, bots, ideas: {} as never, directory: new PgBotDirectory(db), publicUrl: origin, discord: { clientId: APP, clientSecret: "test" }, publicLinks: links });
+  const get = (path: string) => api(new Request(new URL(path, origin)));
+  const response = (await get(`/b/${code}/add?guild=${GUILD}`))!, html = await response.text();
+  assert.equal(response.status, 200, html);
+  assert.match(html, /Allow mochi to do more in this server\?/);
+  assert.match(html, /See the member list/); assert.match(html, /Record voice/); assert.doesNotMatch(html, /Read message history/);
+  assert.match(html, /Continue to Discord/); assert.match(html, /Cancel/);
+  const href = /href="([^"]+confirmed=[^"]+)"/.exec(html)![1].replaceAll("&amp;", "&");
+  await db.query(`update bot_versions set manifest = manifest || '{"moderation":true}'`);
+  const next = (await get(href))!;
+  assert.equal(next.status, 302);
+  const state = new URL(next.headers.get("location")!).searchParams.get("state")!;
+  const claim = JSON.parse(Buffer.from(auth.unseal(state)!, "base64url").toString());
+  assert.deepEqual(claim.capabilities, ["history", "members", "recordVoice"]);
+  assert.equal((await get(href.replace(GUILD, ELSEWHERE)))!.status, 400);
+  assert.equal((await get(`/b/${code}/add?guild=${GUILD}&confirmed=forged`))!.status, 400);
+  const marker = new URL(href, origin).searchParams.get("confirmed")!;
+  const proof = JSON.parse(Buffer.from(auth.unseal(marker)!, "base64url").toString());
+  proof.e = Date.now() - 1;
+  const expired = new URL(href, origin); expired.searchParams.set("confirmed", auth.seal(Buffer.from(JSON.stringify(proof)).toString("base64url")));
+  assert.equal((await get(expired.toString()))!.status, 400);
+  assert.equal((await get(`/b/${code}/add`))!.status, 302, "fresh adds retain the public-page flow");
+});
+
+test("round 3: owners and editors need server-manager rights in other servers", async () => {
+  const { db } = await fixture();
+  const { GuildAccess } = await import("../src/api/guild-access.ts");
+  await db.query("insert into users (id, name) values ($1, 'Editor')", [PERSON]);
+  await db.query("insert into bot_shares (bot) values ('mochi')");
+  await db.query("insert into bot_collaborators (bot, person) values ('mochi', $1)", [PERSON]);
+  await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
+  let permissions = "0";
+  const access = new GuildAccess({ db, auth: { accessToken: async () => "test", discord: async () => [{ id: GUILD, permissions }] } as never });
+  for (const id of [OWNER, PERSON]) {
+    const session = { id: "s", user: { id, name: "Person", avatarUrl: null } };
+    assert.equal(await access.rights(session, "mochi", GUILD), "none");
+    await assert.rejects(access.authorize(session, "mochi", GUILD), /Manage Server/);
+    await assert.rejects(access.pageRights(session, "mochi", GUILD), /access|Manage Server/);
+    permissions = "32";
+    assert.equal((await access.authorize(session, "mochi", GUILD)).actor.rights, "manager");
+    assert.equal((await access.pageRights(session, "mochi", GUILD)).rights, "manager");
+    assert.equal((await access.bots(session, GUILD)).bots[0].rights, "manager");
+    permissions = "0";
+  }
+  const { BotConfig } = await import("../src/app/bot-config.ts");
+  await assert.rejects(new BotConfig(db).update({ bot: "mochi", actor: { kind: "camel", id: OWNER, rights: "owner" }, scope: "live", guild: GUILD,
+    patch: { revision: 0, baseRevision: 0, schemaVersion: "1", values: {} }, declaration: async () => ({ schema: {}, version: "1", notify: true }) }), /Manage Server/);
+  await db.query("delete from bot_public_servers");
+  assert.equal(await access.rights({ id: "s", user: { id: OWNER, name: "Ana", avatarUrl: null } }, "mochi", GUILD), "owner");
+});
+
+test("round 3: host consent costs nothing without other servers and is fresh on the next event", async () => {
+  const { db, pool } = await fixture();
+  const { Dispatcher } = await import("../src/app/dispatcher.ts"), { Versions } = await import("../src/app/versions.ts"), { EventClock } = await import("../src/runtime/index.ts");
+  const second = pool(), versions = new Versions(second);
+  let reads = 0;
+  const query = second.query.bind(second);
+  second.query = ((sql: string, ...args: unknown[]) => { if (sql.startsWith("select guild, capabilities, permissions from bot_public_servers")) reads++; return (query as Function)(sql, ...args); }) as typeof second.query;
+  const dispatcher = new Dispatcher({ db: second, versions, discord: { directory: new PgBotDirectory(second), rest: new DiscordRest({ token: "test" }), applicationId: APP, limiter: new SendLimiter() } } as unknown as ConstructorParameters<typeof Dispatcher>[0]);
+  const event = { kind: "schedule", bot: "mochi", guild: null, channel: null, user: null, name: "tick", at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() } as const;
+  // This is the same host factory runVersion uses, with the owner's fresh released metadata.
+  const host = async () => dispatcher["discordHost"](event, {}, [], new EventClock({ wallMs: 10_000 }), undefined, undefined, (await versions.releasedMetadata("mochi"))?.hasOtherServers === true);
+  assert.equal(await (await host()).host.hasPublicServers(), false);
+  assert.equal(reads, 0);
+  await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
+  const next = (await host()).host;
+  await assert.rejects(next.requirePublicGuild(GUILD), /event in that same server/);
+  assert.equal(reads, 1);
+  await db.query("delete from bot_public_servers");
+  await db.query("insert into bot_public_links (bot, code, made_by, blocked_at) values ('mochi', 'testcode', 'team', now())");
+  const blocked = await versions.releasedMetadata("mochi");
+  assert.equal(blocked?.publicBlocked, true); assert.equal(blocked?.hasOtherServers, undefined);
+  assert.equal(await (await host()).host.hasPublicServers(), false);
+  assert.equal(reads, 1, "a team block without other servers adds no host consent reads");
+});
+
+test("round 3: other-server sends and moderation share one separate budget", async () => {
+  const { make, consent, directory } = await hostFixture(ELSEWHERE);
+  const third = "100000000000000003", thirdChannel = "200000000000000003";
+  await directory.bind("mochi", third, [thirdChannel]);
+  consent.servers.set(third, consent.servers.get(ELSEWHERE)!); consent.capabilities.set(third, consent.capabilities.get(ELSEWHERE)!);
+  const limiter = new SendLimiter({ limit: 1 });
+  await make(ELSEWHERE, { limiter }).send(ELSE_CHANNEL, "public");
+  await assert.rejects(make(third, { limiter }).send(thirdChannel, "public again"), /per|at most|minute|rate/);
+  await make(GUILD, { limiter }).send(CHANNEL, "owner still has its own budget");
+  const { SAFETY_DEFAULTS } = await import("../src/shared/safety-limits.ts");
+  const moderationLimiter = new SendLimiter({ limit: SAFETY_DEFAULTS.moderationPerMinute });
+  for (let n = 0; n < SAFETY_DEFAULTS.moderationPerMinute; n++) await make(ELSEWHERE, { moderationLimiter }).editRole(ROLE, { name: "Member" });
+  await assert.rejects(make(ELSEWHERE, { moderationLimiter }).editRole(ROLE, { name: "Member" }), /slow down/);
+  await make(GUILD, { moderationLimiter }).editRole(ROLE, { name: "Member" });
 });

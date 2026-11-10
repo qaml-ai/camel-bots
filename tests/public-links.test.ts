@@ -70,7 +70,15 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   const bot = (await call("POST", "/api/bots", { name: "Mochi", description: "PRIVATE DESCRIPTION" })).body;
   const path = `/api/bots/${bot.id}/public-link`;
   const count = async (table: string, where = "", args: unknown[] = []) => Number((await db.query(`select count(*) from ${table} where bot = $1 ${where}`, [bot.id, ...args])).rows[0].count);
-  const add = async (code: string, g?: string) => new URL((await fetch(`${base}/b/${code}/add${g ? `?guild=${g}` : ""}`, { redirect: "manual" })).headers.get("location")!);
+  const add = async (code: string, g?: string) => {
+    let response = await fetch(`${base}/b/${code}/add${g ? `?guild=${g}` : ""}`, { redirect: "manual" });
+    if (response.status === 200) {
+      const html = await response.text();
+      const href = /href="([^"]+confirmed=[^"]+)"/.exec(html)![1].replaceAll("&amp;", "&");
+      response = await fetch(new URL(href, base), { redirect: "manual" });
+    }
+    return new URL(response.headers.get("location")!);
+  };
   const back = async (state: string, permissions = botPermissions({}, { sharedApp: true })) => {
     const response = await fetch(`${base}/auth/install/callback?${new URLSearchParams({ state, code: "install-code", guild_id: guild, permissions: String(permissions) })}`);
     return { status: response.status, html: await response.text() };
@@ -364,6 +372,15 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     const event: MessageEvent = { kind: "message", bot: bot.id, guild: GUILD, channel: GENERAL, at: Date.now(), user: { id: BO.id, name: "Bo" }, message: { id: snowflake(), content: "hello", mentionsBot: true } };
     const dropped = await node!.dispatcher.dispatch(event);
     assert.equal(dropped.ran, false); assert.match("reason" in dropped ? dropped.reason : "", /team blocked/);
+    const strangerDm = await node!.dispatcher.dispatch({ ...event, guild: null, user: { id: "300000000000000099", name: "Stranger" }, message: { ...event.message, id: snowflake() } });
+    assert.equal(strangerDm.ran, false); assert.match("reason" in strangerDm ? strangerDm.reason : "", /team blocked/);
+    const ownerDm = await node!.dispatcher.dispatch({ ...event, guild: null, user: { id: ANA.id, name: "Ana" }, message: { ...event.message, id: snowflake() } });
+    assert.ok(ownerDm.ran, JSON.stringify(ownerDm));
+    await db.query("insert into bot_shares (bot) values ($1) on conflict do nothing", [bot.id]);
+    await db.query("insert into bot_collaborators (bot, person) values ($1, $2) on conflict do nothing", [bot.id, BO.id]);
+    const editorDm = await node!.dispatcher.dispatch({ ...event, guild: null, message: { ...event.message, id: snowflake() } });
+    assert.ok(editorDm.ran, JSON.stringify(editorDm));
+    await db.query("delete from bot_collaborators where bot = $1", [bot.id]);
     // Removal can land after routing, but before the queued handler reads its metadata.
     await db.query("update bot_public_links set blocked_at = null where bot = $1", [bot.id]);
     const metadata = node!.versions.releasedMetadata.bind(node!.versions);

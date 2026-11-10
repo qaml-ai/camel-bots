@@ -554,3 +554,12 @@ test("other servers are never automatic copies or known owner choices", async ()
   const chosen = await copies.read(OWNER, BOT);
   assert.equal(chosen.copy, null, "a saved choice still needs Manage Server in an other server");
 });
+
+test("round 3: choose refuses an other server even when camel is present", async () => {
+  await installed(GUILD);
+  await bind(BOT, GUILD);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  await assert.rejects(copies.choose(OWNER, BOT, GUILD), /other server|isn't in/);
+  assert.equal((await db.query("select 1 from preview_copies where bot = $1", [BOT])).rowCount, 0);
+  assert.equal(fake.requests.length, 0);
+});

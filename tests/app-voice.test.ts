@@ -1279,3 +1279,32 @@ test("public auto-join ignores a server without listening consent", { skip, time
   assert.equal(w.voiceOps().length, before);
   assert.deepEqual((await w.a.db.query("select * from voice_auto_join_holds where bot = 'mochi'")).rows, [], "no refused join is attempted at all");
 });
+
+test("round 3: team blocks stop automatic voice and removal ends the live session", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER.replace("autoJoin: false,", "autoJoin: true,"));
+  await w.a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await w.a.db.query("insert into app_bots (bot, owner) values ('mochi', 'owner')");
+  await w.a.db.query("insert into bot_public_servers (bot, guild, capabilities, permissions) values ('mochi', $1, '{listen,speak,voice}', $2)", [GUILD, String((1n << 20n) | (1n << 21n))]);
+  await w.a.db.query("insert into bot_public_links (bot, code, made_by, blocked_at) values ('mochi', 'testcode', 'team', now())");
+  const enter = (channel: string | null) => w.gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: USER.id, session_id: "s-blocked", member: { user: USER } });
+  const before = w.voiceOps().length;
+  enter(VOICE);
+  w.gateway.dispatchTo(w.session(), "GUILD_CREATE", { id: GUILD, name: "Block checked", channels: [] });
+  await w.eventually(async () => (await w.a.db.query("select name from discord_guilds where guild = $1", [GUILD])).rows[0]?.name === "Block checked");
+  assert.equal(w.voiceOps().length, before);
+  assert.equal((await w.a.db.query("select 1 from voice_auto_join_holds where bot = 'mochi'")).rowCount, 0);
+  await w.a.db.query("update bot_public_links set blocked_at = null");
+  // The normal join works after unblocking; removing through PublicLinks uses the real cross-node leave path.
+  await w.join("mochi");
+  const session = (await w.calls())[0].session;
+  const { PublicLinks } = await import("../src/api/public-links.ts");
+  const { VoiceCalls } = await import("../src/app/voice.ts");
+  const voice = new VoiceCalls({ db: w.b.db, directory: w.b.directory, node: "node-b", sharedAppId: APP,
+    internalSecret: "test-secret", webhookSecret: SECRET, accept: async () => true, camelRun: { url: w.camelRun.url, apiKey: "camelrun-key" }, restOf: async () => { throw new Error("leave does not read Discord"); } });
+  const links = new PublicLinks({ db: w.b.db, bots: { syncServer: async () => {} } as never, voice, publicUrl: "https://bots.example" });
+  await links.remove("mochi", GUILD, "owner");
+  assert.deepEqual(await w.calls(), []);
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
+});

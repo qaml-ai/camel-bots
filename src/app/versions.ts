@@ -33,6 +33,7 @@ export type VersionMetadata = Pick<BotVersion, "version" | "handlers"> & {
   storage?: "bot" | "server";
   hasMigrations?: true;
   hasOtherServers?: true;
+  publicBlocked?: true;
 };
 
 /**
@@ -48,17 +49,18 @@ export class Versions {
   private readonly maxBytes: number;
   constructor(db: pg.Pool, maxBytes = 64 * 1024 * 1024) { this.db = db; this.maxBytes = maxBytes; }
 
-  /** Routing needs no script or manifest bodies, even while a forward waits on another node. */
+  /** Routing reads fresh every event, including other-server presence; only immutable bundles are cached. */
   async releasedMetadata(bot: string): Promise<VersionMetadata | null> {
     const { rows } = await this.db.query(`select v.version, v.handlers, v.manifest ->> 'storage' as storage,
       (v.manifest ? 'migrations' or v.manifest ? 'sharedMigrations') as has_migrations,
-      (exists (select 1 from bot_public_servers s where s.bot = r.bot)
-        or exists (select 1 from bot_public_links l where l.bot = r.bot and l.blocked_at is not null)) as has_other_servers from bot_releases r
+      exists (select 1 from bot_public_servers s where s.bot = r.bot) as has_other_servers,
+      exists (select 1 from bot_public_links l where l.bot = r.bot and l.blocked_at is not null) as public_blocked from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
     return rows[0] ? {
       version: rows[0].version,
       ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}),
       ...(rows[0].storage === "bot" || rows[0].storage === "server" ? { storage: rows[0].storage } : {}),
+      ...(rows[0].public_blocked ? { publicBlocked: true as const } : {}),
       ...(rows[0].has_other_servers ? { hasOtherServers: true as const } : {}),
       ...(rows[0].has_migrations ? { hasMigrations: true as const } : {}),
     } : null;

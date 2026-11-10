@@ -98,15 +98,17 @@ behave as before, and a bot with no other servers pays nothing extra.
   row keeps the capability names of the released version shown on Discord's screen, each kept only if Discord's token
   response shows its permissions granted (never the redirect's URL), plus bitless ones (history, members, presence,
   `recordVoice`). The host checks by name. A capability a later publish adds needs a grant through the link
-  (`/b/<code>/add?guild=`), which updates consent at once.
+  (`/b/<code>/add?guild=`), which shows new abilities before Discord and updates consent at once.
 - **Nothing reaches across.** A call into an other server needs an event from that server. DMs there go only to the
   person whose event it is. Roles and channel overwrites the bot makes or edits there can't carry more permissions
   than that server granted. A voice bot's automatic every-channel binding opens no channel for sends or reads. Audit
-  log events need its consent. Owner and editor binds there never lift its consent.
+  log events need its consent. Owner and editor binds there never lift its consent. Web pages and server settings there require that server's managers.
 - **Breaker per server.** In other servers the moderation breaker counts per (bot, server) at the defaults, also
   counting timeouts, role removals and edits with permissions, channel permission changes, nicknames and channel
-  renames, so a stranger can't trip the bot everywhere. A trip anywhere turns the link off.
-- **Limits.** Command syncs to other servers run in the background. A bot in other servers can be renamed twice an
+  renames, so a stranger can't trip the bot everywhere. Trips in at least two different other servers within 24 hours
+  turn the link off; owner-scope trips never do.
+- **Limits.** Other servers share a separate per-bot action budget at the same sizes; owner servers keep their own.
+  Command syncs to other servers run in the background. A bot in other servers can be renamed twice an
   hour. Failed channel lookups count against an event's actions and are remembered for a minute.
 
 **Content, scams, impersonation.**
@@ -157,8 +159,8 @@ views, adds, bots used within 7 days of an add, public bots' AI spend and paid s
 
 An other server stays an other server when its owner or an editor adds channels there. Only leaving removes its
 consent row. An owner's existing binding keeps its picked channels when someone uses the public link there.
-A grant through `/b/<code>/add?guild=` merges consent immediately, from the released names on that screen. Publishing
-more capabilities does not grant them in existing other servers. A missing managed camelBot role grants nothing;
+A grant through `/b/<code>/add?guild=` first lists new abilities, then seals that list for Continue to Discord.
+The callback merges only that consent. Publishing more capabilities does not grant them in existing other servers. A missing managed camelBot role grants nothing;
 the redirect's permission field is never evidence of consent. The page lists capability phrases, not permission names.
 
 Calls into an other server, including reads, need an event or schedule from that same server. DMs there can go only
@@ -166,10 +168,20 @@ to that event's person. Automatic voice bindings permit commands but do not open
 Roles and channel overwrites cannot grant more permission bits than that server agreed to.
 
 While any other server remains, releases keep `storage: "server"` and names stay outside the public reserved list,
-even with the link off. A rename can happen twice an hour; command syncs to other servers run in the background.
-A team block prevents turning on or replacing the link and drops events from other servers before handlers run.
+even with the link off. Bot names and profile display names share two renames an hour; command syncs to other
+servers run in the background.
+A team block prevents turning on or replacing the link, drops events from other servers and DMs except the owner's
+and editors', and ends other-server voice calls.
 `public off --remove` removes all other bindings in one transaction; command syncs follow in the background.
 `public unblock` lifts the team block without turning the link on.
 
-Owners and editors see the installer's name only. Reports store HMAC-SHA256 of the UTC day and address with the session
-signing secret. Owner DMs escape server names and other stranger text as Markdown.
+Owners and editors see the installer's name only. Reports store HMAC-SHA256 of the UTC day and address with a
+dedicated key derived from the session signing secret via HMAC of the fixed label `camel-bots:public-report:v1`.
+The signer's key is never used directly. Owner DMs escape server names and other stranger text as Markdown.
+
+## Open items
+
+- A publish rate limit for bots with other servers; command syncs already send only diffs.
+- `/b/:code/add?guild=` reveals the union of released permissions for a server id.
+- Persona impersonation.
+- `/camel add` accepts channel-level Manage Channels.
