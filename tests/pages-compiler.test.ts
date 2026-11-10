@@ -290,7 +290,7 @@ test("a data fetch's args can hold config, but not the row or another fetch", ()
 });
 
 test("a table's actions column is its template, and keeps the row's values", () => {
-  const tree = compiled(page(`<Table of={bot.data("rows")} columns={[{ key: "user_id", label: "User", format: "user" }]}>
+  const tree = compiled(page(`<Table of={bot.data("rows")} columns={[{ key: "user_id", label: "User" }]}>
     {(row) => <Button action={bot.method("m")} label="Boost" args={{ id: row.user_id }} />}
   </Table>`), { methods: { m: {} } }).tree;
   const table = childrenOf(tree.root)[0]!;
@@ -1356,6 +1356,56 @@ test(`format="user" can't read a Window's own row; a list inside the Window stil
   compiled(windowed(`<Text>{row.name}</Text><Table of={${cases}} columns={[{ key: "mod_id", label: "By", format: "user" }]} />`));
   // On the page, a list's row is read with it as it always was.
   compiled(page(`<List of={bot.data("rows")}>{(row) => <Text format="user">{row.user_id}</Text>}</List>`));
+});
+
+test(`a row field shown with format="user" can't be sent by a Button or the Window it opens`, () => {
+  const refused = (path = "user_id") => `row.${path} is shown with format="user", so the page gets "@name" in it, not the id, and this would send the name. Return the name in its own field and show that, or show the person with <Person name={row.name} avatar={row.avatar} />.`;
+  const send = `<Button action={bot.method("m")} args={{ member: row.user_id }} label="Go" />`;
+  const table = `<Table of={bot.data("people")} columns={[{ key: "user_id", label: "Member", format: "user" }]}>{(row) => <Section>
+${send}
+</Section>}</Table>`;
+  assert.equal(problem(page(table)).message, refused());
+  assert.equal(problem(page(table)).line, 6);
+  // Text and Stat read the list's own row, including further inside a Section and after the Button.
+  for (const shown of [`<Text format="user">by {row.user_id}</Text>`, `<Stat label="Member" value={row.user_id} format="user" />`]) {
+    for (const inside of [`${shown}<Section>${send}</Section>`, `<Section>${send}</Section>${shown}`]) {
+      assert.equal(problem(page(`<List of={bot.data("people")}>{(row) => <Section>${inside}</Section>}</List>`)).message, refused());
+    }
+    compiled(page(`<List of={bot.data("people")}>{(row) => <Section>${shown}${send.replace("row.user_id", "row.id")}</Section>}</List>`));
+  }
+  // Column keys keep the full path: sending the containing field sends the rewritten value too, but a sibling is separate.
+  const dotted = table.replace(`key: "user_id"`, `key: "member.user_id"`);
+  assert.equal(problem(page(dotted.replace("row.user_id", "row.member.user_id"))).message, refused("member.user_id"));
+  assert.equal(problem(page(dotted.replace("row.user_id", "row.member"))).message, refused("member"));
+  compiled(page(dotted.replace("row.user_id", "row.member.other_id")));
+  // A Window sends the row of each list that opens it, even when the Table has no template of its own.
+  const openers = [
+    `<Table of={bot.data("people")} opens="member" columns={[{ key: "user_id", label: "Member", format: "user" }]} />`,
+    PEOPLE.replace(`<Text>{row.name}</Text>`, `<Text format="user">{row.user_id}</Text>`),
+  ];
+  const fetch = `<Text>{row.name}</Text>
+<Section title="Record"><Text>{
+bot.data("person", { member: row.user_id }).name
+}</Text></Section>`;
+  for (const opener of openers) {
+    assert.equal(problem(windowed(fetch, opener)).message, refused());
+    assert.equal(problem(windowed(fetch, opener)).line, 8);
+    assert.equal(problem(windowed(send, opener)).message, refused());
+    assert.equal(problem(windowed(`<Text>{row.name}</Text><Section title="Act">${send}</Section>`, opener)).message, refused());
+    // One safe opener does not make another opener's rewritten field safe.
+    assert.equal(problem(windowed(fetch, `${PEOPLE}\n${opener}`)).message, refused());
+    assert.equal(problem(windowed(fetch, `${opener}\n${PEOPLE}`)).message, refused());
+    compiled(windowed(fetch.replace("row.user_id", "row.id") + send.replace("row.user_id", "row.id"), opener));
+  }
+  // Another field, or an id shown without the user format, still goes to the handler unchanged.
+  compiled(page(table.replace("row.user_id", "row.id")));
+  compiled(page(table.replace(`, format: "user"`, "")));
+  compiled(page(`<List of={bot.data("people")}>{(row) => <Section><Text>{row.user_id}</Text>${send}</Section>}</List>`));
+  compiled(windowed(fetch + send, PEOPLE));
+  // A list inside the Window has its own row: its same-named user field does not rewrite the Window's row.
+  compiled(windowed(`${send}<List of={bot.data("cases", { member: row.user_id })}>{(row) => <Text format="user">{row.user_id}</Text>}</List>`));
+  // Nor does a Button inside that list send the Window's row, whose opener does rewrite user_id.
+  compiled(windowed(`<List of={bot.data("cases", { member: row.id })}>{(row) => ${send}}</List>`, openers[0]));
 });
 
 test("a third Button in a Table's row is a warning", () => {
