@@ -212,8 +212,8 @@ export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor:
   const c = found?.user_id === member ? found : null;
   const target = { id: member, name: c?.user_name || "That member", ...(c?.user_avatar ? { avatar: c.user_avatar } : {}) };
   const result = await staffAct(ctx, core, server, settings, actor, target, { ...what, reason: formText(what.reason, 300) });
-  // On an Unsure card, acting on the member counts as a right call.
-  if (c?.kind === "unsure" && (await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) {
+  // On an Unsure card, acting on the member counts as a right call, once it was done: a refusal leaves the flag open.
+  if (result.ok && c?.kind === "unsure" && (await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) {
     await learn(ctx, server, server.rules.find(rule => rule.id === c.rule_id), LEARN.right);
     await markCard(ctx, c, CARD.handled.right, CARD.handledBy(userMention(actor.id), Date.now()), "right");
   }

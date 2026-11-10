@@ -523,6 +523,35 @@ test("actOnMember: staff, then the action's own Discord permission, a length a f
   } finally { rig.close(); }
 });
 
+test("actOnMember from the member's own Unsure flag: a Ban Discord refuses leaves the flag open, the rule as it was and its card untouched; the Ban that goes through makes it a right call", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith(await filesWithTool());
+  try {
+    const unsure = await unsureFlag(rig);
+    decideWith(rig, {});
+    assert.ok(unsure.card_id, "the flag has a card");
+    const rule = rowValue(rig, IDS.guildA, "rule:respect");
+    const ban = () => plain(rig, "actOnMember", { member: IDS.cy, what: { action: "ban", reason: "spam bot", deleteSeconds: 86_400, banFor: 0 }, flag: unsure.case_id });
+    const onFlag = (run: Run) => calls(run, "edit").filter(call => call.args[1] === unsure.card_id);
+
+    rig.refusals.set("ban", BOT_BELOW);
+    const refused = await ban();
+    rig.refusals.delete("ban");
+    assert.deepEqual(refused.answer, { ok: false, why: "discord", text: "Discord won't let the bot ban Cy. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members." });
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.status]), [["unsure", "open"]], "still to answer, and no case for what didn't happen");
+    assert.deepEqual(rowValue(rig, IDS.guildA, "rule:respect"), rule, "nothing is learned from what didn't happen");
+    assert.deepEqual(onFlag(refused.run), []);
+
+    const banned = await ban();
+    assert.equal(banned.answer.ok, true);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.status]), [["unsure", "right"], ["ban", "right"]]);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.01);
+    const flagCard = onFlag(banned.run)[0]!;
+    assert.equal(flagCard.args[0], ALERTS);
+    assert.equal((flagCard.args[2] as Sent).embeds?.[0]?.title, "Right call · Unsure · Be respectful");
+    assert.match(field(flagCard.args[2] as Sent, "Handled"), BY_ADA);
+  } finally { rig.close(); }
+});
+
 // ── A member's record ──
 
 test("removeStrike and addNote: only staff; only a strike of this member's that still counts, in this server; the strike goes once, logged, and they're told; a note is kept by who wrote it; the server is the one given, not the event's", { skip, timeout: 120_000 }, async () => {
