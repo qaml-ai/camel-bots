@@ -5,12 +5,10 @@ import { api, type Bot, type BuilderChat, type BuilderSnapshot } from "@/api";
 import { errorText, invalidateDraft, keys } from "@/api/queries";
 import { partBot } from "@/lib/current-bot";
 import { toolName } from "@/lib/steps";
+import { LOOKS } from "./turn-pages";
 
 const EMPTY: BuilderSnapshot = { loaded: false, status: "connecting", messages: [], inputs: [], error: null, hasOlder: false, connected: false, agentId: null };
 const noop = () => () => {};
-
-/** camel-builder's calls that only look: everything else may change a bot (its draft, settings, app, versions). */
-const LOOKS = new Set(["list_bots", "list_apps", "open_bot", "check", "preview", "preview_transcript", "preview_data", "read_test_server", "logs", "versions", "read_version_file", "ask_user"]);
 
 /** The chat's agent and open bot (`GET /api/builder`): where the chat starts when nothing in it names a bot. */
 export const useBuilderState = () => useQuery({ queryKey: ["builder"], queryFn: () => api.builderState() });

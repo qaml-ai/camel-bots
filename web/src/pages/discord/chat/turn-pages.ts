@@ -100,10 +100,17 @@ export function turnPages(messages: readonly ChatMessage[], bots: readonly BotRe
 }
 
 /**
- * How many times camel-builder has changed something about a bot in the chat so far: its finished calls about that bot,
- * and every file it wrote at `/bot` (whichever bot was open: a write says the file, not the bot). The number only ever
- * goes up as the chat goes on, so a change in it during a turn means the bot's draft may have moved, which is when the
- * preview window reads the dashboard's pages again. One write too many costs a read; one too few leaves a stale page.
+ * camel-builder's calls that only look: everything else may change a bot (its draft, settings, app, versions). One rule
+ * for both readers: what reads a bot again as a call finishes (use-user-chat.ts), and `draftChanges` below.
+ */
+export const LOOKS: ReadonlySet<string> = new Set(["list_bots", "list_apps", "open_bot", "check", "preview", "preview_transcript", "preview_data", "read_test_server", "logs", "versions", "read_version_file", "ask_user"]);
+
+/**
+ * How many times camel-builder has changed something about a bot in the chat so far: its finished calls about that bot
+ * that can change it (not the ones that only look), and every file it wrote at `/bot` (whichever bot was open: a write
+ * says the file, not the bot). The number only ever goes up as the chat goes on, so a change in it during a turn means
+ * the bot's draft may have moved, which is when the preview window reads the dashboard's pages again. One write too
+ * many costs a read; one too few leaves a stale page.
  */
 export function draftChanges(messages: readonly ChatMessage[], bots: readonly BotRef[], bot: string | undefined): number {
   if (!bot) return 0;
@@ -113,7 +120,7 @@ export function draftChanges(messages: readonly ChatMessage[], bots: readonly Bo
     for (const part of message.parts) {
       if (part.type !== "tool" || part.state !== "done") continue;
       if (part.name.startsWith("bot__")) {
-        if (partBot(part as ToolPart, bots) === bot) count++;
+        if (!LOOKS.has(toolName(part.name)) && partBot(part as ToolPart, bots) === bot) count++;
         continue;
       }
       const name = toolName(part.name);

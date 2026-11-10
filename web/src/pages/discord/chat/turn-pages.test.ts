@@ -61,17 +61,26 @@ describe("the turns of camel-builder that changed a dashboard page", () => {
 });
 
 describe("how many times camel-builder changed a bot", () => {
-  it("counts its finished calls about the bot and the files it wrote at /bot, and only goes up", () => {
+  it("counts its finished calls that can change the bot and the files it wrote at /bot, and only goes up", () => {
     const first = builder("m1", [call("o1", "open_bot", "b1"), file("w1", "/bot/bot.ts"), file("r1", "/bot/bot.ts", "read"), text("t1", "Done.")]);
-    expect(draftChanges([user("u1", "@mochi hi"), first], bots, "b1")).toBe(2);
+    // Opening the bot only looks: the write is the one change.
+    expect(draftChanges([user("u1", "@mochi hi"), first], bots, "b1")).toBe(1);
     const second = builder("m2", [
       call("c1", "check", "b1"), call("o2", "open_bot", "b2"), file("e1", "/bot/ui/index.tsx", "edit"),
       file("w2", "/workspace/notes.md"), file("w3", "/bot/bot.ts", "write", { state: "error" }), call("s1", "save", "b1", { state: "input_required" }),
     ]);
-    expect(draftChanges([first, user("u2", "more"), second], bots, "b1")).toBe(4);
+    expect(draftChanges([first, user("u2", "more"), second], bots, "b1")).toBe(2);
     // A write does not say whose it is, so it counts for the bot asked about either way.
-    expect(draftChanges([first, user("u2", "more"), second], bots, "b2")).toBe(3);
+    expect(draftChanges([first, user("u2", "more"), second], bots, "b2")).toBe(2);
     expect(draftChanges([first], bots, undefined)).toBe(0);
+  });
+
+  it("leaves out the calls that only look, so a turn that changed nothing reads nothing again", () => {
+    const looked = builder("m1", [call("o1", "open_bot", "b1"), call("c1", "check", "b1"), call("p1", "preview", "b1"), text("t1", "All good.")]);
+    expect(draftChanges([user("u1", "@mochi is it fine?"), looked], bots, "b1")).toBe(0);
+    const saved = builder("m2", [call("s1", "save", "b1")]);
+    expect(draftChanges([looked, user("u2", "save it"), saved], bots, "b1")).toBe(1);
+    expect(draftChanges([looked, user("u2", "save it"), saved], bots, "b2")).toBe(0);
   });
 });
 
