@@ -263,9 +263,10 @@ test("a handler names the permission its action takes: staff who can ban may fla
   } finally { rig.close(); }
 });
 
-test("a handler that needs nothing still needs the person to be in the server", options, async () => {
+test("an action that needs nothing still needs the person to be in the server", options, async () => {
   const rig = await TemplateRig.start(await pagedBot(), pool);
   try {
+    // (A read that needs nothing goes by camel's word, at no call to Discord: the table above.)
     const member = await rig.pageAs("member", "method", "pagedemo_jot", { body: "hello" });
     assert.deepEqual(ok(member), { id: 1 });
     assert.deepEqual(discord(member), ["fetchMember"], "one read: are they a member");

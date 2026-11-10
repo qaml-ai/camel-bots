@@ -202,10 +202,10 @@ row. These need changes to the restore and publish APIs before atomicity across 
     for free. A read costs no call to Discord for the owner, or for a server manager when it needs only Manage Server,
     so give reads `["manageServer"]` and no more unless they must have it. Every handler takes the server and the
     person from `who` alone, and keeps to that server's rows. Data only reads and has an `empty` answer in its
-    `output`'s shape, given only while the module's tables don't exist. At most 4 data and 5 methods (`PAGE_BUDGET`: a bot has 32 of each, and the commonest all-in-one
-    keeps to 24 so the bot's own pages have 8). Handlers without a `page.tsx` reach no bot, since only a bot with a
-    module page exports `ui`. Once released, the names are add-only ("Fixes to templates"). Test it as each of
-    `PAGE_PEOPLE` (below).
+    `output`'s shape, given only while the module's tables don't exist. At most 4 data and 5 methods (`PAGE_BUDGET`:
+    a bot has 32 of each, and the commonest all-in-one keeps to 24 so the bot's own pages have 8). Handlers without a
+    `page.tsx` reach no bot, since only a bot with a module page exports `ui`. Once released, the names are add-only
+    and `needs` only grows ("Fixes to templates"). Test it as each of `PAGE_PEOPLE` (below).
 
 ## Testing a module
 
