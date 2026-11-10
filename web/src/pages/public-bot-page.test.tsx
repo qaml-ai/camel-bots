@@ -96,8 +96,8 @@ it("trims its maker's About and keeps at most one empty line in a row", () => {
   expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain('<p class="ab-desc">Rolls dice.\n\nFlips coins.\n\nKeeps score.</p>');
 });
 
-it("counts a line nobody can see as empty: zero-width and format characters, the Hangul and Braille blanks", () => {
-  page.bot = { ...bot, about: "Rolls dice.\n\u200b\n\u3164\n\u2800\n\ufeff \u3000\n\u2060\u00ad\n\uffa0\u115f\u1160\nFlips coins." };
+it("counts a line nobody can see as empty: zero-width and format characters, lone marks, the Hangul and Braille blanks", () => {
+  page.bot = { ...bot, about: "Rolls dice.\n\u200b\n\u3164\n\u2800\n\ufeff \u3000\n\u2060\u00ad\n\uffa0\u115f\u1160\n\u034f\u034f\n\u0300\u0301\nFlips coins." };
   expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain('<p class="ab-desc">Rolls dice.\n\nFlips coins.</p>');
   // Nothing anyone can see: our quiet words instead.
   page.bot = { ...bot, about: "\u200b\n\u3164\n\u2800\u2028\u200d" };

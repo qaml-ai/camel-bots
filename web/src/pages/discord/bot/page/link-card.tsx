@@ -30,7 +30,8 @@ export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "n
   const { t } = useI18n();
   const link = useQuery(publicPageQuery(bot, owner));
   const found = link.data;
-  if (!owner || bot.app || !found?.available) return null;
+  // A read that failed shows nothing, as Settings' row does: never a link that may have been turned off or replaced since.
+  if (!owner || bot.app || link.isError || !found?.available) return null;
   if (found.on && found.url) {
     return (
       <div className="rounded-xl border bg-card px-4 pt-2.5 pb-4">

@@ -1509,7 +1509,7 @@
   .ab-cmds-head .ab-caps { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-cmds-pic { display: block; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 20px; }
   .ab-cmds-list { padding: 4px 0; }
-  .ab-cmd { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; outline: none; }
+  .ab-cmd { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; outline: none; overflow: clip; }
   .ab-cmd-name { padding: 1px 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--dc-strong); overflow-wrap: anywhere; }
   .ab-cmd-desc { font-size: 13px; line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; overflow: clip; }
   /* 32px to tap (40 compact), the words where an 18px line would put them. */

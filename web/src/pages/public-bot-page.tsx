@@ -48,7 +48,8 @@ export function PublicBotPage({ code }: { code: string }) {
     if (name) document.title = t("Add {name} to Discord", { name });
   }, [name, t]);
 
-  const make = found.data ? `/b/${encodeURIComponent(found.data.code)}/make` : MAKE_OFF;
+  // The page's own code, loaded or not: the server sends a code that stopped working to /new?ref=public-link-off.
+  const make = `/b/${encodeURIComponent(code)}/make`;
   let body: ReactNode;
   if (found.isError) {
     const off = found.error instanceof ApiError && found.error.status === 404;
@@ -140,10 +141,10 @@ const tintOf = (bot: PublicBot["bot"]) => {
 /** How many line breaks its maker's About keeps: any after these are spaces, so it can't push the page down. */
 const ABOUT_BREAKS = 6;
 /**
- * A line nobody can see: white space, format characters (zero-width ones), and the Hangul and Braille blanks
+ * A line nobody can see: white space, format characters (zero-width ones), lone marks, and the Hangul and Braille blanks
  * (U+3164, U+115F, U+1160, U+FFA0, U+2800). It counts as empty.
  */
-const BLANK_LINE = /^[\s\p{Cf}\u3164\u115f\u1160\uffa0\u2800]*$/u;
+const BLANK_LINE = /^[\s\p{Cf}\p{M}\u3164\u115f\u1160\uffa0\u2800]*$/u;
 
 /**
  * Its maker's About: every kind of line break made one, lines nobody can see emptied, never more than one empty line in
@@ -215,7 +216,7 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
             {bot.commands.length ? (
               <section>
                 <h2 className="ab-caps ab-h">{t("What it can do")}</h2>
-                <div className="ab-card grid">
+                <div className="ab-card grid grid-cols-[minmax(0,1fr)]">
                   <div className="ab-cmds-head">{picture("ab-cmds-pic")}<span className="ab-caps">{bot.name}</span></div>
                   <ul className="ab-cmds-list">
                     {shown.map((command, index) => (
