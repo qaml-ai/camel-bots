@@ -2315,7 +2315,6 @@
   "Pick a PNG, JPEG, GIF or WebP image.": "Pick a PNG, JPEG, GIF or WebP image.",
   "That picture is too big. Pick one under 10 MB.": "That picture is too big. Pick one under 10 MB.",
   "That image is too large even after shrinking it. Try a smaller one.": "That image is too large even after shrinking it. Try a smaller one.",
-  "isn't live yet: publish it so people can use it in Discord.": "isn't live yet: publish it so people can use it in Discord.",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "works in your DMs with camelBot, but nobody in a server can use it yet.",
   "is live, but in no channel, so it answers nobody yet.": "is live, but in no channel, so it answers nobody yet.",
   "a server": "a server",
@@ -2933,8 +2932,6 @@
   "You no longer have access": "You no longer have access",
   "This page was updated. Reload": "This page was updated. Reload",
   "Too many updates; trying again in {seconds} s": "Too many updates; trying again in {seconds} s",
-  "Couldn't load this. Try again": "Couldn't load this. Try again",
-  "Couldn't do that. Try again": "Couldn't do that. Try again",
   "Page": "Page",
   "Test server": "Test server",
   "Add this bot to a server to see its page there.": "Add this bot to a server to see its page there.",
@@ -2942,7 +2939,6 @@
   "Run {runId}": "Run {runId}",
   "Reload": "Reload",
   "Chart": "Chart",
-  "Nothing here yet": "Nothing here yet",
   "Actions": "Actions",
   "Image unavailable": "Image unavailable",
   "{time} there now.": "{time} there now.",
@@ -3297,5 +3293,11 @@
   "Viewing as a server admin. Pages only you can open are hidden.": "Viewing as a server admin. Pages only you can open are hidden.",
   "Viewing as Sam, a member.": "Viewing as Sam, a member.",
   "Viewing as Sam, a member. Pages Sam can't open are hidden.": "Viewing as Sam, a member. Pages Sam can't open are hidden.",
-  "This field is required.": "This field is required."
+  "This field is required.": "This field is required.",
+  "Part of \"{page}\" hasn't been checked yet.": "Part of \"{page}\" hasn't been checked yet.",
+  "Part of this dashboard hasn't been checked yet.": "Part of this dashboard hasn't been checked yet.",
+  "Nothing here yet.": "Nothing here yet.",
+  "Couldn't load this. Try again.": "Couldn't load this. Try again.",
+  "Couldn't do that. Try again.": "Couldn't do that. Try again.",
+  "isn't live yet. Publish it so people can use it in Discord.": "isn't live yet. Publish it so people can use it in Discord."
 }

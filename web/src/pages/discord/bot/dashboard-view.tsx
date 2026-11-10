@@ -125,7 +125,9 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
  * The bar over the draft's dashboard: the way back to the chat, what this is, who it is looked at as, and Publish
  * (as the bot's own page offers it: once it has been published and there is something new). On a phone the title
  * moves to a line of its own and is just "Preview", and the row above it sits closer together, so that Back to chat,
- * View as and Publish hold one row at 375 px.
+ * View as and Publish hold one row at 375 px. Publish ends 16px from the screen's edge there, on the line the page's
+ * cards end on: the 8px that takes come out of Back to chat's and Publish's own side padding (a button with an icon
+ * gets its sides from `has-[>svg]:`, so that is the form a phone's narrower sides have to take to win).
  */
 function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageAs; onAs: (as: PageAs) => void; onBack: () => void }) {
   const { t } = useI18n();
@@ -136,7 +138,7 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
   const next = changes.data?.nextVersion;
   return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:gap-x-1 max-sm:py-1 max-sm:pr-4 max-sm:pl-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
     <div className="flex items-center">
-      <Button type="button" variant="ghost" size="sm" className="pr-3 pl-2 text-foreground max-sm:h-10" onClick={onBack}><ArrowLeft aria-hidden />{t("Back to chat")}</Button>
+      <Button type="button" variant="ghost" size="sm" className="pr-3 pl-2 text-foreground max-sm:h-10 max-sm:has-[>svg]:pr-1.5" onClick={onBack}><ArrowLeft aria-hidden />{t("Back to chat")}</Button>
     </div>
     <h1 className="flex min-w-0 items-center gap-2 text-sm leading-5 font-semibold text-dc-strong max-sm:order-last max-sm:basis-full max-sm:px-2 max-sm:pt-1 max-sm:pb-2">
       {/* A phone's width has no room for the bot's name here, and the frame's top bar says it right below. */}
@@ -146,7 +148,7 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
     </h1>
     <div className="flex items-center justify-end gap-2 max-sm:ml-auto max-sm:gap-1">
       <ViewAs value={as} onChange={onAs} me={me} />
-      {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10" disabled={release.isPending} onClick={() => release.mutate({})}>
+      {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10 max-sm:has-[>svg]:px-2" disabled={release.isPending} onClick={() => release.mutate({})}>
         <Rocket aria-hidden />{next ? t("Publish v{version}", { version: next }) : t("Publish")}
       </Button> : null}
     </div>

@@ -2234,7 +2234,6 @@
   "Pick a PNG, JPEG, GIF or WebP image.": "Wähle ein PNG-, JPEG-, GIF- oder WebP-Bild aus.",
   "That picture is too big. Pick one under 10 MB.": "Das Bild ist zu groß. Wähle eines unter 10 MB aus.",
   "That image is too large even after shrinking it. Try a smaller one.": "Das Bild ist auch nach dem Verkleinern zu groß. Versuche ein kleineres.",
-  "isn't live yet: publish it so people can use it in Discord.": "ist noch nicht live: Veröffentliche es, damit andere es auf Discord verwenden können.",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "funktioniert in deinen DMs mit camelBot, aber noch niemand kann es auf einem Server verwenden.",
   "is live, but in no channel, so it answers nobody yet.": "ist live, aber in keinem Kanal aktiv und antwortet daher noch niemandem.",
   "a server": "einem Server",
@@ -2852,8 +2851,6 @@
   "You no longer have access": "Du hast keinen Zugriff mehr",
   "This page was updated. Reload": "Diese Seite wurde aktualisiert. Lade sie neu",
   "Too many updates; trying again in {seconds} s": "Zu viele Aktualisierungen; neuer Versuch in {seconds} s",
-  "Couldn't load this. Try again": "Das konnte nicht geladen werden. Versuch es erneut",
-  "Couldn't do that. Try again": "Das hat nicht geklappt. Versuch es erneut",
   "Page": "Seite",
   "Test server": "Testserver",
   "Add this bot to a server to see its page there.": "Füge diesen Bot einem Server hinzu, um dort seine Seite zu sehen.",
@@ -2861,7 +2858,6 @@
   "Run {runId}": "Lauf {runId}",
   "Reload": "Neu laden",
   "Chart": "Diagramm",
-  "Nothing here yet": "Hier ist noch nichts",
   "Actions": "Aktionen",
   "Image unavailable": "Bild nicht verfügbar",
   "{time} there now.": "Dort ist es jetzt {time}.",
@@ -3297,5 +3293,11 @@
   "Viewing as a server admin. Pages only you can open are hidden.": "Ansicht als Server-Admin. Seiten, die nur du öffnen kannst, sind ausgeblendet.",
   "Viewing as Sam, a member.": "Ansicht als Sam, Mitglied.",
   "Viewing as Sam, a member. Pages Sam can't open are hidden.": "Ansicht als Sam, Mitglied. Seiten, die Sam nicht öffnen kann, sind ausgeblendet.",
-  "This field is required.": "Dieses Feld ist erforderlich."
+  "This field is required.": "Dieses Feld ist erforderlich.",
+  "Part of \"{page}\" hasn't been checked yet.": "Ein Teil von „{page}“ wurde noch nicht geprüft.",
+  "Part of this dashboard hasn't been checked yet.": "Ein Teil dieses Dashboards wurde noch nicht geprüft.",
+  "Nothing here yet.": "Hier ist noch nichts.",
+  "Couldn't load this. Try again.": "Das konnte nicht geladen werden. Versuch es erneut.",
+  "Couldn't do that. Try again.": "Das hat nicht geklappt. Versuch es erneut.",
+  "isn't live yet. Publish it so people can use it in Discord.": "ist noch nicht live. Veröffentliche es, damit andere es auf Discord verwenden können."
 }

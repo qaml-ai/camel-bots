@@ -2234,7 +2234,6 @@
   "Pick a PNG, JPEG, GIF or WebP image.": "PNG, JPEG, GIF या WebP तस्वीर चुनें।",
   "That picture is too big. Pick one under 10 MB.": "तस्वीर बहुत बड़ी है। 10 MB से छोटी चुनें।",
   "That image is too large even after shrinking it. Try a smaller one.": "छोटी करने के बाद भी तस्वीर बहुत बड़ी है। और छोटी चुनें।",
-  "isn't live yet: publish it so people can use it in Discord.": "अभी live नहीं है: Discord में लोगों के इस्तेमाल के लिए प्रकाशित करें।",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "camelBot के साथ आपके DM में काम करता है, लेकिन अभी server में कोई इसे इस्तेमाल नहीं कर सकता।",
   "is live, but in no channel, so it answers nobody yet.": "live है, लेकिन किसी channel में नहीं, इसलिए अभी किसी को जवाब नहीं देता।",
   "a server": "एक server",
@@ -2852,8 +2851,6 @@
   "You no longer have access": "अब आपके पास पहुँच नहीं है",
   "This page was updated. Reload": "यह पेज अपडेट हो गया है। दोबारा लोड करें",
   "Too many updates; trying again in {seconds} s": "बहुत ज़्यादा अपडेट; {seconds} सेकंड में फिर कोशिश होगी",
-  "Couldn't load this. Try again": "यह लोड नहीं हो सका। फिर कोशिश करें",
-  "Couldn't do that. Try again": "यह नहीं हो सका। फिर कोशिश करें",
   "Page": "पेज",
   "Test server": "टेस्ट सर्वर",
   "Add this bot to a server to see its page there.": "वहाँ इसका पेज देखने के लिए इस बॉट को किसी सर्वर में जोड़ें।",
@@ -2861,7 +2858,6 @@
   "Run {runId}": "रन {runId}",
   "Reload": "दोबारा लोड करें",
   "Chart": "चार्ट",
-  "Nothing here yet": "यहाँ अभी कुछ नहीं है",
   "Actions": "कार्रवाइयाँ",
   "Image unavailable": "छवि उपलब्ध नहीं है",
   "{time} there now.": "वहाँ अभी {time} बजे हैं।",
@@ -3297,5 +3293,11 @@
   "Viewing as a server admin. Pages only you can open are hidden.": "सर्वर एडमिन के रूप में देख रहे हैं। जो पेज केवल आप खोल सकते हैं, वे छिपे हुए हैं।",
   "Viewing as Sam, a member.": "Sam, सदस्य के रूप में देख रहे हैं।",
   "Viewing as Sam, a member. Pages Sam can't open are hidden.": "Sam, सदस्य के रूप में देख रहे हैं। जो पेज Sam नहीं खोल सकता, वे छिपे हुए हैं।",
-  "This field is required.": "यह फ़ील्ड ज़रूरी है।"
+  "This field is required.": "यह फ़ील्ड ज़रूरी है।",
+  "Part of \"{page}\" hasn't been checked yet.": "“{page}” का एक हिस्सा अभी तक जाँचा नहीं गया है।",
+  "Part of this dashboard hasn't been checked yet.": "इस डैशबोर्ड का एक हिस्सा अभी तक जाँचा नहीं गया है।",
+  "Nothing here yet.": "यहाँ अभी कुछ नहीं है।",
+  "Couldn't load this. Try again.": "यह लोड नहीं हो सका। फिर कोशिश करें।",
+  "Couldn't do that. Try again.": "यह नहीं हो सका। फिर कोशिश करें।",
+  "isn't live yet. Publish it so people can use it in Discord.": "अभी live नहीं है। Discord में लोगों के इस्तेमाल के लिए इसे प्रकाशित करें।"
 }

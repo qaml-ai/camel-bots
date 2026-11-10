@@ -2234,7 +2234,6 @@
   "Pick a PNG, JPEG, GIF or WebP image.": "PNG、JPEG、GIF、WebP画像を選択してください。",
   "That picture is too big. Pick one under 10 MB.": "画像が大きすぎます。10 MB未満のものを選んでください。",
   "That image is too large even after shrinking it. Try a smaller one.": "縮小しても画像が大きすぎます。より小さい画像をお試しください。",
-  "isn't live yet: publish it so people can use it in Discord.": "まだ公開されていません。公開するとDiscordで使えるようになります。",
   "works in your DMs with camelBot, but nobody in a server can use it yet.": "camelBotとのDMでは動作しますが、サーバーではまだ誰も使えません。",
   "is live, but in no channel, so it answers nobody yet.": "公開中ですがチャンネルに追加されていないため、まだ誰にも応答しません。",
   "a server": "サーバー",
@@ -2852,8 +2851,6 @@
   "You no longer have access": "アクセス権がなくなりました",
   "This page was updated. Reload": "このページは更新されました。再読み込みしてください",
   "Too many updates; trying again in {seconds} s": "更新が多すぎます。{seconds} 秒後にもう一度試します",
-  "Couldn't load this. Try again": "読み込めませんでした。もう一度お試しください",
-  "Couldn't do that. Try again": "実行できませんでした。もう一度お試しください",
   "Page": "ページ",
   "Test server": "テストサーバー",
   "Add this bot to a server to see its page there.": "このボットをサーバーに追加すると、そこでページを確認できます。",
@@ -2861,7 +2858,6 @@
   "Run {runId}": "実行 {runId}",
   "Reload": "再読み込み",
   "Chart": "グラフ",
-  "Nothing here yet": "まだ何もありません",
   "Actions": "操作",
   "Image unavailable": "画像を表示できません",
   "{time} there now.": "現地は今 {time} です。",
@@ -3297,5 +3293,11 @@
   "Viewing as a server admin. Pages only you can open are hidden.": "サーバーの管理者として表示中です。あなただけが開けるページは表示されません。",
   "Viewing as Sam, a member.": "Sam（メンバー）として表示中です。",
   "Viewing as Sam, a member. Pages Sam can't open are hidden.": "Sam（メンバー）として表示中です。Samが開けないページは表示されません。",
-  "This field is required.": "この項目は必須です。"
+  "This field is required.": "この項目は必須です。",
+  "Part of \"{page}\" hasn't been checked yet.": "「{page}」の一部はまだチェックされていません。",
+  "Part of this dashboard hasn't been checked yet.": "このダッシュボードの一部はまだチェックされていません。",
+  "Nothing here yet.": "まだ何もありません。",
+  "Couldn't load this. Try again.": "読み込めませんでした。もう一度お試しください。",
+  "Couldn't do that. Try again.": "実行できませんでした。もう一度お試しください。",
+  "isn't live yet. Publish it so people can use it in Discord.": "まだ公開されていません。公開するとDiscordで使えるようになります。"
 }
