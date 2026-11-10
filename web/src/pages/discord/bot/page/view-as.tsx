@@ -21,14 +21,16 @@ import type { FramePerson } from "./frame";
 const SAM = { tint: "var(--chart-3)" } as const;
 
 /**
- * The width under which the place it is in is in its phone layout, where the button is 40px tall for a finger and
- * shows an eye for its words: the window's 640px, or the 900px under which the chat's preview window is the whole
- * screen (`chat`).
+ * The place it is in. In the full-size view (`window`) the button is 40px tall for a finger and shows an eye for its
+ * words under the window's 640px. In the chat's preview window (`chat`) it is 40px tall under the 900px where the
+ * window is the whole screen, and it shows the eye where its row (the `row` container, chat/test-panel.tsx) is
+ * narrower than 428px: above 900px the window can be as narrow as a phone. There it also gives way when the row is
+ * short (chat/dashboard-panel.tsx has the order): the person's word is cut with "…", the eye, face and arrow never.
  */
 export type ViewAsPhone = "window" | "chat";
 const PHONE = {
-  window: { button: "max-sm:h-10 max-sm:gap-1 max-sm:px-1.5", words: "max-sm:hidden", eye: "sm:hidden", row: "max-sm:min-h-10", back: "max-sm:h-10" },
-  chat: { button: "max-[900px]:h-10 max-[900px]:gap-1 max-[900px]:px-1.5", words: "max-[900px]:hidden", eye: "min-[900px]:hidden", row: "max-[900px]:min-h-10", back: "max-[900px]:h-10" },
+  window: { button: "flex-none max-sm:h-10 max-sm:gap-1 max-sm:px-1.5", words: "max-sm:hidden", eye: "sm:hidden", row: "max-sm:min-h-10", back: "max-sm:h-10" },
+  chat: { button: "shrink-[1000000] max-[900px]:h-10 max-[900px]:gap-1 max-[900px]:px-1.5", words: "@max-[428px]/row:hidden", eye: "@min-[428px]/row:hidden", row: "max-[900px]:min-h-10", back: "max-[900px]:h-10" },
 } as const;
 
 type Translate = (source: string, values?: Record<string, string | number>) => string;
@@ -58,15 +60,19 @@ export function ViewAs({ value, onChange, me, phone = "window", className }: { v
   return <DropdownMenu>
     {/* Its focus ring is an outline, which the shared trigger hides after a click: the ring is the keyboard's. */}
     <DropdownMenuTrigger aria-label={named} className={cn(
-      "inline-flex h-8 flex-none items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/6",
+      "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/6",
       narrow.button,
       className,
     )}>
       <span className={narrow.words}>{t("View as")}</span>
-      <Eye aria-hidden className={cn("size-4", narrow.eye)} />
+      <Eye aria-hidden className={cn("size-4 flex-none", narrow.eye)} />
       <Face as={value} me={me} className="size-4 text-[16px]" />
-      <span className="text-dc-strong">{word}</span>
-      <ChevronDown aria-hidden className="size-3.5" />
+      {/*
+        The one part that can be cut, down to nothing: the button's smallest is its other parts. Its box reaches 1px
+        past the word on each side, so the edges of a whole word's letters are not clipped.
+      */}
+      <span className="grid grid-cols-[minmax(0,max-content)]"><span className="-mx-px truncate px-px text-dc-strong">{word}</span></span>
+      <ChevronDown aria-hidden className="size-3.5 flex-none" />
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="w-[248px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
       <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground">{t("View as")}</DropdownMenuLabel>

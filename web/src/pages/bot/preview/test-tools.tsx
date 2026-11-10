@@ -111,7 +111,8 @@ export function SimulateMenu({ botName, me, members, rows, live, onMember, onFir
         <TooltipTrigger asChild>
           <DropdownMenuTrigger className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5">
             <Zap aria-hidden className="size-4" />
-            <T source={"Simulate"} />
+            {/* In the chat's preview window, where its row (the `row` container) is under 334px, only ⚡ shows: the word stays for screen readers. */}
+            <span className="@max-[334px]/row:sr-only"><T source={"Simulate"} /></span>
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <TooltipContent className="max-w-[260px] text-pretty">{hint}</TooltipContent>

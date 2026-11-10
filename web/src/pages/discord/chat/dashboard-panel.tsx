@@ -263,30 +263,66 @@ export type Dashboard = ReturnType<typeof useDashboard>;
 
 const ring = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
-/** The window's two sides, in its top row: the test channel and the dashboard. A white dot: a page changed since you looked. */
+/**
+ * How readily a thing in the window's top row gives way when the row is short (test-panel.tsx has the order): each a
+ * million times more readily than the next, so one is cut down to its smallest before the next is cut at all. The
+ * label of the side you are not on goes first, then the person "View as" names (`shrink-[1000000]`, view-as.tsx),
+ * then the label of the side you are on.
+ */
+const FIRST = "shrink-[1000000000000]";
+const LAST = "shrink";
+
+/**
+ * The window's two sides, in its top row: the test channel and the dashboard. A white dot: a page changed since you looked.
+ *
+ * Its two buttons stand in the row itself (the `nav` draws no box), so the row can cut the side you are not on, then
+ * "View as", then the side you are on. Each label is cut with "…" and never below about four letters; where the row
+ * is narrower than a width (`row` container queries, test-panel.tsx), the label of the side you are not on goes and
+ * its icon stays in a whole pill, the label kept for screen readers and shown in a tip.
+ */
 export function SideSwitch({ channel, side, unseen, onSide }: { channel: string; side: Side; unseen: boolean; onSide: (side: Side) => void }) {
   const { t } = useI18n();
+  const words = useRef<Partial<Record<Side, HTMLElement | null>>>({});
+  const [tip, setTip] = useState<Side | null>(null);
+  // The tip shows the label only while it is not all there: cut short, or gone to its icon (its box is then 1px wide).
+  const cut = (value: Side) => {
+    const box = words.current[value];
+    return !!box && box.clientWidth < (box.firstElementChild?.scrollWidth ?? 0);
+  };
   const face = (value: Side, icon: ReactNode, label: string, dot: boolean) => {
     const on = side === value;
+    // The channel's name goes on the Dashboard side under 338px; "Dashboard" goes on the channel side under 428px,
+    // where the lock, the budget, voice, Simulate and ⋯ leave the channel's name less room.
+    const goes = on ? "" : value === "channel" ? "@max-[338px]/row:sr-only" : "@max-[428px]/row:sr-only";
+    const even = on ? "" : value === "channel" ? "@max-[338px]/row:pr-2" : "@max-[428px]/row:pr-2";
     // The button is the tap area (taller on phones); the pill inside it is what shows, so the keyboard's ring goes around the pill.
     return (
-      <button type="button" aria-current={on ? "page" : undefined} onClick={() => onSide(value)} className={cn("group/face flex h-7 min-w-0 items-center rounded-lg outline-none max-[900px]:h-10", value === "dashboard" && "flex-none")}>
-        <span
-          className={cn(
-            "flex h-7 min-w-0 items-center gap-1.5 rounded-lg pr-2.5 pl-2 text-[15px] leading-5 font-semibold max-[900px]:h-8 [&_svg]:size-[18px] [&_svg]:flex-none",
-            "group-focus-visible/face:outline-2 group-focus-visible/face:outline-offset-2 group-focus-visible/face:outline-ring",
-            on ? "bg-dc-tile text-dc-strong [&_svg]:text-dc-subtle" : "text-muted-foreground group-hover/face:bg-white/5 group-hover/face:text-dc-text",
-          )}
-        >
-          {icon}
-          <span className="truncate">{label}</span>
-          {dot ? <span role="img" aria-label={t("Changed since you looked")} className="ml-px size-2 flex-none rounded-full bg-white" /> : null}
-        </span>
-      </button>
+      <Tooltip open={tip === value} onOpenChange={(open) => setTip(open && cut(value) ? value : null)}>
+        <TooltipTrigger asChild>
+          <button type="button" aria-current={on ? "page" : undefined} onClick={() => onSide(value)} className={cn("group/face flex h-7 items-center rounded-lg outline-none max-[900px]:h-10", on ? LAST : FIRST, value === "channel" ? "-ml-0.5" : "-ml-1 max-[900px]:ml-0")}>
+            <span
+              className={cn(
+                "flex h-7 items-center gap-1.5 rounded-lg pr-2.5 pl-2 text-[15px] leading-5 font-semibold max-[900px]:h-8 [&_svg]:size-[18px] [&_svg]:flex-none",
+                "group-focus-visible/face:outline-2 group-focus-visible/face:outline-offset-2 group-focus-visible/face:outline-ring",
+                on ? "bg-dc-tile text-dc-strong [&_svg]:text-dc-subtle" : "text-muted-foreground group-hover/face:bg-white/5 group-hover/face:text-dc-text",
+                even,
+              )}
+            >
+              {icon}
+              {/* Its smallest is about four letters, and the button's and the row's smallest follow from it. */}
+              <span ref={(element) => { words.current[value] = element; }} className={cn("grid grid-cols-[minmax(4ch,max-content)]", goes)}>
+                <span className="truncate">{label}</span>
+              </span>
+              {dot ? <span role="img" aria-label={t("Changed since you looked")} className="ml-px size-2 flex-none rounded-full bg-white" /> : null}
+            </span>
+          </button>
+        </TooltipTrigger>
+        <TooltipContent>{value === "channel" ? `#${label}` : label}</TooltipContent>
+      </Tooltip>
     );
   };
   return (
-    <nav aria-label={t("Preview")} className="-ml-0.5 flex min-w-0 items-center gap-1">
+    <nav aria-label={t("Preview")} className="contents">
       {face("channel", <Hash aria-hidden />, channel, false)}
       {face("dashboard", <LayoutDashboard aria-hidden />, t("Dashboard"), unseen)}
     </nav>

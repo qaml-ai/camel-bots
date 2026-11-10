@@ -286,13 +286,28 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
              <T source={"Manage"} /></Link>
         </Button>
       </div>
-      <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground max-[900px]:h-12 max-[900px]:gap-1">
+      {/*
+        The two sides and what is beside them. Where the row is short, things give way in this order, so that nothing in
+        it lies over another or is cut off, from 320px up and in every language:
+        1. Under 428px "View as" shows the eye for its words, and on the channel side "Dashboard" shows only its icon.
+        2. Under 338px the channel's name on the Dashboard side shows only its icon. Under 334px "Simulate" shows only ⚡.
+        3. Then, cut with "…": what AI has cost today (it only ever gets the room left over), the label of the side you
+           are not on, the person "View as" names, and last the label of the side you are on, never below its icon and
+           about four letters (dashboard-panel.tsx, SideSwitch).
+        1 and 2 go by the row's own width (it is the `row` container): above 900px the window beside the chat can be as
+        narrow as a phone. 428px and 338px are the widths the Dashboard side needed in English, as the owner, before
+        this row could give way: with "View as" in words at a wide screen's sizes, and at a phone's. Above them English
+        looks as it did. From 428px up a voice bot's channel name stays whole beside "Dashboard" in every language (with
+        "Dashboard" cut to about four letters at worst). 334px is what a voice bot's channel side needs in English with
+        everything whole; under it "Simulate" makes room (at 320px German and Japanese need it). The phone's taller
+        buttons stay on the browser's width: they are about fingers.
+      */}
+      <div className="@container/row flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground max-[900px]:h-12 max-[900px]:gap-1">
         <SideSwitch channel={channel} side={dash.side} unseen={dash.unseen} onSide={(side) => (side === "dashboard" ? dash.choose(side) : guard.leave(() => dash.choose(side)))} />
         {dash.side === "dashboard" ? (
           <>
-            <span className="flex-1" />
             {/* On phones "Open full size" is not shown, so "View as" is the row's last thing. */}
-            <ViewAs value={dash.as} onChange={(as) => (as === dash.as ? dash.viewAs(as) : guard.leave(() => dash.viewAs(as)))} me={me} phone="chat" />
+            <ViewAs value={dash.as} onChange={(as) => (as === dash.as ? dash.viewAs(as) : guard.leave(() => dash.viewAs(as)))} me={me} phone="chat" className="ml-auto" />
             <FullSize bot={bot.id} page={dash.fullSize} as={dash.as} />
           </>
         ) : (
@@ -305,19 +320,24 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
               </TooltipTrigger>
               <TooltipContent className="max-w-[280px] text-pretty">{lockText(server.data)}</TooltipContent>
             </Tooltip>
-            <span className="flex-1" />
-            {budget.data ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {/* Where the row runs out of room, this gives way before the channel's name does. */}
-                  <span tabIndex={0} className="min-w-0 shrink-[99] truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                    {aiTodayLine(budget.data, locale)}
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-[260px]">
-                   <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /></TooltipContent>
-              </Tooltip>
-            ) : null}
+            {/*
+              The room left over, with what AI has cost today at its end: it only gets what the rest of the row leaves,
+              so it gives way first, and in under 48px it is not shown at all (not a sliver of a letter). The room's
+              margin takes back the gap before it, which an empty room would only waste, and the line keeps the gap.
+            */}
+            <span className="@container/room -ml-2 flex min-w-0 flex-1 justify-end max-[900px]:-ml-1">
+              {budget.data ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span tabIndex={0} className="ml-2 min-w-0 truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-[900px]:ml-1 @max-[48px]/room:hidden">
+                      {aiTodayLine(budget.data, locale)}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent className="max-w-[260px]">
+                     <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /></TooltipContent>
+                </Tooltip>
+              ) : null}
+            </span>
             {listens ? (
               <Tooltip>
                 <TooltipTrigger asChild>
