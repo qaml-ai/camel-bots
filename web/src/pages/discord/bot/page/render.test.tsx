@@ -138,9 +138,11 @@ describe("Table and List", () => {
     expect(out).toContain(">2,000<");
     expect(out).toContain(">1<");
     expect(out).toContain('scope="col"');
-    // Three columns fold under 560px of page width. Two stay a table.
-    expect(out).toContain("dash-table dash-table-fold");
+    // More than two columns fold under 560px of page width. Two stay a table, with the row's number or without.
+    expect(out).toContain('class="dash-table"');
     expect(one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) })).toContain('class="dash-table"');
+    const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
+    expect(one(node("Table", { of: data(0), columns: three }), { 0: ready([{ a: 1 }]) })).toContain("dash-table dash-table-fold");
   });
   it("shows a — for a cell whose key isn't in the row", () => {
     const out = one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) });

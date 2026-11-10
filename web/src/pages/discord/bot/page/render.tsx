@@ -276,9 +276,10 @@ function columnsOf(value: unknown): Column[] {
 }
 
 /**
- * A table where the page has room. Under 560px of page width a table with more than two columns folds: each row is
- * a small block and each cell a line with its column's name beside it. The roles are spelled out because a folded
- * table is no longer laid out as one, and a browser would otherwise stop reading it as rows and cells.
+ * A table where the page has room. Under 560px of page width a table with more than two columns (the row's number
+ * aside) folds: each row is a small block and each cell a line with its column's name beside it. One with two or
+ * fewer stays one line a row, and a number says what it counts under itself. The roles are spelled out because a
+ * folded table is no longer laid out as one, and a browser would otherwise stop reading it as rows and cells.
  */
 function TableBlock({ node, props }: { node: PageNode; props: Record<string, unknown> }) {
   const { t, locale } = usePageHost();
@@ -287,7 +288,7 @@ function TableBlock({ node, props }: { node: PageNode; props: Record<string, unk
   const columns = columnsOf(props.columns);
   if (!rows.length) return <Empty text={asText(props.empty)} />;
   const numbered = props.numbered === true;
-  const fold = columns.length + (numbered ? 1 : 0) > 2 || Boolean(node.row);
+  const fold = columns.length > 2 || Boolean(node.row);
   return carded(place, <div className="dash-table-wrap">
     <table role="table" className={cn("dash-table", fold && "dash-table-fold")}>
       <thead role="rowgroup">

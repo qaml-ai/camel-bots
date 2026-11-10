@@ -744,6 +744,8 @@
 
   /* Tiles: a quiet label, a big number, one line under it. Two by two, four across from 720px. */
   .dash-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: 12px; min-width: 0; }
+  /* While they are two across, an odd one out takes the whole last row. */
+  .dash-stats > :last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
   .dash-stat {
     display: flex;
     flex-direction: column;
@@ -837,6 +839,15 @@
     .dash-table-fold td.dash-table-act { display: block; padding: 6px 0 4px; text-align: left; }
     .dash-table-fold td.dash-table-act::before { content: none; }
     .dash-table-fold tbody tr:hover td { background: none; }
+    /* A table that stays a table has no heading row here, so a number says what it counts under itself. */
+    .dash-table:not(.dash-table-fold) td.dash-num::after {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      line-height: 16px;
+      font-weight: 400;
+    }
   }
 
   /* List: one row a thing, hairlines between. */
@@ -847,6 +858,8 @@
   .dash-item:hover { background: rgb(255 255 255 / 3%); }
   .dash-item.is-loading:hover { background: none; }
   .dash-row { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  /* Lines of words that follow each other in a row sit close, like a line and its small print. */
+  :is(.dash-item, .dash-row) > p + p { margin-top: -6px; }
   .dash-row-title { color: var(--dc-strong); font-weight: 600; overflow-wrap: anywhere; }
 
   /* Nothing here yet, and a block that couldn't load. */
@@ -1025,6 +1038,7 @@
     .dash-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dash-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .dash-stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-stats-3 > :last-child:nth-child(odd):not(:first-child) { grid-column: auto; }
     .dash-table-wrap { overflow-x: auto; }
     .dash-table thead { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
     .dash-card > .dash-table-wrap:first-child thead th { border-top: 0; }
@@ -1038,6 +1052,7 @@
   }
   @container dash (min-width: 720px) {
     .dash-stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .dash-stats-4 > :last-child:nth-child(odd):not(:first-child) { grid-column: auto; }
   }
 }
 /* ==== end bot dashboards ==== */
