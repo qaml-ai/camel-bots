@@ -80,8 +80,10 @@ describe("a Button's window (kit 2)", () => {
     expect(parts.people).toHaveLength(1);
     const out = draw(ban, { row });
     const at = (text: string) => out.indexOf(text);
-    expect(at("The bot tells them by DM.")).toBeLessThan(at(">mika</bdi>"));
-    expect(at(">mika</bdi>")).toBeLessThan(at(">Reason<"));
+    const person = out.search(/class="dash-person-name"[^>]*>mika<\/bdi>/);
+    expect(person).toBeGreaterThan(0);
+    expect(at("The bot tells them by DM.")).toBeLessThan(person);
+    expect(person).toBeLessThan(at(">Reason<"));
     expect(at(">Reason<")).toBeLessThan(at(">How long<"));
   });
   it("titles itself with its <Text title>, the row's value in a box of its own direction", () => {
@@ -96,7 +98,7 @@ describe("a Button's window (kit 2)", () => {
     const out = draw(ban, { row });
     expect(out).toMatch(/<label class="dash-field dash-switch-row"><span class="dash-switch-words">Give a strike<\/span><input[^>]*role="switch"/);
     expect(out).toContain('role="radiogroup"');
-    expect(out.match(/class="dash-cell( is-on)?"/g)).toHaveLength(4);
+    expect(out.match(/<label class="dash-cell( is-on)?"/g)).toHaveLength(4);
     expect(out).toContain('class="dash-cell is-on"><input type="radio"');
     // Six choices: the drop-down, closed, showing its first choice. One line of cells on the window, the four.
     expect(out.match(/role="radiogroup"/g)).toHaveLength(1);

@@ -1,15 +1,16 @@
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
-import { CircleAlert, Inbox, RefreshCw } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { CircleAlert, Inbox, RefreshCw, Search } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
+import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
+import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
-import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, type DataState, type PageHost } from "./host";
+import { dataIndexes, describeValue, errorHeadline, isVersionChanged, dataIndexOf, fetchArgs, PageHostProvider, refusalOf, useFetchRow, usePageHost, type DataState, type ListState, type PageHost } from "./host";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 
@@ -46,6 +47,9 @@ export function PageView({ host }: { host: PageHost }) {
 const whole = (main: string) => (line: HTMLElement) => isCut(line) ? { main } : null;
 
 function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
+  const host = usePageHost();
+  // A list with a search, filters or pages fetches by what a person set (controls.tsx), so it does its own loading.
+  if ((node.t === "List" || node.t === "Table") && controlsOf(resolveProps(node, { data: NO_DATA, config: host.config, row: scope?.row }))) return <ControlledList node={node} scope={scope} />;
   const indexes = dataIndexes(node);
   return indexes.length ? <Bound node={node} scope={scope} indexes={indexes} /> : <Ready node={node} scope={scope} data={NO_DATA} />;
 }
@@ -120,6 +124,27 @@ function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
   </div>);
 }
 
+/** The first part of a List's row (or a Window's content): the root's, or its own first child when it is a Section with no title. */
+export function firstPart(root: PageNode | undefined): PageNode | undefined {
+  if (!root) return undefined;
+  return root.t === "Section" && root.p?.title === undefined ? kidsOf(root)[0] : root;
+}
+
+/**
+ * A List's first load (C11): three still rows, the picture (when its rows start with a person) and lines of words
+ * only. No blocks for a tag or buttons, no pulse. Not ten: these lists are short far more often than full.
+ */
+function ListLoading({ node, words }: { node: PageNode; words?: ReactNode }) {
+  const person = firstPart(node.row)?.t === "Person";
+  return <div className="dash-list" aria-busy="true">
+    {words}
+    {LOADING_WIDTHS.map(width => <div key={width} className={cn("dash-item is-loading", person && "has-pic")}>
+      {person ? <span className="dash-skel dash-skel-pic" /> : null}
+      <span className="dash-skel-lines"><Skel width={width} height={14} className="my-[3px]" /><Skel width={Math.round(width * 1.4)} height={10} /></span>
+    </div>)}
+  </div>;
+}
+
 /** Quiet blocks in the shape of what is coming, so nothing on the page moves when it comes. */
 function Loading({ node }: { node: PageNode }) {
   const { t } = usePageHost();
@@ -134,10 +159,7 @@ function Loading({ node }: { node: PageNode }) {
       return <div className="dash-stat is-loading" aria-busy="true"><Skel width={72} height={14} /><Skel width={56} height={24} />{small ? <Skel width={64} height={10} /> : null}{words}</div>;
     }
     case "Table": return <TableLoading node={node} words={words} />;
-    case "List": return carded(place, <div className="dash-list" aria-busy="true">
-      {words}
-      {LOADING_WIDTHS.map(width => <div key={width} className="dash-item is-loading"><Skel width={width} height={14} className="my-[3px]" /><Skel width={80} height={10} /></div>)}
-    </div>);
+    case "List": return carded(place, <ListLoading node={node} words={words} />);
     case "Chart": return <ChartCard label={asText(props.label)}><div className="dash-chart" aria-busy="true">
       {words}
       <Skel width="100%" height={168} />
@@ -300,13 +322,15 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
         {hint ? <Tip text={whole(hint)}><div className="dash-stat-hint">{hint}</div></Tip> : null}
       </div>;
     }
-    case "Table": return <TableBlock node={node} props={props} />;
+    case "Table": {
+      const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
+      if (!rows.length) return <Empty text={asText(props.empty)} />;
+      return carded(place, <TableRows node={node} props={props} rows={rows} />);
+    }
     case "List": {
       const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
-      return carded(place, <ul className="dash-list">
-        <PlaceContext.Provider value="row">{rows.map((row, index) => <li key={index} className="dash-item">{node.row ? <NodeView node={node.row} scope={{ row }} /> : null}</li>)}</PlaceContext.Provider>
-      </ul>);
+      return carded(place, <ListRows node={node} rows={rows} />);
     }
     case "Chart": {
       const rows = rowsOf(props.of);
@@ -394,34 +418,125 @@ function Cell({ column, row, locale }: { column: Column; row: unknown; locale: s
  * fewer stays one line a row, and a number says what it counts under itself. The roles are spelled out because a
  * folded table is no longer laid out as one, and a browser would otherwise stop reading it as rows and cells.
  */
-function TableBlock({ node, props }: { node: PageNode; props: Record<string, unknown> }) {
+function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
   const { t, locale } = usePageHost();
-  const place = useContext(PlaceContext);
-  const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
   const columns = columnsOf(props.columns);
-  if (!rows.length) return <Empty text={asText(props.empty)} />;
   const numbered = props.numbered === true;
   const fold = columns.length > 2 || Boolean(node.row);
-  return carded(place, <div className="dash-table-wrap">
-    <table role="table" className={cn("dash-table", fold && "dash-table-fold")}>
+  return <div className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined}>
+    <table role="table" className={cn("dash-table", fold && "dash-table-fold", columns.length > 3 && "is-wide")}>
       <thead role="rowgroup">
         <tr role="row">
           {numbered ? <th role="columnheader" scope="col" className="dash-rank">#</th> : null}
-          {columns.map(column => <th key={column.key} role="columnheader" scope="col" className={column.align === "end" ? "dash-num" : undefined}>{column.label}</th>)}
+          {columns.map(column => <th key={column.key} role="columnheader" scope="col" className={cn(column.align === "end" && "dash-num", column.tag && "dash-tag-col") || undefined}>{column.label}</th>)}
           {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th> : null}
         </tr>
       </thead>
       <tbody role="rowgroup">
         {rows.map((row, index) => <tr key={index} role="row">
           {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
-          {columns.map(column => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums") || undefined}>
+          {columns.map(column => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col") || undefined}>
             <Cell column={column} row={row} locale={locale} />
           </td>)}
           {node.row ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td> : null}
         </tr>)}
       </tbody>
     </table>
+  </div>;
+}
+
+/** A List's rows: its template once for each, small and bare. */
+function ListRows({ node, rows, dim }: { node: PageNode; rows: unknown[]; dim?: boolean }) {
+  return <ul className={cn("dash-list", dim && "is-stale")} aria-busy={dim || undefined}>
+    <PlaceContext.Provider value="row">{rows.map((row, index) => <li key={index} className="dash-item">{node.row ? <NodeView node={node.row} scope={{ row }} /> : null}</li>)}</PlaceContext.Provider>
+  </ul>;
+}
+
+/** A list's search found nothing, or its filters left nothing: says so, with a way back to everything. */
+function NoMatches({ onClear }: { onClear: () => void }) {
+  const { t } = usePageHost();
+  return <div className="dash-empty">
+    <span className="dash-empty-icon"><Search aria-hidden="true" /></span>
+    <p className="dash-empty-title">{t("No matches.")}</p>
+    <Button type="button" size="default" variant="grey" className={cn(BTN, GREY)} onClick={onClear}>{t("Clear")}</Button>
+  </div>;
+}
+
+/**
+ * A Table or List with a search, filters or numbered pages (docs/design/pages.md, Kit 2; spec 5.4), in one card: the
+ * bar over the rows, the pager under them. Its fetch is its own, sent with what the person set; each search, filter
+ * and page is an answer of its own. While a later one loads, the rows on screen stay, dimmed. The bar stays while the
+ * list is loading (turned off), empty or failed. When the list got shorter under the viewer, the pager follows the
+ * answer on screen and walks back to a page that has rows.
+ */
+function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
+  const host = usePageHost();
+  const { t } = host;
+  const place = useContext(PlaceContext);
+  const props = resolveProps(node, { data: NO_DATA, config: host.config, row: scope?.row });
+  const controls = controlsOf(props) as ListControls;
+  const of = node.p?.of;
+  const index = dataIndexOf(of) ?? -1;
+  const at = useFetchRow();
+  // One state for each list, and in a Window for each row it was opened for.
+  const key = `${index}:${JSON.stringify(fetchArgs(host.tree.data[index], { config: host.config, row: at.row }))}`;
+  const [state, setState] = useListState(key, controls);
+  const latest = useRef(state);
+  latest.current = state;
+  const steps = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+  const set = (next: ListState) => { latest.current = next; setState(next); };
+  const timer = useMemo(() => new SearchTimer(q => {
+    if (q === latest.current.q) return;
+    steps.current = 0;
+    set({ ...latest.current, q, page: 1, endsAt: undefined });
+  }), []);
+  useEffect(() => () => timer.cancel(), [timer]);
+  const indexes = dataIndexes(node);
+  const { states, retry } = host.useData(indexes, { ...at, args: new Map([[index, listArgs(controls, state)]]), keep: true });
+  const list = states.get(index);
+  const others = indexes.filter(other => other !== index).map(other => states.get(other));
+  const data: unknown[] = [];
+  for (const [i, one] of states) if (one.status === "ready") data[i] = one.value;
+  const ready = list?.status === "ready" && others.every(one => one?.status === "ready");
+  const stale = list?.status === "ready" && list.stale === true;
+  const answer: Answer | null = ready ? answerOf(of, data, controls) : null;
+  // After an answer: a page past the end, or an empty page that is not the first, fetches the right one instead.
+  useEffect(() => {
+    if (!answer || stale) return;
+    const next = settle(latest.current, answer, controls, steps.current);
+    if (next) { steps.current++; set(next); } else steps.current = 0;
+  });
+  const onPage = (page: number) => {
+    steps.current = 0;
+    set({ ...latest.current, page });
+    // The list's top comes into view when it is above the screen.
+    const top = box.current?.getBoundingClientRect().top;
+    if (top !== undefined && top < 0) box.current?.scrollIntoView({ block: "start" });
+  };
+  const clear = () => { steps.current = 0; timer.cancel(); set({ typed: "", q: "", filters: Object.fromEntries(controls.filters.map(filter => [filter.name, String(filter.choices[0]!.value)])), page: 1 }); };
+  const failed = [list, ...others].find((one): one is Extract<DataState, { status: "error" }> => one?.status === "error");
+  const first = !ready && !failed;
+  const rows = answer ? answer.rows.slice(0, controls.limit) : [];
+  const body = failed ? <PlaceContext.Provider value="card"><DataError node={node} error={failed.error} retry={retry} /></PlaceContext.Provider>
+    : first ? (node.t === "List" ? <ListLoading node={node} words={<p className="sr-only">{t("Loading…")}</p>} /> : <PlaceContext.Provider value="card"><TableLoading node={node} words={<p className="sr-only">{t("Loading…")}</p>} /></PlaceContext.Provider>)
+      : !rows.length ? (narrowed(controls, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
+        : node.t === "List" ? <ListRows node={node} rows={rows} dim={stale} /> : <TableRows node={node} props={{ ...props, of: rows }} rows={rows} dim={stale} />;
+  return carded(place, <div ref={box} className="dash-listbox">
+    {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={controls} state={state} timer={timer} off={first}
+      set={next => { steps.current = 0; if (next.q !== state.q || next.filters !== state.filters) next = { ...next, page: 1, endsAt: undefined }; set(next); }} /> : null}
+    {body}
+    {controls.paged && answer && rows.length ? <Pager controls={controls} state={state} answer={answer} onPage={onPage} /> : null}
   </div>);
+}
+
+/** A list's answer: its rows, and with pages the `total` beside them (`of` reads `….rows`; the total is `….total`). */
+function answerOf(of: PageProp | undefined, data: readonly unknown[], controls: ListControls): Answer {
+  const rows = rowsOf(of && !("args" in of) ? resolveValue(of, { data }) : undefined);
+  if (!controls.paged || !of || "args" in of || !("data" in of)) return { rows };
+  const path = of.path.at(-1) === "rows" ? [...of.path.slice(0, -1), "total"] : null;
+  const total = path ? resolvePath(data[of.data], path) : undefined;
+  return { rows, ...(typeof total === "number" && Number.isFinite(total) && total >= 0 ? { total: Math.floor(total) } : {}) };
 }
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {
