@@ -890,7 +890,8 @@ test("a release: speak turned on joins again realtime, the same manifest changes
   await w.eventually(async () => (await w.calls()).some(call => call.session === "vs_2" && call.state === "live"), 20_000);
   assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1"));
   assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!.body.brain, "realtime");
-  assert.match(rest.find("POST", `/channels/${VOICE}/messages`).at(-1)!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may speak/);
+  // The notice is posted once the call is live, not before: wait for it as for the call (under load it comes later).
+  await w.eventually(async () => /^\*\*mochi\*\* is listening, transcribing speech and may speak/.test(rest.find("POST", `/channels/${VOICE}/messages`).at(-1)?.body.content ?? ""), 20_000);
   assert.deepEqual((await w.a.db.query("select speak, realtime from voice_calls where bot = 'mochi'")).rows, [{ speak: true, realtime: true }]);
   const logs = async () => (await w.a.db.query("select message from bot_logs where bot = 'mochi' and event_id = 0 order by id")).rows.map(row => row.message);
   await w.eventually(async () => (await logs()).includes(`camel: joined voice channel ${VOICE} again to talk: its new version speaks`));
