@@ -1201,10 +1201,10 @@ and the list of the plain functions), `README.md`. `act.ts` is the only file tha
 bans, so the breaker counts live in one place.
 
 Every staff action is a plain function that takes the server, the person acting and ids, with no Discord event:
-`answerFlag`, `undoCase` and `actOnMember` (`buttons.ts`), `removeStrike` and `addNote` (`commands.ts`),
-`answerAppeal` and `stopAppeals` (`appeals.ts`), `endRaid` and `banRaiders` (`raid.ts`). Each makes every check itself
-(who may, the action's own Discord permission read fresh, the roles, camel's cap, "someone already did") and returns
-done, or a refusal in the words a card gives. A card's button only calls one and shows its answer.
+`answerFlag`, `removeFlagged`, `undoCase` and `actOnMember` (`buttons.ts`), `removeStrike` and `addNote`
+(`commands.ts`), `answerAppeal` and `stopAppeals` (`appeals.ts`), `endRaid` and `banRaiders` (`raid.ts`). Each makes
+every check itself (who may, the action's own Discord permission read fresh, the roles, camel's cap, "someone already
+did") and returns done, or a refusal in the words a card gives. A card's button only calls one and shows its answer.
 
 ### Batching, deletes and camel's limits
 

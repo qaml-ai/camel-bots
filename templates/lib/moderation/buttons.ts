@@ -3,8 +3,9 @@
 // mayActOn. Undo puts the message back (an embed with their name, picture and words, marked "put back by staff"),
 // removes the strike and the bot's timeout, says sorry, and makes an AI rule a little less strict here (bounded, and
 // never the safety rules). Right call, It's fine and Remove it move the rule's line a little too.
-// Answering a flag, Undo and acting on a member are plain functions (answerFlag, undoCase, actOnMember: see staff.ts),
-// which make those checks themselves and take no Discord event; cardButton only calls them and shows their answer.
+// Answering a flag, removing what one flagged, Undo and acting on a member are plain functions (answerFlag,
+// removeFlagged, undoCase, actOnMember: see staff.ts), which make those checks themselves and take no Discord event;
+// cardButton only calls them and shows their answer.
 import type { Ctx, InteractionEvent } from "camel-bots";
 import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention } from "../core/index.ts";
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
@@ -125,6 +126,44 @@ export async function answerFlag(ctx: Ctx, core: ModCore, guild: string, actor: 
 }
 
 /**
+ * Remove it, Delete only and Delete it. `only`: delete the message and nothing else. An Unsure card offers both, a
+ * held Protect minors card only the delete; a case whose card has neither is refused without words.
+ */
+export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, actor: Actor, caseId: number, only = false): Promise<Result> {
+  const stop = await notStaff(ctx, core, guild, actor.id);
+  if (stop) return stop;
+  const settings = await core.settings(guild);
+  const server = await readServer(ctx, guild);
+  const c = await getCase(ctx, guild, caseId);
+  if (!c) return refuse("gone", GONE);
+  const kind = kindOf(c);
+  if (kind !== "unsure" && !(kind === "minorsHeld" && only)) return refuse("nothing", "");
+  const handled = CARD.handledBy(userMention(actor.id), Date.now());
+  const rule = server.rules.find(found => found.id === c.rule_id);
+  // A right call, then the rule's response or the delete. Claimed first, so a second call finds it handled. If Discord
+  // then refuses the delete, the case is open again and the caller is told why: nothing is marked deleted that wasn't.
+  if (!(await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) return refuse("handled", already(c));
+  const reopen = async (why: string) => { await handle(ctx, guild, [c.case_id], ["right"], "open", ""); return refuse("discord", why); };
+  let [said, prefix, line] = ["Deleted.", CARD.handled.deleted, handled];
+  if (only || !rule) {
+    const sent = await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Deleted by staff", actor.name, c.case_id), c.rule_id === "minors" ? "scam" : "normal");
+    if (!sent.done.has(c.message_id) && sent.refusal) return reopen(refusalWords(sent.refusal, c.channel_id));
+  } else {
+    const message = { id: c.message_id, channel: c.channel_id, user: { id: c.user_id, name: c.user_name, ...(c.user_avatar ? { avatar: c.user_avatar } : {}) }, text: c.text, files: c.files ? JSON.parse(c.files) as string[] : [], replyTo: c.reply_to, at: c.at, young: false, first: false };
+    const forced = { ...rule, response: rule.response === "watch" ? "strike" as const : rule.response, firstFree: false };
+    const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
+    if (!done.deleted) {
+      await dropCase(ctx, guild, done.caseId);
+      return reopen(done.done.join(" ") || "Couldn't remove it.");
+    }
+    [said, prefix, line] = [done.done.join(" ") || "Removed.", CARD.handled.removed, `${handled} ${done.done.join(" ")}`];
+  }
+  if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
+  await markCard(ctx, c, prefix, line);
+  return { ok: true, text: said };
+}
+
+/**
  * Undo a case, as its card's Undo does. A strike, timeout or ban from staff: undoStaff. Something the bot removed:
  * undo, with the cases merged onto its card (`alone`: only this one, as Put one back), and `allow` is the button to
  * offer next ("Allow this word"). Any other case has no Undo on its card and none here (refused without words).
@@ -204,6 +243,7 @@ export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCor
     : action === "unstrike" ? await removeStrike(ctx, core, guild, by, first, picked)
     : action === "note" ? await addNote(ctx, core, guild, by, first, event.fields?.note ?? "")
     : action === "to" || action === "kick" || action === "ban" ? await actOnMember(ctx, core, guild, by, first, formAction(action, event.fields ?? {}), Number(second))
+    : action === "rm" || action === "del" ? await removeFlagged(ctx, core, guild, by, Number(first), action === "del")
     : null;
   if (result) {
     const staff = result.ok || result.why !== "staff";
@@ -237,39 +277,14 @@ export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCor
     else await ctx.reply({ ...shown, ephemeral: true });
   } else {
     const c = await getCase(ctx, guild, Number(first));
-    await ctx.reply(c ? await caseButton(event, ctx, core, server, settings, action, c) : privately(GONE));
+    await ctx.reply(c ? await caseButton(core, server, settings, c) : privately(GONE));
   }
   return true;
 }
 
-/** Allow this word / site, Remove it and Delete only (the buttons only a card has): what to answer the presser (privately). */
-async function caseButton(event: InteractionEvent, ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, action: string, c: Case) {
-  const by = { id: event.user.id, name: event.user.name };
-  if (action === "allow") return privately(await allowFrom(core, server.guild, settings, c));
-  const handled = CARD.handledBy(userMention(by.id), Date.now());
-  const rule = server.rules.find(found => found.id === c.rule_id);
-  // Remove it and Delete only (an Unsure card, or a held urgent one): a right call, then the rule's response or the delete.
-  // Claimed first, so a second press finds it handled. If Discord then refuses the delete, the card is open again and
-  // the presser is told why: nothing is marked deleted that wasn't.
-  if (!(await handle(ctx, server.guild, [c.case_id], ["open"], "right", by.id))) return privately(already(c));
-  const reopen = async (why: string) => { await handle(ctx, server.guild, [c.case_id], ["right"], "open", ""); return privately(why); };
-  let [said, prefix, line] = ["Deleted.", CARD.handled.deleted, handled];
-  if (action === "del" || !rule) {
-    const sent = await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Deleted by staff", by.name, c.case_id), c.rule_id === "minors" ? "scam" : "normal");
-    if (!sent.done.has(c.message_id) && sent.refusal) return reopen(refusalWords(sent.refusal, c.channel_id));
-  } else {
-    const message = { id: c.message_id, channel: c.channel_id, user: { id: c.user_id, name: c.user_name, ...(c.user_avatar ? { avatar: c.user_avatar } : {}) }, text: c.text, files: c.files ? JSON.parse(c.files) as string[] : [], replyTo: c.reply_to, at: c.at, young: false, first: false };
-    const forced = { ...rule, response: rule.response === "watch" ? "strike" as const : rule.response, firstFree: false };
-    const done = await respond(ctx, core, server, settings, { rule: forced, message, verdict: { rule: forced, sure: c.score, act: true, before: 0 } }, null, undefined, { noCard: true });
-    if (!done.deleted) {
-      await dropCase(ctx, server.guild, done.caseId);
-      return reopen(done.done.join(" ") || "Couldn't remove it.");
-    }
-    [said, prefix, line] = [done.done.join(" ") || "Removed.", CARD.handled.removed, `${handled} ${done.done.join(" ")}`];
-  }
-  if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
-  await markCard(ctx, c, prefix, line);
-  return privately(said);
+/** Allow this word / site (the button only a card has): what to answer the presser (privately). */
+async function caseButton(core: ModCore, server: Server, settings: ModSettings, c: Case) {
+  return privately(await allowFrom(core, server.guild, settings, c));
 }
 
 /** A Protect minors message left up for staff to report (MINORS_DELETE_AT_ONCE off): deleted 10 minutes later, unless staff did. */

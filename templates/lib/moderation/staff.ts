@@ -3,7 +3,7 @@
 // It makes every check itself (who may, the action's own Discord permission, the roles, camel's caps, "someone already
 // did") and returns done, or a refusal in the words a card gives. The person's Discord permissions are read fresh on
 // every call and never passed in: being let onto a page is no permission to moderate.
-//   answerFlag, undoCase, actOnMember (buttons.ts) · removeStrike, addNote (commands.ts)
+//   answerFlag, removeFlagged, undoCase, actOnMember (buttons.ts) · removeStrike, addNote (commands.ts)
 //   answerAppeal, stopAppeals (appeals.ts) · endRaid, banRaiders (raid.ts)
 import type { Ctx } from "camel-bots";
 import { fitText } from "../core/index.ts";

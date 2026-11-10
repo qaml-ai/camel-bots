@@ -8,14 +8,14 @@ import assert from "node:assert/strict";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, ALERTS, B, BO, C, calls, cards, cases, CY, DAY, decideWith, edits, field, HOUR, jobs, message, MODERATOR, newAccount, ok, pastStrike, replyText,
-  rigWith, rowValue, send, setRow, setStaff, skip, snowflake, type Person, type Sent,
+  A, ADA, ALERTS, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, HOUR, jobs, message, MODERATOR, newAccount, ok, pastStrike,
+  replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
 
 // ── The tool: the plain functions, reachable from an event with no press ──
 
 const ANCHOR = "  sweep: (run, ctx, core) => sweep(run, ctx, core),";
-const IMPORTS = `import { answerFlag, undoCase, actOnMember } from "./buttons.ts";
+const IMPORTS = `import { answerFlag, removeFlagged, undoCase, actOnMember } from "./buttons.ts";
 import { removeStrike, addNote } from "./commands.ts";
 import { endRaid, banRaiders } from "./raid.ts";
 `;
@@ -25,6 +25,7 @@ const TOOL = `
     const guild = String(args.inGuild);
     switch (args.fn) {
       case "answerFlag": return answerFlag(ctx, core, guild, by, Number(args.case), String(args.answer));
+      case "removeFlagged": return removeFlagged(ctx, core, guild, by, Number(args.case), args.only === true);
       case "undoCase": return undoCase(ctx, core, guild, by, Number(args.case), args.alone === true);
       case "actOnMember": return actOnMember(ctx, core, guild, by, String(args.member), args.what, Number(args.flag ?? 0));
       case "removeStrike": return removeStrike(ctx, core, guild, by, String(args.member), Number(args.case));
@@ -62,9 +63,12 @@ const HANDLED_BY_ADA = "Already handled by <@300000000000000001>.";
 const BY_ADA = /^By <@300000000000000001> <t:\d+:R>\.$/;
 const BUSY = "Discord rate limited this request (try it again later)";
 const BOT_BELOW = "Discord won't let the bot ban that member: its app's highest role must be above the member's";
+const NO_DELETE = "Discord won't let the bot delete messages here: it lacks the Manage Messages permission";
 const GREY = 0x99aab5;
 
 const statusOf = (rig: TemplateRig, id: number) => cases(rig).find(c => c.case_id === id)!.status;
+/** The message a case is about. */
+const messageOf = (rig: TemplateRig, id: number) => rig.query<{ message_id: string }>("select message_id from moderation_cases where guild_id = ? and case_id = ?", IDS.guildA, id)[0]!.message_id;
 const nameOn = (rig: TemplateRig, id: number) => rig.query<{ user_name: string }>("select user_name from moderation_cases where guild_id = ? and case_id = ?", IDS.guildA, id)[0]!.user_name;
 const labels = (card: Sent | undefined) => components(card).map(found => found.label);
 const logged = (run: Run, words: string) => run.logs.some(line => line.includes(words));
@@ -87,12 +91,12 @@ async function aiRemoval(rig: TemplateRig, text = "you're so dumb nobody wants y
   return { run, caseId: cases(rig, user.id).at(-1)!.case_id, messageId };
 }
 
-/** An Unsure flag on Cy (the second look below the line): its case. */
-async function unsureFlag(rig: TemplateRig) {
+/** An Unsure flag (the second look below the line), on Cy unless told: its case. */
+async function unsureFlag(rig: TemplateRig, user: Person = CY, text = "honestly you're a clown") {
   decideWith(rig, { respect: 0.95 }, { respect: 0.82 });
-  const run = await message(rig, "honestly you're a clown", { user: CY, channel: B });
+  const run = await message(rig, text, { user, channel: B });
   assert.equal(cards(run)[0]?.embeds?.[0]?.title, "Unsure · Be respectful");
-  return cases(rig, IDS.cy).at(-1)!;
+  return cases(rig, user.id).at(-1)!;
 }
 
 /** Staff by a role the owner added in General settings: staff here, with no Discord permission of their own. */
@@ -211,6 +215,117 @@ test("answerFlag: only staff, only this server's cases, only what the case's car
     assert.deepEqual(gone.answer, { ok: true, text: "Thanks. The bot will keep doing this." });
     assert.equal(statusOf(rig, second.caseId), "right");
     assert.ok(logged(gone.run, "couldn't edit card"), "said in the bot's log");
+  } finally { rig.close(); }
+});
+
+// ── Removing what was flagged ──
+
+test("removeFlagged: only staff, only this server's cases, only what the case's card offers (an Unsure card both, a held Protect minors card the delete alone); Remove it deletes and gives the rule's response, Delete only deletes and nothing else, each with no press: the rule learns and the card is drawn handled; once only; a delete Discord refuses leaves the case open", { skip, timeout: 120_000 }, async () => {
+  const files = await filesWithTool();
+  const leftUp = "export const MINORS_DELETE_AT_ONCE = false;";
+  const config = files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", leftUp);
+  assert.ok(config.includes(leftUp));
+  const rig = await rigWith({ ...files, "lib/moderation/config.ts": config });
+  try {
+    const removal = await aiRemoval(rig);
+    decideWith(rig, { minors: 0.97 });
+    const reported = await message(rig, "something about a kid that's really wrong", { user: CY });
+    assert.ok(labels(cards(reported)[0]).includes("Delete it"), "a held Protect minors card");
+    const held = cases(rig, IDS.cy).at(-1)!;
+    const dee = newAccount(200, "Dee"), eve = newAccount(200, "Eve"), fay = newAccount(200, "Fay");
+    const first = await unsureFlag(rig, dee);
+    const second = await unsureFlag(rig, eve, "honestly you are kind of an idiot sometimes");
+    const third = await unsureFlag(rig, fay, "you are such a dumb person honestly");
+    assert.ok(held.card_id && first.card_id && second.card_id && third.card_id, "each has a card");
+    caseInB(rig, 700);
+    const mo = newAccount(400, "Mo");
+    rig.roles.set(mo.id, new Set([MODERATOR]));
+    decideWith(rig, {});
+    const remove = (id: number, only = false, by: Person = ADA, guild: string = IDS.guildA) => plain(rig, "removeFlagged", { case: id, only }, by, guild);
+    const of = (user: Person) => cases(rig, user.id).map(c => [c.kind, c.status, c.strikes]);
+    const drawnOn = (run: Run, cardId: string) => calls(run, "edit").filter(call => call.args[1] === cardId);
+    const nothing = { ok: false, why: "nothing", text: "" };
+    const gone = { ok: false, why: "gone", text: "That case is gone." };
+
+    // Who may, and where.
+    assert.deepEqual((await remove(first.case_id, false, CY)).answer, { ok: false, why: "staff", text: NOT_STAFF });
+    assert.deepEqual((await remove(first.case_id, false, ADA, IDS.guildB)).answer, gone, "this server's case, asked for in another");
+    assert.deepEqual((await remove(700)).answer, gone, "another server's case, asked for in this one");
+    assert.deepEqual((await remove(9999, true)).answer, gone);
+
+    // Only what the case's card offers: a removal's has neither, a held Protect minors one only the delete.
+    for (const [id, only] of [[removal.caseId, false], [removal.caseId, true], [held.case_id, false]] as const) {
+      const refused = await remove(id, only);
+      assert.deepEqual(refused.answer, nothing);
+      assert.deepEqual([deletedIds(refused.run), calls(refused.run, "edit")], [[], []]);
+    }
+    assert.deepEqual([removal.caseId, held.case_id, first.case_id].map(id => statusOf(rig, id)), ["open", "open", "open"]);
+    assert.equal(statusInB(rig, 700), "open");
+
+    // Remove it: the message is deleted and the rule's response given, on a case of its own.
+    const removed = await remove(first.case_id);
+    assert.equal(removed.answer.ok, true);
+    assert.match(removed.answer.text, /^Deleted\. Gave strike 1\./);
+    assert.ok(deletedIds(removed.run).includes(messageOf(rig, first.case_id)));
+    assert.deepEqual(of(dee), [["unsure", "right", 0], ["remove", "open", 1]]);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.01);
+    const removedCard = drawnOn(removed.run, first.card_id);
+    assert.deepEqual(removedCard.map(call => call.args[0]), [ALERTS], "the flag's card, where its case says it is");
+    const shown = removedCard[0]!.args[2] as Sent;
+    assert.equal(shown.embeds?.[0]?.title, "Removed · Unsure · Be respectful");
+    assert.equal(shown.embeds?.[0]?.color, GREY);
+    assert.match(field(shown, "Handled"), /^By <@300000000000000001> <t:\d+:R>\. Deleted\. Gave strike 1\./);
+    assert.deepEqual(labels(shown), ["History"]);
+
+    // Once only, whichever of the two is asked next.
+    for (const only of [false, true]) {
+      const again = await remove(first.case_id, only);
+      assert.deepEqual(again.answer, { ok: false, why: "handled", text: HANDLED_BY_ADA });
+      assert.deepEqual([deletedIds(again.run), calls(again.run, "edit")], [[], []]);
+    }
+    assert.deepEqual(of(dee), [["unsure", "right", 0], ["remove", "open", 1]]);
+
+    // Delete only, by a moderator: the message goes, and nothing else happens to the member.
+    const deleted = await remove(second.case_id, true, mo);
+    assert.deepEqual(deleted.answer, { ok: true, text: "Deleted." });
+    assert.deepEqual(deletedIds(deleted.run), [messageOf(rig, second.case_id)]);
+    assert.deepEqual(of(eve), [["unsure", "right", 0]]);
+    assert.deepEqual(editedAt(deleted.run), [[ALERTS, second.card_id]]);
+    const alone = edits(deleted.run)[0]!;
+    assert.equal(alone.embeds?.[0]?.title, "Deleted · Unsure · Be respectful");
+    assert.equal(alone.embeds?.[0]?.color, GREY);
+    assert.match(field(alone, "Handled"), new RegExp(`^By <@${mo.id}> <t:\\d+:R>\\.$`), "the person given, not the event's");
+    assert.deepEqual(labels(alone), ["History"]);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.02);
+    assert.deepEqual((await remove(second.case_id)).answer, { ok: false, why: "handled", text: `Already handled by <@${mo.id}>.` });
+
+    // Discord refuses the delete, either way: said why, the case open again, nothing drawn, no case left behind.
+    rig.refusals.set("deleteMessage", NO_DELETE);
+    const refusedOnly = await remove(third.case_id, true);
+    const refusedRemove = await remove(third.case_id);
+    rig.refusals.delete("deleteMessage");
+    assert.deepEqual([refusedOnly.answer.ok, refusedOnly.answer.why], [false, "discord"]);
+    assert.match(refusedOnly.answer.text, /^Couldn't delete it\. The bot needs Manage Messages in <#\d+>\.$/);
+    assert.deepEqual([refusedRemove.answer.ok, refusedRemove.answer.why], [false, "discord"]);
+    assert.match(refusedRemove.answer.text, /^Couldn't delete it\. The bot needs Manage Messages in <#\d+>\./);
+    assert.deepEqual(of(fay), [["unsure", "open", 0]]);
+    assert.deepEqual([...drawnOn(refusedOnly.run, third.card_id), ...drawnOn(refusedRemove.run, third.card_id)], []);
+    assert.equal(rowValue(rig, IDS.guildA, "rule:respect").nudge, -0.02, "nothing is learned from what didn't happen");
+    const then = await remove(third.case_id);
+    assert.equal(then.answer.ok, true);
+    assert.deepEqual(of(fay), [["unsure", "right", 0], ["remove", "open", 1]]);
+
+    // A held Protect minors card's Delete it: the message goes, and that rule is never tuned.
+    const minors = rowValue(rig, IDS.guildA, "rule:minors");
+    const reportedGone = await remove(held.case_id, true);
+    assert.deepEqual(reportedGone.answer, { ok: true, text: "Deleted." });
+    assert.deepEqual(deletedIds(reportedGone.run), [messageOf(rig, held.case_id)]);
+    assert.equal(statusOf(rig, held.case_id), "right");
+    const heldCard = drawnOn(reportedGone.run, held.card_id);
+    assert.equal(heldCard.length, 1);
+    assert.match((heldCard[0]!.args[2] as Sent).embeds?.[0]?.title ?? "", /^Deleted · /);
+    assert.deepEqual(labels(heldCard[0]!.args[2] as Sent), ["History"]);
+    assert.deepEqual(rowValue(rig, IDS.guildA, "rule:minors"), minors);
   } finally { rig.close(); }
 });
 
