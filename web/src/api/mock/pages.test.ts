@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const live = { guild: "900000000000000002", preview: false };
 const rows = (results: PageDataResult[]) => { const r = results[0]!; if (!r.ok) throw new Error(r.error.message); return r.value as Array<{ user_id: string; points: number }>; };
-const fetchTop = async (scope = live, version = 1, limit?: number) => rows(await api.botPageData("bot_mochi", { ...scope, version, fetches: [{ name: "top", args: limit ? { limit } : {} }] }));
+const fetchTop = async (scope: { guild: string | null; preview: boolean } = live, version = 1, limit?: number) => rows(await api.botPageData("bot_mochi", { ...scope, version, fetches: [{ name: "top", args: limit ? { limit } : {} }] }));
 
 describe("the mock's pages", () => {
   test("bot_mochi has the doc's two pages; any other bot has only its Settings", async () => {
@@ -84,8 +84,17 @@ describe("the mock's pages", () => {
   });
 
   test("live and preview keep separate data", async () => {
-    expect((await fetchTop({ guild: "x", preview: true }, 2)).map(r => r.user_id)).toEqual(["@rowan"]);
+    expect((await fetchTop({ guild: null, preview: true }, 2)).map(r => r.user_id)).toEqual(["@rowan"]);
     expect((await fetchTop()).length).toBeGreaterThan(1);
+  });
+
+  test("a preview is its test server's: no server asks for that one, and any other is refused as the server would", async () => {
+    // The server its test channel copies, else the made-up one.
+    const testServer = (await api.previewServer("bot_mochi")).copying?.guild ?? "100000000000000000";
+    expect(await api.botPages("bot_mochi", { guild: null, preview: true })).toHaveLength(3);
+    expect(await api.botPages("bot_mochi", { guild: testServer, preview: true })).toHaveLength(3);
+    await expect(api.botPages("bot_mochi", { guild: "preview", preview: true })).rejects.toMatchObject({ status: 400 });
+    await expect(api.botPage("bot_mochi", "index", { guild: "900000000000000009", preview: true })).rejects.toMatchObject({ status: 404 });
   });
 
   test("a call that is wrong is refused as the server would", async () => {

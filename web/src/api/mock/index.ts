@@ -165,7 +165,13 @@ function find(id: string): MockBot {
 function pageViewer(id: string, scope: PageScope): "owner" | "guildAdmin" | "member" {
   // As the server does: `as` is for the owner's preview alone, where it only narrows what they see.
   if (scope.as && !scope.preview) throw new ApiError(400, "invalid_request", "as only works with preview=true");
-  if (scope.preview) { find(id); return scope.as === "admin" ? "guildAdmin" : scope.as === "member" ? "member" : "owner"; }
+  if (scope.preview) {
+    // As the server does: a preview is its test server's. No server asks for that one, and any other is refused.
+    const testServer = mockServerCopy.view(state, find(id)).copying?.guild ?? "100000000000000000";
+    if (scope.guild !== null && !/^\d{15,21}$/.test(scope.guild)) throw new ApiError(400, "invalid_request", "Choose a valid server for these settings");
+    if (scope.guild !== null && scope.guild !== testServer) throw new ApiError(404, "not_found", "The bot is not installed in that server");
+    return scope.as === "admin" ? "guildAdmin" : scope.as === "member" ? "member" : "owner";
+  }
   const guild = scope.guild;
   const own = state.bots.find(entry => entry.bot.id === id);
   if (own) {
