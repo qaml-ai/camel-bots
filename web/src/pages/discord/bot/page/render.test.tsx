@@ -205,7 +205,10 @@ describe("Form and Button", () => {
     expect(out).toContain('type="checkbox"');
     expect(out).toContain("<textarea");
     expect(out).toContain('min="1"');
-    expect(out).toMatch(/<option value="2" selected|<option selected="" value="2"/);
+    // The select is the dashboard's own, never the computer's menu: closed, it shows the choice the page set, and its list isn't drawn until it opens.
+    expect(out).toContain(">Two<");
+    expect(out).not.toContain(">One<");
+    expect(out).not.toContain("<option");
     expect(out).toContain(">Send<");
   });
   it("labels the submit with our word when the page has none", () => {

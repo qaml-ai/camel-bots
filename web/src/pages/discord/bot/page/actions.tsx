@@ -1,10 +1,11 @@
 import { useId, useRef, useState } from "react";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { isPageNode, resolveProps, type PageNode, type PageResolver } from "@shared/pages";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { DashSelect } from "./dash-select";
 import { plain } from "./format";
 import { usePageHost } from "./host";
 
@@ -39,28 +40,39 @@ function useAction(method: string) {
 }
 
 /**
- * Our confirm window (`confirm="…"`): what the button does as the title, the bot's question as text under it, and
- * our buttons in the strip at the bottom. A control with no words of its own gets the question as the title.
+ * The dashboard's confirm window: a title, a line of text under it, and two buttons in the strip at the bottom. With no
+ * `text`, `hidden` is what a screen reader hears under the title. The words are the caller's, already translated.
  */
-function Confirm({ question, action, tone, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void }) {
-  const { t } = usePageHost();
+export function ConfirmWindow({ title, text, hidden, action, cancel, tone, onConfirm, onCancel }: {
+  title: string; text?: string; hidden?: string; action: string; cancel: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void;
+}) {
   return <AlertDialog open onOpenChange={open => { if (!open) onCancel(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className="bg-black/70" />
       <AlertDialogPrimitive.Content className="dash-modal">
         <div className="dash-modal-body">
-          <AlertDialogPrimitive.Title className="dash-modal-title">{action || question}</AlertDialogPrimitive.Title>
-          {action
-            ? <AlertDialogPrimitive.Description className="dash-modal-text">{question}</AlertDialogPrimitive.Description>
-            : <AlertDialogPrimitive.Description className="sr-only">{t("Confirm")}</AlertDialogPrimitive.Description>}
+          <AlertDialogPrimitive.Title className="dash-modal-title">{title}</AlertDialogPrimitive.Title>
+          {text
+            ? <AlertDialogPrimitive.Description className="dash-modal-text">{text}</AlertDialogPrimitive.Description>
+            : <AlertDialogPrimitive.Description className="sr-only">{hidden}</AlertDialogPrimitive.Description>}
         </div>
         <div className="dash-modal-foot">
-          <AlertDialogCancel variant="text-link" className="px-3">{t("Cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant={tone === "danger" ? "danger" : "blurple"} onClick={onConfirm}>{action || t("Continue")}</AlertDialogAction>
+          <AlertDialogCancel variant="text-link" className="px-3">{cancel}</AlertDialogCancel>
+          <AlertDialogAction variant={tone === "danger" ? "danger" : "blurple"} onClick={onConfirm}>{action}</AlertDialogAction>
         </div>
       </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   </AlertDialog>;
+}
+
+/**
+ * A page's confirm (`confirm="…"`): what the button does as the title, the bot's question as text under it, and our
+ * buttons. A control with no words of its own gets the question as the title.
+ */
+function Confirm({ question, action, tone, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void }) {
+  const { t } = usePageHost();
+  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Cancel")}
+    tone={tone} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
 export function ActionButton({ method, label, args, confirm, tone }: { method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger" }) {
@@ -139,12 +151,8 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       return <div key={field.name} className="dash-field">
         <label className="dash-label" htmlFor={id}>{field.label}</label>
         {field.type === "select"
-          ? <span className="dash-select">
-            <select id={id} className="dash-input" value={String(value)} required={field.required} disabled={action.busy} onChange={event => set(event.target.value)}>
-              {field.choices.map(choice => <option key={String(choice.value)} value={String(choice.value)}>{choice.label}</option>)}
-            </select>
-            <ChevronDown aria-hidden="true" />
-          </span>
+          ? <DashSelect id={id} value={String(value)} required={field.required} disabled={action.busy} onChange={set}
+            choices={field.choices.map(choice => ({ value: String(choice.value), label: choice.label }))} />
           : field.type === "text" && field.multiline
             ? <textarea id={id} className="dash-input" rows={3} value={String(value)} required={field.required} disabled={action.busy} onChange={event => set(event.target.value)} />
             : <input id={id} className="dash-input" type={field.type === "number" ? "number" : "text"} step={field.type === "number" ? "any" : undefined} min={field.min} max={field.max}
