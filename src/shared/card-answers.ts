@@ -75,3 +75,10 @@ export const unknownBotReason = (bot: string, deleted?: string) =>
   `${UNKNOWN_BOT} "${bot}", so they weren't asked. ${deleted ?? "Call list_bots, then call again with the right bot's id."}`;
 /** How that reason begins: a card whose call was declined with it says so (the chat finds it in the call's result). */
 export const UNKNOWN_BOT = "the person has no bot";
+
+/** A builder tool or approval card cannot act in a server added through the bot's public link. */
+export const otherServerReason = (uninstall = false) =>
+  "That is someone else's server, where the bot was added with its public link. It isn't one of your bot's servers for camel-builder. " +
+  (uninstall
+    ? "Its owner can remove it on the website in the bot's Settings, under Let people use, other servers. Removing it there also stops that server adding it again."
+    : "Its owner manages those servers in the bot's Settings on the website.");

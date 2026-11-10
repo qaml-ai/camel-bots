@@ -1,3 +1,4 @@
+import { otherServerSql } from "../api/other-servers.ts";
 import { healExample } from "./heal-verdict.ts";
 import type { Db } from "../db.ts";
 import type { BotEvent, Json } from "../types.ts";
@@ -377,11 +378,12 @@ export interface FailureGroup {
  * folded), most failures first: what camel-builder, its workers and self-healing read with the `failures` tool. Only
  * safe inputs (safeInput), never raw payloads.
  */
-export async function failureGroups(db: Db, bot: string, hours = 72, limit = 10): Promise<{ since: string; groups: FailureGroup[] }> {
+export async function failureGroups(db: Db, bot: string, hours = 72, limit = 10, { ownServers = false } = {}): Promise<{ since: string; groups: FailureGroup[] }> {
   const { rows } = await db.query(`
     select e.id, e.version, e.kind, e.name, e.reason, e.error, e.at, p.payload, r.version as live
     from bot_events e left join bot_event_payloads p on p.event_id = e.id left join bot_releases r on r.bot = e.bot
-    where e.bot = $1 and not e.ok and e.at > now() - make_interval(hours => $2) order by e.id desc limit 1000`, [bot, hours]);
+    where e.bot = $1 and not e.ok and e.at > now() - make_interval(hours => $2)
+      ${ownServers ? `and not ${otherServerSql("e.bot", "e.guild")}` : ""} order by e.id desc limit 1000`, [bot, hours]);
   const groups = new Map<string, FailureGroup>();
   for (const row of rows) {
     const key = `${row.version}\n${row.kind}\n${row.name ?? ""}\n${errorShape(row.error ?? row.reason)}`;

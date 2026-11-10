@@ -382,6 +382,33 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
     } finally { copies.knownError = undefined; }
   });
 
+  await t.test("other servers are absent from the picker and refused before a saved copy is read", async () => {
+    copies.sources.set(bot, source);
+    const offered = await call("pick_test_server", { bot }, { key: "now-other" });
+    assert.ok(offered.asked.input_1.params.requestedSchema.properties.server.oneOf.some((choice: { const: string }) => choice.const === GUILD));
+    await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [bot, GUILD]);
+    await db.query("insert into preview_copies (bot, guild) values ($1, $2) on conflict (bot) do update set guild = excluded.guild", [bot, GUILD]);
+    try {
+      const before = copies.calls.length;
+      const read = await call("read_test_server", { bot });
+      assert.equal(read.error, true);
+      assert.match(read.value, /someone else's server.*public link/);
+      assert.equal(copies.calls.length, before, "no real server copy is read");
+      const offered = await call("pick_test_server", { bot });
+      const choices = offered.asked.input_1.params.requestedSchema.properties.server.oneOf;
+      assert.ok(!choices.some((choice: { const: string }) => choice.const === GUILD));
+      assert.equal(choices.length, 5, "three allowed servers, Another server and Lots of servers");
+      const chosenBefore = copies.calls.filter(call => call.method === "choose").length;
+      const answered = await call("pick_test_server", { bot }, { key: "now-other", answers: choose(GUILD) });
+      assert.equal(answered.error, true);
+      assert.match(answered.value, /someone else's server.*public link/);
+      assert.equal(copies.calls.filter(call => call.method === "choose").length, chosenBefore);
+    } finally {
+      await db.query("delete from preview_copies where bot = $1", [bot]);
+      await db.query("delete from bot_public_servers where bot = $1", [bot]);
+    }
+  });
+
   await t.test("owners read and pick only their bots; workers read only their assigned bot", async () => {
     const before = copies.calls.length;
     const beforeCounts = counts.length;
