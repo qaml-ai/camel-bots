@@ -115,6 +115,17 @@ describe("LinkField", () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith(url);
     expect(copied).toHaveBeenCalledOnce();
   });
+
+  it("shows a link to select without its https://, and a copy by hand still takes the whole link", () => {
+    const field = LinkField({ url, label: "Mochi's link", copyText: "Copy" });
+    const input = find(field, (props) => props.readOnly === true);
+    expect(input!.props.value).toBe("discord.com/oauth2/authorize?client_id=123&scope=bot");
+    const setData = vi.fn();
+    const preventDefault = vi.fn();
+    (input!.props.onCopy as (event: unknown) => void)({ preventDefault, clipboardData: { setData } });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(setData).toHaveBeenCalledExactlyOnceWith("text/plain", url);
+  });
 });
 
 // These isolated view tests use English; the provider and language handoff run in localization-mobile.spec.ts.
