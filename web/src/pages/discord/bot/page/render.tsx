@@ -1,9 +1,8 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
-import { RefreshCw } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import { CircleAlert, Inbox, RefreshCw } from "lucide-react";
+import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { ActionButton, FormBlock } from "./actions";
 import { ChartView } from "./chart";
@@ -14,11 +13,25 @@ import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostPr
  * The page renderer (docs/design/pages.md §4 and §7): one trusted component per node type, in a fixed switch. An
  * unknown type renders nothing and logs. Every bot string is a React text child or an alt/aria/title attribute: no
  * HTML, no markdown, no links, and no `style` or `className` from the tree.
+ *
+ * The look is the dashboard block in index.css (`dash-*`). It lays out by the width the page has (a container),
+ * never the window's: the same page is right in the full-size dashboard, the chat's preview window and on a phone.
  */
 
 /** The row inside a List's or Table's template; null outside one. */
 type Scope = { row: unknown } | null;
 const NO_DATA: readonly unknown[] = [];
+
+/**
+ * Where a block sits. On the page, a table, list, chart or form is its own card. In a section's card it lies flush,
+ * with no second border. In a list row or a table cell it is small and bare.
+ */
+type Place = "page" | "card" | "row";
+const PlaceContext = createContext<Place>("page");
+/** What lies flush in a card, edge to edge. Everything else gets the card's padding. */
+const FLUSH: ReadonlySet<string> = new Set(["Table", "List", "Chart", "Form"]);
+/** What draws its own tiles or cards, so a section holding one is a heading over them, not a card around them. */
+const OWN_CARDS: ReadonlySet<string> = new Set(["Stat", "Section", "Tabs", "Settings"]);
 
 export function PageView({ host }: { host: PageHost }) {
   return <PageHostProvider value={host}><NodeView node={host.tree.root} scope={null} /></PageHostProvider>;
@@ -34,32 +47,60 @@ function Bound({ node, scope, indexes }: { node: PageNode; scope: Scope; indexes
   const host = usePageHost();
   const { states, retry } = host.useData(indexes);
   const failed = indexes.map(index => states.get(index)).find((state): state is Extract<DataState, { status: "error" }> => state?.status === "error");
-  if (failed) return <DataError error={failed.error} retry={retry} />;
+  if (failed) return <DataError node={node} error={failed.error} retry={retry} />;
   if (indexes.some(index => states.get(index)?.status !== "ready")) return <Loading node={node} />;
   const data: unknown[] = [];
   for (const index of indexes) data[index] = (states.get(index) as Extract<DataState, { status: "ready" }>).value;
   return <Ready node={node} scope={scope} data={data} />;
 }
 
+/** A card around a block that stands by itself on the page; nothing around it anywhere else. */
+const carded = (place: Place, block: ReactNode) => (place === "page" ? <div className="dash-card">{block}</div> : block);
+/** The card's padding around a stand-in for a block that would have lain flush in the card. */
+const padded = (place: Place, node: PageNode, block: ReactNode) => (place === "card" && FLUSH.has(node.t) ? <div className="dash-card-body">{block}</div> : block);
+const Skel = ({ width, height, className }: { width: number | string; height: number; className?: string }) => <span className={cn("dash-skel", className)} style={{ width, height }} />;
+
+/** Quiet blocks in the shape of what is coming. */
 function Loading({ node }: { node: PageNode }) {
   const { t } = usePageHost();
-  const height = node.t === "Stat" ? "h-20" : node.t === "Text" ? "h-4 w-40" : node.t === "Table" || node.t === "List" || node.t === "Chart" ? "h-40" : node.t === "Button" ? "h-8 w-24" : "h-10";
-  return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className={cn("w-full", height)} /></div>;
+  const place = useContext(PlaceContext);
+  const words = <p className="sr-only">{t("Loading…")}</p>;
+  switch (node.t) {
+    case "Stat": return <div className="dash-stat is-loading" aria-busy="true"><Skel width={72} height={14} /><Skel width={56} height={24} />{words}</div>;
+    case "Table": case "List": return carded(place, <div className="dash-list" aria-busy="true">
+      {words}
+      {[152, 128, 144].map(width => <div key={width} className="dash-item is-loading"><Skel width={width} height={14} className="my-[3px]" /><Skel width={80} height={10} /></div>)}
+    </div>);
+    case "Chart": return carded(place, <div className="dash-chart" aria-busy="true">{words}<Skel width="100%" height={168} /></div>);
+    case "Text": return <div aria-busy="true">{words}<Skel width={160} height={14} className="my-[3px]" /></div>;
+    case "Button": return <div aria-busy="true">{words}<Skel width={96} height={32} /></div>;
+    default: return padded(place, node, <div aria-busy="true">{words}<Skel width="100%" height={40} /></div>);
+  }
 }
 
-function DataError({ error, retry }: { error: { status: number; code: string; message: string; runId?: string; retryAfterMs?: number }; retry: () => void }) {
+function DataError({ node, error, retry }: { node: PageNode; error: { status: number; code: string; message: string; runId?: string; retryAfterMs?: number }; retry: () => void }) {
   const host = usePageHost();
   const { t } = host;
-  const changed = isVersionChanged(error);
+  const place = useContext(PlaceContext);
   const text = errorHeadline(error, t);
-  return <div role="alert" className="grid gap-1.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
-    <p>{text}</p>
-    {host.isOwner && error.message ? <p className="text-xs text-muted-foreground break-words">{error.message}{error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}</p> : null}
-    <div className="flex flex-wrap gap-2">
-      {changed && host.reload ? <Button type="button" size="sm" variant="grey" onClick={host.reload}><RefreshCw aria-hidden />{t("Reload")}</Button>
-        : error.status === 403 ? null : <Button type="button" size="sm" variant="grey" onClick={retry}>{t("Retry")}</Button>}
+  const detail = host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
+  const again = isVersionChanged(error) && host.reload ? <Button type="button" size="sm" variant="grey" className="dash-btn" onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
+    : error.status === 403 ? null : <Button type="button" size="sm" variant="grey" className="dash-btn" onClick={retry}>{t("Retry")}</Button>;
+  // In place of a table, list or chart: the block's own space, as an empty one would have. Anything else: one line.
+  if (place !== "row" && (node.t === "Table" || node.t === "List" || node.t === "Chart")) return carded(place, <div role="alert" className="dash-empty is-error">
+    <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
+    <p className="dash-empty-title">{text}</p>
+    {detail ? <p className="dash-empty-note">{detail}</p> : null}
+    {again}
+  </div>);
+  return padded(place, node, <div role="alert" className="dash-notice">
+    <CircleAlert aria-hidden="true" />
+    <div className="dash-notice-text">
+      <p className="dash-notice-title">{text}</p>
+      {detail ? <p className="dash-notice-note">{detail}</p> : null}
     </div>
-  </div>;
+    {again}
+  </div>);
 }
 
 /** What a value reads that isn't there: a data or row field (not a setting, which a bot may leave unset). */
@@ -71,73 +112,139 @@ export function missingFields(node: PageNode, at: PageResolver, host: PageHost):
   return out;
 }
 
-const SIZE = { sm: "text-xs", md: "text-sm", lg: "text-lg font-semibold" } as const;
-const TONE = { default: "text-foreground", muted: "text-muted-foreground", success: "text-success", warning: "text-warning", danger: "text-destructive" } as const;
-const COLUMNS = { 1: "", 2: "md:grid-cols-2", 3: "md:grid-cols-3" } as const;
+const SIZE = { sm: "text-xs", md: "text-sm", lg: "text-base font-semibold text-dc-strong" } as const;
+const TONE = { default: "", muted: "text-muted-foreground", success: "text-dc-green-text", warning: "text-warning", danger: "text-dc-red-soft" } as const;
 
 const asText = (value: unknown) => (value === undefined || value === null ? undefined : plain(value));
 const pick = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined => allowed.find(option => option === value);
 const rowsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : PAGE_LIMITS.rowsDefault));
+const kidsOf = (node: PageNode): PageNode[] => (node.c ?? []).filter(isPageNode);
+
+/** How many tiles go across when the page has the room: what the section asked for, else what divides them evenly. */
+const tilesAcross = (count: number, asked?: 2 | 3) => asked ?? (count <= 2 ? 2 : count % 3 === 0 && count % 4 !== 0 ? 3 : 4);
+
+/** A node's children, in order. Stats that follow each other share one row of tiles. */
+function Blocks({ nodes, scope, across }: { nodes: readonly PageNode[]; scope: Scope; across?: 2 | 3 }) {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    if (node.t !== "Stat") { out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
+    let end = i;
+    while (nodes[end]?.t === "Stat") end++;
+    const n = tilesAcross(end - i, across);
+    out.push(<div key={i} className={cn("dash-stats", n > 2 && `dash-stats-${n}`)}>{nodes.slice(i, end).map((stat, k) => <NodeView key={k} node={stat} scope={scope} />)}</div>);
+    i = end - 1;
+  }
+  return <>{out}</>;
+}
+
+/** A card's inside: tables, lists, charts and forms edge to edge, everything else together in the card's padding. */
+function CardBlocks({ nodes, scope }: { nodes: readonly PageNode[]; scope: Scope }) {
+  const out: ReactNode[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    if (FLUSH.has(node.t)) { out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
+    let end = i;
+    while (nodes[end] && !FLUSH.has(nodes[end]!.t)) end++;
+    out.push(<div key={i} className="dash-card-body">{nodes.slice(i, end).map((child, k) => <NodeView key={k} node={child} scope={scope} />)}</div>);
+    i = end - 1;
+  }
+  return <PlaceContext.Provider value="card">{out}</PlaceContext.Provider>;
+}
+
+function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<string, unknown>; scope: Scope }) {
+  const place = useContext(PlaceContext);
+  const title = asText(props.title), description = asText(props.description);
+  const columns = props.columns === 2 || props.columns === 3 ? props.columns : undefined;
+  const kids = kidsOf(node);
+  // Inside a list row or a table cell: a small heading over its lines.
+  if (place !== "page") return <section className="dash-row" aria-label={title}>
+    {title ? <h3 className="dash-row-title">{title}</h3> : null}
+    {description ? <p className="dash-sub">{description}</p> : null}
+    <Blocks nodes={kids} scope={scope} across={columns} />
+  </section>;
+  // A titled section is a card, unless it has columns or holds things that are cards or tiles themselves.
+  if (title && !columns && !kids.some(kid => OWN_CARDS.has(kid.t))) return <section className="dash-card" aria-label={title}>
+    <div className="dash-card-head"><div className="dash-card-words">
+      <h3 className="dash-card-title">{title}</h3>
+      {description ? <p className="dash-card-note">{description}</p> : null}
+    </div></div>
+    <CardBlocks nodes={kids} scope={scope} />
+  </section>;
+  const tiles = kids.length > 0 && kids.every(kid => kid.t === "Stat");
+  return <section className="dash-stack" aria-label={title}>
+    {title || description ? <div>
+      {title ? <h3 className="dash-card-title">{title}</h3> : null}
+      {description ? <p className="dash-card-note">{description}</p> : null}
+    </div> : null}
+    {columns && !tiles
+      ? <div className={`dash-cols dash-cols-${columns}`}>{kids.map((kid, index) => <NodeView key={index} node={kid} scope={scope} />)}</div>
+      : <Blocks nodes={kids} scope={scope} across={columns} />}
+  </section>;
+}
 
 function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: readonly unknown[] }) {
   const host = usePageHost();
   const { t, locale } = host;
+  const place = useContext(PlaceContext);
   const at: PageResolver = { data, config: host.config, row: scope?.row };
   const props = resolveProps(node, at);
   const missing = host.preview ? missingFields(node, at, host).join("\n") : "";
   useEffect(() => {
     if (missing) for (const path of missing.split("\n")) host.reportMissing?.(path);
   }, [missing, host]);
-  const children = (node.c ?? []).filter(isPageNode).map((child, index) => <NodeView key={index} node={child} scope={scope} />);
   const format = pick<PageFormat>(props.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]);
   switch (node.t) {
     case "Page": {
       const title = asText(props.title);
-      return <div className="grid gap-6">{title ? <h2 className="text-lg font-semibold text-dc-strong">{title}</h2> : null}{children}</div>;
+      return <div className="dash-page">
+        {title ? <div className="dash-head"><h2 className="dash-title">{title}</h2></div> : null}
+        <Blocks nodes={kidsOf(node)} scope={scope} />
+      </div>;
     }
-    case "Section": {
-      const title = asText(props.title), description = asText(props.description);
-      const columns = props.columns === 2 || props.columns === 3 ? props.columns : 1;
-      return <section className="grid gap-3" aria-label={title}>
-        {title ? <h3 className="text-sm font-semibold text-dc-strong">{title}</h3> : null}
-        {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
-        {children.length ? <div className={cn("grid gap-3", COLUMNS[columns])}>{children}</div> : null}
-      </section>;
-    }
+    case "Section": return <SectionBlock node={node} props={props} scope={scope} />;
     case "Text": {
       const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
       return <p className={cn("whitespace-pre-wrap break-words", SIZE[pick(props.size, ["sm", "md", "lg"]) ?? "md"], TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"])}>{text}</p>;
     }
     case "Stat": {
       const hint = asText(props.hint);
-      return <div className="grid gap-1 rounded-lg border bg-card p-4">
-        <p className="text-xs text-muted-foreground">{asText(props.label) ?? ""}</p>
-        <p className="text-2xl font-semibold tabular-nums text-dc-strong">{formatPageValue(props.value, format, locale)}</p>
-        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      return <div className="dash-stat">
+        <div className="dash-stat-label">{asText(props.label) ?? ""}</div>
+        <div className="dash-stat-value">{formatPageValue(props.value, format, locale)}</div>
+        {hint ? <div className="dash-stat-hint">{hint}</div> : null}
       </div>;
     }
     case "Table": return <TableBlock node={node} props={props} />;
     case "List": {
       const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
-      return <ul className="grid gap-3">{rows.map((row, index) => <li key={index} className="rounded-lg border bg-card p-3">{node.row ? <NodeView node={node.row} scope={{ row }} /> : null}</li>)}</ul>;
+      return carded(place, <ul className="dash-list">
+        <PlaceContext.Provider value="row">{rows.map((row, index) => <li key={index} className="dash-item">{node.row ? <NodeView node={node.row} scope={{ row }} /> : null}</li>)}</PlaceContext.Provider>
+      </ul>);
     }
     case "Chart": {
       const rows = rowsOf(props.of);
       if (!rows.length) return <Empty text={asText(props.empty)} />;
       const y = typeof props.y === "string" ? props.y : Array.isArray(props.y) ? props.y.filter((key): key is string => typeof key === "string") : [];
-      return <ChartView rows={rows} kind={props.kind === "line" ? "line" : "bar"} x={typeof props.x === "string" ? props.x : ""} y={y} label={asText(props.label)} format={format} locale={locale} fallbackLabel={t("Chart")} />;
+      const label = asText(props.label);
+      const chart = <ChartView rows={rows} kind={props.kind === "line" ? "line" : "bar"} x={typeof props.x === "string" ? props.x : ""} y={y} label={label} format={format} locale={locale} fallbackLabel={t("Chart")} />;
+      // By itself on the page, a chart's name is its card's heading.
+      return place === "page" ? <div className="dash-card">
+        {label ? <div className="dash-card-head"><h3 className="dash-card-title">{label}</h3></div> : null}
+        {chart}
+      </div> : chart;
     }
-    case "Form": return <FormBlock node={node} at={at} props={props} />;
+    case "Form": return <FormBlock node={node} at={at} props={props} place={place} />;
     case "Field": return null; // Only inside a Form (FormBlock draws it).
     case "Button": {
       if (typeof props.action !== "string") return null;
       return <ActionButton method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
         confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} />;
     }
-    case "Tabs": return <TabsBlock tabs={(node.c ?? []).filter(isPageNode).filter(child => child.t === "Tab")} scope={scope} at={at} />;
-    case "Tab": return <>{children}</>;
+    case "Tabs": return <TabsBlock tabs={kidsOf(node).filter(child => child.t === "Tab")} scope={scope} at={at} />;
+    case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
     case "Image": return <ImageBlock src={props.src} alt={asText(props.alt) ?? ""} width={props.width} height={props.height} />;
     case "Settings": return <Fragment>{host.renderSettings(Array.isArray(props.fields) ? props.fields.filter((key): key is string => typeof key === "string") : undefined)}</Fragment>;
     default:
@@ -148,7 +255,13 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
 
 function Empty({ text }: { text?: string }) {
   const { t } = usePageHost();
-  return <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">{text || t("Nothing here yet")}</p>;
+  const place = useContext(PlaceContext);
+  const words = text || t("Nothing here yet");
+  if (place === "row") return <p className="dash-sub">{words}</p>;
+  return carded(place, <div className="dash-empty">
+    <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>
+    <p className="dash-empty-title">{words}</p>
+  </div>);
 }
 
 interface Column { key: string; label: string; format?: PageFormat; align: "start" | "end" }
@@ -162,48 +275,54 @@ function columnsOf(value: unknown): Column[] {
   });
 }
 
-/** A table on a desktop; on a phone each row is a stacked card, with each cell's column label beside it. */
+/**
+ * A table where the page has room. Under 560px of page width a table with more than two columns (the row's number
+ * aside) folds: each row is a small block and each cell a line with its column's name beside it. One with two or
+ * fewer stays one line a row, and a number says what it counts under itself. The roles are spelled out because a
+ * folded table is no longer laid out as one, and a browser would otherwise stop reading it as rows and cells.
+ */
 function TableBlock({ node, props }: { node: PageNode; props: Record<string, unknown> }) {
   const { t, locale } = usePageHost();
+  const place = useContext(PlaceContext);
   const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
   const columns = columnsOf(props.columns);
   if (!rows.length) return <Empty text={asText(props.empty)} />;
   const numbered = props.numbered === true;
-  const align = (column: Column) => (column.align === "end" ? "text-end" : "text-start");
-  return <div className="md:overflow-x-auto md:rounded-lg md:border">
-    <table className="w-full text-sm max-md:block">
-      <thead className="max-md:sr-only">
-        <tr className="border-b bg-muted/40 text-xs text-muted-foreground">
-          {numbered ? <th scope="col" className="px-3 py-2 text-start font-medium">#</th> : null}
-          {columns.map(column => <th key={column.key} scope="col" className={cn("px-3 py-2 font-medium", column.align === "end" ? "text-end" : "text-start")}>{column.label}</th>)}
-          {node.row ? <th scope="col" className="px-3 py-2"><span className="sr-only">{t("Actions")}</span></th> : null}
+  const fold = columns.length > 2 || Boolean(node.row);
+  return carded(place, <div className="dash-table-wrap">
+    <table role="table" className={cn("dash-table", fold && "dash-table-fold")}>
+      <thead role="rowgroup">
+        <tr role="row">
+          {numbered ? <th role="columnheader" scope="col" className="dash-rank">#</th> : null}
+          {columns.map(column => <th key={column.key} role="columnheader" scope="col" className={column.align === "end" ? "dash-num" : undefined}>{column.label}</th>)}
+          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th> : null}
         </tr>
       </thead>
-      <tbody className="max-md:grid max-md:gap-2">
-        {rows.map((row, index) => <tr key={index} className="border-b last:border-b-0 max-md:block max-md:rounded-lg max-md:border max-md:p-3 max-md:last:border-b">
-          {numbered ? <td data-label="#" className="px-3 py-2 tabular-nums text-muted-foreground max-md:flex max-md:justify-between max-md:px-0 max-md:py-1 max-md:before:content-[attr(data-label)]">{index + 1}</td> : null}
-          {columns.map(column => <td key={column.key} data-label={column.label} className={cn("px-3 py-2 break-words max-md:flex max-md:justify-between max-md:gap-3 max-md:px-0 max-md:py-1 max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]", align(column), column.format === "number" && "tabular-nums")}>
+      <tbody role="rowgroup">
+        {rows.map((row, index) => <tr key={index} role="row">
+          {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
+          {columns.map(column => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums") || undefined}>
             {formatPageValue(resolvePath(row, keyPath(column.key)), column.format, locale)}
           </td>)}
-          {node.row ? <td className="px-3 py-2 text-end max-md:block max-md:px-0 max-md:pt-2 max-md:text-start"><NodeView node={node.row} scope={{ row }} /></td> : null}
+          {node.row ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td> : null}
         </tr>)}
       </tbody>
     </table>
-  </div>;
+  </div>);
 }
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {
   const [active, setActive] = useState("0");
   if (!tabs.length) return null;
-  return <Tabs value={tabs[Number(active)] ? active : "0"} onValueChange={setActive} className="gap-4">
-    <TabsList variant="line" className="max-w-full justify-start overflow-x-auto">
-      {tabs.map((tab, index) => <TabsTrigger key={index} value={String(index)} className="flex-none">{asText(resolveProps(tab, at).title) ?? ""}</TabsTrigger>)}
-    </TabsList>
+  return <TabsPrimitive.Root className="dash-tabs" value={tabs[Number(active)] ? active : "0"} onValueChange={setActive}>
+    <TabsPrimitive.List className="dash-tabs-list">
+      {tabs.map((tab, index) => <TabsPrimitive.Trigger key={index} value={String(index)} className="dash-tab">{asText(resolveProps(tab, at).title) ?? ""}</TabsPrimitive.Trigger>)}
+    </TabsPrimitive.List>
     {/* Only the shown tab is mounted, so what is in the others loads when it opens. */}
-    {tabs.map((tab, index) => <TabsContent key={index} value={String(index)} className="grid gap-6">
-      {(tab.c ?? []).filter(isPageNode).map((child, i) => <NodeView key={i} node={child} scope={scope} />)}
-    </TabsContent>)}
-  </Tabs>;
+    {tabs.map((tab, index) => <TabsPrimitive.Content key={index} value={String(index)} className="dash-tab-panel">
+      <Blocks nodes={kidsOf(tab)} scope={scope} />
+    </TabsPrimitive.Content>)}
+  </TabsPrimitive.Root>;
 }
 
 function ImageBlock({ src, alt, width, height }: { src: unknown; alt: string; width: unknown; height: unknown }): ReactNode {
@@ -211,6 +330,6 @@ function ImageBlock({ src, alt, width, height }: { src: unknown; alt: string; wi
   const url = imageUrl(src, usePageHost().imageHost);
   const w = typeof width === "number" && width > 0 ? Math.min(width, 2000) : undefined;
   const h = typeof height === "number" && height > 0 ? Math.min(height, 2000) : undefined;
-  if (!url) return <div role="img" aria-label={alt || t("Image unavailable")} className="grid min-h-16 place-items-center rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground">{alt || t("Image unavailable")}</div>;
-  return <img src={url} alt={alt} width={w} height={h} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-auto max-w-full rounded-md" />;
+  if (!url) return <div role="img" aria-label={alt || t("Image unavailable")} className="grid min-h-16 place-items-center rounded-lg border border-dashed p-3 text-center text-xs text-muted-foreground">{alt || t("Image unavailable")}</div>;
+  return <img src={url} alt={alt} width={w} height={h} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="h-auto max-w-full rounded-lg" />;
 }
