@@ -171,6 +171,41 @@ test("no log line holds a refusal's words or a list's search text: the page call
   }
 });
 
+test("a tab from before kits is told to reload on a page that needs a kit: one Text line first, for that tab and that page only", async () => {
+  const { compilePages } = await import("../src/api/pages.ts");
+  const manifest = { ui: { data: {}, methods: {} } } as any;
+  const compiled = compilePages({ "ui/index.tsx": 'import { Page, Section, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Open cases</Text><Section><Text>None today</Text></Section></Page>;' }, manifest).pages;
+  let pages = compiled;
+  const bots = {
+    setPageAuthorizer() {}, owned: async () => {}, worked: async () => {},
+    pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
+    pageRevision: async () => ({ generation: 0, savedHash: null }),
+    pageMember: async () => null,
+  };
+  const routes = new PageRoutes(bots as any, {} as any);
+  const session = { id: "raw-session", user: { id: "300000000000000001", name: "Owner", avatarUrl: null } };
+  const shown = async (knowsKits: boolean, as?: "member") => (await routes.tree(session, "bot", "index", { guild: null, preview: true, ...(as ? { as } : {}) }, knowsKits)).tree;
+  // A page from before kits says no kit, and no tab is told anything.
+  const plain = await shown(false);
+  assert.equal(plain.root.c?.length, 2);
+  assert.deepEqual(await shown(true), plain);
+  assert.doesNotMatch(JSON.stringify(plain), /Reload/);
+  // The same page marked as needing kit 2: a tab that says no kit gets the line, first; one that says its kit does not.
+  pages = compiled.map(tree => ({ ...tree, kit: 2 }));
+  const line = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
+  for (const as of [undefined, "member"] as const) {
+    const old = await shown(false, as);
+    assert.deepEqual(old.root.c, [line, ...plain.root.c!]);
+    assert.deepEqual({ ...old, root: plain.root }, { ...plain, kit: 2 }, "nothing else of the tree changes");
+    assert.deepEqual(await shown(true, as), { ...plain, kit: 2 });
+  }
+  // Only what was sent holds the line: the bot's kept tree does not.
+  assert.doesNotMatch(JSON.stringify(pages), /Reload/);
+  // A kit of 1 is the first kit: nothing to reload for.
+  pages = compiled.map(tree => ({ ...tree, kit: 1 }));
+  assert.doesNotMatch(JSON.stringify(await shown(false)), /Reload/);
+});
+
 test("server bot list hides pages whose only content is pruned", async () => {
   const { GuildAccess } = await import("../src/api/guild-access.ts");
   const { compilePages } = await import("../src/api/pages.ts");

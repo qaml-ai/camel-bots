@@ -257,6 +257,25 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.deepEqual((await request("/index?preview=true&as=owner")).value, whole.value);
   for (const part of [/"mine"/, /"own"/, /"admin"/, /"manage"/, /Settings/]) assert.match(JSON.stringify(whole.value.tree), part);
 
+  // A tab says which kit it draws with `kit`. No page here needs one, so it changes nothing.
+  assert.deepEqual((await request("/index?preview=true&kit=2")).value, whole.value);
+  // The same pages marked as needing kit 2: a tab that asks without `kit` (one from before kits) is told to reload,
+  // first on the page, in the draft and in a server; a tab that says its kit gets the page as it is.
+  const pageBuild = bots.pageBuild.bind(bots);
+  (bots as any).pageBuild = async (...given: Parameters<typeof pageBuild>) => {
+    const built: any = await pageBuild(...given);
+    return { ...built, pages: built.pages?.map((tree: object) => ({ ...tree, kit: 2 })) };
+  };
+  const reloadLine = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
+  for (const where of ["preview=true", `guild=${G}`]) {
+    const old = (await request(`/index?${where}`)).value.tree, current = (await request(`/index?${where}&kit=2`)).value.tree;
+    assert.equal(current.kit, 2);
+    assert.doesNotMatch(JSON.stringify(current), /Reload this tab/);
+    assert.deepEqual(old.root.c, [reloadLine, ...current.root.c], where);
+    assert.deepEqual({ ...old, root: current.root }, current, "nothing else of the tree changes");
+  }
+  (bots as any).pageBuild = pageBuild;
+
   // As the admin: no owner-only page, and no owner-only part of a page.
   assert.deepEqual(accessOf((await request("?preview=true&as=admin")).value), { admins: "guildAdmin", index: "member" });
   assert.equal((await request("/mine?preview=true&as=admin")).status, 404);
