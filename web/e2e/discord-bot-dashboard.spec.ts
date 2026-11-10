@@ -251,6 +251,40 @@ test("View as: a member sees only the members' pages, an admin the admins' too, 
   await expect(inList(page, "Game night")).toBeVisible();
 });
 
+test("View as is in the address: the draft opens as that person, a choice rewrites it in place, what's live ignores it", async ({ page }) => {
+  await open(page, "&preview=true&page=tickets&as=member");
+  const bar = page.getByRole("status").filter({ hasText: "Viewing as" });
+  await expect(bar).toContainText("Viewing as Sam, a member.");
+  await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
+  await expect(inList(page, "Tickets")).toHaveCount(0);
+
+  // Another choice replaces the address: no step back for each person looked as.
+  const steps = await page.evaluate(() => window.history.length);
+  await page.getByRole("button", { name: "View as Sam, a member", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
+  await expect(bar).toContainText("Viewing as a server admin.");
+  await expect(page).toHaveURL(/[?&]as=admin(&|$)/);
+  await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
+  // The owner's own view is the address without it.
+  await bar.getByRole("button", { name: "Back to you" }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]as=/);
+  await expect(page).toHaveURL(/[?&]page=tickets(&|$)/);
+  expect(await page.evaluate(() => window.history.length)).toBe(steps);
+
+  // What's live is its owner's, whatever the address says: no bar, and no "View as" to pick from.
+  await open(page, "&as=member");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(bar).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^View as/ })).toHaveCount(0);
+  await expect(inList(page, "Tickets")).toBeVisible();
+
+  // A name the address made up is the owner's own view.
+  await open(page, "&preview=true&as=nobody");
+  await expect(page.getByRole("button", { name: "View as you, the owner", exact: true })).toBeVisible();
+  await expect(bar).toHaveCount(0);
+});
+
 test("a failing data shows an inline error to retry, with what the bot said for its owner", async ({ page }) => {
   await open(page, "&pagesFail=top");
   const alert = page.getByRole("alert").filter({ hasText: "Couldn't load this" });

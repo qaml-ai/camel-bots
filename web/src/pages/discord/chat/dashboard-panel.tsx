@@ -290,9 +290,10 @@ export function SideSwitch({ channel, side, unseen, onSide }: { channel: string;
 
 /**
  * "Open full size", in the window's top row: the bot's dashboard on its own (/bots/$botId/dashboard), as the draft, on
- * `page`. Off while there is no page to open.
+ * `page`, looked at as the same person (`as`; the owner's own view is the address without it). Off while there is no
+ * page to open.
  */
-export function FullSize({ bot, page }: { bot: string; page: string | null }) {
+export function FullSize({ bot, page, as }: { bot: string; page: string | null; as: PageAs }) {
   const { t } = useI18n();
   const look = "grid size-8 flex-none place-items-center rounded-lg text-muted-foreground max-[900px]:hidden";
   const icon = <Maximize2 aria-hidden className="size-5" />;
@@ -300,7 +301,7 @@ export function FullSize({ bot, page }: { bot: string; page: string | null }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Link to="/bots/$botId/dashboard" params={{ botId: bot }} search={{ preview: true, page }} aria-label={t("Open full size")} className={cn(look, "hover:bg-white/5 hover:text-dc-strong", ring)}>{icon}</Link>
+        <Link to="/bots/$botId/dashboard" params={{ botId: bot }} search={{ preview: true, page, ...(as !== "owner" ? { as } : {}) }} aria-label={t("Open full size")} className={cn(look, "hover:bg-white/5 hover:text-dc-strong", ring)}>{icon}</Link>
       </TooltipTrigger>
       <TooltipContent>{t("Open full size")}</TooltipContent>
     </Tooltip>

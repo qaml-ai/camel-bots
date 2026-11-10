@@ -1,7 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowLeft, Lock, Rocket } from "lucide-react";
-import { useState } from "react";
 import { api, ApiError, type Bot, type Me } from "@/api";
 import { keys, useBot } from "@/api/queries";
 import type { PageAs, PageScope } from "@/api/pages";
@@ -46,9 +45,9 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
   const search = useSearch({ from: "/bots/$botId/dashboard" });
   const navigate = useNavigate({ from: "/bots/$botId/dashboard" });
   const preview = search.preview === true;
-  // Who the owner looks at the draft as. What's live is always shown as theirs.
-  const [chosenAs, setAs] = useState<PageAs>("owner");
-  const as = preview ? chosenAs : "owner";
+  // Who the owner looks at the draft as: in the address, so "Open full size" keeps the view the chat had. What's live
+  // is always shown as theirs, whatever the address says.
+  const as: PageAs = preview ? search.as ?? "owner" : "owner";
 
   const face = faceOf(bot);
   const servers = serversOf(bot);
@@ -86,6 +85,8 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
   };
   // The page and the server stay in the address, without a step back for each one looked at.
   const open = (to: { page?: string; server?: string }) => void navigate({ search: prev => ({ ...prev, ...to }), replace: true });
+  // The same for who it is looked at as. The owner's own view is the address without it.
+  const setAs = (next: PageAs) => void navigate({ search: prev => ({ ...prev, as: next === "owner" ? undefined : next }), replace: true });
 
   return <div className="flex h-dvh flex-col bg-background">
     {preview ? <PreviewBar bot={bot} me={me} as={as} onAs={setAs} onBack={toChat} /> : null}

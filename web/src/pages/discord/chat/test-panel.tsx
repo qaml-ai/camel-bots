@@ -273,7 +273,7 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
             <span className="flex-1" />
             {/* On phones "Open full size" is not shown, so "View as" is the row's last thing. */}
             <ViewAs value={dash.as} onChange={dash.viewAs} me={me} phone="chat" />
-            <FullSize bot={bot.id} page={dash.fullSize} />
+            <FullSize bot={bot.id} page={dash.fullSize} as={dash.as} />
           </>
         ) : (
           <>

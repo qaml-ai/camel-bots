@@ -198,6 +198,27 @@ test("things to fix name what a page shows that the bot keeps no track of", asyn
   await expect(sent).toContainText(WARNING);
 });
 
+test("Open full size keeps who the dashboard is looked at as, and Back to chat is the owner's again", async ({ page }) => {
+  await open(page, "mochi");
+  await dashboardSide(page, "mochi").click();
+  const mochi = panel(page, "mochi");
+  await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
+  await expect(tab(page, "mochi", "Leaderboard")).toHaveAttribute("aria-current", "page");
+  await fullSize(page, "mochi").click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?preview=true&page=index&as=member$/);
+  await expect(page.getByRole("status").filter({ hasText: "Viewing as" })).toContainText("Viewing as Sam, a member.");
+  await expect(page.getByRole("button", { name: "View as Sam, a member", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Pages" }).getByRole("button", { name: /Tickets$/ })).toHaveCount(0);
+
+  // One direction is enough: back in the chat, the window shows the draft as its owner has it.
+  await page.getByRole("button", { name: "Back to chat" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(mochi.getByRole("button", { name: "View as you, the owner", exact: true })).toBeVisible();
+  await expect(mochi.getByRole("status").filter({ hasText: "Viewing as" })).toHaveCount(0);
+  await expect(tab(page, "mochi", "Tickets")).toBeVisible();
+});
+
 test("View as: the draft's pages as a member or a server admin has them, under a bar that says so", async ({ page }) => {
   await open(page, "mochi");
   await dashboardSide(page, "mochi").click();
@@ -223,11 +244,13 @@ test("View as: the draft's pages as a member or a server admin has them, under a
   await expect(tab(page, "mochi", "Game night")).toHaveCount(0);
   await expect(mochi.getByRole("cell", { name: "@rowan" })).toBeVisible();
   await expect(asSam).toContainText("Sam");
-  // The page at full size is still a link: it opens as the owner's, where "View as" is offered again.
-  await expect(fullSize(page, "mochi")).toHaveAttribute("href", "/bots/bot_mochi/dashboard?preview=true&page=index");
+  // The page at full size is still a link, and it keeps the view: it opens as Sam has it.
+  await expect(fullSize(page, "mochi")).toHaveAttribute("href", "/bots/bot_mochi/dashboard?preview=true&page=index&as=member");
 
   await bar.getByRole("button", { name: "Back to you" }).click();
   await expect(bar).toHaveCount(0);
+  // The owner's own view is the address without it.
+  await expect(fullSize(page, "mochi")).not.toHaveAttribute("href", /[?&]as=/);
   await expect(add).toBeVisible();
   await expect(toFix(page, "mochi")).toBeVisible();
   await expect(tab(page, "mochi", "Tickets")).toBeVisible();
@@ -238,6 +261,7 @@ test("View as: the draft's pages as a member or a server admin has them, under a
   // mochi has no page that only its owner sees, so the bar says who is looking and no more.
   await expect(bar).toContainText("Viewing as a server admin.");
   await expect(bar).not.toContainText("hidden");
+  await expect(fullSize(page, "mochi")).toHaveAttribute("href", /[?&]as=admin$/);
   await expect(add).toHaveCount(0);
   await expect(toFix(page, "mochi")).toHaveCount(0);
   await expect(tab(page, "mochi", "Tickets")).toBeVisible();

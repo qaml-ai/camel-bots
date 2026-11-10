@@ -229,6 +229,7 @@ export const botRoute = createRoute({
 
 // A bot's dashboard at full size, for its owner: the pages people open, in the whole window (no rail around it).
 // `preview`: the unpublished draft with its test data, not what's live. It is "true" in the address and true from a link.
+// `as`: who the owner looks at the draft as. Only the draft reads it, and the owner's own view leaves it out.
 const BotDashboardPage = lazy(() => import("@/pages/discord/bot/dashboard-view").then((module) => ({ default: module.BotDashboardPage })));
 export const botDashboardRoute = createRoute({
   getParentRoute: () => root,
@@ -237,6 +238,7 @@ export const botDashboardRoute = createRoute({
     page: z.string().max(100).optional().catch(undefined),
     preview: z.union([z.boolean(), z.enum(["true", "false"]).transform((value) => value === "true")]).optional().catch(undefined),
     server: z.string().max(40).optional().catch(undefined),
+    as: z.enum(["owner", "admin", "member"]).optional().catch(undefined),
   }),
   component: function BotDashboard() {
     const { botId } = botDashboardRoute.useParams();

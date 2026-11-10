@@ -326,7 +326,8 @@ the normal event limits.
   - Owner: the **Dashboard** tab on the bot page (web/src/pages/discord/bot/page/page-tab.tsx; `?tab=page`, its first
     name, still opens it). It lists the live pages, each with who it is for, and a page that is only in the draft as
     "Not live yet". A row opens the page at full size, `/bots/:id/dashboard?page=&server=` (dashboard-view.tsx), and
-    with `preview=true` the draft, under a bar with "View as" and Publish.
+    with `preview=true` the draft, under a bar with "View as" and Publish. Who the draft is looked at as is in the
+    address too (`as=admin` or `as=member`, left out for the owner's own view), so "Open full size" in the chat keeps it.
   - Manager: Settings → Server settings → server → bot (web/src/pages/settings/servers-section.tsx:76). This shows
     the bot's pages instead of only `BotServerSettings`. A bot without `ui/` keeps today's view, which is the
     generated Settings page. `ServerBot.hasServerSettings` (guild-access.ts:18) becomes `hasPage`, so a bot with a page
