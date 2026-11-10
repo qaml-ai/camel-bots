@@ -61,7 +61,8 @@ export function PublicBotPage({ code }: { code: string }) {
       <header className="ab-top">
         <a className="ab-mark ab-focus" href={make}>camelAI</a>
       </header>
-      <div aria-live="polite" className="contents">{body}</div>
+      {/* Not `contents`: a box without its own layout box can drop out of the accessibility tree, and its news with it. */}
+      <div aria-live="polite" className="flex flex-[1_0_auto] flex-col">{body}</div>
       <footer className="ab-foot">
         <p className="ab-made">{t("Made with camelAI.")} <a className="ab-link ab-focus" href={make}>{t("Build your own bot.")}</a></p>
       </footer>
