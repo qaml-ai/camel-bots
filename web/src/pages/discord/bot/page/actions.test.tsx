@@ -1,8 +1,10 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { fieldsOf, formArgs } from "./actions";
-import { fieldProblem } from "./actions";
-import { lit } from "./test-host";
-import type { PageNode } from "@shared/pages";
+import type { PageNode, PageResolver } from "@shared/pages";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { cellsFit, fieldProblem, fieldsOf, formArgs, mayBeCells, useButtonWindow, windowArgs, windowParts } from "./actions";
+import { PageHostProvider } from "./host";
+import { lit, testHost, treeOf } from "./test-host";
 
 const field = (p: Record<string, unknown>): PageNode => ({ t: "Field", p: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, lit(v)])) });
 const form: PageNode = { t: "Form", c: [
@@ -48,5 +50,83 @@ describe("a Form's call", () => {
   });
   it("ignores a field without a name", () => {
     expect(fieldsOf({ t: "Form", c: [{ t: "Field", p: { label: lit("x") } }] }, {})).toEqual([]);
+  });
+});
+
+describe("a Button's window (kit 2)", () => {
+  const textNode = (p: Record<string, unknown>, c: PageNode["c"]): PageNode => ({ t: "Text", p: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, lit(v)])), c });
+  const ban: PageNode = { t: "Button", p: { action: lit("act"), label: lit("Ban"), confirm: lit("They can't join again."), args: { args: { member: { row: ["user_id"] } } } }, c: [
+    field({ name: "reason", label: "Reason", type: "text", multiline: true, max: 500 }),
+    { t: "Person", p: { name: { row: ["name"] }, avatar: lit(null) } },
+    textNode({}, [{ row: ["told_line"] }]),
+    textNode({ title: true }, [lit("Ban "), { row: ["name"] }, lit("?")]),
+    field({ name: "length", label: "How long", type: "select", default: "forever", choices: [{ label: "Forever", value: "forever" }, { label: "1 day", value: "1d" }, { label: "7 days", value: "7d" }, { label: "30 days", value: "30d" }] }),
+    field({ name: "delete", label: "Delete their messages", type: "select", choices: Array.from({ length: 6 }, (_, i) => ({ label: `Choice ${i}`, value: String(i) })) }),
+    field({ name: "strike", label: "Give a strike", type: "boolean", default: true }),
+    { t: "Field", p: { name: lit("hidden"), label: lit("Hidden"), type: lit("text"), default: lit("x"), when: { row: ["gives_strike"] } } },
+  ] };
+  const row = { user_id: "218340561972840448", name: "mika", told_line: "The bot tells them by DM.", gives_strike: false };
+  function Probe({ node, at }: { node: PageNode; at: PageResolver }) {
+    const window = useButtonWindow({ node, at, args: { member: row.user_id }, label: "Ban", busy: false, run: async () => ({ outcome: "ok" }), onDone: () => {} });
+    return <section><h2>{window.title}</h2>{window.body}</section>;
+  }
+  const draw = (node: PageNode, at: PageResolver, data?: Parameters<typeof testHost>[0]["data"]) => renderToStaticMarkup(
+    <PageHostProvider value={testHost({ tree: treeOf([], [{ name: "d", args: {} }]), data })}><TooltipProvider><Probe node={node} at={at} /></TooltipProvider></PageHostProvider>);
+
+  it("reads top to bottom by kind, whatever order the children were written in", () => {
+    const parts = windowParts(ban);
+    expect(parts.titled?.p?.title).toEqual(lit(true));
+    expect(parts.texts).toHaveLength(1);
+    expect(parts.people).toHaveLength(1);
+    const out = draw(ban, { row });
+    const at = (text: string) => out.indexOf(text);
+    expect(at("The bot tells them by DM.")).toBeLessThan(at(">mika</bdi>"));
+    expect(at(">mika</bdi>")).toBeLessThan(at(">Reason<"));
+    expect(at(">Reason<")).toBeLessThan(at(">How long<"));
+  });
+  it("titles itself with its <Text title>, the row's value in a box of its own direction", () => {
+    expect(draw(ban, { row })).toContain("<h2><span>Ban </span><bdi>mika</bdi><span>?</span></h2>");
+  });
+  it("is titled with the button's label while the title's data loads", () => {
+    const fromData: PageNode = { ...ban, c: [textNode({ title: true }, [lit("Ban "), { data: 0, path: ["accounts"] }, lit(" accounts?")])] };
+    expect(draw(fromData, { row })).toContain("<h2>Ban</h2>");
+    expect(draw(fromData, { row }, { 0: { status: "ready", value: { accounts: 37 } } })).toContain("<bdi>37</bdi>");
+  });
+  it("draws a switch row, a line of cells for four choices, and the drop-down for six", () => {
+    const out = draw(ban, { row });
+    expect(out).toMatch(/<label class="dash-field dash-switch-row"><span class="dash-switch-words">Give a strike<\/span><input[^>]*role="switch"/);
+    expect(out).toContain('role="radiogroup"');
+    expect(out.match(/class="dash-cell( is-on)?"/g)).toHaveLength(4);
+    expect(out).toContain('class="dash-cell is-on"><input type="radio"');
+    // Six choices: the drop-down, closed, showing its first choice. One line of cells on the window, the four.
+    expect(out.match(/role="radiogroup"/g)).toHaveLength(1);
+  });
+  it("leaves out a Field whose when is nothing: not drawn, and not sent, not even its default", () => {
+    const out = draw(ban, { row });
+    expect(out).not.toContain(">Hidden<");
+    const fields = fieldsOf(ban, { row });
+    expect(fields.map(f => f.name)).not.toContain("hidden");
+    expect(fieldsOf(ban, { row: { ...row, gives_strike: true } }).map(f => f.name)).toContain("hidden");
+    expect(windowArgs(fields, {}, { member: "1" })).not.toHaveProperty("hidden");
+  });
+  it("sends a switch as true or false, and its args over any field of the same name", () => {
+    const fields = fieldsOf(ban, { row });
+    expect(windowArgs(fields, { strike: false }, { member: "1" })).toMatchObject({ strike: false, length: "forever", member: "1" });
+    const clash = fieldsOf({ t: "Button", c: [field({ name: "member", label: "M", type: "text", default: "typed" })] }, {});
+    expect(windowArgs(clash, {}, { member: "row-id" })).toEqual({ member: "row-id" });
+  });
+  it("draws a line of cells only when they fit, measured, and never when the width reads 0", () => {
+    expect(cellsFit(300, 300)).toBe(true);
+    expect(cellsFit(310, 300)).toBe(false);
+    expect(cellsFit(0, 0)).toBe(false);
+    const six = fieldsOf(ban, { row }).find(f => f.name === "delete")!;
+    expect(mayBeCells(six)).toBe(false);
+    expect(mayBeCells(fieldsOf(ban, { row }).find(f => f.name === "length")!)).toBe(true);
+  });
+  it("holds a text field to its most characters", () => {
+    const say = (source: string, values: Record<string, string | number> = {}) => source.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+    const reason = fieldsOf(ban, { row }).find(f => f.name === "reason")!;
+    expect(fieldProblem(reason, "x".repeat(500), say)).toBeUndefined();
+    expect(fieldProblem(reason, "x".repeat(501), say)).toBe("Use 500 characters or fewer.");
   });
 });

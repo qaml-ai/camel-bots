@@ -109,6 +109,18 @@ export interface PageHost {
   reportMissing?: (message: string) => void;
 }
 
+/**
+ * The row of the Window being drawn (window.tsx): what its fetches take, at any depth, while a list inside it gives its
+ * own template another row. null outside a Window.
+ */
+export const WindowRowContext = createContext<{ row: unknown } | null>(null);
+/** The fetch options of a part: in a Window, its row. */
+export function useFetchRow(): FetchOptions {
+  const at = useContext(WindowRowContext);
+  return at ? { row: at.row } : NO_OPTIONS;
+}
+const NO_OPTIONS: FetchOptions = {};
+
 const HostContext = createContext<PageHost | null>(null);
 export const PageHostProvider = HostContext.Provider;
 export function usePageHost(): PageHost {

@@ -148,3 +148,9 @@ export function tintOf(name: string): string {
   for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
   return `var(${["--brand", "--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"][hash % 6]})`;
 }
+
+/**
+ * Whether a `when` shows its part (docs/design/pages.md, Kit 2): false, 0, "", null, a missing field and an empty list
+ * are nothing; everything else is something.
+ */
+export const isSomething = (value: unknown): boolean => !(value === undefined || value === null || value === false || value === 0 || value === "" || (Array.isArray(value) && value.length === 0) || Number.isNaN(value));

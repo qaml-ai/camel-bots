@@ -1042,6 +1042,7 @@
     background-repeat: no-repeat;
     background-position: 4px 4px;
     background-size: 16px 16px;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
     transition: background-color 0.15s, background-position 0.15s;
     cursor: pointer;
   }
@@ -1339,19 +1340,22 @@
     box-shadow: 0 16px 48px rgb(0 0 0 / 60%);
   }
   /* The title keeps clear of the cross. */
-  .dash-modal-title { padding-right: 28px; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
+  /* A title can hold a name (kit 2): two lines at most, then "…". The whole title stays the window's spoken name. */
+  .dash-modal-title { display: -webkit-box; padding-right: 28px; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; }
-  .dash-modal-foot { display: flex; gap: 8px; margin-top: 24px; }
+  /* Two equal buttons. When the action's words need more than half the line, nothing shrinks: the two stack at full
+     width, the action on top (wrap-reverse; Cancel stays first for the keyboard). */
+  .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; gap: 8px; margin-top: 24px; }
   /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A long
      name wraps, and both buttons grow with it. While the action's call runs it shows the dots over its own fill, and
      nothing in the window takes a press. */
   .dash-modal-btn {
     position: relative;
     display: inline-flex;
-    flex: 1 1 0;
+    flex: 1 1 calc(50% - 4px);
     align-items: center;
     justify-content: center;
-    min-width: 0;
+    min-width: min(100%, max-content);
     min-height: 40px;
     padding: 9px 16px;
     border: 1px solid var(--secondary);
@@ -1366,7 +1370,8 @@
     cursor: pointer;
   }
   .dash-modal-btn:hover { background: var(--secondary); }
-  .dash-modal-btn:is(.is-action, .is-danger) { border-color: transparent; color: var(--brand-foreground); }
+  /* A filled button's edge: 1px of white at 8% inside it, as Discord's has. */
+  .dash-modal-btn:is(.is-action, .is-danger) { border-color: rgb(255 255 255 / 8%); color: var(--brand-foreground); }
   .dash-modal-btn.is-action { background: var(--brand); }
   .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
   .dash-modal-btn.is-danger { background: var(--destructive); }
@@ -1460,6 +1465,86 @@
   @media (pointer: coarse) {
     a:is(.dash-mention, .dash-link) { position: relative; }
     a:is(.dash-mention, .dash-link)::after { content: ""; position: absolute; inset: -10px -4px; }
+  }
+
+  /* A Button's window (actions.tsx): the confirm sentence, then the handler's lines 8px apart in the same look, a
+     person, the fields 16px under them, a problem 16px over the buttons, the buttons 24px under whatever is last. */
+  .dash-modal-text.is-success { color: var(--dc-green-text); }
+  .dash-modal-text.is-warning { color: var(--warning); }
+  .dash-modal-text.is-danger { color: var(--dc-red-soft); }
+  .dash-modal-skel { margin-top: 8px; }
+  .dash-modal-person { display: flex; margin-top: 16px; }
+  .dash-modal-form { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+  .dash-modal-form > .dash-field { position: relative; }
+  .dash-modal-problem { margin-top: 16px; }
+  /* A field's line under it: what is wrong at the left, a long text's count at the right. */
+  .dash-field-under { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-top: 4px; }
+  .dash-field-under > .dash-error { margin-top: 0; }
+  .dash-count { flex: none; margin-left: auto; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
+  .dash-count.is-over { color: var(--dc-red-soft); }
+  /* A yes or no in a window: Discord's switch row. Its words at the left at 16/20, the switch at the right, the
+     whole row to press. While the call runs it keeps its look. */
+  .dash-switch-row { display: flex; align-items: center; gap: 16px; min-height: 40px; cursor: pointer; }
+  .dash-switch-words { flex: 1 1 0; min-width: 0; color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-switch[aria-disabled="true"] { cursor: default; }
+  /* Pick one of a few: cells as wide as their words, growing to fill the line, 8px apart (room for the ring), the
+     grey button's look, the chosen one blurple. The line is measured out of sight first (actions.tsx). */
+  .dash-cells { display: flex; gap: 8px; min-width: 0; }
+  .dash-cells.is-measure { position: absolute; left: 0; right: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+  .dash-cell {
+    position: relative;
+    display: grid;
+    flex: 1 0 auto;
+    place-items: center;
+    height: 40px;
+    padding: 0 8px;
+    border: 1px solid var(--secondary);
+    border-radius: 8px;
+    background: var(--dc-tile);
+    color: var(--dc-strong);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .dash-cell:hover { background: var(--secondary); }
+  .dash-cell.is-on { border-color: rgb(255 255 255 / 8%); background: var(--brand); color: var(--brand-foreground); }
+  .dash-cell > input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  .dash-cell:has(> input:focus-visible) { z-index: 1; outline: 2px solid var(--brand); outline-offset: 2px; }
+  /* A problem in place: the bot's own no, or ours, in red with its sign. */
+  .dash-refuse { display: flex; align-items: flex-start; gap: 8px; min-width: 0; color: var(--dc-red-soft); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
+  .dash-refuse > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+  .dash-refuse-text { min-width: 0; }
+  .dash-refuse .dash-details { align-items: flex-start; margin-top: 4px; }
+  .dash-form-problem { flex: 0 0 100%; }
+  /* The bot's no for a button with no window: the app's tip, with red words, 280px at most. */
+  .dash-note-tip {
+    z-index: 50;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 7px 12px;
+    border: 1px solid var(--input);
+    border-radius: calc(var(--radius) - 2px);
+    outline: none;
+    background: var(--popover);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+    color: var(--dc-red-soft);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  /* Buttons by place: 32px in a row and in a window's body, 40px with 16px words in a window's footer. A finger gets
+     40px anywhere on a page (44px in a window, below). */
+  .dash-foot-btn { min-height: 40px; padding-inline: 16px; font-size: 16px; line-height: 20px; }
+  @media (pointer: coarse) {
+    .dash-btn { min-height: 40px; }
+  }
+  @media (max-width: 559.98px) {
+    /* A window on a phone: its fields, its cells and its own buttons are a thumb tall. */
+    .dash-modal :is(.dash-input, .dash-select) { min-height: 44px; }
+    .dash-modal .dash-cell { height: 44px; }
+    .dash-modal .dash-switch-row { min-height: 44px; }
   }
 
   /* From 560px of room: tables unfold, controls take their desktop sizes, columns sit side by side. */

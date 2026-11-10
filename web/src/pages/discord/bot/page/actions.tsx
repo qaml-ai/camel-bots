@@ -1,74 +1,136 @@
-import { useId, useRef, useState } from "react";
-import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, CircleAlert } from "lucide-react";
+import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
-import { isPageNode, resolveProps, type PageNode, type PageResolver } from "@shared/pages";
+import { isPageNode, resolveProps, resolveValue, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { PersonView } from "./cells";
 import { DashSelect } from "./dash-select";
-import { plain } from "./format";
-import { errorHeadline, usePageHost } from "./host";
+import { formatPageValue, isSomething, plain } from "./format";
+import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
 
 /**
- * Button and Form (docs/design/pages.md §1): they call a method; every click carries a call id made here. Their look
- * is the dashboard block in index.css (`dash-*`), sized by the page's own width.
+ * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
+ * call id made here. Their look is the dashboard block in index.css (`dash-*`), sized by the page's own width.
  */
 
 export const newCallId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `call-${Date.now()}-${Math.random().toString(36).slice(2)}`);
 
 /**
  * One method call at a time from one control. A call whose answer was lost keeps its id for the next click, so the
- * server answers once for both (a write is never retried by itself).
+ * server answers once for both (a write is never retried by itself). It says how the call went; the control shows it.
  */
 function useAction(method: string) {
   const host = usePageHost();
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
   const id = useRef<string | null>(null);
-  const run = async (args: Record<string, unknown>): Promise<boolean> => {
-    if (busy) return false;
+  const run = async (args: Record<string, unknown>): Promise<CallResult | null> => {
+    if (running.current) return null;
+    running.current = true;
     setBusy(true);
     id.current ??= newCallId();
     try {
       const result = await host.call(method, args, id.current);
       if (result.outcome !== "unknown") id.current = null;
-      if (result.outcome === "refused") toast.error(result.words);
-      else if (result.outcome !== "ok") toast.error(errorHeadline(result.error, host.t, "do"), { description: host.isOwner && result.error.message ? result.error.message : undefined });
-      return result.outcome === "ok";
+      return result;
     } finally {
+      running.current = false;
       setBusy(false);
     }
   };
   return { busy, run };
 }
 
+/** What a press that did not work says, in place: the bot's own words, or ours with the owner's detail a layer down. */
+export interface Problem { words: string; details?: string }
+export function problemOf(result: CallResult | null, host: Pick<PageHost, "t" | "isOwner">): Problem | null {
+  if (!result || result.outcome === "ok") return null;
+  if (result.outcome === "refused") return { words: result.words };
+  if (result.outcome === "unknown") return { words: host.t("Couldn't tell if that worked. Try again.") };
+  const { error } = result;
+  return { words: errorHeadline(error, host.t, "do"), ...(host.isOwner && error.message ? { details: `${error.message}${error.runId ? ` · ${host.t("Run {runId}", { runId: error.runId })}` : ""}` } : {}) };
+}
+/** The same as a toast, where a control has nowhere of its own to say it (a form's crash, as before kit 2). */
+function toastProblem(problem: Problem | null) {
+  if (problem) toast.error(problem.words, { description: problem.details });
+}
+
+/**
+ * What the bot said about something that didn't work, and the run it was: for the bot's owner, one layer down. Closed,
+ * it is the word "Details" under the sentence. Open, the line shows whole, to read and to copy.
+ */
+export function ErrorDetails({ text }: { text: string }) {
+  const { t } = usePageHost();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <div className="dash-details">
+    <button type="button" className="dash-details-toggle dash-focus" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      {t("Details")}<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+    </button>
+    <p id={id} hidden={!open} className="dash-details-text">{text}</p>
+  </div>;
+}
+
+/** A problem in place, in red: in a window over its buttons, under a form's button. */
+function ProblemLine({ problem, className }: { problem: Problem; className?: string }) {
+  return <div role="alert" className={cn("dash-refuse", className)}>
+    <CircleAlert aria-hidden="true" />
+    <div className="dash-refuse-text">
+      <p>{problem.words}</p>
+      {problem.details ? <ErrorDetails text={problem.details} /> : null}
+    </div>
+  </div>;
+}
+
+/**
+ * Whether what is drawn sits in a row's window (window.tsx): a confirm opened from there is stacked over it, and a
+ * button there is sized for a window.
+ */
+export const InWindowContext = createContext(false);
+
 /**
  * The dashboard's one confirm window, to the measure of Discord's own (index.css): a title, a cross at the top right,
- * a line of text under the title, and under that two buttons of one width, the one that acts on the right. With no
- * `text`, `hidden` is what a screen reader hears under the title. The words are the caller's, already translated. It
- * grows a little and fades in. On a phone its buttons stack at full width (index.css, by the screen's width, because
- * the window opens outside the page).
+ * a line of text under the title, then the window's body (more lines, a person, fields), and under that two buttons of
+ * one width, the one that acts on the right. When the action's words need more than half the line, nothing shrinks:
+ * the two stack at full width, the action on top. With no `text`, `hidden` is what a screen reader hears under the
+ * title. The words are the caller's, already translated. It grows a little and fades in. On a phone its buttons stack
+ * at full width (index.css, by the screen's width, because the window opens outside the page).
  *
  * The cross does what Cancel does and is always named `close` ("Close window"), never the action's word. It is the
- * last thing in the window, so the keyboard still starts on Cancel.
+ * last thing in the window, so the keyboard still starts on Cancel, or on the first field when there is one.
  *
  * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
- * and fill, and nothing in the window takes a press until the caller closes it.
+ * and fill, and nothing in the window takes a press (Cancel, the cross and Escape included) until the caller closes
+ * it. A press that did not work says so in place (`problem`), over the buttons, and the window stays.
+ *
+ * Over a row's window (`InWindowContext`) there is one dim behind both: on a computer the window under it is hidden,
+ * so this one adds none (index.css); on a phone the window under it fills the screen and this one dims it.
  *
  * When it closes, focus goes back to what had it when the window opened (the button that asked), while that is still
  * in the page. The dialog gives focus back to its own trigger, and this window has none.
  */
-export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone, busy = false, onConfirm, onCancel }: {
-  title: string; text?: string; hidden?: string; action: string; cancel: string; close: string; tone: "default" | "danger"; busy?: boolean; onConfirm: () => void; onCancel: () => void;
+export function ConfirmWindow({ title, text, hidden, body, problem, action, cancel, close, tone, busy = false, first, onConfirm, onCancel }: {
+  title: ReactNode; text?: string; hidden?: string; body?: ReactNode; problem?: Problem | null; action: string; cancel: string; close: string; tone: "default" | "danger";
+  busy?: boolean; first?: () => HTMLElement | null; onConfirm: () => void; onCancel: () => void;
 }) {
+  const stacked = useContext(InWindowContext);
   const leave = () => { if (!busy) onCancel(); };
   const opener = useRef<Element | null>(null);
   return <AlertDialog open onOpenChange={open => { if (!open) leave(); }}>
     <AlertDialogPortal>
-      <AlertDialogOverlay className="bg-black/70" />
+      <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
       <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
-        // Read before the dialog moves focus to Cancel (ours runs first).
-        onOpenAutoFocus={() => { opener.current = document.activeElement; }}
+        // Read before the dialog moves focus to Cancel (ours runs first). With fields, the first one has it.
+        onOpenAutoFocus={event => {
+          opener.current = document.activeElement;
+          const field = first?.();
+          if (field) { event.preventDefault(); field.focus(); }
+        }}
+        onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
         onCloseAutoFocus={event => {
           const from = opener.current;
           if (!(from instanceof HTMLElement) || from === document.body || !from.isConnected) return;
@@ -79,6 +141,8 @@ export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone
         {text
           ? <AlertDialogPrimitive.Description className="dash-modal-text">{text}</AlertDialogPrimitive.Description>
           : <AlertDialogPrimitive.Description className="sr-only">{hidden}</AlertDialogPrimitive.Description>}
+        {body}
+        {problem ? <ProblemLine problem={problem} className="dash-modal-problem" /> : null}
         {/* The buttons' look is the window's own (index.css), not the app's Button: its sizes are other ones. */}
         <div className="dash-modal-foot">
           <AlertDialogPrimitive.Cancel className="dash-modal-btn dash-focus" aria-disabled={busy || undefined}>{cancel}</AlertDialogPrimitive.Cancel>
@@ -99,7 +163,7 @@ export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone
 }
 
 /**
- * A page's confirm (`confirm="…"`): what the button does as the title, the bot's question as text under it, and our
+ * A Form's confirm (`confirm="…"`): what the button does as the title, the bot's question as text under it, and our
  * buttons. A control with no words of its own gets the question as the title.
  */
 function Confirm({ question, action, tone, busy, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
@@ -108,8 +172,8 @@ function Confirm({ question, action, tone, busy, onConfirm, onCancel }: { questi
     tone={tone} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
-/** Where a control sits (render.tsx): by itself on the page, in a section's card, or in a list row or table cell. */
-type Place = "page" | "card" | "row";
+/** Where a control sits (render.tsx): by itself on the page, in a section's card, in a list row or table cell, in a row's window, or in its footer. */
+export type Place = "page" | "card" | "row" | "window" | "foot";
 
 /** On every dashboard button. A small one gets a phone's 16px sides under 560px of page room. */
 export const BTN = "dash-btn relative @max-[559.98px]/dash:px-4";
@@ -119,6 +183,13 @@ export const BTN = "dash-btn relative @max-[559.98px]/dash:px-4";
  * Cancel. Every grey button a page draws takes it (page, row, form); the app's own grey stays as it is elsewhere.
  */
 export const GREY = "border border-secondary bg-dc-tile text-dc-strong hover:bg-secondary";
+/** A filled button (blurple, red): a 1px edge of white at 8% inside it, as Discord's has, so it is as big as a grey one. */
+export const FILLED = "border border-white/8";
+/**
+ * A red button that repeats (in a row of a List or a Table) or sits among others (a Window's footer): the grey button
+ * with red words. Its window's action is the solid red one. Anywhere else a red button is solid red.
+ */
+const RED_WORDS = `${GREY} text-dc-red-soft`;
 
 /**
  * A button's words. While its call runs they give way to Discord's three dots: the button keeps its fill, its width
@@ -132,22 +203,67 @@ export function Words({ busy, children }: { busy: boolean; children: string }) {
   </>;
 }
 
-/** A button's size goes by where it sits, never by its colour: 36px on a page or in a card, 32px in a row. */
-export function ActionButton({ method, label, args, confirm, tone, place = "page" }: { method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place }) {
+const kidsOf = (node: PageNode | undefined): PageNode[] => (node?.c ?? []).filter(isPageNode);
+
+/**
+ * A button's size goes by where it sits, never by its colour: 36px on a page or in a card, 32px in a row and in a
+ * window's body, 40px in a window's footer (index.css gives them a phone's sizes).
+ *
+ * With `confirm`, or with children (kit 2), it asks first in a window (ButtonWindow). With neither it calls at once,
+ * and a no from the bot opens a small note from the button itself.
+ */
+export function ActionButton({ node, at, method, label, args, confirm, tone, place = "page" }: {
+  node?: PageNode; at?: PageResolver; method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place;
+}) {
+  const host = usePageHost();
   const action = useAction(method);
   const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const asks = Boolean(confirm) || kidsOf(node).length > 0;
   const click = () => {
+    setNote(null);
     if (action.busy) return;
-    if (confirm) setAsking(true);
-    else void action.run(args);
+    if (asks) { setAsking(true); return; }
+    void action.run(args).then(result => {
+      if (!result || result.outcome === "ok") return;
+      // The bot's no, by the button. If the button has gone meanwhile (its row left the list), a toast.
+      if (result.outcome === "refused" && here.current) setNote(result.words);
+      else toastProblem(problemOf(result, host));
+    });
   };
+  const red = tone === "danger", calm = place === "row" || place === "foot";
+  const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
+    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none")}
+    aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
+    <Words busy={action.busy}>{label}</Words>
+  </Button>;
   return <>
-    <Button type="button" size={place === "row" ? "sm" : "default"} variant={tone === "danger" ? "danger" : "grey"} className={cn(BTN, tone !== "danger" && GREY, "self-start justify-self-start", action.busy && "pointer-events-none")}
-      aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
-      <Words busy={action.busy}>{label}</Words>
-    </Button>
-    {asking ? <Confirm question={confirm!} action={label} tone={tone} busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void action.run(args).finally(() => setAsking(false))} /> : null}
+    {asks ? button : <RefusalNote words={note} onClose={() => setNote(null)}>{button}</RefusalNote>}
+    {asking ? <ButtonWindow node={node} at={at ?? {}} label={label} args={args} confirm={confirm ?? ""} tone={tone} action={action} onClose={() => setAsking(false)} /> : null}
   </>;
+}
+
+/**
+ * The bot's no for a button with no window: a small note that opens from the button, in the look of the app's tips
+ * with red words. It closes on the next press, a press anywhere else, or after 8 seconds. It never takes the focus.
+ */
+function RefusalNote({ words, onClose, children }: { words: string | null; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    if (words === null) return;
+    const timer = setTimeout(onClose, 8000);
+    return () => clearTimeout(timer);
+  }, [words, onClose]);
+  return <PopoverPrimitive.Root open={words !== null} onOpenChange={open => { if (!open) onClose(); }}>
+    <PopoverPrimitive.Anchor asChild>{children}</PopoverPrimitive.Anchor>
+    <PopoverPrimitive.Portal>
+      <PopoverPrimitive.Content side="bottom" align="start" sideOffset={6} collisionPadding={8} className="dash-note-tip" role="alert"
+        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
+        {words}
+      </PopoverPrimitive.Content>
+    </PopoverPrimitive.Portal>
+  </PopoverPrimitive.Root>;
 }
 
 export interface FieldSpec {
@@ -155,12 +271,17 @@ export interface FieldSpec {
   choices: Array<{ label: string; value: unknown }>; min?: number; max?: number; multiline: boolean; required: boolean;
 }
 
+/**
+ * A Form's or a Button's fields. A Field whose `when` is nothing is left out here (kit 2): it is not drawn, not
+ * checked and not sent, not even its default.
+ */
 export function fieldsOf(node: PageNode, at: PageResolver): FieldSpec[] {
   const fields: FieldSpec[] = [];
   for (const child of node.c ?? []) {
     if (!isPageNode(child) || child.t !== "Field") continue;
     const p = resolveProps(child, at);
     if (typeof p.name !== "string") continue;
+    if (child.p?.when !== undefined && !isSomething(p.when)) continue;
     const type = p.type === "number" || p.type === "boolean" || p.type === "select" ? p.type : "text";
     const choices = Array.isArray(p.choices) ? p.choices.flatMap((choice: unknown) => choice && typeof choice === "object" && "value" in choice ? [{ label: plain((choice as { label?: unknown }).label ?? (choice as { value: unknown }).value), value: (choice as { value: unknown }).value }] : []) : [];
     const given = p.default;
@@ -185,33 +306,243 @@ export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<s
 }
 
 /**
+ * What a Button's window sends: its fields' values and its `args` in one object, and `args` wins where a name is in
+ * both, so nothing typed can take the place of the row's id.
+ */
+export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, string | boolean>>, args: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return { ...formArgs(fields, values, {}), ...args };
+}
+
+/**
  * What stops a field from being sent, in words for the person filling it in. Nothing: it can go. We say it under
  * the field ourselves, so the browser's own bubble never shows. `unreadable`: the browser could not read what was
- * typed into a number field as a number (it hands us an empty value then).
+ * typed into a number field as a number (it hands us an empty value then). A text field's `max` is its most
+ * characters (kit 2).
  */
 export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false): string | undefined {
   if (field.type === "boolean") return undefined;
   const text = typeof raw === "string" ? raw.trim() : "";
   if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number.");
   if (text === "") return field.required ? t("This field is required.") : undefined;
-  if (field.type !== "number") return undefined;
+  if (field.type !== "number") {
+    if (field.type === "text" && field.max !== undefined && [...String(raw)].length > field.max) return t("Use {count} characters or fewer.", { count: field.max });
+    return undefined;
+  }
   const number = Number(text);
   if (field.min !== undefined && number < field.min) return t("Enter {min} or more.", { min: field.min });
   if (field.max !== undefined && number > field.max) return t("Enter {max} or less.", { max: field.max });
   return undefined;
 }
 
+/** Whether a line of pick-one cells fits its field (spec 2.4): measured, and never when it could not be measured. */
+export const cellsFit = (scrollWidth: number, clientWidth: number): boolean => clientWidth > 0 && scrollWidth <= clientWidth;
+/** A select of 2 to 5 choices in a window may be a line of cells; any other is the drop-down. */
+export const mayBeCells = (field: FieldSpec): boolean => field.type === "select" && field.choices.length >= 2 && field.choices.length <= 5;
+
+/**
+ * A select of 2 to 5 choices in a Button's window: the choices side by side, as wide as their words and growing to
+ * fill the line, the chosen one blurple. For the keyboard it is a radio group: one stop, the arrows move. If they do
+ * not fit the line at the window's real width (measured before it paints, and again when the width changes), or it
+ * cannot be measured, it is the drop-down. No grammar: a page cannot ask for one or the other.
+ */
+function Choices({ field, id, labelId, value, busy, set }: { field: FieldSpec; id: string; labelId: string; value: string; busy: boolean; set: (next: string) => void }) {
+  const measure = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const line = measure.current;
+    if (!line) { setFits(false); return; }
+    const check = () => setFits(cellsFit(line.scrollWidth, line.clientWidth));
+    check();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(check);
+    observer.observe(line);
+    return () => observer.disconnect();
+  }, [field.choices.length]);
+  const choices = field.choices.map(choice => ({ value: String(choice.value), label: choice.label }));
+  return <>
+    {/* The line as it would be drawn, out of sight, to measure. */}
+    <div ref={measure} className="dash-cells is-measure" aria-hidden="true">{choices.map(choice => <span key={choice.value} className="dash-cell">{choice.label}</span>)}</div>
+    {fits
+      ? <div role="radiogroup" aria-labelledby={labelId} className="dash-cells">
+        {choices.map(choice => <label key={choice.value} className={cn("dash-cell", choice.value === value && "is-on")}>
+          <input type="radio" id={choice.value === value ? id : undefined} name={id} value={choice.value} checked={choice.value === value} aria-disabled={busy || undefined}
+            onChange={() => { if (!busy) set(choice.value); }} />
+          <span>{choice.label}</span>
+        </label>)}
+      </div>
+      : <DashSelect id={id} value={value} disabled={busy} onChange={set} choices={choices} size="window" />}
+  </>;
+}
+
+/** A text field's count, once it is within 20 of its most: "480/500". */
+function Count({ text, max, locale }: { text: string; max: number; locale: string }) {
+  const count = [...text].length;
+  if (count < max - 20) return null;
+  const number = new Intl.NumberFormat(locale);
+  return <span className={cn("dash-count", count > max && "is-over")}>{number.format(count)}/{number.format(max)}</span>;
+}
+
+/**
+ * The fields of a Button's window (spec 2.4 and 14.6): a label over each, the red star on a must, the line of what is
+ * wrong 4px under it. A switch is Discord's switch row (its words left, the switch right, the whole row to press). A
+ * select of a few is a line of cells when it fits. Enter in a one-line field presses the action. While the call runs
+ * the fields keep their look and stop taking changes.
+ */
+function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
+  fields: readonly FieldSpec[]; base: string; values: Readonly<Record<string, string | boolean>>; problems: Readonly<Record<string, string>>; busy: boolean;
+  set: (name: string, next: string | boolean) => void; onEnter: () => void;
+}) {
+  const { locale } = usePageHost();
+  return <div className="dash-modal-form">
+    {fields.map((field, index) => {
+      const id = `${base}-${field.name}`, labelId = `${id}-label`;
+      const value = values[field.name] ?? field.initial;
+      const problem = problems[field.name], problemId = `${base}-problem-${index}`;
+      const state = { readOnly: busy, "aria-required": field.required || undefined, "aria-invalid": problem ? true : undefined, "aria-describedby": problem ? problemId : undefined } as const;
+      if (field.type === "boolean") return <label key={field.name} className="dash-field dash-switch-row">
+        <span className="dash-switch-words">{field.label}</span>
+        <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} aria-disabled={busy || undefined} onChange={event => { if (!busy) set(field.name, event.target.checked); }} />
+      </label>;
+      const text = String(value);
+      const counted = field.type === "text" && field.max !== undefined;
+      return <div key={field.name} className={cn("dash-field", field.required && "is-required")}>
+        <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
+        {field.type === "select"
+          ? mayBeCells(field)
+            ? <Choices field={field} id={id} labelId={labelId} value={text} busy={busy} set={next => set(field.name, next)} />
+            : <DashSelect id={id} value={text} required={field.required} disabled={busy} onChange={next => set(field.name, next)} size="window"
+              choices={field.choices.map(choice => ({ value: String(choice.value), label: choice.label }))} />
+          : field.type === "text" && field.multiline
+            ? <textarea id={id} className="dash-input" value={text} maxLength={field.max} {...state} onChange={event => set(field.name, event.target.value)} />
+            : <input id={id} className="dash-input" type={field.type === "number" ? "number" : "text"} step={field.type === "number" ? "any" : undefined}
+              min={field.type === "number" ? field.min : undefined} max={field.type === "number" ? field.max : undefined} maxLength={field.type === "text" ? field.max : undefined}
+              value={text} {...state} onChange={event => set(field.name, event.target.value)}
+              onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); onEnter(); } }} />}
+        {problem || counted ? <div className="dash-field-under">
+          {problem ? <p id={problemId} className="dash-error">{problem}</p> : <span />}
+          {counted ? <Count text={text} max={field.max!} locale={locale} /> : null}
+        </div> : null}
+      </div>;
+    })}
+  </div>;
+}
+
+/** Whether a part of a Button's window has its data: loading (a grey line of its height), failed (nothing), or in. */
+function partState(node: PageNode, states: ReadonlyMap<number, DataState>): "loading" | "failed" | "ready" {
+  const indexes = dataIndexes(node);
+  if (indexes.some(index => states.get(index)?.status === "error")) return "failed";
+  return indexes.some(index => states.get(index)?.status !== "ready") ? "loading" : "ready";
+}
+
+/**
+ * The parts of a Button's window by kind (spec 2.4): its `<Text title>`, its other Texts in the order written, its
+ * Persons. The order on screen is by kind, whatever order they were written in.
+ */
+export function windowParts(node: PageNode | undefined) {
+  const kids = kidsOf(node);
+  const titled = kids.find(kid => kid.t === "Text" && kid.p?.title !== undefined);
+  return { titled, texts: kids.filter(kid => kid.t === "Text" && kid !== titled), people: kids.filter(kid => kid.t === "Person"), fields: kids.filter(kid => kid.t === "Field") };
+}
+
+/**
+ * A Button's window (kit 2, spec 2.4), all but the dialog around it. Top to bottom: the title (its `<Text title>`,
+ * else the button's label), the `confirm` sentence, the other Texts in the order written, any Person, the Fields,
+ * then Cancel and the label. A child's data is asked for as the window opens; while a title's loads, or if it fails,
+ * the title is the label, and the action button is on all the while. A press that did not work says so over the
+ * buttons, and the fields keep what was typed.
+ */
+export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
+  node?: PageNode; at: PageResolver; args: Record<string, unknown>; label: string; busy: boolean;
+  run: (args: Record<string, unknown>) => Promise<CallResult | null>; onDone: () => void;
+}) {
+  const host = usePageHost();
+  const { t, locale } = host;
+  const { titled, texts, people, fields: fieldNodes } = windowParts(node);
+  const indexes = [...new Set([titled, ...texts, ...people, ...fieldNodes].flatMap(kid => (kid ? dataIndexes(kid) : [])))].sort((a, b) => a - b);
+  const { states } = host.useData(indexes, useFetchRow());
+  const data: unknown[] = [];
+  for (const [index, state] of states) if (state.status === "ready") data[index] = state.value;
+  const here: PageResolver = { ...at, data, config: host.config };
+  // The fields as the window opened: their `when` reads the row or a setting, which a window does not change.
+  const [fields] = useState(() => (node ? fieldsOf(node, here) : []));
+  const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries(fields.map(field => [field.name, field.initial])));
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const base = useId();
+  const set = (name: string, next: string | boolean) => {
+    setValues(old => ({ ...old, [name]: next }));
+    setProblems(old => (old[name] ? Object.fromEntries(Object.entries(old).filter(([key]) => key !== name)) : old));
+  };
+  const send = () => {
+    if (busy) return;
+    const found: Record<string, string> = {};
+    for (const field of fields) {
+      const input = document.getElementById(`${base}-${field.name}`);
+      const wrong = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput);
+      if (wrong) found[field.name] = wrong;
+    }
+    setProblems(found);
+    const first = fields.find(field => found[field.name]);
+    if (first) { document.getElementById(`${base}-${first.name}`)?.focus(); return; }
+    setProblem(null);
+    void run(windowArgs(fields, values, args)).then(result => {
+      if (result?.outcome === "ok") onDone();
+      else if (result) setProblem(problemOf(result, host));
+    });
+  };
+  const words = (value: PageValue) => formatPageValue(resolveValue(value, here), undefined, locale);
+  // The title: its words and values, each value in a box of its own direction, once its data is in. Else the label.
+  const title = titled && partState(titled, states) === "ready"
+    ? (titled.c ?? []).map((child, index) => (isPageNode(child) ? null : "lit" in child ? <span key={index}>{words(child)}</span> : <bdi key={index}>{words(child)}</bdi>))
+    : label;
+  const shows = (kid: PageNode) => kid.p?.when === undefined || "args" in kid.p.when || isSomething(resolveValue(kid.p.when, here));
+  const body = <>
+    {texts.filter(shows).map((kid, index) => {
+      const state = partState(kid, states);
+      if (state === "failed") return null;
+      if (state === "loading") return <span key={index} className="dash-skel dash-modal-skel" style={{ width: 240, height: 20 }} />;
+      const p = resolveProps(kid, here);
+      const format = typeof p.format === "string" ? p.format as Parameters<typeof formatPageValue>[1] : undefined;
+      const line = (kid.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, here), format, locale))).join("");
+      const tone = p.tone === "success" || p.tone === "warning" || p.tone === "danger" ? p.tone : undefined;
+      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{line}</p>;
+    })}
+    {people.filter(shows).map((kid, index) => {
+      const state = partState(kid, states);
+      if (state === "failed") return null;
+      if (state === "loading") return <span key={index} className="dash-skel dash-modal-person" style={{ width: 160, height: 32 }} />;
+      const p = resolveProps(kid, here);
+      return <div key={index} className="dash-modal-person"><PersonView name={p.name} avatar={p.avatar} detail={p.detail} time={kid.p?.time ? p.time ?? null : undefined} /></div>;
+    })}
+    {fields.length ? <WindowFields fields={fields} base={base} values={values} problems={problems} busy={busy} set={set} onEnter={send} /> : null}
+  </>;
+  return { title, body, problem, send, first: () => (fields[0] ? document.getElementById(`${base}-${fields[0].name}`) : null) };
+}
+
+function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }: {
+  node?: PageNode; at: PageResolver; label: string; args: Record<string, unknown>; confirm: string; tone: "default" | "danger";
+  action: ReturnType<typeof useAction>; onClose: () => void;
+}) {
+  const { t } = usePageHost();
+  const window = useButtonWindow({ node, at, args, label, busy: action.busy, run: action.run, onDone: onClose });
+  return <ConfirmWindow title={window.title} text={confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={label} cancel={t("Cancel")} close={t("Close window")}
+    tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={onClose} />;
+}
+
 /**
  * `place` is where the form sits: by itself on the page it is its own card, in a section's card it lies flush, and
- * in a list row or table cell it is bare, with its fields and its button on one line.
+ * in a list row or table cell it is bare, with its fields and its button on one line. The bot's no shows under its
+ * button, and the values stay.
  */
 export function FormBlock({ node, at, props, place = "page" }: { node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: Place }) {
-  const { t } = usePageHost();
+  const host = usePageHost();
+  const { t } = host;
   const fields = fieldsOf(node, at);
   const initial = Object.fromEntries(fields.map(field => [field.name, field.initial]));
   const [values, setValues] = useState<Record<string, string | boolean>>(initial);
   /** What is wrong with each field, by its name. Filled when the form is sent, cleared for a field as it changes. */
   const [problems, setProblems] = useState<Record<string, string>>({});
+  const [refused, setRefused] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const method = typeof props.action === "string" ? props.action : "";
   const action = useAction(method);
@@ -219,8 +550,12 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const submitLabel = typeof props.submit === "string" && props.submit ? props.submit : t("Submit");
   const confirm = typeof props.confirm === "string" && props.confirm ? props.confirm : undefined;
   const run = async () => {
+    setRefused(null);
+    const result = await action.run(formArgs(fields, values, props.args));
     // The values stay if the call fails, so nothing typed is lost.
-    if (await action.run(formArgs(fields, values, props.args))) setValues(initial);
+    if (result?.outcome === "ok") setValues(initial);
+    else if (result?.outcome === "refused") setRefused(result.words);
+    else toastProblem(problemOf(result, host));
   };
   // In a row, one short field says what it is inside itself, as a field in a Discord list row does. Its label stays
   // for screen readers. Several fields in a row get small labels over them, and the button drops to their line.
@@ -270,9 +605,10 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       </div>;
     })}
     {/* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */}
-    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" && GREY, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
       <Words busy={action.busy}>{submitLabel}</Words>
     </Button>
+    {refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().finally(() => setAsking(false))} /> : null}
   </form>;
 }

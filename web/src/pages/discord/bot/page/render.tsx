@@ -1,15 +1,15 @@
-import { createContext, Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { ChevronDown, CircleAlert, Inbox, RefreshCw } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import { CircleAlert, Inbox, RefreshCw } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ActionButton, BTN, FormBlock, GREY } from "./actions";
+import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
-import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
+import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, type DataState, type PageHost } from "./host";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 
@@ -53,7 +53,7 @@ function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
 /** A node that reads data: our skeleton until it is in, an inline error if a fetch failed, else the node. */
 function Bound({ node, scope, indexes }: { node: PageNode; scope: Scope; indexes: number[] }) {
   const host = usePageHost();
-  const { states, retry } = host.useData(indexes);
+  const { states, retry } = host.useData(indexes, useFetchRow());
   const failed = indexes.map(index => states.get(index)).find((state): state is Extract<DataState, { status: "error" }> => state?.status === "error");
   if (failed) return <DataError node={node} error={failed.error} retry={retry} />;
   if (indexes.some(index => states.get(index)?.status !== "ready")) return <Loading node={node} />;
@@ -150,28 +150,13 @@ function Loading({ node }: { node: PageNode }) {
   }
 }
 
-/**
- * What the bot said about a block that couldn't load, and the run it was: for the bot's owner, one layer down. Closed,
- * it is the word "Details" under the sentence and its button. Open, the line shows whole, to read and to copy.
- */
-function ErrorDetails({ text }: { text: string }) {
-  const { t } = usePageHost();
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return <div className="dash-details">
-    <button type="button" className="dash-details-toggle dash-focus" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-      {t("Details")}<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-180")} />
-    </button>
-    <p id={id} hidden={!open} className="dash-details-text">{text}</p>
-  </div>;
-}
-
 function DataError({ node, error, retry }: { node: PageNode; error: { status: number; code: string; message: string; runId?: string; retryAfterMs?: number }; retry: () => void }) {
   const host = usePageHost();
   const { t } = host;
   const place = useContext(PlaceContext);
   const text = errorHeadline(error, t);
-  const detail = host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
+  // The owner's detail is for a crash. A refusal's words are the sentence itself.
+  const detail = refusalOf(error) === null && host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
   // Sized by where it sits, like every dashboard button: 36px on a page or in a card, 32px in a row.
   const size = place === "row" ? "sm" : "default";
   const again = isVersionChanged(error) && host.reload ? <Button type="button" size={size} variant="grey" className={cn(BTN, GREY)} onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
@@ -338,7 +323,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Field": return null; // Only inside a Form (FormBlock draws it).
     case "Button": {
       if (typeof props.action !== "string") return null;
-      return <ActionButton method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
+      return <ActionButton node={node} at={at} method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
         confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} />;
     }
     case "Tabs": return <TabsBlock tabs={kidsOf(node).filter(child => child.t === "Tab")} scope={scope} at={at} />;
