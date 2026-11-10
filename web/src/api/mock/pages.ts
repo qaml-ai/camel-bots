@@ -44,6 +44,9 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
 const books = { live: fresh(false), preview: fresh(true) };
 const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
 
+/** What the server tells a tab from before kits on a page that needs one: an ordinary Text, as the compiler writes one. */
+const RELOAD_LINE: PageNode = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
+
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const SETTINGS_ONLY: PageTree = {
   v: 1, id: "index", title: { lit: "Settings" }, access: "guildAdmin", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-generated",
@@ -139,12 +142,18 @@ export const mockPages = {
     return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
-  page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
+  /**
+   * `knowsKits`: the tab says which kit it draws, as every page request of this build does (`kit=2`). One that does not
+   * is from before kits, and a page that needs a newer kit starts with the server's line asking it to reload
+   * (src/api/page-routes.ts, `RELOAD_LINE`).
+   */
+  page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner", knowsKits = false): BotPageView {
     checkDraft(scope.preview);
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);
     // As the server does: a page this person may not open answers as one that isn't there.
-    const tree = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
-    if (!found || !tree) throw new ApiError(404, "not_found", "That page isn't here anymore.");
+    const pruned = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
+    if (!found || !pruned) throw new ApiError(404, "not_found", "That page isn't here anymore.");
+    const tree = !knowsKits && (pruned.kit ?? 1) > 1 ? { ...pruned, root: { ...pruned.root, c: [RELOAD_LINE, ...(pruned.root.c ?? [])] } } : pruned;
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
       // The checker's warning is about a page somebody wrote: the generated Settings page has none.

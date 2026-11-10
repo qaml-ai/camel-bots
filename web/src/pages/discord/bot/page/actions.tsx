@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
+import { toast } from "sonner";
 import { isPageNode, resolveProps, type PageNode, type PageResolver } from "@shared/pages";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
@@ -7,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { DashSelect } from "./dash-select";
 import { plain } from "./format";
-import { usePageHost } from "./host";
+import { errorHeadline, usePageHost } from "./host";
 
 /**
  * Button and Form (docs/design/pages.md §1): they call a method; every click carries a call id made here. Their look
@@ -29,9 +30,11 @@ function useAction(method: string) {
     setBusy(true);
     id.current ??= newCallId();
     try {
-      const outcome = await host.call(method, args, id.current);
-      if (outcome !== "unknown") id.current = null;
-      return outcome === "ok";
+      const result = await host.call(method, args, id.current);
+      if (result.outcome !== "unknown") id.current = null;
+      if (result.outcome === "refused") toast.error(result.words);
+      else if (result.outcome !== "ok") toast.error(errorHeadline(result.error, host.t, "do"), { description: host.isOwner && result.error.message ? result.error.message : undefined });
+      return result.outcome === "ok";
     } finally {
       setBusy(false);
     }
