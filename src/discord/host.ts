@@ -130,6 +130,8 @@ export interface DiscordHostOptions {
   /** What the running version's manifest declares: `channels` (threads and channels) and `history` (fetchMessages). */
   capabilities?: Partial<Record<Capability, boolean>>;
   publicConsent?: PublicConsent;
+  /** The released metadata says its public link is on and not blocked: it could gain a server during this event. */
+  publicLinkOn?: boolean;
   /** The names of the running version's modals, which its buttons may open (unknown: not checked before Discord). */
   modals?: string[];
   /** The node's cap on the threads, channels and roles a bot makes (MANAGE_LIMITS.createsPerWindow by default). */
@@ -347,6 +349,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #maxActions: number;
   readonly #threads: ThreadMap | null;
   readonly #publicConsent: PublicConsent | undefined;
+  readonly #publicLinkOn: boolean;
   readonly #capabilities: Partial<Record<Capability, boolean>>;
   readonly #modals: ReadonlySet<string> | undefined;
   readonly #createLimiter: SendLimiter;
@@ -418,6 +421,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#threads = options.threads ?? null;
     this.#capabilities = options.capabilities ?? {};
     this.#publicConsent = options.publicConsent;
+    this.#publicLinkOn = options.publicLinkOn === true;
     this.#modals = options.modals && new Set(options.modals);
     this.#createLimiter = options.createLimiter ?? createLimiter();
     this.#deadline = eventEnd;
@@ -451,27 +455,28 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async requirePublicChannelCapability(capability: string | string[], channel: Snowflake): Promise<void> {
+    if (this.#ownApp) return;
     if (channel === this.#event.channel ? !await hasPublicServers(this.#publicConsent) : !await this.#publicTargets()) return;
     await this.requirePublicCapability(capability, await this.#guildOf(channel));
   }
 
   hasPublicServers(): Promise<boolean> { return hasPublicServers(this.#publicConsent); }
 
-  /** Persisted bindings can change mid-event; the memory directory can answer without a query. */
+  /** Only a shared-app bot with a live link or other servers can gain an other-server target mid-event. */
   async #publicTargets(): Promise<boolean> {
-    return !!this.#directory.publicServer || await hasPublicServers(this.#publicConsent) || (await this.#directory.publicGuilds(this.#bot)).length > 0;
+    return !this.#ownApp && (this.#publicLinkOn || await hasPublicServers(this.#publicConsent));
   }
 
-  readonly #otherGuilds = new Map<string, Promise<boolean>>();
+  readonly #otherGuilds = new Set<string>();
   async #otherGuild(guild: string): Promise<boolean> {
+    if (!await this.#publicTargets()) return false;
     if (await publicPermissions(this.#publicConsent, guild) !== undefined) return true;
     if (guild === this.#event.guild) return false;
-    let read = this.#otherGuilds.get(guild);
-    if (!read) {
-      read = this.#directory.publicServer?.(this.#bot, guild) ?? this.#directory.publicGuilds(this.#bot).then(guilds => guilds.includes(guild));
-      this.#otherGuilds.set(guild, read);
-    }
-    return read;
+    if (this.#otherGuilds.has(guild)) return true;
+    const other = await (this.#directory.publicServer?.(this.#bot, guild) ?? this.#directory.publicGuilds(this.#bot).then(guilds => guilds.includes(guild)));
+    // A negative answer can change during the event when someone adds the bot through its link.
+    if (other) this.#otherGuilds.add(guild);
+    return other;
   }
 
   /** Other servers can only be reached from their own event (including a scoped schedule). */
@@ -1042,11 +1047,11 @@ export class DiscordBotHost implements DiscordHost {
   // bot's message (all share the app's user), and DMs only to members of the bot's servers. Each is in the ledger
   // (discord_actions) and the bot's logs, and a delete in the server's audit log with its reason.
 
-  /** The server a channel of the bot's is in (the event's, one it made, or Discord's answer), or null for a DM. */
+  /** The server a channel is in: use the event and directory before asking Discord, or null for a DM. */
   async #guildOf(channel: Snowflake): Promise<Snowflake | null> {
     if (channel === this.#event.channel) return this.#event.guild;
-    const made = await this.#directory.createdChannel(this.#bot, channel);
-    if (made) return made.guild;
+    const known = await this.#directory.channelGuild(this.#bot, channel);
+    if (known) return known;
     const raw = await this.#call("View Channel", null, () => this.#rawChannel(channel));
     return raw.guild_id ?? null;
   }

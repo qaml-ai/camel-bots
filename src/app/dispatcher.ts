@@ -501,7 +501,8 @@ export class Dispatcher {
   async pageMember(event: PageEvent, manifest: BotManifest, user: string): Promise<string | null> {
     if (event.call.preview) return Object.values(PREVIEW_PEOPLE).find(person => person.id === user)?.name ?? null;
     const clock = new EventClock({ wallMs: 10_000 });
-    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, (await this.options.versions.releasedMetadata(event.bot))?.hasOtherServers === true);
+    const metadata = await this.options.versions.releasedMetadata(event.bot);
+    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true);
     return (await host.fetchMember(event.guild, user))?.name ?? null;
   }
 
@@ -697,7 +698,7 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number, hasOtherServers = false): Promise<{ host: DiscordBotHost; shared: boolean }> {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number, hasOtherServers = false, publicLinkOn = false): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
     const profile = await directory.bot(event.bot);
     const app = profile?.app;
@@ -718,7 +719,7 @@ export class Dispatcher {
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, publicConsent: hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
@@ -899,7 +900,7 @@ export class Dispatcher {
       mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || backlog.backlog < BACKLOGGED),
     });
     const moderationWaitMs = () => moderationWaitAllowed(backlog.backlog, backlog.waitingIn("background"));
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true);
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again. One whose
     // handler failed on the platform's side (the sandbox or host, its writes not saved by us, Postgres refusing a host

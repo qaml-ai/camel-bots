@@ -162,6 +162,8 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   allChannelGuilds(bot: string): Promise<Snowflake[]>;
   /** Whether `channel` is one of the bot's channels by name (a guild's every channel, ALL_CHANNELS, isn't asked here: see `allChannelGuilds`). */
   isBoundChannel(bot: string, channel: Snowflake): Promise<boolean>;
+  /** A channel's known server, from saved channel details, bindings or channels the bot made; no Discord lookup. */
+  channelGuild(bot: string, channel: Snowflake): Promise<Snowflake | null>;
   /** The manifest of the bot's released version, or null when it has none. */
   manifest(bot: string): Promise<BotManifest | null>;
   /**
@@ -179,10 +181,10 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   publicServer?(bot: string, guild: Snowflake): Promise<boolean>;
   /**
    * Which bot sent a message (the shared app has one Discord user, so this is the only way to tell), and its chain
-   * depth (1 by default; hear-bots.ts). An omitted origin keeps this bot's conversation origin; null resets it.
+   * depth (1 by default; hear-bots.ts). The host supplies budget origins explicitly; omitted or null means none.
    */
   recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number, originGuild?: Snowflake | null): Promise<void>;
-  /** The other-server budget origin of a reply's message, or the bot's latest message in this DM. */
+  /** The other-server budget origin of a reply to this bot, falling back to its latest message in this DM. */
   sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null>;
   sentBy(channel: Snowflake, message: Snowflake): Promise<string | null>;
   /** Which bot sent a message and its chain depth, or null. */
@@ -522,6 +524,15 @@ export class MemoryBotDirectory implements BotDirectory {
     return false;
   }
 
+  async channelGuild(bot: string, channel: Snowflake): Promise<Snowflake | null> {
+    for (const [guild, bots] of this.#bindings) {
+      const bound = bots.get(bot);
+      if (bound !== undefined && bound !== ALL_CHANNELS && bound.includes(channel)) return guild;
+    }
+    const made = await this.createdChannel(bot, channel);
+    return made && (made.kind === "channel" || made.kind === "thread") ? made.guild : null;
+  }
+
   async manifest(bot: string) {
     return this.#manifests.get(bot) ?? null;
   }
@@ -558,7 +569,6 @@ export class MemoryBotDirectory implements BotDirectory {
 
   async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1, originGuild?: Snowflake | null): Promise<void> {
     if (this.#sent.has(`${channel}/${message}`)) return;
-    originGuild = originGuild === undefined ? await this.sentOrigin(bot, channel) : originGuild;
     this.#sent.set(`${channel}/${message}`, bot);
     this.#sentAt.set(`${channel}/${message}`, Date.now());
     if (originGuild) this.#origins.set(`${channel}/${message}`, originGuild);
@@ -573,8 +583,9 @@ export class MemoryBotDirectory implements BotDirectory {
   }
 
   async sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null> {
-    const key = message ? `${channel}/${message}` : [...this.#sent].reverse().find(([key, sender]) => key.startsWith(`${channel}/`) && sender === bot)?.[0];
-    return key && this.#sent.get(key) === bot ? this.#origins.get(key) ?? null : null;
+    const reply = message && this.#sent.get(`${channel}/${message}`) === bot ? `${channel}/${message}` : undefined;
+    const key = reply ?? [...this.#sent].reverse().find(([key, sender]) => key.startsWith(`${channel}/`) && sender === bot)?.[0];
+    return key ? this.#origins.get(key) ?? null : null;
   }
 
   async sent(channel: Snowflake, message: Snowflake) {

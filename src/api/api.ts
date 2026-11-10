@@ -373,6 +373,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const guild = new URL(request.url).searchParams.get("guild");
       if (guild && !/^\d{15,21}$/.test(guild)) throw badRequest("Pick a server from Discord.");
       const query = new URL(request.url).searchParams;
+      // A page token posted elsewhere must still take the person through the public page.
+      if (query.has("t") && request.headers.has("sec-fetch-site") && request.headers.get("sec-fetch-site") !== "same-origin") {
+        return new Response(null, { status: 302, headers: { location: `/b/${params.code}`, "cache-control": "no-store" } });
+      }
       const confirmed = query.get("confirmed"), token = confirmed ?? query.get("t");
       let claim: UseClaim;
       if (token) {

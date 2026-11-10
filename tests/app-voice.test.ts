@@ -1327,6 +1327,17 @@ test("round 4: manager removals and guild removal end live voice sessions", { sk
   });
 });
 
+test("final fixes: removing a bot or leaving its app ends the live voice session", { skip, timeout: 90_000 }, async t => {
+  for (const mode of ["removeBot", "leaveApp"] as const) await t.test(mode, async () => {
+    const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
+    const session = (await w.calls())[0].session;
+    assert.deepEqual(await w.b.directory[mode]("mochi"), [GUILD]);
+    assert.deepEqual(await w.calls(), []);
+    assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
+    await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  });
+});
+
 test("round 4: joining an existing voice call records the requested agent", { skip, timeout: 60_000 }, async () => {
   const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
   const response = await fetch(`${w.a.url}/internal/voice`, { method: "POST", headers: { "content-type": "application/json", "x-camel-internal": "test-secret" },

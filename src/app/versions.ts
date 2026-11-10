@@ -33,6 +33,7 @@ export type VersionMetadata = Pick<BotVersion, "version" | "handlers"> & {
   storage?: "bot" | "server";
   hasMigrations?: true;
   hasOtherServers?: true;
+  publicLinkOn?: true;
   publicBlocked?: true;
 };
 
@@ -54,6 +55,7 @@ export class Versions {
     const { rows } = await this.db.query(`select v.version, v.handlers, v.manifest ->> 'storage' as storage,
       (v.manifest ? 'migrations' or v.manifest ? 'sharedMigrations') as has_migrations,
       exists (select 1 from bot_public_servers s where s.bot = r.bot) as has_other_servers,
+      exists (select 1 from bot_public_links l where l.bot = r.bot and l."on" and l.blocked_at is null) as public_link_on,
       exists (select 1 from bot_public_links l where l.bot = r.bot and l.blocked_at is not null) as public_blocked from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
     return rows[0] ? {
@@ -62,6 +64,7 @@ export class Versions {
       ...(rows[0].storage === "bot" || rows[0].storage === "server" ? { storage: rows[0].storage } : {}),
       ...(rows[0].public_blocked ? { publicBlocked: true as const } : {}),
       ...(rows[0].has_other_servers ? { hasOtherServers: true as const } : {}),
+      ...(rows[0].public_link_on ? { publicLinkOn: true as const } : {}),
       ...(rows[0].has_migrations ? { hasMigrations: true as const } : {}),
     } : null;
   }

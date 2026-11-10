@@ -158,7 +158,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async leaveApp(bot: string): Promise<Snowflake[]> {
-    return transaction(this.#db, async (sql) => {
+    const guilds = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
@@ -166,6 +166,9 @@ export class PgBotDirectory implements BotDirectory {
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       return rows.map((r) => r.guild);
     });
+    invalidatePublicServers(this.#db, bot);
+    await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
+    return guilds;
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
@@ -192,7 +195,7 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async removeBot(bot: string): Promise<Snowflake[]> {
-    return transaction(this.#db, async (sql) => {
+    const guilds = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
       await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
@@ -200,6 +203,9 @@ export class PgBotDirectory implements BotDirectory {
       await queueGuilds(sql, rows.map((r) => r.guild));
       return rows.map((r) => r.guild);
     });
+    invalidatePublicServers(this.#db, bot);
+    await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
+    return guilds;
   }
 
   async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
@@ -237,6 +243,15 @@ export class PgBotDirectory implements BotDirectory {
   async isBoundChannel(bot: string, channel: Snowflake): Promise<boolean> {
     const { rowCount } = await this.#db.query("select 1 from discord_bindings where bot = $1 and $2 = any (channels) limit 1", [bot, channel]);
     return !!rowCount;
+  }
+
+  async channelGuild(bot: string, channel: Snowflake): Promise<Snowflake | null> {
+    const { rows: [row] } = await this.#db.query<{ guild: string | null }>(`select coalesce(
+      (select guild from bot_channels where channel = $2),
+      (select guild from discord_bindings where bot = $1 and $2 = any(channels) limit 1),
+      (select guild from discord_created where bot = $1 and channel = $2 and kind in ('channel', 'thread') and not deleted limit 1)
+    ) as guild`, [bot, channel]);
+    return row?.guild ?? null;
   }
 
   async manifest(bot: string): Promise<BotManifest | null> {
@@ -288,13 +303,16 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1, originGuild?: Snowflake | null): Promise<void> {
-    await this.#db.query(`insert into discord_sent (channel, message, bot, depth, origin_guild) values ($1, $2, $3, $4,
-      case when $6 then (select origin_guild from discord_sent where bot = $3 and channel = $1 order by sent_at desc, message desc limit 1) else $5::text end)
-      on conflict do nothing`, [channel, message, bot, depth === 1 ? null : depth, originGuild ?? null, originGuild === undefined]);
+    await this.#db.query(`insert into discord_sent (channel, message, bot, depth, origin_guild) values ($1, $2, $3, $4, $5)
+      on conflict do nothing`, [channel, message, bot, depth === 1 ? null : depth, originGuild ?? null]);
   }
 
   async sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null> {
-    const { rows: [row] } = await this.#db.query("select origin_guild from discord_sent where bot = $1 and channel = $2 and ($3::text is null or message = $3) order by sent_at desc, message desc limit 1", [bot, channel, message ?? null]);
+    if (message) {
+      const { rows: [reply] } = await this.#db.query("select origin_guild from discord_sent where bot = $1 and channel = $2 and message = $3", [bot, channel, message]);
+      if (reply) return reply.origin_guild;
+    }
+    const { rows: [row] } = await this.#db.query("select origin_guild from discord_sent where bot = $1 and channel = $2 order by sent_at desc, message desc limit 1", [bot, channel]);
     return row?.origin_guild ?? null;
   }
 
