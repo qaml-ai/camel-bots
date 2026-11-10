@@ -5,6 +5,12 @@
  * the bot's: nothing here changes a bot later. templates/lib/ is laid out as a bot's lib/ is, so a template's relative
  * imports are the same in both.
  *
+ * A module may also ship one dashboard page (docs/design/pages.md): templates/lib/<id>/page.tsx, which a bot has as
+ * ui/<id>.tsx (a bot's pages are flat files in ui/). `templateFiles` makes that move, and `templateModule` and
+ * `templateSource` are the one rule every reader of template paths follows (released.json, the changelog, the copies
+ * recorded for a bot, updates), so they cannot disagree. bot.ts exports `ui` only for a bot that has such a page: any
+ * other bot's files are exactly as they were before pages.
+ *
  * - `assembleTemplate(ids)`: a new bot's files from catalog entries (modules or combos).
  * - `addModules(files, ids)`: the files that add modules to a bot, never overwriting one that differs (each is a
  *   conflict), and the bot.ts lines to add (bot.ts itself is rewritten only when it is still as generated).
@@ -13,6 +19,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BUNDLE_LIMITS } from "../runtime/build.ts";
+import { PAGE_LIMITS } from "../shared/pages/tree.ts";
 
 /** What a templates/catalog/<id>.json holds: a module (lib/<id>/), or a combo of modules. */
 export interface CatalogEntry {
@@ -57,8 +64,11 @@ export interface Added {
   conflicts: string[];
   /** The modules added (needs included), in compose order. */
   added: string[];
-  /** bot.ts: rewritten (in `files`), or the lines the builder adds by hand. */
-  botTs: { rewritten: boolean; imports: string[]; compose: string[] };
+  /**
+   * bot.ts: rewritten (in `files`), or the lines the builder adds by hand. `ui`: an added module has a dashboard page,
+   * so a bot.ts changed by hand also needs the `ui` export (UI_EXPORT); the field is left out when none has.
+   */
+  botTs: { rewritten: boolean; imports: string[]; compose: string[]; ui?: true };
   /** NOTES.md lines about the added modules, to append. */
   notes: string;
   /**
@@ -74,6 +84,47 @@ export const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.u
 
 export const BOT_FILE = /\.(m?[tj]s|json|md)$/;
 
+/** A module's dashboard page under templates/lib/<id>/: the one .tsx a module may have, at its top level. */
+export const PAGE_SOURCE = "page.tsx";
+/** Where a bot has module `id`'s page. */
+export const pagePath = (id: string) => `ui/${id}.tsx`;
+// A page named as a module id is (templates/lib/core/compose.ts's ID). Any other file in ui/ is the bot's own page.
+const PAGE_PATH = /^ui\/([a-z][a-z0-9-]{0,15})\.tsx$/;
+const LIB_PATH = /^lib\/([^/]+)\/.+/;
+
+/**
+ * The module a bot's file would be a template of, by its path alone: lib/<id>/… or the page ui/<id>.tsx. Null for any
+ * other path (bot.ts, NOTES.md). The caller still checks the id is a module's: ui/shop.tsx in a bot with no shop module
+ * is the bot's own page.
+ */
+export function templateModule(path: string): string | null {
+  return (PAGE_PATH.exec(path) ?? LIB_PATH.exec(path))?.[1] ?? null;
+}
+
+/** Whether a bot path is where a module's dashboard page goes (ui/<id>.tsx). */
+export const isPagePath = (path: string) => PAGE_PATH.test(path);
+
+/**
+ * Whether a path can be a template file as a bot has it: what released.json, the changelog and a bot's recorded copies
+ * name. lib/<id>/page.tsx is not one: that is where the page lives under templates/, and a bot has it as ui/<id>.tsx.
+ */
+export function isTemplatePath(path: string): boolean {
+  const id = templateModule(path);
+  return id !== null && path !== `lib/${id}/${PAGE_SOURCE}`;
+}
+
+/** A bot's template file under templates/: lib/<id>/page.tsx for the page ui/<id>.tsx, and the same path otherwise. */
+export function templateSource(path: string): string {
+  const page = PAGE_PATH.exec(path);
+  return page ? `lib/${page[1]}/${PAGE_SOURCE}` : path;
+}
+
+/** Where a bot has a file of templates/lib/<id>/ (`within`: its path inside that folder), or null when bots do not get it. */
+export function botPath(id: string, within: string): string | null {
+  if (within === PAGE_SOURCE) return pagePath(id);
+  return BOT_FILE.test(posix.basename(within)) ? `lib/${id}/${within}` : null;
+}
+
 /** templates/catalog/<id>.json, one entry a file (each template owns its own), sorted by id. */
 export function readCatalog(dir = TEMPLATES): CatalogEntry[] {
   const folder = posix.join(dir, "catalog");
@@ -87,15 +138,16 @@ export const isOffered = (entry: CatalogEntry) => entry.offered !== false;
 /** The catalog as the builder sees it (use_template's list, create_bot's check): readCatalog's without the unoffered. */
 export const offeredCatalog = (dir = TEMPLATES): CatalogEntry[] => readCatalog(dir).filter(isOffered);
 
-/** A template's files (lib/<id>/…) as a bot has them, by path. */
+/** A template's files as a bot has them, by path: lib/<id>/…, and its page (page.tsx) as ui/<id>.tsx. */
 export function templateFiles(id: string, dir = TEMPLATES): Record<string, string> {
   const root = posix.join(dir, "lib", id);
   const files: Record<string, string> = {};
   const walk = (at: string) => {
     for (const name of readdirSync(posix.join(root, at)).sort()) {
       const path = at ? `${at}/${name}` : name;
-      if (statSync(posix.join(root, path)).isDirectory()) walk(path);
-      else if (BOT_FILE.test(name)) files[`lib/${id}/${path}`] = readFileSync(posix.join(root, path), "utf8");
+      if (statSync(posix.join(root, path)).isDirectory()) { walk(path); continue; }
+      const to = botPath(id, path);
+      if (to) files[to] = readFileSync(posix.join(root, path), "utf8");
     }
   };
   if (existsSync(root)) walk("");
@@ -159,12 +211,19 @@ export function importName(id: string): string {
 
 export const importLine = (id: string) => `import ${importName(id)} from "./lib/${id}/index.ts";`;
 
-/** bot.ts for these modules, in this order. */
-export function botTs(ids: readonly string[]): string {
+/** bot.ts's line that gives a bot its modules' page handlers (the data and methods their dashboard pages call). */
+export const UI_EXPORT = "export const ui = bot.ui satisfies Ui;";
+
+/**
+ * bot.ts for these modules, in this order. `ui`: one of them has a dashboard page, so bot.ts exports the page handlers
+ * too. Without it bot.ts is what it has always been: a bot with no page gets no `ui` export (even an empty one would
+ * change its manifest).
+ */
+export function botTs(ids: readonly string[], ui = false): string {
   return [
     "// This bot is put together from modules in lib/ (NOTES.md lists them; lib/core/README.md says how they work).",
     "// The bot's own features go in a module of their own, last in the list (lib/core/README.md, \"This bot's own code\").",
-    'import type { Bot, Manifest, Tools } from "camel-bots";',
+    `import type { Bot, Manifest, Tools${ui ? ", Ui" : ""} } from "camel-bots";`,
     'import { compose } from "./lib/core/index.ts";',
     ...ids.map(importLine),
     "",
@@ -173,9 +232,13 @@ export function botTs(ids: readonly string[]): string {
     "export const manifest = bot.manifest satisfies Manifest;",
     "export default bot.handlers satisfies Bot;",
     "export const tools = bot.tools satisfies Tools;",
+    ...(ui ? [UI_EXPORT] : []),
     "",
   ].join("\n");
 }
+
+/** Whether these bot files hold the page of one of these modules. */
+const hasPage = (files: Readonly<Record<string, string>>, ids: readonly string[]) => ids.some(id => Object.hasOwn(files, pagePath(id)));
 
 /** A module's own facts, from its default export (template code runs nothing at load but defineModule). */
 export async function moduleFacts(id: string, dir = TEMPLATES): Promise<ModuleFacts | null> {
@@ -258,7 +321,7 @@ export async function assembleTemplate(ids: readonly string[], options: { dir?: 
     Object.assign(files, own);
   }
   const order = modules.map(entry => entry.id);
-  files["bot.ts"] = botTs(order);
+  files["bot.ts"] = botTs(order, hasPage(files, order));
   files["NOTES.md"] = `# Notes\n\n${await modulesSection(modules, dir)}`;
   problems.push(...sizeProblems(files));
   return { files, modules: order, problems };
@@ -286,22 +349,28 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
   // gets the lines to add instead.
   const before = resolveModules(present.map(entry => entry.id), catalog).modules.map(entry => entry.id);
   const after = resolveModules([...before, ...added.map(entry => entry.id)], catalog).modules.map(entry => entry.id);
-  const rewritten = existing["bot.ts"] === botTs(before);
-  if (rewritten && added.length) files["bot.ts"] = botTs(after);
+  // A generated bot.ts exports `ui` once a module with a page is in it, and keeps the export from then on.
+  const exported = existing["bot.ts"] === botTs(before, true);
+  const rewritten = exported || existing["bot.ts"] === botTs(before);
+  const pages = added.some(entry => Object.hasOwn(templateFiles(entry.id, dir), pagePath(entry.id)));
+  if (rewritten && added.length) files["bot.ts"] = botTs(after, exported || pages);
   problems.push(...sizeProblems({ ...existing, ...files }));
   return {
     files, conflicts, added: added.map(entry => entry.id), problems,
     core: { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) },
-    botTs: { rewritten: rewritten && added.length > 0, imports: added.map(entry => importLine(entry.id)), compose: added.map(entry => importName(entry.id)) },
+    botTs: { rewritten: rewritten && added.length > 0, imports: added.map(entry => importLine(entry.id)), compose: added.map(entry => importName(entry.id)), ...(pages ? { ui: true as const } : {}) },
     notes: await notesFor(added, dir),
   };
 }
 
-/** What a bot's files break of camel-bots' limits (src/runtime/build.ts, BUNDLE_LIMITS). */
+/** What a bot's files break of camel-bots' limits (src/runtime/build.ts, BUNDLE_LIMITS; pages, PAGE_LIMITS.pages). */
 export function sizeProblems(files: Record<string, string>): string[] {
   const problems: string[] = [];
   const paths = Object.keys(files);
   if (paths.length > BUNDLE_LIMITS.files) problems.push(`${paths.length} files: a bot has ${BUNDLE_LIMITS.files} at most`);
+  // Every file in ui/ is a page to the page compiler (src/api/pages.ts), a module's or the bot's own.
+  const pages = paths.filter(path => path.startsWith("ui/")).sort();
+  if (pages.length > PAGE_LIMITS.pages) problems.push(`${pages.length} pages (${pages.join(", ")}): a bot has ${PAGE_LIMITS.pages} at most`);
   let total = 0;
   for (const path of paths) {
     const bytes = Buffer.byteLength(files[path]!);

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { posix } from "node:path";
-import { TEMPLATES } from "./assemble.ts";
+import { isTemplatePath, templateSource, TEMPLATES } from "./assemble.ts";
 
 export interface ChangelogEntry {
   version: number;
@@ -35,11 +35,12 @@ export function readChangelog(dir = TEMPLATES): Changelog {
     // released.json); the newest entry must name files that exist, so a typo is still caught.
     const newest = entry === changelog.entries.at(-1);
     for (const path of entry.files) {
-      if (typeof path !== "string" || !path.startsWith("lib/") || posix.normalize(path) !== path || path.includes("\\")) {
-        throw problem(`file must be a bot-relative lib/ path: ${JSON.stringify(path)}`);
+      // Paths are a bot's, as in released.json: a module's page is ui/<id>.tsx there and lib/<id>/page.tsx here.
+      if (typeof path !== "string" || !isTemplatePath(path) || posix.normalize(path) !== path || path.includes("\\")) {
+        throw problem(`file must be a bot-relative lib/ path, or a module's page (ui/<id>.tsx): ${JSON.stringify(path)}`);
       }
       if (!newest) continue;
-      const file = posix.join(dir, path);
+      const file = posix.join(dir, templateSource(path));
       if (!existsSync(file) || !statSync(file).isFile()) throw problem(`file does not exist: ${path}`);
     }
   }

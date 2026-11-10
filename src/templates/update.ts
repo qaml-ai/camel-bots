@@ -5,7 +5,7 @@ import type { Drafts } from "../api/drafts.ts";
 import type { BotWorkers } from "../api/bot-workers.ts";
 import { ApiError, notFound } from "../api/http.ts";
 import type { Versions } from "../app/versions.ts";
-import { readCatalog, templateFiles, TEMPLATES, type CatalogEntry } from "./assemble.ts";
+import { isPagePath, readCatalog, templateFiles, templateModule, TEMPLATES, type CatalogEntry } from "./assemble.ts";
 import { readChangelog, type Changelog, type ChangelogEntry } from "./changelog.ts";
 import { fileHash, readCopies, recordCopies, type TemplateCopy } from "./record.ts";
 import { readReleased, releasedMatch, latestOf } from "./released.ts";
@@ -49,6 +49,8 @@ export function planUpdate(input: PlanInput): UpdatePlan {
   // A dependency absent from the bot is not added here: that would require changing bot.ts too.
   const modules = new Set(["core", ...catalog.filter(entry => entry.kind === "module" && Object.hasOwn(sources, `lib/${entry.id}/index.ts`)).map(entry => entry.id)]);
   const belongs = (path: string) => path.startsWith("lib/") && modules.has(path.split("/")[1]);
+  // The page of a module the bot has (ui/<id>.tsx): planned by rules of its own, below, and by none of `belongs`'s.
+  const isPage = (path: string) => isPagePath(path) && modules.has(templateModule(path)!);
   const records = new Map((input.records ?? []).map(record => [record.path, record]));
   const paths = Object.keys(latest).filter(belongs).sort();
   const unknownBase = paths.some(path => Object.hasOwn(sources, path) && !records.has(path)
@@ -94,8 +96,26 @@ export function planUpdate(input: PlanInput): UpdatePlan {
     if ((action === "edited" || action === "deleted") && released.versions[baseVersion]?.[path] === fileHash(after)) continue;
     result.files.push({ path, action, baseVersion, ...(before !== undefined ? { before } : {}), after });
   }
+  // A module's dashboard page (ui/<id>.tsx) is the owner's to change, more than any other template file, and it is
+  // looser than code: a page only calls its module's page handlers by name, and those names are add-only
+  // (templates/README.md). So a page never blocks and is never restored: the copy the bot got, untouched, moves with
+  // the rest; one the owner edited, wrote themselves or deleted is left exactly as it is. A page the bot never had is
+  // not added either: bot.ts would have to export `ui` for it, and bot.ts is not an update's to change.
+  // (Pages sort after every lib/ path, so `files` stays in path order.)
+  for (const path of [...new Set([...Object.keys(latest), ...onceReleased])].filter(isPage).sort()) {
+    const before = sources[path], after = latest[path];
+    if (before === undefined || before === after) continue;
+    const record = records.get(path);
+    const matches = releasedMatch(released, path, before).versions;
+    const copied = record !== undefined && fileHash(before) === record.hash;
+    if (!matches.length && !copied) continue;
+    const baseVersion = matches.length ? Math.max(...matches) : record!.version;
+    result.files.push({ path, action: after === undefined ? "removed" : "update", baseVersion, before, ...(after !== undefined ? { after } : {}) });
+  }
   const byPath = new Map(result.files.map(file => [file.path, file]));
   result.pending = changelog.entries.filter(entry => entry.files.some(path => {
+    // A fix to a page is pending only for a bot whose copy of the page moves.
+    if (isPage(path)) return byPath.get(path)?.after !== undefined && byPath.get(path)!.baseVersion < entry.version;
     if (!belongs(path) || !Object.hasOwn(latest, path)) return false;
     const file = byPath.get(path);
     return file?.action === "add" || (bases.get(path) ?? file?.baseVersion ?? result.fromTemplates) < entry.version;

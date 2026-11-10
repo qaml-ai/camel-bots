@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { posix } from "node:path";
-import { TEMPLATES } from "./assemble.ts";
+import { isTemplatePath, TEMPLATES } from "./assemble.ts";
 import { templatesVersion, type Changelog, type ChangelogEntry } from "./changelog.ts";
 import { fileHash } from "./record.ts";
 
@@ -26,8 +26,8 @@ export function readReleased(dir = TEMPLATES): Released {
     const files = released.versions[version];
     if (!isObject(files)) throw new Error(`Template release ${version} must be a file map`);
     for (const [path, hash] of Object.entries(files)) {
-      if (!/^lib\/[^/]+\/.+/.test(path) || posix.normalize(path) !== path || path.includes("\\")) {
-        throw new Error(`Template release ${version}: file must be a bot-relative lib/ path: ${path}`);
+      if (!isTemplatePath(path) || posix.normalize(path) !== path || path.includes("\\")) {
+        throw new Error(`Template release ${version}: file must be a bot-relative lib/ path, or a module's page (ui/<id>.tsx): ${path}`);
       }
       if (typeof hash !== "string" || !/^[a-f0-9]{64}$/i.test(hash)) {
         throw new Error(`Template release ${version}: ${path} hash must be 64 hex characters`);

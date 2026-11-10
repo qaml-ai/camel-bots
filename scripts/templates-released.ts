@@ -3,10 +3,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { BOT_FILE, readCatalog, templateFiles, TEMPLATES, type CatalogEntry } from "../src/templates/assemble.ts";
+import { botPath, readCatalog, templateFiles, TEMPLATES, type CatalogEntry } from "../src/templates/assemble.ts";
 import { templatesVersion } from "../src/templates/changelog.ts";
 import { fileHash } from "../src/templates/record.ts";
 import type { Released, ReleasedFiles } from "../src/templates/released.ts";
+import { currentUi, uiProblems, type ReleasedUi } from "../src/templates/released-ui.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 const sorted = (files: ReleasedFiles): ReleasedFiles =>
@@ -34,10 +35,10 @@ function gitRelease(commit: string): ReleasedFiles {
   const ids = new Set(["core", ...catalog.filter(entry => entry.kind === "module").map(entry => entry.id)]);
   const files: ReleasedFiles = {};
   for (const path of paths) {
-    const botPath = path.slice("templates/".length);
-    if (path.startsWith("templates/lib/") && ids.has(botPath.split("/")[1]) && BOT_FILE.test(posix.basename(path))) {
-      files[botPath] = fileHash(show(path));
-    }
+    const found = /^templates\/lib\/([^/]+)\/(.+)$/.exec(path);
+    // templateFiles' own rule for where a bot has the file (a module's page.tsx is the bot's ui/<id>.tsx).
+    const to = found && ids.has(found[1]) ? botPath(found[1], found[2]) : null;
+    if (to) files[to] = fileHash(show(path));
   }
   return sorted(files);
 }
@@ -60,15 +61,33 @@ export function writeReleases(updates: Released["versions"], options: { dir?: st
   return path;
 }
 
+const ADD_ONLY = (problems: string[]) =>
+  `Released page handlers are add-only (templates/README.md):\n${problems.join("\n")}\nKeep them, or use --force to replace history`;
+
+/** What recording these page handlers as the released ones would break (src/templates/released-ui.ts). */
+export function releasedUiProblems(current: ReleasedUi, dir = TEMPLATES): string[] {
+  const path = posix.join(dir, "released-ui.json");
+  return uiProblems(existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : {}, current);
+}
+
+/** Record the modules' page handlers as the released ones. Losing or changing a released one requires --force. */
+export function writeReleasedUi(current: ReleasedUi, options: { dir?: string; force?: boolean } = {}): string {
+  const problems = releasedUiProblems(current, options.dir);
+  if (problems.length && !options.force) throw new Error(ADD_ONLY(problems));
+  const path = posix.join(options.dir ?? TEMPLATES, "released-ui.json");
+  writeFileSync(path, `${JSON.stringify(current, null, 2)}\n`);
+  return path;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const updates: Released["versions"] = {};
-    let force = false;
+    let force = false, current = false;
     const args = process.argv.slice(2);
     const usage = "Usage: npm run templates:released -- [--from-git <version>=<commit>] [--current] [--force]";
     for (let i = 0; i < args.length; i++) {
       if (args[i] === "--force") force = true;
-      else if (args[i] === "--current") updates[templatesVersion()] = currentRelease();
+      else if (args[i] === "--current") { updates[templatesVersion()] = currentRelease(); current = true; }
       else if (args[i] === "--from-git") {
         const match = /^([1-9]\d*)=(.+)$/.exec(args[++i] ?? "");
         if (!match || !Number.isSafeInteger(Number(match[1]))) throw new Error(usage);
@@ -76,7 +95,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       } else throw new Error(usage);
     }
     if (!Object.keys(updates).length) throw new Error(usage);
+    // --current records the modules' page handlers too. They are checked before anything is written, so a refusal
+    // leaves both files as they were.
+    const ui = current ? await currentUi() : null;
+    if (ui && !force) {
+      const problems = releasedUiProblems(ui);
+      if (problems.length) throw new Error(ADD_ONLY(problems));
+    }
     console.log(writeReleases(updates, { force }));
+    if (ui) console.log(writeReleasedUi(ui, { force }));
   } catch (error) {
     console.error((error as Error).message);
     process.exitCode = 1;
