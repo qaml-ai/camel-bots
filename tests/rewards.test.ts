@@ -37,7 +37,8 @@ beforeEach(async () => {
 });
 async function owner() {
   const id = snowflake();
-  await db.query("insert into users(id,name) values($1,$1)", [id]);
+  // The test's clock, not the database's: an account the test made earlier signed up before the uses it makes.
+  await db.query("insert into users(id,name,created_at) values($1,$1,$2)", [id, new Date(START.getTime() - DAY)]);
   return id;
 }
 async function bot(owner: string) {
