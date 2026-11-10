@@ -1,7 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AlertTriangle, ArrowLeft, Check, ChevronDown, Hash, Headphones, Lock, MoreHorizontal, Pencil, Pin, Plug } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ChevronDown, Headphones, Lock, MoreHorizontal, Pencil, Pin, Plug } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -37,6 +37,7 @@ import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
 import { VoicePanel } from "../../bot/preview/voice-panel";
 import { tookServerPicker, useServerPickerAsk } from "./chat-store";
+import { DashboardSide, FullSize, SideSwitch, useDashboard, type Builder } from "./dashboard-panel";
 import { ServerCopyDialog } from "./server-copy-dialog";
 
 import {T, useI18n} from "@/i18n";
@@ -76,18 +77,23 @@ function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly
 }
 
 /**
- * The right side of the chat (docs/discord-ui.md): the bot's private test channel (`# try-mochi`), running its draft
- * as Discord would. Its header picks the bot (and pins it), says how it's doing, and opens it for building (✎) or its
- * dashboard. On phones it opens over the chat, with a way back.
+ * The right side of the chat (docs/discord-ui.md): the bot's preview window. It has two sides, picked in its second
+ * row: the bot's private test channel (`# try-mochi`), running its draft as Discord would, and its dashboard, the
+ * draft's pages as the web shows them (dashboard-panel.tsx). Its header picks the bot (and pins it), says how it's
+ * doing, and opens it for building (✎) or managing. On phones it opens over the chat, with a way back.
  */
-export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBack, className }: {
+export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBuild, onAddPage, onBack, className }: {
   bot: Bot;
   bots: readonly Bot[];
   me: Me;
   pinned: boolean;
+  /** camel-builder: what the Dashboard side's buttons ask it, and when it changed this bot. */
+  builder: Builder;
   onShow: (id: string) => void;
   onPin: (id: string | null) => void;
   onBuild: () => void;
+  /** "Add a page": starts that message to camel-builder in the chat's box. */
+  onAddPage: () => void;
   onBack: () => void;
   className?: string;
 }) {
@@ -97,6 +103,7 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const address = bot.app ? translateText("@{value1} hi", { value1: String(bot.app.name) }) : translateText("{value1}, hi", { value1: String(slugName(bot.name)) });
   const preview = usePreview(bot.id, { command: (name) => commandText(bot, name), address });
   const check = useCheck(bot.id);
+  const dash = useDashboard(bot, builder, check.data);
   const commands = check.data?.manifest?.commands ?? [];
   const channel = `try-${slugName(bot.name)}`;
   const status = statusLine(bot);
@@ -172,9 +179,10 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
   const authorFace = bot.app || look?.avatarUrl ? undefined : <CamelBotFace camel={camel} size={40} />;
   const replied = preview.entries.some((entry) => entry.author === "bot" && !entry.pending);
   const scroller = useRef<HTMLDivElement>(null);
+  // At its newest message, also when the channel side comes back (it has no size while the dashboard shows).
   useEffect(() => {
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
-  }, [preview.entries]);
+  }, [preview.entries, dash.side]);
   // What previews' AI costs comes out of the person's camel-builder budget: read again as runs here spend.
   const budget = useBuilderBudget();
   const client = useQueryClient();
@@ -254,127 +262,141 @@ export function TestPanel({ bot, bots, me, pinned, onShow, onPin, onBuild, onBac
         </Tooltip>
         <Button asChild variant="grey" size="sm" className="px-2.5">
           <Link to="/bots/$botId" params={{ botId: bot.id }}>
-             <T source={"Dashboard"} /></Link>
+             <T source={"Manage"} /></Link>
         </Button>
       </div>
-      <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground">
-        <Hash aria-hidden className="size-5" />
-        <strong className="max-w-[55%] flex-none truncate font-semibold text-dc-strong">{channel}</strong>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={0} role="img" aria-label={lockText(server.data)} className="inline-flex rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-              <Lock aria-hidden className="size-3.5" />
-            </span>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-[280px] text-pretty">{lockText(server.data)}</TooltipContent>
-        </Tooltip>
-        <span className="flex-1" />
-        {budget.data ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span tabIndex={0} className="min-w-0 truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-                {aiTodayLine(budget.data, locale)}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-[260px]">
-               <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /></TooltipContent>
-          </Tooltip>
-        ) : null}
-        {listens ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={t("Voice channel Lounge")} aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
-                <Headphones />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent><T source={"Try it in a voice call"} /></TooltipContent>
-          </Tooltip>
-        ) : null}
-        <SimulateMenu botName={bot.name} me={me.name} members={hears.members} rows={timers} live={live} onMember={(action, as) => void preview.member(action, as)} onFire={(name) => void preview.fire(name)} />
-        <DropdownMenu>
-          <DropdownMenuTrigger ref={more} aria-label={translateMessage("More for #{value1}", { value1: channel })} className="grid size-8 place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <MoreHorizontal aria-hidden className="size-5" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className={cn(menu, "max-w-[min(340px,calc(100vw-2rem))]")}>
-            {copies ? (
-              <>
-                <ServerItem server={server.data} onPick={() => setPickingServer(true)} />
-                <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
-              </>
+      <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground max-[900px]:h-12 max-[900px]:gap-1">
+        <SideSwitch channel={channel} side={dash.side} unseen={dash.unseen} onSide={dash.choose} />
+        {dash.side === "dashboard" ? (
+          <>
+            <span className="flex-1" />
+            {/* "View as" mounts here: its menu's button, before "Open full size" (on phones it is the row's last thing). */}
+            <FullSize href={dash.fullSize} />
+          </>
+        ) : (
+          <>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span tabIndex={0} role="img" aria-label={lockText(server.data)} className="inline-flex flex-none rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                  <Lock aria-hidden className="size-3.5" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-[280px] text-pretty">{lockText(server.data)}</TooltipContent>
+            </Tooltip>
+            <span className="flex-1" />
+            {budget.data ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  {/* Where the row runs out of room, this gives way before the channel's name does. */}
+                  <span tabIndex={0} className="min-w-0 shrink-[99] truncate rounded-sm text-xs whitespace-nowrap tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                    {aiTodayLine(budget.data, locale)}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-[260px]">
+                   <T source={"AI in tests here (answers, images, voice) is real, and comes out of your daily camel-builder budget, with camel-builder's own work. Tests have used"} /> {costInCredits(budget.data.previewsUsd, locale)}  <T source={"of it today. It resets at midnight UTC."} /></TooltipContent>
+              </Tooltip>
             ) : null}
-            <SavedItems botName={bot.name} onLook={() => setLooking(true)} onReset={() => void preview.reset()} />
-          </DropdownMenuContent>
-        </DropdownMenu>
+            {listens ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label={t("Voice channel Lounge")} aria-pressed={voiceOpen} onClick={() => setVoiceOpen(!voiceOpen)} className={cn("text-muted-foreground hover:text-dc-strong", voiceOpen && "text-dc-strong")}>
+                    <Headphones />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent><T source={"Try it in a voice call"} /></TooltipContent>
+              </Tooltip>
+            ) : null}
+            <SimulateMenu botName={bot.name} me={me.name} members={hears.members} rows={timers} live={live} onMember={(action, as) => void preview.member(action, as)} onFire={(name) => void preview.fire(name)} />
+            <DropdownMenu>
+              <DropdownMenuTrigger ref={more} aria-label={translateMessage("More for #{value1}", { value1: channel })} className="grid size-8 flex-none place-items-center rounded-md hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+                <MoreHorizontal aria-hidden className="size-5" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className={cn(menu, "max-w-[min(340px,calc(100vw-2rem))]")}>
+                {copies ? (
+                  <>
+                    <ServerItem server={server.data} onPick={() => setPickingServer(true)} />
+                    <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
+                  </>
+                ) : null}
+                <SavedItems botName={bot.name} onLook={() => setLooking(true)} onReset={() => void preview.reset()} />
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        )}
       </div>
-      <div ref={scroller} role="log" aria-label={translateMessage("Messages in #{value1}", { value1: channel })} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
-        <div className="flex min-h-full flex-col justify-end pb-4">
-          <div className="px-4 pt-4 pb-2">
-            <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
-            <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong"><T source={"Welcome to #"} />{channel}!</h2>
-            <p className="max-w-[640px] text-muted-foreground">
-               <T source={"Only you see this."} />{welcomeCopyLine(server.data) ? ` ${welcomeCopyLine(server.data)}` : ""}{" "}
-              {commands.length ? (
-                <>
-                   <T source={"Try"} /> <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>  <T source={"or say “"} />{address}”.
-                </>
-              ) : (
-                translateMessage("Say “{value1}”, or try a command once camel-builder makes one.", { value1: address })
-              )}
-              {bot.releasedVersion !== null ? translateMessage(" What it saves here is kept apart from the live bot's.") : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /></p>
-            {failed ? (
-              <p role="status" className="mt-2 flex max-w-[640px] gap-2 text-[13px] text-dc-text">
-                <AlertTriangle aria-hidden className="mt-0.5 size-4 flex-none text-warning" />
-                {failed}
-              </p>
-            ) : null}
+      {dash.side === "dashboard" ? <DashboardSide bot={bot} me={me} builder={builder} dash={dash} onAddPage={onAddPage} onSent={onBack} /> : null}
+      {/* The channel stays as it is under the dashboard (what was typed, a call in voice): only out of sight. */}
+      <div className={dash.side === "dashboard" ? "hidden" : "contents"}>
+        <div ref={scroller} role="log" aria-label={translateMessage("Messages in #{value1}", { value1: channel })} className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
+          <div className="flex min-h-full flex-col justify-end pb-4">
+            <div className="px-4 pt-4 pb-2">
+              <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
+              <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong"><T source={"Welcome to #"} />{channel}!</h2>
+              <p className="max-w-[640px] text-muted-foreground">
+                 <T source={"Only you see this."} />{welcomeCopyLine(server.data) ? ` ${welcomeCopyLine(server.data)}` : ""}{" "}
+                {commands.length ? (
+                  <>
+                     <T source={"Try"} /> <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>  <T source={"or say “"} />{address}”.
+                  </>
+                ) : (
+                  translateMessage("Say “{value1}”, or try a command once camel-builder makes one.", { value1: address })
+                )}
+                {bot.releasedVersion !== null ? translateMessage(" What it saves here is kept apart from the live bot's.") : ""}  <T source={"camel-builder sees what you try here, and what it tries shows here too."} /></p>
+              {failed ? (
+                <p role="status" className="mt-2 flex max-w-[640px] gap-2 text-[13px] text-dc-text">
+                  <AlertTriangle aria-hidden className="mt-0.5 size-4 flex-none text-warning" />
+                  {failed}
+                </p>
+              ) : null}
+            </div>
+            <PreviewNames.Provider value={names}>
+              {preview.entries.map((entry) => (
+                <DiscordMessage
+                  key={entry.id}
+                  entry={entry}
+                  author={author}
+                  me={me}
+                  onClick={(customId, label, values, messageId, modal) => {
+                    if (!modal) return void preview.click(customId, label, values, messageId, acting);
+                    void openForm(customId, label, modal, messageId);
+                  }}
+                  onReply={setReplying}
+                  {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, acting) } : {})}
+                  {...(hears.edits ? { onEdit: setEditing, onDelete: (target: PreviewEntry) => void preview.remove(target.messageId!, placeOf(target)) } : {})}
+                  face={authorFace}
+                />
+              ))}
+            </PreviewNames.Provider>
           </div>
-          <PreviewNames.Provider value={names}>
-            {preview.entries.map((entry) => (
-              <DiscordMessage
-                key={entry.id}
-                entry={entry}
-                author={author}
-                me={me}
-                onClick={(customId, label, values, messageId, modal) => {
-                  if (!modal) return void preview.click(customId, label, values, messageId, acting);
-                  void openForm(customId, label, modal, messageId);
-                }}
-                onReply={setReplying}
-                {...(hears.reactions ? { onReact: (target: PreviewEntry, emoji: string, action: "add" | "remove") => void preview.react(target.messageId!, emoji, action, acting) } : {})}
-                {...(hears.edits ? { onEdit: setEditing, onDelete: (target: PreviewEntry) => void preview.remove(target.messageId!, placeOf(target)) } : {})}
-                face={authorFace}
-              />
-            ))}
-          </PreviewNames.Provider>
         </div>
+        {listens && voiceOpen ? (
+          <VoicePanel botId={bot.id} me={me.name} meId={me.id} place={place} onSay={(text, at) => void preview.say(text, at)} onHeard={preview.heard} onClose={() => setVoiceOpen(false)} />
+        ) : null}
+        <SlashInput
+          commands={commands}
+          channel={place.channel === "general" ? "general" : channel}
+          botName={bot.name}
+          onText={sendText}
+          onCommand={sendCommand}
+          command={(name) => commandText(bot, name)}
+          above={
+            <>
+              {replying ? <ReplyingTo author={author.name} text={plain(replying.message.content ?? "").slice(0, 80)} onCancel={() => setReplying(null)} /> : null}
+              <StagedFiles staged={staged.staged} onRemove={staged.remove} />
+            </>
+          }
+          start={
+            <>
+              <PlacePicker place={place} me={me.name} channel={channel} hearsBots={!!check.data?.manifest?.hearBots} onChange={setPlace} />
+              <AttachButton onFiles={staged.add} />
+            </>
+          }
+          end={<VoiceButton onRecorded={(file, seconds) => void sendVoice(file, seconds)} />}
+          ready={staged.ready}
+          attached={staged.files.length}
+          onFiles={staged.add}
+        />
       </div>
-      {listens && voiceOpen ? (
-        <VoicePanel botId={bot.id} me={me.name} meId={me.id} place={place} onSay={(text, at) => void preview.say(text, at)} onHeard={preview.heard} onClose={() => setVoiceOpen(false)} />
-      ) : null}
-      <SlashInput
-        commands={commands}
-        channel={place.channel === "general" ? "general" : channel}
-        botName={bot.name}
-        onText={sendText}
-        onCommand={sendCommand}
-        command={(name) => commandText(bot, name)}
-        above={
-          <>
-            {replying ? <ReplyingTo author={author.name} text={plain(replying.message.content ?? "").slice(0, 80)} onCancel={() => setReplying(null)} /> : null}
-            <StagedFiles staged={staged.staged} onRemove={staged.remove} />
-          </>
-        }
-        start={
-          <>
-            <PlacePicker place={place} me={me.name} channel={channel} hearsBots={!!check.data?.manifest?.hearBots} onChange={setPlace} />
-            <AttachButton onFiles={staged.add} />
-          </>
-        }
-        end={<VoiceButton onRecorded={(file, seconds) => void sendVoice(file, seconds)} />}
-        ready={staged.ready}
-        attached={staged.files.length}
-        onFiles={staged.add}
-      />
       <TestData botId={bot.id} botName={bot.name} open={looking} onOpenChange={setLooking} />
       {copies ? <ServerCopyDialog bot={bot} open={pickingServer} onOpenChange={setPickingServer} returnFocus={more} /> : null}
       {editing?.messageId ? (

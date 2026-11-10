@@ -1,4 +1,4 @@
-import { prunePage, type PageTree, type PageViewer } from "@shared/pages";
+import { isPageNode, prunePage, type PageNode, type PageTree, type PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
@@ -10,6 +10,10 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  *
  * Live and preview keep separate data, as the server's do. `?pagesFail=top` (or `week`, a comma list) makes those
  * data fail the way a throwing handler does, and `?pagesFail=*` every one, for the error states.
+ *
+ * `?pagesDraft=broken`: the draft has a problem, so the preview's pages and data answer 400 as the server's do (the
+ * list still answers here: it is not told which scope asks). `?pagesDraft=gaps`: mochi's draft leaderboard changed and
+ * now shows a number and a table column its data has nothing for.
  */
 
 const ITEM_ACCESS = { data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin" }, methods: { resetWeek: "guildAdmin", close: "guildAdmin" } } as const;
@@ -72,6 +76,25 @@ function failing(name: string): boolean {
   return wanted === "*" || wanted.split(",").includes(name);
 }
 
+const draftIs = (state: "broken" | "gaps"): boolean => new URLSearchParams(globalThis.window?.location?.search ?? "").get("pagesDraft") === state;
+
+function checkDraft(preview: boolean) {
+  if (preview && draftIs("broken")) throw new ApiError(400, "invalid_request", "Fix the draft before opening its preview");
+}
+
+/** The leaderboard after a change to its file: one more number and one more column, neither in the bot's data. */
+function withGaps(page: PageTree): PageTree {
+  const tree = structuredClone(page);
+  const visit = (node: PageNode) => {
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
+    if (node.t === "Section" && node.c?.some(child => isPageNode(child) && child.t === "Stat")) node.c.push({ t: "Stat", p: { label: { lit: "Best streak" }, value: { data: 0, path: ["bestStreak"] } } });
+    const columns = node.t === "Table" ? node.p?.columns : undefined;
+    if (columns && "lit" in columns && Array.isArray(columns.lit)) columns.lit.push({ key: "nat20s", label: "Natural 20s" });
+  };
+  visit(tree.root);
+  return { ...tree, sourceHash: "mock-leaderboard-gaps" };
+}
+
 function dataOf(book: Book, name: string, args: Record<string, unknown>): unknown {
   if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
   switch (name) {
@@ -100,16 +123,19 @@ export const mockPages = {
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: tree.sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
+    checkDraft(scope.preview);
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);
     if (!found) throw new ApiError(404, "not_found", "That page isn't here anymore.");
-    const tree = prunePage(found.tree, viewer, ITEM_ACCESS);
+    const tree = prunePage(scope.preview && found.tree === LEADERBOARD_TREE && draftIs("gaps") ? withGaps(found.tree) : found.tree, viewer, ITEM_ACCESS);
     if (!tree) throw new ApiError(403, "forbidden", "You no longer have access");
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
-      ...(scope.preview ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
+      // The checker's warning is about a page somebody wrote: the generated Settings page has none.
+      ...(scope.preview && found.tree !== SETTINGS_ONLY ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
     };
   },
   data(request: PageDataRequest, viewer: PageViewer = "owner"): PageDataResult[] {
+    checkDraft(request.preview);
     checkVersion(request, request.version);
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {

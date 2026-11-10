@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from "vitest";
-import { buildInChat, chatUi, openServerPicker, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeRequest, tookServerPicker } from "./chat-store";
+import { buildInChat, chatUi, openDashboard, openServerPicker, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeRequest, tookDashboardAsk, tookServerPicker } from "./chat-store";
 
 const bots = [
   { id: "m", name: "mochi" },
@@ -67,4 +67,18 @@ it("opens a bot's test channel with its server picker (/?copyServer), over the c
   setPinned("m");
   openServerPicker("q", "m4");
   expect(chatUi()).toMatchObject({ pinned: "q", focus: { id: "q", since: "m3" }, serverPicker: "q" });
+});
+
+it("opens a bot's test panel on a page of its dashboard (\"Open Leaderboard\"), over the chat on phones, once", () => {
+  openDashboard("q", "leaderboard", "m3");
+  expect(chatUi()).toMatchObject({ focus: { id: "q", since: "m3" }, pinned: null, trying: true, dashboardAsk: { bot: "q", page: "leaderboard" } });
+  tookDashboardAsk();
+  expect(chatUi().dashboardAsk).toBeNull();
+  // A pinned panel moves its pin there.
+  setPinned("m");
+  openDashboard("q", "tickets", "m4");
+  expect(chatUi()).toMatchObject({ pinned: "q", focus: { id: "q", since: "m3" }, dashboardAsk: { bot: "q", page: "tickets" } });
+  // Starting over forgets it.
+  resetChatUi();
+  expect(chatUi().dashboardAsk).toBeNull();
 });

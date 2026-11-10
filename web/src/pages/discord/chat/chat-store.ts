@@ -23,9 +23,11 @@ export interface ChatUi {
   trying: boolean;
   /** A bot whose test channel opens its server picker once it shows (`/?copyServer=<bot id>`): it takes it then. */
   serverPicker: string | null;
+  /** A bot whose test panel was asked to show its dashboard on a page ("Open Leaderboard" under a reply): taken once. */
+  dashboardAsk: { bot: string; page: string } | null;
 }
 
-let state: ChatUi = { draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null };
+let state: ChatUi = { draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null, dashboardAsk: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<ChatUi>) => {
   state = { ...state, ...patch };
@@ -42,6 +44,8 @@ export const chatUi = () => state;
 export const setDraftText = (text: string) => set({ draft: { ...state.draft, text } });
 export const setPinned = (id: string | null) => set({ pinned: id });
 export const setTrying = (trying: boolean) => set({ trying });
+/** Phones: whether the test channel is open over the chat. Only a change of that re-renders (not each key typed). */
+export const useTrying = () => useSyncExternalStore(subscribe, () => state.trying);
 /** The test panel shows this bot (the picker): it moves the pin there when one is pinned. */
 export const showBot = (id: string, since: string | null) => set(state.pinned ? { pinned: id } : { focus: { id, since } });
 /**
@@ -54,6 +58,14 @@ export const openServerPicker = (id: string, since: string | null) =>
 export const useServerPickerAsk = (id: string) => useSyncExternalStore(subscribe, () => state.serverPicker === id);
 /** The test channel took its picker's ask. */
 export const tookServerPicker = () => set({ serverPicker: null });
+
+/** Show a bot's test panel on its Dashboard side, on a page (over the chat on phones), as a button in the chat asks. */
+export const openDashboard = (bot: string, page: string, since: string | null) =>
+  set({ ...(state.pinned ? { pinned: bot } : { focus: { id: bot, since } }), trying: true, dashboardAsk: { bot, page } });
+/** The page a bot's panel was asked to show, until it takes it; null for none. */
+export const useDashboardAsk = (bot: string) => useSyncExternalStore(subscribe, () => (state.dashboardAsk?.bot === bot ? state.dashboardAsk.page : null));
+export const tookDashboardAsk = () => set({ dashboardAsk: null });
+
 /** The message box takes focus (with the caret at the end) without glowing. */
 export const focusComposer = () => set({ cue: { tick: state.cue.tick + 1, caret: null, glow: false } });
 /** The message box gets `draft` (an announcement's Try it) and takes focus, the caret at the end, with Build's soft glow. */
@@ -105,5 +117,5 @@ export function takeRequest(bots: readonly BotRef[], since: string | null): stri
 
 /** For tests: start over. */
 export function resetChatUi() {
-  set({ draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null });
+  set({ draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null, dashboardAsk: null });
 }
