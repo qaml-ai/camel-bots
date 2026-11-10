@@ -62,6 +62,8 @@ interface PropRule {
   /** `bare` is a prop written with no value (`<Text quote>`): it is `{ lit: true }` in the tree. */
   form: "value" | "data" | "method" | "literal" | "args" | "bare";
   required?: boolean;
+  /** What to say when a required prop is left out, when the part has better words than "<X> needs prop=…". */
+  needs?: string;
   /** Checks a literal. On a `value` it runs only when the value is fixed words or a fixed number. */
   check?: Check;
   /** A kit 2 prop: an old tab ignores it, and the tree that holds one says `kit: 2`. */
@@ -208,6 +210,8 @@ const WINDOW_ID: Check = value => {
   }
   return RESERVED.has(value) ? `a Window can't have the id "${value}". Give it another, like "member".` : null;
 };
+const WINDOW_NEEDS_ID = "<Window> needs an id: <Window id=\"member\" title=\"Member\">. A Table or List opens it with opens=\"member\".";
+const WINDOW_NEEDS_TITLE = "<Window> needs a title, in quotes: <Window id=\"member\" title=\"Member\">. It is the window's name.";
 const WINDOW_TITLE: Check = value =>
   typeof value === "string" && value.trim() ? null : `a Window's title is its name, in quotes, like title="Member"; not ${show(value)}`;
 const OPENS: Check = value =>
@@ -363,12 +367,12 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       name: { form: "value", check: textOf("name") },
     },
   },
-  // Its id and title are a must, said in startWindow with an example of the whole tag.
+  // Its id and title are a must, said with an example of the whole tag.
   Window: {
     children: "row",
     props: {
-      id: { form: "literal", check: WINDOW_ID, fixed: "a Window's id is fixed words, in quotes: id=\"member\". A Table or List opens it with opens=\"member\"." },
-      title: { form: "literal", check: WINDOW_TITLE, fixed: "a Window's title is fixed words, in quotes: title=\"Member\". For a title from the row, write <Text title>{row.name}</Text> first in the Window." },
+      id: { form: "literal", required: true, needs: WINDOW_NEEDS_ID, check: WINDOW_ID, fixed: "a Window's id is fixed words, in quotes: id=\"member\". A Table or List opens it with opens=\"member\"." },
+      title: { form: "literal", required: true, needs: WINDOW_NEEDS_TITLE, check: WINDOW_TITLE, fixed: "a Window's title is fixed words, in quotes: title=\"Member\". For a title from the row, write <Text title>{row.name}</Text> first in the Window." },
     },
   },
 };
@@ -707,7 +711,7 @@ class Compiler {
       if (!spec || spec.kit) this.usesKit = true;
     }
     for (const [propName, spec] of Object.entries(rule.props)) {
-      if (spec.required && !given.has(propName)) this.fail(opening, `<${name}> needs ${propName}=${requiredForm(spec)}`);
+      if (spec.required && !given.has(propName)) this.fail(opening, spec.needs ?? `<${name}> needs ${propName}=${requiredForm(spec)}`);
     }
     if (name === "Text" && given.has("quote") && given.has("format")) this.fail(at.get("format")!, "quote is for someone's words. It takes no format. Take format out.");
     if (name === "DiscordLink") this.checkDiscordLink(opening, given);
@@ -738,9 +742,9 @@ class Compiler {
 
   /** A Window's own rules: an id and a title, an id no other Window has, and eight Windows on a page at most. */
   private startWindow(opening: ts.JsxOpeningLikeElement, node: PageNode, at: ReadonlyMap<string, ts.Node>): WindowScope {
+    // Both are required and checked by now, so the id is fixed words: this only tells the types so.
     const id = this.literalProp(node, "id");
-    if (typeof id !== "string") this.fail(opening, "<Window> needs an id: <Window id=\"member\" title=\"Member\">. A Table or List opens it with opens=\"member\".");
-    if (typeof this.literalProp(node, "title") !== "string") this.fail(opening, "<Window> needs a title, in quotes: <Window id=\"member\" title=\"Member\">. It is the window's name.");
+    if (typeof id !== "string") this.fail(opening, WINDOW_NEEDS_ID);
     if (this.windows.has(id)) this.fail(at.get("id")!, `two Windows have the id "${id}"; give each its own`);
     if (this.windows.size >= PAGE_LIMITS.windows) {
       this.fail(opening, `a page has ${PAGE_LIMITS.windows} Windows at most. Put some of the lists and their Windows on another page (ui/<id>.tsx).`);
