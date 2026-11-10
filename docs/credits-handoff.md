@@ -14,9 +14,9 @@ A person has two kinds of credit.
    camel-builder and $5 for each bot.
 2. **Bought and rewarded credits.** Packs, the plan, credit drops, referrals and earned rewards go to one pool, spent on
    camel-builder or any bot, and stack. Packs never expire. Plus months end with their period. From the founder’s
-   decision on 2026-11-10, new earned and invite grants last 30 days from the grant (`FREE_CREDIT_DAYS`). Existing
-   balances stay as promised in the Free Credits Terms: no backfill. Spend takes the soonest-expiring lots first,
-   then credit that never expires.
+   decision on 2026-11-10, new earned and invite grants last 30 days from the grant (`FREE_CREDIT_DAYS`). The updated
+   Free Credits Terms also allow existing free balances to get one end date, 30 days after the one-off below runs.
+   Spend takes the soonest-expiring lots first, then credit that never expires.
 
 Spend order on every AI call: that bucket's free amount, then the pool, then refuse.
 
@@ -36,7 +36,7 @@ camelRun's end-user credits meter every call and hold balances; camelBots sets a
 | Per-person amounts | camelRun per-person allowance overrides, written only by `EndUserCredits.applyAllowances` from `dailyAllowanceSql` | `src/app/credits.ts`, `src/app/creator-sql.ts` |
 | Pool | The person's camelRun balance, spent after the bucket's free amount at cost +75% (`CREDIT_MARKUP_BPS` 7,500); only `builder` and `bot:*` may spend it (`paidSettings()`) | `src/app/credits.ts`, `src/shared/paywall.ts` |
 | Bought | Discord packs never expire. Plus stays at 1,250 a month in a camelRun lot ending with the period. Balance spend takes the soonest-expiring lot first, then credit that never expires | `src/app/purchases.ts`, `docs/paid-credits.md` |
-| Rewarded | Referrals, earned rewards and codes granted from 2026-11-10 last 30 days from the grant, as camelRun lots (`FREE_CREDIT_DAYS`). Existing balances are untouched, with no backfill. Monthly program budgets stay at 1,000,000 credits each; past those, rewards wait in camelBots for next month | `src/app/referrals.ts`, `src/app/rewards.ts`, `docs/referrals.md`, `docs/rewards.md` |
+| Rewarded | Referrals, earned rewards and codes granted from 2026-11-10 last 30 days from the grant, as camelRun lots (`FREE_CREDIT_DAYS`). The one-off below gives existing free balances one end date, keeping bought pack credits. Monthly program budgets stay at 1,000,000 credits each; past those, rewards wait in camelBots for next month | `src/app/referrals.ts`, `src/app/rewards.ts`, `docs/referrals.md`, `docs/rewards.md` |
 | Out of credit | camelRun answers 402 `END_USER_CREDIT` or stops a run; camelBots shows the paywall, the low line (`builderFreeLow`) and the "used today's free AI" DM | `src/api/builder.ts`, `src/ops/owner-notices.ts` |
 
 Units: a credit is $0.01 of balance. Free amounts read at the same rate: `creditsOfCostUsd(1)` = 175.
@@ -122,6 +122,29 @@ Stable bucket names and a labelled reason on every ledger entry make the log a r
 - `scripts/ops.ts creators`: creators and `limits_on`.
 - `/ops` Money tab, ops MCP `spend` and `money`: totals.
 
+## One-offs
+
+`scripts/expire-free-credits.ts` marks existing free balances as camelRun lots with one end date. Run it inside a
+production task through ECS Exec; the task supplies `DATABASE_URL`, `CAMELRUN_API_KEY`, `CAMELRUN_URL` and
+`OPS_MCP_USERS`. It skips team ids and `pw_` accounts. It subtracts live lots and every granted, non-test,
+non-deleted pack purchase from the balance, assuming bought credits are unspent. Less than one free credit is left
+alone. Plus lots keep their own dates. Marking moves no balance now; camelRun expires the remainder on the chosen date.
+
+First run a dry run. It prints anonymous counts, protected pack credits and the total, median, 90th percentile and
+maximum free credits to mark. Without `--expires`, it previews 30 days from now (`FREE_CREDIT_DAYS`). Then choose
+one ISO date-time 30 days after the run and apply it (the accepted range is 1–60 days ahead):
+
+```sh
+node --experimental-strip-types scripts/expire-free-credits.ts
+node --experimental-strip-types scripts/expire-free-credits.ts --apply --expires 2026-12-10T18:00:00Z
+```
+
+Replace the example date with the chosen end date. `--concurrency` defaults to 4. Reruns keep the same
+`--expires`: the key `free-credits-2026-11:<owner>` makes marks idempotent. The summary counts marks, earlier marks,
+people gone since listing and failures by HTTP status; any failure exits non-zero. Retry after fixing failures;
+already marked lots are never extended. If a balance moves before marking, the script rechecks bought credits
+and reduces the amount to what is still free.
+
 ## Tests
 
 Node 22, `TEST_DATABASE_URL` (see AGENTS.md), then:
@@ -133,7 +156,7 @@ Node 22, `TEST_DATABASE_URL` (see AGENTS.md), then:
 
 | Date | Change |
 |---|---|
-| 2026-11-10 | Founder: new earned and invite credits expire 30 days after their grant. Existing balances are untouched (no backfill); bought packs never expire and Plus months are unchanged |
+| 2026-11-10 | Founder: new earned and invite credits expire 30 days after their grant. Existing free balances get one end date, 30 days after `scripts/expire-free-credits.ts` runs (updated Free Credits Terms); bought pack credits are kept and Plus months are unchanged |
 | 2026-11-03 | Handed to Miguel. Creators stay at 5× per bucket; a shared 875-credit creator extra was considered and dropped (no camelRun change needed for creators) |
 | 2026-11-02 | Creator program live, 5× for camel-builder and each bot (#619); `scripts/ops.ts budget` labels a creator's amount (#638) |
 | 2026-10-29 | Free amounts back to $1 each as paid credits launch (`e76e5209`) |

@@ -19,12 +19,12 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
   `expiry` entry). Decided by Miguel on 2026-11-03: plan credits expire, pack credits never do.
 - **Earned and invite credits** (founder, 2026-11-10): new grants, including codes, last 30 days from the grant
   (`FREE_CREDIT_DAYS` in `src/shared/rewards.ts`). They are camelRun lots; camelRun posts an `expiry` for what remains.
-  Existing balances are untouched, with no backfill, as promised by the Free Credits Terms. Packs never expire and
-  Plus months are unchanged.
+  The updated Free Credits Terms also allow existing free balances to get one end date, 30 days after
+  [the one-off](credits-handoff.md#one-offs) runs. Packs never expire and Plus months are unchanged.
 - **Order of spend** (the founder, 2026-11-04: better that Plus credits expire than that someone spends a month of them
   in a day and has only free AI left): AI takes a bucket's free amount for the day first. Only when that is used does
-  it take from the balance, the soonest-expiring lot first (Plus, new earned or invite credits), then bought packs and
-  older earned credits that never expire last. No AI call takes a Plus lot or any of the balance while its bucket still
+  it take from the balance, the soonest-expiring lot first (Plus, earned or invite credits), then bought packs last.
+  No AI call takes a Plus lot or any of the balance while its bucket still
   has free AI today. The one gap is calls running
   at the same moment: while one holds the last of the free amount, another is held against the balance, and if the first
   then costs less than it held, a few cents of free AI stay unspent for later calls. It is at most one call's cost. Each bucket has its own free

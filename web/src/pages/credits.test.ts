@@ -57,7 +57,7 @@ test("the balance by lot, each pool's free AI today (the one on credits open), t
   const html = render(ledger, today());
   for (const text of [
     "camel-builder and each bot get 175 credits of free AI a day. After that, they use your credits.",
-    "1,588", "Shared by all your bots", "camelBot Plus", "940", "Used after free AI. Ends Dec 1.", "Bought and earned", "648", "Used last. Never expire.",
+    "1,588", "Shared by all your bots", "camelBot Plus", "940", "Used after free AI. Ends Dec 1.", "Bought", "648", "Used last. Never expire.",
     "DM me when my credits run low", "A DM from camelBot when your credits won't last until free AI resets.",
     "Resets in 5h", "camel-builder", "96 of 175 left", "79 used", "0 of 175 left.", "42 from your credits.", "217 used",
     "Used today", "Voice calls", "AI replies", "217 in all. The first 175 were free. Then 42 came from your credits. At today's pace, your credits should last until the reset.",
@@ -87,7 +87,7 @@ test("the free-credit legend names only the credits ending on the earliest date"
     { credits: 40, expiresAt: "2026-12-01T00:00:00.000Z", plan: false },
     { credits: 10, expiresAt: "2026-12-01T00:00:00.000Z", plan: false },
   ] });
-  for (const text of ["Free credits", "150", "50 end Dec 1.", "camelBot Plus", "Used after free AI. Ends Dec 1.", "Bought and earned", "Used last. Never expire."]) expect(html).toContain(text);
+  for (const text of ["Free credits", "150", "50 end Dec 1.", "camelBot Plus", "Used after free AI. Ends Dec 1.", "Bought", "Used last. Never expire."]) expect(html).toContain(text);
   expect(html).not.toContain("150 end Dec 1.");
 });
 

@@ -195,7 +195,7 @@ export function lastSevenDays(ledger: Pick<CreditLedger, "days" | "today">, now 
 
 /**
  * The balance split by lot for its bar: camelBot Plus (ends with the month), free credits that expire, and bought
- * and previously earned credits (used last, never expire). Empty parts are left out.
+ * credits (used last, never expire). Empty parts are left out.
  */
 type LotPart = { credits: number; endsAt: string | null } & ({ kind: "plan" | "kept" } | { kind: "expiring"; endingCredits: number });
 export function lotParts(lots: NonNullable<CreditLedger["lots"]>): LotPart[] {

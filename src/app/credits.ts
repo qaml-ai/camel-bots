@@ -31,7 +31,7 @@ import { creatorActiveSql, dailyAllowanceSql } from "./creator-sql.ts";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { AgentError, Agents, endUserCredit, type EndUser, type EndUserEntryInput, type EndUserLedgerEntry, type EndUsers } from "@camelai/run";
-import { CamelRun, CamelRunError, type CamelRunConfig } from "./camelrun.ts";
+import { CamelRun, CamelRunError, type CamelRunConfig, type EndUserLot } from "./camelrun.ts";
 import { TRIAGE_BUCKET } from "../ops/triage-agent.ts";
 import { HEAL_BUCKET, HEAL_LIMITS } from "../ops/heal-verdict.ts";
 import { CREDIT_MARKUP_BPS } from "./credit-skus.ts";
@@ -117,6 +117,13 @@ export type EntryInput = EndUserEntryInput & { description?: string };
 
 /** A ledger entry posted: the first time, or its key's first entry again (`replayed`). */
 export interface Posted { entry: EndUserLedgerEntry; replayed: boolean }
+
+/** Existing free credit to mark, in micro-USD: keep live lots and assume every bought pack credit is unspent. */
+export function freeCreditsToMark(balance: number, lots: readonly Pick<EndUserLot, "remaining" | "expiresAt">[], bought: number, now: number): number {
+  // camelRun also returns a synthetic lot (expiresAt null) for the never-expiring remainder; don't subtract it.
+  const expiring = lots.reduce((sum, lot) => sum + (lot.expiresAt !== null && lot.expiresAt > now ? lot.remaining : 0), 0);
+  return Math.max(0, balance - expiring - bought);
+}
 
 export class EndUserCredits {
   readonly options: CreditsOptions;

@@ -4,8 +4,8 @@ People earn credits when their bots reach others, bring new makers, or activate 
 purchases and referrals: one credit is one charged cent, with no cash value. From the founder’s decision on 2026-11-10,
 new grants last 30 days (`FREE_CREDIT_DAYS` in `src/shared/rewards.ts`), from when they are granted, including rewards
 that waited for budget. Each is a camelRun lot with `expiresAt`; camelRun spends the soonest-expiring lots first and
-posts an `expiry` for what remains. Existing balances are untouched: no backfill, as the Free Credits Terms promise
-credits already received stay. Bought packs never expire; Plus months are unchanged. The code is
+posts an `expiry` for what remains. The updated Free Credits Terms also allow existing free balances to get one end
+date, 30 days after [the one-off](credits-handoff.md#one-offs) runs. Bought packs never expire; Plus months are unchanged. The code is
 `src/app/rewards.ts`; the ledger is `credit_rewards`. Its `kind` is text, so another kind needs no new table.
 
 ## Where people see it

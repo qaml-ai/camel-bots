@@ -124,7 +124,7 @@ test("a lot's expiry has no label when camelRun's reference is only the lot's ke
     { lot: "another:lot", reference: "Other expiry", description: null },
   ].map(({ lot, ...words }, i) => ({ id: i + 1, createdAt, kind: "expiry", key: `expiry:${i}`, amount: -100_000, metadata: { lot }, ...words }));
   const lotted = new CreditLedger({ db, credits: Object.assign(Object.create(credits), {
-    endUsers: { ledger: async () => ({ entries, next: null }) },
+    endUsers: Object.assign(Object.create(credits.endUsers), { ledger: async () => ({ entries, next: null }) }),
   }) });
   const view = await lotted.view("ana");
   assert.deepEqual(view.history.rows.map(row => [row.kind, row.label]), [

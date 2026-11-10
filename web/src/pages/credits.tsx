@@ -86,7 +86,7 @@ function Balance({ ledger, offerFree }: { ledger: CreditLedger; offerFree: boole
     const amount = whole(part.credits, locale);
     if (part.kind === "plan") return { name: "camelBot Plus", amount, line: part.endsAt ? t("Used after free AI. Ends {date}.", { date: shortDate(part.endsAt, locale) }) : t("Used after free AI.") };
     if (part.kind === "expiring") return { name: t("Free credits"), amount, line: t("{count} end {date}.", { count: whole(part.endingCredits, locale), date: shortDate(part.endsAt!, locale) }) };
-    return { name: t("Bought and earned"), amount, line: t("Used last. Never expire.") };
+    return { name: t("Bought"), amount, line: t("Used last. Never expire.") };
   };
   return (
     <>

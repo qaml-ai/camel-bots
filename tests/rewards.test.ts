@@ -248,7 +248,7 @@ test("notices send the first paid reward, then a weekly sum, claim before sendin
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   // Two rounds at once: the DM may go before the other round has paid its reward, so its sum can be either. Only ever one DM.
   assert.equal(sent.length, 2); assert.match(sent[1], /(10|20) more free credits/);
-  assert.ok(sent.every(text => text.includes(`credits.** They last ${FREE_CREDIT_DAYS} days. See every way to earn:`)));
+  assert.ok(sent.every(text => text.includes(`.** They last ${FREE_CREDIT_DAYS} days. See every way to earn:`)));
   await db.query("update users set notify_referrals=false where id=$1", [f.user]);
   await f.use(); await f.service.round(); assert.equal(sent.length, 2); assert.ok((await ledger()).every(row => row.notified_at));
   await db.query("update users set notify_referrals=true where id=$1", [f.user]);
