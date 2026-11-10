@@ -592,7 +592,8 @@ problems use the existing bundle problem's `file` field internally; the builder'
 `path`. Compiler warnings include the page path and line. Each member-access method adds one warning, whether or
 not a page uses it.
 
-`bot_versions.pages` stores an array of compiled trees, ordered by source path. A bot without page files gets an
+`bot_versions.pages` stores an array of compiled trees, ordered by source path (since kit 2: by `order`, then by
+source path; see section 9). A bot without page files gets an
 manager-accessible `index` page titled "Settings", containing `Settings`. Older versions have NULL pages; rollback copies
 that absence without recompiling historical sources. Rendering that legacy fallback belongs to the page API slice.
 The full source hash includes page files and excludes Markdown notes.
@@ -649,3 +650,85 @@ those limits and rejects 70,000-character results. Chunked returns are deferred.
 Page admission permits at most 2,000 queued or running page calls per bot per node, shared by live and preview calls.
 Excess calls return `page_calls_queued` and record `limitHit`. The image proxy requires sign-in, charges the viewer's
 300/minute guard (burst 60), and permits four concurrent fetches per viewer within 16 per node. Image responses are cached privately.
+
+## 9. Kit 2
+
+Status: built (2026-11-10). The second set of page parts: a window that asks with fields, a bot's own words for "no",
+people, labels and links into Discord, big lists, a window for one row, page order and hiding. Sections 1 to 8 stay as
+they were written; where this section differs, this section is what the code does. The compiler is
+`src/shared/pages/compile.ts`, the tree is `src/shared/pages/tree.ts`.
+
+### The rule for the tree
+
+Open tabs never update by themselves. A tab can run a web build that is days old, and it gets the newest tree. So a
+tree this compiler makes has to be safe in last week's renderer. That renderer draws nothing for a part it does not
+know, ignores a prop it does not know, and refuses a tree whose `v` is not 1. The rule that follows from it:
+
+1. `v` stays 1. `PAGE_TREE_VERSION` does not change.
+2. New things are new node types and new optional props. Nothing else.
+3. Every new prop holds a value shape that exists: `{lit}`, `{config}`, `{data, path}`, `{row}`, or `{args}`.
+4. New child parts go in `c` or `row`. No new slot.
+5. A new node type carries no data value in its own props, unless showing nothing for it is fine and a failed fetch for
+   it cannot happen in an old tab.
+6. Every new prop is safe to ignore: the old tab shows less, or asks less, and the server still decides.
+7. A tree that uses nothing new is byte for byte what it was. Old stored trees need no migration.
+
+Two things give the next pass more room. `resolveValue` answers `undefined` for a value shape it does not know (it
+used to throw). And a tree has an optional top-level `kit` number: the compiler writes `kit: 2` (`PAGE_KIT`) only when
+the page uses something from this section, so a newer renderer can tell an older tab to reload. The top-level keys are
+written in this order: `v`, `kit?`, `id`, `title`, `order?`, `access`, `refresh`, `data`, `methods`, `configKeys`,
+`sourceHash`, `root`.
+
+The test of the rule is `onlyKnownShapes` in `tests/pages-compiler.test.ts`: it walks a tree and fails on a node key
+other than `t`, `p`, `c`, `row`, or a value that is not one of the five shapes. It runs on every fixture tree. Every
+page fixture from before kit 2 compiles to the same bytes as before.
+
+### The new parts
+
+| Part | Props | What it is, and what an old tab does |
+| --- | --- | --- |
+| `Person` | `name: V`, `avatar?: V`, `detail?: V`, `time?: V` | A round picture, the name, and a small grey line. `time` is a date from data or the row. A List row that starts with a Person is drawn like a Discord message. Old tab: nothing where it is. |
+| `Tag` | `text: V`, `tone?: V` | A small label. The tone (`default`, `muted`, `success`, `warning`, `danger`) comes from the data handler, so one row can be amber and the next green. Old tab: nothing. |
+| `DiscordLink` | `channel?: V`, `message?: V`, `user?: V`, `label?: string`, `name?: V` | A link into Discord, made from ids. `channel` (with `message` or not) or `user`, never both. `label` is fixed words; `name` in its place draws a #mention or an @mention. A page still can't hold a web address. Old tab: nothing. |
+| `Window` | `id: string`, `title: string`; child: `(row) => JSX` | One row's details. It is a child of `Page`, and a Table or List opens it with `opens="<id>"`. Its content sits in `row`, and its own props are fixed words. Only inside a Window may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. A `<Person>` or a `<Text title>` first is its head: it reads the row, never a fetch, so it is whole the moment the window opens. A `<Text title>` is always that first part. At most 8 on a page; no Tabs, Settings or Window inside; a list inside can't have `opens`. Old tab: nothing, rows do not open, and the Window's fetches never run. |
+
+### The new props
+
+| On | Prop | What it does, and what an old tab does |
+| --- | --- | --- |
+| every part but `Page`, `Tab`, `Window` | `when: V` | Hides the part while the value is false, 0, empty or missing. It is for looks: the handler still checks. On a Field it is allowed only in a Button's window, reads the row or a setting, and the Field can't also be `required`. Old tab: the part always shows. |
+| `Page` | `order: number` | Sorts a bot's pages: low first, pages with no `order` after them, then by file path (`compilePages` in `src/api/pages.ts`). The first page in the list is the one that opens. Old tab: pages in the new order, the server sorts. |
+| `Section` | `tone: "danger"\|"warning"` | A notice box for Text, DiscordLink and Buttons. No `columns` with it. On the page or in a Window, not in a row. Old tab: a plain Section. |
+| `Section` | `fact` (bare, with a `title`) | A small label over one Text, Tag, DiscordLink or Person. No `columns`, `tone` or `description` with it. Facts that follow each other share a row; a fact that is a sentence goes in `<Section columns={1}>`. In the tree: `"fact": { "lit": true }`. Old tab: a small card with the title over the value. |
+| `Text` | `title` (bare) | The title of a Button's window, or the first part of a Window. It takes no `tone`, `size`, `format` or `quote`. Old tab: the Button's label is the title, as before. |
+| `Text` | `quote` (bare) | Someone's words. No `format` with it. Old tab: the same words as plain text. |
+| `Button` | children | With `confirm`, the Button asks first in a window. Its children go in that window: one `<Text title>`, Texts, a Person, and Fields. The Fields reach the method beside `args`. At most 8 parts and 5 Fields; a Field's name can't be an arg's name. Old tab: asks with the label and the `confirm` words and sends no fields, so the method's `input` decides. |
+| `Table`, `List` | `paged` (bare) | Pages of rows. `of` must end in `.rows`; the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. 25 rows a page unless `limit` says otherwise. The compiler writes the first state into the fetch's args (`page: 1`, `limit`, each filter's first choice). Old tab: page one, no pager. |
+| `Table`, `List` | `search: string` | A search box; the words are its grey hint (1 to 60 characters). The handler gets `q`. Old tab: no box. |
+| `Table`, `List` | `filters: Array<{ name, label, choices }>` | Pick lists over the rows, 4 at most, each with 2 to 25 choices. The handler gets the picked choice's value under `name`. `q`, `page` and `limit` are kept names. Old tab: the first choice of each, no pick lists. |
+| `Table`, `List` | `opens: string` | The id of the Window a row opens. Old tab: rows do not open. |
+| `Table` column | `avatar`, `tag`, `channel`, `message` | Each names another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord. One kind per column, and no `format` with them. Old tab: the `key` field as plain text. |
+
+Every compile refusal says what to write instead, because an AI builder reads it: the messages are the second guide.
+
+### Saying no
+
+`call.refuse("You need Ban Members")` in a data handler or a method stops the handler and undoes its database writes.
+The page shows those words (plain text, cut at 200 characters) to whoever pressed. A Discord action already taken can't
+be undone, so a handler checks first and acts after. Anything else thrown is still a crash. The type is
+`PageHandlerCall.refuse` in `src/runtime/bot-sdk.d.ts`: a handler's `call` is a `PageHandlerCall`, which is `PageCall`
+(the trusted context the server sends, the same type on both sides) and `refuse`, which the sandbox adds.
+
+### Who sees what
+
+Pruning is as before (`prunePage` in `tree.ts`): a part whose data or method the viewer may not use is left out. A
+Window is pruned by the same walk, so a member gets no Window whose data is for admins, and none of its fetches.
+`preview_ui` runs a Window's fetch with the first row of the first list that opens it, and lists each Window after the
+page with what opens it. With no row to open it says "not run: no rows to open".
+
+### Versions and rolling back
+
+A page's tree is made when the bot is saved and kept with that version. Nothing is migrated. A rollback stores the
+older version's own tree again, which has no `kit` and no `order`, and that is fine. Rolling the web back is safe at
+any time: it is the old tab. Rolling the API back after bots have saved pages with the new parts still serves the
+stored trees, but the older compiler refuses those page files at the next save.
