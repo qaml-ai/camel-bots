@@ -27,7 +27,17 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   await expect(page.getByRole("cell", { name: "@<b>sneaky</b>" })).toBeVisible();
   expect(await page.locator("td b").count()).toBe(0);
   await expect(page.getByRole("img", { name: "Points per day" })).toBeVisible();
-  await page.getByRole("tab", { name: "Manage" }).click();
+  const manage = page.getByRole("tab", { name: "Manage" });
+  await manage.click();
+  // Pressed first thing on a fresh page, a tab shows no ring: a ring is the keyboard's. The arrow keys bring it.
+  await expect(manage).toBeFocused();
+  expect((await focusRing(manage))[0]).toBe("none");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("tab", { name: "This week" })).toBeFocused();
+  expect((await focusRing(page.getByRole("tab", { name: "This week" })))[0]).toBe("solid");
+  await page.keyboard.press("ArrowRight");
+  await expect(manage).toBeFocused();
+  expect((await focusRing(manage))[0]).toBe("solid");
   await expect(page.getByRole("button", { name: "Reset this week" })).toBeVisible();
   await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the bot's settings, as rows
   // A switch is the size of Discord's own.

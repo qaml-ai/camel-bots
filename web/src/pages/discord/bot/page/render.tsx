@@ -397,7 +397,12 @@ function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: Pa
   if (!tabs.length) return null;
   return <TabsPrimitive.Root className="dash-tabs" value={tabs[Number(active)] ? active : "0"} onValueChange={setActive}>
     <TabsPrimitive.List className="dash-tabs-list">
-      {tabs.map((tab, index) => <TabsPrimitive.Trigger key={index} value={String(index)} className="dash-tab">{asText(resolveProps(tab, at).title) ?? ""}</TabsPrimitive.Trigger>)}
+      {/* Radix focuses a pressed tab from code, which browsers ring like keyboard focus. data-pointer marks a tab
+          pressed with a mouse or a finger until a key or leaving it, so the ring is for the keyboard only. */}
+      {tabs.map((tab, index) => <TabsPrimitive.Trigger key={index} value={String(index)} className="dash-tab"
+        onPointerDown={event => { event.currentTarget.dataset.pointer = ""; }}
+        onKeyDown={event => { delete event.currentTarget.dataset.pointer; }}
+        onBlur={event => { delete event.currentTarget.dataset.pointer; }}>{asText(resolveProps(tab, at).title) ?? ""}</TabsPrimitive.Trigger>)}
     </TabsPrimitive.List>
     {/* Only the shown tab is mounted, so what is in the others loads when it opens. */}
     {tabs.map((tab, index) => <TabsPrimitive.Content key={index} value={String(index)} className="dash-tab-panel">

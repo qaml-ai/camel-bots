@@ -1096,6 +1096,9 @@
     .dash-setting-control > .dash-setting-short ~ p { text-align: right; }
     .dash-setting-control > .dash-setting-quiet { text-align: right; }
     .dash-setting-reset { margin-right: -12px; }
+    /* A switch's row keeps its 16px gap, so "Reset" comes in less: 12px from the switch like every other row, with
+       room for the switch's ring. */
+    .dash-setting.is-switch > .dash-setting-reset { margin-right: -4px; }
     .dash-settings-all > .dash-setting-reset { margin-right: 0; }
     /* Long text keeps its place under the words. */
     .dash-setting.is-long { flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
@@ -1239,6 +1242,8 @@
   .dash-tab:hover { background: rgb(255 255 255 / 5%); color: var(--foreground); }
   .dash-tab[data-state="active"] { background: var(--accent); color: var(--dc-strong); }
   .dash-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  /* Pressed with a mouse or a finger, a tab shows no ring (render.tsx says why it would). */
+  .dash-tab[data-pointer] { outline: none; }
   @container dash (max-width: 559.98px) {
     /* On a phone the filled box stays 24px tall and a thumb gets 40px. */
     .dash-tabs-list { margin: -8px -4px; padding: 8px 4px; }
