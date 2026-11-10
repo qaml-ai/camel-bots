@@ -57,6 +57,11 @@ script refuses to change an existing map without `--force`. Version 1 is #570 (3
 help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
 (231ad1f4).
 
+**A safety fix never adds, removes or changes a `ui` handler.** A bot with a dashboard exports its modules' page
+handlers, so they are part of its manifest, and a changed manifest holds an automatic update for the owner
+(`src/templates/update.ts`). A safety fix that touched one handler would be held in every bot with a dashboard and
+stop being automatic. Handler changes go in normal releases.
+
 **A new file in `lib/core/` reaches older bots on its own.** Adding a module to a bot (`addModules`) writes every core
 file the bot lacks and leaves the ones it has, so a bot made before the file gets it beside its older core, and a
 bot's check reads every `.ts` file, imported or not. A new core file has to typecheck beside every released core, or
@@ -68,10 +73,18 @@ core file doesn't.
 module's code under it goes on updating, so a page from any release must work against every later release of its
 module. Once released, a data or method (a module's `ui`) keeps its name, still takes every argument it took, and
 still answers every field it answered. New names, new optional arguments and new answer fields are free; for anything
-else, add a new name beside the old one. Who may run it (`needs`) is not part of this and may tighten.
-`released-ui.json` is the record (each released handler's `input` and `output`), `src/templates/released-ui.ts` the
-rule, and `tests/templates-pages-copy.test.ts` the guard: it fails when the tree loses or narrows a released handler,
-and when the record is behind the tree. The script refuses to record such a loss without `--force`.
+else, add a new name beside the old one. Who may run it (`needs`) only grows: a release may add a permission to a
+handler's `needs`, never take one away, so that loosening who may ban is never an accident.
+`released-ui.json` is the record (each released handler's `needs`, `input` and `output`),
+`src/templates/released-ui.ts` the rule, and `tests/templates-pages-copy.test.ts` the guard: it fails when the tree
+loses or narrows a released handler or takes a permission away from one, and when the record is behind the tree. The
+script refuses to record any of those without `--force`, which is for a person to type on purpose.
+
+**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 4,
+`PAGES_CORE` in `src/templates/assemble.ts`), and adding a module never writes over the `lib/core` a bot has. So
+`use_template` refuses to add a module with a page to a bot whose `lib/core` is older, writes nothing, and tells
+camel-builder to update the bot's template parts first (`template_updates`, then `update_templates` with the owner's
+yes) and then add the module. It refuses in that case only: a module without a page is added to any bot as before.
 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
@@ -185,9 +198,11 @@ row. These need changes to the restore and publish APIs before atomicity across 
     `core.isStaff` in its own folder (core's /settings covers no one). Write the spec's acceptance scenarios as tests.
 17. **A dashboard page** (optional): `page.tsx` beside `index.ts`, and what it reads and does in the module's `ui`
     (`lib/core/README.md`, "A module's dashboard page"). Every handler says who may run it (`needs`, Discord
-    permissions checked fresh on each call; the bot's owner and editors get nothing for free), takes the server and the
+    permissions). An action is checked fresh from Discord on each call, and the bot's owner and editors get nothing
+    for free. A read costs no call to Discord for the owner, or for a server manager when it needs only Manage Server,
+    so give reads `["manageServer"]` and no more unless they must have it. Every handler takes the server and the
     person from `who` alone, and keeps to that server's rows. Data only reads and has an `empty` answer in its
-    `output`'s shape. At most 4 data and 5 methods (`PAGE_BUDGET`: a bot has 32 of each, and the commonest all-in-one
+    `output`'s shape, given only while the module's tables don't exist. At most 4 data and 5 methods (`PAGE_BUDGET`: a bot has 32 of each, and the commonest all-in-one
     keeps to 24 so the bot's own pages have 8). Handlers without a `page.tsx` reach no bot, since only a bot with a
     module page exports `ui`. Once released, the names are add-only ("Fixes to templates"). Test it as each of
     `PAGE_PEOPLE` (below).
@@ -238,7 +253,8 @@ try {
   one of `PAGE_PEOPLE`: `owner`, `manager` (Manage Server), `staff` (kick, ban, timeout, no Manage Server), `member`,
   `editor` (edits the bot, isn't in the server, and camel still says "owner") and `otherServer` (Manage Server in the
   second server only). Each has camel's `rights` and, apart from them, what Discord says they hold (`rig.inServer`,
-  by `"<guild>:<user>"`; set it between calls to take a permission away). Data runs read-only, as live.
+  by `"<guild>:<user>"`; set it between calls to take a permission away). Data runs read-only, as live. `run.calls`
+  is what the call asked of Discord: count it, since a read by the owner or a manager should ask nothing.
   `PAGE_BUDGET` and `pageBudgetProblems` are the limits. tests/templates-pages-rig.ts has a test-only module with a
   page (`pagedBot`, and `pagedTemplates` for a templates folder of its own).
 - **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed,
