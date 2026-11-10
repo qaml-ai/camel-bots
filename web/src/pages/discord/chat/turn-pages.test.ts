@@ -1,7 +1,7 @@
 import type { AssistantChatMessage, ToolPart, UserChatMessage } from "@camelai/run/chat";
 import { describe, expect, it } from "vitest";
 import { chatRows } from "@/lib/chat-rows";
-import { pageButtons, turnPages } from "./turn-pages";
+import { draftChanges, pageButtons, turnPages } from "./turn-pages";
 
 const bots = [
   { id: "b1", name: "mochi" },
@@ -57,6 +57,21 @@ describe("the turns of camel-builder that changed a dashboard page", () => {
     expect(changed([first, user("u1", "and a shop"), { ...second, streaming: true }])).toEqual([[{ bot: "b1", pages: ["index"] }]]);
     // The open bot does not carry over from the turn before.
     expect(changed([first, user("u1", "and a shop"), builder("m2", [file("w2", "/bot/ui/shop.tsx")])])).toEqual([[{ bot: "b1", pages: ["index"] }]]);
+  });
+});
+
+describe("how many times camel-builder changed a bot", () => {
+  it("counts its finished calls about the bot and the files it wrote at /bot, and only goes up", () => {
+    const first = builder("m1", [call("o1", "open_bot", "b1"), file("w1", "/bot/bot.ts"), file("r1", "/bot/bot.ts", "read"), text("t1", "Done.")]);
+    expect(draftChanges([user("u1", "@mochi hi"), first], bots, "b1")).toBe(2);
+    const second = builder("m2", [
+      call("c1", "check", "b1"), call("o2", "open_bot", "b2"), file("e1", "/bot/ui/index.tsx", "edit"),
+      file("w2", "/workspace/notes.md"), file("w3", "/bot/bot.ts", "write", { state: "error" }), call("s1", "save", "b1", { state: "input_required" }),
+    ]);
+    expect(draftChanges([first, user("u2", "more"), second], bots, "b1")).toBe(4);
+    // A write does not say whose it is, so it counts for the bot asked about either way.
+    expect(draftChanges([first, user("u2", "more"), second], bots, "b2")).toBe(3);
+    expect(draftChanges([first], bots, undefined)).toBe(0);
   });
 });
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PageError } from "@/api/pages";
 import {
   type Fix, type Translate, addPageStart, brokenAsk, changeId, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords,
-  hasPageFile, ideaAsk, isGeneratedPage, keepSeen, keepSide, seenOf, sideOf, startsEmpty, suggestAsk,
+  hasPageFile, ideaAsk, isGeneratedPage, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
 } from "./dashboard-side";
 
 const t: Translate = (source, values = {}) => source.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ""));
@@ -60,11 +60,25 @@ describe("pages changed since the owner looked", () => {
     expect(changeId({ tree: tree("index", [], [], ""), version: 3 })).toBe("v3");
   });
 
-  it("are new pages and pages whose source moved, never the first look or a page that went away", () => {
+  it("are new pages and pages whose source moved, never a page that went away", () => {
     const now = [{ id: "index", change: "a2" }, { id: "shop", change: "b" }, { id: "rolls", change: "c" }];
-    expect(changedPages(null, now)).toEqual([]);
     expect(changedPages({ index: "a", shop: "b", gone: "g" }, now)).toEqual(["index", "rolls"]);
     expect(changedPages({ index: "a2", shop: "b", rolls: "c" }, now)).toEqual([]);
+    // Never opened in this browser: every page is new to them. Opened when it had none: the same.
+    expect(changedPages(null, now)).toEqual(["index", "shop", "rolls"]);
+    expect(changedPages({}, now)).toEqual(["index", "shop", "rolls"]);
+    expect(changedPages(null, [])).toEqual([]);
+  });
+
+  it("are counted once every page has loaded, and never the Settings page a bot gets without writing one", () => {
+    const pages = [{ id: "index", title: "Leaderboard" }, { id: "shop", title: "Shop" }];
+    const index = { tree: tree("index", [{ t: "Stat" }], [], "a"), version: 1 }, shop = { tree: tree("shop", [], [], ""), version: 4 };
+    expect(pageChanges(pages, [index, undefined])).toBeNull();
+    expect(pageChanges(pages, [index, shop])).toEqual([{ id: "index", change: "a" }, { id: "shop", change: "v4" }]);
+    // A new bot's dashboard: nothing on it to have seen, so nothing is unseen.
+    const settings = pageChanges([{ id: "index", title: "Settings" }], [{ tree: generated, version: 1 }]);
+    expect(settings).toEqual([]);
+    expect(changedPages(null, settings!)).toEqual([]);
   });
 });
 
@@ -84,13 +98,13 @@ describe("what the Dashboard side shows", () => {
     // The check reads the saved code, which can be fine while the draft is not: the preview's own words then.
     expect(dashboardShows({ working: false, check: { ok: true, problems: [] }, pages: { data: pages, error: null }, view: { data: undefined, error: refused }, files: undefined }, t))
       .toEqual({ kind: "broken", details: ["Fix the draft before opening its preview"] });
-    // A failed check before any page came.
-    expect(dashboardShows({ working: false, check, pages: none, view: none, files: undefined }, t)).toMatchObject({ kind: "broken" });
   });
 
-  it("keeps the pages up while a failed check is about something the preview does not run", () => {
+  it("never goes by the check alone, which is about the saved code", () => {
     const check = { ok: false, problems: [{ message: "Old trouble" }] };
+    expect(dashboardShows({ working: false, check, pages: none, view: none, files: undefined }, t)).toEqual({ kind: "loading" });
     expect(dashboardShows({ working: false, check, pages: { data: pages, error: null }, view: none, files: undefined }, t)).toEqual({ kind: "pages", start: false });
+    expect(dashboardShows({ working: false, check, pages: { data: undefined, error: down }, view: none, files: undefined }, t)).toEqual({ kind: "failed" });
   });
 
   it("waits for camel-builder to finish before saying a draft is broken", () => {
@@ -124,7 +138,7 @@ describe("what the Dashboard side shows", () => {
 describe("things to fix", () => {
   const page = tree("rolls", [
     { t: "Stat", p: { label: { lit: "Best streak" }, value: { data: 0, path: ["bestStreak"] } } },
-    { t: "Card", p: { title: { lit: "Latest" } }, c: [{ data: 0, path: ["last", "when"] }] },
+    { t: "Section", p: { title: { lit: "Latest" } }, c: [{ data: 0, path: ["last", "when"] }] },
     { t: "List", p: { of: { data: 1, path: [] } }, row: { t: "Text", c: [{ row: ["title"] }] } },
     { t: "Table", p: { of: { data: 1, path: [] }, columns: { lit: [{ key: "user_id", label: "Player" }, { key: "nat20s", label: "Natural 20s" }, { key: "stats.wins" }] } } },
     { t: "Table", p: { of: { data: 2, path: ["rows"] }, limit: { lit: 1 }, columns: { lit: [{ key: "late", label: "Late" }] } } },

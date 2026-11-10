@@ -77,11 +77,26 @@ export const changeId = (view: Pick<BotPageView, "tree" | "version">): string =>
 
 /**
  * The pages that changed since the owner last looked, in the list's order: new ones, and ones whose change id moved.
- * A page that went away is not a change to look at. Nothing kept yet (`seen` null) means nothing to compare with.
+ * A page that went away is not a change to look at. Nothing kept yet (`seen` null) means they never opened the
+ * dashboard in this browser, so every page of it is new to them.
  */
 export function changedPages(seen: Record<string, string> | null, now: readonly PageChange[]): string[] {
-  if (!seen) return [];
-  return now.filter((page) => seen[page.id] !== page.change).map((page) => page.id);
+  const kept = seen ?? {};
+  return now.filter((page) => kept[page.id] !== page.change).map((page) => page.id);
+}
+
+/**
+ * Where a bot's pages stand, to keep and to compare: each page's change id, once every one of them has loaded (null
+ * until then). The Settings page every bot gets without writing one is left out: nobody made it, so it is never news.
+ */
+export function pageChanges(pages: readonly BotPageSummary[], views: readonly (Pick<BotPageView, "tree" | "version"> | undefined)[]): PageChange[] | null {
+  const out: PageChange[] = [];
+  for (const [index, page] of pages.entries()) {
+    const view = views[index];
+    if (!view) return null;
+    if (!isGeneratedPage(view.tree)) out.push({ id: page.id, change: changeId(view) });
+  }
+  return out;
 }
 
 // ── What the side shows ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -122,9 +137,10 @@ export function problemLines(check: Pick<CheckResult, "problems">, t: Translate)
 }
 
 /**
- * What the Dashboard side shows. The preview answers 400 while the draft has a problem, and the check says what the
- * problem is, so either one means "can't show". While camel-builder is working a draft is often broken for a moment:
- * the last pages that loaded stay up (or the loading state), and "can't show" waits until it is done.
+ * What the Dashboard side shows. The preview answers 400 while the draft has a problem: that is "can't show". The
+ * check gives the problem's words when it has them, but it reads the saved code, which can be fine while the draft is
+ * not (and the other way round), so it never decides. While camel-builder is working a draft is often broken for a
+ * moment: the last pages that loaded stay up (or the loading state), and "can't show" waits until it is done.
  */
 export function dashboardShows(input: {
   working: boolean;
@@ -135,15 +151,12 @@ export function dashboardShows(input: {
 }, t: Translate): Shows {
   const { working, check, pages, view, files } = input;
   const refused = [pages.error, view.error].find((error) => error?.status === 400) ?? null;
-  const failedCheck = !!check && !check.ok;
-  // A check that fails while the pages still load is about code the preview does not run: the pages win.
-  const broken = !!refused || (failedCheck && (!pages.data || !!pages.error));
-  if (broken && !working) {
+  if (refused && !working) {
     const said = check && !check.ok ? problemLines(check, t) : [];
-    return { kind: "broken", details: said.length ? said : refused?.message ? [refused.message] : [] };
+    return { kind: "broken", details: said.length ? said : refused.message ? [refused.message] : [] };
   }
   if (pages.data) return { kind: "pages", start: startsEmpty(files, pages.data, view.data) };
-  if (pages.error && !broken) return { kind: "failed" };
+  if (pages.error && !refused) return { kind: "failed" };
   return { kind: "loading" };
 }
 
@@ -277,5 +290,5 @@ export const suggestAsk = (bot: string, t: Translate): string => toBuilder(bot, 
 /** A page idea's chip. An idea is a whole sentence of its own ("Show who invited the most people"), so it follows. */
 export const ideaAsk = (bot: string, idea: string, t: Translate): string => toBuilder(bot, [t("Add a page to {bot}'s dashboard. {idea}", { bot, idea })]);
 
-/** What "Add a page" and "Something else" start the message box with, for the person to finish. */
-export const addPageStart = (bot: string, t: Translate): string => `${t("Add a page to {bot}'s dashboard that", { bot })} `;
+/** What "Add a page" and "Something else" start the message box with, for the person to finish (so it ends in a space). */
+export const addPageStart = (bot: string, t: Translate): string => t("Add a page to {bot}'s dashboard that ", { bot });

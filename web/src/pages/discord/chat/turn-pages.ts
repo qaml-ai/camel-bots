@@ -99,6 +99,30 @@ export function turnPages(messages: readonly ChatMessage[], bots: readonly BotRe
   return out;
 }
 
+/**
+ * How many times camel-builder has changed something about a bot in the chat so far: its finished calls about that bot,
+ * and every file it wrote at `/bot` (whichever bot was open: a write says the file, not the bot). The number only ever
+ * goes up as the chat goes on, so a change in it during a turn means the bot's draft may have moved, which is when the
+ * preview window reads the dashboard's pages again. One write too many costs a read; one too few leaves a stale page.
+ */
+export function draftChanges(messages: readonly ChatMessage[], bots: readonly BotRef[], bot: string | undefined): number {
+  if (!bot) return 0;
+  let count = 0;
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    for (const part of message.parts) {
+      if (part.type !== "tool" || part.state !== "done") continue;
+      if (part.name.startsWith("bot__")) {
+        if (partBot(part as ToolPart, bots) === bot) count++;
+        continue;
+      }
+      const name = toolName(part.name);
+      if ((name === "write" || name === "edit") && typeof part.args?.path === "string" && part.args.path.startsWith("/bot/")) count++;
+    }
+  }
+  return count;
+}
+
 /** Whether a row of the chat is part of a turn. */
 function inTurn(row: Row, turn: TurnPages): boolean {
   if (row.kind === "builder") return turn.messages.some((id) => row.key.startsWith(`${id}-`));
