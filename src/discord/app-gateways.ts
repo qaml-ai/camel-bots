@@ -246,7 +246,8 @@ export class AppGateways {
 
   /**
    * Stop, closing every connection resumably and saving its session for the next node (a drain), once the reconcile
-   * under way is done; then wait for the messages being handled.
+   * under way is done. It doesn't wait for the messages being handled (`settled`): their connections can go to the
+   * next node before they are done, so it resumes them at once rather than after the slowest bot's run.
    */
   async handoff(): Promise<void> {
     this.#stopped = true;
@@ -257,6 +258,13 @@ export class AppGateways {
     // The next node gathers the changes Discord sends it.
     this.#presenceFeed.stop();
     await Promise.all(connections.map(connection => connection.gateway?.handoff().catch(error => this.#error(error))));
+  }
+
+  /**
+   * The messages and presence changes being handled, done: routed and given to the inbox, and, through the inbox, run
+   * by their bots. A drain waits for them after its handoff, before the database closes.
+   */
+  async settled(): Promise<void> {
     await Promise.allSettled([...this.#handling]);
   }
 

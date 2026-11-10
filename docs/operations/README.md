@@ -107,8 +107,8 @@ times in a day (triage-agent.md, "AWS alarms").
 - **The deploy check.** Once every old task has stopped, `infra/ecs-deploy.sh` asks `/healthz/deploy?since=<rollout
   start>` (src/ops/deploy-check.ts) how the gateway messages since the rollout fared. It measures how late each one
   reached the inbox after Discord sent it (from the time in its id), and whether each ran. A message given up on, or
-  not run 3 minutes on, fails the deploy ("lost"). One received more than 15 s late is a warning ("late"). The
-  rollout can't be undone by then: this tells, and the logs to read are in its message.
+  still not run when the check gives up (10 minutes), fails the deploy ("lost"), and so does one received more than
+  15 s late ("late"). The rollout can't be undone by then: this tells, and the logs to read are in its message.
   `tests/rolling-deploy.test.ts` shows the same in CI: a rolling deploy of two gateway nodes and a node, under a steady
   stream of messages, loses none, runs each once and delays none past 5 s.
 - **Check after a deploy**: `scripts/ops.ts health` (every node on the new sha, drain times), `errors --since 15m`,

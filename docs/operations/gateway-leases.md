@@ -26,7 +26,10 @@ Before this, one task held every connection (`DISCORD_SHARDS=all`), and `gateway
     task closes that unit and saves nothing.
 - **Drain** (SIGTERM): leave `gateway_members`, hand every connection off with its session saved, release every lease.
   Within about 2 s the other tasks take the units and resume them. Nothing sent in between is lost, only late by the
-  handoff (a few seconds).
+  handoff (a few seconds). Each lease goes as soon as its session is saved: the messages the task is still handling
+  (routing, a bot's run) finish there afterwards. Until 2026-11-10 the leases waited for them, so one own app's bot
+  running a backlog kept every connection of its task closed, the shared shard's too: 32 s on that day's second
+  deploy, and messages up to 33 s late.
 - **Crash**: the dead task's units are taken once its heartbeat expires (30 s). They identify afresh, so whatever Discord
   sent on them during those 30 s is lost. This is no worse than one gateway task, whose replacement took a minute or more.
 - **Overlap is safe.** Two sessions on one unit can happen: in a deploy from static shards to leased ones, or across a
@@ -64,7 +67,9 @@ from gateway_leases l left join nodes n on n.node = l.node and n.session = l.ses
 ```
 
 After every deploy, the deploy check (`infra/ecs-deploy.sh`, src/ops/deploy-check.ts) reports how late gateway
-messages were during the rollout and fails the deploy if any was lost.
+messages were during the rollout and fails the deploy if any was lost or reached the inbox more than 15 s late. A
+drain's `drain_phase` line with `"phase":"gateways_released"` says when its last lease went (`ms` after SIGTERM):
+under a second or two.
 
 The watcher's `gateway_missing` also fires when leased members are live but no shared shard is held under a live
 heartbeat.
