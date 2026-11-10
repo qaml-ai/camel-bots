@@ -23,11 +23,14 @@ export const ui = {
   admin: { access: "guildAdmin", async run() { return "admin"; } },
   sneaky: { async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('bad')"); } },
   people: { access: "member", input: { type: "object", properties: { q: { type: "string" }, page: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 100 }, role: { type: "string" } } },
-   async run(args) { return { rows: [{ member: "300000000000000002", asked: args }], ...(args.q ? {} : { total: 41 }) }; } }
+   async run(args) { return { rows: [{ member: "300000000000000002", asked: args }], ...(args.q ? {} : { total: 41 }) }; } },
+  closed: { access: "member", async run(_, ctx, call) { call.refuse("Only this server's staff can see this."); } }
  },
  methods: {
   add: { access: "guildAdmin", async run(_, ctx, call) { await ctx.sql.exec("create table if not exists notes(id integer primary key, v text)"); await ctx.sql.exec("insert into notes(v) values (?)", call.rights); return call; } },
-  join: { access: "member", async run(_, ctx) { return "joined"; } }
+  join: { access: "member", async run(_, ctx) { return "joined"; } },
+  gate: { access: "member", async run(_, ctx, call) { await ctx.sql.exec("insert into notes(v) values ('gate')"); call.refuse("You need Ban Members"); } },
+  boom: { access: "member", async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('boom')"); throw new Error("crash-text-7731"); } }
  }
 }; export default { async message() {} };`;
 const page = `import { Page, Text, Button, Section, Settings, bot, config } from "@camel/ui";
@@ -84,9 +87,15 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   // handler as sent and its answer comes back whole: { rows, total }, or { rows } from a handler that does not count.
   const Q = "zebra-search-5521", ROLE = "night-shift-88";
   const list = async (args: object) => (await request("/data", { ...scope, fetches: [{ name: "people", args }] })).value[0];
-  const said: string[] = [];
-  const spies = (["log", "info", "warn", "error", "debug"] as const).map(level => t.mock.method(console, level, (...parts: unknown[]) => { said.push(parts.map(String).join(" ")); }));
-  try {
+  /** Every line the node logs while `work` runs, and of those the page calls': which handler, as whom, how it ended. */
+  const logged = async (work: () => Promise<void>) => {
+    const lines: string[] = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map(level => t.mock.method(console, level, (...parts: unknown[]) => { lines.push(parts.map(String).join(" ")); }));
+    try { await work(); } finally { for (const spy of spies) spy.mock.restore(); }
+    return lines;
+  };
+  const pageCalls = (lines: string[]) => lines.filter(line => line.includes('"type":"page_call"')).map(line => JSON.parse(line)).map(line => [line.method, line.rights, line.outcome]);
+  const said = await logged(async () => {
     const asked = { q: Q, page: 2, limit: 25, role: ROLE };
     assert.deepEqual(await list(asked), { ok: true, value: { rows: [{ member: M, asked }] } });
     assert.deepEqual(await list({ page: 1, limit: 10 }), { ok: true, value: { rows: [{ member: M, asked: { page: 1, limit: 10 } }], total: 41 } });
@@ -95,17 +104,18 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
       [{ page: 0 }, "$.page: use at least 1"], [{ limit: 500 }, "$.limit: use at most 100"], [{ q: Q, sort: ROLE }, "$.sort: no such field"]] as const) {
       assert.deepEqual(await list(args), { ok: false, error: { status: 400, code: "request", message: `The data's args: ${problem}` } }, JSON.stringify(args));
     }
-  } finally { for (const spy of spies) spy.mock.restore(); }
+  });
   // The whole way through a node, no log line holds the search text or the filter's value: the page call's line says
   // which handler, as whom and how it ended. Nothing kept in Postgres holds them either.
   assert.deepEqual(said.filter(line => line.includes(Q) || line.includes(ROLE)), []);
-  assert.deepEqual(said.filter(line => line.includes('"type":"page_call"')).map(line => JSON.parse(line)).map(line => [line.method, line.rights, line.outcome]),
-    [...Array.from({ length: 2 }, () => ["people", "owner", "ok"]), ...Array.from({ length: 6 }, () => ["people", "owner", "request"])]);
+  assert.deepEqual(pageCalls(said), [...Array.from({ length: 2 }, () => ["people", "owner", "ok"]), ...Array.from({ length: 6 }, () => ["people", "owner", "request"])]);
   const { rows: [kept] } = await node.db.query(`select
     (select count(*)::int from bot_events e where e::text ~ $1) as events,
     (select count(*)::int from bot_event_payloads p where p::text ~ $1) as payloads,
     (select count(*)::int from bot_logs l where l::text ~ $1) as logs`, [`${Q}|${ROLE}`]);
   assert.deepEqual(kept, { events: 0, payloads: 0, logs: 0 });
+  // A crash's text is the owner's to read.
+  assert.match((await call("owner-boom-1", "boom")).value.error.message, /crash-text-7731/);
   assert.equal((await call("stale-call-1", "add", { version: version + 1 })).status, 409);
   who = M; manager = true;
   assert.equal((await call("manager-add-1")).value.result.rights, "manager");
@@ -122,6 +132,21 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   // A member's list fetch is theirs to make. What `input` refuses is the general line for them: the reason is the owner's.
   assert.deepEqual((await list({ q: Q, page: 3, limit: 25 })).value, { rows: [{ member: M, asked: { q: Q, page: 3, limit: 25 } }] });
   assert.deepEqual(await list({ page: "2" }), { ok: false, error: { status: 400, code: "request", message: "Couldn't load this. Try again" } });
+  // The bot's own no (call.refuse) is words for whoever pressed: 400 refused with the bot's line for a member too,
+  // the same again for a retry of that call id, and inside the fetch's own answer for a data handler.
+  const NO = "You need Ban Members", SHUT = "Only this server's staff can see this.";
+  const refusals = await logged(async () => {
+    for (const attempt of [1, 2]) assert.deepEqual(await call("member-gate-1", "gate"), { status: 400, value: { error: { code: "refused", message: NO } } }, `attempt ${attempt}`);
+    assert.deepEqual((await read("closed")).value[0], { ok: false, error: { status: 400, code: "refused", message: SHUT } });
+  });
+  // No log line holds the words, and a refusal is no event: nothing for an alert, an error rate or self-heal to count.
+  assert.deepEqual(refusals.filter(line => line.includes(NO) || line.includes(SHUT)), []);
+  assert.deepEqual(pageCalls(refusals), [["gate", "member", "refused"], ["gate", "member", "refused"], ["closed", "member", "refused"]]);
+  const { rows: [quiet] } = await node.db.query("select count(*)::int as n from bot_events e where e.name in ('gate', 'closed') or e.reason = 'refused' or e::text ~ 'Ban Members|staff can see'");
+  assert.equal(quiet.n, 0);
+  // A crash beside it is still the general line for a member. Neither kept what its method wrote first.
+  assert.deepEqual(await call("member-boom-1", "boom"), { status: 400, value: { error: { code: "code", message: "Couldn't load this. Try again" } } });
+  assert.deepEqual((await read("rows")).value[0].value.map((row: { v: string }) => row.v).sort(), ["manager", "owner"]);
   member = false;
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = Infinity;
