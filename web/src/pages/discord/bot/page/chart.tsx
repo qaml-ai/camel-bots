@@ -11,8 +11,10 @@ import { formatPageValue, keyPath, plain } from "./format";
 const SERIES_COLORS = ["var(--brand)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"] as const;
 /** At most this many points are drawn (docs/design/pages.md §1). */
 export const CHART_POINTS = 500;
-/** The room for the numbers at the left, the height of the plot, the room for the labels under it. */
+/** The least room for the numbers at the left, the height of the plot, the room for the labels under it. */
 const GUTTER = 36, PLOT = 144, BELOW = 24;
+/** About what one character of a chart's 12px numbers and names takes. */
+const CHAR = 7;
 /** The space kept clear at each side of the plot, and the three even steps up the side. */
 const INSET = 4, STEPS = 3;
 
@@ -69,27 +71,33 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const step = axisStep(Math.max(0, ...all), all.every(Number.isInteger));
   const top = step * STEPS;
   const w = Math.max(width, 160);
-  const left = GUTTER + INSET, plotW = Math.max(1, w - GUTTER - INSET * 2);
+  const show = (value: number) => formatPageValue(value, format, locale);
+  // The numbers up the side get the room their longest one needs, so "1,200" never runs out of the card's padding.
+  const ticks = Array.from({ length: STEPS + 1 }, (_, k) => show(step * k));
+  const gutter = Math.max(GUTTER, Math.max(...ticks.map(text => text.length)) * CHAR + 14);
+  const left = gutter + INSET, plotW = Math.max(1, w - gutter - INSET * 2);
   const n = points.length;
   const slot = plotW / Math.max(n, 1);
   const xAt = (i: number) => left + (kind === "bar" ? (i + 0.5) * slot : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
   const yAt = (v: number) => PLOT - (Math.max(0, Math.min(v, top)) / top) * PLOT;
-  const show = (value: number) => formatPageValue(value, format, locale);
   const labels = points.map(row => plain(resolvePath(row, keyPath(x))));
   // The labels along the bottom that fit side by side, always the first.
   const longest = Math.max(1, ...labels.map(text => text.length));
-  const every = Math.max(1, Math.ceil((longest * 7 + 8) / (kind === "bar" ? slot : plotW / Math.max(1, n - 1))));
+  const every = Math.max(1, Math.ceil((longest * CHAR + 8) / (kind === "bar" ? slot : plotW / Math.max(1, n - 1))));
   const barSlot = (slot * 0.58) / Math.max(keys.length, 1);
   const barW = Math.max(1, Math.min(40, barSlot));
   const name = label || fallbackLabel;
+  // With one bar a slot and room over each bar for its number, a touch screen shows the numbers (nothing there can
+  // point at a bar). index.css turns them on where there is no pointer.
+  const roomy = kind === "bar" && keys.length === 1 && slot >= Math.max(32, Math.max(0, ...all.map(value => show(value).length)) * CHAR + 6);
   return <div className="dash-chart">
     <div ref={ref}>
-      <svg role="img" aria-label={name} width={w} height={PLOT + BELOW} viewBox={`0 0 ${w} ${PLOT + BELOW}`}>
+      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={PLOT + BELOW} viewBox={`0 0 ${w} ${PLOT + BELOW}`}>
         {Array.from({ length: STEPS + 1 }, (_, k) => {
           const tick = step * k;
           return <g key={k}>
-            <line x1={GUTTER} x2={w} y1={yAt(tick) + 0.5} y2={yAt(tick) + 0.5} stroke={k === 0 ? "var(--chart-axis)" : "var(--chart-grid)"} />
-            <text className="dash-chart-tick" x={GUTTER - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{show(tick)}</text>
+            <line x1={gutter} x2={w} y1={yAt(tick) + 0.5} y2={yAt(tick) + 0.5} stroke={k === 0 ? "var(--chart-axis)" : "var(--chart-grid)"} />
+            <text className="dash-chart-tick" x={gutter - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{ticks[k]}</text>
           </g>;
         })}
         {labels.map((text, i) => i % every === 0 ? <text key={i} className="dash-chart-tick" x={xAt(i)} y={PLOT + 20} textAnchor="middle">{text}</text> : null)}
@@ -110,7 +118,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
           </g>)}
       </svg>
     </div>
-    {keys.length > 1 ? <ul className="dash-chart-legend">
+    {keys.length > 1 ? <ul className="dash-chart-legend" style={{ marginLeft: gutter }}>
       {keys.map((key, s) => <li key={`${s}-${key}`}><span aria-hidden="true" className="dash-chart-key" style={{ background: SERIES_COLORS[s] }} />{key}</li>)}
     </ul> : null}
   </div>;

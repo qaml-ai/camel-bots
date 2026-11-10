@@ -105,8 +105,20 @@ describe("Section and Stat", () => {
     const four = html({ tree: treeOf([stat("a"), stat("b"), stat("c"), stat("d"), node("Text", {}, [lit("after")])]) });
     expect(four.match(/class="dash-stats/g)).toHaveLength(1);
     expect(four).toContain("dash-stats dash-stats-4");
-    expect(html({ tree: treeOf([stat("a"), stat("b")]) })).toContain('class="dash-stats"');
     expect(html({ tree: treeOf([node("Section", { columns: lit(3) }, [stat("a"), stat("b"), stat("c")])]) })).toContain("dash-stats dash-stats-3");
+  });
+  it("keeps one or two tiles the width of three across, so they never stretch over half the page each", () => {
+    const stat = (label: string) => node("Stat", { label: lit(label), value: lit(1) });
+    expect(html({ tree: treeOf([stat("a"), stat("b")]) })).toContain('class="dash-stats dash-stats-few"');
+    expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b")])]) })).toContain('class="dash-stats dash-stats-few"');
+    // A section that asks for two across and has more than two tiles gets two across.
+    expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b"), stat("c")])]) })).toContain('class="dash-stats"');
+  });
+  it("keeps a tile's whole text for pointing at, since each line is cut when the tile is narrow", () => {
+    const out = one(node("Stat", { label: lit("Median time to close"), value: data(0, "n"), format: lit("number"), hint: lit("over the last seven days") }), { 0: ready({ n: 1234 }) });
+    expect(out).toContain('title="Median time to close"');
+    expect(out).toContain('title="1,234"');
+    expect(out).toContain('title="over the last seven days"');
   });
   it("draws a titled section as one card, with a table or list flush inside it", () => {
     const out = html({ tree: treeOf([node("Section", { title: lit("Recent"), description: lit("Newest first") }, [
@@ -161,6 +173,29 @@ describe("Table and List", () => {
     const dflt = one(node("List", { of: data(0) }, undefined, { row: node("Text", {}, [row("n")]) }), { 0: ready(rows) });
     expect(dflt.match(/<li /g)).toHaveLength(50);
   });
+  it("loads as rows in the shape of its own: as many as its limit up to five, a shape at the right for each number column", () => {
+    const loading = (p: PageNode["p"]) => one(node("Table", { of: data(0), columns, ...p }));
+    const few = loading({ limit: lit(3), numbered: lit(true) });
+    expect(few).toContain('aria-busy="true"');
+    expect(few.match(/class="dash-skel-row"/g)).toHaveLength(3);
+    expect(few.match(/class="dash-skel-line"/g)).toHaveLength(3);
+    // The heading strip and each row: the row's number, and one shape at the right ("Who" is the one end column).
+    expect(few.match(/dash-skel dash-skel-rank/g)).toHaveLength(4);
+    expect(few.match(/class="dash-skel-end"/g)).toHaveLength(4);
+    expect(few).not.toContain("is-fold");
+    expect(loading({}).match(/class="dash-skel-row"/g)).toHaveLength(5);
+    // One that folds on a phone gets a line for each column there.
+    const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
+    const fold = one(node("Table", { of: data(0), columns: three, limit: lit(2) }));
+    expect(fold).toContain("dash-table-loading is-fold");
+    expect(fold.match(/class="dash-skel-cell"/g)).toHaveLength(6);
+  });
+  it("loads a tile with a small line under its number at its full height", () => {
+    const shapes = (p: PageNode["p"]) => one(node("Stat", { label: lit("L"), value: data(0, "x"), ...p })).match(/class="dash-skel"/g);
+    expect(shapes({})).toHaveLength(2);
+    expect(shapes({ hint: lit("this week") })).toHaveLength(3);
+    expect(shapes({ hint: data(0, "h") })).toHaveLength(3);
+  });
   it("adds one actions column from the row template", () => {
     const out = one(node("Table", { of: data(0), columns }, undefined, { row: node("Button", { action: lit("close"), label: lit("Close"), args: { args: { id: row("n") } } }) }), { 0: ready([{ n: 1 }]) });
     expect(out).toContain("Actions");
@@ -187,6 +222,36 @@ describe("Chart", () => {
   it("shows the empty text with no points", () => {
     expect(one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("a"), empty: lit("No data") }), { 0: ready([]) })).toContain("No data");
     expect(one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("a") }), { 0: ready(null) })).toContain("Nothing here yet");
+  });
+  it("keeps its card and its heading with points, with none, while it loads and when it fails", () => {
+    const chart = node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit("a"), label: lit("Per day") });
+    const failed = { status: "error" as const, error: { status: 500, code: "handler_error", message: "boom" } };
+    for (const state of [{ 0: rows }, { 0: ready([]) }, undefined, { 0: failed }]) {
+      const out = one(chart, state);
+      expect(out.match(/class="dash-card"/g)).toHaveLength(1);
+      expect(out).toContain('<h3 class="dash-card-title">Per day</h3>');
+    }
+    // With no points and when it fails, what stands in is as tall as the chart.
+    expect(one(chart, { 0: ready([]) })).toContain('class="dash-empty is-chart"');
+    expect(one(chart, { 0: failed })).toContain('class="dash-empty is-error is-chart"');
+  });
+  it("makes room at the side for its longest number", () => {
+    const big = ready([{ d: "Mon", a: 1200, b: 4 }, { d: "Tue", a: 900, b: 2 }]);
+    const wide = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]), format: lit("number") }), { 0: big });
+    expect(wide).toContain(">1,200<");
+    // "1,200" is five characters of about 7px and 14px of air: 49px, where a short number keeps 36px. The names
+    // under the chart start where the plot does.
+    expect(wide).toContain('x1="49"');
+    expect(wide).toContain('style="margin-left:49px"');
+    const short = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]) }), { 0: rows });
+    expect(short).toContain('x1="36"');
+    expect(short).toContain('style="margin-left:36px"');
+  });
+  it("marks a chart of single bars with room over each for its number, for screens with nothing to point with", () => {
+    const chart = (kind: string, y: unknown) => one(node("Chart", { of: data(0), kind: lit(kind), x: lit("d"), y: lit(y) }), { 0: rows });
+    expect(chart("bar", "a")).toContain('class="is-roomy"');
+    expect(chart("bar", ["a", "b"])).not.toContain("is-roomy");
+    expect(chart("line", "a")).not.toContain("is-roomy");
   });
 });
 
