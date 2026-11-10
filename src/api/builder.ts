@@ -11,7 +11,7 @@ import { botPermissions, permissionNames } from "../discord/install.ts";
 import { SDK_PARTS, sdkReference } from "./sdk-reference.ts";
 import { SDK_LINE, SDK_STAMP, sdkNote } from "./sdk-version.ts";
 import type { BotManifest } from "../types.ts";
-import { unknownBotReason } from "../shared/card-answers.ts";
+import { otherServerReason, unknownBotReason } from "../shared/card-answers.ts";
 import { maskSecrets } from "../shared/secrets.ts";
 import { noServerHelp } from "../shared/no-server.ts";
 import type { TestServerCounter, TestServerKind } from "../app/test-server-counts.ts";
@@ -61,7 +61,8 @@ import { SECRET_LIMITS, secretNameProblem, secretPageUrl } from "../app/bot-secr
 import { DATA_POLICY } from "../app/camelrun.ts";
 import { offerText, type FirstUsers, type HelloDraft } from "./first-users.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import type { CopySource, ServerCopies } from "../app/server-copy.ts";
+import { previewCopySelection, type CopySource, type ServerCopies } from "../app/server-copy.ts";
+import { isOtherServer, otherServerSql } from "./other-servers.ts";
 
 /**
  * What camel-builder is told: docs/builder.md (who it is, which bot, its tools, the module, ctx, Discord's limits) and
@@ -440,6 +441,11 @@ export function serverSetup(manifest: BotManifest | undefined, files: Record<str
   return said.join(" ");
 }
 const channelOf = ({ camelInstalled: _, other: __, ...binding }: z.infer<typeof S.Binding>) => binding;
+const ownBindings = (listed: { bindings: z.infer<typeof S.Binding>[] }) => listed.bindings.filter(binding => !binding.other);
+const otherServersOf = (listed: { bindings: z.infer<typeof S.Binding>[] }) => {
+  const count = new Set(listed.bindings.filter(binding => binding.other).map(binding => binding.guildId)).size;
+  return count ? { otherServers: `In ${count} other ${count === 1 ? "server" : "servers"} people added it to with its public link (you manage those in the bot's Settings on the website).` } : {};
+};
 /**
  * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,
  * open_bot and logs. Nothing when there are none.
@@ -1518,7 +1524,7 @@ export class Builder {
 
   /**
    * An approval camel-builder asked for about a bot the person doesn't have (an id it made up, or one deleted since):
-   * declined at once, with why, so it looks the bot up (list_bots) and asks again, rather than the person facing a card
+   * declined at once, with why. An install/uninstall card for an other server is declined too. This avoids a card
    * with nothing to approve. Whether it was declined. (camelRun asks before the tool runs, so the tool can't refuse
    * it first.)
    */
@@ -1527,10 +1533,17 @@ export class Builder {
     const bot = (input.detail.arguments as { bot?: unknown } | undefined)?.bot;
     const tool = String(input.detail.tool ?? "").replace(/^bot__/, "");
     if (typeof bot !== "string" || !(APPROVED_TOOLS as readonly string[]).includes(tool)) return false;
-    if ((await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [bot, owner])).rowCount) return false;
-    const [gone] = await this.deleted(owner, bot);
+    let reason: string;
+    if ((await this.config.db.query("select 1 from app_bots where bot = $1 and owner = $2", [bot, owner])).rowCount) {
+      const guild = (input.detail.arguments as { guild?: unknown }).guild;
+      if ((tool !== "uninstall" && tool !== "add_all_channels") || typeof guild !== "string" || !await isOtherServer(this.config.db, bot, guild)) return false;
+      reason = otherServerReason(tool === "uninstall");
+    } else {
+      const [gone] = await this.deleted(owner, bot);
+      reason = unknownBotReason(bot, gone && deletedNote(gone));
+    }
     try {
-      await this.answerInput(input.agent, input.id, { action: "decline", content: { reason: unknownBotReason(bot, gone && deletedNote(gone)) } }, { id: owner });
+      await this.answerInput(input.agent, input.id, { action: "decline", content: { reason } }, { id: owner });
     } catch (error) {
       // Answered or closed meanwhile: nothing left to decline.
       if ((error as { status?: number }).status === 409) return true;
@@ -1806,6 +1819,7 @@ export class Builder {
   async installRequest(owner: string, id: string): Promise<{ bot: string; guild: string | null; allChannels: boolean } | null> {
     const { rows: [row] } = await this.config.db.query(
       "select bot, guild, all_channels from builder_install_requests where id = $1 and owner = $2 and expires_at > now() and fulfilled_at is null", [id, owner]);
+    if (row?.guild && await isOtherServer(this.config.db, row.bot, row.guild)) return null;
     return row ? { bot: row.bot, guild: row.guild, allChannels: row.all_channels } : null;
   }
 
@@ -1835,12 +1849,17 @@ export class Builder {
   private async fulfil(owner: string, id: string, guild: string, channel: string): Promise<boolean> {
     const { rows: [row] } = await this.config.db.query(`
       update builder_install_requests set fulfilled_at = now(), fulfilled_guild = $3, fulfilled_channel = $4
-      where id = $1 and owner = $2 and fulfilled_at is null returning agent, bot`, [id, owner, guild, channel]);
-    if (!row) return false;
-    const page = this.installPage(row.bot, id);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+      where id = $1 and owner = $2 and fulfilled_at is null
+        and not ${otherServerSql("builder_install_requests.bot", "$3")} returning agent, bot`, [id, owner, guild, channel]);
+    const request = row ?? (await this.config.db.query(`
+      select agent, bot from builder_install_requests where id = $1 and owner = $2 and fulfilled_at is null
+        and ${otherServerSql("builder_install_requests.bot", "$3")}`, [id, owner, guild])).rows[0];
+    if (!request) return false;
+    const page = this.installPage(request.bot, id);
+    const input = (await this.pendingInputs(request.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
     if (!input) return false;
-    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    await this.answerInput(request.agent, input.id, row ? { action: "accept" }
+      : { action: "decline", content: { reason: otherServerReason() } }, { id: owner });
     return true;
   }
 
@@ -2313,13 +2332,13 @@ export class Builder {
     // A collaborator sees no secrets' names nor its inbound webhooks (their links let anyone post to it).
     const mine = access.role === "owner";
     const [glance, [listed], secrets, webhooks, testServer, shared] = await Promise.all([
-      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
-      this.config.serverCopies?.source(owner, bot.id).then(openedTestServer).catch((error: unknown) => {
+      this.drafts.glance(bot.id, OPEN_LIMITS), this.config.bots.list(owner, bot.id, { ownServers: true }), mine ? this.config.bots.secretNames([bot.id]) : new Map<string, string[]>(), mine ? this.config.bots.webhooks.list(bot.id) : [],
+      this.testServerSource(owner, bot.id).then(source => source && openedTestServer(source)).catch((error: unknown) => {
         console.error(JSON.stringify({ type: "builder_test_server_failed", bot: bot.id, error: error instanceof Error ? error.message : String(error) }));
       }),
       access.shared ? this.sharedOpen(bot, access) : null,
     ]);
-    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { shared } : {}) };
+    return { bot, ...glance, ...(testServer ? { testServer } : {}), ...(webhooks.length ? { webhooks } : {}), status: listed.status, ...notAddedOf(listed), ...otherServersOf(listed), ...(secrets.has(bot.id) ? { secrets: secrets.get(bot.id) } : {}), app: listed.app && { id: listed.app.id, name: listed.app.name, status: listed.app.status, messages: listed.app.messages, ...(listed.app.problem ? { problem: listed.app.problem } : {}) }, ...(shared ? { shared } : {}) };
   }
 
   /** open_bot's `shared`, for a shared bot: that its manager agent writes its code, how to send it a change, and who owns it. */
@@ -2492,6 +2511,26 @@ export class Builder {
     prune("builder_install_requests_prune_failed", `delete from builder_install_requests where expires_at < now() - interval '${ONCE_KEEP}'`);
   }
 
+  private async requireOwnServer(bot: string, guild: string | undefined, uninstall = false): Promise<void> {
+    if (guild !== undefined && await isOtherServer(this.config.db, bot, guild)) throw new Error(otherServerReason(uninstall));
+  }
+
+  /** Check the persisted/automatic copy before ServerCopies can read Discord. */
+  private async requireOwnTestServer(owner: string, bot: string): Promise<void> {
+    const selected = await previewCopySelection(this.config.db, owner, bot);
+    if (selected?.guild && await isOtherServer(this.config.db, bot, selected.guild)) {
+      throw new Error("Its test channel copies someone else's server. Call pick_test_server to copy one of yours.");
+    }
+  }
+
+  private async testServerSource(owner: string, bot: string): Promise<CopySource | undefined> {
+    if (!this.config.serverCopies) return undefined;
+    await this.requireOwnTestServer(owner, bot);
+    const source = await this.config.serverCopies.source(owner, bot);
+    if (source.kind === "copy") await this.requireOwnServer(bot, source.guild);
+    return source;
+  }
+
   /** The owner's own Discord apps, or an error when they are off on this server. */
   private appsOn(): DiscordApps {
     if (!this.config.apps) throw new Error("Bring-your-own Discord apps are off on this server");
@@ -2546,20 +2585,22 @@ export class Builder {
    * channels), what to tell the person. Nothing when it can't be told (never fails the call). `request`: the run that
    * released it, for whether that was a camelBot DM's.
    */
-  private async placement(owner: string, bot: string, request?: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string }> {
+  private async placement(owner: string, bot: string, request?: string): Promise<{ channels?: number; nowhere?: string; pickChannels?: string; otherServers?: string }> {
     const listed = await this.config.bots.get(owner, bot).catch(() => null);
     if (!listed) return {};
-    const channels = listed.bindings.length;
+    const bindings = ownBindings(listed);
+    const channels = bindings.length;
+    const otherServers = otherServersOf(listed);
     // Every channel by the install, as a voice bot that read none (Binding.auto), and now code that reads them: it hears
     // no channel there until the person picks, so it never starts reading every channel unnoticed.
-    const { rows: others } = await this.config.db.query("select guild from bot_public_servers where bot = $1", [bot]);
-    const unpicked = listed.bindings.filter(binding => binding.pickChannels && !others.some(row => row.guild === binding.guildId));
+    const unpicked = bindings.filter(binding => binding.pickChannels);
     if (unpicked.length) {
       const links = unpicked.map(binding => `${binding.guildName ?? binding.guildId}: ${new URL(`/bots/${bot}?installed=1&guildId=${binding.guildId}`, this.config.publicUrl)}`).join("; ");
       return {
-        channels, pickChannels: `It went into ${unpicked.length === 1 ? "a server" : "servers"} as a voice bot, with no channel picked. This version reads messages, reactions or edits, which it gets in no channel there until the person picks its channels (it never reads every channel unless they choose All channels). Tell them in one line, with the link to pick: ${links}`,
+        channels, ...otherServers, pickChannels: `It went into ${unpicked.length === 1 ? "a server" : "servers"} as a voice bot, with no channel picked. This version reads messages, reactions or edits, which it gets in no channel there until the person picks its channels (it never reads every channel unless they choose All channels). Tell them in one line, with the link to pick: ${links}`,
       };
     }
+    if (!channels && "otherServers" in otherServers) return { channels, ...otherServers };
     if (!channels) {
       // One that chats in DMs answers them there with no server (as the web's chatsInDms): never say it needs one for
       // that, only that nobody in a server can use it yet. Published in a camelBot DM, camelBot's Try it here card
@@ -2574,12 +2615,12 @@ export class Builder {
           "The app shows them an Add to Discord card after this (in the web chat and in DMs): don't call request_install unless they ask, or say the card isn't there.",
       };
     }
-    if (!listed.app) return { channels };
+    if (!listed.app) return { channels, ...otherServers };
     const app = listed.app.id;
     const joined = await Promise.resolve().then(() => this.appsOn().botGuilds(listed.sharing?.owner ?? owner, app)).then(guilds => new Set(guilds.map(guild => guild.id)), () => null);
-    if (!joined || listed.bindings.some(binding => joined.has(binding.guildId))) return { channels };
-    const servers = [...new Set(listed.bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
-    return { channels, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
+    if (!joined || bindings.some(binding => joined.has(binding.guildId))) return { channels, ...otherServers };
+    const servers = [...new Set(bindings.map(binding => binding.guildName ?? binding.guildId))].join(", ");
+    return { channels, ...otherServers, nowhere: `Its app, ${listed.app.name}, isn't in ${servers}, where its channels are, so it answers nobody yet. Tell them in one line: Add to server on its page (${new URL(`/bots/${bot}`, this.config.publicUrl)}) invites the app in one click.` };
   }
 
   /** For publish_bot's result: a bot on its own app released with a `userInstall` command, its "Add to my apps" link. */
@@ -2703,17 +2744,20 @@ export class Builder {
     if (!(await db.query("select 1 from builder_install_requests where id = $1", [id])).rowCount) {
       const bot = await this.botFor(caller.owner, args.bot);
       if (args.guild !== undefined && !/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_installs)");
+      await this.requireOwnServer(bot.id, args.guild);
       await db.query(`
         insert into builder_install_requests (id, owner, agent, bot, guild, expires_at, all_channels)
         values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7) on conflict (id) do nothing`,
         [id, caller.owner, caller.agent, bot.id, args.guild ?? null, INPUT_EXPIRES_SECONDS, args.allChannels === true]);
     }
     const { rows: [row] } = await db.query(`
-      select r.bot, d.name, r.fulfilled_at, r.fulfilled_guild, g.name as guild_name, r.fulfilled_channel, c.name as channel_name, r.all_channels
+      select r.bot, r.guild, d.name, r.fulfilled_at, r.fulfilled_guild, g.name as guild_name, r.fulfilled_channel, c.name as channel_name, r.all_channels
       from builder_install_requests r join discord_bots d using (bot) left join discord_guilds g on g.guild = r.fulfilled_guild
         left join bot_channels c on c.channel = r.fulfilled_channel
       where r.id = $1 and r.owner = $2`, [id, caller.owner]);
     if (!row) throw new Error("This call's key is another call's");
+    await this.requireOwnServer(row.bot, row.guild ?? undefined);
+    await this.requireOwnServer(row.bot, row.fulfilled_guild ?? undefined);
     const app = (await this.config.bots.get(caller.owner, row.bot)).app;
     const onPage = app && !(await this.oneScreen(app)) ? app.name : null;
     const accepted = await context.requireUrl(this.installPage(row.bot, id), row.all_channels
@@ -2741,6 +2785,7 @@ export class Builder {
       console.error(JSON.stringify({ type: "hello_offer_failed", bot, error: (error as Error).message }));
       return null;
     });
+    if (draft && await isOtherServer(this.config.db, bot, draft.guild.id)) return {};
     return draft ? { hello: `Call post_hello for @${draft.bot.name} now, with nothing before it: its card says it's live in ${draft.guild.name} and offers to post its hello in #${draft.channel.name}. Don't write the hello yourself.` } : {};
   }
 
@@ -2761,6 +2806,7 @@ export class Builder {
       if (error instanceof ApiError) throw new Error(error.message);
       throw error;
     }
+    await this.requireOwnServer(found.id, draft.guild.id);
     await hellos.record(owner, found.id, "shown");
     const answer = await context.ask<{ hello?: unknown }>(`${offerText(draft, "builder")}\n\n${draft.text}`, HELLO_FORM);
     if (!answer) {
@@ -2773,6 +2819,7 @@ export class Builder {
     }
     if (answer.hello !== "post") return { posted: false, reason: "Their answer was neither Post it nor Copy it, so nothing was posted. Ask what they want." };
     return this.once(context, caller, "post_hello", async (): Promise<{ refused: string } | { channel: string; url: string }> => {
+      await this.requireOwnServer(found.id, draft.guild.id);
       const posted = await hellos.post(owner, draft, { again: true });
       if ("refused" in posted) return { refused: posted.refused };
       if ("closed" in posted) return { refused: posted.closed };
@@ -2788,10 +2835,13 @@ export class Builder {
     if (!copies) throw new Error("Picking a test server isn't available here");
     const { owner } = caller;
     const found = await this.botFor(owner, args.bot);
-    const known = (await copies.known(owner, found.id).catch((error: unknown) => {
+    const servers = await copies.known(owner, found.id).catch((error: unknown) => {
       console.error(JSON.stringify({ type: "builder_test_server_failed", bot: found.id, error: error instanceof Error ? error.message : String(error) }));
       return [];
-    })).slice(0, 3);
+    });
+    const { rows: others } = await this.config.db.query(`select guild from unnest($2::text[]) as servers(guild)
+      where ${otherServerSql("$1", "servers.guild")}`, [found.id, servers.map(server => server.guild)]);
+    const known = servers.filter(server => !others.some(row => row.guild === server.guild)).slice(0, 3);
     const count = (kind: TestServerKind) => this.config.testServers?.add(kind, { owner, bot: found.id, actor: "" });
     let answer: { server?: unknown } | undefined;
     try { answer = await context.ask<{ server?: unknown }>(pickServerMessage(), pickServerForm(known)); }
@@ -2812,18 +2862,19 @@ export class Builder {
       const before = await this.once(context, caller, "pick_test_server", async () => {
         count("card_another");
         const source = await copies.source(owner, found.id);
-        return { guild: source.kind === "copy" ? source.guild : null };
+        return { guild: source.kind === "copy" && !await isOtherServer(this.config.db, found.id, source.guild) ? source.guild : null };
       }, async kept => kept);
       const url = new URL("/", this.config.publicUrl);
       url.searchParams.set("copyServer", found.id);
       const accepted = await context.requireUrl(url.toString(), "Pick the server your test channel should copy");
       if (!accepted) return { done: false, reason: "The person chose not to pick one now" };
-      const source = await copies.source(owner, found.id);
+      const source = (await this.testServerSource(owner, found.id))!;
       if (source.kind === "copy" && source.guild !== before.guild) count("card_another_picked");
       return { done: true, bot: found, testServer: testServerOf(source), ...(source.kind === "made-up" ? { next: "They didn't pick one: the test channel still uses the made-up server." } : {}) };
     }
     // Only a server the card offered: any other id would copy a server that isn't theirs.
     const guild = answer.server;
+    if (typeof guild === "string") await this.requireOwnServer(found.id, guild);
     if (typeof guild !== "string" || !known.some(server => server.guild === guild)) return { done: false, reason: "Their answer wasn't one of the servers. Ask again only if they ask." };
     return this.once(context, caller, "pick_test_server", async () => {
       count("card_server");
@@ -2838,10 +2889,8 @@ export class Builder {
    */
   private async installs(owner: string, only?: string) {
     const { bots, db } = this.config;
-    const listed = (await bots.list(owner)).filter(entry => !only || entry.id === only).slice(0, MAX_BOTS);
-    const { rows: others } = await db.query("select bot, guild from bot_public_servers where bot = any($1)", [listed.map(entry => entry.id)]);
-    for (const entry of listed) entry.bindings = entry.bindings.filter(binding => !others.some(row => row.bot === entry.id && row.guild === binding.guildId));
-    const guilds = [...new Set(listed.flatMap(entry => entry.bindings.map(binding => binding.guildId)))];
+    const listed = (await bots.list(owner, undefined, { ownServers: true })).filter(entry => !only || entry.id === only).slice(0, MAX_BOTS);
+    const guilds = [...new Set(listed.flatMap(entry => ownBindings(entry).map(binding => binding.guildId)))];
     const shared = new Set((await db.query("select guild from discord_guilds where guild = any($1) and installed", [guilds])).rows.map(row => row.guild as string));
     // An own app's servers, as Discord says now: once per app.
     const own = new Map<string, Array<{ id: string; name: string }> | null>();
@@ -2859,9 +2908,10 @@ export class Builder {
         look?: { shows: string; why: string; notShown?: string; withLook?: string; state: string; error?: string; grantUrl?: string };
       };
       const servers = new Map<string, Server>();
-      const appGuilds = entry.app ? own.get(entry.app.id) : undefined;
+      const otherGuilds = new Set(entry.bindings.filter(binding => binding.other).map(binding => binding.guildId));
+      const appGuilds = entry.app ? own.get(entry.app.id)?.filter(guild => !otherGuilds.has(guild.id)) : undefined;
       const joined = entry.app ? appGuilds && new Set(appGuilds.map(guild => guild.id)) : shared;
-      for (const binding of entry.bindings) {
+      for (const binding of ownBindings(entry)) {
         const server: Server = servers.get(binding.guildId) ?? { id: binding.guildId, name: binding.guildName, appInServer: joined ? joined.has(binding.guildId) : null, channels: [] };
         if (binding.channelId === null) server.allChannels = true;
         else server.channels.push({ id: binding.channelId, name: binding.channelName });
@@ -2875,7 +2925,7 @@ export class Builder {
         // Only when a bot's profile is involved: camel's own look, applied, goes without saying.
         if (server && (look.identity || look.error)) server.look = { shows: look.identity ? `@${look.identity.name}${look.identity.mine ? "" : " (someone else's)"}` : "camelBot's own", why: look.why, ...(look.notShown ? { notShown: look.notShown } : {}), ...(look.withLook ? { withLook: `@${look.withLook.name}` } : {}), state: look.state, ...(look.error ? { error: look.error } : {}), ...(look.grantUrl ? { grantUrl: look.grantUrl } : {}) };
       }
-      return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()] };
+      return { id: entry.id, name: entry.name, status: entry.status, app: entry.app ? entry.app.name : "camel", servers: [...servers.values()], ...otherServersOf(entry) };
     });
   }
 
@@ -2889,8 +2939,9 @@ export class Builder {
   }
 
   /** A bot of the owner's under its own app, for list_channels and add_channel; a bot on the camel app is an error. */
-  private async ownAppBot(owner: string, ref: string) {
+  private async ownAppBot(owner: string, ref: string, guild?: string) {
     const found = await this.botFor(owner, ref);
+    await this.requireOwnServer(found.id, guild);
     const listed = await this.config.bots.get(owner, found.id);
     if (!listed.app) {
       throw new Error(`@${found.name} runs on Camel's app: request_install shows the person Discord's screen to pick a server (then its channel on the bot's page), or they run /camel add bot:${found.name} in the channel (with Manage Server or Manage Channels there)`);
@@ -3094,7 +3145,7 @@ export class Builder {
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
-          const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
+          const [listed, open, deleted] = await Promise.all([bots.list(owner, undefined, { ownServers: true }), this.mounted(owner, agent), this.deleted(owner)]);
           // A collaborator sees neither secrets' names nor the owner's made-with prices (src/api/sharing.ts).
           const owned = listed.slice(0, MAX_BOTS).filter(entry => entry.sharing?.role !== "collaborator");
           const [secrets, madeWith, needsLook] = await Promise.all([
@@ -3108,7 +3159,8 @@ export class Builder {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
-              channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
+              channels: ownBindings(entry).slice(0, MAX_CHANNELS).map(channelOf), ...(ownBindings(entry).length > MAX_CHANNELS ? { moreChannels: ownBindings(entry).length - MAX_CHANNELS } : {}),
+              ...otherServersOf(entry),
               ...notAddedOf(entry),
               ...(madeWith?.has(entry.id) ? { madeWith: { ...madeWith.get(entry.id), ...(needsLook?.has(entry.id) ? { needsLook: true } : {}) } } : {}),
               ...(secrets.has(entry.id) ? { secrets: secrets.get(entry.id) } : {}),
@@ -3222,6 +3274,7 @@ export class Builder {
         execute: async ({ bot: ref, attachments, waitForAgent, ...event }, context) => {
           const opened = await this.openBot(context.identity, ref);
           const { owner, agent, bot: found } = opened;
+          await this.requireOwnTestServer(owner, found.id);
           const { rows } = await db.query("select id, name from users where id = $1", [owner]);
           const ids: string[] = [];
           for (const file of (attachments ?? []).slice(0, 10)) {
@@ -3257,6 +3310,7 @@ export class Builder {
         }),
         execute: async ({ bot: ref, ...input }, context) => {
           const { owner, bot: found } = await this.openBot(context.identity, ref);
+          await this.requireOwnTestServer(owner, found.id);
           const { rows: [person] } = await db.query<{ id: string; name: string }>("select id, name from users where id = $1", [owner]);
           const draft = await this.drafts.read(found.id);
           return { bot: found, ...await bots.previewUi(person, found.id, input, draft) };
@@ -3273,8 +3327,15 @@ export class Builder {
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
+          await this.requireOwnServer(found.id, args.server);
           const picked = args.server !== undefined || args.shared === true;
-          return { bot: found, ...await bots.previewData(actor.owner, found.id, args.sql, { ...(args.server !== undefined ? { server: args.server } : {}), ...(args.shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) }) };
+          const data = await bots.previewData(actor.owner, found.id, args.sql, { ...(args.server !== undefined ? { server: args.server } : {}), ...(args.shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) });
+          if ("servers" in data && data.servers) {
+            const { rows: others } = await db.query(`select guild from unnest($2::text[]) as servers(guild)
+              where ${otherServerSql("$1", "servers.guild")}`, [found.id, data.servers]);
+            data.servers = data.servers.filter(server => !others.some(row => row.guild === server));
+          }
+          return { bot: found, ...data };
         },
       }),
       read_test_server: tool({
@@ -3283,9 +3344,11 @@ export class Builder {
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
+          await this.requireOwnTestServer(actor.owner, found.id);
           this.config.testServers?.add("read_test_server", { owner: actor.owner, bot: found.id, actor: "" });
           const { source, copy } = await this.config.serverCopies?.read(actor.owner, found.id)
             ?? { source: { kind: "made-up", chosen: false } as const, copy: null };
+          if (source.kind === "copy") await this.requireOwnServer(found.id, source.guild);
           const testServer = testServerOf(source);
           if (!copy) return {
             bot: found, testServer,
@@ -3360,7 +3423,7 @@ export class Builder {
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
-          const [events, logs, listed] = await Promise.all([bots.events(found.id), bots.logs(found.id, undefined, 50), bots.get(actor.owner, found.id)]);
+          const [events, logs, listed] = await Promise.all([bots.events(found.id), bots.logs(found.id, undefined, 50), bots.get(actor.owner, found.id, { ownServers: true })]);
           return {
             bot: found,
             ...notAddedOf(listed),
@@ -3596,7 +3659,9 @@ export class Builder {
             const saved = await bots.saveServerProfile(caller.owner, found.id, input);
             // Its picture is the bot's everywhere: Camel shows it too, in place of its emoji.
             if (input.avatar) await bots.update(caller.owner, found.id, { picture: input.avatar });
-            return { bot: found, ...saved };
+            const listed = await bots.get(caller.owner, found.id);
+            const guilds = new Set(ownBindings(listed).map(binding => binding.guildId));
+            return { bot: found, ...saved, servers: saved.servers.filter(server => guilds.has(server.guildId)), ...otherServersOf(listed) };
           }, async kept => kept);
         },
       }),
@@ -3609,6 +3674,7 @@ export class Builder {
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
           const found = await this.botFor(owner, args.bot);
+          await this.requireOwnServer(found.id, args.server);
           if (args.server !== undefined) return { bot: found, server: args.server, ...await bots.resetPreviewServer(owner, found.id, args.server, await this.drafts.read(found.id)) };
           await bots.resetPreview(owner, found.id, "builder");
           return { bot: found, reset: true };
@@ -3655,10 +3721,10 @@ export class Builder {
         input: schema.Object({ bot, guild: schema.Optional(schema.String({ description: "A server's id (from this tool without it)" })) }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          const found = await this.ownAppBot(owner, args.bot);
+          const found = await this.ownAppBot(owner, args.bot, args.guild);
           const permissions = await this.config.bots.permissions(found.id, "own");
           const invite = appInstallUrl(found.app.id, undefined, permissions);
-          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: await this.appsOn().botGuilds(found.appOwner, found.app.id) };
+          if (args.guild === undefined) return { bot: { id: found.id, name: found.name }, app: found.app.name, invite, servers: (await this.appsOn().botGuilds(found.appOwner, found.app.id)).filter(guild => !found.bindings.some(binding => binding.other && binding.guildId === guild.id)), ...otherServersOf(found) };
           if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels without it lists them)");
           const here = found.bindings.filter(binding => binding.guildId === args.guild);
           const all = here.some(binding => binding.allChannels);
@@ -3684,7 +3750,7 @@ export class Builder {
         }),
         execute: async (args, context) => {
           const { owner } = await this.caller(context.identity);
-          const found = await this.ownAppBot(owner, args.bot);
+          const found = await this.ownAppBot(owner, args.bot, args.guild);
           if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_channel`);
           const channels = [...new Set([...args.channels ?? [], ...args.channel === undefined ? [] : [args.channel]])];
           if (!channels.length || channels.length > 50) throw new Error("channels: 1-50 channel ids of that server (list_channels)");
@@ -3697,8 +3763,8 @@ export class Builder {
           }
           console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channels }));
           // Where it hears every channel already, nothing changed.
-          if (after.bindings.some(binding => binding.guildId === args.guild && binding.allChannels)) return { bot: { id: found.id, name: found.name }, allChannels: true, note: "It hears every channel of that server already: nothing changed", channels: after.bindings.map(channelOf) };
-          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channels }, channels: after.bindings.map(channelOf), ...await this.helloNext(owner, found.id) };
+          if (after.bindings.some(binding => binding.guildId === args.guild && binding.allChannels)) return { bot: { id: found.id, name: found.name }, allChannels: true, note: "It hears every channel of that server already: nothing changed", channels: ownBindings(after).map(channelOf) };
+          return { bot: { id: found.id, name: found.name }, added: { guild: args.guild, channels }, channels: ownBindings(after).map(channelOf), ...await this.helloNext(owner, found.id) };
         },
       }),
       add_all_channels: tool({
@@ -3707,8 +3773,8 @@ export class Builder {
         needsApproval: true,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
+          const found = await this.ownAppBot(caller.owner, args.bot, args.guild);
           return this.once(context, caller, "add_all_channels", async () => {
-            const found = await this.ownAppBot(caller.owner, args.bot);
             if (!found.released) throw new Error(`@${found.name} has no published version yet: publish_bot first (the person approves it), then add_all_channels`);
             if (!/^\d{15,21}$/.test(args.guild)) throw new Error("guild: a server's id (list_channels)");
             let after: Awaited<ReturnType<Bots["bind"]>>;
@@ -3719,7 +3785,7 @@ export class Builder {
             }
             console.log(JSON.stringify({ type: "builder_add_channel", bot: found.id, app: found.app.id, guild: args.guild, channels: ALL_CHANNELS }));
             return {
-              bot: { id: found.id, name: found.name }, added: { guild: args.guild, allChannels: true }, channels: after.bindings.map(channelOf),
+              bot: { id: found.id, name: found.name }, added: { guild: args.guild, allChannels: true }, channels: ownBindings(after).map(channelOf),
               note: `It hears every channel ${found.app.name} can view there, channels made later too. Private channels need View Channel for ${found.app.name} in their settings.`,
             };
           }, async kept => ({ ...kept, ...await this.helloNext(caller.owner, kept.bot.id) }));
@@ -3786,7 +3852,7 @@ export class Builder {
             after = now;
             incomplete = (error as Error).message;
           }
-          const servers = [...new Map(after.bindings.map(binding => [binding.guildId, binding.guildName])).entries()];
+          const servers = [...new Map(ownBindings(after).map(binding => [binding.guildId, binding.guildName])).entries()];
           let needsAdding: Array<{ guildId: string; guildName: string | null; installUrl: string | null }> | undefined;
           let unchecked: string | undefined;
           if (!servers.length) needsAdding = [];
@@ -3977,13 +4043,14 @@ export class Builder {
         needsApproval: true,
         execute: async (args, context) => {
           const caller = await this.approvedCaller(context.identity);
+          const found = await this.botById(caller.owner, args.bot);
+          await this.requireOwnServer(found.id, args.guild, true);
           return this.once(context, caller, "uninstall", async () => {
-            const found = await this.botById(caller.owner, args.bot);
             const was = (await bots.get(caller.owner, found.id)).bindings.find(binding => binding.guildId === args.guild && (binding.channelId === args.channel || (args.channel === ALL_CHANNELS && binding.allChannels)));
             await bots.unbind(found.id, args.guild, args.channel, caller.owner);
             return {
               bot: found, removed: { guild: args.guild, guildName: was?.guildName ?? null, channel: args.channel, channelName: was?.channelName ?? null },
-              channels: (await bots.get(caller.owner, found.id)).bindings.map(channelOf),
+              channels: ownBindings(await bots.get(caller.owner, found.id)).map(channelOf),
             };
           }, async kept => kept);
         },
