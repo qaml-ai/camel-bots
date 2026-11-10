@@ -453,7 +453,9 @@ test("order: a Page's place among the bot's pages, a whole number from 0 to 999"
   sameBytes("order");
   onlyKnownShapes(result.tree);
   assert.equal(result.tree.order, 20);
-  assert.equal(result.tree.kit, 2);
+  // `order` alone is not kit 2: it only moves the page in the list.
+  assert.equal("kit" in result.tree, false);
+  assert.deepEqual(Object.keys(result.tree).slice(0, 5), ["v", "id", "title", "order", "access"]);
   assert.deepEqual(result.tree.root.p!.order, { lit: 20 });
   assert.equal(compiled(page(`<Text>a</Text>`, `title="Test" order={0}`)).tree.order, 0);
   assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1.5}`)).message, "order is a whole number from 0 to 999, written as order={10}; not 1.5");
@@ -461,6 +463,37 @@ test("order: a Page's place among the bot's pages, a whole number from 0 to 999"
   assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1000}`)).message, "order is a whole number from 0 to 999, written as order={10}; not 1000");
   for (const written of [`order={-1}`, `order`]) {
     assert.match(problem(page(`<Text>a</Text>`, `title="Test" ${written}`)).message, /order is a whole number from 0 to 999, written as order=\{10\}/, written);
+  }
+});
+
+test("order alone does not make a page kit 2: a page from before that only gives its place is still drawn by an old tab", () => {
+  // The doc's two pages from before kit 2, each with one part and the `when` it is given below.
+  const pages: Array<[string, string, string, string]> = [
+    [LEADERBOARD, "leaderboard.json", `<Section columns={2}`, `when={bot.data("week").players}`],
+    [TICKETS, "tickets.json", `<Section title="Open tickets"`, `when={bot.data("stats").open}`],
+  ];
+  for (const [source, fixture, part, when] of pages) {
+    const placed = source.replace("<Page title=", "<Page order={10} title=");
+    assert.notEqual(placed, source, fixture);
+    const tree = compiled(placed, CONTEXT).tree;
+    assert.equal(tree.order, 10, fixture);
+    assert.equal("kit" in tree, false, fixture);
+    onlyKnownShapes(tree);
+    // Take the order back out and the tree is the bytes it was: the place is all that was added.
+    const { order, ...top } = tree;
+    const { order: place, ...props } = tree.root.p!;
+    assert.equal(order, 10);
+    assert.deepEqual(place, { lit: 10 });
+    assert.equal(bytesOf({ ...top, root: { ...tree.root, p: props } }), fixtureText(fixture), fixture);
+    // The same page plus one kit 2 prop says kit 2, with or without the order.
+    const shown = `${part} ${when}`;
+    for (const written of [placed.replace(part, shown), source.replace(part, shown)]) {
+      assert.equal(written.includes(shown), true, fixture);
+      const both = compiled(written, CONTEXT).tree;
+      assert.equal(both.kit, 2, fixture);
+      assert.deepEqual(Object.keys(both).slice(0, 2), ["v", "kit"], fixture);
+    }
+    assert.equal(compiled(placed.replace(part, shown), CONTEXT).tree.order, 10, fixture);
   }
 });
 

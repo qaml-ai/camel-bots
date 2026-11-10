@@ -244,7 +244,8 @@ const SECTION_TONE = "A Section's tone is \"danger\" or \"warning\".";
 const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
   Page: {
     children: "content",
-    props: { title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE, order: { form: "literal", check: ORDER, kit: true } },
+    // `order` alone is not kit 2: it only moves the page in the list, and an old tab shows the list in the order it gets.
+    props: { title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE, order: { form: "literal", check: ORDER } },
   },
   Section: {
     children: "content",
@@ -573,6 +574,7 @@ class Compiler {
     const refresh = this.literalProp(page, "refresh") ?? "live";
     const order = this.literalProp(page, "order");
     // `kit` and `order` are there only when the page uses them: a page that uses nothing new is the bytes it was.
+    // `order` is not a part: a page that only gives its place has no `kit`, so a tab from before still draws it.
     const tree: PageTree = {
       v: PAGE_TREE_VERSION, ...(this.usesKit ? { kit: PAGE_KIT } : {}), id, title, ...(typeof order === "number" ? { order } : {}),
       access: access as PageAccess, refresh: refresh as PageRefresh,

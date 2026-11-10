@@ -53,10 +53,11 @@ test("pages with no order stay by path after ui/index.tsx, and their trees say n
   }
   // With no ui/index.tsx the pages are by path, as before.
   assert.deepEqual(ids({ "ui/stats.tsx": page("Stats"), "ui/home.tsx": page("Home"), "ui/admin.tsx": page("Admin") }), ["admin", "home", "stats"]);
-  // A page with an order carries it at the top, beside its title.
+  // A page with an order carries it at the top, beside its title. The order alone is not kit 2: the tree has no `kit`.
   const ordered = compilePages({ "ui/index.tsx": page("Home", 10) }, {}).pages[0]!;
   assert.equal(ordered.order, 10);
-  assert.deepEqual(Object.keys(ordered).slice(0, 5), ["v", "kit", "id", "title", "order"]);
+  assert.equal("kit" in ordered, false);
+  assert.deepEqual(Object.keys(ordered).slice(0, 5), ["v", "id", "title", "order", "access"]);
 });
 
 test("a bot with no pages still gets its generated Settings page, alone", () => {
