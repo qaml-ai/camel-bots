@@ -100,7 +100,7 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
   if (!found.on && !found.canTurnOn) {
     if (found.why === "own_app") return null;
     const ask = () => {
-      buildInChat({ id: bot.id, name: bot.name }, t("give {name} per-server storage, so each server keeps its own data. I want a link anyone can use to add it.", { name: bot.name }));
+      buildInChat({ id: bot.id, name: bot.name }, t("give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it."));
       void navigate({ to: "/" });
     };
     return (
