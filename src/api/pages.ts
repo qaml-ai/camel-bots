@@ -27,10 +27,12 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     if (result.ok) pages.push(result.tree);
     else problems.push(...result.problems.map(({ path, line, message }) => ({ file: path, line, message })));
   }
-  // Pages with an `order` come first, low first; the rest follow by path, as before. The same order twice stays by
-  // path: the pages were compiled in path order and the sort keeps ties as they were. The list is stored and sent in
-  // this order and the web shows it as it gets it, so a tab from before `order` shows the new order too.
-  const rank = (page: PageTree) => page.order ?? Number.POSITIVE_INFINITY;
+  // Pages with an `order` come first, low first; the rest follow by path. `ui/index.tsx` with no `order` counts as 0,
+  // so it is the first page unless another page asks to be: that is only its place here, nothing is written into its
+  // tree. The same order twice stays by path: the pages were compiled in path order and the sort keeps ties as they
+  // were. The list is stored and sent in this order and the web shows it as it gets it, so a tab from before `order`
+  // shows the new order too.
+  const rank = (page: PageTree) => page.order ?? (page.id === "index" ? 0 : Number.POSITIVE_INFINITY);
   pages.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1));
   return { pages, problems, warnings };
 }

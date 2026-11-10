@@ -65,7 +65,8 @@ export async function previewPage(input: PreviewUiInput, build: {
     methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access])),
   };
   const pages = build.pages.map(page => prunePage(page, level, access)).filter((page): page is PageTree => page !== null);
-  const tree = pages.find(page => page.id === (input.page ?? "index")) ?? (!input.page ? pages[0] : undefined);
+  // With no page named, the first page of the list: the one a person's tab opens.
+  const tree = input.page ? pages.find(page => page.id === input.page) : pages[0];
   // One entry per fetch, in the tree's order. `note` is on a fetch that was not run, with why.
   const data: Array<{ name: string; args: Record<string, unknown>; value?: unknown; error?: string; note?: string }> = [];
   const dataErrors: Array<{ name: string; message: string }> = [];

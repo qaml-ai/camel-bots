@@ -34,6 +34,31 @@ test("browserless page evidence prunes config metadata and never dispatches step
   assert.deepEqual(unavailable.data, []);
 });
 
+test("with no page named, the preview shows the first page of the list: the one a person's tab opens", async () => {
+  const page = (title: string, attributes = `access="member"`) =>
+    `import { Page, Text } from "@camel/ui";\nexport default (<Page title="${title}" ${attributes}><Text>${title}</Text></Page>);`;
+  const shown = async (files: Record<string, string>, input: { page?: string; as?: "owner" | "member" } = {}) => {
+    const compiled = compilePages(files, {});
+    assert.deepEqual(compiled.problems, []);
+    const result = await previewPage(input, { ...compiled, manifest: {}, config: {}, guild: { id: "100000000000000001", name: "Preview" } },
+      "bot", { id: "200000000000000001", name: "Owner" }, async () => { throw new Error("must not run"); });
+    return { page: result.tree?.id ?? null, pages: result.pages };
+  };
+  // Cases asks to be before index, so a tab opens Cases, and so does the preview: not index.
+  const ordered = { "ui/index.tsx": page("Home", `access="member" order={20}`), "ui/cases.tsx": page("Cases", `access="member" order={10}`) };
+  assert.deepEqual(await shown(ordered), { page: "cases", pages: ["cases", "index"] });
+  // A page that is named is that page.
+  assert.deepEqual(await shown(ordered, { page: "index" }), { page: "index", pages: ["cases", "index"] });
+  // index with no order is the first of the list, before a page whose path sorts before it.
+  assert.deepEqual(await shown({ "ui/about.tsx": page("About"), "ui/index.tsx": page("Home") }), { page: "index", pages: ["index", "about"] });
+  // With no index, the first by path.
+  assert.deepEqual(await shown({ "ui/stats.tsx": page("Stats"), "ui/cases.tsx": page("Cases") }), { page: "cases", pages: ["cases", "stats"] });
+  // The list is the one this person gets: a member has no index here, and their tab opens Stats.
+  const forOwner = { "ui/index.tsx": page("Home", `access="owner"`), "ui/stats.tsx": page("Stats") };
+  assert.deepEqual(await shown(forOwner, { as: "member" }), { page: "stats", pages: ["stats"] });
+  assert.deepEqual(await shown(forOwner, { as: "owner" }), { page: "index", pages: ["index", "stats"] });
+});
+
 // A page with a Window: two lists open it, and its fetch takes the row that was pressed.
 const sends: JsonSchema = { type: "object", properties: { q: { type: "string" }, view: { type: "string" }, page: { type: "integer" }, limit: { type: "integer" }, user: { type: "string" } } };
 const windowManifest: BotManifest = { ui: {
