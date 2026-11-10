@@ -285,15 +285,28 @@ test("View as is in the address: the draft opens as that person, a choice rewrit
   await expect(bar).toHaveCount(0);
 });
 
-test("a failing data shows an inline error to retry, with what the bot said for its owner", async ({ page }) => {
+test("a failing data shows an inline error to retry, with what the bot said for its owner behind Details", async ({ page }) => {
   await open(page, "&pagesFail=top");
   const alert = page.getByRole("alert").filter({ hasText: "Couldn't load this" });
   await expect(alert).toContainText("Couldn't load this. Try again.");
-  await expect(alert).toContainText("Cannot read properties of undefined");
-  await expect(alert).toContainText("Run run_mock_7f3a");
   // The rest of the page still loaded: the stats and the chart did not wait for the table.
   await expect(page.getByText("Players", { exact: true })).toBeVisible();
   await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
+  // What the bot said is one layer down, closed until asked for, and it comes under Retry.
+  const details = alert.getByRole("button", { name: "Details", exact: true });
+  const said = alert.getByText("Cannot read properties of undefined");
+  await expect(details).toHaveAttribute("aria-expanded", "false");
+  await expect(said).toBeHidden();
+  const under = async () => (await details.boundingBox())!.y - ((box) => box.y + box.height)((await alert.getByRole("button", { name: "Retry" }).boundingBox())!);
+  expect(await under()).toBeGreaterThan(0);
+  await details.click();
+  await expect(details).toHaveAttribute("aria-expanded", "true");
+  await expect(said).toBeVisible();
+  await expect(said).toContainText("Run run_mock_7f3a");
+  // The line is shown whole (it wraps, nothing is cut) and can be selected to copy.
+  expect(await said.evaluate(el => [el.scrollWidth <= el.clientWidth, getComputedStyle(el).userSelect, getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight])).toEqual([true, "text", "12px", "16px"]);
+  await details.click();
+  await expect(said).toBeHidden();
 });
 
 test("a bot without a page of its own shows the Settings page made for it, live and as a draft", async ({ page }) => {

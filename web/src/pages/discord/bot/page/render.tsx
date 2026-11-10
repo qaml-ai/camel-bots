@@ -1,5 +1,5 @@
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
-import { CircleAlert, Inbox, RefreshCw } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
+import { ChevronDown, CircleAlert, Inbox, RefreshCw } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
@@ -148,6 +148,22 @@ function Loading({ node }: { node: PageNode }) {
   }
 }
 
+/**
+ * What the bot said about a block that couldn't load, and the run it was: for the bot's owner, one layer down. Closed,
+ * it is the word "Details" under the sentence and its button. Open, the line shows whole, to read and to copy.
+ */
+function ErrorDetails({ text }: { text: string }) {
+  const { t } = usePageHost();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <div className="dash-details">
+    <button type="button" className="dash-details-toggle dash-focus" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      {t("Details")}<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-180")} />
+    </button>
+    <p id={id} hidden={!open} className="dash-details-text">{text}</p>
+  </div>;
+}
+
 function DataError({ node, error, retry }: { node: PageNode; error: { status: number; code: string; message: string; runId?: string; retryAfterMs?: number }; retry: () => void }) {
   const host = usePageHost();
   const { t } = host;
@@ -164,8 +180,8 @@ function DataError({ node, error, retry }: { node: PageNode; error: { status: nu
     const block = <div role="alert" className={cn("dash-empty is-error", node.t === "Chart" && "is-chart")}>
       <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
       <p className="dash-empty-title">{text}</p>
-      {detail ? <p className="dash-empty-note">{detail}</p> : null}
       {again}
+      {detail ? <ErrorDetails text={detail} /> : null}
     </div>;
     // A chart keeps its card and its heading, so two failed blocks never look the same.
     return node.t === "Chart" ? <ChartCard label={label}>{block}</ChartCard> : carded(place, block);
@@ -174,9 +190,9 @@ function DataError({ node, error, retry }: { node: PageNode; error: { status: nu
     <CircleAlert aria-hidden="true" />
     <div className="dash-notice-text">
       <p className="dash-notice-title">{text}</p>
-      {detail ? <p className="dash-notice-note">{detail}</p> : null}
     </div>
     {again}
+    {detail ? <ErrorDetails text={detail} /> : null}
   </div>);
 }
 

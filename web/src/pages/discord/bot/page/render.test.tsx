@@ -336,17 +336,36 @@ describe("states", () => {
   const failed = (status: number, code: string, extra: Record<string, unknown> = {}) => ({ status: "error" as const, error: { status, code, message: "boom: TypeError at line 3", ...extra } });
   const out = (state: ReturnType<typeof failed>, owner = true) => one(node("Stat", { label: lit("L"), value: data(0, "x") }), { 0: state }, { isOwner: owner });
 
-  it("an inline error with Retry; the owner also sees what the bot said and the run id", () => {
+  // In place of a table the failed block is the tall kind; anything else gets the one-line kind.
+  const table = (owner: boolean) => one(node("Table", { of: data(0), columns: lit([{ key: "x", label: "X" }]) }), { 0: failed(500, "handler_error", { runId: "run_9" }) }, { isOwner: owner });
+  const CLOSED = /Try again\.<\/p>.*>Retry<\/button>.*<button[^>]*aria-expanded="false"[^>]*>Details</s;
+  const HIDDEN = /<p[^>]*\shidden=""[^>]*>boom: TypeError at line 3 · Run run_9<\/p>/;
+
+  it("an inline error with Retry; the owner also has what the bot said and the run id, behind a closed Details", () => {
     const o = out(failed(500, "handler_error", { runId: "run_9" }));
-    expect(o).toContain("Couldn&#x27;t load this. Try again");
+    expect(o).toContain("Couldn&#x27;t load this. Try again.");
     expect(o).toContain(">Retry<");
-    expect(o).toContain("boom: TypeError at line 3");
-    expect(o).toContain("Run run_9");
+    // "Details" comes after the sentence and Retry and starts closed: the line it opens is there once, hidden.
+    expect(o).toMatch(CLOSED);
+    expect(o).toMatch(HIDDEN);
+    expect(o.match(/boom/g)).toHaveLength(1);
   });
-  it("hides the bot's message and the run from anyone who isn't the owner", () => {
-    const o = out(failed(500, "handler_error", { runId: "run_9" }), false);
-    expect(o).not.toContain("boom");
-    expect(o).not.toContain("run_9");
+  it("the same in place of a table: the sentence, Retry, then the owner's closed Details", () => {
+    const o = table(true);
+    expect(o).toContain('class="dash-empty is-error"');
+    expect(o).toMatch(CLOSED);
+    expect(o).toMatch(HIDDEN);
+    expect(o.match(/boom/g)).toHaveLength(1);
+  });
+  it("no Details for anyone who isn't the owner: neither the bot's message nor the run", () => {
+    for (const o of [out(failed(500, "handler_error", { runId: "run_9" }), false), table(false)]) {
+      expect(o).toContain("Couldn&#x27;t load this. Try again.");
+      expect(o).toContain(">Retry<");
+      expect(o).not.toContain("Details");
+      expect(o).not.toContain("aria-expanded");
+      expect(o).not.toContain("boom");
+      expect(o).not.toContain("run_9");
+    }
   });
   it("403 says access is gone, with no retry", () => {
     const o = out(failed(403, "forbidden"));

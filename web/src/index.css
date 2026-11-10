@@ -924,7 +924,7 @@
   .dash-empty-note { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); overflow-wrap: anywhere; }
   .dash-empty > .dash-btn { margin-top: 14px; }
   /* In place of a chart: as tall as the chart would be, so its card is the same size with points or without. The
-     padding leaves room for an error with two lines of detail and a 40px button on a phone. */
+     padding leaves room for an error's sentence, a 40px button on a phone and the owner's closed "Details". */
   .dash-empty.is-chart { justify-content: center; min-height: 196px; padding: 10px 16px 14px; }
   .dash-empty.is-error .dash-empty-icon { background: color-mix(in srgb, var(--destructive) 16%, transparent); color: var(--dc-red-soft); }
   .dash-notice {
@@ -941,7 +941,28 @@
   .dash-notice > svg { flex: none; width: 18px; height: 18px; color: var(--dc-red-soft); }
   .dash-notice-text { flex: 1 1 200px; min-width: 0; }
   .dash-notice-title { color: var(--dc-strong); font-weight: 500; }
-  .dash-notice-note { margin-top: 2px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  /* What the bot said about a block that couldn't load, for its owner: one layer down, behind a muted "Details"
+     under the sentence and its button. Open, the line shows whole (it wraps, it is never cut) and can be copied. */
+  .dash-details { display: flex; flex-direction: column; align-items: center; max-width: 100%; min-width: 0; margin-top: 8px; }
+  .dash-details-toggle {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  /* More to press than to see. */
+  .dash-details-toggle::after { content: ""; position: absolute; inset: -6px -8px; }
+  .dash-details-toggle:hover { color: var(--dc-text); }
+  .dash-details-text { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; user-select: text; }
+  /* On the one-line kind it has a line of its own, starting where the sentence starts (past the 18px sign). */
+  .dash-notice > .dash-details { flex: 0 0 100%; align-items: flex-start; margin-top: -6px; padding-left: 30px; text-align: left; }
 
   /* Loading: quiet blocks in the shapes of what is coming. */
   .dash-skel { display: block; flex: none; max-width: 100%; border-radius: 4px; background: var(--dc-tile); }

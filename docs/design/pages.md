@@ -72,10 +72,10 @@ it. A `bot.data(...)` that appears several times with the same args is fetched o
 
 - **Loading:** each component bound to data shows our skeleton (web/src/components/ui/skeleton.tsx). Data loads in
   parallel, and each component shows as soon as its own data arrives.
-- **Errors:** an inline "Couldn't load this. Try again" (our string, translated) with a Retry button. The owner also
-  sees the bot's error message and the run id, and can follow it to Activity. A failed method shows the same kind of
-  error as a toast and keeps the form's values. `403` shows "You no longer have access", and `409 version_changed`
-  shows "This page was updated. Reload".
+- **Errors:** an inline "Couldn't load this. Try again." (our string, translated) with a Retry button. The owner also
+  gets a closed "Details" under them: open, it shows the bot's error message and the run id, which they can follow to
+  Activity. A failed method shows the same kind of error as a toast and keeps the form's values. `403` shows "You no
+  longer have access", and `409 version_changed` shows "This page was updated. Reload".
 - **Empty:** a result of `[]` or `null` shows the `empty` text, or "Nothing here yet" by default.
 - **A missing field** (a DataRef path that is not in the result) renders as `—`. In a preview it also adds a builder
   warning.
