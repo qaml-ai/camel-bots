@@ -306,6 +306,8 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.ok(live.value.every((page: object) => !("generated" in page)));
   const mine = await request("?preview=true");
   assert.deepEqual(accessOf(mine.value), everyPage);
+  // The list comes sorted: ui/index.tsx first though "admins" is before it by path, then the rest by path.
+  for (const list of [live.value, mine.value]) assert.deepEqual(list.map((page: { id: string }) => page.id), ["index", "admins", "mine"]);
 
   // Without `as`, and as the owner, the preview is what it was.
   assert.deepEqual((await request("?preview=true&as=owner")).value, mine.value);

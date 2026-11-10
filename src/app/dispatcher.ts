@@ -1096,9 +1096,10 @@ export class Dispatcher {
     const acted = discord.acted || startedTurn || joinedVoice;
     // A page's reads come at page-load and refresh rates: only a failed one is recorded, as every method call is.
     // The bot's own no (call.refuse) is neither a failure nor work done: it leaves no row, so nothing that counts
-    // failures (alerts, error rates, self-heal) or successes can count it, and its words stay out of Postgres.
-    const refused = event.kind === "page" && outcome.reason === "refused";
-    if (!refused && (!pageRead(event) || !outcome.ok)) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    // failures (alerts, error rates, self-heal) or successes can count it, and its words stay out of Postgres. Nor
+    // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing.
+    const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request");
+    if (!quiet && (!pageRead(event) || !outcome.ok)) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     // A person's DM it ran on: failed, or nothing posted (heard).
     if (!outcome.ok) await this.countDm(event, "failed", shared);
     else if (!acted) await this.countDm(event, "heard", shared);

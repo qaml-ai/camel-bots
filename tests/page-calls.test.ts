@@ -390,6 +390,11 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   // No line the node wrote while they ran holds the words.
   assert.equal(lines.some(line => /Only the host|Notes are closed/.test(line)), false, lines.join("\n"));
 
+  // A viewer's call whose args the handler's `input` refuses, a method's and a read's: answered, and no row either.
+  const badMethod = await dispatch(call("method", "add", { v: 5 }, "node-call-6"));
+  const badRead = await dispatch(call("data", "notes", { page: "2" }, "node-read-8"));
+  assert.deepEqual([badMethod.ok, badMethod.reason, badRead.ok, badRead.reason], [false, "request", false, "request"]);
+
   const stale =await node.dispatcher.dispatch(call("method", "add", { v: "two" }, "node-call-3", { version: version + 1 }));
   assert.deepEqual(stale, { ran: false, reason: "version_changed" });
   assert.deepEqual((await dispatch(call("data", "notes", {}, "node-read-5"))).result, ["one"]);
@@ -399,7 +404,8 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   // Methods are recorded; successful reads are not, and nothing recorded holds a viewer's args.
   const { rows } = await node.db.query("select e.kind, e.name, e.ok, p.payload from bot_events e left join bot_event_payloads p on p.event_id = e.id where e.bot = 'pages' order by e.id");
   // add (ran), add (threw), sneaky (a failed read); the replays and good reads aren't. Nor is a refusal, of a method
-  // or a read: it is not the bot failing, so there is no row for an alert, an error rate or self-heal to count.
+  // or a read, nor a call its input refused: it is not the bot failing, so there is no row for an alert, an error
+  // rate or self-heal to count.
   assert.deepEqual(rows.map(row => [row.kind, row.name, row.ok]), [["page", "add", true], ["page", "add", false], ["page", "sneaky", false]]);
   assert.equal(JSON.stringify(rows).includes("throw\""), false, JSON.stringify(rows));
   // Its words, and what it logged, are nowhere in Postgres either.

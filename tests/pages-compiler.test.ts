@@ -1339,6 +1339,9 @@ test(`format="user" can't read a Window's own row; a list inside the Window stil
   assert.equal(problem(windowed(`<Text>{row.name}</Text><Section title="Who"><Section title="By" fact><Text format="user">{row.mod_id}</Text></Section></Section>`)).message, refused);
   // The problem is on the part with the format.
   assert.equal(problem(windowed(`<Text>{row.name}</Text>\n<Text>Banned by</Text>\n<Text tone="muted" format="user">{row.mod_id}</Text>`)).line, 8);
+  // A Button's own window, at the Window's level, reads the Window's row too.
+  assert.equal(problem(windowed(`<Text>{row.name}</Text><Button action={bot.method("m")} args={{ member: row.user_id }} label="Ban" confirm="They can't join again.">
+    <Text title>Ban {row.name}?</Text><Text format="user">{row.user_id}</Text></Button>`)).message, refused);
   // The Window's row is read with every other format, and a Person shows who it is.
   compiled(windowed(`<Person name={row.name} avatar={row.avatar} /><Text format="relative">{row.joined_at}</Text><Stat label="Strikes" value={row.strikes} format="number" />`));
   // What the Window fetched is not its row: the id there is not sent anywhere.
