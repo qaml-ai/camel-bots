@@ -1754,8 +1754,9 @@
      keeps its 16px sides inside its own hover fill. A tag column is 120px; a buttons column as wide as its widest
      set; both are pinned to the picture's height. One side column (a tag, a chevron, or buttons alone): from a 720px
      card. A tag and buttons: from an 840px card. */
-  /* By the room the card has (data-room, room.ts). */
-  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go):where([data-room~="720"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) auto 0; }
+  /* By the room the card has (data-room, room.ts). The general rules weigh two classes (their conditions in :where), so
+     the one for a list's own columns wins: a tag and a chevron get 120px and 16px, never one side column between them. */
+  .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go):where([data-room~="720"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) auto 0; }
   .dash-list.is-msgs.has-tag.has-go:where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 16px 0; }
   .dash-list.is-msgs.has-tag:not(.has-go, .has-acts):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 0; }
   .dash-list.is-msgs.has-go:not(.has-tag):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 16px 0; }
@@ -1764,10 +1765,10 @@
   .dash-list.is-msgs.has-tag.has-acts:where([data-room~="840"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) 120px auto 0; }
 
   /* By the room the card has (data-room, room.ts). */
-  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) > .dash-item.dash-msg:where([data-room~="720"] *) { grid-column: 1 / -1; grid-template-columns: subgrid; padding-inline: 0; }
-  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) .dash-msg-pic:where([data-room~="720"] *) { grid-column: 2; grid-row: auto; }
-  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) .dash-msg-body:where([data-room~="720"] *) { grid-column: 3; display: block; min-width: 0; }
-  .dash-list.is-msgs:not(.has-tag.has-acts):is(.has-tag, .has-acts, .has-go) :is(.dash-msg-tag, .dash-msg-acts, .dash-msg-go):where([data-room~="720"] *) { grid-column: 4; grid-row: auto; }
+  .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) > .dash-item.dash-msg:where([data-room~="720"] *) { grid-column: 1 / -1; grid-template-columns: subgrid; padding-inline: 0; }
+  .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) .dash-msg-pic:where([data-room~="720"] *) { grid-column: 2; grid-row: auto; }
+  .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) .dash-msg-body:where([data-room~="720"] *) { grid-column: 3; display: block; min-width: 0; }
+  .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) :is(.dash-msg-tag, .dash-msg-acts, .dash-msg-go):where([data-room~="720"] *) { grid-column: 4; grid-row: auto; }
   .dash-list.is-msgs.has-tag.has-go .dash-msg-go:where([data-room~="720"] *) { grid-column: 5; }
 
   /* By the room the card has (data-room, room.ts). */
