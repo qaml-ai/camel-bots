@@ -57,7 +57,8 @@ const QUIET = { staleTime: Infinity, refetchOnWindowFocus: false, retry: false }
 /** Pages read longer ago than this are read again when the Dashboard side opens. */
 const OLD_MS = 30_000;
 
-const PHONE = "(max-width: 900px)";
+// The width the stylesheet's `max-[900px]:` stands for (under 900px): at exactly 900px the window is beside the chat.
+const PHONE = "(max-width: 899.98px)";
 const watchPhone = (listener: () => void) => {
   const query = globalThis.matchMedia?.(PHONE);
   query?.addEventListener("change", listener);
