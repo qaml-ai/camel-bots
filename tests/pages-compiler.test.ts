@@ -191,6 +191,80 @@ test("every component and prop in the doc compiles", () => {
   assert.deepEqual(tree.configKeys, ["weekStart"]);
 });
 
+test("a page shows one Settings block at a time, with separate Tabs allowed", () => {
+  const message = "a page shows one Settings block at a time: put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).";
+  const context: PageContext = { config: ["a", "b"] };
+  const refused: Array<[string, number]> = [
+    [`<Settings />
+<Settings />`, 6],
+    [`<Section><Settings /></Section>
+<Section><Settings /></Section>`, 6],
+    [`<Settings />
+<Tabs><Tab title="A"><Settings /></Tab></Tabs>`, 6],
+    [`<Tabs><Tab title="A"><Settings /></Tab></Tabs>
+<Settings />`, 6],
+    [`<Tabs><Tab title="A">
+  <Settings />
+  <Section><Settings /></Section>
+</Tab></Tabs>`, 7],
+    [`<Tabs><Tab title="A"><Settings /></Tab></Tabs>
+<Tabs><Tab title="B"><Settings /></Tab></Tabs>`, 6],
+    [`<Settings when={config.a} />
+<Section when={config.b}><Settings /></Section>`, 6],
+    [`<Tabs><Tab title="Outer"><Tabs>
+  <Tab title="Inner"><Settings />
+    <Settings /></Tab>
+</Tabs></Tab></Tabs>`, 7],
+    [`<Tabs><Tab title="Outer">
+  <Settings />
+  <Tabs><Tab title="Inner"><Settings /></Tab></Tabs>
+</Tab></Tabs>`, 7],
+    [`<Tabs><Tab title="Outer">
+  <Tabs><Tab title="A"><Settings /></Tab></Tabs>
+  <Tabs><Tab title="B"><Settings /></Tab></Tabs>
+</Tab></Tabs>`, 7],
+    [`<Tabs>
+  <Tab title="A"><Settings /></Tab>
+  <Tab title="B"><Settings />
+    <Settings /></Tab>
+</Tabs>`, 8],
+    [`<Settings />
+<Section>
+  <Settings />
+  <Settings />
+</Section>`, 7],
+    [`<List of={bot.data("rows")}>{(row) => <Settings />}</List>
+<Settings />`, 6],
+  ];
+  for (const [body, line] of refused) {
+    const found = problem(page(body), context);
+    assert.equal(found.message, message, body);
+    assert.equal(found.line, line, body);
+  }
+  for (const body of [
+    `<Text>No settings</Text>`,
+    `<Settings fields={["a", "b"]} />`,
+    `<Section><Settings /></Section>`,
+    `<Tabs>
+  <Tab title="A"><Settings fields={["a"]} /></Tab>
+  <Tab title="B"><Section><Settings fields={["b"]} /></Section></Tab>
+</Tabs>`,
+    `<Tabs>
+  <Tab title="Outer A"><Tabs>
+    <Tab title="Inner A"><Settings /></Tab>
+    <Tab title="Inner B"><Settings /></Tab>
+  </Tabs></Tab>
+  <Tab title="Outer B"><Settings /></Tab>
+</Tabs>`,
+    `<Tabs>
+  <Tab title="A"><Tabs><Tab title="Inner"><Settings /></Tab></Tabs></Tab>
+  <Tab title="B"><Tabs><Tab title="Inner"><Settings /></Tab></Tabs></Tab>
+</Tabs>`,
+    `<Tabs><Tab title="A"><Text>No settings</Text></Tab></Tabs>
+<Tabs><Tab title="B"><Settings /></Tab></Tabs>`,
+  ]) compiled(page(body), context);
+});
+
 test("missing required props say what the component needs", () => {
   assert.match(problem(`import { Page } from "@camel/ui";\nexport default (<Page />);\n`).message, /<Page> needs title=/);
   assert.match(problem(page(`<Table of={bot.data("rows")} />`)).message, /<Table> needs columns=/);

@@ -580,6 +580,7 @@ class Compiler {
     }
     if (!root) this.fail(0, "a page is export default (<Page>…</Page>); this file has no default export");
     const page = root;
+    this.checkSettings(page);
     this.checkWindows();
     const id = pageIdOf(this.path)!;
     const title = page.p?.title;
@@ -767,6 +768,26 @@ class Compiler {
     if (name === "Button") this.checkButton(opening, node, given, rows);
     if (name === "Section") this.checkSection(opening, node, at, given, rows);
     return node;
+  }
+
+  /** Only different Tabs of one Tabs keep Settings from showing together; `when` does not. */
+  private checkSettings(page: PageNode): void {
+    const walk = (node: PageNode, earlier: boolean): boolean => {
+      if (node.t === "Settings") {
+        if (earlier) this.fail(this.where.get(node)!, "a page shows one Settings block at a time: put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).");
+        return true;
+      }
+      let found = earlier;
+      for (const child of node.c ?? []) {
+        if (!isPageNode(child)) continue;
+        // Each Tab starts with the Settings before its Tabs, never those in another Tab of it.
+        const childFound = walk(child, node.t === "Tabs" ? earlier : found);
+        found = found || childFound;
+      }
+      if (node.row) found = walk(node.row, found);
+      return found;
+    };
+    walk(page, false);
   }
 
   /** A Window's own rules: an id and a title, an id no other Window has, and eight Windows on a page at most. */

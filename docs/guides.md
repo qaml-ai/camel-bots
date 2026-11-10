@@ -663,4 +663,5 @@ Asking first: `confirm="…"` on a Button opens a window. Inside the Button put 
 Saying no: `call.refuse("You need Ban Members")` stops the handler, undoes its writes, and shows those words (plain text, 200 characters) to whoever pressed, so nothing private. Check first, act after. Anything else thrown is a crash.
 `when={value}` hides a part while the value is false, 0, empty or missing. It is for looks: the handler still checks. `<Section tone="danger" title="…">` is a red notice box for Text and Buttons (`warning` is amber). `order={10}` on Page sorts a bot's pages.
 A small label over a value: `<Section title="Joined" fact>` holding one Text, Tag, DiscordLink or Person. Facts that follow each other share a row. A fact that is a sentence goes in `<Section columns={1}>`.
+One `<Settings />` per page, or one per Tab.
 A bot without `ui/` gets a page of its Settings. After saving, check the page with preview_ui (as owner, then member), fix what it shows, and tell the person it's on the bot's page on bots.camelai.com and in its servers' Server settings for their admins.
