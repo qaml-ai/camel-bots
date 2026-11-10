@@ -515,6 +515,35 @@ test("image proxy exact hosts, sniffing, bounds and no credential forwarding", a
   }
 });
 
+test("image proxy: a Discord avatar's address may be kept for a day, any other image for five minutes", async () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10]);
+  const fetcher = (async () => new Response(png, { headers: { "content-type": "image/png" } })) as typeof fetch;
+  const kept = async (url: string) => (await pageImage(new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`), "images.example.test", fetcher)).headers.get("cache-control");
+  const hash = "1f0e3dad99908345f7439f8ffabdffc4";
+  // A person's avatar (still or moving), theirs in one server, and a default one: the three Discord gives a bot.
+  for (const url of [
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.png?size=64`,
+    `https://cdn.discordapp.com/avatars/${M}/a_${hash}.gif`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.webp?size=64`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.jpg`,
+    `https://cdn.discordapp.com/guilds/${G}/users/${M}/avatars/${hash}.png?size=64`,
+    "https://cdn.discordapp.com/embed/avatars/3.png",
+  ]) assert.equal(await kept(url), "private, max-age=86400", url);
+  // Another allowed host, another kind of picture, or a path that only looks like one: as before.
+  for (const url of [
+    `https://media.discordapp.net/avatars/${M}/${hash}.png`,
+    `https://images.example.test/avatars/${M}/${hash}.png`,
+    `https://cdn.discordapp.com/attachments/${G}/${M}/photo.png`,
+    `https://cdn.discordapp.com/icons/${G}/${hash}.png`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.avif`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.png/more.png`,
+    `https://cdn.discordapp.com/x/avatars/${M}/${hash}.png`,
+    `https://cdn.discordapp.com/avatars/${M}/..%2f${hash}.png`,
+    `https://cdn.discordapp.com/avatars/${hash}.png`,
+    "https://cdn.discordapp.com/embed/avatars/3.gif",
+  ]) assert.equal(await kept(url), "private, max-age=300", url);
+});
+
 test("user formatting resolves table fields on the server, caps lookups and keeps missing ids", async () => {
   const { formatPageUsers, formatPageTreeUsers } = await import("../src/api/page-users.ts");
   const { compilePages } = await import("../src/api/pages.ts");
