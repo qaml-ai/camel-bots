@@ -184,7 +184,8 @@ export interface ModuleTool<S extends Settings = Settings> {
 
 /**
  * Who is using a module's page, and where: camel's own record of the call, never anything the page sent (compose.ts).
- * It has no `rights`: owning or editing the bot says nothing about what someone may do in a server.
+ * It has no `rights`: owning or editing the bot says nothing about what someone may do in a server. (compose reads
+ * camel's `rights` itself, only to settle who may read: see `needs`.)
  */
 export interface PageCaller {
   /** The server the page is open for. Keep every read and write to its rows. */
@@ -207,7 +208,11 @@ export interface PageCaller {
 interface ModulePageHandler<S extends Settings> {
   /**
    * The Discord permissions someone must hold in the server to run this, all of them: `["manageServer"]`,
-   * `["manageServer", "ban"]`; `[]` is anyone in the server. Checked before `run`, on every call.
+   * `["manageServer", "ban"]`; `[]` is anyone in the server. Checked before `run`. A method's are asked from
+   * Discord on every call, for everyone, the bot's owner too. A read's go by what camel already knows of the person
+   * where that is enough, with no call to Discord: the bot's owner and editors read everything (they can read the
+   * bot's rows anyway), a server manager reads what needs only Manage Server, and anyone reads what needs nothing.
+   * Any other read is asked from Discord.
    */
   needs: readonly CommandPermission[];
   /** The arguments the page sends, as camel-bots' PageHandler takes them: an object's schema. None when left out. */
@@ -220,8 +225,10 @@ interface ModulePageHandler<S extends Settings> {
 /** What a page reads. It can't write: SQL writes, sends and settings changes are refused (do those in a method). */
 export interface ModulePageData<S extends Settings = Settings> extends ModulePageHandler<S> {
   /**
-   * The answer while the module's tables aren't there or aren't up to date yet (a bot that has had no event since
-   * the module was added or changed): `run`'s shape with nothing in it, `{ rows: [], total: 0 }`. `run` isn't called.
+   * The answer while the module's tables aren't there yet (a bot that has had no event since the module was added):
+   * `run`'s shape with nothing in it, `{ rows: [], total: 0 }`. `run` isn't called. It is never the answer once the
+   * tables exist: while they are behind the module's code (no event since an update), the read is refused with
+   * "Getting this ready. Try again in a moment." instead, and the bot's next event brings them up.
    */
   empty: Json;
 }

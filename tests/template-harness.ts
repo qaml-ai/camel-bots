@@ -44,8 +44,9 @@ const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entr
 /**
  * Who a module's page data and methods are tried as (`rig.pageAs`). `rights` is what camel says of them, `holds` what
  * Discord says they hold in `guild` (null: not in that server; "all": the server's owner). The two differ on purpose:
- * camel gives the bot's owner and editors "owner" in a server with no look at Discord, so a handler that trusted it
- * would let the editor in.
+ * camel gives the bot's owner and editors "owner" in a server with no look at Discord, so an action that trusted it
+ * would let the editor act. A read does go by it (they can read the bot's rows anyway), and by "manager" for Manage
+ * Server: `run.calls` shows whether Discord was asked.
  */
 export const PAGE_PEOPLE = {
   /** The bot's owner, who owns the server too. */

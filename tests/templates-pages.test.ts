@@ -1,15 +1,17 @@
 // A module's dashboard handlers (templates/lib/core/compose.ts), run through the real runtime with the test-only
 // "pagedemo" module (tests/templates-pages-rig.ts) as six people (the harness's PAGE_PEOPLE): the names a bot gets,
-// who may run what (Discord's answer, never camel's `rights`), where the server and the person come from, a second
-// server, the check on every call, the read-only start of a data handler, the builder's preview, and what compose
-// refuses as a bot loads. The copy into a bot and the update rules are in tests/templates-pages-copy.test.ts.
+// who may run what (an action by Discord's answer, always; a read by camel's `rights` where they are enough) and what
+// each check asks of Discord, where the server and the person come from, a second server, the check on every action,
+// the read-only start of a data handler, tables that are behind, the builder's preview, what compose refuses as a bot
+// loads, and a bot whose lib/core is from before pages. The copy into a bot and the update rules are in
+// tests/templates-pages-copy.test.ts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
-import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
-import { checkBot, checkBotClean, IDS, PAGE_PEOPLE, TemplateRig, type Run } from "./template-harness.ts";
-import { pagedBot, PAGEDEMO } from "./templates-pages-rig.ts";
+import { addModules, assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { checkBot, checkBotClean, IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
+import { onRelease19, pagedBot, PAGEDEMO, PAGEDEMO_PAGE, pagedTemplates } from "./templates-pages-rig.ts";
 
 const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
@@ -94,16 +96,24 @@ test("a module's handlers are the bot's ui under its id, and its page compiles a
   assert.deepEqual(plain.pages?.map(found => found.id), ["index"]);
 });
 
-test("a handler that needs Manage Server runs for those who hold it in the server, whatever camel calls them", options, async () => {
+test("a handler that needs Manage Server: its action runs for those who hold it in the server, whatever camel calls them, and its read for those camel calls owner or manager", options, async () => {
   const rig = await TemplateRig.start(await pagedBot(), pool);
   try {
-    // The owner (who owns the server) and a manager: Discord is asked about that person in that server, once.
+    // An action, by the owner (who owns the server) and by a manager: Discord is asked about that person in that
+    // server, once. The owner is asked about too.
     const owner = await rig.pageAs("owner", "method", "pagedemo_add", { body: "the owner's" });
     assert.deepEqual(ok(owner), { id: 1 });
     assert.deepEqual(asked(owner), [[IDS.guildA, IDS.ada]]);
     const manager = await rig.pageAs("manager", "method", "pagedemo_add", { body: "the manager's" });
     assert.deepEqual(ok(manager), { id: 2 });
     assert.deepEqual(asked(manager), [[IDS.guildA, IDS.bo]]);
+    // The read costs them nothing: camel's word for who they are is enough, and Discord is not asked.
+    const notes = [{ id: 1, author: IDS.ada, body: "the owner's" }, { id: 2, author: IDS.bo, body: "the manager's" }];
+    for (const who of ["owner", "manager"] as const) {
+      const read = await rig.pageAs(who, "data", "pagedemo_notes");
+      assert.deepEqual(ok(read), { rows: notes }, who);
+      assert.deepEqual(read.calls, [], who);
+    }
 
     // Staff without Manage Server and a plain member: camel turns them away at its own door.
     for (const who of ["staff", "member"] as const) {
@@ -111,14 +121,15 @@ test("a handler that needs Manage Server runs for those who hold it in the serve
       turnedAway(await rig.pageAs(who, "method", "pagedemo_add", { body: "no" }), /server managers only/);
     }
 
-    // The same three people when camel calls them "owner" (they own or edit the bot): rights are not permission. The
-    // module asks Discord about each, and stops them before its own code.
-    const tries: Array<["data" | "method", string, Record<string, unknown>]> = [
-      ["data", "pagedemo_notes", {}], ["method", "pagedemo_add", { body: "no" }], ["method", "pagedemo_remove", { id: 1 }],
-    ];
+    // The same three people when camel calls them "owner" (they own or edit the bot). They may read: they can read the
+    // bot's rows anyway. They may not act: rights are not a Discord permission, so the module asks Discord about each
+    // and stops them before its own code.
     for (const [who, id] of [["staff", DEE], ["member", IDS.cy], ["editor", EVE]] as const) {
-      for (const [op, name, args] of tries) {
-        const run = await rig.pageAs(who, op, name, args, { rights: "owner" });
+      const read = await rig.pageAs(who, "data", "pagedemo_notes", {}, { rights: "owner" });
+      assert.deepEqual(ok(read), { rows: notes }, who);
+      assert.deepEqual(read.calls, [], who);
+      for (const [name, args] of [["pagedemo_add", { body: "no" }], ["pagedemo_remove", { id: 1 }]] as const) {
+        const run = await rig.pageAs(who, "method", name, args, { rights: "owner" });
         refused(run, NEEDS_MANAGE);
         assert.deepEqual(asked(run), [[IDS.guildA, id]], `${who} ${name}`);
       }
@@ -126,6 +137,113 @@ test("a handler that needs Manage Server runs for those who hold it in the serve
     assert.deepEqual(rig.query("select author_id, body from pagedemo_notes order by id"), [
       { author_id: IDS.ada, body: "the owner's" }, { author_id: IDS.bo, body: "the manager's" },
     ]);
+  } finally { rig.close(); }
+});
+
+// A module of handlers that do nothing but run, one for each `needs` the rule tells apart, each as data and as a
+// method. Every one declares the arguments a page might send to pass for someone else, so they reach the bot's code.
+const GATE = { open: [], manage: ["manageServer"], bans: ["manageServer", "ban"], staff: ["ban"] } as const;
+type Gate = keyof typeof GATE;
+const CLAIMS = '{ type: "object", additionalProperties: false, properties: { rights: { type: "string" }, preview: { type: "boolean" }, owner: { type: "boolean" }, manager: { type: "boolean" }, permissions: { type: "array", items: { type: "string" } } } }';
+const gate = probe("gate", `{
+  data: { ${Object.entries(GATE).map(([name, needs]) => `${name}: { needs: ${JSON.stringify(needs)}, input: ${CLAIMS}, empty: { ran: false }, run() { return { ran: true }; } }`).join(", ")} },
+  methods: { ${Object.entries(GATE).map(([name, needs]) => `${name}: { needs: ${JSON.stringify(needs)}, input: ${CLAIMS}, run() { return { ran: true }; } }`).join(", ")} },
+}`);
+const GATE_WORDS: Record<Gate, RegExp> = {
+  open: NOT_IN_SERVER, manage: NEEDS_MANAGE, staff: NEEDS_BAN,
+  bans: /Only people with Manage Server and Ban Members in Guild A can use this\./,
+};
+/**
+ * What becomes of a call, and what it asked of Discord: "runs" (the module's code ran), "refused" (the module's gate
+ * said no, with the words for that handler, before any read of the database) or "camel" (camel-bots' own first door:
+ * no bot code ran). One `memberPermissions` is the fresh check: Discord's member, server and roles.
+ */
+type Became = [what: string, discord: string[]];
+type GateTable = Record<Exclude<PagePerson, "otherServer">, Record<Gate, Became>>;
+const P = ["memberPermissions"], M = ["fetchMember"], NONE: string[] = [];
+function became(run: Run, name: Gate): Became {
+  const error = run.outcome.error ?? "";
+  if (run.outcome.ok) return [JSON.stringify(run.outcome.result) === '{"ran":true}' ? "runs" : `answered ${JSON.stringify(run.outcome.result)}`, discord(run)];
+  if (run.outcome.reason === "request") return [/server managers only/.test(error) && !run.sql.length ? "camel" : `camel: ${error}`, discord(run)];
+  return [GATE_WORDS[name].test(error) && !run.sql.length ? "refused" : `failed: ${error}`, discord(run)];
+}
+async function gateTable(rig: TemplateRig, op: "data" | "method", args: Record<string, unknown>, as: PageAs = {}): Promise<GateTable> {
+  const table: Record<string, Record<string, Became>> = {};
+  for (const who of ["owner", "editor", "manager", "staff", "member"] as const) {
+    const row: Record<string, Became> = table[who] = {};
+    for (const name of Object.keys(GATE) as Gate[]) row[name] = became(await rig.pageAs(who, op, `gate_${name}`, args, as), name);
+  }
+  return table as GateTable;
+}
+
+test("who may read and who may act, and what each check asks of Discord", options, async () => {
+  const rig = await TemplateRig.start(await probeBot({ gate }), pool);
+  try {
+    // The gate comes before the tables, on a bot that has had no event yet too: a read that passes gets `empty` after
+    // the one read of the database, a read that is refused never reaches it.
+    const fresh = await rig.pageAs("owner", "data", "gate_manage");
+    assert.deepEqual(ok(fresh), { ran: false });
+    assert.deepEqual([fresh.sql, fresh.calls], [[READY], []]);
+    refused(await rig.pageAs("manager", "data", "gate_bans"), GATE_WORDS.bans);
+    ok(await rig.command("help"));
+
+    // A read. camel's word for who is calling (the call's rights) settles it wherever it can: the owner and editors
+    // read everything (they can read the bot's rows anyway), a manager reads what needs nothing more than Manage
+    // Server, anyone reads what needs nothing. Only a read that needs more is asked from Discord.
+    const reads: GateTable = {
+      owner: { open: ["runs", NONE], manage: ["runs", NONE], bans: ["runs", NONE], staff: ["runs", NONE] },
+      editor: { open: ["runs", NONE], manage: ["runs", NONE], bans: ["runs", NONE], staff: ["runs", NONE] },
+      manager: { open: ["runs", NONE], manage: ["runs", NONE], bans: ["refused", P], staff: ["refused", P] },
+      staff: { open: ["runs", NONE], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["runs", P] },
+      member: { open: ["runs", NONE], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", P] },
+    };
+    // An action. Always asked from Discord, fresh, about the person's own permissions: the owner too, and an editor
+    // who isn't in the server can do nothing.
+    const actions: GateTable = {
+      owner: { open: ["runs", M], manage: ["runs", P], bans: ["runs", P], staff: ["runs", P] },
+      editor: { open: ["refused", M], manage: ["refused", P], bans: ["refused", P], staff: ["refused", P] },
+      manager: { open: ["runs", M], manage: ["runs", P], bans: ["refused", P], staff: ["refused", P] },
+      staff: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["runs", P] },
+      member: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", P] },
+    };
+    assert.deepEqual(await gateTable(rig, "data", {}), reads);
+    assert.deepEqual(await gateTable(rig, "method", {}), actions);
+
+    // Rights come from camel's call alone. A page that says it is the owner, a manager or a preview, in arguments
+    // the handler really takes, changes nothing: every answer and every Discord read is the same.
+    const claims = { rights: "owner", preview: true, owner: true, manager: true, permissions: ["manageServer", "ban", "administrator"] };
+    assert.deepEqual(await gateTable(rig, "data", claims), reads);
+    assert.deepEqual(await gateTable(rig, "method", claims), actions);
+
+    // A manager who can ban reads what needs both: Discord was asked, and said yes.
+    rig.inServer.set(`${IDS.guildA}:${IDS.bo}`, ["manageServer", "ban"]);
+    const both = await rig.pageAs("manager", "data", "gate_bans");
+    assert.deepEqual([became(both, "bans"), asked(both)], [["runs", P], [[IDS.guildA, IDS.bo]]]);
+
+    // Discord can't be read. The reads camel's word settles go on working, the owner's page among them; a read that
+    // must ask fails, and so does every action, the owner's too.
+    rig.refusals.set("memberPermissions", "Discord is unavailable");
+    for (const name of Object.keys(GATE) as Gate[]) assert.deepEqual(became(await rig.pageAs("owner", "data", `gate_${name}`), name), ["runs", NONE], name);
+    assert.deepEqual(became(await rig.pageAs("manager", "data", "gate_manage"), "manage"), ["runs", NONE]);
+    for (const run of [await rig.pageAs("manager", "data", "gate_bans"), await rig.pageAs("owner", "method", "gate_manage"), await rig.pageAs("manager", "method", "gate_manage")]) {
+      assert.equal(run.outcome.ok, false);
+      assert.match(run.outcome.error ?? "", /Discord is unavailable/);
+      assert.deepEqual(run.sql, []);
+    }
+    rig.refusals.delete("memberPermissions");
+
+    // The builder's preview, where there is no real Discord to ask: nothing is asked of it. Reads go by rights as
+    // above; an action, and a read that would have asked, pass for the owner and a manager and for a member only when
+    // nothing is needed.
+    const previewed: GateTable = {
+      owner: { open: ["runs", NONE], manage: ["runs", NONE], bans: ["runs", NONE], staff: ["runs", NONE] },
+      editor: { open: ["runs", NONE], manage: ["runs", NONE], bans: ["runs", NONE], staff: ["runs", NONE] },
+      manager: { open: ["runs", NONE], manage: ["runs", NONE], bans: ["runs", NONE], staff: ["runs", NONE] },
+      staff: { open: ["runs", NONE], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", NONE] },
+      member: { open: ["runs", NONE], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", NONE] },
+    };
+    assert.deepEqual(await gateTable(rig, "data", {}, { preview: true }), previewed);
+    assert.deepEqual(await gateTable(rig, "method", {}, { preview: true }), previewed);
   } finally { rig.close(); }
 });
 
@@ -209,17 +327,21 @@ test("from a second server, the first server's ids reach nothing", options, asyn
     turnedAway(await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 1, guild: IDS.guildA }), /no such field/);
     turnedAway(await rig.pageAs("otherServer", "data", "pagedemo_notes", { guild_id: IDS.guildA }), /no such field/);
 
-    // And were camel ever to call her a manager of server A, where she isn't a member, Discord's answer stops her.
+    // And were camel ever to call her a manager of server A, where she isn't a member: Discord's answer stops what
+    // she does there. A read goes by camel's word alone (in life that word is Discord's own answer, read in the same
+    // request), so only camel's call can open server A to her, never what her page sends.
     rig.inServer.set(`${IDS.guildA}:${FLO}`, null);
     const reach = await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 1 }, { guild: IDS.guildA });
     refused(reach, NEEDS_MANAGE);
     assert.deepEqual(asked(reach), [[IDS.guildA, FLO]]);
-    refused(await rig.pageAs("otherServer", "data", "pagedemo_notes", {}, { guild: IDS.guildA }), NEEDS_MANAGE);
+    const read = await rig.pageAs("otherServer", "data", "pagedemo_notes", {}, { guild: IDS.guildA });
+    assert.deepEqual(ok(read), { rows: [{ id: 1, author: IDS.ada, body: "A's note" }] });
+    assert.deepEqual(read.calls, []);
     assert.deepEqual(rig.query("select id, guild_id from pagedemo_notes order by id"), [{ id: 1, guild_id: IDS.guildA }, { id: 2, guild_id: IDS.guildB }]);
   } finally { rig.close(); }
 });
 
-test("the check is made on every call, once per call, and a failed read lets nobody in", options, async () => {
+test("an action is checked on every call, once per call, and a failed read of Discord lets nobody act", options, async () => {
   const rig = await TemplateRig.start(await pagedBot(), pool);
   const key = `${IDS.guildA}:${IDS.bo}`;
   try {
@@ -227,14 +349,17 @@ test("the check is made on every call, once per call, and a failed read lets nob
     assert.deepEqual(ok(first), { id: 1 });
     assert.deepEqual(asked(first), [[IDS.guildA, IDS.bo]]);
 
-    // The role is taken away: the very next call is refused. Nothing was kept from the call before.
+    // The role is taken away: the very next action is refused. Nothing was kept from the call before.
     rig.inServer.set(key, []);
     const after = await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" });
     refused(after, NEEDS_MANAGE);
     assert.deepEqual(asked(after), [[IDS.guildA, IDS.bo]]);
+    // A read goes by what camel says of them, and Discord is not asked: while camel still calls them a manager (in
+    // life it reads that from Discord in the same request, so it would not), they read.
     const reading = await rig.pageAs("manager", "data", "pagedemo_notes");
-    refused(reading, NEEDS_MANAGE);
-    assert.deepEqual(asked(reading), [[IDS.guildA, IDS.bo]]);
+    assert.deepEqual(ok(reading), { rows: [{ id: 1, author: IDS.bo, body: "one" }] });
+    assert.deepEqual(reading.calls, []);
+    turnedAway(await rig.pageAs("manager", "data", "pagedemo_notes", {}, { rights: "member" }), /server managers only/);
     // They leave the server.
     rig.inServer.set(key, null);
     refused(await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" }), NEEDS_MANAGE);
@@ -254,13 +379,16 @@ test("the check is made on every call, once per call, and a failed read lets nob
     assert.deepEqual(ok(owner), { removed: 0, again: [true, true, true] });
     assert.deepEqual(asked(owner), [[IDS.guildA, IDS.ada]]);
 
-    // Discord can't be read: the call fails, for the owner too, and the module's code doesn't run.
+    // Discord can't be read: the action fails, for the owner too, and the module's code doesn't run. The owner's page
+    // still reads.
     rig.refusals.set("memberPermissions", "Discord is unavailable");
-    for (const run of [await rig.pageAs("owner", "method", "pagedemo_add", { body: "no" }), await rig.pageAs("owner", "data", "pagedemo_notes")]) {
-      assert.equal(run.outcome.ok, false);
-      assert.match(run.outcome.error ?? "", /Discord is unavailable/);
-      assert.deepEqual(run.sql, []);
-    }
+    const down = await rig.pageAs("owner", "method", "pagedemo_add", { body: "no" });
+    assert.equal(down.outcome.ok, false);
+    assert.match(down.outcome.error ?? "", /Discord is unavailable/);
+    assert.deepEqual(down.sql, []);
+    const still = await rig.pageAs("owner", "data", "pagedemo_notes");
+    assert.deepEqual(ok(still), { rows: [] });
+    assert.deepEqual(still.calls, []);
     rig.refusals.delete("memberPermissions");
     assert.deepEqual(rig.query("select count(*) as n from pagedemo_notes"), [{ n: 0 }]);
   } finally { rig.close(); }
@@ -277,8 +405,6 @@ test("a data handler starts read-only: empty until the module's tables are there
     assert.deepEqual(fresh.sql, [READY]);
     assert.deepEqual(ok(await rig.pageAs("member", "data", "pagedemo_seen")), { ready: false });
     assert.deepEqual(tables(), []);
-    // The gate still comes first, on a bot with no tables too.
-    refused(await rig.pageAs("editor", "data", "pagedemo_notes"), NEEDS_MANAGE);
 
     // A method brings the tables up, as any event of the bot does.
     assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_add", { body: "first" })), { id: 1 });
@@ -292,18 +418,74 @@ test("a data handler starts read-only: empty until the module's tables are there
     assert.equal(sneak.outcome.ok, false);
     assert.match(sneak.outcome.error ?? "", /data handlers only read; do this in a method/);
     assert.deepEqual(rig.query("select count(*) as n from pagedemo_notes"), [{ n: 1 }]);
+  } finally { rig.close(); }
+});
 
-    // The module's code moves on (a template update with a new migration) on a bot that has had no event since: its
-    // tables are behind, so data gives `empty` again and the handler's query, written for the new table, isn't run.
+test("a page never says nothing when there is something: tables that are behind fail the read with words, and only tables that aren't there answer empty", options, async () => {
+  const NOTES = "select id, author_id as author, body from pagedemo_notes where guild_id = ? order by id";
+  // A bot that has run for a while without the module: core's tables are there.
+  const rig = await TemplateRig.start((await assembleTemplate([])).files, pool);
+  try {
+    ok(await rig.command("help"));
+    // The module is added. Its tables don't exist yet, so nothing has happened in it: `empty` is the true answer.
+    await rig.update(await pagedBot());
+    const added = await rig.pageAs("owner", "data", "pagedemo_notes");
+    assert.deepEqual(ok(added), { rows: [] });
+    assert.deepEqual(added.sql, [READY]);
+    // The bot's next event, whatever it is, brings them up: from then on the handler's own query answers.
+    ok(await rig.command("help"));
+    const first = await rig.pageAs("owner", "data", "pagedemo_notes");
+    assert.deepEqual(ok(first), { rows: [] });
+    assert.deepEqual(first.sql, [READY, NOTES]);
+    assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_add", { body: "first" })), { id: 1 });
+
+    // The module's code moves on (a template update with a new migration) and the bot has had no event since. Its
+    // tables exist, hold a note, and are behind: the handler's query, written for the new table, can't run. No read
+    // answers `empty` over a server that has notes. Each fails with words the page can show, for anyone, after the one
+    // read and without a call to Discord.
     const behind = PAGEDEMO.replace('body text not null)"]', 'body text not null)", "alter table pagedemo_notes add column pinned integer not null default 0"]');
     assert.notEqual(behind, PAGEDEMO);
     await rig.update(await pagedBot([], { module: behind }));
-    const waiting = await rig.pageAs("owner", "data", "pagedemo_notes");
-    assert.deepEqual(ok(waiting), { rows: [] });
-    assert.deepEqual(waiting.sql, [READY]);
+    const waiting = [
+      await rig.pageAs("owner", "data", "pagedemo_notes"), await rig.pageAs("manager", "data", "pagedemo_notes"),
+      await rig.pageAs("member", "data", "pagedemo_seen"), await rig.pageAs("owner", "data", "pagedemo_notes", {}, { preview: true }),
+    ];
+    for (const run of waiting) {
+      assert.equal(run.outcome.ok, false);
+      assert.equal(run.outcome.reason, "code", run.outcome.error);
+      assert.match(run.outcome.error ?? "", /Getting this ready\. Try again in a moment\./);
+      assert.deepEqual([run.sql, run.calls], [[READY], []]);
+    }
+    // Someone the gate stops is told so, not this: the gate comes first.
+    refused(await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }), NEEDS_BAN);
+
+    // The bot's next event brings the tables up (here a press on the page; a message or a command does the same),
+    // and the read answers what is there.
     assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_add", { body: "second" })), { id: 2 });
-    assert.deepEqual(ok<{ rows: Array<{ body: string }> }>(await rig.pageAs("owner", "data", "pagedemo_notes")).rows.map(row => row.body), ["first", "second"]);
+    const ready = await rig.pageAs("owner", "data", "pagedemo_notes");
+    assert.deepEqual(ok<{ rows: Array<{ body: string }> }>(ready).rows.map(row => row.body), ["first", "second"]);
+    assert.deepEqual(ready.sql, [READY, NOTES]);
   } finally { rig.close(); }
+});
+
+test("release 19's lib/core can't hold a module's page: a bot left with one beside it doesn't pass its check", options, async t => {
+  const from = pagedTemplates();
+  t.after(from.close);
+  // A bot made before module pages. Adding a module with a page to it is refused before anything is written
+  // (tests/templates-pages-copy.test.ts). This is why. What the add wrote before that rule (the module, its page and a
+  // bot.ts that exports `ui`, beside the bot's own lib/core, which an add never writes over) fails the bot's check:
+  // the older compose has no `ui`, the older Module no `ui` field, and the page finds no handlers to call.
+  const today = (await assembleTemplate(["plain"], from)).files;
+  const old = onRelease19(today);
+  assert.match((await addModules(old, ["pagedemo"], from)).problems.join("\n"), /ready-made parts are behind/);
+  const added = { "bot.ts": botTs(["plain", "pagedemo"], true), "lib/pagedemo/index.ts": PAGEDEMO, "ui/pagedemo.tsx": PAGEDEMO_PAGE };
+  const left = await checkBot({ ...old, ...added }, { pool });
+  const problems = left.problems.join("\n");
+  assert.match(problems, /^bot\.ts:\d+ Property 'ui' does not exist on type 'Composed'\.$/m);
+  assert.match(problems, /^lib\/pagedemo\/index\.ts:\d+ Object literal may only specify known properties, and 'ui' does not exist in type 'Module</m);
+  assert.match(problems, /^ui\/pagedemo\.tsx:\d+ bot\.data\("pagedemo_notes"\) isn't in ui\.data \(have: none\)$/m);
+  // The same module, page and bot.ts beside today's lib/core (what the update leaves the bot with) pass.
+  assert.deepEqual((await checkBotClean({ ...today, ...added }, { pool })).problems, []);
 });
 
 test("in the builder's preview the dashboard works without Discord: it follows who the builder views as", options, async () => {

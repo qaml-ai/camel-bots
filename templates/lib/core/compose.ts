@@ -482,12 +482,17 @@ function toolsFor(all: readonly AnyModule[]): Tools {
 // - Names carry the module's id: moderation's `cases` is the bot's `moderation_cases`.
 // - The server and the person come from camel's own record of the call (the handler's `who`), never from what the
 //   page sent, and a handler can't declare an argument named like either.
-// - Each handler says which Discord permissions it `needs`. That is checked here, before the module's code, against
-//   what the person holds in that server as Discord has it at that moment. Owning or editing the bot is not a
-//   permission: camel's `rights` are read only in the preview, where there is no Discord to ask.
-// - Data starts without touching the database: no migration runs (a data handler may only read), and until the
-//   module's tables are there and up to date the page gets the handler's `empty` answer.
+// - Each handler says which Discord permissions it `needs`, checked here before the module's code (`admit`).
+//   An action (a method) is always checked against what the person holds in that server as Discord has it at that
+//   moment, the bot's owner too: owning or editing the bot is no permission to act. A read (data) goes by camel's own
+//   `rights` where they are enough, at no call to Discord: an owner can read the bot's rows anyway, and camel's
+//   `manager` is Discord's Manage Server, read in the same request. A read that needs more is asked from Discord.
+//   `rights` only ever come from camel's call: nothing a page sends stands in for them.
+// - Data starts without touching the database: no migration runs (a data handler may only read). While the module's
+//   tables don't exist the page gets the handler's `empty` answer. Once they exist and are behind its code, the read
+//   is refused with words instead: a page never says nothing when there is something.
 // - A method starts as a tool does: every module's tables brought up to date, then the module's code with its core.
+// - Every refusal of the person using the page is made in one place, `refuse`.
 // (This is in compose.ts, not a file of its own, for bots with an older lib/core: adding a module writes any core file
 // a bot lacks beside the core files it has, and a new file would not typecheck against those.)
 
@@ -582,8 +587,10 @@ function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePage
   return async (args, raw, pageCall) => {
     const scope = newScope(raw, all);
     const who = callerOf(scope, pageCall);
-    await admit(entry, who);
-    if (!(await tablesReady(scope, all, module))) return JSON.parse(JSON.stringify(entry.empty));
+    await admit("data", entry, who, pageCall);
+    const tables = await tablesOf(scope, all, module);
+    if (tables === "none") return JSON.parse(JSON.stringify(entry.empty));
+    if (tables === "behind") refuse(pageCall, "Getting this ready. Try again in a moment.");
     return entry.run(args, who, scope.ctx, coreFor(scope, module));
   };
 }
@@ -592,7 +599,7 @@ function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePa
   return async (args, raw, pageCall) => {
     const scope = newScope(raw, all);
     const who = callerOf(scope, pageCall);
-    await admit(entry, who);
+    await admit("methods", entry, who, pageCall);
     await applyMigrations(scope);
     if (scope.broken.has(module.id)) throw new Error(`[${module.id}] its tables couldn't be updated (a migration failed: see the logs)`);
     return entry.run(args, who, scope.ctx, coreFor(scope, module));
@@ -634,27 +641,53 @@ function callerOf(scope: Scope, pageCall: PageCall): PageCaller {
   });
 }
 
-/** Stop anyone who doesn't hold what a page handler needs, before the module's code: a thrown error is the call's answer. */
-async function admit(entry: PageEntry, who: PageCaller): Promise<void> {
-  if (await who.can(...entry.needs)) return;
-  const words = entry.needs.map(permission => PERMISSION_WORDS[permission] ?? permission);
-  throw new Error(words.length ? `Only people with ${joinList(words)} in ${who.guild.name} can use this.` : `Only people in ${who.guild.name} can use this.`);
+/**
+ * Every refusal a page handler makes of the person using the page (they may not, or it isn't ready), and nothing else:
+ * a thrown error is the call's answer, and its words are what the person is told.
+ */
+function refuse(_pageCall: PageCall, words: string): never {
+  throw new Error(words);
 }
 
 /**
- * Whether the tables a module's page data reads are there: core's migrations and its own all applied. Read only (one
- * query): a data handler can't run them, so the bot's next event or method does.
+ * Whether camel's own answer about the person settles a read, with no call to Discord. An owner (or editor) can read
+ * the bot's rows anyway. camel's manager is Discord's Manage Server (or Administrator, or owning the server), read in
+ * the same request, so it settles a read that needs nothing more. A member's settles one that needs nothing.
  */
-async function tablesReady(scope: Scope, all: readonly AnyModule[], module: AnyModule): Promise<boolean> {
+function readSettled(rights: PageCall["rights"], needs: readonly CommandPermission[]): boolean {
+  if (rights === "owner") return true;
+  if (rights === "manager") return needs.every(permission => permission === "manageServer");
+  return rights === "member" && needs.length === 0;
+}
+
+/**
+ * Stop anyone who may not run a page handler, before the module's code. An action is always asked from Discord: the
+ * person's own permissions in the server, fresh, whatever camel calls them. So is a read that `readSettled` doesn't
+ * settle. Only the call's own `rights` are read here, never the page's arguments.
+ */
+async function admit(op: PageOp, entry: PageEntry, who: PageCaller, pageCall: PageCall): Promise<void> {
+  if (op === "data" && readSettled(pageCall.rights, entry.needs)) return;
+  if (await who.can(...entry.needs)) return;
+  const words = entry.needs.map(permission => PERMISSION_WORDS[permission] ?? permission);
+  refuse(pageCall, words.length ? `Only people with ${joinList(words)} in ${who.guild.name} can use this.` : `Only people in ${who.guild.name} can use this.`);
+}
+
+/**
+ * The tables a module's page data reads (core's and its own), by the migrations recorded as applied: `none` while the
+ * module's don't exist (nothing has happened yet), `behind` when they exist and the code has migrations they lack, else
+ * `ready`. Read only (one query): a data handler can't run migrations, so the bot's next event or method does.
+ */
+async function tablesOf(scope: Scope, all: readonly AnyModule[], module: AnyModule): Promise<"none" | "behind" | "ready"> {
   let rows: Array<{ module: string; count: number }>;
   try {
     rows = await scope.ctx.sql.query<{ module: string; count: number }>("select module, count from core_migrations");
   } catch (error) {
-    if (/no such table/i.test(errorText(error))) return false;
+    if (/no such table/i.test(errorText(error))) return "none";
     throw error;
   }
   const applied = new Map(rows.map(row => [row.module, Number(row.count)]));
+  if (module.migrations?.length && !applied.has(module.id)) return "none";
   return all.filter(found => found.id === "core" || found === module)
-    .every(needed => (applied.get(needed.id) ?? 0) >= (needed.migrations?.length ?? 0));
+    .every(needed => (applied.get(needed.id) ?? 0) >= (needed.migrations?.length ?? 0)) ? "ready" : "behind";
 }
 

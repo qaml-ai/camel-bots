@@ -113,14 +113,21 @@ ui: {
   for), `who.user` (the person using it), `who.channel` and `who.preview`. Keep every read and write to
   `who.guild.id`. An input can't take an argument named like the server or that person (`guild_id`, `user`, `actor`…):
   name someone acted on `member` or `target`.
-- **`needs` is checked before `run`, on every call**, against what the person holds in that server as Discord has it
-  at that moment. Owning or editing the bot is not a permission, and someone who isn't in the server can do nothing.
+- **`needs` is checked before `run`.** A method (an action) is checked on every call against what the person holds
+  in that server as Discord has it at that moment, the bot's owner too: owning or editing the bot is not a permission
+  to act, and someone who isn't in the server can do nothing. A read (data) goes by what camel already knows of the
+  person where that is enough, with no call to Discord: the bot's owner and editors read everything (they can read
+  the bot's rows anyway), a server manager reads what needs only Manage Server, and anyone reads what needs nothing.
+  Any other read is asked from Discord. So a page whose reads need `["manageServer"]` opens without asking Discord,
+  and each press asks once.
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
   next). A handler with any `needs` takes `roles: true` or `moderation: true` in the module's own manifest. In the
-  builder's preview there is no Discord to ask: the owner and a manager pass, a member doesn't.
-- **Data only reads.** It runs no migration and can't write, send or change settings. Until the module's tables are
-  there and up to date (a bot that has had no event since the module was added or changed), the page gets `empty` and
-  `run` isn't called: give `empty` the shape `output` declares, with nothing in it. A method runs as a tool does, with
+  builder's preview there is no Discord to ask: the owner and a manager pass, a member passes only `needs: []`.
+- **Data only reads.** It runs no migration and can't write, send or change settings. While the module's tables aren't
+  there (a bot that has had no event since the module was added), the page gets `empty` and `run` isn't called: give
+  `empty` the shape `output` declares, with nothing in it. A page never says nothing when there is something: once
+  the tables exist and are behind the module's code (no event since an update), the read is refused with "Getting
+  this ready. Try again in a moment." until the bot's next event brings them up. A method runs as a tool does, with
   every module's tables brought up to date first.
 - **Keep it small**: a bot has 32 page data and 32 page methods for all its modules and its own pages. A module has 4
   data and 5 methods at most.
