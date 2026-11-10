@@ -184,12 +184,12 @@ export class PageRoutes {
     try { outcome = await this.bots.runPage(bot, session.user.id, loaded.build, event); }
     catch (error) {
       if (error instanceof ApiError) throw error;
-      throw new ApiError(503, op === "method" ? "outcome_unknown" : "page_unavailable", op === "method" ? "The answer was lost. Retry with the same call id." : "Couldn't load this. Try again");
+      throw new ApiError(503, op === "method" ? "outcome_unknown" : "page_unavailable", op === "method" ? "The answer was lost. Retry with the same call id." : "Couldn't load this. Try again.");
     }
     console.info(JSON.stringify({ type: "page_call", bot, method: name, rights: event.call.rights, durationMs: Date.now() - start,
       bytes: Buffer.byteLength(JSON.stringify(outcome.result ?? null)), outcome: outcome.ok ? "ok" : outcome.reason }));
     if (!outcome.ok) throw new ApiError(outcome.reason === "outcome_unknown" || outcome.reason === "version_changed" ? 409 : outcome.reason === "page_forbidden" ? 403 : outcome.reason === "page_unavailable" ? 503 : outcome.reason === "page_calls_queued" ? 429 : 400, outcome.reason ?? "page_failed",
-      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again" : "Couldn't load this. Try again", undefined,
+      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
       outcome.reason === "page_unavailable" ? 5 : outcome.reason === "page_calls_queued" ? 1 : undefined);
     return op === "data" ? formatPageUsers(loaded.pages, name, outcome.result ?? null, names, id => this.bots.pageMember(event, loaded.build.manifest, id)) : outcome.result ?? null;
   }
