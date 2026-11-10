@@ -699,8 +699,12 @@ const followInvite = async (page: Page, context: BrowserContext) => {
   await context.route("https://discord.com/**", (route) => route.fulfill({ body: "Discord" }));
   await page.getByRole("tab", { name: "Settings" }).click();
   await expect(page.getByText("After you add it, come back to this tab.")).toBeVisible();
+  // "Let people use" names the link for its app (#738) and shows it without its https://; it still goes to Discord's
+  // add screen.
+  const invite = page.getByRole("link", { name: "Nimbus's link" });
+  await expect(invite).toHaveAttribute("href", /^https:\/\/discord\.com\/oauth2\/authorize/);
   const popup = context.waitForEvent("page");
-  await page.getByRole("link", { name: /^https:\/\/discord\.com\/oauth2\/authorize/ }).first().click();
+  await invite.click();
   await (await popup).close();
 };
 
