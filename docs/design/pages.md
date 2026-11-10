@@ -595,9 +595,10 @@ preview generation, rather than live release numbers. Errors use the existing AP
 
 A list entry is `{id, title, access, generated?}`: `access` is who the page is for (`member`, `guildAdmin` or `owner`),
 and `generated` marks the Settings page made from the bot's settings. A preview takes no other server than its test
-server, so the web sends none. On the preview routes the owner may add `as=owner|admin|member`, to see the draft as the
-test server's admin (Alex) or member (Sam) would (`PREVIEW_PAGE_VIEWERS` in src/api/bots.ts, the two `preview_ui` uses).
-It only shows less than the owner's own view, never more. A live request with `as`, or an unknown value, answers 400.
+server, so the web sends none. On the preview routes the owner may add `as=owner|admin|member`. `admin` is the owner
+themself with only a server admin's rights (the test server is theirs; Alex and Sam are plain members), and `member` is
+Sam (`previewPageViewer` in src/api/bots.ts, which `preview_ui`'s manager and member use too). It only shows less than
+the owner's own view, never more. A live request with `as`, or an unknown value, answers 400.
 
 The P4 request explicitly admits verified ordinary server members on web pages, extending §3's Activity-only member
 rule. They receive only `member` pages, nodes and handlers. Managers still need Manage Server and an installed bot;

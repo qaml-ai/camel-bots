@@ -6320,7 +6320,7 @@ export interface operations {
                 guild?: string;
                 /** @description true for isolated draft */
                 preview?: string;
-                /** @description With preview=true: owner (the default), admin or member, to see the draft as the test server's admin (Alex) or member (Sam) would. It only narrows what the owner sees. 400 without preview=true or on another value */
+                /** @description With preview=true: owner (the default), admin or member, to see the draft with only a server admin's rights, or as the test server's member (Sam) would. It only narrows what the owner sees. 400 without preview=true or on another value */
                 as?: string;
             };
             header?: never;

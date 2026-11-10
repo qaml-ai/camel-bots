@@ -6,14 +6,15 @@ import { limitHit } from "../ops/limit-hits.ts";
 import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
-import { PREVIEW_PAGE_VIEWERS, type Bots } from "./bots.ts";
+import { previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { compilePages, isGeneratedPage } from "./pages.ts";
 
 /**
- * Who the owner looks at a preview's pages as: themselves, or the test server's admin or member (PREVIEW_PAGE_VIEWERS).
- * It only narrows what the owner sees, and only in a preview: the live routes refuse it.
+ * Who the owner looks at a preview's pages as: themselves, themselves with only a server admin's rights, or the test
+ * server's member (previewPageViewer). It only narrows what the owner sees, and only in a preview: the live routes
+ * refuse it.
  */
 const viewAs = z.enum(["owner", "admin", "member"]);
 const VIEW_AS_RIGHTS = { owner: "owner", admin: "manager", member: "member" } as const;
@@ -66,8 +67,8 @@ export class PageRoutes {
         : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       if (event.op !== "method") return;
       const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
-      // A preview is its owner's, also when they look at it as its admin or member: the check stays on the owner, and
-      // the rights are the narrower ones the call was made with.
+      // A preview is its owner's, also when they look at it as an admin or as its member: the check stays on the owner,
+      // and the rights are the narrower ones the call was made with.
       const rights = event.call.preview ? (await this.bots.worked(proof.viewAs?.owner ?? session.user.id, event.bot), proof.viewAs?.rights ?? "owner" as const)
         : (await this.access.pageRights(session, event.bot, event.guild, async () => {
           if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
@@ -106,9 +107,10 @@ export class PageRoutes {
     const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
       : await this.rights(session, bot, scope.guild ?? "");
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
-    // Only after the owner check above, and only ever narrower than the owner: the test server's admin or member.
+    // Only after the owner check above, and only ever narrower than the owner: a server admin's rights or a member's.
     const rights = actor?.rights ?? VIEW_AS_RIGHTS[scope.as ?? "owner"];
-    const viewer = rights === "owner" || !scope.preview ? { id: session.user.id, name: session.user.name } : PREVIEW_PAGE_VIEWERS[rights];
+    const me = { id: session.user.id, name: session.user.name };
+    const viewer = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
     const access = {
       data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),

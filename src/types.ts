@@ -525,7 +525,7 @@ export interface PageEvent {
   op: "data" | "method"; name: string; args: Json; call: PageCall; version?: number;
   /** Internal session hash and request-scoped authorization for checks after queueing. Never exposed to bot code. */
   pageAuth?: { session: string; version: number; guilds: import("./api/signup-context.ts").ListedGuild[]; access: import("./shared/bot-ui.ts").PageAccess; generation?: number; savedHash?: string | null;
-    /** A preview its owner looks at as the test server's admin or member: who the owner is, and the narrower rights. */
+    /** A preview its owner looks at as an admin or as its member: who the owner is, and the narrower rights. */
     viewAs?: { owner: string; rights: "manager" | "member" } };
 }
 export type { PageAccess, PageCall, PageRights, BotUi, PageHandlerSpec, JsonSchema } from "./shared/bot-ui.ts";

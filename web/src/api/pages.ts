@@ -12,7 +12,7 @@ export interface PageScope {
   guild: string | null;
   preview: boolean;
   /**
-   * The preview only, and its owner only: look at the draft as the test server's admin (Alex) or member (Sam) would.
+   * The preview only, and its owner only: look at the draft with only a server admin's rights, or as the test server's member (Sam) would.
    * It only ever hides things. The live routes answer 400 to it.
    */
   as?: PageAs;

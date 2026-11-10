@@ -262,7 +262,7 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.doesNotMatch(JSON.stringify(asMember.value.tree), /"admin"|"manage"|"mine"|"own"|Settings|greeting/);
   assert.equal(asMember.value.version, whole.value.version, "the draft is the same one, whoever looks");
 
-  // Data and methods run with the narrower rights, as the test server's Alex (admin) and Sam (member).
+  // Data and methods run with the narrower rights: an admin's as the owner themself, a member's as the test server's Sam.
   const previewed = (as: string | undefined, rest: object) => ({ preview: true, guild: null, version: whole.value.version, ...(as ? { as } : {}), ...rest });
   const read = async (as: string | undefined, name: string) => (await request("/data", previewed(as, { fetches: [{ name, args: {} }] }))).value[0];
   const call = (as: string | undefined, id: string, method: string) => request("/call", previewed(as, { id, method, args: {} }));
@@ -279,7 +279,7 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.equal((await call("member", "as-member-own", "own")).status, 403);
   const managed = await call("admin", "as-admin-manage", "manage");
   assert.equal(managed.status, 200, JSON.stringify(managed));
-  assert.deepEqual([managed.value.result.rights, managed.value.result.user.name], ["manager", "Alex"]);
+  assert.deepEqual([managed.value.result.rights, managed.value.result.user.id], ["manager", U]);
   assert.equal((await call("admin", "as-admin-own", "own")).status, 403);
   const owned = await call(undefined, "as-owner-own", "own");
   assert.deepEqual([owned.value.result.rights, owned.value.result.user.id], ["owner", U]);
