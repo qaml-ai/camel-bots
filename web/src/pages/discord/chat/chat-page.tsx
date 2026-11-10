@@ -274,7 +274,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
           <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong"><T source={"camel-builder"} /></h1>
           <span className="flex-1" />
           {panel ? (
-            <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
+            <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[900px]:hidden">
               <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
                <T source={"Try"} /></Button>
           ) : null}

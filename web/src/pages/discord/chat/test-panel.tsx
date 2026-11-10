@@ -231,7 +231,7 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
       }}
     >
       <div className="flex min-h-[52px] flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2">
-        <Button variant="ghost" size="icon-sm" aria-label={t("Back to the chat")} onClick={onBack} className="-ml-1 min-[901px]:hidden">
+        <Button variant="ghost" size="icon-sm" aria-label={t("Back to the chat")} onClick={onBack} className="-ml-1 min-[900px]:hidden">
           <ArrowLeft />
         </Button>
         {bots.length > 1 ? (

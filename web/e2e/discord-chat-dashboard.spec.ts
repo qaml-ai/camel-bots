@@ -82,6 +82,29 @@ test("the preview window has two sides, and remembers the one picked for each bo
   await expect(panel(page, "mochi").getByText("Test data. Only you see this.")).toBeVisible();
 });
 
+test("a window exactly 900px wide: the preview stands beside the chat, without a phone's Try button and back arrow", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await open(page, "mochi");
+  const mochi = panel(page, "mochi");
+  // Both are in view at once, so there is nothing to open and nothing to go back to.
+  await expect(message(page)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try mochi in its test channel" })).toBeHidden();
+  await expect(mochi.getByRole("button", { name: "Back to the chat" })).toBeHidden();
+  // The window's top row has its room back: Manage stays on the first line, level with the bot's name the row starts
+  // with, and with the dashboard looked at as someone else too.
+  const level = () => mochi.getByRole("link", { name: "Manage", exact: true }).evaluate(manage => {
+    const middle = (part: Element) => (part.getBoundingClientRect().top + part.getBoundingClientRect().bottom) / 2;
+    const first = [...manage.parentElement!.children].find(part => part.getClientRects().length > 0)!;
+    return Math.abs(middle(manage) - middle(first));
+  });
+  expect(await level()).toBeLessThan(4);
+  await dashboardSide(page, "mochi").click();
+  await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
+  await expect(mochi.getByRole("status").filter({ hasText: "Viewing as" })).toBeVisible();
+  expect(await level()).toBeLessThan(4);
+});
+
 test("Add a page starts the message to camel-builder, for the person to finish", async ({ page }) => {
   await open(page, "mochi");
   await dashboardSide(page, "mochi").click();
