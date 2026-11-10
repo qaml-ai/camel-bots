@@ -44,7 +44,7 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
   // A name that looks like HTML shows as written, and creates no element.
   await expect(page.getByRole("cell", { name: "@<b>sneaky</b>" })).toBeVisible();
-  expect(await page.locator("td b").count()).toBe(0);
+  await expect(page.locator("td b")).toHaveCount(0);
   await expect(page.getByRole("img", { name: "Points per day" })).toBeVisible();
   const manage = page.getByRole("tab", { name: "Manage" });
   await manage.click();
@@ -61,18 +61,19 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the bot's settings, as rows
   // A switch is the size of Discord's own.
   const enabled = page.getByRole("switch").first();
-  expect(await enabled.evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])).toEqual([48, 24]);
+  await expect.poll(() => enabled.evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])).toEqual([48, 24]);
   // While Settings save, their fields are off, and none of them fades: not the switch, not a select.
-  const pale = await page.locator("fieldset.dash-settings-set").evaluate((set: HTMLFieldSetElement) => {
+  const pale = () => page.locator("fieldset.dash-settings-set").evaluate((set: HTMLFieldSetElement) => {
     set.disabled = true;
     const fields = [...set.querySelectorAll(".dash-switch, .dash-input")];
     const seen = { fields: fields.length, selects: set.querySelectorAll("button.dash-select:disabled").length, pale: fields.filter(field => getComputedStyle(field).opacity !== "1").length };
     set.disabled = false;
     return seen;
   });
-  expect(pale.fields).toBeGreaterThan(2);
-  expect(pale.selects).toBeGreaterThan(0);
-  expect(pale.pale).toBe(0);
+  await expect.poll(async () => {
+    const seen = await pale();
+    return seen.fields > 2 && seen.selects > 0 && seen.pale === 0 ? "none pale" : JSON.stringify(seen);
+  }).toBe("none pale");
   // What is live has no preview bar, and is only ever looked at as the owner.
   await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
   await expect(page.getByText("Test data. Only you see this.")).toHaveCount(0);

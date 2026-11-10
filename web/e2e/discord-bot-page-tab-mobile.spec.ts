@@ -68,8 +68,8 @@ test("phone: the preview's bar fits, and View as says who it is", async ({ page 
   // Back to chat, View as and Publish hold one row at this width, whoever is picked.
   const oneRow = async () => {
     await expect(bar.getByRole("button")).toHaveCount(3);
-    const tops = await bar.getByRole("button").evaluateAll(all => all.map(one => Math.round(one.getBoundingClientRect().top)));
-    expect(new Set(tops).size, tops.join(" ")).toBe(1);
+    // The different tops there are: one, once the row has settled.
+    await expect.poll(async () => [...new Set(await bar.getByRole("button").evaluateAll(all => all.map(one => Math.round(one.getBoundingClientRect().top))))]).toHaveLength(1);
   };
   await oneRow();
   // The words "View as" give way to an eye, and the button's name still carries them and who.
