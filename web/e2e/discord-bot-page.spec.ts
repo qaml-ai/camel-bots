@@ -698,9 +698,11 @@ const appJoins = (page: Page, botId: string, ...guilds: string[]) =>
 const followInvite = async (page: Page, context: BrowserContext) => {
   await context.route("https://discord.com/**", (route) => route.fulfill({ body: "Discord" }));
   await page.getByRole("tab", { name: "Settings" }).click();
-  await expect(page.getByText("After you add it, come back to this tab.")).toBeVisible();
+  const hint = page.getByText("After you add it, come back to this tab.");
+  await expect(hint).toBeVisible();
   const popup = context.waitForEvent("page");
-  await page.getByRole("link", { name: /^https:\/\/discord\.com\/oauth2\/authorize/ }).first().click();
+  // The link is named for its app ("nimbus's link"), so it is found by where it goes: the one beside the hint.
+  await hint.locator("..").locator('a[href^="https://discord.com/oauth2/authorize"]').click();
   await (await popup).close();
 };
 
