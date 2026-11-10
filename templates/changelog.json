@@ -370,6 +370,20 @@
       ],
       "data": false,
       "summary": "The streams module is offered: Twitch channels and YouTube feeds announce themselves in a channel, with a ping role the bot made itself, and no key for the owner to keep."
+    },
+    {
+      "version": 20,
+      "kind": "normal",
+      "files": [
+        "lib/core/README.md",
+        "lib/core/compose.ts",
+        "lib/core/index.ts",
+        "lib/core/module.ts",
+        "lib/core/pages.ts",
+        "lib/core/version.ts"
+      ],
+      "data": false,
+      "summary": "The shared code is ready for modules that come with a dashboard page, and nothing changes in how your bot works."
     }
   ]
 }

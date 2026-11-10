@@ -1,8 +1,8 @@
 // The shapes every module is written against: Module (what a feature declares and handles), Core (the helpers its
 // handlers get as their third argument) and Setting (what /settings shows). compose.ts puts modules together.
 import type {
-  AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, Ctx, GuildMember, InteractionEvent, Json, Manifest,
-  MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, PresenceEvent, ReactionEvent, RecordingEvent, ScheduleEvent,
+  AgentEvent, AuditEvent, AuthorizedEvent, BoostEvent, ChannelKind, CommandEvent, CommandPermission, Ctx, GuildMember, InteractionEvent, Json, JsonSchema,
+  Manifest, MemberEvent, Message, MessageDeletedEvent, MessageEditedEvent, MessageEvent, PresenceEvent, ReactionEvent, RecordingEvent, ScheduleEvent,
   SpeechEvent, ToolCall, TwitchEvent, VoiceEvent, WebhookEvent, FeedEvent, ErlcEvent,
 } from "camel-bots";
 import type { AnswerOf, ApiOf, Apis, EventName, Events } from "./events.ts";
@@ -182,6 +182,59 @@ export interface ModuleTool<S extends Settings = Settings> {
   run(args: any, ctx: Ctx, call: ToolCall, core: Core<S>): Result;
 }
 
+/**
+ * Who is using a module's page, and where: camel's own record of the call, never anything the page sent (pages.ts).
+ * It has no `rights`: owning or editing the bot says nothing about what someone may do in a server.
+ */
+export interface PageCaller {
+  /** The server the page is open for. Keep every read and write to its rows. */
+  guild: { id: string; name: string };
+  /** The person using the page. */
+  user: { id: string; name: string };
+  /** The channel an Activity is open in; null on the web. */
+  channel: string | null;
+  /** The builder's preview: the chat's test server, where Discord actions are recorded and not sent. */
+  preview: boolean;
+  /**
+   * Whether this person holds every one of these Discord permissions in this server right now (none given: whether
+   * they are in the server). Discord is asked once per call, the first time permissions are needed, and nothing is
+   * kept for the next call. In the preview it follows who the builder is viewing as (the owner and a manager can,
+   * a member can't), since the test server isn't on Discord.
+   */
+  can(...permissions: CommandPermission[]): Promise<boolean>;
+}
+
+interface ModulePageHandler<S extends Settings> {
+  /**
+   * The Discord permissions someone must hold in the server to run this, all of them: `["manageServer"]`,
+   * `["manageServer", "ban"]`; `[]` is anyone in the server. Checked before `run`, on every call.
+   */
+  needs: readonly CommandPermission[];
+  /** The arguments the page sends, as camel-bots' PageHandler takes them: an object's schema. None when left out. */
+  input?: JsonSchema;
+  output?: JsonSchema;
+  /** `args` are the page's (untrusted, checked against `input`); `who` is camel's. */
+  run(args: any, who: PageCaller, ctx: Ctx, core: Core<S>): Result;
+}
+
+/** What a page reads. It can't write: SQL writes, sends and settings changes are refused (do those in a method). */
+export interface ModulePageData<S extends Settings = Settings> extends ModulePageHandler<S> {
+  /**
+   * The answer while the module's tables aren't there or aren't up to date yet (a bot that has had no event since
+   * the module was added or changed): `run`'s shape with nothing in it, `{ rows: [], total: 0 }`. `run` isn't called.
+   */
+  empty: Json;
+}
+
+/** What a page does: it runs as an event of its own, like a tool. */
+export type ModulePageMethod<S extends Settings = Settings> = ModulePageHandler<S>;
+
+/** A module's part of the bot's `ui` export: the bot has each as `<module id>_<name>` (`moderation_cases`). */
+export interface ModuleUi<S extends Settings = Settings> {
+  data?: Readonly<Record<string, ModulePageData<S>>>;
+  methods?: Readonly<Record<string, ModulePageMethod<S>>>;
+}
+
 /** A bus listener: the event's data, and what it answers (for the events that ask: events.ts, Answers). */
 export type Listener<K extends EventName, S extends Settings = Settings> = (data: Events[K], ctx: Ctx, core: Core<S>) => Result<AnswerOf<K> | void>;
 
@@ -264,6 +317,11 @@ export interface Module<S extends Settings = Settings> {
   /** New entries in the ER:LC private server's logs (manifest `erlc`): every module that has one hears each. */
   erlc?(event: ErlcEvent, ctx: Ctx, core: Core<S>): Result;
   tools?: Readonly<Record<string, ModuleTool<S>>>;
+  /**
+   * What its dashboard page (page.tsx beside index.ts, the bot's ui/<id>.tsx) reads and does. Names are add-only:
+   * a released one keeps its name and shapes, since bots keep pages that call it (templates/README.md).
+   */
+  ui?: ModuleUi<S>;
 }
 
 /** Any module, whatever its settings: what compose takes. */

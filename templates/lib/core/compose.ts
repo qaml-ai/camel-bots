@@ -5,10 +5,11 @@
 // - command: by group and name; interaction: by customId's prefix (`<module id>:`), a command form's name, or the
 //   Chat in DMs button to the module with dmChat; schedule: the timer alarm, the sweep, or the module whose schedule it
 //   is; agent and tools: by name; reactions, members, voice and the rest: every module that has the handler.
+// A page's data and methods (a module's `ui`) are the bot's `ui`, each under its module's id (pages.ts).
 // Each module's part runs alone (guard.ts): in its own transaction, a throw logged, counted and undone, and the rest go
 // on. A command or click that throws gets a short private "something went wrong" and then fails the event (logged, its
 // writes undone), as it would without compose.
-import type { Bot, Command, CommandEvent, Ctx, Manifest, Tools } from "camel-bots";
+import type { Bot, Command, CommandEvent, Ctx, Manifest, Tools, Ui } from "camel-bots";
 import type { AnyModule, Core, Job, Sweep, Timer } from "./module.ts";
 import { STOP } from "./module.ts";
 import { forget, newScope, runOver, type Scope } from "./scope.ts";
@@ -24,11 +25,17 @@ import { BUSY, countFailure, isBusy, isolated } from "./guard.ts";
 import { errorText } from "./text.ts";
 import { saveProblem } from "./post.ts";
 import { privately } from "./ui.ts";
+import { uiFor } from "./pages.ts";
 
 export interface Composed {
   manifest: Manifest;
   handlers: Bot;
   tools: Tools;
+  /**
+   * The modules' page data and methods (pages.ts), empty when none has any. bot.ts exports it as `ui` only in a bot
+   * with a module page: a bot without one has no `ui` export at all, so camel still gives it its own Settings page.
+   */
+  ui: Required<Ui>;
 }
 
 export { COMMAND_NAMES } from "./names.ts";
@@ -81,7 +88,7 @@ export function compose(modules: readonly AnyModule[]): Composed {
   const flat = flatNames(modules);
   const all: readonly AnyModule[] = [coreModule(modules, flat), ...modules];
   const routes = commandRoutes(all, flat);
-  return { manifest: mergeManifests(all, routes), handlers: handlersFor(all, routes), tools: toolsFor(all) };
+  return { manifest: mergeManifests(all, routes), handlers: handlersFor(all, routes), tools: toolsFor(all), ui: uiFor(all) };
 }
 
 function checkIds(modules: readonly AnyModule[]) {

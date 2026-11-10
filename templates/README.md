@@ -11,6 +11,9 @@ export default bot.handlers satisfies Bot;
 export const tools = bot.tools satisfies Tools;
 ```
 
+A bot with a module that has a dashboard page gets the page as `ui/<id>.tsx` and one more line,
+`export const ui = bot.ui satisfies Ui;`. A bot without one has no `ui` export and no page, exactly as before pages.
+
 Once copied, the code is the bot's own: there is no shared live library, and the builder edits it freely.
 `src/templates/assemble.ts` does the copying: `assembleTemplate(ids)` makes a new bot (files, bot.ts, a NOTES.md
 section); `addModules(files, ids)` adds modules to one, never overwriting a file that differs. camel-builder's
@@ -26,10 +29,17 @@ description is this catalog's summaries, and BUILDER_TEMPLATES=off takes it out.
   tests still use it). Remove the flag when the module is reviewed.
 - `lib/core/`: copied into every bot. Its README.md is the API modules are written against.
 - `lib/<id>/`: one module. `index.ts` default-exports it (`defineModule`); `README.md` says what to change where.
+- `lib/<id>/page.tsx` (optional): the module's dashboard page. It is the one file that moves on the way: a bot has it
+  as `ui/<id>.tsx`, since a bot's pages are flat files in `ui/`. Only `page.tsx` at the module's top level is a page.
+  `released.json`, `changelog.json` and the record of a bot's copies all name it by the bot's path (`ui/<id>.tsx`),
+  and `src/templates/assemble.ts` has the one rule for it (`botPath`, `templateModule`, `templateSource`).
 
 `lib/` is laid out as a bot's `lib/` is, so relative imports (`../core/index.ts`) are the same here and in a bot, and
-nothing is rewritten on the way. Templates are bot code, outside the repository's `npm run typecheck`: tests check each
-assembled bot with the real pipeline, and `npx tsc -p templates` checks them in place with the bot check's options.
+nothing but a page is moved on the way. Templates are bot code, outside the repository's `npm run typecheck`: tests
+check each assembled bot with the real pipeline, and `npx tsc -p templates` checks them in place with the bot check's
+options. A `page.tsx` is left out of that (`templates/tsconfig.json`): a page isn't TypeScript's to check, in a bot
+either. The page compiler checks it against the bot's `ui`, and `checkBot` in the test harness runs that for every
+catalog entry.
 
 ## Fixes to templates
 
@@ -37,14 +47,24 @@ Every change to files copied from `templates/lib/` needs a new release, includin
 
 1. Change the template files.
 2. Add the next version to `changelog.json` (one higher, newest last), `kind` (`safety` or `normal`), the changed or
-   added files as bot paths (`lib/...`), and one plain sentence for bot owners. Set `data` to true if the fix changes
-   a bot's data or tables; such fixes must never be automatic updates.
-3. Run `npm run templates:released -- --current` to record the exact file hashes in `released.json`.
+   added files as bot paths (`lib/...`, and a module's page as `ui/<id>.tsx`), and one plain sentence for bot owners.
+   Set `data` to true if the fix changes a bot's data or tables; such fixes must never be automatic updates.
+3. Run `npm run templates:released -- --current` to record the exact file hashes in `released.json`, and the modules'
+   page handlers in `released-ui.json`.
 
 The guard in `tests/templates-released.test.ts` tells you if you forgot a step. Released versions are history: the
 script refuses to change an existing map without `--force`. Version 1 is #570 (3cbee36b); versions 2 to 4 are the
 help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
 (231ad1f4).
+
+**A module's page handlers are add-only.** A bot keeps its copy of a page once its owner has changed it, while the
+module's code under it goes on updating, so a page from any release must work against every later release of its
+module. Once released, a data or method (a module's `ui`) keeps its name, still takes every argument it took, and
+still answers every field it answered. New names, new optional arguments and new answer fields are free; for anything
+else, add a new name beside the old one. Who may run it (`needs`) is not part of this and may tighten.
+`released-ui.json` is the record (each released handler's `input` and `output`), `src/templates/released-ui.ts` the
+rule, and `tests/templates-pages-copy.test.ts` the guard: it fails when the tree loses or narrows a released handler,
+and when the record is behind the tree. The script refuses to record such a loss without `--force`.
 
 Bots' copies are recorded in `bot_template_files`: each copied file's original hash and templates version.
 Source lives in camelRun, so a table keeps the record outside the files the builder can see and edit.
@@ -55,6 +75,15 @@ Source lives in camelRun, so a table keeps the record outside the files the buil
 core and installed catalog modules, including unoffered modules. A recorded original hash must match; without a
 record, the exact content must match a released hash. One edited or deleted file in the move blocks the whole move.
 The target is the current tree. `bot.ts`, `NOTES.md`, and files outside that tree stay as released.
+
+A module's page (`ui/<id>.tsx`) has rules of its own, because it is the owner's to change and only calls its module by
+add-only names. It never blocks a move. The copy the bot was given, untouched (its recorded hash, or a released one),
+moves with the module's code, and goes if the templates removed it. A page the owner changed, wrote themselves or
+deleted stays exactly as it is, and the module's code still updates. A page the bot never had is not added: bot.ts
+would need the `ui` export, and bot.ts is not an update's to change. A fix that changes only a page is pending only
+for a bot whose copy of the page moves. `ui/<id>.tsx` of a module the bot doesn't have is the bot's own page.
+Once a module has a page, `released.json` must list it: the service refuses to start a plan when the tree and the
+newest release differ, for every bot.
 
 `TemplateUpdates({ db, bots, drafts, versions, workers, enabled, dir })` provides `plan`, `preview`, `apply`, `undo`,
 `sweep`, and `dryRun`. Pass `workers: builder.workers` so it can use `BotWorkers.holds`; without it, a bot with a
@@ -147,6 +176,14 @@ row. These need changes to the restore and publish APIs before atomicity across 
     it calls) checks `forOtherBot` or `mentionsBot` if it answers, unless it is a filter (deletes, or returns `STOP`)
     or its manifest says `messageEvents: "addressed"`; its bans, kicks, timeouts and role changes need a `requires` or
     `core.isStaff` in its own folder (core's /settings covers no one). Write the spec's acceptance scenarios as tests.
+17. **A dashboard page** (optional): `page.tsx` beside `index.ts`, and what it reads and does in the module's `ui`
+    (`lib/core/README.md`, "A module's dashboard page"). Every handler says who may run it (`needs`, Discord
+    permissions checked fresh on each call; the bot's owner and editors get nothing for free), takes the server and the
+    person from `who` alone, and keeps to that server's rows. Data only reads and has an `empty` answer in its
+    `output`'s shape. At most 4 data and 5 methods (`PAGE_BUDGET`: a bot has 32 of each, and the commonest all-in-one
+    keeps to 24 so the bot's own pages have 8). Handlers without a `page.tsx` reach no bot, since only a bot with a
+    module page exports `ui`. Once released, the names are add-only ("Fixes to templates"). Test it as each of
+    `PAGE_PEOPLE` (below).
 
 ## Testing a module
 
@@ -188,7 +225,17 @@ try {
 - **Twitch and feeds**: `rig.twitchApi` answers ctx.twitch when a test sets one (the fakes the streams module's tests use
   are tests/templates-streams-rig.ts); unset, ctx.twitch throws as live where Twitch isn't set up, and so does ctx.feeds
   with `rig.feedsApi` unset.
-- **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed.
+- **A module's page**: `rig.page("data" | "method", name, args, { user, rights, guild, preview })` calls one of the
+  bot's page data or methods as camel calls it (`outcome.result` is its answer; `outcome.reason` is "request" when
+  camel turned the call away itself, "code" when the bot's code refused). `rig.pageAs(who, op, name, args)` calls as
+  one of `PAGE_PEOPLE`: `owner`, `manager` (Manage Server), `staff` (kick, ban, timeout, no Manage Server), `member`,
+  `editor` (edits the bot, isn't in the server, and camel still says "owner") and `otherServer` (Manage Server in the
+  second server only). Each has camel's `rights` and, apart from them, what Discord says they hold (`rig.inServer`,
+  by `"<guild>:<user>"`; set it between calls to take a permission away). Data runs read-only, as live.
+  `PAGE_BUDGET` and `pageBudgetProblems` are the limits. tests/templates-pages-rig.ts has a test-only module with a
+  page (`pagedBot`, and `pagedTemplates` for a templates folder of its own).
+- **Size**: `bundleSize(ids, pool)` and `BUNDLE_BUDGET`; `checkBot(files, { pool })` is camel-builder's check, timed,
+  with the bot's pages through the page compiler.
 
 ## What a composed bot costs
 

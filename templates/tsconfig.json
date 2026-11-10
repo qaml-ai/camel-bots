@@ -1,5 +1,5 @@
 {
-  "//": "Templates are bot code: checked as a bot's are (src/runtime/typecheck.ts's options, the SDK's types). For editors and `npx tsc -p templates`; tests check each assembled bot with the real pipeline.",
+  "//": "Templates are bot code: checked as a bot's are (src/runtime/typecheck.ts's options, the SDK's types). For editors and `npx tsc -p templates`; tests check each assembled bot with the real pipeline. A module's page.tsx is left out: a bot's pages aren't TypeScript's to check either (no JSX here, and @camel/ui is the page compiler's); the page compiler checks it, in tests/template-harness.ts's checkBot.",
   "compilerOptions": {
     "target": "ES2023",
     "module": "ESNext",
@@ -14,5 +14,6 @@
     "resolveJsonModule": true
   },
   "files": ["../src/runtime/bot-sdk.d.ts"],
-  "include": ["lib"]
+  "include": ["lib"],
+  "exclude": ["lib/*/page.tsx"]
 }
