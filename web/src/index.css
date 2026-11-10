@@ -1599,7 +1599,7 @@
   .dash-bar.is-stacked > .dash-picks { flex: 1 1 100%; margin: -4px -16px; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
   .dash-bar.is-stacked > .dash-picks::-webkit-scrollbar { display: none; }
   /* A filter of three or more: a quiet box with its label, and its pick once it is not the first choice. */
-  .dash-pick {
+  .dash-filter {
     position: relative;
     display: inline-flex;
     flex: none;
@@ -1615,11 +1615,11 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .dash-pick:hover, .dash-pick[data-state="open"] { border-color: var(--dc-grey-hover); background: rgb(255 255 255 / 3%); }
-  .dash-pick[data-state="open"] { border-color: var(--brand); }
-  .dash-pick b { color: var(--dc-strong); font-weight: 500; }
-  .dash-pick > svg { flex: none; width: 16px; height: 16px; margin-left: 2px; }
-  .dash-pick:disabled { cursor: default; opacity: 0.5; }
+  .dash-filter:hover, .dash-filter[data-state="open"] { border-color: var(--dc-grey-hover); background: rgb(255 255 255 / 3%); }
+  .dash-filter[data-state="open"] { border-color: var(--brand); }
+  .dash-filter b { color: var(--dc-strong); font-weight: 500; }
+  .dash-filter > svg { flex: none; width: 16px; height: 16px; margin-left: 2px; }
+  .dash-filter:disabled { cursor: default; opacity: 0.5; }
   /* A filter of two: a two-part switch, the chosen part grey. 32px outside, 26px parts, 8px corners (6px inside). */
   .dash-two-slot { position: relative; display: flex; flex: none; min-width: 0; }
   .dash-two { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--input); border-radius: 8px; }
@@ -1633,7 +1633,7 @@
   .dash-pager-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--border); }
   .dash-count { color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; }
   .dash-pager { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; }
-  .dash-pages { display: flex; align-items: center; gap: 4px; }
+  .dash-pager-numbers { display: flex; align-items: center; gap: 4px; }
   .dash-at { display: none; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .dash-pager:not(.has-numbers) .dash-at { display: inline; padding: 0 8px; }
   .dash-page-n { display: inline-grid; place-items: center; min-width: 32px; height: 32px; padding: 0 8px; border-radius: 16px; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
@@ -1650,10 +1650,10 @@
   .dash-pager-row:not(:where([data-room~="560"] *)) { padding: 4px 8px; }
   .dash-pager-row > .dash-count:not(:where([data-room~="560"] *)) { display: none; }
   .dash-pager:not(:where([data-room~="560"] *)) { flex: 1 1 100%; justify-content: space-between; margin: 0; }
-  .dash-pages:not(:where([data-room~="560"] *)) { display: none; }
+  .dash-pager-numbers:not(:where([data-room~="560"] *)) { display: none; }
   .dash-at:not(:where([data-room~="560"] *)) { display: inline; }
   .dash-step:not(:where([data-room~="560"] *)) { height: 40px; }
-  .dash-search:not(:where([data-room~="560"] *)), .dash-pick:not(:where([data-room~="560"] *)) { height: 40px; }
+  .dash-search:not(:where([data-room~="560"] *)), .dash-filter:not(:where([data-room~="560"] *)) { height: 40px; }
   .dash-two-part:not(:where([data-room~="560"] *)) { height: 34px; }
   /* A two-part switch runs the full width, in equal halves. */
   .dash-bar.is-stacked > .dash-picks > .dash-two-slot:not(:where([data-room~="560"] *)) { flex: 1 1 auto; }

@@ -53,8 +53,8 @@ test("phone: kit 2's record is the whole screen with the phone header; a refused
   await page.getByRole("tabpanel", { name: "People" }).getByRole("button", { name: "mika", exact: true }).tap();
   const record = page.getByRole("dialog", { name: "Member" });
   await expect(record).toBeVisible();
-  const box = (await record.boundingBox())!;
-  expect(box.width).toBe(375);
+  // Its opening zoom done, it is the screen's whole width.
+  await expect.poll(async () => (await record.boundingBox())?.width).toBe(375);
   await expect(record.getByRole("button", { name: "Close window" })).toBeVisible();
   await record.getByRole("button", { name: "Ban", exact: true }).tap();
   const ban = page.getByRole("alertdialog", { name: "Ban mika?" });

@@ -198,7 +198,7 @@ function FilterPick({ filter, value, off, onPick }: { filter: Filter; value: str
   const chosen = filter.choices.find(choice => String(choice.value) === value);
   const set = chosen && chosen !== filter.choices[0];
   return <Select value={`=${value}`} onValueChange={next => onPick(next.slice(1))} disabled={off}>
-    <SelectPrimitive.Trigger className={cn("dash-pick dash-focus", set && "is-set")} aria-label={set ? `${filter.label}: ${chosen.label}` : filter.label}>
+    <SelectPrimitive.Trigger className={cn("dash-filter dash-focus", set && "is-set")} aria-label={set ? `${filter.label}: ${chosen.label}` : filter.label}>
       <span>{filter.label}</span>
       {set ? <b>{chosen.label}</b> : null}
       <SelectPrimitive.Icon asChild><ChevronDown aria-hidden="true" /></SelectPrimitive.Icon>
@@ -277,7 +277,7 @@ export function Pager({ controls, state, answer, onPage }: { controls: ListContr
       <button ref={back} type="button" className="dash-step dash-focus" aria-disabled={!hasBack || undefined} onClick={step(page - 1, hasBack)}>
         <ArrowLeft aria-hidden="true" />{t("Back")}
       </button>
-      {pages !== undefined ? <span className="dash-pages">
+      {pages !== undefined ? <span className="dash-pager-numbers">
         {pagerNumbers(page, pages).map((n, index) => n === null
           ? <span key={`gap-${index}`} className="dash-gap" aria-hidden="true">…</span>
           : <button key={n} type="button" className="dash-page-n dash-focus" aria-current={n === page ? "page" : undefined} aria-label={t("Page {n}", { n: number.format(n) })} onClick={() => { if (n !== page) onPage(n); }}>{number.format(n)}</button>)}

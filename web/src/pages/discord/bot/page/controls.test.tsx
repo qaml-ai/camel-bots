@@ -131,7 +131,7 @@ describe("a list with controls, drawn", () => {
     const two = lit([{ name: "who", label: "Show", choices: [{ label: "With strikes now", value: "strikes" }, { label: "Anyone with a record", value: "all" }] }]);
     const out = html({ tree: tree(list({ filters: two })), data: { 0: ready({ rows: tenRows, total: 10 }) } });
     expect(out).toContain('role="radiogroup" aria-label="Show"');
-    expect(html({ tree: tree(list({ filters: what })), data: { 0: ready({ rows: tenRows, total: 10 }) } })).toContain("dash-pick");
+    expect(html({ tree: tree(list({ filters: what })), data: { 0: ready({ rows: tenRows, total: 10 }) } })).toContain("dash-filter");
   });
   it("shows the bar turned off and three still rows while it first loads", () => {
     const out = html({ tree: tree(list({ search: lit("Search") })) });
