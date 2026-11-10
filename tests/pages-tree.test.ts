@@ -47,7 +47,7 @@ export default (
 
 const CONTEXT: PageContext = {
   config: ["weekStart"],
-  data: { week: { access: "member" }, top: { access: "member" }, stats: { access: "guildAdmin" } },
+  data: { week: { access: "member" }, top: { access: "member", input: { type: "object", properties: { limit: { type: "integer" } } } }, stats: { access: "guildAdmin" } },
   methods: { resetWeek: { access: "guildAdmin" }, close: { access: "guildAdmin" } },
 };
 

@@ -1,5 +1,5 @@
 import type { BotManifest } from "../types.ts";
-import { compilePage, type PageContext } from "../shared/pages/compile.ts";
+import { checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
 import { PAGE_LIMITS, type PageTree } from "../shared/pages/tree.ts";
 
 /** The page a bot with no `ui/` files gets: its settings, for its servers' admins. */
@@ -8,6 +8,7 @@ const GENERATED_PAGE = 'import { Page, Settings } from "@camel/ui"; export defau
 /** Compile against the loaded backend declaration, identically for checks, previews and releases. */
 export function compilePages(files: Record<string, string>, manifest: BotManifest) {
   const pages: PageTree[] = [];
+  const compiled: Array<{ path: string; result: Extract<PageCompileResult, { ok: true }> }> = [];
   const problems: { file: string; line: number; message: string }[] = [];
   const warnings: string[] = [];
   const entries = Object.entries(files).filter(([path]) => path.startsWith("ui/")).sort(([a], [b]) => a.localeCompare(b));
@@ -24,17 +25,22 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
       methods: (manifest.ui?.methods ?? {}) as unknown as PageContext["methods"],
     });
     warnings.push(...result.warnings.map(warning => `${warning.path}:${warning.line}: ${warning.message}`));
-    if (result.ok) pages.push(result.tree);
+    if (result.ok) { pages.push(result.tree); compiled.push({ path, result }); }
     else problems.push(...result.problems.map(({ path, line, message }) => ({ file: path, line, message })));
   }
-  // Pages with an `order` come first, low first; the rest follow by path. `ui/index.tsx` with no `order` counts as 0,
-  // so it is the first page unless another page asks to be: that is only its place here, nothing is written into its
-  // tree. The same order twice stays by path: the pages were compiled in path order and the sort keeps ties as they
-  // were. The list is stored and sent in this order and the web shows it as it gets it, so a tab from before `order`
-  // shows the new order too.
+  for (const sending of compiled) for (const showing of compiled) {
+    if (sending === showing) continue;
+    checkPageUserPaths(showing.result.shownUsers, sending.result.sentValues, (sent, message) => {
+      problems.push({ file: sent.source.path, line: sent.source.line, message });
+    }, showing.path);
+  }
+  return { pages: sortPages(pages), problems, warnings };
+}
+
+/** Order first (index defaults to 0), then path. Copy the list so stored versions stay untouched. */
+export function sortPages(pages: readonly PageTree[]): PageTree[] {
   const rank = (page: PageTree) => page.order ?? (page.id === "index" ? 0 : Number.POSITIVE_INFINITY);
-  pages.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1));
-  return { pages, problems, warnings };
+  return [...pages].sort((a, b) => rank(a) === rank(b) ? `ui/${a.id}.tsx`.localeCompare(`ui/${b.id}.tsx`) : rank(a) < rank(b) ? -1 : 1);
 }
 
 let generatedHash: string | undefined;

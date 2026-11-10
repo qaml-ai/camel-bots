@@ -1,8 +1,7 @@
 import { isPageNode, resolvePath, type PageNode, type PagePath, type PageTree, type PageValue } from "../shared/pages/tree.ts";
 
-/** One page load's bounded name lookup, shared across a batch. Missing members keep their original id. */
-export type PageUserNames = Map<string, Promise<string>>;
-export async function formatPageUsers(trees: PageTree[], name: string, value: unknown, names: PageUserNames, lookup: (id: string) => Promise<string | null>) {
+/** Paths rewritten for one data name, in the same order across all of the viewer's pages. */
+export function pageUserPaths(trees: PageTree[], name: string): PagePath[] {
   const paths: PagePath[] = [];
   for (const tree of trees) {
     const visit = (node: PageNode, row?: PagePath) => {
@@ -28,6 +27,13 @@ export async function formatPageUsers(trees: PageTree[], name: string, value: un
     };
     visit(tree.root);
   }
+  return paths;
+}
+
+/** One page load's bounded name lookup, shared across a batch. Missing members keep their original id. */
+export type PageUserNames = Map<string, Promise<string>>;
+export async function formatPageUsers(trees: PageTree[], name: string, value: unknown, names: PageUserNames, lookup: (id: string) => Promise<string | null>) {
+  const paths = pageUserPaths(trees, name);
   const display = async (v: unknown) => {
     if (typeof v !== "string" || !/^\d{15,21}$/.test(v)) return v;
     if (!names.has(v)) {

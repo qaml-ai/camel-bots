@@ -40,7 +40,9 @@ test("with no page named, the preview shows the first page of the list: the one 
   const shown = async (files: Record<string, string>, input: { page?: string; as?: "owner" | "member" } = {}) => {
     const compiled = compilePages(files, {});
     assert.deepEqual(compiled.problems, []);
-    const result = await previewPage(input, { ...compiled, manifest: {}, config: {}, guild: { id: "100000000000000001", name: "Preview" } },
+    // A stored version can still be in path order. Preview applies the same ordering as the page routes.
+    const pages = [...compiled.pages].sort((a, b) => a.id.localeCompare(b.id));
+    const result = await previewPage(input, { ...compiled, pages, manifest: {}, config: {}, guild: { id: "100000000000000001", name: "Preview" } },
       "bot", { id: "200000000000000001", name: "Owner" }, async () => { throw new Error("must not run"); });
     return { page: result.tree?.id ?? null, pages: result.pages };
   };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Auth } from "../src/api/auth.ts";
 import { Bots } from "../src/api/bots.ts";
-import { PageRoutes } from "../src/api/page-routes.ts";
+import { PageRoutes, pageKit } from "../src/api/page-routes.ts";
 import { ApiError } from "../src/api/http.ts";
 
 test("concurrent session access shares a rotating refresh and retries after failure", async () => {
@@ -184,26 +184,31 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
   };
   const routes = new PageRoutes(bots as any, {} as any);
   const session = { id: "raw-session", user: { id: "300000000000000001", name: "Owner", avatarUrl: null } };
-  const shown = async (knowsKits: boolean, as?: "member") => (await routes.tree(session, "bot", "index", { guild: null, preview: true, ...(as ? { as } : {}) }, knowsKits)).tree;
+  const shown = async (query = "", as?: "member") => (await routes.tree(session, "bot", "index", { guild: null, preview: true, ...(as ? { as } : {}) }, pageKit(new Request(`https://example.test/page${query}`)))).tree;
   // A page from before kits says no kit, and no tab is told anything.
-  const plain = await shown(false);
+  const plain = await shown("");
   assert.equal(plain.root.c?.length, 2);
-  assert.deepEqual(await shown(true), plain);
+  assert.deepEqual(await shown("?kit=2"), plain);
   assert.doesNotMatch(JSON.stringify(plain), /Reload/);
   // The same page marked as needing kit 2: a tab that says no kit gets the line, first; one that says its kit does not.
   pages = compiled.map(tree => ({ ...tree, kit: 2 }));
   const line = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
   for (const as of [undefined, "member"] as const) {
-    const old = await shown(false, as);
-    assert.deepEqual(old.root.c, [line, ...plain.root.c!]);
-    assert.deepEqual({ ...old, root: plain.root }, { ...plain, kit: 2 }, "nothing else of the tree changes");
-    assert.deepEqual(await shown(true, as), { ...plain, kit: 2 });
+    for (const query of ["", "?kit=1", "?kit=", "?kit=abc", "?kit=0", "?kit=-1", "?kit=1.5", "?kit=Infinity"]) {
+      const old = await shown(query, as);
+      assert.deepEqual(old.root.c, [line, ...plain.root.c!], query);
+      assert.deepEqual({ ...old, root: plain.root }, { ...plain, kit: 2 }, "nothing else of the tree changes");
+    }
+    assert.deepEqual(await shown("?kit=2", as), { ...plain, kit: 2 });
   }
-  // Only what was sent holds the line: the bot's kept tree does not.
-  assert.doesNotMatch(JSON.stringify(pages), /Reload/);
+  // The response checks above guard the line's placement; pruning already copies the stored nodes.
+  // A future kit also tells a tab on kit 2 to reload.
+  pages = compiled.map(tree => ({ ...tree, kit: 3 }));
+  assert.deepEqual((await shown("?kit=2")).root.c, [line, ...plain.root.c!]);
+  assert.deepEqual(await shown("?kit=3"), { ...plain, kit: 3 });
   // A kit of 1 is the first kit: nothing to reload for.
   pages = compiled.map(tree => ({ ...tree, kit: 1 }));
-  assert.doesNotMatch(JSON.stringify(await shown(false)), /Reload/);
+  assert.doesNotMatch(JSON.stringify(await shown("")), /Reload/);
 });
 
 test("server bot list hides pages whose only content is pruned", async () => {

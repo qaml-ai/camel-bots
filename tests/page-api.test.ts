@@ -29,7 +29,7 @@ export const ui = {
  methods: {
   add: { access: "guildAdmin", async run(_, ctx, call) { await ctx.sql.exec("create table if not exists notes(id integer primary key, v text)"); await ctx.sql.exec("insert into notes(v) values (?)", call.rights); return call; } },
   join: { access: "member", async run(_, ctx) { return "joined"; } },
-  gate: { access: "member", async run(_, ctx, call) { await ctx.sql.exec("insert into notes(v) values ('gate')"); call.refuse("You need Ban Members"); } },
+  gate: { access: "member", async run(_, ctx, call) { await ctx.sql.exec("insert into notes(v) values ('gate')"); call.refuse("You need Ban Members " + Math.random().toString(36).slice(2)); } },
   boom: { access: "member", async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('boom')"); throw new Error("crash-text-7731"); } }
  }
 }; export default { async message() {} };`;
@@ -50,11 +50,15 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Manager')", [U, M]);
   await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
   await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
-  let files = { "bot.ts": source, "ui/index.tsx": page };
+  let files = { "bot.ts": source, "ui/index.tsx": page,
+    "ui/cases.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Cases</Text></Page>;' };
   const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
   const build = await bots.bundle("pages", files);
   assert.ok(build.ok);
-  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: build.pages });
+  // Simulate a release from before page ordering: cases was stored before index, by path.
+  const storedPages = [...build.pages].sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(storedPages.map(tree => tree.id), ["cases", "index"]);
+  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: storedPages });
   await node.release("pages", version);
   let who = U, member = true, manager = false, removeAt = Infinity, asks = 0, discordError = 0;
   const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
@@ -73,6 +77,8 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const scope = { guild: G, preview: false, version };
   for (const inServer of [false, true]) { member = inServer; assert.equal((await request(`?guild=${G}`)).status, 200); }
   member = true;
+  assert.deepEqual((await request(`?guild=${G}`)).value.map((tree: { id: string }) => tree.id), ["index", "cases"]);
+  assert.deepEqual((await node.versions.get("pages", version))!.pages!.map(tree => tree.id), ["cases", "index"], "serving does not reorder the stored version");
   const call = (id: string, method = "add", extra = {}) => request("/call", { ...scope, id, method, args: {}, ...extra });
   const read = (name: string, extra = {}) => request("/data", { ...scope, fetches: [{ name, args: {} }], ...extra });
   const first = await call("owner-add-1");
@@ -136,7 +142,12 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   // the same again for a retry of that call id, and inside the fetch's own answer for a data handler.
   const NO = "You need Ban Members", SHUT = "Only this server's staff can see this.";
   const refusals = await logged(async () => {
-    for (const attempt of [1, 2]) assert.deepEqual(await call("member-gate-1", "gate"), { status: 400, value: { error: { code: "refused", message: NO } } }, `attempt ${attempt}`);
+    const first = await call("member-gate-1", "gate");
+    assert.equal(first.status, 400);
+    assert.equal(first.value.error.code, "refused");
+    assert.match(first.value.error.message, /^You need Ban Members [a-z0-9]+$/);
+    // A rerun chooses new words; only replaying the saved refusal gives this exact answer.
+    assert.deepEqual(await call("member-gate-1", "gate"), first);
     assert.deepEqual((await read("closed")).value[0], { ok: false, error: { status: 400, code: "refused", message: SHUT } });
   });
   // No log line holds the words, and a refusal is no event: nothing for an alert, an error rate or self-heal to count.

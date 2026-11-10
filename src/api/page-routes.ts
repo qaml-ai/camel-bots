@@ -10,7 +10,7 @@ import type { Session } from "./auth.ts";
 import { previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
-import { compilePages, isGeneratedPage } from "./pages.ts";
+import { compilePages, isGeneratedPage, sortPages } from "./pages.ts";
 
 /**
  * Who the owner looks at a preview's pages as: themselves, themselves with only a server admin's rights, or the test
@@ -117,7 +117,7 @@ export class PageRoutes {
       data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
       methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
     };
-    const pages = (build.pages ?? compilePages({}, build.manifest).pages)
+    const pages = sortPages(build.pages ?? compilePages({}, build.manifest).pages)
       .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
     return { build, rights, level, pages, viewer, guild: actor?.guild ?? build.guild };
   }
@@ -140,8 +140,8 @@ export class PageRoutes {
     }));
   }
 
-  /** `knowsKits`: whether the tab that asks says which kit it draws (pageKit). One that does not is from before kits. */
-  async tree(session: Session, bot: string, page: string, scope: Scope, knowsKits: boolean) {
+  /** `kit` is the tab's highest supported kit (pageKit); tabs from before kits use 1. */
+  async tree(session: Session, bot: string, page: string, scope: Scope, kit: number) {
     session = { ...session };
     this.guard.take(bot, session.user.id);
     const { pages, build, rights, viewer, guild } = await this.load(session, bot, scope);
@@ -159,7 +159,7 @@ export class PageRoutes {
     const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id));
     // A tab from before kits draws what it knows of a newer page and nothing for the rest, with no word about it. So it
     // is told, first on the page, in a part every tab can draw. Only what is sent has the line: the kept tree does not.
-    const root = !knowsKits && (shown.kit ?? 1) > 1 ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
+    const root = (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
     return { tree: { ...shown, root, configKeys: [...keys] }, version: build.version,
       config: Object.fromEntries([...keys].map(key => [key, build.config[key]])),
       ...(scope.preview && "warnings" in build ? { warnings: build.warnings } : {}) };
@@ -231,9 +231,10 @@ export class PageRoutes {
 
 /** What a tab from before kits is told on a page that needs one: an ordinary Text, as the compiler writes one. */
 const RELOAD_LINE: PageNode = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
-/** Whether a page request says which kit its tab draws (`kit=2`). A tab loaded before kits sends none, and never will. */
-export function pageKit(request: Request): boolean {
-  return new URL(request.url).searchParams.has("kit");
+/** The kit a tab draws. Missing, empty or invalid values mean a tab from before kits. */
+export function pageKit(request: Request): number {
+  const kit = Number(new URL(request.url).searchParams.get("kit"));
+  return Number.isInteger(kit) && kit >= 1 ? kit : 1;
 }
 
 export function pageScope(request: Request): Scope {

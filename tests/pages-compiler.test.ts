@@ -62,7 +62,7 @@ export default (
 const CONTEXT: PageContext = {
   config: ["weekStart"],
   data: {
-    top: { access: "member", output: { type: "array", items: { type: "object", properties: { user_id: { type: "string" }, points: { type: "integer" } } } } },
+    top: { access: "member", input: { type: "object", properties: { limit: { type: "integer" } } }, output: { type: "array", items: { type: "object", properties: { user_id: { type: "string" }, points: { type: "integer" } } } } },
     week: { access: "member", output: { type: "object", properties: { players: { type: "integer" }, total: { type: "integer" }, days: { type: "array", items: { type: "object", properties: { day: { type: "string" }, points: { type: "integer" } } } } } } },
     stats: { access: "guildAdmin", output: { type: "object", properties: { open: {}, closedToday: {}, medianCloseMs: {} } } },
     openTickets: { access: "guildAdmin", output: { type: "array", items: { type: "object", properties: { id: {}, title: {}, user_id: {}, opened_at: {}, channel_id: {} } } } },
@@ -1059,28 +1059,30 @@ test("what a list's controls refuse, each with what to write", () => {
   assert.match(problem(table(`paged`), { data: { cases: { output: { type: "object", properties: { list: lists } } } } }).message, /"rows" isn't a field of bot\.data\("cases"\)/);
 });
 
-test("a list's controls warn when the handler's input or output would not take them", () => {
+test("a list's controls warn about missing input names and output shapes, and refuse invalid first args", () => {
   const rows = { type: "array", items: { type: "object", properties: { name: { type: "string" } } } };
   const output = { type: "object", properties: { rows, total: { type: "integer" } } };
-  const input = (...names: string[]) => ({ type: "object", properties: Object.fromEntries(names.map(name => [name, {}])) });
+  const input = (...names: string[]) => ({ type: "object", properties: Object.fromEntries(names.map(name => [name, { type: ["page", "limit"].includes(name) ? "integer" : "string" }])) });
   const all = input("view", "q", "what", "page", "limit");
   const source = page(`<Table of={bot.data("cases", { view: "all" }).rows} paged search="Search"
   filters={[{ name: "what", label: "What", choices: [{ label: "All", value: "all" }, { label: "Bans", value: "ban" }] }]}
   columns={[{ key: "name", label: "Name" }]} />`);
   const warnings = (context: PageContext, from = source) => compiled(from, context).warnings.map(warning => warning.message);
   // The runtime refuses an arg the input doesn't list, so the names the page sends are named, in the order it sends them.
-  const unlisted = compiled(source, { data: { cases: { input: input("view"), output } } }).warnings;
+  const rejected = compilePage("ui/index.tsx", source, { data: { cases: { input: input("view"), output } } });
+  assert.equal(rejected.ok, false);
+  const unlisted = rejected.warnings;
   assert.deepEqual(unlisted.map(warning => warning.message),
     [`bot.data("cases")'s input doesn't list q, what, page, limit, which this Table sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
   assert.deepEqual([unlisted[0]!.path, unlisted[0]!.line], ["ui/index.tsx", 5]);
   assert.deepEqual(warnings({ data: { cases: { input: input("view", "what", "page", "limit"), output } } }),
     [`bot.data("cases")'s input doesn't list q, which this Table sends: the call would be refused. Add it to the input's properties in ui.data, and leave it out of required.`]);
-  assert.equal(warnings({ data: { cases: { input: { type: "object" }, output } } }).length, 1);
+  assert.equal(compilePage("ui/index.tsx", source, { data: { cases: { input: { type: "object" }, output } } }).warnings.length, 1);
   // All listed, rows a list and total a number (or left out): nothing to say.
   assert.deepEqual(warnings({ data: { cases: { input: all, output } } }), []);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows, total: { type: "number" } } } } } }), []);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows } } } } }), []);
-  assert.deepEqual(warnings({ data: { cases: { output } } }), []);
+  assert.match(problem(source, { data: { cases: { output } } }).message, /sends view.*add view \(text\)/);
   assert.deepEqual(warnings({}), []);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows: { type: "object", properties: {} }, total: { type: "integer" } } } } } }),
     [`a paged Table reads rows as a list: make rows { type: "array", items: {…} } in bot.data("cases")'s output`]);
@@ -1088,7 +1090,7 @@ test("a list's controls warn when the handler's input or output would not take t
     [`total is how many rows there are in all, a number: make total { type: "integer" } in bot.data("cases")'s output`]);
   // A list that is not paged sends what was typed and the filters' picks, and no page or limit.
   const notes = page(`<List of={bot.data("notes")} search="Search notes" filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}>{(row) => <Text>{row.text}</Text>}</List>`);
-  assert.deepEqual(warnings({ data: { notes: { input: input(), output: { type: "array", items: { type: "object", properties: { text: {} } } } } } }, notes),
+  assert.deepEqual(compilePage("ui/index.tsx", notes, { data: { notes: { input: input(), output: { type: "array", items: { type: "object", properties: { text: {} } } } } } }).warnings.map(warning => warning.message),
     [`bot.data("notes")'s input doesn't list q, kind, which this List sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
 });
 
@@ -1298,10 +1300,11 @@ test("a Window reads only fields that the rows that open it have", () => {
   const source = page(`<List of={bot.data("people")} opens="member">{(row) => <Text>{row.name}</Text>}</List>
 <Table of={bot.data("flagged").rows} paged opens="member" columns={[{ key: "name", label: "Name" }]} />
 <Window id="member" title="Member">{(row) => (<Section><Person name={row.name} avatar={row.avatar} /><Stat label="Strikes" value={${PERSON}.strikes} /></Section>)}</Window>`);
+  const input = { type: "object", properties: { page: { type: "integer" }, limit: { type: "integer" } } };
   const context = (people: string[], flagged: string[]): PageContext => ({
     data: {
       people: { output: rowsOf(...people) },
-      flagged: { output: { type: "object", properties: { rows: rowsOf(...flagged), total: { type: "integer" } } } },
+      flagged: { input, output: { type: "object", properties: { rows: rowsOf(...flagged), total: { type: "integer" } } } },
       person: { output: { type: "object", properties: { strikes: { type: "integer" } } } },
     },
   });
@@ -1317,7 +1320,7 @@ test("a Window reads only fields that the rows that open it have", () => {
     `the Window "member" reads row.user_id, and the rows of bot.data("people"), which opens it, have no "user_id" (fields: name, avatar). Add it to that data's rows, or fetch it in the Window with bot.data.`);
   // Rows the bot doesn't describe are not checked against the Window: the page compiles, and the warnings are the ones
   // every undescribed data entry gets (they name the data, never the Window).
-  const undescribed = compiled(source, { data: { people: {}, flagged: {}, person: {} } }).warnings.map(warning => warning.message);
+  const undescribed = compiled(source, { data: { people: {}, flagged: { input }, person: {} } }).warnings.map(warning => warning.message);
   assert.ok(undescribed.length > 0);
   for (const message of undescribed) assert.match(message, /give bot\.data\("(people|flagged|person)"\) an output in ui\.data/, message);
   assert.deepEqual(compiled(source).warnings, []);
@@ -1476,8 +1479,10 @@ bot.data("person", { member: row.user_id }).name
   compiled(page(table.replace(`, format: "user"`, "")));
   compiled(page(`<List of={bot.data("people")}>{(row) => <Section><Text>{row.user_id}</Text>${send}</Section>}</List>`));
   compiled(windowed(fetch + send, PEOPLE));
-  // A list inside the Window has its own row: its same-named user field does not rewrite the Window's row.
-  compiled(windowed(`${send}<List of={bot.data("cases", { member: row.user_id })}>{(row) => <Text format="user">{row.user_id}</Text>}</List>`));
+  // Different data names stay separate. The same name in the inner list rewrites the opener's row too.
+  const inner = `${send}<List of={bot.data("cases", { member: row.user_id })}>{(row) => <Text format="user">{row.user_id}</Text>}</List>`;
+  compiled(windowed(inner));
+  assert.equal(problem(windowed(inner.replace('bot.data("cases"', 'bot.data("people"'))).message, refused());
   // Nor does a Button inside that list send the Window's row, whose opener does rewrite user_id.
   compiled(windowed(`<List of={bot.data("cases", { member: row.id })}>{(row) => ${send}}</List>`, openers[0]));
 });
@@ -1500,4 +1505,59 @@ test("a third Button in a Table's row is a warning", () => {
   <Section>${go.repeat(buttons)}</Section>)}</Table>`);
   assert.deepEqual(warnings(inWindow(2)), []);
   assert.deepEqual(warnings(inWindow(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
+});
+
+
+test("paged alone and filters alone each mark the page as kit 2", () => {
+  const paged = page(`<List of={bot.data("cases").rows} paged>{(row) => <Text>{row.name}</Text>}</List>`);
+  const filters = page(`<List of={bot.data("cases")} filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}>{(row) => <Text>{row.name}</Text>}</List>`);
+  assert.equal(compiled(paged).tree.kit, 2);
+  assert.equal(compiled(filters).tree.kit, 2);
+});
+
+test("a paged fetch is refused when its handler omits input, or declares an empty input (review F2)", () => {
+  const source = page(`<List of={bot.data("cases").rows} paged>{(row) => <Text>{row.name}</Text>}</List>`);
+  for (const input of [undefined, { type: "object", properties: {} }]) {
+    const result = compilePage("ui/index.tsx", source, { data: { cases: { access: "member", ...(input ? { input } : {}) } } });
+    assert.equal(result.ok, false);
+    if (result.ok) return;
+    assert.equal(result.problems[0]!.message, `bot.data("cases") sends page, and ui.data.cases.input doesn't take it: add page (a whole number) to its input's properties. A paged list's handler declares q, page, limit and each filter in input.`);
+    assert.deepEqual([result.problems[0]!.path, result.problems[0]!.line, result.problems[0]!.column], ["ui/index.tsx", 5, 11]);
+    assert.equal(result.warnings.filter(warning => /input doesn't list page, limit/.test(warning.message)).length, 1);
+  }
+  // Search has no first literal value. Its missing input name still warns, including with DEFAULT_INPUT.
+  const search = page(`<List of={bot.data("cases")} search="Search">{(row) => <Text>{row.name}</Text>}</List>`);
+  assert.match(compiled(search, { data: { cases: {} } }).warnings.find(warning => /input/.test(warning.message))!.message, /input doesn't list q/);
+});
+
+test("fetch literals, including list defaults and filter first choices, must fit the handler's input", () => {
+  const context = (properties: Record<string, unknown>): PageContext => ({ data: { cases: { input: { type: "object", properties } } } });
+  const fixed = (args: string) => page(`<Text>{bot.data("cases", ${args})}</Text>`);
+  const paged = page(`<List of={bot.data("cases").rows} paged>{(row) => <Text>{row.name}</Text>}</List>`);
+  const filters = page(`<List of={bot.data("cases")} filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}>{(row) => <Text>{row.name}</Text>}</List>`);
+  const cases: Array<[string, PageContext, string]> = [
+    [fixed('{ view: "open" }'), context({}), "view"],
+    [fixed('{ page: "1" }'), context({ page: { type: "integer" } }), "page"],
+    [fixed('{ limit: 101 }'), context({ limit: { type: "integer", maximum: 100 } }), "limit"],
+    [fixed('{ options: { who: 3 } }'), context({ options: { type: "object", properties: { who: { type: "string" } } } }), "options"],
+    [fixed('{ ids: [1, "two"] }'), context({ ids: { type: "array", items: { type: "integer" } } }), "ids"],
+    [paged, context({ page: { type: "integer" } }), "limit"],
+    [paged, context({ page: { type: "integer" }, limit: { type: "integer", maximum: 10 } }), "limit"],
+    [filters, context({}), "kind"],
+    [filters, context({ kind: { type: "string", enum: ["mine"] } }), "kind"],
+  ];
+  for (const [source, declared, arg] of cases) {
+    const refused = problem(source, declared);
+    assert.match(refused.message, new RegExp(`sends ${arg}, and ui.data.cases.input doesn't take it:`));
+    assert.match(refused.message, /input's properties/);
+    assert.equal(refused.line, 5);
+  }
+  compiled(fixed('{ page: 1, ids: [1, 2] }'), context({ page: { type: "integer" }, ids: { type: "array", items: { type: "integer" } } }));
+  compiled(paged, context({ page: { type: "integer" }, limit: { type: "integer" } }));
+  compiled(filters, context({ kind: { type: "string", enum: ["all", "mine"] } }));
+  // Dynamic values are checked at call time, even if input requires them.
+  compiled(fixed('{ page: config.page }'), context({ page: { type: "integer" } }));
+  compiled(windowed(`<Text>{row.name}</Text><Text>{bot.data("cases", { member: row.user_id, view: "open" })}</Text>`), {
+    data: { people: {}, cases: { input: { type: "object", properties: { member: { type: "string" }, view: { type: "string" } }, required: ["member"] } } },
+  });
 });

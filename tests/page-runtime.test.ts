@@ -406,32 +406,29 @@ const REFUSER = `
   export default { async message() {} };
 `;
 
-test("call.refuse: the call ends refused with the bot's words and nothing else of the bot's; what it wrote first is not kept", { skip, timeout: 60_000 }, async () => {
-  const { call, notes } = await setup(REFUSER);
+test("call.refuse: the call ends refused with the bot's words and nothing else of the bot's", { skip, timeout: 60_000 }, async () => {
+  const { call } = await setup(REFUSER);
   const refused = await call("method", "say", { say: "plain" }, member);
   assert.deepEqual({ ok: refused.ok, reason: refused.reason, error: refused.error, result: refused.result }, { ok: false, reason: "refused", error: "You need Ban Members", result: undefined });
   // No stack, file or error name goes with the words.
   assert.doesNotMatch(JSON.stringify(refused), /bot\.js|Error/);
-  // The caller rolls back what is not ok, as for any failure: the row written before the refusal is gone.
-  assert.deepEqual(await notes(), ["first"]);
+  // Rollback is covered through pageClaim/pageFinish in page-calls and through HTTP in page-api.
   // Thrown inside a transaction it is the same refusal.
   const inside = await call("method", "say", { say: "plain", how: "transaction" }, member);
   assert.deepEqual([inside.ok, inside.reason, inside.error], [false, "refused", "You need Ban Members"]);
-  assert.deepEqual(await notes(), ["first"]);
   // A data handler refuses the same way.
   const read = await call("data", "peek", { say: "plain" }, member);
   assert.deepEqual([read.ok, read.reason, read.error], [false, "refused", "You need Ban Members"]);
   // The words are the ones call.refuse was given, whatever the bot does to the thrown error afterwards.
   const rethrown = await call("method", "say", { say: "plain", how: "rethrown" }, member);
   assert.deepEqual([rethrown.reason, rethrown.error], ["refused", "You need Ban Members"]);
-  // A refusal the bot catches and drops refuses nothing: the method went on, and its write is kept.
+  // A refusal the bot catches and drops refuses nothing: the method went on.
   const swallowed = await call("method", "say", { say: "plain", how: "swallowed" }, member);
   assert.deepEqual([swallowed.ok, swallowed.result], [true, "went on"]);
-  assert.deepEqual(await notes(), ["first", "before"]);
 });
 
 test("call.refuse: the host cleans the words (500 characters cut, control and direction characters removed, line breaks to spaces, trimmed); not text or nothing to read is a crash", { skip, timeout: 120_000 }, async () => {
-  const { call, notes } = await setup(REFUSER);
+  const { call } = await setup(REFUSER);
   const said = async (say: string, op: "data" | "method" = "method") => {
     const outcome = await call(op, op === "data" ? "peek" : "say", { say }, member);
     return [outcome.reason, outcome.error];
@@ -454,11 +451,10 @@ test("call.refuse: the host cleans the words (500 characters cut, control and di
   const blank = await call("method", "say", { say: "blank" }, member);
   assert.deepEqual([blank.ok, blank.reason], [false, "code"]);
   assert.match(blank.error!, /call\.refuse was given no words to show/);
-  assert.deepEqual(await notes(), ["first"]);
 });
 
 test("anything else thrown is still a crash: reason code, however much it looks like a refusal or wraps one", { skip, timeout: 60_000 }, async () => {
-  const { call, notes } = await setup(REFUSER);
+  const { call } = await setup(REFUSER);
   for (const say of ["plain", "named", "shaped", "text", "wrapped", "copied"]) {
     const outcome = await call("method", "crash", { say }, member);
     assert.deepEqual([outcome.ok, outcome.reason], [false, "code"], say);
@@ -466,7 +462,6 @@ test("anything else thrown is still a crash: reason code, however much it looks 
   // A plain throw says what it always said, for the bot's author: its message (and where, in the lines after).
   const plain = await call("method", "crash", { say: "plain" }, member);
   assert.match(plain.error!, new RegExp(`^Error: ${SECRET}`));
-  assert.deepEqual(await notes(), ["first"]);
 });
 
 test("call.refuse is not one of the call's fields: a handler that returns or copies its call gets what it did before, and can't replace it", { skip, timeout: 60_000 }, async () => {

@@ -1,6 +1,7 @@
 import { prunePage, resolveValue, isPageNode, type PageDataFetch, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 import type { BotManifest, PageEvent, PageRights, EventOutcome } from "../types.ts";
 import { pageEvent } from "../app/page-calls.ts";
+import { sortPages } from "./pages.ts";
 import { randomUUID } from "node:crypto";
 
 export type PreviewUiStep =
@@ -76,7 +77,7 @@ export async function previewPage(input: PreviewUiInput, build: {
     data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access])),
     methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access])),
   };
-  const pages = build.pages.map(page => prunePage(page, level, access)).filter((page): page is PageTree => page !== null);
+  const pages = sortPages(build.pages).map(page => prunePage(page, level, access)).filter((page): page is PageTree => page !== null);
   // With no page named, the first page of the list: the one a person's tab opens.
   const tree = input.page ? pages.find(page => page.id === input.page) : pages[0];
   // One entry per fetch, in the tree's order. `note` is on a fetch that was not run, with why.
