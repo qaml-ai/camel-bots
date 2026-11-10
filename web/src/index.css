@@ -1893,6 +1893,17 @@
     .dash-window-body .dash-btn { min-height: 40px; }
   }
 
+  /* A drop-down is blurple-edged while its list is open, as a field being typed in is. */
+  .dash-select[data-state="open"] { border-color: var(--brand); }
+  /* A tile's label stays on one line: from 720 to 800px of page four tiles go across with 12px at their sides. */
+  @container dash (min-width: 720px) and (max-width: 799.98px) {
+    .dash-stats-4 > .dash-stat { padding-inline: 12px; }
+  }
+  @media (max-width: 559.98px) {
+    /* The confirm window's cross: a 40px place to press on a phone. */
+    .dash-modal-close::after { content: ""; position: absolute; inset: -4px; }
+  }
+
   /* From 560px of room: tables unfold, controls take their desktop sizes, columns sit side by side. */
   @container dash (min-width: 560px) {
     .dash-btn { min-height: 0; }
@@ -1952,7 +1963,6 @@
     .dash-table-fold.is-wide tr.is-opens { padding-right: 48px; }
     .dash-table-fold.is-wide tbody tr:hover td { background: none; }
     .dash-table-fold.is-wide tbody tr.is-opens:hover { background: rgb(255 255 255 / 3%); }
-  }
     .dash-table-loading.is-fold.is-wide .dash-skel-head, .dash-table-loading.is-fold.is-wide .dash-skel-line { display: none; }
     .dash-table-loading.is-fold.is-wide .dash-skel-row { padding: 6px 16px; }
     .dash-table-loading.is-fold.is-wide .dash-skel-cell { display: flex; }
