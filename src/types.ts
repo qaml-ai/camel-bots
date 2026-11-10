@@ -1561,7 +1561,11 @@ export interface BotVersion {
 export interface EventOutcome {
   ok: boolean;
   error?: string;
-  /** "cpu" | "wall" | "memory" | "host" | "code": what ended it, when it failed. */
+  /**
+   * "cpu" | "wall" | "memory" | "host" | "code": what ended it, when it failed. A page call may also end "refused":
+   * the bot said no with `call.refuse`, `error` is its words, cleaned for anyone to read (refusalWords), and nothing it
+   * wrote is kept. That is the bot working as written, not an error of its code.
+   */
   reason?: string;
   cpuMs?: number;
   wallMs: number;
