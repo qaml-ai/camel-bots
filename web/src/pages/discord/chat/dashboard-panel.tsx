@@ -69,7 +69,7 @@ const watchPhone = (listener: () => void) => {
   return () => query?.removeEventListener("change", listener);
 };
 /** The chat's phone layout, where the preview window is over the chat or not shown at all. */
-const usePhone = () => useSyncExternalStore(watchPhone, () => globalThis.matchMedia?.(PHONE).matches ?? false, () => false);
+export const usePhone = () => useSyncExternalStore(watchPhone, () => globalThis.matchMedia?.(PHONE).matches ?? false, () => false);
 
 /**
  * A bot's preview window: which side it is on, and its dashboard. The draft's pages are read when the Dashboard side

@@ -39,7 +39,7 @@ import { VoicePanel } from "../../bot/preview/voice-panel";
 import { tookServerPicker, useServerPickerAsk } from "./chat-store";
 import { UnsavedGuarded, useUnsavedGuard } from "../bot/page/unsaved-guard";
 import { ViewAs } from "../bot/page/view-as";
-import { DashboardSide, FullSize, SideSwitch, useDashboard, type Builder } from "./dashboard-panel";
+import { DashboardSide, FullSize, SideSwitch, useDashboard, usePhone, type Builder } from "./dashboard-panel";
 import { ServerCopyDialog } from "./server-copy-dialog";
 
 import {T, useI18n} from "@/i18n";
@@ -108,9 +108,12 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
   const dash = useDashboard(bot, builder, check.data);
   // While a Settings block on the Dashboard side has unsaved changes, a press that would throw them away is held back
   // and the unsaved changes bar asks for attention instead (bot/page/unsaved-guard.tsx): the channel side, another bot,
-  // another person to view as and, on phones, the way back to the chat. An unpin is held back too: it can move the
-  // window to another bot, and the window cannot tell.
+  // another person to view as, "Manage" (it leaves the chat for the bot's own page) and, on phones, the ways back to
+  // the chat: the arrow and the pencil. On a wider screen the pencil only writes in the chat's box and the window stays
+  // as it is, so it is not held back there. An unpin is held back too: it can move the window to another bot, and the
+  // window cannot tell.
   const guard = useUnsavedGuard();
+  const phone = usePhone();
   const commands = check.data?.manifest?.commands ?? [];
   const channel = `try-${slugName(bot.name)}`;
   const status = statusLine(bot);
@@ -263,14 +266,23 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
         ) : null}
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label={translateMessage("Ask camel-builder to change {value1}", { value1: bot.name })} onClick={onBuild} className="text-muted-foreground hover:text-dc-strong">
+            <Button variant="ghost" size="icon-sm" aria-label={translateMessage("Ask camel-builder to change {value1}", { value1: bot.name })} onClick={phone ? () => guard.leave(onBuild) : onBuild} className="text-muted-foreground hover:text-dc-strong">
               <Pencil />
             </Button>
           </TooltipTrigger>
           <TooltipContent><T source={"Ask camel-builder to change"} /> {bot.name}</TooltipContent>
         </Tooltip>
         <Button asChild variant="grey" size="sm" className="px-2.5">
-          <Link to="/bots/$botId" params={{ botId: bot.id }}>
+          <Link
+            to="/bots/$botId"
+            params={{ botId: bot.id }}
+            // Held back like the other ways out. A press that opens it in a new tab (a held key) throws nothing away.
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !guard.unsaved()) return;
+              event.preventDefault();
+              guard.ask();
+            }}
+          >
              <T source={"Manage"} /></Link>
         </Button>
       </div>

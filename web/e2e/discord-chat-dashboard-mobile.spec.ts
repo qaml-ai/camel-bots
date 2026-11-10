@@ -93,6 +93,38 @@ test("phone: the preview window's two sides, the dashboard's things to fix, and 
   await noSideScroll(page);
 });
 
+test("phone: with unsaved settings the pencil waits for Save or Reset, since it gives the screen back to the chat", async ({ page }) => {
+  await page.goto("/?mock=seeded&fast");
+  await expect(box(page)).toBeVisible();
+  await box(page).tap();
+  await box(page).fill("@mochi ");
+  await page.getByRole("button", { name: "Try mochi in its test channel" }).tap();
+  const mochi = panel(page, "mochi");
+  await sides(page, "mochi").getByRole("button", { name: /^Dashboard/ }).tap();
+  await mochi.getByRole("tab", { name: "Manage" }).tap();
+  const enabled = mochi.getByRole("switch").first();
+  const was = await enabled.isChecked();
+  await enabled.tap();
+  const bar = mochi.locator(".dash-save-box");
+  await expect(bar).toBeVisible();
+
+  // The press does not happen: the window stays over the chat with the change in it, and the bar asks for attention.
+  const pencil = mochi.getByRole("button", { name: "Ask camel-builder to change mochi" });
+  await pencil.tap();
+  await expect(bar).toHaveAttribute("data-asked", "");
+  await expect(mochi.getByRole("alert").filter({ hasText: "Save or reset your changes first." })).toHaveCount(1);
+  await expect(mochi).toBeVisible();
+  await expect(enabled).toBeChecked({ checked: !was });
+
+  // After Reset the same press goes back to the chat, with the bot's name in the box.
+  await mochi.getByRole("button", { name: "Reset", exact: true }).tap();
+  await expect(bar).toHaveCount(0);
+  await pencil.tap();
+  await expect(mochi).toBeHidden();
+  await expect(box(page)).toHaveValue("@mochi");
+  await expect(box(page)).toBeFocused();
+});
+
 test("phone: a new bot's start card fits, and so does a dashboard that can't be shown", async ({ page }) => {
   await page.goto("/?mock=seeded&fast");
   await expect(box(page)).toBeVisible();

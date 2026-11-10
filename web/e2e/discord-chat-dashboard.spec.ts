@@ -115,6 +115,41 @@ test("unsaved settings keep the Dashboard side: the channel waits for Save or Re
   await expect(mochi.getByRole("heading", { name: "Welcome to #try-mochi!" })).toBeVisible();
 });
 
+test("unsaved settings: \"Manage\" waits for Save or Reset too, and the pencil still writes in the chat's box", async ({ page }) => {
+  await open(page, "mochi");
+  const mochi = panel(page, "mochi");
+  await dashboardSide(page, "mochi").click();
+  await mochi.getByRole("tab", { name: "Manage" }).click();
+  const enabled = mochi.getByRole("switch").first();
+  const was = await enabled.isChecked();
+  await enabled.click();
+  const box = mochi.locator(".dash-save-box");
+  await expect(box).toBeVisible();
+  const said = mochi.getByRole("alert").filter({ hasText: "Save or reset your changes first." });
+
+  // The pencil only writes in the chat's box here, and the window stays beside it as it is: nothing is held back.
+  await mochi.getByRole("button", { name: "Ask camel-builder to change mochi" }).click();
+  await expect(message(page)).toBeFocused();
+  await expect(said).toHaveCount(0);
+  await expect(box).toBeVisible();
+  await expect(enabled).toBeChecked({ checked: !was });
+
+  // "Manage" would leave the chat for the bot's own page: the press does not happen, and the bar asks for attention.
+  const manage = mochi.getByRole("link", { name: "Manage", exact: true });
+  await manage.click();
+  await expect(box).toHaveAttribute("data-asked", "");
+  await expect(said).toHaveCount(1);
+  await expect(page).not.toHaveURL(/\/bots\//);
+  await expect(dashboardSide(page, "mochi")).toHaveAttribute("aria-current", "page");
+  await expect(enabled).toBeChecked({ checked: !was });
+
+  // After Reset the same press goes to the bot's page.
+  await mochi.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(box).toHaveCount(0);
+  await manage.click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi/);
+});
+
 test("a window exactly 900px wide: the preview stands beside the chat, without a phone's Try button and back arrow", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 900 });
   await open(page, "mochi");
