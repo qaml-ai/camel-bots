@@ -12,6 +12,7 @@ import { buildInChat } from "../chat/chat-store";
 import { DashboardFrame } from "./page/frame";
 import { LoadError, serversOf } from "./page/page-tab";
 import { PageLoading, PageSurface } from "./page/surface";
+import { UnsavedGuarded, useUnsavedGuard } from "./page/unsaved-guard";
 import { usePageView } from "./page/use-page";
 import { hiddenFrom, ViewAs, ViewingAsBar, viewAsPerson } from "./page/view-as";
 
@@ -79,16 +80,26 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
     enabled: preview && as !== "owner", refetchOnWindowFocus: false, retry: false, staleTime: Infinity,
   });
 
-  const toChat = () => {
+  // While a Settings block on the page has unsaved changes, a press that would throw them away is held back and the
+  // unsaved changes bar asks for attention instead: another page, another server, another person to view as, and the
+  // ways back to the chat. Pressing what is already shown throws nothing away.
+  const guard = useUnsavedGuard();
+  const toChat = () => guard.leave(() => {
     buildInChat({ id: bot.id, name: bot.name });
     void navigate({ to: "/" });
-  };
+  });
   // The page and the server stay in the address, without a step back for each one looked at.
   const open = (to: { page?: string; server?: string }) => void navigate({ search: prev => ({ ...prev, ...to }), replace: true });
+  const toPage = (page: string) => page === shown ? open({ page }) : guard.leave(() => open({ page }));
+  const toServer = (server: string) => server === guild ? open({ server }) : guard.leave(() => open({ server }));
   // The same for who it is looked at as. The owner's own view is the address without it.
-  const setAs = (next: PageAs) => void navigate({ search: prev => ({ ...prev, as: next === "owner" ? undefined : next }), replace: true });
+  const setAs = (next: PageAs) => {
+    const go = () => void navigate({ search: prev => ({ ...prev, as: next === "owner" ? undefined : next }), replace: true });
+    if (next === as) go();
+    else guard.leave(go);
+  };
 
-  return <div className="flex h-dvh flex-col bg-background">
+  return <div className="flex h-dvh flex-col bg-background"><UnsavedGuarded guard={guard}>
     {preview ? <PreviewBar bot={bot} me={me} as={as} onAs={setAs} onBack={toChat} /> : null}
     <ViewingAsBar as={as} me={me} hides={hiddenFrom(as, own.data)} onBack={() => setAs("owner")} />
     {/* The frame gets the room that is left and scrolls inside it, whatever stands above. */}
@@ -100,10 +111,10 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
           ...(live.data && !live.data.some(other => other.id === page.id) ? { unpublished: true } : {}),
         }))}
         page={shown}
-        onPage={page => open({ page })}
+        onPage={toPage}
         servers={preview ? [{ id: "test", name: testServer.data?.copying?.name ?? t("Test server") }] : servers}
         server={preview ? "test" : guild}
-        onServer={preview ? undefined : server => open({ server })}
+        onServer={preview ? undefined : toServer}
         viewer={viewAsPerson(as, me, t)}
         // Edit is the owner's own: viewing as someone else shows what that person sees, and the bar above is the way back.
         onEdit={as === "owner" ? toChat : undefined}
@@ -119,7 +130,7 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
           : <PageSurface key={`${guild}:${preview}:${as}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} reload={() => void view.refetch()} />}
       </DashboardFrame>
     </div>
-  </div>;
+  </UnsavedGuarded></div>;
 }
 
 /**

@@ -61,6 +61,8 @@ export function SettingsRows({ bot, preview, data: latest, onStateChange, onSave
   });
   const dirty = isDirty(data, draft.edits);
   useEffect(() => onStateChange(dirty, save.isPending), [dirty, save.isPending, onStateChange]);
+  // A block that goes away has nothing unsaved any more: what it said never outlives it.
+  useEffect(() => () => onStateChange(false, false), [onStateChange]);
   // Channel and role choices: the chosen server's (or the test server's), asked for only when a row needs them.
   const targets = usePickerTargets(bot, preview, guild, data.schema);
 

@@ -1232,7 +1232,15 @@
     background: var(--popover);
     box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
     pointer-events: auto;
+    transition: background-color 300ms ease, border-color 300ms ease;
   }
+  /* A press that would throw the changes away was held back (unsaved-guard.tsx): the box is red at once, with its
+     words and "Reset" in white and "Save changes" still green, and eases back when the mark is taken off. The shake
+     is the bar's own (unsaved-bar.tsx), left out with reduced motion. */
+  .dash-save-box[data-asked] { border-color: var(--destructive); background: var(--destructive); transition: none; }
+  .dash-save-box[data-asked] :is(.dash-save-text, .dash-save-alert, .dash-save-reset:not(:disabled)) { color: var(--brand-foreground); transition: none; }
+  .dash-save-box[data-asked] .dash-save-alert { border-bottom-color: color-mix(in srgb, var(--brand-foreground) 24%, transparent); }
+  .dash-save-text, .dash-save-alert, .dash-save-reset { transition: color 300ms ease, border-color 300ms ease; }
   .dash-save-alert { padding: 10px 16px; border-bottom: 1px solid var(--dc-window-border); color: var(--dc-red-soft); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
   .dash-save-alert strong { font-weight: 600; }
   /* The bar never cuts its words. The sentence and the buttons share one line while they fit. When they do not (a

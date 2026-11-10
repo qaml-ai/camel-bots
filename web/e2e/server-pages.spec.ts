@@ -38,6 +38,36 @@ test("a manager opens another owner's member page with fixed server context and 
   await expect(dialog.getByRole("heading", { name: "Tickets", exact: true })).toBeVisible();
 });
 
+test("unsaved settings: the page picker asks before it drops them, and a page that was left holds nothing back", async ({ page }) => {
+  const dialog = await open(page);
+  await dialog.getByRole("button", { name: "goblin-gm", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Manage", exact: true }).click();
+  await dialog.getByLabel("Greeting", { exact: true }).fill("Hello Dice Goblins");
+  await expect(dialog.getByRole("button", { name: "Save changes", exact: true })).toBeVisible();
+  const picker = dialog.getByRole("combobox", { name: "Page", exact: true });
+  const asked: string[] = [];
+  const pick = async (title: string, answer: "accept" | "dismiss") => {
+    page.once("dialog", window => { asked.push(window.message()); void window[answer](); });
+    await picker.click();
+    await page.getByRole("option", { name: title, exact: true }).click();
+  };
+  // "Cancel": still on the page, with what was typed.
+  await pick("Tickets", "dismiss");
+  await expect(picker).toHaveText("Leaderboard");
+  await expect(dialog.getByLabel("Greeting", { exact: true })).toHaveValue("Hello Dice Goblins");
+  expect(asked).toEqual(["Discard unsaved settings?"]);
+  // "OK": the other page.
+  await pick("Tickets", "accept");
+  await expect(picker).toHaveText("Tickets");
+  await expect(dialog.getByRole("heading", { name: "Tickets", exact: true })).toBeVisible();
+  expect(asked).toHaveLength(2);
+  // The Settings that were left took what they said with them: the way back asks nothing.
+  page.on("dialog", window => { asked.push(window.message()); void window.dismiss(); });
+  await dialog.getByRole("button", { name: "Bots in Dice Goblins", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "goblin-gm", exact: true })).toBeVisible();
+  expect(asked).toHaveLength(2);
+});
+
 test("a bot without ui renders its generated Settings page", async ({ page }) => {
   const dialog = await open(page, "", "Cozy Corner");
   // All owned bots other than mochi use the generated page in the mock.

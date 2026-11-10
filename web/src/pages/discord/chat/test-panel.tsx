@@ -37,6 +37,7 @@ import { plain } from "../../bot/preview/preview-entries";
 import { usePreview } from "../../bot/preview/use-preview";
 import { VoicePanel } from "../../bot/preview/voice-panel";
 import { tookServerPicker, useServerPickerAsk } from "./chat-store";
+import { UnsavedGuarded, useUnsavedGuard } from "../bot/page/unsaved-guard";
 import { ViewAs } from "../bot/page/view-as";
 import { DashboardSide, FullSize, SideSwitch, useDashboard, type Builder } from "./dashboard-panel";
 import { ServerCopyDialog } from "./server-copy-dialog";
@@ -105,6 +106,11 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
   const preview = usePreview(bot.id, { command: (name) => commandText(bot, name), address });
   const check = useCheck(bot.id);
   const dash = useDashboard(bot, builder, check.data);
+  // While a Settings block on the Dashboard side has unsaved changes, a press that would throw them away is held back
+  // and the unsaved changes bar asks for attention instead (bot/page/unsaved-guard.tsx): the channel side, another bot,
+  // another person to view as and, on phones, the way back to the chat. An unpin is held back too: it can move the
+  // window to another bot, and the window cannot tell.
+  const guard = useUnsavedGuard();
   const commands = check.data?.manifest?.commands ?? [];
   const channel = `try-${slugName(bot.name)}`;
   const status = statusLine(bot);
@@ -229,13 +235,13 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
         event.preventDefault();
         staged.add([...event.dataTransfer.files]);
       }}
-    >
+    ><UnsavedGuarded guard={guard}>
       <div className="flex min-h-[52px] flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2">
-        <Button variant="ghost" size="icon-sm" aria-label={t("Back to the chat")} onClick={onBack} className="-ml-1 min-[900px]:hidden">
+        <Button variant="ghost" size="icon-sm" aria-label={t("Back to the chat")} onClick={() => guard.leave(onBack)} className="-ml-1 min-[900px]:hidden">
           <ArrowLeft />
         </Button>
         {bots.length > 1 ? (
-          <Picker bot={bot} bots={bots} pinned={pinned} onShow={onShow} onPin={onPin} />
+          <Picker bot={bot} bots={bots} pinned={pinned} onShow={(id) => (id === bot.id ? onShow(id) : guard.leave(() => onShow(id)))} onPin={(id) => (id === null ? guard.leave(() => onPin(id)) : onPin(id))} />
         ) : (
           <span className="flex min-w-0 items-center gap-2 text-dc-strong">
             <BotPicture {...faceOf(bot)} className="size-5 text-[20px]" />
@@ -267,12 +273,12 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
         </Button>
       </div>
       <div className="flex h-10 flex-none items-center gap-2 border-b px-3 text-muted-foreground max-[900px]:h-12 max-[900px]:gap-1">
-        <SideSwitch channel={channel} side={dash.side} unseen={dash.unseen} onSide={dash.choose} />
+        <SideSwitch channel={channel} side={dash.side} unseen={dash.unseen} onSide={(side) => (side === "dashboard" ? dash.choose(side) : guard.leave(() => dash.choose(side)))} />
         {dash.side === "dashboard" ? (
           <>
             <span className="flex-1" />
             {/* On phones "Open full size" is not shown, so "View as" is the row's last thing. */}
-            <ViewAs value={dash.as} onChange={dash.viewAs} me={me} phone="chat" />
+            <ViewAs value={dash.as} onChange={(as) => (as === dash.as ? dash.viewAs(as) : guard.leave(() => dash.viewAs(as)))} me={me} phone="chat" />
             <FullSize bot={bot.id} page={dash.fullSize} as={dash.as} />
           </>
         ) : (
@@ -425,6 +431,6 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
         />
       ) : null}
       <AddToDiscord bot={bot} open={adding} returned={null} onOpenChange={setAdding} onDashboard={() => void navigate({ to: "/bots/$botId", params: { botId: bot.id } })} />
-    </section>
+    </UnsavedGuarded></section>
   );
 }

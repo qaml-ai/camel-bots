@@ -8,6 +8,7 @@ import { useI18n } from "@/i18n";
 import { LoadError } from "./page-tab";
 import { PageView } from "./render";
 import { SettingsRows } from "./settings-rows";
+import { useUnsavedReport } from "./unsaved-guard";
 import { usePageSource } from "./use-page";
 import type { BotConfigView } from "@shared/bot-config";
 
@@ -48,10 +49,11 @@ export function PageSettings({ bot, scope, fields }: { bot: Bot; scope: PageScop
   const named = useQuery({ queryKey: keys.config(bot.id, scope.preview), queryFn: () => api.botConfig(bot.id, scope.preview), enabled: unnamed, refetchOnWindowFocus: false });
   const guild = scope.guild ?? named.data?.guilds[0]?.id ?? null;
   const query = useQuery({ queryKey: keys.config(bot.id, scope.preview, guild), queryFn: () => api.botConfig(bot.id, scope.preview, guild), enabled: guild !== null, refetchOnWindowFocus: false });
-  const noop = useCallback(() => {}, []);
+  // What the block has unsaved holds back the presses that would throw it away (unsaved-guard.tsx).
+  const report = useUnsavedReport();
   const failed = unnamed && named.isError ? named : query.isError ? query : null;
   if (failed) return <LoadError onRetry={() => void failed.refetch()} />;
   if (guild === null || !query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
   const data: BotConfigView = fields ? { ...query.data, schema: Object.fromEntries(Object.entries(query.data.schema).filter(([key]) => fields.includes(key))) } : query.data;
-  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={noop} botName={bot.name} />;
+  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={report} botName={bot.name} />;
 }

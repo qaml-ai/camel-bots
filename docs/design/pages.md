@@ -340,6 +340,17 @@ the normal event limits.
     the bot's pages instead of only `BotServerSettings`. A bot without `ui/` keeps today's view, which is the
     generated Settings page. `ServerBot.hasServerSettings` (guild-access.ts:18) becomes `hasPage`, so a bot with a page
     is listed even when it has no server fields.
+  - **Unsaved settings are never dropped by a press** (web/src/pages/discord/bot/page/unsaved-guard.tsx). While a
+    Settings block has unsaved changes, a press that would take them away does not happen, the way Discord's own
+    settings do it: the unsaved changes bar turns red and shakes once (no shake with reduced motion), and a hidden
+    alert line says "Save or reset your changes first." on every such press. After Save or Reset everything works
+    again. Held back at full size: another page, another server, "View as" and "Back to you", Edit and "Back to
+    chat". In the chat's window: the page tabs, "View as" and "Back to you", the channel side of the switch, the bot
+    picker when it shows another bot or takes the pin off, and on a phone the back arrow and whatever sends a message
+    for the person (the chat takes the window's place there). On any page: a `<Tabs>` tab, when the tab being left
+    holds the unsaved block. Not held back, on purpose: closing or reloading the browser tab, the browser's back,
+    "Open full size", and camel-builder changing the draft under an open page. The server settings screen keeps its
+    own way: its page select and its back button ask "Discard unsaved settings?".
 
 ## 5. Discord Activities
 

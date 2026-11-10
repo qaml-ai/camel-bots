@@ -10,7 +10,7 @@ import type { PickerTargets } from "../config-picker-fields";
 import { draftReducer, NO_DRAFT, settingsPatch, type SettingsDraft } from "./settings-edits";
 import { C1, C2, C3, R1, R2, SCHEMA, view } from "./settings-fixture";
 import { SettingsRows, SettingsView } from "./settings-rows";
-import { UnsavedBar, UnsavedBarRoom } from "./unsaved-bar";
+import { UnsavedBarRoom } from "./unsaved-bar";
 
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
 vi.mock("@/i18n", async () => {
@@ -465,13 +465,6 @@ describe("SettingsRows", () => {
 });
 
 describe("the unsaved changes bar on its own", () => {
-  it("runs what it is given when there is no form to send", () => {
-    const out = renderToStaticMarkup(createElement(UnsavedBar, { onReset: NOOP, onSave: NOOP }));
-    expect(out).toContain('<div class="dash-save"><div class="dash-save-box"><div class="dash-save-bar">');
-    expect(buttonNamed(out, "Save changes")).toContain('type="button"');
-    expect(buttonNamed(out, "Save changes")).not.toContain("form=");
-    expect(out).toContain('<button type="button" class="dash-save-reset dash-focus">Reset</button>');
-  });
   it("has a place of its own in the frame, after everything on the page", () => {
     expect(renderToStaticMarkup(createElement(UnsavedBarRoom, null, createElement("p", null, "the page")))).toBe('<p>the page</p><div class="dash-save-slot"></div>');
   });

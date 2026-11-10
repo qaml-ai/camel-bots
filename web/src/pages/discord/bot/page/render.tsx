@@ -10,6 +10,7 @@ import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
 import { isCut, Tip } from "./tip";
+import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
 
 /**
  * The page renderer (docs/design/pages.md §4 and §7): one trusted component per node type, in a fixed switch. An
@@ -410,8 +411,11 @@ function TableBlock({ node, props }: { node: PageNode; props: Record<string, unk
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {
   const [active, setActive] = useState("0");
+  // Only the shown tab is mounted, so leaving it would throw away what a Settings block in it has unsaved: that press
+  // is held back. A Settings block outside the tabs is not under this guard and holds no tab back.
+  const guard = useUnsavedGuard();
   if (!tabs.length) return null;
-  return <TabsPrimitive.Root className="dash-tabs" value={tabs[Number(active)] ? active : "0"} onValueChange={setActive}>
+  return <TabsPrimitive.Root className="dash-tabs" value={tabs[Number(active)] ? active : "0"} onValueChange={next => guard.leave(() => setActive(next))}>
     <TabsPrimitive.List className="dash-tabs-list">
       {/* Radix focuses a pressed tab from code, which browsers ring like keyboard focus. data-pointer marks a tab
           pressed with a mouse or a finger until a key or leaving it, so the ring is for the keyboard only. */}
@@ -421,9 +425,11 @@ function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: Pa
         onBlur={event => { delete event.currentTarget.dataset.pointer; }}>{asText(resolveProps(tab, at).title) ?? ""}</TabsPrimitive.Trigger>)}
     </TabsPrimitive.List>
     {/* Only the shown tab is mounted, so what is in the others loads when it opens. */}
-    {tabs.map((tab, index) => <TabsPrimitive.Content key={index} value={String(index)} className="dash-tab-panel">
-      <Blocks nodes={kidsOf(tab)} scope={scope} />
-    </TabsPrimitive.Content>)}
+    <UnsavedGuarded guard={guard}>
+      {tabs.map((tab, index) => <TabsPrimitive.Content key={index} value={String(index)} className="dash-tab-panel">
+        <Blocks nodes={kidsOf(tab)} scope={scope} />
+      </TabsPrimitive.Content>)}
+    </UnsavedGuarded>
   </TabsPrimitive.Root>;
 }
 

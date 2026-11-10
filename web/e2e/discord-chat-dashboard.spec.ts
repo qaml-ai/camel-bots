@@ -82,6 +82,38 @@ test("the preview window has two sides, and remembers the one picked for each bo
   await expect(panel(page, "mochi").getByText("Test data. Only you see this.")).toBeVisible();
 });
 
+test("unsaved settings keep the Dashboard side: the channel waits for Save or Reset, and the bar says so", async ({ page }) => {
+  await open(page, "mochi");
+  const mochi = panel(page, "mochi");
+  await dashboardSide(page, "mochi").click();
+  await mochi.getByRole("tab", { name: "Manage" }).click();
+  const enabled = mochi.getByRole("switch").first();
+  const was = await enabled.isChecked();
+  await enabled.click();
+  const box = mochi.locator(".dash-save-box");
+  await expect(box).toBeVisible();
+  const said = mochi.getByRole("alert").filter({ hasText: "Save or reset your changes first." });
+  await expect(said).toHaveCount(0);
+
+  // The "# channel" side would take the page away: the press does not happen, and the bar asks for attention.
+  await channelSide(page, "mochi").click();
+  await expect(box).toHaveAttribute("data-asked", "");
+  await expect(said).toHaveCount(1);
+  await expect(dashboardSide(page, "mochi")).toHaveAttribute("aria-current", "page");
+  await expect(enabled).toBeChecked({ checked: !was });
+  // Another page of the dashboard, the same way.
+  await tab(page, "mochi", "Tickets").click();
+  await expect(tab(page, "mochi", "Leaderboard")).toHaveAttribute("aria-current", "page");
+  await expect(enabled).toBeChecked({ checked: !was });
+
+  // After Reset the same press goes to the channel.
+  await mochi.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(box).toHaveCount(0);
+  await channelSide(page, "mochi").click();
+  await expect(channelSide(page, "mochi")).toHaveAttribute("aria-current", "page");
+  await expect(mochi.getByRole("heading", { name: "Welcome to #try-mochi!" })).toBeVisible();
+});
+
 test("a window exactly 900px wide: the preview stands beside the chat, without a phone's Try button and back arrow", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 900 });
   await open(page, "mochi");

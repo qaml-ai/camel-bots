@@ -16,6 +16,7 @@ import type { PageHost } from "../bot/page/host";
 import { LoadError } from "../bot/page/page-tab";
 import { PageView } from "../bot/page/render";
 import { PageLoading, PageSettings } from "../bot/page/surface";
+import { useUnsavedLeave } from "../bot/page/unsaved-guard";
 import { usePageSource } from "../bot/page/use-page";
 import { hiddenFrom, ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
 import { tookDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
@@ -308,8 +309,14 @@ export function FullSize({ bot, page, as }: { bot: string; page: string | null; 
   );
 }
 
-/** A button that sends camel-builder a message for the person: one at a time, and it says so when it could not. */
+/**
+ * A button that sends camel-builder a message for the person: one at a time, and it says so when it could not. On
+ * phones a sent message gives the window's place to the chat, so it is held back while a Settings block on the page
+ * has unsaved changes, like every press that would take the page away (bot/page/unsaved-guard.tsx).
+ */
 function useAsk(builder: Builder, onSent: () => void) {
+  const leave = useUnsavedLeave();
+  const phone = usePhone();
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -328,7 +335,7 @@ function useAsk(builder: Builder, onSent: () => void) {
       setSending(false);
     }
   };
-  return { send, off: builder.busy || sending, problem };
+  return { send: (text: string) => (phone ? leave(() => void send(text)) : void send(text)), off: builder.busy || sending, problem };
 }
 
 /**
@@ -508,6 +515,12 @@ const NO_IDEAS: readonly string[] = [];
 export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { bot: Bot; me: Me; builder: Builder; dash: Dashboard; onAddPage: () => void; onSent: () => void }) {
   const { t } = useI18n();
   const { shows, pages, shown, view, server, fixes, as, scope } = dash;
+  // What would throw away a Settings block's unsaved changes is held back (the window's own guard, test-panel.tsx):
+  // another page, the way back to the owner's own view and, on phones, where it gives the window's place to the
+  // chat, the start of a message to camel-builder.
+  const leave = useUnsavedLeave();
+  const phone = usePhone();
+  const addPage = phone ? () => leave(onAddPage) : onAddPage;
   if (shows.kind === "broken") return <Broken bot={bot} details={shows.details} builder={builder} onSent={onSent} />;
   if (shows.kind === "failed") return <div className="min-h-0 flex-1 p-4"><LoadError onRetry={dash.retry} /></div>;
   if (shows.kind === "loading" || !pages) return <div className="min-h-0 flex-1 p-4"><PageLoading /></div>;
@@ -523,24 +536,24 @@ export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { b
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Things to fix are the builder's own tool: viewing as someone else shows what that person sees. */}
       {fixes.length && as === "owner" ? <FixLine bot={bot} fixes={fixes} builder={builder} onSent={onSent} /> : null}
-      <ViewingAsBar as={as} me={me} hides={dash.hides} phone="chat" onBack={() => dash.viewAs("owner")} />
+      <ViewingAsBar as={as} me={me} hides={dash.hides} phone="chat" onBack={() => leave(() => dash.viewAs("owner"))} />
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <DashboardFrame
           bot={{ name: bot.name, avatarUrl: face.picture, face }}
           pages={pages.map((page) => ({ id: page.id, title: titleOf(page), access: page.access }))}
           page={shown}
-          onPage={dash.show}
+          onPage={(page) => (page === shown ? dash.show(page) : leave(() => dash.show(page)))}
           servers={[place]}
           server={place.id}
           viewer={as === "owner" && bot.sharing?.role === "collaborator" ? { ...viewer, role: t("Editor") } : viewer}
           // "Add a page" is the builder's own: viewing as someone else shows what that person sees.
-          tabsEnd={as === "owner" ? <AddPage onClick={onAddPage} /> : undefined}
+          tabsEnd={as === "owner" ? <AddPage onClick={addPage} /> : undefined}
           note={<p className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"><Lock aria-hidden className="size-3 flex-none" />{t("Test data. Only you see this.")}</p>}
           pagesOnTop
         >
           <div className="grid gap-6">
             {/* The start card is the builder's own, so it shows in their own view only. */}
-            {shows.start && as === "owner" ? <StartCard bot={bot} ideas={NO_IDEAS} builder={builder} onElse={onAddPage} onSent={onSent} /> : null}
+            {shows.start && as === "owner" ? <StartCard bot={bot} ideas={NO_IDEAS} builder={builder} onElse={addPage} onSent={onSent} /> : null}
             {/* A new bot with no setting either has the card alone: an empty Settings page under it would ask a second time. */}
             {dash.startAlone ? null
               : !dash.settled ? <PageLoading />

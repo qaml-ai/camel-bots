@@ -3299,5 +3299,6 @@
   "Nothing here yet.": "まだ何もありません。",
   "Couldn't load this. Try again.": "読み込めませんでした。もう一度お試しください。",
   "Couldn't do that. Try again.": "実行できませんでした。もう一度お試しください。",
-  "isn't live yet. Publish it so people can use it in Discord.": "まだ公開されていません。公開するとDiscordで使えるようになります。"
+  "isn't live yet. Publish it so people can use it in Discord.": "まだ公開されていません。公開するとDiscordで使えるようになります。",
+  "Save or reset your changes first.": "先に変更を保存するかリセットしてください。"
 }
