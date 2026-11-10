@@ -7,7 +7,7 @@ import { FIRST_LIVE_SQL } from "../api/community-card.ts";
 import { TEAM_SQL, USAGE_SQL } from "../ops/queries.ts";
 import { clip } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
-import { REWARDS, REWARD_COPY, type RewardsSettings } from "../shared/rewards.ts";
+import { FREE_CREDIT_DAYS, REWARDS, REWARD_COPY, type RewardsSettings } from "../shared/rewards.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
 import type { EndUserCredits } from "./credits.ts";
 import { microOfCredits } from "./credit-skus.ts";
@@ -225,6 +225,7 @@ export class Rewards {
     const row = await transaction(this.options.db, sql => this.reserve(sql, key));
     if (!row) return row !== false;
     await this.options.credits.grant(row.user_id, { amount: microOfCredits(row.credits), key: `reward:${row.key}`,
+      expiresAt: this.now().getTime() + FREE_CREDIT_DAYS * DAY,
       reference: `Earned credits: ${row.kind}`, metadata: { reward: row.key, kind: row.kind } });
     const marked = await this.options.db.query("update credit_rewards set granted_at = $2, notified_at = case when kind = 'code' then $2 else notified_at end where key = $1 and granted_at is null", [key, this.now()]);
     if (marked.rowCount) console.log(JSON.stringify({ type: "reward_granted", key, owner: row.user_id, credits: row.credits, month: row.month }));

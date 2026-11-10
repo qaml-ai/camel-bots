@@ -6,7 +6,7 @@ import { resetsIn, timeLeft } from "./credit-ledger";
  * Today's usage as every surface shows it (the rail's rings and hover cards, the account menu, Settings' Credits and
  * usage, the bars above camel-builder's box, a bot's page): one pure reading of GET /api/credits/today, so they always
  * agree. camel-builder and each bot get their own free AI each UTC day; after it, a pool spends the person's one shared
- * balance (camelBot Plus credits first, then bought and earned), with no daily cap.
+ * balance (soonest-expiring credits first, then bought and older earned credits), with no daily cap.
  *
  * - free: free AI left (blue ring: left of free).
  * - credits ("On your credits"): no free AI left, credits held. The gold ring around it fills to the forecast: full
@@ -194,18 +194,20 @@ export function lastSevenDays(ledger: Pick<CreditLedger, "days" | "today">, now 
 }
 
 /**
- * The balance split by lot for its bar: camelBot Plus (used first after free AI, ends with the month), other credits
- * that expire, and bought and earned (used last, never expire). Empty parts are left out.
+ * The balance split by lot for its bar: camelBot Plus (ends with the month), free credits that expire, and bought
+ * credits (used last, never expire). Empty parts are left out.
  */
-export function lotParts(lots: NonNullable<CreditLedger["lots"]>): Array<{ kind: "plan" | "expiring" | "kept"; credits: number; endsAt: string | null }> {
+type LotPart = { credits: number; endsAt: string | null } & ({ kind: "plan" | "kept" } | { kind: "expiring"; endingCredits: number });
+export function lotParts(lots: NonNullable<CreditLedger["lots"]>): LotPart[] {
   const earliest = (list: typeof lots) => list.map((lot) => lot.expiresAt).filter((at): at is string => !!at).sort()[0] ?? null;
   const sum = (list: typeof lots) => list.reduce((total, lot) => total + Math.max(0, lot.credits), 0);
   const plan = lots.filter((lot) => lot.plan);
   const expiring = lots.filter((lot) => !lot.plan && lot.expiresAt);
   const kept = lots.filter((lot) => !lot.plan && !lot.expiresAt);
-  const parts: Array<{ kind: "plan" | "expiring" | "kept"; credits: number; endsAt: string | null }> = [
+  const endsAt = earliest(expiring);
+  const parts: LotPart[] = [
     { kind: "plan", credits: sum(plan), endsAt: earliest(plan) },
-    { kind: "expiring", credits: sum(expiring), endsAt: earliest(expiring) },
+    { kind: "expiring", credits: sum(expiring), endsAt, endingCredits: sum(expiring.filter((lot) => lot.expiresAt === endsAt)) },
     { kind: "kept", credits: sum(kept), endsAt: null },
   ];
   return parts.filter((part) => part.credits > 0);

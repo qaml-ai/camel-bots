@@ -1,4 +1,4 @@
-import { after, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -7,6 +7,7 @@ import { Referrals, type ReferralClaim, type ReferralsOptions, type ReferralRewa
 import { invitePreview } from "../src/app/invite-preview.ts";
 import { serveWeb } from "../src/app/static.ts";
 import { REFERRAL_COPY as copy, REFERRAL_CREDITS } from "../src/shared/referral-copy.ts";
+import { FREE_CREDIT_DAYS } from "../src/shared/rewards.ts";
 import { opsHandler } from "../src/ops/api.ts";
 import { EndUserCredits } from "../src/app/credits.ts";
 import { microOfCredits } from "../src/app/credit-skus.ts";
@@ -18,6 +19,9 @@ const db = pool();
 beforeEach(async () => { await db.query("truncate referrals, referral_codes, app_bots, bot_versions, users cascade"); });
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
+// The fake validates grant expiry against Date.now(); these fixtures use a fixed program clock.
+beforeEach(() => { mock.method(Date, "now", () => START.getTime()); });
+afterEach(() => mock.restoreAll());
 const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1 });
 const DAY = 86_400_000;
 const START = new Date("2026-10-10T12:00:00Z");
@@ -149,11 +153,19 @@ test("a new friend's claim pays both sides once, with their keys; a second claim
   await f.claim(friend, { code: f.code.toLowerCase(), verifiedEmail: false, email: null });
   assert.equal(balance(friend), REFERRAL_CREDITS); assert.equal(balance(f.referrer), REFERRAL_CREDITS);
   assert.equal((await row(friend)).state, "granted");
+  for (const [user, side] of [[friend, "friend"], [f.referrer, "referrer"]]) {
+    const lot = camelRun.endUser(user).lots[0];
+    assert.equal(lot.key, `referral:${friend}:${side}`);
+    assert.equal(lot.amount, microOfCredits(REFERRAL_CREDITS));
+    assert.equal(lot.expiresAt, START.getTime() + FREE_CREDIT_DAYS * DAY);
+  }
+  f.time(new Date(START.getTime() + DAY));
   await f.claim(friend);
   await db.query("update referrals set friend_granted_at=null where friend=$1", [friend]);
   await f.service.round();
   assert.equal(grants(friend).length, 1); assert.equal(grants(f.referrer).length, 1);
   assert.equal(grants(friend)[0].key, `referral:${friend}:friend`);
+  assert.equal(camelRun.endUser(friend).lots[0].expiresAt, START.getTime() + FREE_CREDIT_DAYS * DAY, "replay keeps the original expiry");
   assert.equal(grants(f.referrer)[0].key, `referral:${friend}:referrer`);
   assert.deepEqual(f.events.map(e => [e.monthCount, e.capped]), [[1, false]]);
 });
@@ -209,6 +221,7 @@ test("budget counts both reservations; waiting grants move to next month oldest 
   assert.deepEqual(friends.map(balance), [100, 100, 0, 0]);
   assert.equal((await row(friends[1])).state, "granted");
   assert.equal(balance(f.referrer), 200);
+  assert.equal(camelRun.endUser(friends[1]).lots[0].expiresAt, Date.parse("2027-02-01T00:00:00Z") + FREE_CREDIT_DAYS * DAY, "expiry starts when paid, not when claimed");
 });
 
 test("a failed grant keeps its budget reservation and retries the same key once", async () => {
@@ -231,6 +244,11 @@ test("void refunds both sides once, limits recovery to the balance, and no round
   await f.service.void(friend, "abuse");
   assert.equal(balance(friend), 0); assert.equal(balance(f.referrer), 0);
   assert.equal((await row(friend)).state, "void");
+  for (const side of ["friend", "referrer"]) {
+    const refunds = camelRun.calls.filter(call => call.body?.key === `referral-void:${friend}:${side}`);
+    assert.ok(refunds.length > 0);
+    assert.ok(refunds.every(call => call.body.lot === `referral:${friend}:${side}`));
+  }
   assert.equal(Number((await row(friend)).friend_refund_amount), microOfCredits(75));
   assert.equal(camelRun.endUser(friend).ledger.filter(e => e.kind === "adjustment").length, 0);
   await f.service.void(friend, "again"); await f.service.round();
@@ -247,6 +265,49 @@ test("void replays a reserved grant after a crash and never takes a later purcha
   await credits.grant(friend, { amount: microOfCredits(100), key: `later:${friend}` });
   await f.service.void(friend, "again"); await f.service.round();
   assert.equal(balance(friend), 100);
+});
+
+test("void takes each referral's own lot before bought credits or another expiring lot", async () => {
+  const f = await fixture(), friend = await person();
+  await f.claim(friend);
+  for (const user of [friend, f.referrer]) {
+    await credits.grant(user, { amount: microOfCredits(500), key: `discord:${user}` });
+    await credits.grant(user, { amount: microOfCredits(50), key: `reward:other:${user}`, expiresAt: START.getTime() + DAY });
+  }
+  await f.service.void(friend, "abuse");
+  for (const [user, side] of [[friend, "friend"], [f.referrer, "referrer"]]) {
+    assert.equal(balance(user), 550);
+    assert.equal(camelRun.endUser(user).lots.find(lot => lot.key === `referral:${friend}:${side}`)?.remaining, 0);
+    assert.equal(camelRun.endUser(user).lots.find(lot => lot.key === `reward:other:${user}`)?.remaining, microOfCredits(50));
+  }
+});
+
+test("void accepts legacy grants without lots and spent or expired lots, keeping the existing refund fallback", async () => {
+  for (const state of ["legacy", "spent", "expired"]) {
+    const local = new EndUserCredits(credits.options), grant = local.grant.bind(local);
+    if (state === "legacy") local.grant = (owner, { expiresAt, ...input }) => grant(owner, input);
+    const f = await fixture({ credits: local }), friend = await person();
+    await f.claim(friend);
+    local.grant = grant; // A legacy grant is replayed through the new path, without creating a lot.
+    for (const user of [friend, f.referrer]) {
+      if (state === "legacy") assert.deepEqual(camelRun.endUser(user).lots, []);
+      else if (state === "spent") await local.spend(user, { amount: microOfCredits(REFERRAL_CREDITS), key: `spent:${user}` });
+      else {
+        camelRun.endUser(user).lots[0].expiresAt = START.getTime() - 1;
+        await local.get(user); // The fake sweeps the expired lot, as camelRun does.
+      }
+      await credits.grant(user, { amount: microOfCredits(500), key: `discord:${user}` });
+    }
+    await f.service.void(friend, "abuse");
+    for (const user of [friend, f.referrer]) {
+      assert.equal(balance(user), state === "legacy" ? 500 : 500 - REFERRAL_CREDITS);
+      if (state === "legacy") assert.deepEqual(camelRun.endUser(user).lots, []);
+    }
+  }
+});
+
+test("the friend's welcome says how long the granted credits last", () => {
+  assert.equal(copy.welcome.granted("Alex"), `Welcome! Alex's invite added ${REFERRAL_CREDITS} credits to your balance. They last ${FREE_CREDIT_DAYS} days.`);
 });
 
 
@@ -325,6 +386,7 @@ test("reward notices are one DM, claimed once across rounds and two instances; n
   await f.service.round();
   assert.equal(sent.dms.length, 1);
   assert.match(sent.dms[0].text, /100 credits added.*\(1\/10 this month\)/);
+  assert.ok(sent.dms[0].text.endsWith(`They last ${FREE_CREDIT_DAYS} days.`));
   assert.ok((await row(friend)).referrer_notified_at);
   assert.ok(!("mail" in sent.notices), "Discord's Developer Policy: no email with its users' addresses");
 });
@@ -367,6 +429,7 @@ test("the tenth notice names next month; capped and uncovered referrals send not
   assert.equal(sent.dms.length, 10);
   assert.equal(sent.dms.filter(dm => dm.text.includes("That's 10 this month")).length, 1);
   assert.match(sent.dms.find(dm => dm.text.includes("That's 10"))!.text, /November 1/);
+  assert.ok(sent.dms.find(dm => dm.text.includes("That's 10"))!.text.includes(`credits added. They last ${FREE_CREDIT_DAYS} days. That's 10`));
   assert.equal((await row(friends[10])).state, "capped");
   const unannounced = friends[0];
   await db.query("update referrals set referrer_notified_at=null where friend=$1", [unannounced]);

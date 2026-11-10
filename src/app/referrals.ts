@@ -6,13 +6,14 @@
  * idempotency keys; Postgres the budget, the cap and the work left to retry.
  *
  * The referrals rows' columns from the first design (friend_deferred, qualified_by, the pending and expired states)
- * stay unused: a claim is `qualified` at once, and nothing defers or expires.
+ * stay unused: a claim is `qualified` at once. Granted credits expire in camelRun.
  */
 import { ApiError } from "../api/http.ts";
 import { CREATORS } from "../shared/creators.ts";
 import { lockCreditCodes } from "./creators.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { REFERRAL_COPY as copy, REFERRAL_CREDITS, referralDate } from "../shared/referral-copy.ts";
+import { FREE_CREDIT_DAYS } from "../shared/rewards.ts";
 import { escapeMarkdown } from "../discord/index.ts";
 import { randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
@@ -212,6 +213,7 @@ export class Referrals {
   }
   private grant(row: Row, side: Side) {
     return this.options.credits.grant(row[side], { amount: microOfCredits(row.credits), key: `referral:${row.friend}:${side}`,
+      expiresAt: this.now().getTime() + FREE_CREDIT_DAYS * DAY,
       reference: side === "friend" ? `Welcome credits: referred by ${row.referrer_name}` : `Referral reward: ${row.friend_name} signed up`,
       metadata: { referral: row.friend, side } });
   }
@@ -337,6 +339,7 @@ export class Referrals {
       for (let attempt = 0; amount > 0; attempt++) {
         await sql.query(`update referrals set ${side}_refund_amount = $2 where friend = $1`, [friend, amount]);
         const posted = await this.options.credits.refund(row[side], { amount, key: `referral-void:${friend}:${side}`,
+          lot: `referral:${friend}:${side}`,
           reference: "Referral credits removed", metadata: { referral: friend, side } });
         if ("entry" in posted) break;
         if (attempt >= 2) throw new Error("Referral refund balance kept changing; retry the void");

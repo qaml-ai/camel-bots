@@ -1337,7 +1337,6 @@
   "Invite friends and get your bots out there. Credits keep camel-builder and your bots going after the day's free AI.": "友達を招待してボットを広めましょう。1日分の無料AIを使い切った後も、クレジットでcamel-builderとボットを利用できます。",
   "Publish your first bot to start earning.": "クレジット獲得を始めるには、最初のボットを公開してください。",
   "Publish my bot": "ボットを公開",
-  "Free credits don't expire and have no cash value.": "無料クレジットに有効期限や現金価値はありません。",
   "Invite a friend": "友達を招待",
   "Copy just the link": "リンクのみをコピー",
   "Get people using your bots": "ボットを使ってもらう",
@@ -2583,7 +2582,6 @@
   "Decisions": "判定",
   "Other": "その他",
   "Credits": "クレジット",
-  "Bought and earned": "購入・獲得分",
   "Bought": "購入",
   "Expired": "失効",
   "Refunded": "返金",
@@ -3240,5 +3238,9 @@
   "Took “Made with camelAI” off {value1}": "{value1}から“Made with camelAI”を外しました",
   "Put “Made with camelAI” back on {value1}": "{value1}に“Made with camelAI”を戻しました",
   "Waiting for you to take “Made with camelAI” off": "“Made with camelAI”を外すのを待っています",
-  "Waiting for you to put “Made with camelAI” back": "“Made with camelAI”を戻すのを待っています"
+  "Waiting for you to put “Made with camelAI” back": "“Made with camelAI”を戻すのを待っています",
+  "Free credits last {value1} days and have no cash value.": "無料クレジットの有効期限は{value1}日で、現金価値はありません。",
+  "Free credits": "無料クレジット",
+  "{count} end {date}.": "{count}クレジットが{date}に失効します。",
+  "They last {value1} days.": "有効期限は{value1}日です。"
 }

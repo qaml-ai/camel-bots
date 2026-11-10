@@ -1,3 +1,4 @@
+import { FREE_CREDIT_DAYS } from "../src/shared/rewards.ts";
 import { REFERRAL_COPY } from "../src/shared/referral-copy.ts";
 // What people read about paid credits (docs/paid-credits.md) where they meet them: camel-builder's free AI used up (its
 // words, the same in DMs, the web and the ChatGPT app), what camel-builder is told, a worker's line,
@@ -39,7 +40,7 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.match(other, /1,050 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
-  assert.ok(note.includes("- The free AI is always used first, for you and for each bot. After it, camelBot Plus credits go before bought and earned ones, because they end with the month."));
+  assert.ok(note.includes(`- The free AI is always used first, for you and for each bot. After it, the credits that end soonest go first: camelBot Plus credits end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`));
   assert.ok(note.includes(STORE));
   assert.match(note, /1,050 credits are \$9\.99/);
   assert.match(note, /the account menu \(their avatar\) has Buy credits/);
@@ -50,6 +51,7 @@ test("camel-builder is told the free amounts as configured, where credits are bo
   assert.match(invites, /`\/camel invite`/);
   assert.match(invites, /say credits, invites and the Get free credits page/);
   assert.match(invites, /\/free-credits/);
+  assert.ok(invites.includes(`Free credits, from invites or earned, last ${FREE_CREDIT_DAYS} days.`));
   assert.match(invites, /never push them to add a bot to servers just for credits/);
 });
 

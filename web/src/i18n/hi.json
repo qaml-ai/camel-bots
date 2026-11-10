@@ -1337,7 +1337,6 @@
   "Invite friends and get your bots out there. Credits keep camel-builder and your bots going after the day's free AI.": "मित्रों को आमंत्रित करें और अपने bots को अधिक लोगों तक पहुँचाएँ। दिन की मुफ़्त AI खत्म होने पर क्रेडिट camel-builder और आपके bots को चलाते रहते हैं।",
   "Publish your first bot to start earning.": "कमाना शुरू करने के लिए अपना पहला bot प्रकाशित करें।",
   "Publish my bot": "मेरा bot प्रकाशित करें",
-  "Free credits don't expire and have no cash value.": "मुफ़्त क्रेडिट की समय-सीमा नहीं होती और उनका नकद मूल्य नहीं है।",
   "Invite a friend": "एक मित्र को आमंत्रित करें",
   "Copy just the link": "केवल लिंक कॉपी करें",
   "Get people using your bots": "लोगों से अपने bots इस्तेमाल करवाएँ",
@@ -2583,7 +2582,6 @@
   "Decisions": "निर्णय",
   "Other": "अन्य",
   "Credits": "क्रेडिट",
-  "Bought and earned": "खरीदे और कमाए गए",
   "Bought": "खरीदा",
   "Expired": "समाप्त",
   "Refunded": "रिफ़ंड",
@@ -3240,5 +3238,9 @@
   "Took “Made with camelAI” off {value1}": "{value1} से “Made with camelAI” हटा दिया",
   "Put “Made with camelAI” back on {value1}": "{value1} पर “Made with camelAI” वापस लगा दिया",
   "Waiting for you to take “Made with camelAI” off": "आपके “Made with camelAI” हटाने का इंतज़ार",
-  "Waiting for you to put “Made with camelAI” back": "आपके “Made with camelAI” वापस लगाने का इंतज़ार"
+  "Waiting for you to put “Made with camelAI” back": "आपके “Made with camelAI” वापस लगाने का इंतज़ार",
+  "Free credits last {value1} days and have no cash value.": "मुफ़्त क्रेडिट {value1} दिन तक चलते हैं और उनका नकद मूल्य नहीं है।",
+  "Free credits": "मुफ़्त क्रेडिट",
+  "{count} end {date}.": "{count} {date} को खत्म होंगे।",
+  "They last {value1} days.": "वे {value1} दिन तक चलते हैं।"
 }

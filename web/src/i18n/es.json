@@ -1337,7 +1337,6 @@
   "Invite friends and get your bots out there. Credits keep camel-builder and your bots going after the day's free AI.": "Invita a tus amigos y ayuda a que más personas usen tus bots. Los créditos mantienen camel-builder y tus bots en marcha cuando se acaba la IA gratis del día.",
   "Publish your first bot to start earning.": "Publica tu primer bot para empezar a ganar.",
   "Publish my bot": "Publicar mi bot",
-  "Free credits don't expire and have no cash value.": "Los créditos gratis no vencen y no tienen valor en efectivo.",
   "Invite a friend": "Invita a un amigo",
   "Copy just the link": "Copiar solo el enlace",
   "Get people using your bots": "Consigue que la gente use tus bots",
@@ -2583,7 +2582,6 @@
   "Decisions": "Decisiones",
   "Other": "Otros",
   "Credits": "Créditos",
-  "Bought and earned": "Comprados y ganados",
   "Bought": "Comprados",
   "Expired": "Vencidos",
   "Refunded": "Reembolsados",
@@ -3240,5 +3238,9 @@
   "Took “Made with camelAI” off {value1}": "Se quitó “Made with camelAI” de {value1}",
   "Put “Made with camelAI” back on {value1}": "Se volvió a poner “Made with camelAI” en {value1}",
   "Waiting for you to take “Made with camelAI” off": "Esperando a que quites “Made with camelAI”",
-  "Waiting for you to put “Made with camelAI” back": "Esperando a que vuelvas a poner “Made with camelAI”"
+  "Waiting for you to put “Made with camelAI” back": "Esperando a que vuelvas a poner “Made with camelAI”",
+  "Free credits last {value1} days and have no cash value.": "Los créditos gratis duran {value1} días y no tienen valor en efectivo.",
+  "Free credits": "Créditos gratis",
+  "{count} end {date}.": "{count} vencen el {date}.",
+  "They last {value1} days.": "Duran {value1} días."
 }

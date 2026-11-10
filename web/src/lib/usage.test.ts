@@ -115,7 +115,22 @@ describe("Credits and usage", () => {
     expect(lotParts([{ credits: 650, expiresAt: null, plan: false }, { credits: 940, expiresAt: "2026-12-01T00:00:00.000Z", plan: true }])).toEqual([
       { kind: "plan", credits: 940, endsAt: "2026-12-01T00:00:00.000Z" }, { kind: "kept", credits: 650, endsAt: null },
     ]);
-    expect(lotParts([{ credits: 30, expiresAt: "2027-01-01T00:00:00.000Z", plan: false }, { credits: 0, expiresAt: null, plan: false }])).toEqual([{ kind: "expiring", credits: 30, endsAt: "2027-01-01T00:00:00.000Z" }]);
+    expect(lotParts([{ credits: 30, expiresAt: "2027-01-01T00:00:00.000Z", plan: false }, { credits: 0, expiresAt: null, plan: false }])).toEqual([{ kind: "expiring", credits: 30, endsAt: "2027-01-01T00:00:00.000Z", endingCredits: 30 }]);
+  });
+
+  it("free credits ending soonest sum only the lots at that time, regardless of order or the plan", () => {
+    const soon = "2026-12-01T00:00:00.000Z", later = "2026-12-10T00:00:00.000Z";
+    expect(lotParts([
+      { credits: 100, expiresAt: later, plan: false },
+      { credits: 40, expiresAt: soon, plan: false },
+      { credits: 940, expiresAt: soon, plan: true },
+      { credits: 10, expiresAt: soon, plan: false },
+      { credits: 500, expiresAt: null, plan: false },
+    ])).toEqual([
+      { kind: "plan", credits: 940, endsAt: soon },
+      { kind: "expiring", credits: 150, endsAt: soon, endingCredits: 50 },
+      { kind: "kept", credits: 500, endsAt: null },
+    ]);
   });
 });
 

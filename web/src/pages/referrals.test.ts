@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: { signIn: vi.fn() } }));
 import { ReferralLandingView } from "./referrals";
+import { FREE_CREDIT_DAYS } from "@shared/rewards";
 import { referralNotice } from "@/lib/referral-notice";
 import { signInUrl } from "@/lib/sign-in";
 
@@ -26,8 +27,8 @@ test("referral sign-in keeps the code, return marker and agreement; plain sign-i
 });
 test("welcome copy follows the friend's grant state; refused claims show nothing", () => {
   expect(referralNotice(null)).toBeNull();
-  expect(referralNotice({ name: "Alex", amount: 500, credits: "granted" })).toBe("Welcome! Alex's invite added 500 credits to your balance.");
-  expect(referralNotice({ name: "Alex", amount: 100, credits: "granted" })).toBe("Welcome! Alex's invite added 100 credits to your balance.");
+  expect(referralNotice({ name: "Alex", amount: 500, credits: "granted" })).toBe(`Welcome! Alex's invite added 500 credits to your balance. They last ${FREE_CREDIT_DAYS} days.`);
+  expect(referralNotice({ name: "Alex", amount: 100, credits: "granted" })).toBe(`Welcome! Alex's invite added 100 credits to your balance. They last ${FREE_CREDIT_DAYS} days.`);
   expect(referralNotice({ name: "Alex", amount: 100, credits: "waiting" })).toBe("Welcome! Your 100 credits from Alex's invite arrive next month.");
 });
 

@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
-import { REWARDS } from "@shared/rewards";
+import { FREE_CREDIT_DAYS, REWARDS } from "@shared/rewards";
 
 const count = (n: number) => n.toLocaleString("en-US");
 /** The free credits page (web/src/pages/free-credits.tsx). */
@@ -16,7 +16,7 @@ export const FREE_CREDITS_COPY = {
   firstBot: "Publish your first bot to start earning.",
   makeBot: "Make a bot",
   publishBot: "Publish my bot",
-  footer: "Free credits don't expire and have no cash value.",
+  footer: () => translateText("Free credits last {value1} days and have no cash value.", { value1: String(FREE_CREDIT_DAYS) }),
   terms: "Terms",
   invite: {
     title: "Invite a friend",
@@ -53,7 +53,7 @@ export const FREE_CREDITS_COPY = {
     label: "Your code",
     placeholder: "Enter your code",
     button: "Add credits",
-    added: (credits: number) => translateText("{value1} credits added to your balance.", { value1: String(count(credits)) }),
+    added: (credits: number) => `${translateText("{value1} credits added to your balance.", { value1: String(count(credits)) })} ${translateText("They last {value1} days.", { value1: String(FREE_CREDIT_DAYS) })}`,
     soon: (credits: number) => translateText("That worked. We'll add your {value1} credits soon.", { value1: String(count(credits)) }),
     failed: "Couldn't add that code. Try again.",
     refused: {

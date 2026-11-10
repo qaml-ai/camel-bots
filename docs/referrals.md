@@ -1,8 +1,12 @@
 # Referral credits
 
 When someone makes a new camelBot account through a person's referral link, both get 100 credits ($1 of charged
-usage). Credits use the same camelRun balance as purchases (one credit is one charged cent), never expire and have no
-cash value. The code is `src/app/referrals.ts`; the records are `referral_codes` and `referrals`. Anti-farming beyond
+usage). Credits use the same camelRun balance as purchases (one credit is one charged cent) and have no cash value.
+From the founder’s decision on 2026-11-10, new grants last 30 days from when they are granted (`FREE_CREDIT_DAYS` in
+`src/shared/rewards.ts`), including those that waited for budget. Each is a camelRun lot with `expiresAt`; camelRun
+spends the soonest-expiring lots first and posts an `expiry` for what remains. The updated Free Credits Terms also
+allow existing free balances to get one end date, 30 days after [the one-off](credits-handoff.md#one-offs) runs.
+Bought packs never expire; Plus months are unchanged. The code is `src/app/referrals.ts`; the records are `referral_codes` and `referrals`. Anti-farming beyond
 the limits below is deliberately left out until abuse shows up: the report below is how we'd notice.
 
 On **2026-11-01**, new claims changed from 500 to **100 credits per side** (`REFERRAL_CREDITS` in
@@ -83,7 +87,9 @@ Discord's Developer Policy bars contacting people off Discord with it for a noti
 
 `scripts/ops.ts referral void <friend> [reason...]` (a write: only on the operator's word) marks the referral `void`,
 then for each side reserved re-posts its grant (idempotent: covers a grant interrupted before it was recorded) and
-takes it back with `referral-void:<friend>:<side>`, at most what the balance holds: never a debt. A zero refund is
+takes it back with `referral-void:<friend>:<side>`, naming `referral:<friend>:<side>` as the lot to take first, at most
+what the balance holds: never a debt. A missing or exhausted lot is accepted; any remainder follows camelRun’s normal
+refund order (credit that never expires, then the other lots). A zero refund is
 final, so a later purchase is never taken. Run it again to finish a void that failed partway.
 
 ## Operations

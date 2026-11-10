@@ -100,11 +100,13 @@ export function historyKind(entry: Pick<EndUserLedgerEntry, "kind" | "key" | "me
 
 /**
  * An entry's own words, as data: camelRun's description when it was posted with one, else the reference camel-bots wrote.
- * Null without either: the web app names it by its kind, in the person's language (docs/localization.md).
+ * Null without either: the web app names it by its kind, in the person's language (docs/localization.md). camelRun's
+ * expiry of a lot uses the lot's key as its reference ("reward:…", "referral:…"): a key, not words, so it's left out.
  */
 function labelOf(entry: EndUserLedgerEntry): string | null {
   const described = (entry as { description?: unknown }).description;
   if (typeof described === "string" && described.trim()) return described;
+  if ((entry.kind as string) === "expiry" && entry.reference && entry.reference === entry.metadata?.lot) return null;
   return entry.reference?.trim() || null;
 }
 

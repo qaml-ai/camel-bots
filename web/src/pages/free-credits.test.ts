@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterContextProvider } from "@tanstack/react-router";
 import { expect, test, vi } from "vitest";
 vi.mock("@/api", async () => ({ ...(await import("@/api/types")), api: {} }));
+import { FREE_CREDIT_DAYS } from "@shared/rewards";
+import { FREE_CREDITS_COPY } from "@/lib/free-credits-copy";
 import { FreeCreditsView } from "./free-credits";
 import type { Referrals, Rewards } from "@/api/types";
 
@@ -20,10 +22,14 @@ const render = (r: Rewards | null, i: Referrals | null) => {
     .replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, "&");
 };
 
+test("a redeemed code's confirmation gives the free-credit lifetime", () => {
+  expect(FREE_CREDITS_COPY.code.added(50)).toBe(`50 credits added to your balance. They last ${FREE_CREDIT_DAYS} days.`);
+});
+
 test("every way to earn, with how far along they are", () => {
   const html = render(rewards, invites);
   for (const text of ["Get free credits", "You've earned 1,320 free credits so far.", "+100 each", "Friends this month: 3 (up to 10)", "See your friends (1)",
-    "People this month: 37 (up to 50)", "Servers this month: 1 (up to 10)", "So far: The Drawing Room", "Inspire someone to make a bot", "Have a code?", "camelAI Discord", "no cash value"]) expect(html).toContain(text);
+    "People this month: 37 (up to 50)", "Servers this month: 1 (up to 10)", "So far: The Drawing Room", "Inspire someone to make a bot", "Have a code?", "camelAI Discord", `Free credits last ${FREE_CREDIT_DAYS} days and have no cash value.`]) expect(html).toContain(text);
   expect(html).toContain('value="CAMEL50"');
   expect(html).not.toContain("Publish your first bot");
 });
