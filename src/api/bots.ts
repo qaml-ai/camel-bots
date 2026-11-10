@@ -62,7 +62,7 @@ import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
 import { compilePages } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
-import { uiWarnings } from "../shared/bot-ui.ts";
+import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
 import { draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
@@ -81,6 +81,14 @@ export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "
 /** The test server's voice channels, which a preview's voice events are in: ids that read like Discord's. */
 export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games: "100000000000000004" });
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
+/**
+ * Who a preview's pages are looked at as. The test server is the owner's and nobody else in it has a permission (Alex
+ * and Sam are plain members), so its admin is the owner themself, with an admin's narrower rights; its member is Sam.
+ * camel-builder's page check (`previewUi`) and the owner's "View as" (the page routes' `as`) both ask here.
+ */
+export function previewPageViewer(rights: PageRights, owner: { id: string; name: string }): { id: string; name: string } {
+  return rights === "member" ? PREVIEW_PEOPLE.sam : owner;
+}
 /** The server tag Sam shows on their profile (event.user.serverTag), to try a bot that reads one; nobody else shows one. */
 export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
@@ -774,7 +782,9 @@ export class Bots {
       where ${workedBy("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
-      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
+      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined,
+        -- Someone else added it there with its public link (bot_public_servers): the same row GuildAccess.pageRights reads.
+        exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild) as other
       -- A server where it hears every channel is one binding, without a channel.
       from discord_bindings g cross join unnest(case when g.all_channels then array[null]::text[] else g.channels end) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
@@ -798,6 +808,8 @@ export class Bots {
           ...(binding.all_channels && binding.all_auto ? { auto: true as const, ...(readsChannels(row.released_handlers) ? { pickChannels: true as const } : {}) } : {}),
           // Every channel because its own app joined the server: it hears them all, until someone picks channels there.
           ...(binding.all_channels && binding.all_joined ? { joined: true as const } : {}),
+          // Someone else's server (its public link): the people who work on the bot have no owner's rights there.
+          ...(binding.other ? { other: true as const } : {}),
         })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
       pausedSchedules: schedulePauses.filter(pause => pause.bot === row.bot).map(pause => ({ name: pause.name, reason: pause.reason, failures: pause.failures, pausedAt: iso(pause.paused_at) })),
@@ -933,7 +945,7 @@ export class Bots {
       tree: null, data: [], dataErrors: [], callErrors: [], stepErrors: [], assertions: [], pages: [], outline: "Fix the compile errors before previewing this page." };
     const loaded = await this.pageBuild(user.id, bot, true, null, { draft, build });
     const persona = input.as ?? "owner";
-    const viewer = persona === "owner" ? user : persona === "manager" ? PREVIEW_PEOPLE.sam : PREVIEW_PEOPLE.alex;
+    const viewer = previewPageViewer(persona, user);
     const result = await previewPage(input, { ...loaded, pages: build.pages }, bot, viewer, event => this.runPage(bot, user.id, loaded, event));
     return { ...result, compileErrors: [], warnings: build.warnings };
   }

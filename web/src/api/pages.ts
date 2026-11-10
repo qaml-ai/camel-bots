@@ -8,12 +8,33 @@ import type { PageTree } from "@shared/pages";
 
 /** Which server and which build a page is for: a live one in a server, or the draft (`preview`) on the test server. */
 export interface PageScope {
+  /** Live: the server. Preview: null, and the server uses the bot's test server (it answers 400 or 404 to any other). */
   guild: string | null;
   preview: boolean;
+  /**
+   * The preview only, and its owner only: look at the draft with only a server admin's rights, or as the test server's member (Sam) would.
+   * It only ever hides things. The live routes answer 400 to it.
+   */
+  as?: PageAs;
 }
+/** Who the owner looks at their preview as. "owner" is the same as leaving it out. */
+export type PageAs = "owner" | "admin" | "member";
+/** `as` the way it is sent and kept in the cache: left out for the owner's own view. The one place that says so. */
+export const viewedAs = (as?: PageAs): Exclude<PageAs, "owner"> | undefined => (as && as !== "owner" ? as : undefined);
 
-/** `GET /api/bots/:id/pages`: the pages this viewer can open. */
-export const botPageSummarySchema = z.object({ id: z.string(), title: z.string() });
+/**
+ * `GET /api/bots/:id/pages`: the pages this viewer can open. `generated` is on the Settings page made from the bot's
+ * settings, which a bot has while its code has no page of its own. `sourceHash` is the page's change id, the same as
+ * its tree's: new whenever the page's file changes, so one read of the list tells which pages did.
+ *
+ * The server always sends `access` and `sourceHash`. They are optional here because a node from before them answers
+ * this page for the minutes of a deploy (types.ts, the ops rows): its list still reads. Without `access` a page gets
+ * no audience mark, and without `sourceHash` nothing says it changed. Neither is made up for by reading every page.
+ */
+export const botPageSummarySchema = z.object({
+  id: z.string(), title: z.string(), access: z.enum(["owner", "guildAdmin", "member"]).optional(), sourceHash: z.string().optional(),
+  generated: z.boolean().optional(),
+});
 export type BotPageSummary = z.infer<typeof botPageSummarySchema>;
 
 /** `GET /api/bots/:id/pages/:page`: the pruned tree, the version it is for and the settings values it reads. */

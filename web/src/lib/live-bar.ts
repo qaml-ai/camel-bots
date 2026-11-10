@@ -16,7 +16,7 @@ export interface LiveBarState {
  */
 export function liveBar(bot: Pick<Bot, "status" | "releasedVersion" | "bindings" | "app" | "chatsInDms">, { pending, commands }: { pending: number; commands: number }): LiveBarState | null {
   if (bot.status === "paused" || (bot.app && bot.app.status !== "ready")) return null;
-  if (bot.releasedVersion === null) return commands > 0 ? { text: "isn't live yet: publish it so people can use it in Discord.", action: "publish" } : null;
+  if (bot.releasedVersion === null) return commands > 0 ? { text: "isn't live yet. Publish it so people can use it in Discord.", action: "publish" } : null;
   if (pending > 0) return { text: translateText("has {value1} not live yet: Discord still runs version {value2}.", { value1: String((pending === 1 ? translateText("a change") : translateText("{value1} changes", { value1: String(pending) }))), value2: String(bot.releasedVersion) }), action: "publish" };
   if (!bot.bindings.length) {
     return { text: chatsInDms(bot) ? "works in your DMs with camelBot, but nobody in a server can use it yet." : "is live, but in no channel, so it answers nobody yet.", action: "add" };

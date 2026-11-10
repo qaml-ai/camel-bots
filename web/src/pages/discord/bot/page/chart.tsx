@@ -4,21 +4,30 @@ import { formatPageValue, keyPath, plain } from "./format";
 
 /**
  * A Chart (docs/design/pages.md §1): a line or bar SVG drawn here, so there is no chart dependency. Colours are the
- * theme's tokens, so dark mode comes with them; it measures its container and draws at that width, so it fits a phone.
+ * theme's tokens, so dark mode comes with them; it measures its own box and draws at that width, so it fits a phone
+ * and the preview window alike.
  */
 
-const SERIES_COLORS = ["var(--brand)", "var(--success)", "var(--warning)", "var(--destructive)"] as const;
+const SERIES_COLORS = ["var(--brand)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"] as const;
 /** At most this many points are drawn (docs/design/pages.md §1). */
 export const CHART_POINTS = 500;
-const HEIGHT = 240;
-const PAD = { top: 12, right: 12, bottom: 28, left: 44 };
+/** The least room for the numbers at the left, the height of the plot, the room for the labels under it. */
+const GUTTER = 36, PLOT = 144, BELOW = 24;
+/** About what one character of a chart's 12px numbers and names takes. */
+const CHAR = 7;
+/** The space kept clear at each side of the plot, and the three even steps up the side. */
+const INSET = 4, STEPS = 3;
 
-/** A round top for the y axis: 1, 2, 2.5 or 5 times a power of ten. */
-export function niceMax(max: number): number {
+/**
+ * One step up the side of a chart, so three of them reach past the largest value: 1, 2, 3, 4 or 5 times a power of
+ * ten. Whole numbers get whole steps.
+ */
+export function axisStep(max: number, whole = false): number {
   if (!(max > 0)) return 1;
-  const power = 10 ** Math.floor(Math.log10(max));
-  for (const step of [1, 2, 2.5, 5, 10]) if (max <= step * power) return step * power;
-  return 10 * power;
+  const raw = max / STEPS;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 3, 4, 5, 10].map(times => times * power).find(candidate => raw <= candidate * (1 + 1e-9)) ?? 10 * power;
+  return whole ? Math.max(1, step) : step;
 }
 
 /** The numbers of a series, 0 where a row has none. */
@@ -45,6 +54,12 @@ function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
   return [ref, width];
 }
 
+/** A bar with a round top and a square foot on the line. */
+function barPath(x: number, y: number, width: number, bottom: number): string {
+  const r = Math.max(0, Math.min(3, width / 2, bottom - y));
+  return `M${x},${bottom}V${y + r}Q${x},${y} ${x + r},${y}H${x + width - r}Q${x + width},${y} ${x + width},${y + r}V${bottom}Z`;
+}
+
 export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel }: {
   rows: readonly unknown[]; kind: "line" | "bar"; x: string; y: string | readonly string[]; label?: string; format?: PageFormat; locale: string; fallbackLabel: string;
 }) {
@@ -52,37 +67,59 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const keys = (Array.isArray(y) ? y : [y]).filter((key): key is string => typeof key === "string").slice(0, PAGE_LIMITS.series);
   const points = rows.slice(0, CHART_POINTS);
   const series = keys.map(key => seriesValues(points, key));
-  const top = niceMax(Math.max(0, ...series.flat()));
+  const all = series.flat();
+  const step = axisStep(Math.max(0, ...all), all.every(Number.isInteger));
+  const top = step * STEPS;
   const w = Math.max(width, 160);
-  const plotW = w - PAD.left - PAD.right, plotH = HEIGHT - PAD.top - PAD.bottom;
+  const show = (value: number) => formatPageValue(value, format, locale);
+  // The numbers up the side get the room their longest one needs, so "1,200" never runs out of the card's padding.
+  const ticks = Array.from({ length: STEPS + 1 }, (_, k) => show(step * k));
+  const gutter = Math.max(GUTTER, Math.max(...ticks.map(text => text.length)) * CHAR + 14);
+  const left = gutter + INSET, plotW = Math.max(1, w - gutter - INSET * 2);
   const n = points.length;
-  const xAt = (i: number) => PAD.left + (kind === "bar" ? ((i + 0.5) / n) * plotW : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const yAt = (v: number) => PAD.top + plotH - (v / top) * plotH;
+  const slot = plotW / Math.max(n, 1);
+  const xAt = (i: number) => left + (kind === "bar" ? (i + 0.5) * slot : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const yAt = (v: number) => PLOT - (Math.max(0, Math.min(v, top)) / top) * PLOT;
   const labels = points.map(row => plain(resolvePath(row, keyPath(x))));
-  // Labels along the bottom that fit: about one per 64px, always the first.
-  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / 64))));
-  const ticks = [0, 0.5, 1].map(f => f * top);
-  const barW = Math.max(1, Math.min(48, (plotW / Math.max(n, 1)) * 0.7 / Math.max(keys.length, 1)));
+  // The labels along the bottom that fit side by side, always the first.
+  const longest = Math.max(1, ...labels.map(text => text.length));
+  const every = Math.max(1, Math.ceil((longest * CHAR + 8) / (kind === "bar" ? slot : plotW / Math.max(1, n - 1))));
+  const barSlot = (slot * 0.58) / Math.max(keys.length, 1);
+  const barW = Math.max(1, Math.min(40, barSlot));
   const name = label || fallbackLabel;
-  return <div ref={ref} className="grid gap-2">
-    <svg role="img" aria-label={name} width={w} height={HEIGHT} viewBox={`0 0 ${w} ${HEIGHT}`} className="max-w-full overflow-visible text-muted-foreground">
-      {ticks.map(tick => <g key={tick}>
-        <line x1={PAD.left} x2={w - PAD.right} y1={yAt(tick)} y2={yAt(tick)} stroke="currentColor" strokeOpacity={0.2} />
-        <text x={PAD.left - 6} y={yAt(tick)} textAnchor="end" dominantBaseline="middle" fontSize={11} fill="currentColor">{formatPageValue(tick, format, locale)}</text>
-      </g>)}
-      {labels.map((text, i) => i % every === 0 ? <text key={i} x={xAt(i)} y={HEIGHT - 8} textAnchor="middle" fontSize={11} fill="currentColor">{text}</text> : null)}
-      {kind === "bar"
-        ? series.map((values, s) => values.map((value, i) => <rect key={`${s}-${i}`} data-series={s}
-            x={xAt(i) - (barW * keys.length) / 2 + s * barW} y={yAt(value)} width={barW} height={Math.max(0, yAt(0) - yAt(value))} rx={2} fill={SERIES_COLORS[s]}>
-            <title>{`${labels[i]}: ${formatPageValue(value, format, locale)}`}</title>
-          </rect>))
-        : series.map((values, s) => <g key={s} data-series={s}>
-            <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" points={values.map((value, i) => `${xAt(i)},${yAt(value)}`).join(" ")} />
-            {values.map((value, i) => <circle key={i} cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${formatPageValue(value, format, locale)}`}</title></circle>)}
+  // With one bar a slot and room over each bar for its number, a touch screen shows the numbers (nothing there can
+  // point at a bar). index.css turns them on where there is no pointer.
+  const roomy = kind === "bar" && keys.length === 1 && slot >= Math.max(32, Math.max(0, ...all.map(value => show(value).length)) * CHAR + 6);
+  return <div className="dash-chart">
+    <div ref={ref}>
+      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={PLOT + BELOW} viewBox={`0 0 ${w} ${PLOT + BELOW}`}>
+        {Array.from({ length: STEPS + 1 }, (_, k) => {
+          const tick = step * k;
+          return <g key={k}>
+            <line x1={gutter} x2={w} y1={yAt(tick) + 0.5} y2={yAt(tick) + 0.5} stroke={k === 0 ? "var(--chart-axis)" : "var(--chart-grid)"} />
+            <text className="dash-chart-tick" x={gutter - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{ticks[k]}</text>
+          </g>;
+        })}
+        {labels.map((text, i) => i % every === 0 ? <text key={i} className="dash-chart-tick" x={xAt(i)} y={PLOT + 20} textAnchor="middle">{text}</text> : null)}
+        {kind === "bar"
+          ? series.map((values, s) => values.map((value, i) => {
+            const barX = xAt(i) - (barW * keys.length) / 2 + s * barW;
+            // Pointing anywhere in a bar's column shows its value, as on the boards. Side by side, only its own strip.
+            const reach = keys.length === 1 ? slot / 2 : barW / 2, mid = barX + barW / 2;
+            return <g key={`${s}-${i}`} className="dash-chart-bar">
+              <path d={`M${mid - reach},0H${mid + reach}V${PLOT}H${mid - reach}Z`} fill="transparent" />
+              <path data-series={s} d={barPath(barX, yAt(value), barW, PLOT)} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${show(value)}`}</title></path>
+              <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true">{show(value)}</text>
+            </g>;
+          }))
+          : series.map((values, s) => <g key={s} data-series={s}>
+            <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={values.map((value, i) => `${xAt(i)},${yAt(value)}`).join(" ")} />
+            {values.map((value, i) => <circle key={i} cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${show(value)}`}</title></circle>)}
           </g>)}
-    </svg>
-    {keys.length > 1 ? <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-      {keys.map((key, s) => <li key={key} className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-sm" style={{ background: SERIES_COLORS[s] }} />{key}</li>)}
+      </svg>
+    </div>
+    {keys.length > 1 ? <ul className="dash-chart-legend" style={{ marginLeft: gutter }}>
+      {keys.map((key, s) => <li key={`${s}-${key}`}><span aria-hidden="true" className="dash-chart-key" style={{ background: SERIES_COLORS[s] }} />{key}</li>)}
     </ul> : null}
   </div>;
 }

@@ -191,8 +191,11 @@ const botSearch = z.object({
   secret: z.string().max(40).optional().catch(undefined),
   hosts: z.string().optional().catch(undefined),
   inBody: z.string().optional().catch(undefined),
-  /** The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. */
-  tab: z.enum(["activity", "versions", "page", "channels", "settings", "editors"]).optional().catch(undefined),
+  /**
+   * The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. "page" is
+   * the Dashboard tab's old name, which links made then still use.
+   */
+  tab: z.enum(["activity", "versions", "dashboard", "page", "channels", "settings", "editors"]).optional().catch(undefined),
   /**
    * Open the chat about it instead, with "@name <ask>" in the box for the person to finish (a hello's DM card: Ask
    * camel-builder, src/api/first-users.ts).
@@ -217,6 +220,33 @@ export const botRoute = createRoute({
         {() => (
           <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
             <DiscordBotPage botId={botId} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
+// A bot's dashboard at full size, for its owner: the pages people open, in the whole window (no rail around it).
+// `preview`: the unpublished draft with its test data, not what's live. It is "true" in the address and true from a link.
+// `as`: who the owner looks at the draft as. Only the draft reads it, and the owner's own view leaves it out.
+const BotDashboardPage = lazy(() => import("@/pages/discord/bot/dashboard-view").then((module) => ({ default: module.BotDashboardPage })));
+export const botDashboardRoute = createRoute({
+  getParentRoute: () => root,
+  path: "/bots/$botId/dashboard",
+  validateSearch: z.object({
+    page: z.string().max(100).optional().catch(undefined),
+    preview: z.union([z.boolean(), z.enum(["true", "false"]).transform((value) => value === "true")]).optional().catch(undefined),
+    server: z.string().max(40).optional().catch(undefined),
+    as: z.enum(["owner", "admin", "member"]).optional().catch(undefined),
+  }),
+  component: function BotDashboard() {
+    const { botId } = botDashboardRoute.useParams();
+    return (
+      <RequireMe>
+        {(me) => (
+          <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+            <BotDashboardPage botId={botId} me={me} />
           </Suspense>
         )}
       </RequireMe>
@@ -435,7 +465,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

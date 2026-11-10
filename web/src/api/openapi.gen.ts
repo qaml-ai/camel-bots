@@ -1989,59 +1989,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        PageDataInput: {
-            guild: string | null;
-            preview: boolean;
-            version: number;
-            fetches: {
-                name: string;
-                args: {
-                    [key: string]: unknown;
-                };
-            }[];
-        };
-        PageCallInput: {
-            guild: string | null;
-            preview: boolean;
-            version: number;
-            id: string;
-            method: string;
-            args: {
-                [key: string]: unknown;
-            };
-        };
-        PageSummary: {
-            id: string;
-            title: string;
-        };
-        PageView: {
-            tree: unknown;
-            version: number;
-            config: {
-                [key: string]: unknown;
-            };
-            warnings?: string[];
-            imageHost?: string;
-        };
-        PageDataResult: {
-            /** @enum {boolean} */
-            ok: true;
-            value: unknown;
-        } | {
-            /** @enum {boolean} */
-            ok: false;
-            error: {
-                status: number;
-                code: string;
-                message: string;
-                retryAfterMs?: number;
-            };
-        };
-        PageCallResult: {
-            /** @enum {boolean} */
-            ok: true;
-            result?: unknown;
-        };
         Problem: {
             file?: string;
             line?: number;
@@ -2385,6 +2332,11 @@ export interface components {
              * @enum {boolean}
              */
             joined?: true;
+            /**
+             * @description Someone else added the bot there with its public link, so its owner has no owner's rights in that server (its pages answer them as they answer anyone there). Stays true when the owner later adds channels there themselves
+             * @enum {boolean}
+             */
+            other?: true;
             /** @description Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead */
             camelInstalled: boolean;
         };
@@ -4359,6 +4311,72 @@ export interface components {
             /** @enum {string} */
             reason: "spam" | "scam" | "harmful" | "impersonation" | "other";
             detail?: string;
+        };
+        PageDataInput: {
+            guild: string | null;
+            preview: boolean;
+            /** @enum {string} */
+            as?: "owner" | "admin" | "member";
+            version: number;
+            fetches: {
+                name: string;
+                args: {
+                    [key: string]: unknown;
+                };
+            }[];
+        };
+        PageCallInput: {
+            guild: string | null;
+            preview: boolean;
+            /** @enum {string} */
+            as?: "owner" | "admin" | "member";
+            version: number;
+            id: string;
+            method: string;
+            args: {
+                [key: string]: unknown;
+            };
+        };
+        PageSummary: {
+            id: string;
+            title: string;
+            /**
+             * @description Who the page is for: the bot's owner, its servers' admins, or their members
+             * @enum {string}
+             */
+            access: "owner" | "guildAdmin" | "member";
+            /** @description The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes */
+            sourceHash: string;
+            /** @description true on the Settings page made from the bot's settings, when its code has no page of its own */
+            generated?: boolean;
+        };
+        PageView: {
+            tree: unknown;
+            version: number;
+            config: {
+                [key: string]: unknown;
+            };
+            warnings?: string[];
+            imageHost?: string;
+        };
+        PageDataResult: {
+            /** @enum {boolean} */
+            ok: true;
+            value: unknown;
+        } | {
+            /** @enum {boolean} */
+            ok: false;
+            error: {
+                status: number;
+                code: string;
+                message: string;
+                retryAfterMs?: number;
+            };
+        };
+        PageCallResult: {
+            /** @enum {boolean} */
+            ok: true;
+            result?: unknown;
         };
     };
     responses: never;
@@ -6468,6 +6486,8 @@ export interface operations {
                 guild?: string;
                 /** @description true for isolated draft */
                 preview?: string;
+                /** @description With preview=true: owner (the default), admin or member, to see the draft with only a server admin's rights, or as the test server's member (Sam) would. It only narrows what the owner sees. 400 without preview=true or on another value */
+                as?: string;
             };
             header?: never;
             path: {
@@ -6504,6 +6524,8 @@ export interface operations {
                 guild?: string;
                 /** @description true for isolated draft */
                 preview?: string;
+                /** @description With preview=true: owner (the default), admin or member, as on the list */
+                as?: string;
             };
             header?: never;
             path: {

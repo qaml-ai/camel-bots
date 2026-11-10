@@ -4,6 +4,13 @@ import type { PageTree } from "@shared/pages";
  * The two example pages of docs/design/pages.md §1, as the compiler produces them (copied from the P1 snapshots in
  * tests/fixtures/pages/ so the mock does not depend on the compiler). The leaderboard's data: 0 week, 1 top; the
  * tickets': 0 stats, 1 openTickets.
+ *
+ * One change from the snapshot, in the tickets' list row: who opened a ticket and when are one line of text
+ * ("by @mika · 25 minutes ago") where the snapshot has three Texts, which a row stacks. The mock's rows already hold
+ * the @name, and the line's `relative` format leaves what is not a date as it is.
+ *
+ * Two more, so the examples read as a good page does: a ticket's button says what it closes ("Close ticket"), and the
+ * leaderboard's "Reset this week" sits in a section that says what it does.
  */
 export const LEADERBOARD_TREE = {
   "v": 1,
@@ -166,6 +173,7 @@ export const LEADERBOARD_TREE = {
               }
             },
             "c": [
+              { "t": "Section", "p": { "title": { "lit": "Weekly reset" }, "description": { "lit": "Clears every score in this server. It can't be undone." } }, "c": [
               {
                 "t": "Button",
                 "p": {
@@ -182,7 +190,7 @@ export const LEADERBOARD_TREE = {
                     "lit": "Clear every score in this server?"
                   }
                 }
-              },
+              } ] },
               {
                 "t": "Settings",
                 "p": {}
@@ -327,40 +335,23 @@ export const TICKETS_TREE = {
                   "p": {
                     "tone": {
                       "lit": "muted"
-                    }
-                  },
-                  "c": [
-                    {
-                      "lit": "by "
-                    }
-                  ]
-                },
-                {
-                  "t": "Text",
-                  "p": {
-                    "format": {
-                      "lit": "user"
-                    }
-                  },
-                  "c": [
-                    {
-                      "row": [
-                        "user_id"
-                      ]
-                    }
-                  ]
-                },
-                {
-                  "t": "Text",
-                  "p": {
-                    "tone": {
-                      "lit": "muted"
                     },
                     "format": {
                       "lit": "relative"
                     }
                   },
                   "c": [
+                    {
+                      "lit": "by "
+                    },
+                    {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    {
+                      "lit": " · "
+                    },
                     {
                       "row": [
                         "opened_at"
@@ -384,7 +375,7 @@ export const TICKETS_TREE = {
                       }
                     },
                     "submit": {
-                      "lit": "Close"
+                      "lit": "Close ticket"
                     },
                     "confirm": {
                       "lit": "Close this ticket?"

@@ -23,7 +23,9 @@ import { discordTime } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { releaseAnchors } from "@/lib/release-cards";
 import { CARDS } from "./cards";
+import { OpenPages } from "./dashboard-panel";
 import { ReleaseCard } from "./release-card";
+import { pageButtons, turnPages } from "./turn-pages";
 import { useFileUrl } from "./use-file-url";
 
 import { T } from "@/i18n";
@@ -413,22 +415,32 @@ function BuilderBlock({ block, chat, bots, mentions, onMention }: { block: Block
   return <Card part={block.part as ToolPart} chat={chat} bots={bots} onMention={onMention} />;
 }
 
-/** The chat so far, laid out as Discord does. */
-export function ChatLog({ messages, chat, bots, me, onMention }: { messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; onMention: (bot: Bot) => void }) {
+/**
+ * The chat so far, laid out as Discord does. `working`: camel-builder is in the middle of a turn. `onOpenPage` shows a
+ * bot's dashboard page in the preview window, for the "Open Leaderboard" buttons under a reply that changed one.
+ */
+export function ChatLog({ messages, chat, bots, me, working, onMention, onOpenPage }: {
+  messages: Parameters<typeof chatRows>[0]; chat: BuilderChat; bots: readonly Bot[]; me: Me; working: boolean; onMention: (bot: Bot) => void; onOpenPage: (bot: string, page: string) => void;
+}) {
   const { t } = useI18n();
   const { date } = useI18n();
   const credits = me.credits;
   const rows = useMemo(() => chatRows(messages, bots, credits), [messages, bots, credits]);
   const mentions = useMemo(() => withMentions(bots, onMention), [bots, onMention]);
   const anchors = useMemo(() => releaseAnchors(messages, bots), [messages, bots]);
-  /** The app's card after a row holding a bot's newest save or release. */
+  const opens = useMemo(() => pageButtons(rows, turnPages(messages, bots, working)), [rows, messages, bots, working]);
+  /** The app's own parts after a row: the pages its turn changed, then the card for a bot's newest save or release. */
   const after = (row: Row) => {
+    const pages = opens.get(row.key);
     const parts = row.kind === "work" ? row.parts.map((part) => part.id) : row.kind === "builder" ? row.blocks.filter((block) => block.kind === "card").map((block) => block.key) : [];
-    return parts.flatMap((id) => {
-      const anchor = anchors.get(id);
-      const bot = anchor && bots.find((candidate) => candidate.id === anchor.bot);
-      return anchor && bot ? [<ReleaseCard key={`release-${id}`} bot={bot} anchor={anchor} />] : [];
-    });
+    return [
+      ...(pages ? [<OpenPages key={`pages-${row.key}`} buttons={pages} working={working} onOpen={onOpenPage} />] : []),
+      ...parts.flatMap((id) => {
+        const anchor = anchors.get(id);
+        const bot = anchor && bots.find((candidate) => candidate.id === anchor.bot);
+        return anchor && bot ? [<ReleaseCard key={`release-${id}`} bot={bot} anchor={anchor} />] : [];
+      }),
+    ];
   };
   const view = (row: Row): ReactNode => {
     if (row.kind === "day")

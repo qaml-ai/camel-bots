@@ -182,6 +182,23 @@ describe("the mock camel-builder: one chat about all the person's bots", () => {
     expect(chat.getSnapshot().status).toBe("ready");
   });
 
+  it("changes a page's file too when asked about a dashboard (the page named, else the first), never for the Settings page a bot is given", async () => {
+    const { chat, state, tools, settle } = setup();
+    const files = () => tools().filter((part) => part.name === "edit" || part.name === "write").map((part) => part.args?.path);
+    state.openBot = "bot_mochi";
+    await chat.send("add a streak to the dashboard", { data: { viewing: "bot_mochi" } });
+    await settle();
+    expect(tools().map((part) => part.name)).toEqual(["read", "edit", "edit", "bot__check", "bot__preview", "bot__save"]);
+    expect(files()).toEqual(["/bot/bot.ts", "/bot/ui/index.tsx"]);
+    await chat.send("sort the Tickets page by age", { data: { viewing: "bot_mochi" } });
+    await settle();
+    expect(files()).toEqual(["/bot/bot.ts", "/bot/ui/tickets.tsx"]);
+    // penny has no page of its own: nothing under ui/ to change.
+    await chat.send("@penny add a page to the dashboard");
+    await settle();
+    expect(files()).toEqual(["/bot/bot.ts"]);
+  });
+
   it("asks for an approval as camelRun does before publishing, and publishes only once it's given", async () => {
     const { chat, release, tools, settle } = setup();
     await chat.send("@mochi publish it");

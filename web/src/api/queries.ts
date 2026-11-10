@@ -4,8 +4,12 @@ import { errorText } from "@/lib/errors";
 import { sendHelpRequest } from "@/lib/help";
 import { api } from "./index";
 import { ApiError, CAMEL_BOT, type Bot, type BotPatch, type CamelBotProfile, type DiscordApp, type Guild, type HelpRequest } from "./types";
+import { viewedAs, type PageAs } from "./pages";
 
 /** Server state: query keys and the hooks the screens use. */
+
+/** A preview looked at as someone else is kept apart in the cache. */
+const asKey = (as?: PageAs) => (viewedAs(as) ? [{ as }] : []);
 
 export const keys = {
   me: ["me"] as const,
@@ -14,6 +18,7 @@ export const keys = {
   bots: ["bots"] as const,
   bot: (id: string) => ["bots", id] as const,
   check: (id: string) => ["bots", id, "check"] as const,
+  files: (id: string) => ["bots", id, "files"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
   nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
   hello: (id: string) => ["bots", id, "hello"] as const,
@@ -35,8 +40,10 @@ export const keys = {
   /** Today's usage (GET /api/credits/today), per person: every key starting with it. */
   creditsToday: ["credits-today"] as const,
   previewSchedules: (id: string) => ["bots", id, "preview", "schedules"] as const,
-  pages: (id: string, guild: string | null, preview: boolean) => ["bots", id, "pages", guild, preview] as const,
-  page: (id: string, page: string, guild: string | null, preview: boolean) => ["bots", id, "pages", guild, preview, page] as const,
+  // `as` (the owner looking at their preview as its admin or member) is its own entry. It is an object so it can never
+  // be mistaken for a page's id, and the owner's own view keeps the key it always had.
+  pages: (id: string, guild: string | null, preview: boolean, as?: PageAs) => ["bots", id, "pages", guild, preview, ...asKey(as)] as const,
+  page: (id: string, page: string, guild: string | null, preview: boolean, as?: PageAs) => ["bots", id, "pages", guild, preview, page, ...asKey(as)] as const,
   /** Every data result of a bot's pages (a method call refetches them all). */
   pageData: (id: string) => ["bots", id, "page-data"] as const,
   previewServer: (id: string) => ["bots", id, "preview", "server"] as const,

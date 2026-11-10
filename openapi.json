@@ -2598,6 +2598,15 @@
               "type": "string"
             },
             "description": "true for isolated draft"
+          },
+          {
+            "name": "as",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With preview=true: owner (the default), admin or member, to see the draft with only a server admin's rights, or as the test server's member (Sam) would. It only narrows what the owner sees. 400 without preview=true or on another value"
           }
         ],
         "responses": {
@@ -2665,6 +2674,15 @@
               "type": "string"
             },
             "description": "true for isolated draft"
+          },
+          {
+            "name": "as",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "With preview=true: owner (the default), admin or member, as on the list"
           }
         ],
         "responses": {
@@ -5833,201 +5851,6 @@
   },
   "components": {
     "schemas": {
-      "PageDataInput": {
-        "type": "object",
-        "properties": {
-          "guild": {
-            "nullable": true,
-            "type": "string"
-          },
-          "preview": {
-            "type": "boolean"
-          },
-          "version": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "fetches": {
-            "maxItems": 30,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string",
-                  "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
-                },
-                "args": {
-                  "type": "object",
-                  "additionalProperties": {}
-                }
-              },
-              "required": [
-                "name",
-                "args"
-              ]
-            }
-          }
-        },
-        "required": [
-          "guild",
-          "preview",
-          "version",
-          "fetches"
-        ]
-      },
-      "PageCallInput": {
-        "type": "object",
-        "properties": {
-          "guild": {
-            "nullable": true,
-            "type": "string"
-          },
-          "preview": {
-            "type": "boolean"
-          },
-          "version": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9_-]{8,80}$"
-          },
-          "method": {
-            "type": "string",
-            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
-          },
-          "args": {
-            "type": "object",
-            "additionalProperties": {}
-          }
-        },
-        "required": [
-          "guild",
-          "preview",
-          "version",
-          "id",
-          "method",
-          "args"
-        ]
-      },
-      "PageSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "title": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "title"
-        ]
-      },
-      "PageView": {
-        "type": "object",
-        "properties": {
-          "tree": {},
-          "version": {
-            "type": "number"
-          },
-          "config": {
-            "type": "object",
-            "additionalProperties": {}
-          },
-          "warnings": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "imageHost": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "tree",
-          "version",
-          "config"
-        ]
-      },
-      "PageDataResult": {
-        "anyOf": [
-          {
-            "type": "object",
-            "properties": {
-              "ok": {
-                "type": "boolean",
-                "enum": [
-                  true
-                ]
-              },
-              "value": {}
-            },
-            "required": [
-              "ok",
-              "value"
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "ok": {
-                "type": "boolean",
-                "enum": [
-                  false
-                ]
-              },
-              "error": {
-                "type": "object",
-                "properties": {
-                  "status": {
-                    "type": "number"
-                  },
-                  "code": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "retryAfterMs": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "status",
-                  "code",
-                  "message"
-                ]
-              }
-            },
-            "required": [
-              "ok",
-              "error"
-            ]
-          }
-        ]
-      },
-      "PageCallResult": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "enum": [
-              true
-            ]
-          },
-          "result": {}
-        },
-        "required": [
-          "ok"
-        ]
-      },
       "Problem": {
         "type": "object",
         "properties": {
@@ -6996,6 +6819,13 @@
           },
           "joined": {
             "description": "With allChannels: its own Discord app joined the server (someone added the app with its invite link) where it had no channels, so it went into every channel there, as most Discord bots do. It hears them as allChannels does; channels picked there replace it",
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "other": {
+            "description": "Someone else added the bot there with its public link, so its owner has no owner's rights in that server (its pages answer them as they answer anyone there). Stays true when the owner later adds channels there themselves",
             "type": "boolean",
             "enum": [
               true
@@ -14795,6 +14625,236 @@
         },
         "required": [
           "reason"
+        ]
+      },
+      "PageDataInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "fetches": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "name",
+                "args"
+              ]
+            }
+          }
+        },
+        "required": [
+          "guild",
+          "preview",
+          "version",
+          "fetches"
+        ]
+      },
+      "PageCallInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,80}$"
+          },
+          "method": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "guild",
+          "preview",
+          "version",
+          "id",
+          "method",
+          "args"
+        ]
+      },
+      "PageSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "guildAdmin",
+              "member"
+            ],
+            "description": "Who the page is for: the bot's owner, its servers' admins, or their members"
+          },
+          "sourceHash": {
+            "type": "string",
+            "description": "The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes"
+          },
+          "generated": {
+            "description": "true on the Settings page made from the bot's settings, when its code has no page of its own",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "access",
+          "sourceHash"
+        ]
+      },
+      "PageView": {
+        "type": "object",
+        "properties": {
+          "tree": {},
+          "version": {
+            "type": "number"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "imageHost": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tree",
+          "version",
+          "config"
+        ]
+      },
+      "PageDataResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "value": {}
+            },
+            "required": [
+              "ok",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "status": {
+                    "type": "number"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "retryAfterMs": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "status",
+                  "code",
+                  "message"
+                ]
+              }
+            },
+            "required": [
+              "ok",
+              "error"
+            ]
+          }
+        ]
+      },
+      "PageCallResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "result": {}
+        },
+        "required": [
+          "ok"
         ]
       }
     }

@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { BotConfigView, ConfigPatch } from "@shared/bot-config";
 import type { meSchema as productionMeSchema } from "./fixtures/me-8654006";
 import type { components } from "./openapi.gen";
+import type { botPageSummarySchema, PageCallRequest, PageDataRequest } from "./pages";
 import type { Announcement, AnnouncementAction } from "@shared/announcements";
 import type { AppPage } from "@shared/app-start";
 import type {
@@ -72,6 +73,7 @@ export type Contract = [
   Check<Fits<S["BotConfig"], BotConfigView>>,
   Check<Fits<ConfigPatch, S["SetBotConfig"]>>,
   Check<Fits<S["ServerBots"], z.input<typeof serverBotsSchema>>>,
+  Check<Fits<S["PageSummary"], z.input<typeof botPageSummarySchema>>>,
   Check<Fits<S["BotSecret"], z.input<typeof botSecretSchema>>>,
   Check<Fits<S["BotSecrets"], z.input<typeof botSecretsSchema>>>,
   Check<Fits<{ value?: string; hosts?: string[]; inBody?: boolean }, S["SetBotSecret"]>>,
@@ -99,4 +101,6 @@ export type Contract = [
   Check<Fits<{ version: string }, S["AgreeToTerms"]>>,
   Check<Fits<{ page: AppPage }, S["AppBooted"]>>,
   Check<Fits<AppErrorReport, S["AppError"]>>,
+  Check<Fits<PageDataRequest, S["PageDataInput"]>>,
+  Check<Fits<PageCallRequest, S["PageCallInput"]>>,
 ];

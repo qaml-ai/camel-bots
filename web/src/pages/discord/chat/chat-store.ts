@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { type ChatDraft, prefill, setAside } from "@/lib/chat-draft";
-import type { BotRef } from "@/lib/current-bot";
+import { byRef, panelBot, type BotRef } from "@/lib/current-bot";
 
 /**
  * What the chat page keeps while the app is open, wherever the person goes in between: the message box and the drafts
@@ -23,9 +23,11 @@ export interface ChatUi {
   trying: boolean;
   /** A bot whose test channel opens its server picker once it shows (`/?copyServer=<bot id>`): it takes it then. */
   serverPicker: string | null;
+  /** A bot whose test panel was asked to show its dashboard on a page ("Open Leaderboard" under a reply): taken once, by the panel that shows then. */
+  dashboardAsk: { bot: string; page: string } | null;
 }
 
-let state: ChatUi = { draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null };
+let state: ChatUi = { draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null, dashboardAsk: null };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<ChatUi>) => {
   state = { ...state, ...patch };
@@ -42,6 +44,8 @@ export const chatUi = () => state;
 export const setDraftText = (text: string) => set({ draft: { ...state.draft, text } });
 export const setPinned = (id: string | null) => set({ pinned: id });
 export const setTrying = (trying: boolean) => set({ trying });
+/** Phones: whether the test channel is open over the chat. Only a change of that re-renders (not each key typed). */
+export const useTrying = () => useSyncExternalStore(subscribe, () => state.trying);
 /** The test panel shows this bot (the picker): it moves the pin there when one is pinned. */
 export const showBot = (id: string, since: string | null) => set(state.pinned ? { pinned: id } : { focus: { id, since } });
 /**
@@ -54,6 +58,29 @@ export const openServerPicker = (id: string, since: string | null) =>
 export const useServerPickerAsk = (id: string) => useSyncExternalStore(subscribe, () => state.serverPicker === id);
 /** The test channel took its picker's ask. */
 export const tookServerPicker = () => set({ serverPicker: null });
+
+/**
+ * Show a bot's test panel on its Dashboard side, on a page (over the chat on phones), as a button in the chat asks.
+ * The button's bot wins. A pin moves to it, and where another bot named in the message box would keep the panel
+ * (`panelBot` puts it before the bot the chat is about), the press pins the button's bot. The typed words stay.
+ */
+export const openDashboard = (bot: string, page: string, since: string | null, bots: readonly BotRef[]) => {
+  const held = byRef(bots, bot) === bot && panelBot({ bots, pinned: null, typing: state.draft.text, chat: bot }) !== bot;
+  set({ ...(state.pinned || held ? { pinned: bot } : { focus: { id: bot, since } }), trying: true, dashboardAsk: { bot, page } });
+};
+/** The ask a test panel waits for: only a change of it re-renders (not each key typed). */
+export const useDashboardAsk = () => useSyncExternalStore(subscribe, () => state.dashboardAsk);
+/**
+ * The panel that shows `bot` takes the ask, once: the page to open, when the ask is for its bot. An ask for another
+ * bot is dropped here. It is never kept for a panel that shows later.
+ */
+export function takeDashboardAsk(bot: string): string | null {
+  const ask = state.dashboardAsk;
+  if (!ask) return null;
+  set({ dashboardAsk: null });
+  return ask.bot === bot ? ask.page : null;
+}
+
 /** The message box takes focus (with the caret at the end) without glowing. */
 export const focusComposer = () => set({ cue: { tick: state.cue.tick + 1, caret: null, glow: false } });
 /** The message box gets `draft` (an announcement's Try it) and takes focus, the caret at the end, with Build's soft glow. */
@@ -105,5 +132,5 @@ export function takeRequest(bots: readonly BotRef[], since: string | null): stri
 
 /** For tests: start over. */
 export function resetChatUi() {
-  set({ draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null });
+  set({ draft: { text: "", kept: {} }, pinned: null, focus: null, cue: { tick: 0, caret: null, glow: false }, request: null, trying: false, serverPicker: null, dashboardAsk: null });
 }

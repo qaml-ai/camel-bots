@@ -21,7 +21,7 @@ import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type Con
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { mockSetMadeWith, mockPurchaseArrives } from "./made-with";
 import { CREDIT_OFFERS } from "@shared/paywall";
-import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
+import { answerTokenRequest, failNextAnswers, failNextSends, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe, mockMeResponse } from "./help";
 import { mockOps, onTeam } from "./ops";
@@ -32,6 +32,7 @@ import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 import { mockPages } from "./pages";
+import type { PageScope } from "../pages";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
@@ -147,6 +148,8 @@ const botsBack = () => {
  */
 const failing = /^fail(\d*)$/.exec(new URLSearchParams(window.location.search).get("mockAnswer") ?? "");
 if (failing) failNextAnswers(Number(failing[1] || 1));
+/** `?mockSend=fail` (this page load): the next message to camel-builder never starts, as when the app can't be reached. */
+if (new URLSearchParams(window.location.search).get("mockSend") === "fail") failNextSends(1);
 /**
  * `?mockChannels=gone|limited|empty` (this page load): a server's channels don't load the first time, because the app
  * was kicked from it (it shows Install again) or Discord rate limited it, or the server has no text channels.
@@ -162,12 +165,23 @@ function find(id: string): MockBot {
 }
 
 /** The mock enforces the same installed-server and management boundary as the page routes. */
-function pageViewer(id: string, scope: { guild: string | null; preview: boolean }): "owner" | "guildAdmin" {
-  if (scope.preview) { find(id); return "owner"; }
+function pageViewer(id: string, scope: PageScope): "owner" | "guildAdmin" | "member" {
+  // As the server does: `as` is for the owner's preview alone, where it only narrows what they see.
+  if (scope.as && !scope.preview) throw new ApiError(400, "invalid_request", "as only works with preview=true");
+  if (scope.preview) {
+    // As the server does: a preview is its test server's. No server asks for that one, and any other is refused.
+    const testServer = mockServerCopy.view(state, find(id)).copying?.guild ?? "100000000000000000";
+    if (scope.guild !== null && !/^\d{15,21}$/.test(scope.guild)) throw new ApiError(400, "invalid_request", "Choose a valid server for these settings");
+    if (scope.guild !== null && scope.guild !== testServer) throw new ApiError(404, "not_found", "The bot is not installed in that server");
+    return scope.as === "admin" ? "guildAdmin" : scope.as === "member" ? "member" : "owner";
+  }
   const guild = scope.guild;
   const own = state.bots.find(entry => entry.bot.id === id);
   if (own) {
-    if (!own.bot.bindings.some(binding => binding.guildId === guild)) throw new ApiError(404, "not_found", "This bot is not in that server");
+    const here = own.bot.bindings.filter(binding => binding.guildId === guild);
+    if (!here.length) throw new ApiError(404, "not_found", "This bot is not in that server");
+    // As the server does (GuildAccess.pageRights): in a server someone else added it to, its owner is anyone.
+    if (here.some(binding => binding.other)) throw new ApiError(403, "page_forbidden", "You no longer have access");
     return "owner";
   }
   if (!guild || !OTHER_BOTS[guild]?.some(bot => bot.id === id)) throw new ApiError(404, "not_found", "This bot is not in that server");
@@ -951,7 +965,7 @@ export const mockApi: Api = {
   },
   async botPages(id, scope) {
     await latency();
-    return mockPages.list(id, pageViewer(id, scope));
+    return mockPages.list(id, pageViewer(id, scope), scope.preview);
   },
   async botPage(id, page, scope) {
     await latency();

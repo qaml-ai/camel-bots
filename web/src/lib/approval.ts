@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import type { Bot, BotProfile } from "@/api/types";
-import { ALL_CHANNELS, allChannelsWarning, placeText } from "./binding";
+import { ALL_CHANNELS, allChannelsWarning, otherServers, otherServersText, ownBindings, placeText } from "./binding";
 import type { InputOutcome } from "./inputs";
 import { pictureWords, toolName } from "./steps";
 import { MAX_APPS } from "./app-setup";
@@ -96,10 +96,16 @@ function lookChanges(args: Record<string, unknown>, name: string, current: Appro
   return { words, images };
 }
 
-/** Where a live bot answers: "mochi in #dice-tower", "and 2 more channels". */
+/**
+ * Where a live bot answers: "mochi in #dice-tower", "and 2 more channels". Its own places only: in nothing but servers
+ * other people added it to with its public link, "mochi in 2 other servers".
+ */
 function where(bot: CardBot, name: string): string | null {
-  const [first, ...rest] = bot.bindings;
-  if (!first) return null;
+  const [first, ...rest] = ownBindings(bot.bindings);
+  if (!first) {
+    const others = otherServers(bot.bindings);
+    return others ? translateText("{value1} in {value2}{value3}", { value1: String(name), value2: otherServersText(others), value3: "" }) : null;
+  }
   return translateText("{value1} in {value2}{value3}", { value1: String(name), value2: String(placeText(first)), value3: String((rest.length ? translateText(" and {value1} more {value2}", { value1: String(rest.length), value2: String((rest.length === 1 ? translateText("channel") : translateText("channels"))) }) : "")) });
 }
 

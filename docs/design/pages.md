@@ -72,10 +72,10 @@ it. A `bot.data(...)` that appears several times with the same args is fetched o
 
 - **Loading:** each component bound to data shows our skeleton (web/src/components/ui/skeleton.tsx). Data loads in
   parallel, and each component shows as soon as its own data arrives.
-- **Errors:** an inline "Couldn't load this. Try again" (our string, translated) with a Retry button. The owner also
-  sees the bot's error message and the run id, and can follow it to Activity. A failed method shows the same kind of
-  error as a toast and keeps the form's values. `403` shows "You no longer have access", and `409 version_changed`
-  shows "This page was updated. Reload".
+- **Errors:** an inline "Couldn't load this. Try again." (our string, translated) with a Retry button. The owner also
+  gets a closed "Details" under them: open, it shows the bot's error message and the run id, which they can follow to
+  Activity. A failed method shows the same kind of error as a toast and keeps the form's values. `403` shows "You no
+  longer have access", and `409 version_changed` shows "This page was updated. Reload".
 - **Empty:** a result of `[]` or `null` shows the `empty` text, or "Nothing here yet" by default.
 - **A missing field** (a DataRef path that is not in the result) renders as `—`. In a preview it also adds a builder
   warning.
@@ -314,7 +314,8 @@ the normal event limits.
 - **i18n.** Our own labels ("Retry", "Nothing here yet", "Reload", confirm dialog buttons) go through `t()` and all the
   `web/src/i18n/*.json` files (`check:i18n` enforces this). Bot strings are shown as written.
 - **API routes.** They go in src/api/api.ts next to `/api/bots/:id/config` (api.ts:1179):
-  - `GET  /api/bots/:id/pages?guild=&preview=` returns the list of pages this viewer can open, as `{id,title}`.
+  - `GET  /api/bots/:id/pages?guild=&preview=` returns the list of pages this viewer can open, as
+    `{id,title,access,sourceHash,generated?}` (the fields are described under the plan table below).
   - `GET  /api/bots/:id/pages/:page?guild=&preview=` returns the pruned tree, version and resolved config values.
   - `POST /api/bots/:id/pages/data` takes `{guild, preview, version, fetches:[{name,args}]}` (at most 30 per request)
     and returns results or errors per fetch.
@@ -323,13 +324,33 @@ the normal event limits.
   - Every route authorizes through `GuildAccess` (or ownership for `preview`). Managers use the same routes; they do
     not need the `/api/guilds/...` shape.
 - **How people reach a page.**
-  - Owner: a new **Page** tab on the bot page (web/src/pages/discord/bot/bot-page.tsx:200–218). It shows the first
-    page, with a server picker like `ConfigRow`'s and a page switcher when there are several pages. It has a
-    Live / Preview toggle.
+  - Owner: the **Dashboard** tab on the bot page (web/src/pages/discord/bot/page/page-tab.tsx; `?tab=page`, its first
+    name, still opens it). It lists the live pages, each with who it is for, and a page that is only in the draft as
+    "Not live yet". A row opens the page at full size, `/bots/:id/dashboard?page=` (dashboard-view.tsx), and with
+    `preview=true` the draft, under a bar with "View as" and Publish. A row sends no `server`: the full-size view opens
+    on the first of the owner's own servers, and its server menu puts `server=` in the address when another is picked.
+    Who the draft is looked at as is in the address too (`as=admin` or `as=member`, left out for the owner's own view),
+    so "Open full size" in the chat keeps it.
+    A server someone else added the bot to with its public link is in the owner's bindings too, marked `other: true`
+    by the bots list. Its pages refuse the owner there (403: in that server the owner is anyone), so the dashboards
+    never read it: the tab's live list, the full-size view and its server menu use the owner's own servers only, and a
+    `server=` that names such a server opens the first own one, like any unknown id. A bot that is only in other
+    people's servers lists its draft, says nothing about what is live, and has no server to open at full size.
   - Manager: Settings → Server settings → server → bot (web/src/pages/settings/servers-section.tsx:76). This shows
     the bot's pages instead of only `BotServerSettings`. A bot without `ui/` keeps today's view, which is the
     generated Settings page. `ServerBot.hasServerSettings` (guild-access.ts:18) becomes `hasPage`, so a bot with a page
     is listed even when it has no server fields.
+  - **Unsaved settings are never dropped by a press** (web/src/pages/discord/bot/page/unsaved-guard.tsx). While a
+    Settings block has unsaved changes, a press that would take them away does not happen, the way Discord's own
+    settings do it: the unsaved changes bar turns red and shakes once (no shake with reduced motion), and a hidden
+    alert line says "Save or reset your changes first." on every such press. After Save or Reset everything works
+    again. Held back at full size: another page, another server, "View as" and "Back to you", Edit and "Back to
+    chat". In the chat's window: the page tabs, "View as" and "Back to you", the channel side of the switch, the bot
+    picker when it shows another bot or takes the pin off, and on a phone the back arrow and whatever sends a message
+    for the person (the chat takes the window's place there). On any page: a `<Tabs>` tab, when the tab being left
+    holds the unsaved block. Not held back, on purpose: closing or reloading the browser tab, the browser's back,
+    "Open full size", and camel-builder changing the draft under an open page. The server settings screen keeps its
+    own way: its page select and its back button ask "Discard unsaved settings?".
 
 ## 5. Discord Activities
 
@@ -427,7 +448,7 @@ owner's steps are portal-only, because there is no API:
 
 We detect step 1 with no extra work: `syncAppCommands` already keeps the entry point and records its name
 (src/discord/commands.ts:418–437, `apps.setEntryPoint` apps.ts:1215, migration 045). We detect step 2 when the shell
-first loads with that client id. The bot page's Page tab shows this checklist with each step's status, and
+first loads with that client id. The bot page's Dashboard tab shows this checklist with each step's status, and
 camel-builder's `own-apps` guide links to it. We leave the own app's handler as Discord set it, the default
 `DISCORD_LAUNCH_ACTIVITY`, so it needs no interaction routing.
 
@@ -551,14 +572,14 @@ in Discord with /camel page.
 | P2 | `ui` export: prelude describe, `loadScript` validation, `PageEvent`, read-only host mode (port #677 `beginEvent readOnly` and host refusals), dedupe table in bot SQLite | — ∥ P1 |
 | P3 | `checkDraft` wiring: compile problems and warnings, `bot_versions.pages`, rollback copy | P1, P2 |
 | P4 | API routes (pages, page, data, call), `GuildAccess` authorization, guard with `limitHit`, preview vs live, `PAGES_ENABLED` | P3 |
-| P5 | Web renderer components and the owner Page tab with server picker and preview toggle, plus i18n | P1 (mock API) ∥ P4 |
+| P5 | Web renderer components and the owner Page tab with server picker and preview toggle, plus i18n. (The tab was replaced by the Dashboard tab and the full-size view, see "How people reach a page".) | P1 (mock API) ∥ P4 |
 | P6 | Server settings integration and `hasPage`; generated Settings page for bots without `ui/` | P5 |
 | P7 | SSE `changed` stream and client refetch coalescing | P4 ∥ P5 |
 | P8 | `preview_ui` for pages (port #677 browser worker, label steps, `as` personas) and the `pages` guide with the prompt line | P4, P5 |
 | A1 | Activity spike on the staging shared app: shell entry, mapping, `authorize`→`/activity/api/session`, instance verify; settles the unconfirmed points | Miguel step 1 ∥ P1–P3 |
 | A2 | Activity sessions, rights, `member` access, member pruning, events through the shell; optional proxy signatures | A1, P4, P7 |
 | A3 | Shared-app launch: `APP_HANDLER` entry point picker, `/camel page`, `{type:"page"}` button, `activity_launches` | A2, Miguel step 2 |
-| A4 | Own-app Activities: checklist on the Page tab, client-secret exchange, mapping detection, `own-apps` guide line | A2 |
+| A4 | Own-app Activities: checklist on the Dashboard tab, client-secret exchange, mapping detection, `own-apps` guide line | A2 |
 | I1 | Image proxy with allow-list | P5 (∥) |
 
 Run P1, P2, P5 (on mocks) and A1 at the same time. Then P3 → P4. P6, P7, P8 and I1 can then run in parallel. A2–A4 come
@@ -591,6 +612,18 @@ are plain arrays; a tree is `{tree, version, config, warnings?}`; a successful c
 server. A live request must choose an installed server. Preview versions are numeric fingerprints of the source and
 preview generation, rather than live release numbers. Errors use the existing API envelope; batch errors carry
 `status`, `code`, `message` and optional `retryAfterMs` individually.
+
+A list entry is `{id, title, access, sourceHash, generated?}`: `access` is who the page is for (`member`, `guildAdmin`
+or `owner`), and `generated` marks the Settings page made from the bot's settings. `sourceHash` is the page's change id,
+the same value as its tree's `sourceHash`, on the live routes and in the preview alike. It is new whenever the page's
+file changes, so one read of the list tells which pages changed, without opening each (the preview window's "unseen
+changes" dot compares it with what this browser last saw). It comes from the build the list already makes. It is the
+page's own file only: a change in `bot.ts` leaves it as it was, and the generated Settings page always has the same
+one. A preview takes no other server than its test
+server, so the web sends none. On the preview routes the owner may add `as=owner|admin|member`. `admin` is the owner
+themself with only a server admin's rights (the test server is theirs; Alex and Sam are plain members), and `member` is
+Sam (`previewPageViewer` in src/api/bots.ts, which `preview_ui`'s manager and member use too). It only shows less than
+the owner's own view, never more. A live request with `as`, or an unknown value, answers 400.
 
 The P4 request explicitly admits verified ordinary server members on web pages, extending §3's Activity-only member
 rule. They receive only `member` pages, nodes and handlers. Managers still need Manage Server and an installed bot;

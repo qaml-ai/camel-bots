@@ -50,4 +50,15 @@ describe("statusLine", () => {
     expect(statusLine(bot(), [])).toEqual({ text: "Live in #dice-tower", dot: "green", changes: null });
     expect(statusLine(bot({ app: pebble("ready"), status: "paused" }), []).text).toBe("Paused");
   });
+  it("names a place of its own, and counts each server other people added it to with its link as one more", () => {
+    const theirs = (guildId: string, channelId: string): Binding => ({ guildId, guildName: "Night Owls", channelId, channelName: "general", other: true });
+    // Someone else's server comes first in its list (its id sorts lower), with two channels there: one server more.
+    const owls = [theirs("890000000000000001", "890000000000000002"), theirs("890000000000000001", "890000000000000003")];
+    const tea = theirs("880000000000000001", "880000000000000002");
+    expect(statusLine(bot({ bindings: [...owls, channel("dice-tower")] }))).toEqual({ text: "Live in #dice-tower +1", dot: "green", changes: null });
+    expect(statusLine(bot({ bindings: [tea, ...owls, channel("dice-tower"), channel("general")] })).text).toBe("Live in #dice-tower +3");
+    // In other people's servers only: there is no place of its own to name.
+    expect(statusLine(bot({ bindings: [owls[0]] }))).toEqual({ text: "Live in 1 other server", dot: "green", changes: null });
+    expect(statusLine(bot({ bindings: [tea, ...owls] })).text).toBe("Live in 2 other servers");
+  });
 });

@@ -1,4 +1,4 @@
-import { prunePage, type PageTree, type PageViewer } from "@shared/pages";
+import { isPageNode, prunePage, type PageNode, type PageTree, type PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
@@ -6,9 +6,14 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
  * and the tickets), every other bot the generated one that shows only its Settings. The owner sees the whole tree.
+ * bot_mochi's draft has one page more (Game night), which no server has yet and which only its owner opens.
  *
  * Live and preview keep separate data, as the server's do. `?pagesFail=top` (or `week`, a comma list) makes those
  * data fail the way a throwing handler does, and `?pagesFail=*` every one, for the error states.
+ *
+ * `?pagesDraft=broken`: the draft has a problem, so the preview's list, pages and data answer 400 as the server's do.
+ * `?pagesDraft=gaps`: mochi's draft leaderboard changed (the list says so too: its `sourceHash` moved) and now shows a
+ * number and a table column its data has nothing for.
  */
 
 const ITEM_ACCESS = { data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin" }, methods: { resetWeek: "guildAdmin", close: "guildAdmin" } } as const;
@@ -45,13 +50,33 @@ const SETTINGS_ONLY: PageTree = {
   root: { t: "Page", p: { title: { lit: "Settings" } }, c: [{ t: "Settings" }] },
 };
 
-/** The pages a bot has. */
-function pagesOf(bot: string): Array<{ id: string; title: string; tree: PageTree }> {
+/**
+ * A page that is only in bot_mochi's draft: its preview has it, and no server does until the draft is published. It is
+ * the owner's own ("Only you"), so the draft looked at as a server admin differs from the owner's view of it.
+ */
+const GAME_NIGHT: PageTree = {
+  v: 1, id: "game-night", title: { lit: "Game night" }, access: "owner", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-game-night",
+  root: { t: "Page", p: { title: { lit: "Game night" }, access: { lit: "owner" } }, c: [{ t: "Text", p: {}, c: [{ lit: "Pick a night, and mochi posts the sign-up in your server." }] }] },
+};
+
+/** The pages a bot has: its live ones, or (`preview`) its draft's. */
+function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   return [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
+    ...(preview ? [{ id: "game-night", title: "Game night", tree: GAME_NIGHT }] : []),
   ];
+}
+
+/**
+ * The page file the mock camel-builder changes when it is asked about a bot's dashboard: the page `asked` names, else
+ * the first one. Only a page the bot wrote itself has a file: the Settings page a bot is given has none (null).
+ */
+export function mockPageFile(bot: string, asked = ""): string | null {
+  const own = pagesOf(bot, true).filter(({ tree }) => tree !== SETTINGS_ONLY);
+  const named = own.find(({ title }) => asked.toLowerCase().includes(title.toLowerCase())) ?? own[0];
+  return named ? `/bot/ui/${named.id}.tsx` : null;
 }
 
 /** The version a page's data and calls are for; a request for another is `409 version_changed`. */
@@ -63,6 +88,28 @@ function failing(name: string): boolean {
   if (!wanted) return false;
   return wanted === "*" || wanted.split(",").includes(name);
 }
+
+const draftIs = (state: "broken" | "gaps"): boolean => new URLSearchParams(globalThis.window?.location?.search ?? "").get("pagesDraft") === state;
+
+function checkDraft(preview: boolean) {
+  if (preview && draftIs("broken")) throw new ApiError(400, "invalid_request", "Fix the draft before opening its preview");
+}
+
+/** The leaderboard after a change to its file: one more number and one more column, neither in the bot's data. */
+function withGaps(page: PageTree): PageTree {
+  const tree = structuredClone(page);
+  const visit = (node: PageNode) => {
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
+    if (node.t === "Section" && node.c?.some(child => isPageNode(child) && child.t === "Stat")) node.c.push({ t: "Stat", p: { label: { lit: "Best streak" }, value: { data: 0, path: ["bestStreak"] } } });
+    const columns = node.t === "Table" ? node.p?.columns : undefined;
+    if (columns && "lit" in columns && Array.isArray(columns.lit)) columns.lit.push({ key: "nat20s", label: "Natural 20s" });
+  };
+  visit(tree.root);
+  return { ...tree, sourceHash: "mock-leaderboard-gaps" };
+}
+
+/** A page as a scope has it: the draft's leaderboard is the changed one under `?pagesDraft=gaps`. */
+const treeIn = (tree: PageTree, preview: boolean): PageTree => (preview && tree === LEADERBOARD_TREE && draftIs("gaps") ? withGaps(tree) : tree);
 
 function dataOf(book: Book, name: string, args: Record<string, unknown>): unknown {
   if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
@@ -87,20 +134,25 @@ function checkVersion(scope: PageScope, version: number) {
 }
 
 export const mockPages = {
-  list(bot: string, viewer: PageViewer = "owner"): BotPageSummary[] {
-    return pagesOf(bot).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS)).map(({ id, title }) => ({ id, title }));
+  list(bot: string, viewer: PageViewer = "owner", preview = false): BotPageSummary[] {
+    checkDraft(preview);
+    return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
+      .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
-    const found = pagesOf(bot).find(page => page.id === id);
-    if (!found) throw new ApiError(404, "not_found", "That page isn't here anymore.");
-    const tree = prunePage(found.tree, viewer, ITEM_ACCESS);
-    if (!tree) throw new ApiError(403, "forbidden", "You no longer have access");
+    checkDraft(scope.preview);
+    const found = pagesOf(bot, scope.preview).find(page => page.id === id);
+    // As the server does: a page this person may not open answers as one that isn't there.
+    const tree = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
+    if (!found || !tree) throw new ApiError(404, "not_found", "That page isn't here anymore.");
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
-      ...(scope.preview ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
+      // The checker's warning is about a page somebody wrote: the generated Settings page has none.
+      ...(scope.preview && found.tree !== SETTINGS_ONLY ? { warnings: ['ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)'] } : {}),
     };
   },
   data(request: PageDataRequest, viewer: PageViewer = "owner"): PageDataResult[] {
+    checkDraft(request.preview);
     checkVersion(request, request.version);
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
@@ -109,11 +161,15 @@ export const mockPages = {
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
+        // As the server does: what the bot's code said, and its run, go to the owner's own view. Anyone else (a server
+        // admin, a member, the owner looking as one) gets the plain sentence.
+        if (viewer !== "owner") return { ok: false, error: { status: e.status, code: e.code, message: e.code === "handler_error" ? "Couldn't load this. Try again." : e.message } };
         return { ok: false, error: { status: e.status, code: e.code, message: e.message, runId: "run_mock_7f3a" } };
       }
     });
   },
   call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
+    checkDraft(request.preview);
     checkVersion(request, request.version);
     if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);

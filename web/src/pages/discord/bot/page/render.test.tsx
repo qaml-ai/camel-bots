@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "@/api/mock/pages-trees";
 import type { PageNode } from "@shared/pages";
+import { axisStep } from "./chart";
 import { missingFields } from "./render";
 import { html, lit, ready, testHost, treeOf } from "./test-host";
 
@@ -44,9 +45,10 @@ describe("the two example pages", () => {
     expect(out).toContain("Median time to close");
     expect(out).toContain(">47m<");
     expect(out).toContain("Role &lt;i&gt;missing&lt;/i&gt;");
-    expect(out).toContain("3 hours ago");
+    // Who opened it and when are one line.
+    expect(out).toContain(">by @ada · 3 hours ago</p>");
     expect(out).toContain("Reason");
-    expect(out).toContain(">Close<");
+    expect(out).toContain(">Close ticket<");
     expect(out).toContain('data-settings="all"');
   });
 
@@ -91,10 +93,51 @@ describe("missing fields", () => {
 });
 
 describe("Section and Stat", () => {
-  it("lays out columns on md and above (one column on a phone)", () => {
+  it("lays out columns by the page's own width, never the window's", () => {
     const out = html({ tree: treeOf([node("Section", { title: lit("S"), description: lit("About"), columns: lit(3) }, [node("Text", {}, [lit("a")])])]) });
-    expect(out).toContain("md:grid-cols-3");
+    expect(out).toContain("dash-cols dash-cols-3");
     expect(out).toContain("About");
+    // No window breakpoints anywhere: they misfire in the chat's preview window.
+    const whole = html({ tree: LEADERBOARD_TREE, data: { 0: ready({ players: 5, total: 9, days: [{ day: "Mon", points: 1 }] }), 1: ready([{ user_id: "@mika", points: 1 }]) } });
+    for (const markup of [out, whole]) expect(markup).not.toMatch(/\b(sm|md|lg|xl|max-md):/);
+  });
+  it("puts Stats that follow each other in one row of tiles", () => {
+    const stat = (label: string) => node("Stat", { label: lit(label), value: lit(1) });
+    const four = html({ tree: treeOf([stat("a"), stat("b"), stat("c"), stat("d"), node("Text", {}, [lit("after")])]) });
+    expect(four.match(/class="dash-stats/g)).toHaveLength(1);
+    expect(four).toContain("dash-stats dash-stats-4");
+    expect(html({ tree: treeOf([node("Section", { columns: lit(3) }, [stat("a"), stat("b"), stat("c")])]) })).toContain("dash-stats dash-stats-3");
+  });
+  it("keeps one or two tiles the width of three across, so they never stretch over half the page each", () => {
+    const stat = (label: string) => node("Stat", { label: lit(label), value: lit(1) });
+    expect(html({ tree: treeOf([stat("a"), stat("b")]) })).toContain('class="dash-stats dash-stats-few"');
+    expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b")])]) })).toContain('class="dash-stats dash-stats-few"');
+    // A section that asks for two across and has more than two tiles gets two across.
+    expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b"), stat("c")])]) })).toContain('class="dash-stats"');
+  });
+  it("gives each line of a tile the app's own tip for when it is cut, never the browser's", () => {
+    const out = one(node("Stat", { label: lit("Median time to close"), value: data(0, "n"), format: lit("number"), hint: lit("over the last seven days") }), { 0: ready({ n: 1234 }) });
+    expect(out).not.toContain("title=");
+    for (const [line, text] of [["label", "Median time to close"], ["value", "1,234"], ["hint", "over the last seven days"]]) {
+      expect(out).toMatch(new RegExp(`<div (?=[^>]*data-slot="tooltip-trigger")[^>]*class="dash-stat-${line}"[^>]*>${text}</div>`));
+    }
+    // A tile with no hint has two lines, so two tips.
+    const two = one(node("Stat", { label: lit("Open"), value: lit(3) }));
+    expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(2);
+  });
+  it("draws a titled section as one card, with a table or list flush inside it", () => {
+    const out = html({ tree: treeOf([node("Section", { title: lit("Recent"), description: lit("Newest first") }, [
+      node("List", { of: lit([{ x: "one" }]) }, undefined, { row: node("Text", {}, [row("x")]) }),
+      node("Text", {}, [lit("after")]),
+    ])]) });
+    expect(out.match(/class="dash-card"/g)).toHaveLength(1);
+    expect(out).toContain('<h3 class="dash-card-title">Recent</h3>');
+    expect(out).toContain("Newest first");
+    expect(out).toContain('<div class="dash-card-body"><p');
+  });
+  it("gives a table, list or chart its own card when it stands by itself", () => {
+    const out = html({ tree: treeOf([node("List", { of: lit([{ x: "one" }]) }, undefined, { row: node("Text", {}, [row("x")]) })]) });
+    expect(out).toContain('<div class="dash-card"><ul class="dash-list">');
   });
   it("formats a Stat's value and shows its hint", () => {
     const out = one(node("Stat", { label: lit("Rate"), value: data(0, "r"), format: lit("percent"), hint: lit("last week") }), { 0: ready({ r: 0.256 }) });
@@ -112,6 +155,11 @@ describe("Table and List", () => {
     expect(out).toContain(">2,000<");
     expect(out).toContain(">1<");
     expect(out).toContain('scope="col"');
+    // More than two columns fold under 560px of page width. Two stay a table, with the row's number or without.
+    expect(out).toContain('class="dash-table"');
+    expect(one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) })).toContain('class="dash-table"');
+    const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
+    expect(one(node("Table", { of: data(0), columns: three }), { 0: ready([{ a: 1 }]) })).toContain("dash-table dash-table-fold");
   });
   it("shows a — for a cell whose key isn't in the row", () => {
     const out = one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) });
@@ -130,6 +178,29 @@ describe("Table and List", () => {
     const dflt = one(node("List", { of: data(0) }, undefined, { row: node("Text", {}, [row("n")]) }), { 0: ready(rows) });
     expect(dflt.match(/<li /g)).toHaveLength(50);
   });
+  it("loads as rows in the shape of its own: as many as its limit up to five, a shape at the right for each number column", () => {
+    const loading = (p: PageNode["p"]) => one(node("Table", { of: data(0), columns, ...p }));
+    const few = loading({ limit: lit(3), numbered: lit(true) });
+    expect(few).toContain('aria-busy="true"');
+    expect(few.match(/class="dash-skel-row"/g)).toHaveLength(3);
+    expect(few.match(/class="dash-skel-line"/g)).toHaveLength(3);
+    // The heading strip and each row: the row's number, and one shape at the right ("Who" is the one end column).
+    expect(few.match(/dash-skel dash-skel-rank/g)).toHaveLength(4);
+    expect(few.match(/class="dash-skel-end"/g)).toHaveLength(4);
+    expect(few).not.toContain("is-fold");
+    expect(loading({}).match(/class="dash-skel-row"/g)).toHaveLength(5);
+    // One that folds on a phone gets a line for each column there.
+    const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
+    const fold = one(node("Table", { of: data(0), columns: three, limit: lit(2) }));
+    expect(fold).toContain("dash-table-loading is-fold");
+    expect(fold.match(/class="dash-skel-cell"/g)).toHaveLength(6);
+  });
+  it("loads a tile with a small line under its number at its full height", () => {
+    const shapes = (p: PageNode["p"]) => one(node("Stat", { label: lit("L"), value: data(0, "x"), ...p })).match(/class="dash-skel"/g);
+    expect(shapes({})).toHaveLength(2);
+    expect(shapes({ hint: lit("this week") })).toHaveLength(3);
+    expect(shapes({ hint: data(0, "h") })).toHaveLength(3);
+  });
   it("adds one actions column from the row template", () => {
     const out = one(node("Table", { of: data(0), columns }, undefined, { row: node("Button", { action: lit("close"), label: lit("Close"), args: { args: { id: row("n") } } }) }), { 0: ready([{ n: 1 }]) });
     expect(out).toContain("Actions");
@@ -139,10 +210,15 @@ describe("Table and List", () => {
 
 describe("Chart", () => {
   const rows = ready([{ d: "Mon", a: 1, b: 4 }, { d: "Tue", a: 3, b: 2 }]);
-  it("draws one rect per bar and a legend for several series", () => {
+  it("draws one bar per value and a legend for several series", () => {
     const out = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]), label: lit("Both") }), { 0: rows });
-    expect(out.match(/<rect /g)).toHaveLength(4);
+    expect(out.match(/<path data-series/g)).toHaveLength(4);
     expect(out).toContain('aria-label="Both"');
+    expect(out).toContain("dash-chart-legend");
+  });
+  it("steps the side of a chart in round numbers that reach past the largest value", () => {
+    expect([96, 3, 0, 1234].map(max => axisStep(max, true))).toEqual([40, 1, 1, 500]);
+    expect(axisStep(0.25)).toBeCloseTo(0.1);
   });
   it("draws a line per series and uses at most 4 series", () => {
     const out = one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit(["a", "b", "a", "b", "a"]) }), { 0: rows });
@@ -151,6 +227,36 @@ describe("Chart", () => {
   it("shows the empty text with no points", () => {
     expect(one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("a"), empty: lit("No data") }), { 0: ready([]) })).toContain("No data");
     expect(one(node("Chart", { of: data(0), kind: lit("line"), x: lit("d"), y: lit("a") }), { 0: ready(null) })).toContain("Nothing here yet");
+  });
+  it("keeps its card and its heading with points, with none, while it loads and when it fails", () => {
+    const chart = node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit("a"), label: lit("Per day") });
+    const failed = { status: "error" as const, error: { status: 500, code: "handler_error", message: "boom" } };
+    for (const state of [{ 0: rows }, { 0: ready([]) }, undefined, { 0: failed }]) {
+      const out = one(chart, state);
+      expect(out.match(/class="dash-card"/g)).toHaveLength(1);
+      expect(out).toContain('<h3 class="dash-card-title">Per day</h3>');
+    }
+    // With no points and when it fails, what stands in is as tall as the chart.
+    expect(one(chart, { 0: ready([]) })).toContain('class="dash-empty is-chart"');
+    expect(one(chart, { 0: failed })).toContain('class="dash-empty is-error is-chart"');
+  });
+  it("makes room at the side for its longest number", () => {
+    const big = ready([{ d: "Mon", a: 1200, b: 4 }, { d: "Tue", a: 900, b: 2 }]);
+    const wide = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]), format: lit("number") }), { 0: big });
+    expect(wide).toContain(">1,200<");
+    // "1,200" is five characters of about 7px and 14px of air: 49px, where a short number keeps 36px. The names
+    // under the chart start where the plot does.
+    expect(wide).toContain('x1="49"');
+    expect(wide).toContain('style="margin-left:49px"');
+    const short = one(node("Chart", { of: data(0), kind: lit("bar"), x: lit("d"), y: lit(["a", "b"]) }), { 0: rows });
+    expect(short).toContain('x1="36"');
+    expect(short).toContain('style="margin-left:36px"');
+  });
+  it("marks a chart of single bars with room over each for its number, for screens with nothing to point with", () => {
+    const chart = (kind: string, y: unknown) => one(node("Chart", { of: data(0), kind: lit(kind), x: lit("d"), y: lit(y) }), { 0: rows });
+    expect(chart("bar", "a")).toContain('class="is-roomy"');
+    expect(chart("bar", ["a", "b"])).not.toContain("is-roomy");
+    expect(chart("line", "a")).not.toContain("is-roomy");
   });
 });
 
@@ -169,7 +275,10 @@ describe("Form and Button", () => {
     expect(out).toContain('type="checkbox"');
     expect(out).toContain("<textarea");
     expect(out).toContain('min="1"');
-    expect(out).toMatch(/<option value="2" selected|<option selected="" value="2"/);
+    // The select is the dashboard's own, never the computer's menu: closed, it shows the choice the page set, and its list isn't drawn until it opens.
+    expect(out).toContain(">Two<");
+    expect(out).not.toContain(">One<");
+    expect(out).not.toContain("<option");
     expect(out).toContain(">Send<");
   });
   it("labels the submit with our word when the page has none", () => {
@@ -227,17 +336,36 @@ describe("states", () => {
   const failed = (status: number, code: string, extra: Record<string, unknown> = {}) => ({ status: "error" as const, error: { status, code, message: "boom: TypeError at line 3", ...extra } });
   const out = (state: ReturnType<typeof failed>, owner = true) => one(node("Stat", { label: lit("L"), value: data(0, "x") }), { 0: state }, { isOwner: owner });
 
-  it("an inline error with Retry; the owner also sees what the bot said and the run id", () => {
+  // In place of a table the failed block is the tall kind; anything else gets the one-line kind.
+  const table = (owner: boolean) => one(node("Table", { of: data(0), columns: lit([{ key: "x", label: "X" }]) }), { 0: failed(500, "handler_error", { runId: "run_9" }) }, { isOwner: owner });
+  const CLOSED = /Try again\.<\/p>.*>Retry<\/button>.*<button[^>]*aria-expanded="false"[^>]*>Details</s;
+  const HIDDEN = /<p[^>]*\shidden=""[^>]*>boom: TypeError at line 3 · Run run_9<\/p>/;
+
+  it("an inline error with Retry; the owner also has what the bot said and the run id, behind a closed Details", () => {
     const o = out(failed(500, "handler_error", { runId: "run_9" }));
-    expect(o).toContain("Couldn&#x27;t load this. Try again");
+    expect(o).toContain("Couldn&#x27;t load this. Try again.");
     expect(o).toContain(">Retry<");
-    expect(o).toContain("boom: TypeError at line 3");
-    expect(o).toContain("Run run_9");
+    // "Details" comes after the sentence and Retry and starts closed: the line it opens is there once, hidden.
+    expect(o).toMatch(CLOSED);
+    expect(o).toMatch(HIDDEN);
+    expect(o.match(/boom/g)).toHaveLength(1);
   });
-  it("hides the bot's message and the run from anyone who isn't the owner", () => {
-    const o = out(failed(500, "handler_error", { runId: "run_9" }), false);
-    expect(o).not.toContain("boom");
-    expect(o).not.toContain("run_9");
+  it("the same in place of a table: the sentence, Retry, then the owner's closed Details", () => {
+    const o = table(true);
+    expect(o).toContain('class="dash-empty is-error"');
+    expect(o).toMatch(CLOSED);
+    expect(o).toMatch(HIDDEN);
+    expect(o.match(/boom/g)).toHaveLength(1);
+  });
+  it("no Details for anyone who isn't the owner: neither the bot's message nor the run", () => {
+    for (const o of [out(failed(500, "handler_error", { runId: "run_9" }), false), table(false)]) {
+      expect(o).toContain("Couldn&#x27;t load this. Try again.");
+      expect(o).toContain(">Retry<");
+      expect(o).not.toContain("Details");
+      expect(o).not.toContain("aria-expanded");
+      expect(o).not.toContain("boom");
+      expect(o).not.toContain("run_9");
+    }
   });
   it("403 says access is gone, with no retry", () => {
     const o = out(failed(403, "forbidden"));
@@ -253,7 +381,7 @@ describe("states", () => {
     expect(out(failed(429, "rate_limited", { retryAfterMs: 4200 }))).toContain("trying again in 5 s");
   });
   it("our words go through the catalog", () => {
-    expect(one(node("Table", { of: data(0), columns: lit([]) }), { 0: ready([]) }, { catalog: { "Nothing here yet": "Aún no hay nada aquí" } })).toContain("Aún no hay nada aquí");
+    expect(one(node("Table", { of: data(0), columns: lit([]) }), { 0: ready([]) }, { catalog: { "Nothing here yet.": "Aún no hay nada aquí" } })).toContain("Aún no hay nada aquí");
   });
 });
 

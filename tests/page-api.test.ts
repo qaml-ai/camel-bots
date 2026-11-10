@@ -190,6 +190,304 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
 
 });
 
+const viewSource = `export const manifest = { config: { greeting: { type: "text", label: "Greeting", default: "hi" } } };
+export const ui = {
+ data: {
+  everyone: { access: "member", async run() { return "for everyone"; } },
+  admin: { access: "guildAdmin", async run() { return "admin only"; } },
+  mine: { async run() { return "owner only"; } }
+ },
+ methods: {
+  join: { access: "member", async run(_, ctx, call) { return call; } },
+  manage: { access: "guildAdmin", async run(_, ctx, call) { return call; } },
+  own: { async run(_, ctx, call) { return call; } }
+ }
+}; export default { async message() {} };`;
+const viewPages = {
+  "ui/index.tsx": `import { Page, Text, Button, Section, Settings, bot } from "@camel/ui";
+export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Section><Text>{bot.data("admin")}</Text><Button action={bot.method("manage")} label="Manage"/><Settings/></Section><Text>{bot.data("mine")}</Text><Button action={bot.method("own")} label="Own"/><Button action={bot.method("join")} label="Join"/></Page>);`,
+  "ui/admins.tsx": `import { Page, Text, bot } from "@camel/ui";
+export default (<Page title="Admins" access="guildAdmin"><Text>{bot.data("admin")}</Text></Page>);`,
+  "ui/mine.tsx": `import { Page, Text, bot } from "@camel/ui";
+export default (<Page title="Mine"><Text>{bot.data("mine")}</Text></Page>);`,
+};
+
+test("HTTP pages: access on every summary, and the owner's preview as its admin or member", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+  const rest = await new FakeRest().start();
+  rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 2 });
+  const node = await createNode({ node: "page-view-as", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
+  await node.directory.upsertBot({ id: "pages", name: "pages", description: "Pages" });
+  await node.directory.bind("pages", G, ["200000000000000001"]);
+  await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Manager')", [U, M]);
+  await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
+  await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
+  let files: Record<string, string> = { "bot.ts": viewSource, ...viewPages };
+  const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
+  const build = await bots.bundle("pages", files);
+  assert.ok(build.ok);
+  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: build.pages });
+  await node.release("pages", version);
+  let who = U;
+  const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
+    discord: async () => [{ id: G, name: "Server", permissions: "32" }] };
+  const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: new GuildAccess({ db: node.db, auth: auth as any }) } as any);
+  const request = async (path: string, input?: unknown) => {
+    const res = (await api(new Request(`https://example.test/api/bots/pages/pages${path}`, input ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(input) } : {})))!;
+    return { status: res.status, value: await res.json() as any };
+  };
+  const accessOf = (pages: Array<{ id: string; access: string }>) => Object.fromEntries(pages.map(page => [page.id, page.access]));
+  const everyPage = { admins: "guildAdmin", index: "member", mine: "owner" };
+
+  // Every summary says who its page is for, live and in the preview; none of these is the generated page.
+  const live = await request(`?guild=${G}`);
+  assert.equal(live.status, 200, JSON.stringify(live));
+  assert.deepEqual(accessOf(live.value), everyPage);
+  assert.ok(live.value.every((page: object) => !("generated" in page)));
+  const mine = await request("?preview=true");
+  assert.deepEqual(accessOf(mine.value), everyPage);
+
+  // Without `as`, and as the owner, the preview is what it was.
+  assert.deepEqual((await request("?preview=true&as=owner")).value, mine.value);
+  const whole = await request("/index?preview=true");
+  assert.deepEqual((await request("/index?preview=true&as=owner")).value, whole.value);
+  for (const part of [/"mine"/, /"own"/, /"admin"/, /"manage"/, /Settings/]) assert.match(JSON.stringify(whole.value.tree), part);
+
+  // As the admin: no owner-only page, and no owner-only part of a page.
+  assert.deepEqual(accessOf((await request("?preview=true&as=admin")).value), { admins: "guildAdmin", index: "member" });
+  assert.equal((await request("/mine?preview=true&as=admin")).status, 404);
+  const asAdmin = await request("/index?preview=true&as=admin");
+  assert.equal(asAdmin.status, 200, JSON.stringify(asAdmin));
+  for (const part of [/"admin"/, /"manage"/, /Settings/, /"join"/]) assert.match(JSON.stringify(asAdmin.value.tree), part);
+  assert.doesNotMatch(JSON.stringify(asAdmin.value.tree), /"mine"|"own"/);
+
+  // As the member: no admin or owner page, and no admin-only part of a page.
+  assert.deepEqual(accessOf((await request("?preview=true&as=member")).value), { index: "member" });
+  for (const page of ["admins", "mine"]) assert.equal((await request(`/${page}?preview=true&as=member`)).status, 404);
+  const asMember = await request("/index?preview=true&as=member");
+  assert.equal(asMember.status, 200, JSON.stringify(asMember));
+  for (const part of [/"everyone"/, /"join"/]) assert.match(JSON.stringify(asMember.value.tree), part);
+  assert.doesNotMatch(JSON.stringify(asMember.value.tree), /"admin"|"manage"|"mine"|"own"|Settings|greeting/);
+  assert.equal(asMember.value.version, whole.value.version, "the draft is the same one, whoever looks");
+
+  // Data and methods run with the narrower rights: an admin's as the owner themself, a member's as the test server's Sam.
+  const previewed = (as: string | undefined, rest: object) => ({ preview: true, guild: null, version: whole.value.version, ...(as ? { as } : {}), ...rest });
+  const read = async (as: string | undefined, name: string) => (await request("/data", previewed(as, { fetches: [{ name, args: {} }] }))).value[0];
+  const call = (as: string | undefined, id: string, method: string) => request("/call", previewed(as, { id, method, args: {} }));
+  assert.equal((await read("member", "everyone")).value, "for everyone");
+  assert.equal((await read("member", "admin")).error.status, 403);
+  assert.equal((await read("member", "mine")).error.status, 403);
+  assert.equal((await read("admin", "admin")).value, "admin only");
+  assert.equal((await read("admin", "mine")).error.status, 403);
+  assert.equal((await read(undefined, "mine")).value, "owner only");
+  const joined = await call("member", "as-member-join", "join");
+  assert.equal(joined.status, 200, JSON.stringify(joined));
+  assert.deepEqual([joined.value.result.rights, joined.value.result.user.name, joined.value.result.preview], ["member", "Sam", true]);
+  assert.equal((await call("member", "as-member-manage", "manage")).status, 403);
+  assert.equal((await call("member", "as-member-own", "own")).status, 403);
+  const managed = await call("admin", "as-admin-manage", "manage");
+  assert.equal(managed.status, 200, JSON.stringify(managed));
+  assert.deepEqual([managed.value.result.rights, managed.value.result.user.id], ["manager", U]);
+  assert.equal((await call("admin", "as-admin-own", "own")).status, 403);
+  const owned = await call(undefined, "as-owner-own", "own");
+  assert.deepEqual([owned.value.result.rights, owned.value.result.user.id], ["owner", U]);
+
+  // Another value is a 400, in the query and in the body.
+  assert.equal((await request("?preview=true&as=visitor")).status, 400);
+  assert.equal((await request("/index?preview=true&as=")).status, 400);
+  assert.equal((await request("/data", previewed("visitor", { fetches: [{ name: "everyone", args: {} }] }))).status, 400);
+  assert.equal((await call("visitor", "as-visitor-join", "join")).status, 400);
+
+  // The live routes never take it, for the owner either.
+  assert.equal((await request(`?guild=${G}&as=member`)).status, 400);
+  assert.equal((await request(`/index?guild=${G}&as=admin`)).status, 400);
+  assert.equal((await request("/data", { guild: G, preview: false, version, as: "member", fetches: [{ name: "everyone", args: {} }] })).status, 400);
+  assert.equal((await request("/call", { guild: G, preview: false, version, as: "member", id: "as-live-join", method: "join", args: {} })).status, 400);
+
+  // Someone who isn't the owner is refused the preview as before, whatever `as` says. Their live view is their own.
+  who = M;
+  for (const as of ["owner", "admin", "member"]) {
+    assert.equal((await request(`?preview=true&as=${as}`)).status, 404);
+    assert.equal((await request(`/index?preview=true&as=${as}`)).status, 404);
+    assert.equal((await call(as, `as-${as}-stranger`, "join")).status, 404);
+    assert.equal((await read(as, "everyone")).error.status, 404);
+  }
+  assert.deepEqual(accessOf((await request(`?guild=${G}`)).value), { admins: "guildAdmin", index: "member" });
+  who = U;
+
+  // Every summary carries its page's change id: the one the page itself answers, whoever looks, live and in the preview.
+  const hashOf = (pages: Array<{ id: string; sourceHash: string }>) => Object.fromEntries(pages.map(page => [page.id, page.sourceHash]));
+  const hashes = hashOf(mine.value);
+  assert.equal(hashes.index, whole.value.tree.sourceHash);
+  assert.equal(new Set(Object.values(hashes)).size, 3, "each page has its own");
+  assert.deepEqual(hashOf(live.value), hashes, "the release is this draft");
+  assert.equal(hashOf((await request("?preview=true&as=member")).value).index, asMember.value.tree.sourceHash);
+  assert.equal(asMember.value.tree.sourceHash, hashes.index);
+  // It is new when the page's file changes, and only that page's.
+  files = { ...files, "ui/index.tsx": `${viewPages["ui/index.tsx"]}\n` };
+  const edited = hashOf((await request("?preview=true")).value);
+  assert.notEqual(edited.index, hashes.index);
+  assert.equal(edited.index, (await request("/index?preview=true")).value.tree.sourceHash);
+  assert.deepEqual({ ...edited, index: hashes.index }, hashes);
+  assert.deepEqual(hashOf((await request(`?guild=${G}`)).value), hashes, "the servers' pages are still the release's");
+
+  // A bot with no page of its own: the generated Settings page says so, in the draft and once released.
+  files = { "bot.ts": viewSource };
+  const generatedHash = (await request("/index?preview=true")).value.tree.sourceHash;
+  assert.notEqual(generatedHash, edited.index);
+  const settingsOnly = [{ id: "index", title: "Settings", access: "guildAdmin", sourceHash: generatedHash, generated: true }];
+  assert.deepEqual((await request("?preview=true")).value, settingsOnly);
+  assert.deepEqual((await request("?preview=true&as=admin")).value, settingsOnly);
+  assert.deepEqual((await request("?preview=true&as=member")).value, []);
+  const plain = await bots.bundle("pages", files);
+  assert.ok(plain.ok);
+  await node.release("pages", (await node.versions.create("pages", plain.script, plain.manifest, { pages: plain.pages })).version);
+  assert.deepEqual((await request(`?guild=${G}`)).value, settingsOnly);
+});
+
+const SAID = "ledger row 4217 is not a number";
+const saidSource = `export const manifest = { config: { greeting: { type: "text", label: "Greeting", default: "hi" } } };
+export const ui = {
+ data: {
+  everyone: { access: "member", async run() { return "for everyone"; } },
+  season: { access: "guildAdmin", async run() { return { name: "Season 4" }; } },
+  boom: { access: "member", async run() { throw new Error("${SAID}"); } }
+ },
+ methods: {
+  join: { access: "member", async run(_, ctx, call) { return call; } },
+  manage: { access: "guildAdmin", async run(_, ctx, call) { return call; } },
+  own: { async run(_, ctx, call) { return call; } },
+  explode: { access: "member", async run() { throw new Error("${SAID}"); } }
+ }
+}; export default { async message() {} };`;
+const saidPages = {
+  "ui/index.tsx": `import { Page, Text, Button, bot } from "@camel/ui";
+export default (<Page title="Everyone" access="member"><Text>{bot.data("everyone")}</Text><Button action={bot.method("own")} label="Own"/></Page>);`,
+  // For members, with a title read from data only an admin may read.
+  "ui/season.tsx": `import { Page, Text, bot } from "@camel/ui";
+export default (<Page title={bot.data("season").name} access="member"><Text>{bot.data("everyone")}</Text></Page>);`,
+};
+
+test("HTTP pages: what a handler said stays with the bot's people, and who may look at a preview as someone else", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+  const rest = await new FakeRest().start();
+  rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 2 });
+  const node = await createNode({ node: "page-said", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
+  // The owner, a person of the bot's server, an editor of the shared bot, and someone with no tie to it at all.
+  const C = "300000000000000003", STRANGER = "300000000000000004";
+  await node.directory.upsertBot({ id: "pages", name: "pages", description: "Pages" });
+  await node.directory.bind("pages", G, ["200000000000000001"]);
+  await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Manager'),($3,'Editor')", [U, M, C]);
+  await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
+  await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
+  const files = { "bot.ts": saidSource, ...saidPages };
+  const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
+  const build = await bots.bundle("pages", files);
+  assert.ok(build.ok);
+  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: build.pages });
+  await node.release("pages", version);
+  let who = U, manager = true;
+  const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
+    discord: async () => who === STRANGER ? [] : [{ id: G, name: "Server", permissions: manager ? "32" : "0" }] };
+  const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: new GuildAccess({ db: node.db, auth: auth as any }) } as any);
+  const request = async (path: string, input?: unknown) => {
+    const res = (await api(new Request(`https://example.test/api/bots/pages/pages${path}`, input ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(input) } : {})))!;
+    return { status: res.status, value: await res.json() as any };
+  };
+  const live = { guild: G, preview: false, version };
+  const draft = { guild: null, preview: true, version: (await request("/index?preview=true")).value.version as number };
+  const call = (scope: object, id: string, method: string) => request("/call", { ...scope, id, method, args: {} });
+
+  // A data handler and a method that throw. What the code said is for the people who work on the bot, looking as
+  // themselves. Anyone else gets the plain sentence, and nothing of what the code said anywhere in the answer.
+  const said = new RegExp(SAID), plain = "Couldn't load this. Try again.";
+  let presses = 0;
+  const failing = async (scope: object) => {
+    const read = await request("/data", { ...scope, fetches: [{ name: "boom", args: {} }] });
+    const pressed = await call(scope, `said-explode-${++presses}`, "explode");
+    assert.deepEqual([read.status, read.value[0]?.ok, pressed.status], [200, false, 400], JSON.stringify([read, pressed]));
+    return { messages: [read.value[0].error.message, pressed.value.error.message] as string[], whole: JSON.stringify([read.value, pressed.value]) };
+  };
+  const hidden = async (scope: object) => {
+    const answer = await failing(scope);
+    assert.deepEqual(answer.messages, [plain, plain]);
+    assert.doesNotMatch(answer.whole, said);
+  };
+  for (const scope of [live, draft]) for (const message of (await failing(scope)).messages) assert.match(message, said);
+  await hidden({ ...draft, as: "admin" });
+  await hidden({ ...draft, as: "member" });
+  who = M;
+  for (manager of [true, false]) await hidden(live);
+  manager = true;
+
+  // A member's list leaves out a page whose title is read from data they may not read: the whole page is pruned, so
+  // its title's handler never runs for them. An admin's list has it, with the title.
+  const titles = async (query: string) => Object.fromEntries(((await request(query)).value as Array<{ id: string; title: string }>).map(page => [page.id, page.title]));
+  const all = { index: "Everyone", season: "Season 4" };
+  assert.deepEqual(await titles(`?guild=${G}`), all);
+  manager = false;
+  assert.deepEqual(await titles(`?guild=${G}`), { index: "Everyone" });
+  assert.equal((await request(`/season?guild=${G}`)).status, 404);
+  manager = true; who = U;
+  assert.deepEqual(await titles("?preview=true&as=admin"), all);
+  assert.deepEqual(await titles("?preview=true&as=member"), { index: "Everyone" });
+
+  // Someone with no tie to the bot is refused its preview with `as` exactly as without it.
+  who = STRANGER;
+  const refused = await request("?preview=true");
+  assert.equal(refused.status, 404);
+  for (const as of ["owner", "admin", "member"]) {
+    assert.deepEqual(await request(`?preview=true&as=${as}`), refused);
+    assert.deepEqual(await request(`/index?preview=true&as=${as}`), refused);
+    assert.deepEqual(await call({ ...draft, as }, `stranger-join-${as}`, "join"), refused);
+    assert.equal((await request("/data", { ...draft, as, fetches: [{ name: "everyone", args: {} }] })).value[0].error.status, 404);
+  }
+
+  // A shared bot's editor works on the bot (`bots.worked`), so the preview is theirs to look at as an admin or as a
+  // member too, with those narrower rights. As themselves they have the owner's.
+  await node.db.query("insert into bot_shares(bot) values ('pages')");
+  await node.db.query("insert into bot_collaborators(bot,person) values ('pages',$1)", [C]);
+  who = C;
+  const asAdmin = await request("/index?preview=true&as=admin");
+  assert.equal(asAdmin.status, 200, JSON.stringify(asAdmin));
+  assert.doesNotMatch(JSON.stringify(asAdmin.value.tree), /"own"/);
+  assert.match(JSON.stringify((await request("/index?preview=true")).value.tree), /"own"/);
+  const managed = await call({ ...draft, as: "admin" }, "editor-admin-manage", "manage");
+  assert.deepEqual([managed.status, managed.value.result?.rights, managed.value.result?.user.id], [200, "manager", C], JSON.stringify(managed));
+  assert.equal((await call({ ...draft, as: "admin" }, "editor-admin-own", "own")).status, 403);
+  const joined = await call({ ...draft, as: "member" }, "editor-member-join", "join");
+  assert.deepEqual([joined.status, joined.value.result?.rights, joined.value.result?.user.name], [200, "member", "Sam"], JSON.stringify(joined));
+  assert.equal((await call({ ...draft, as: "member" }, "editor-member-manage", "manage")).status, 403);
+  assert.equal((await call(draft, "editor-own-own", "own")).value.result.rights, "owner");
+  for (const message of (await failing(draft)).messages) assert.match(message, said);
+  await hidden({ ...draft, as: "admin" });
+
+  // The owner loses the bot after reading its preview. A press as an admin is refused before anything is run...
+  who = U;
+  assert.equal((await request("/index?preview=true&as=admin")).status, 200);
+  await node.db.query("update app_bots set owner = $1 where bot = 'pages'", [M]);
+  assert.equal((await call({ ...draft, as: "admin" }, "lost-before-press", "manage")).status, 404);
+  await node.db.query("update app_bots set owner = $1 where bot = 'pages'", [U]);
+  // ...and one that was let in while they still had it is refused when its turn comes: the check there is on the
+  // person who pressed, not on the admin they looked as.
+  const authorize = node.dispatcher.authorizePage!;
+  node.dispatcher.authorizePage = async (event, waitMs) => {
+    await node.db.query("update app_bots set owner = $1 where bot = 'pages'", [M]);
+    return authorize(event, waitMs);
+  };
+  const late = await call({ ...draft, as: "admin" }, "lost-while-queued", "manage");
+  assert.deepEqual([late.status, late.value.error?.code], [403, "page_forbidden"], JSON.stringify(late));
+  node.dispatcher.authorizePage = authorize;
+});
+
 test("viewer guard has a 60 burst and 300/min refill, with separate bots and viewers", () => {
   const guard = new PageGuard();
   for (let i = 0; i < 60; i++) guard.take("b", "u", 1, 1000);

@@ -42,7 +42,9 @@ import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "page" | "channels" | "settings" | "editors";
+type Section = "activity" | "versions" | "dashboard" | "channels" | "settings" | "editors";
+/** The tab a link names. The Dashboard tab was called "page": links made then still open it. */
+const sectionOf = (tab: Section | "page"): Section => (tab === "page" ? "dashboard" : tab);
 /** Discord's small grey count, as beside a list's name. */
 const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-xs leading-4 font-bold text-dc-strong tabular-nums";
 
@@ -110,11 +112,18 @@ function Page({ bot }: { bot: Bot }) {
     void navigate({ to: "/", replace: true });
   }, [search.ask, bot.id, bot.name, navigate]);
   const [switching, setSwitching] = useState(false);
-  const [section, setSection] = useState<Section>(search.tab ?? "activity");
+  const [section, setSection] = useState<Section>(search.tab ? sectionOf(search.tab) : "activity");
   // A link to another tab followed while this page is open (`?tab=editors`) switches to it too.
   useEffect(() => {
-    if (search.tab) setSection(search.tab);
+    if (search.tab) setSection(sectionOf(search.tab));
   }, [search.tab]);
+  // A press on a tab that leaves the one the address names takes `tab` out of the address in the same step (no new
+  // history entry). Left in, a link to that tab again (Channels' "Show in Settings") would lead to the address the
+  // page is already at, and nothing would happen.
+  const press = (next: Section) => {
+    setSection(next);
+    if (search.tab && sectionOf(search.tab) !== next) void navigate({ search: (prev) => ({ ...prev, tab: undefined }), replace: true });
+  };
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
   // Only a shared bot has editors (the bot itself says whether it's shared), so an unshared bot's page asks nothing more.
   const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true, enabled: !!bot.sharing }).data?.collaborators.length ?? 0;
@@ -132,7 +141,7 @@ function Page({ bot }: { bot: Bot }) {
   const ringed = usage && usage.state !== "free" ? usage : null;
   // Versions only matter from the second one.
   const sections: Array<[Section, string]> = [
-    ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["page", "Page"], ["channels", "Channels"],
+    ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["dashboard", "Dashboard"], ["channels", "Channels"],
     ["settings", "Settings"], ["editors", "Editors"],
   ];
   const shown = sections.some(([id]) => id === section) ? section : "activity";
@@ -217,7 +226,7 @@ function Page({ bot }: { bot: Bot }) {
             </div>
           </div>
         ) : null}
-        <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
+        <Tabs value={shown} onValueChange={(value) => press(value as Section)} className="gap-4">
           {/* At their own size everywhere: on a phone the row scrolls sideways (TabsList). */}
           <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })}>
             {sections.map(([id, label]) => (
@@ -233,7 +242,7 @@ function Page({ bot }: { bot: Bot }) {
           <TabsContent value="versions">
             <VersionsPanel bot={bot} />
           </TabsContent>
-          <TabsContent value="page">
+          <TabsContent value="dashboard">
             <PageTab bot={bot} />
           </TabsContent>
           <TabsContent value="channels">

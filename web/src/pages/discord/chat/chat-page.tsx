@@ -21,10 +21,12 @@ import { splitPreviewNews } from "@/lib/preview-news";
 import { templateStartCard } from "@shared/template-starts";
 import { templateAnswers } from "@/lib/template-starts";
 import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
-import { buildInChat, openServerPicker, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
+import { buildInChat, openDashboard, openServerPicker, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { BoxBar } from "./announcement-bar";
 import { Composer } from "./composer";
+import { addPageStart } from "./dashboard-side";
 import { TestPanel } from "./test-panel";
+import { draftChanges } from "./turn-pages";
 import { useBuilderState, useUserChat } from "./use-user-chat";
 
 import {T, useI18n} from "@/i18n";
@@ -218,6 +220,18 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
       toast.error(errorText(error));
     }
   };
+  // A message the preview window sends for the person ("Ask camel-builder to fix"): it starts with the bot's mention,
+  // and keys pasted into what it quotes are hidden as in a message from the box. Its buttons are off until the chat is
+  // connected. A send that could not start is said by the button that sent it; a refused message shows in the chat.
+  const ask = async (text: string) => {
+    if (!chat) return;
+    sent.current++;
+    await chat.send(maskSecrets(text, { discordTokens: false }).text, { data: { viewing: panel?.id } });
+  };
+  // "Open Leaderboard" under a reply: the preview window, on its Dashboard side, on that page.
+  const onOpenPage = useCallback((bot: string, page: string) => openDashboard(bot, page, newest, list), [newest, list]);
+  // How often camel-builder has changed the panel's bot so far: what tells its dashboard to read the pages again.
+  const changes = useMemo(() => draftChanges(messages, list, panel?.id), [messages, list, panel?.id]);
   // A message refused because camel-builder's free AI is used up. The chat client doesn't throw for it: it marks the
   // message failed, with the server's code. The paywall opens for it, and once credits arrive it can be sent again.
   const refused = me.credits ? (messages.findLast((message) => message.role === "user" && message.status === "failed" && message.error?.code === "free_ai_used")?.id ?? null) : null;
@@ -261,7 +275,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
           <h1 className="text-base font-semibold whitespace-nowrap text-dc-strong"><T source={"camel-builder"} /></h1>
           <span className="flex-1" />
           {panel ? (
-            <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[901px]:hidden">
+            <Button variant="grey" size="sm" aria-label={translateMessage("Try {value1} in its test channel", { value1: panel.name })} onClick={() => setTrying(true)} className="px-2.5 min-[900px]:hidden">
               <BotPicture {...faceOf(panel)} className="size-4 text-[16px]" />
                <T source={"Try"} /></Button>
           ) : null}
@@ -302,7 +316,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
                 ))}
               </div>
             ) : chat ? (
-              <ChatLog messages={messages} chat={chat} bots={list} me={me} onMention={onMention} />
+              <ChatLog messages={messages} chat={chat} bots={list} me={me} working={working} onMention={onMention} onOpenPage={onOpenPage} />
             ) : null}
             {snapshot.loaded
               ? waitingTeam.map((message) => <TeamMessage key={message.id} note={message} at={Date.parse(message.at)} />)
@@ -334,9 +348,11 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
           bots={list}
           me={me}
           pinned={ui.pinned === panel.id}
+          builder={{ send: ask, busy: working || !chat, working, changes }}
           onShow={(id) => showBot(id, newest)}
           onPin={setPinned}
           onBuild={() => buildInChat({ id: panel.id, name: panel.name })}
+          onAddPage={() => buildInChat({ id: panel.id, name: panel.name }, addPageStart(panel.name, t))}
           onBack={() => setTrying(false)}
           className={cn("flex-[1.15_1_0] border-l max-[900px]:hidden", ui.trying && "max-[900px]:fixed max-[900px]:inset-0 max-[900px]:z-50 max-[900px]:flex max-[900px]:border-l-0")}
         />

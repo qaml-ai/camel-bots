@@ -1,5 +1,6 @@
 import { beforeEach, expect, it } from "vitest";
-import { buildInChat, chatUi, openServerPicker, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeRequest, tookServerPicker } from "./chat-store";
+import { panelBot } from "@/lib/current-bot";
+import { buildInChat, chatUi, openDashboard, openServerPicker, resetChatUi, setDraftText, setPinned, showBot, startInChat, takeDashboardAsk, takeRequest, tookServerPicker } from "./chat-store";
 
 const bots = [
   { id: "m", name: "mochi" },
@@ -67,4 +68,59 @@ it("opens a bot's test channel with its server picker (/?copyServer), over the c
   setPinned("m");
   openServerPicker("q", "m4");
   expect(chatUi()).toMatchObject({ pinned: "q", focus: { id: "q", since: "m3" }, serverPicker: "q" });
+});
+
+it("opens a bot's test panel on a page of its dashboard (\"Open Leaderboard\"), over the chat on phones, once", () => {
+  openDashboard("q", "leaderboard", "m3", bots);
+  expect(chatUi()).toMatchObject({ focus: { id: "q", since: "m3" }, pinned: null, trying: true, dashboardAsk: { bot: "q", page: "leaderboard" } });
+  expect(takeDashboardAsk("q")).toBe("leaderboard");
+  expect(chatUi().dashboardAsk).toBeNull();
+  expect(takeDashboardAsk("q")).toBeNull();
+  // A pinned panel moves its pin there.
+  setPinned("m");
+  openDashboard("q", "tickets", "m4", bots);
+  expect(chatUi()).toMatchObject({ pinned: "q", focus: { id: "q", since: "m3" }, dashboardAsk: { bot: "q", page: "tickets" } });
+  // Starting over forgets it.
+  resetChatUi();
+  expect(chatUi().dashboardAsk).toBeNull();
+});
+
+/** The bot the panel shows, as the chat page works it out (the chat is about the bot last opened). */
+const shows = () => panelBot({ bots, pinned: chatUi().pinned, typing: chatUi().draft.text, chat: chatUi().focus?.id ?? null });
+
+it("the button's bot wins over another bot named in the message box: the press pins it, and the typed words stay", () => {
+  setDraftText("@mochi make it greet people");
+  expect(shows()).toBe("m");
+  openDashboard("q", "tickets", "m3", bots);
+  expect(shows()).toBe("q");
+  expect(chatUi()).toMatchObject({ pinned: "q", trying: true, draft: { text: "@mochi make it greet people" }, dashboardAsk: { bot: "q", page: "tickets" } });
+  // quizzy's panel takes the ask, once. Nothing is left in the store for later.
+  expect(takeDashboardAsk("q")).toBe("tickets");
+  expect(chatUi().dashboardAsk).toBeNull();
+  expect(takeDashboardAsk("q")).toBeNull();
+  expect(shows()).toBe("q");
+});
+
+it("pins nothing when the box names the button's own bot, or no bot", () => {
+  for (const typed of ["@quizzy add a leaderboard", "make it louder", ""]) {
+    resetChatUi();
+    setDraftText(typed);
+    openDashboard("q", "tickets", "m3", bots);
+    expect(chatUi(), typed).toMatchObject({ pinned: null, focus: { id: "q", since: "m3" }, dashboardAsk: { bot: "q", page: "tickets" } });
+    expect(shows(), typed).toBe("q");
+  }
+});
+
+it("never keeps an ask for later: a panel that shows another bot drops it", () => {
+  // A bot that left the list since its reply: no panel is its own, and no pin goes to it.
+  setDraftText("@mochi make it greet people");
+  openDashboard("gone", "tickets", "m3", bots);
+  expect(chatUi().pinned).toBeNull();
+  expect(shows()).toBe("m");
+  expect(takeDashboardAsk("m")).toBeNull();
+  expect(chatUi().dashboardAsk).toBeNull();
+  // An ask for quizzy that mochi's panel met first is gone when quizzy's panel shows.
+  openDashboard("q", "tickets", "m3", bots);
+  expect(takeDashboardAsk("m")).toBeNull();
+  expect(takeDashboardAsk("q")).toBeNull();
 });

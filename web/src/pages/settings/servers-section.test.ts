@@ -78,7 +78,9 @@ test("the view lists the servers they manage, the bots in one, and opens a bot's
   });
   expect(form).toContain("mochi in Dice Goblins");
   expect(form).toContain("Greeting");
-  expect(form).toContain("Override Greeting for this server");
+  // The dashboard's own rows: a row is this server's, and editing it is what changes it here. The old form's
+  // "Override … for this server" switch went with that form.
+  expect(form).toContain(`for="config-live-${DICE.id}-greeting"`);
   expect(form).not.toContain("Owner note");
   expect(form).not.toContain("Preview");
 });

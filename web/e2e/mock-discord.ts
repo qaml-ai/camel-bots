@@ -18,3 +18,22 @@ export async function authorize(discord: Page) {
   ]);
   expect(discord.isClosed()).toBe(true);
 }
+
+/**
+ * Does what opens a page of the app in a new tab, and gives that tab. The mock server lives in a tab's own storage,
+ * which a new tab does not get (a real sign-in is shared by every tab), so the new tab is handed this tab's before it
+ * loads.
+ */
+export async function inNewTab(page: Page, act: () => Promise<void>): Promise<Page> {
+  const kept = await page.evaluate(() => Object.fromEntries(["camel-bots:mock", "camel-bots:mock:fast"].map((key) => [key, window.sessionStorage.getItem(key)])));
+  await page.context().addInitScript((items: Record<string, string | null>) => {
+    try {
+      for (const [key, value] of Object.entries(items)) if (value !== null && window.sessionStorage.getItem(key) === null) window.sessionStorage.setItem(key, value);
+    } catch {
+      // The blank page a new tab starts on has no storage.
+    }
+  }, kept);
+  const popup = page.waitForEvent("popup");
+  await act();
+  return popup;
+}

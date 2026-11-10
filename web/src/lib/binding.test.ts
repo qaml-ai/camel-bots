@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import type { Binding } from "@/api/types";
 import { approvalWords } from "./approval";
-import { ALL_CHANNELS, allChannelsWarning, bindingKey, placeText } from "./binding";
+import { ALL_CHANNELS, allChannelsWarning, bindingKey, otherServers, otherServersText, ownBindings, placeText } from "./binding";
 import { statusLine } from "./status";
 
 const general: Binding = { guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "general", camelInstalled: true };
@@ -30,4 +30,17 @@ it("words add_all_channels and uninstall of every channel as approvals", () => {
     detail: "mod stops reading and answering in Dice Goblins. Its code and data stay; you can add it back any time.",
     tone: "danger",
   });
+});
+
+it("keeps a bot's own places apart from the servers other people added it to with its link", () => {
+  const theirs: Binding = { guildId: "x", guildName: "Night Owls", channelId: "x1", channelName: "general", other: true };
+  const theirsToo: Binding = { ...theirs, channelId: "x2", channelName: "bots" };
+  const far: Binding = { guildId: "y", guildName: "Tea Room", channelId: "y1", channelName: "general", other: true };
+  expect(ownBindings([theirs, general, theirsToo, everywhere])).toEqual([general, everywhere]);
+  expect(ownBindings([theirs, far])).toEqual([]);
+  // Two channels in one such server are one server.
+  expect(otherServers([theirs, general, theirsToo])).toBe(1);
+  expect(otherServers([theirs, theirsToo, far, general])).toBe(2);
+  expect(otherServers([general, everywhere])).toBe(0);
+  expect([otherServersText(1), otherServersText(3)]).toEqual(["1 other server", "3 other servers"]);
 });

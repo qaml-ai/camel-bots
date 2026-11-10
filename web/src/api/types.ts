@@ -517,6 +517,8 @@ export const bindingSchema = z.object({
   joined: z.literal(true).optional(),
   /** Camel's app is in its server (as camel last heard), whether or not the person manages that server; absent from older servers. */
   camelInstalled: z.boolean().optional(),
+  /** Someone else added it there with its public link: its owner has no owner's rights in that server, so the dashboards leave it out. An older API sends none. */
+  other: z.literal(true).optional(),
 });
 export type Binding = z.output<typeof bindingSchema>;
 
