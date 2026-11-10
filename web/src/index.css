@@ -904,8 +904,27 @@
   /* Forms: the label over its field, a switch at the right of its words. */
   .dash-form { display: flex; flex-direction: column; gap: 20px; min-width: 0; padding: 4px 16px 20px; }
   .dash-card.dash-form { padding-top: 16px; }
-  .dash-form-flat { gap: 12px; padding: 0; }
   .dash-form > .dash-btn { align-self: flex-start; }
+  /* On a page or in a card, no field runs wider than Discord's settings column. */
+  .dash-form:not(.dash-form-flat) > .dash-field { max-width: 660px; }
+  /* In a list row or a table cell: the fields and the button on one line, the button as tall as a field. They
+     line up at the top, so a line of red text under a field never moves the button. */
+  .dash-form-flat { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding: 0; }
+  .dash-form-flat > .dash-field { flex: 1 1 200px; max-width: 400px; }
+  .dash-form-flat > .dash-field-switch { flex: 0 0 auto; }
+  .dash-form-flat > .dash-btn { min-height: 40px; }
+  .dash-table-act > .dash-form-flat { justify-content: flex-end; }
+  /* A row's own words lead, so labels in it are small and quiet. With labels over the fields, the button and a
+     switch drop to the fields' line. One short field alone has no label to see: its words are inside it. */
+  .dash-form-flat .dash-label { margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
+  .dash-form-flat.has-labels > :is(.dash-btn, .dash-field-switch) { margin-top: 20px; }
+  .dash-field.is-alone > .dash-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A field that must be filled in has a red star after its label. What is wrong with a field is said under it. */
+  .dash-field.is-required > .dash-label::after { content: " *"; color: var(--dc-red-text); }
+  .dash-input[aria-invalid="true"], .dash-input[aria-invalid="true"]:focus { border-color: var(--destructive); }
+  .dash-error { margin-top: 4px; color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+  /* While a form's call runs, nothing in it fades. */
+  .dash-form[aria-busy="true"] :is(.dash-input, .dash-switch):disabled { opacity: 1; }
   .dash-field { min-width: 0; }
   .dash-label { display: block; margin-bottom: 8px; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
   .dash-input {
@@ -921,7 +940,7 @@
     font-size: 14px;
     line-height: 20px;
   }
-  .dash-input::placeholder { color: var(--dc-faint); opacity: 1; }
+  .dash-input::placeholder { color: var(--muted-foreground); opacity: 1; }
   .dash-input:focus { border-color: var(--brand); }
   .dash-input:disabled { opacity: 0.5; }
   textarea.dash-input { min-height: 88px; resize: vertical; }
@@ -1010,7 +1029,8 @@
   .dash-chart-legend li { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dash-chart-key { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 
-  /* The confirm window, over the dimmed page. The buttons sit in a darker strip, no line above it. */
+  /* The confirm window, over the dimmed page: one surface, the buttons at its right under the words. It opens
+     outside the page, so its phone rules go by the screen's width. */
   .dash-modal {
     position: fixed;
     top: 50%;
@@ -1027,10 +1047,15 @@
     background: var(--popover);
     box-shadow: 0 16px 48px rgb(0 0 0 / 60%);
   }
-  .dash-modal-body { padding: 24px; }
+  .dash-modal-body { padding: 24px 24px 0; }
   .dash-modal-title { color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; }
-  .dash-modal-text { margin-top: 8px; color: var(--dc-subtle); font-size: 16px; line-height: 22px; overflow-wrap: anywhere; }
-  .dash-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px; background: var(--card); }
+  .dash-modal-text { margin-top: 8px; color: var(--foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; }
+  .dash-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 24px; }
+  @media (max-width: 559.98px) {
+    /* A phone: the buttons stacked at full width, a thumb tall, the one that acts on top. */
+    .dash-modal-foot { flex-direction: column-reverse; align-items: stretch; }
+    .dash-modal-foot > * { min-height: 44px; }
+  }
 
   /* From 560px of room: tables unfold, controls take their desktop sizes, columns sit side by side. */
   @container dash (min-width: 560px) {

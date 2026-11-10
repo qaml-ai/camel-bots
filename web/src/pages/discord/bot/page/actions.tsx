@@ -40,14 +40,16 @@ function useAction(method: string) {
 
 /**
  * Our confirm window (`confirm="…"`): what the button does as the title, the bot's question as text under it, and
- * our buttons in the strip at the bottom. A control with no words of its own gets the question as the title.
+ * our buttons under that, on the same surface. A control with no words of its own gets the question as the title.
+ * It grows a little and fades in. On a phone its buttons stack at full width (index.css, by the screen's width,
+ * because the window opens outside the page).
  */
 function Confirm({ question, action, tone, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void }) {
   const { t } = usePageHost();
   return <AlertDialog open onOpenChange={open => { if (!open) onCancel(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className="bg-black/70" />
-      <AlertDialogPrimitive.Content className="dash-modal">
+      <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
         <div className="dash-modal-body">
           <AlertDialogPrimitive.Title className="dash-modal-title">{action || question}</AlertDialogPrimitive.Title>
           {action
@@ -55,20 +57,44 @@ function Confirm({ question, action, tone, onConfirm, onCancel }: { question: st
             : <AlertDialogPrimitive.Description className="sr-only">{t("Confirm")}</AlertDialogPrimitive.Description>}
         </div>
         <div className="dash-modal-foot">
-          <AlertDialogCancel variant="text-link" className="px-3">{t("Cancel")}</AlertDialogCancel>
-          <AlertDialogAction variant={tone === "danger" ? "danger" : "blurple"} onClick={onConfirm}>{action || t("Continue")}</AlertDialogAction>
+          <AlertDialogCancel variant="grey" className="min-w-24">{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogAction variant={tone === "danger" ? "danger" : "blurple"} className="min-w-24" onClick={onConfirm}>{action || t("Continue")}</AlertDialogAction>
         </div>
       </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   </AlertDialog>;
 }
 
-export function ActionButton({ method, label, args, confirm, tone }: { method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger" }) {
+/** Where a control sits (render.tsx): by itself on the page, in a section's card, or in a list row or table cell. */
+type Place = "page" | "card" | "row";
+
+/** On every dashboard button. A small one gets a phone's 16px sides under 560px of page room. */
+export const BTN = "dash-btn relative @max-[559.98px]/dash:px-4";
+
+/**
+ * A button's words. While its call runs they give way to a spinner: the button keeps its fill, its width and its
+ * name, so nothing beside it moves. The button is marked busy, not disabled, so it does not turn grey.
+ */
+function Words({ busy, children }: { busy: boolean; children: string }) {
+  return <>
+    <span className={busy ? "opacity-0" : undefined}>{children}</span>
+    {busy ? <span className="absolute inset-0 grid place-items-center" aria-hidden="true"><Loader2 className="animate-spin" /></span> : null}
+  </>;
+}
+
+/** A button's size goes by where it sits, never by its colour: 36px on a page or in a card, 32px in a row. */
+export function ActionButton({ method, label, args, confirm, tone, place = "page" }: { method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place }) {
   const action = useAction(method);
   const [asking, setAsking] = useState(false);
+  const click = () => {
+    if (action.busy) return;
+    if (confirm) setAsking(true);
+    else void action.run(args);
+  };
   return <>
-    <Button type="button" size={tone === "danger" ? "default" : "sm"} className="dash-btn self-start justify-self-start" variant={tone === "danger" ? "danger" : "grey"} disabled={action.busy} onClick={() => (confirm ? setAsking(true) : void action.run(args))}>
-      {action.busy ? <Loader2 className="animate-spin" aria-hidden /> : null}{label}
+    <Button type="button" size={place === "row" ? "sm" : "default"} variant={tone === "danger" ? "danger" : "grey"} className={cn(BTN, "self-start justify-self-start", action.busy && "pointer-events-none")}
+      aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
+      <Words busy={action.busy}>{label}</Words>
     </Button>
     {asking ? <Confirm question={confirm!} action={label} tone={tone} onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); void action.run(args); }} /> : null}
   </>;
@@ -109,14 +135,33 @@ export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<s
 }
 
 /**
- * `place` is where the form sits: by itself on the page it is its own card, in a section's card it lies flush, and
- * in a list row or table cell it is small and bare.
+ * What stops a field from being sent, in words for the person filling it in. Nothing: it can go. We say it under
+ * the field ourselves, so the browser's own bubble never shows. `unreadable`: the browser could not read what was
+ * typed into a number field as a number (it hands us an empty value then).
  */
-export function FormBlock({ node, at, props, place = "page" }: { node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: "page" | "card" | "row" }) {
+export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false): string | undefined {
+  if (field.type === "boolean") return undefined;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number");
+  if (text === "") return field.required ? t("This field is required") : undefined;
+  if (field.type !== "number") return undefined;
+  const number = Number(text);
+  if (field.min !== undefined && number < field.min) return t("Use {min} or more", { min: field.min });
+  if (field.max !== undefined && number > field.max) return t("Use {max} or less", { max: field.max });
+  return undefined;
+}
+
+/**
+ * `place` is where the form sits: by itself on the page it is its own card, in a section's card it lies flush, and
+ * in a list row or table cell it is bare, with its fields and its button on one line.
+ */
+export function FormBlock({ node, at, props, place = "page" }: { node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: Place }) {
   const { t } = usePageHost();
   const fields = fieldsOf(node, at);
   const initial = Object.fromEntries(fields.map(field => [field.name, field.initial]));
   const [values, setValues] = useState<Record<string, string | boolean>>(initial);
+  /** What is wrong with each field, by its name. Filled when the form is sent, cleared for a field as it changes. */
+  const [problems, setProblems] = useState<Record<string, string>>({});
   const [asking, setAsking] = useState(false);
   const method = typeof props.action === "string" ? props.action : "";
   const action = useAction(method);
@@ -127,16 +172,42 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     // The values stay if the call fails, so nothing typed is lost.
     if (await action.run(formArgs(fields, values, props.args))) setValues(initial);
   };
-  return <form className={cn("dash-form", place === "page" && "dash-card", place === "row" && "dash-form-flat")} onSubmit={event => { event.preventDefault(); if (confirm) setAsking(true); else void run(); }}>
-    {fields.map(field => {
+  // In a row, one short field says what it is inside itself, as a field in a Discord list row does. Its label stays
+  // for screen readers. Several fields in a row get small labels over them, and the button drops to their line.
+  const lone = place === "row" && fields.length === 1 ? fields[0] : undefined;
+  const alone = lone !== undefined && (lone.type === "number" || (lone.type === "text" && !lone.multiline));
+  const labelled = place === "row" && !alone && fields.some(field => field.type !== "boolean");
+  // We check the fields ourselves, before the confirm window, and say what is wrong under each one.
+  const send = () => {
+    if (action.busy) return;
+    const found: Record<string, string> = {};
+    for (const field of fields) {
+      const input = document.getElementById(`${base}-${field.name}`);
+      const problem = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput);
+      if (problem) found[field.name] = problem;
+    }
+    setProblems(found);
+    const first = fields.find(field => found[field.name]);
+    if (first) document.getElementById(`${base}-${first.name}`)?.focus();
+    else if (confirm) setAsking(true);
+    else void run();
+  };
+  return <form noValidate aria-busy={action.busy || undefined} className={cn("dash-form", place === "page" && "dash-card", place === "row" && "dash-form-flat", labelled && "has-labels")} onSubmit={event => { event.preventDefault(); send(); }}>
+    {fields.map((field, index) => {
       const id = `${base}-${field.name}`;
       const value = values[field.name] ?? field.initial;
-      const set = (next: string | boolean) => setValues(old => ({ ...old, [field.name]: next }));
+      const problem = problems[field.name], problemId = `${base}-problem-${index}`;
+      const set = (next: string | boolean) => {
+        setValues(old => ({ ...old, [field.name]: next }));
+        if (problem) setProblems(old => Object.fromEntries(Object.entries(old).filter(([name]) => name !== field.name)));
+      };
+      // While the call runs a field keeps its look and its place for the keyboard. It only stops taking changes.
+      const state = { required: field.required, readOnly: action.busy, "aria-invalid": problem ? true : undefined, "aria-describedby": problem ? problemId : undefined } as const;
       if (field.type === "boolean") return <label key={field.name} className="dash-field dash-field-switch">
         <span className="dash-label">{field.label}</span>
         <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} disabled={action.busy} onChange={event => set(event.target.checked)} />
       </label>;
-      return <div key={field.name} className="dash-field">
+      return <div key={field.name} className={cn("dash-field", field.required && "is-required", alone && "is-alone")}>
         <label className="dash-label" htmlFor={id}>{field.label}</label>
         {field.type === "select"
           ? <span className="dash-select">
@@ -146,13 +217,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
             <ChevronDown aria-hidden="true" />
           </span>
           : field.type === "text" && field.multiline
-            ? <textarea id={id} className="dash-input" rows={3} value={String(value)} required={field.required} disabled={action.busy} onChange={event => set(event.target.value)} />
+            ? <textarea id={id} className="dash-input" rows={3} value={String(value)} {...state} onChange={event => set(event.target.value)} />
             : <input id={id} className="dash-input" type={field.type === "number" ? "number" : "text"} step={field.type === "number" ? "any" : undefined} min={field.min} max={field.max}
-              value={String(value)} required={field.required} disabled={action.busy} onChange={event => set(event.target.value)} />}
+              placeholder={alone ? field.label : undefined} value={String(value)} {...state} onChange={event => set(event.target.value)} />}
+        {problem ? <p id={problemId} className="dash-error">{problem}</p> : null}
       </div>;
     })}
-    <Button type="submit" size="sm" variant="blurple" className="dash-btn" disabled={action.busy}>
-      {action.busy ? <Loader2 className="animate-spin" aria-hidden /> : null}{submitLabel}
+    <Button type="submit" size="default" variant="blurple" className={cn(BTN, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+      <Words busy={action.busy}>{submitLabel}</Words>
     </Button>
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); void run(); }} /> : null}
   </form>;

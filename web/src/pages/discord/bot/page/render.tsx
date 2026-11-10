@@ -4,7 +4,7 @@ import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ActionButton, FormBlock } from "./actions";
+import { ActionButton, BTN, FormBlock } from "./actions";
 import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
@@ -84,8 +84,10 @@ function DataError({ node, error, retry }: { node: PageNode; error: { status: nu
   const place = useContext(PlaceContext);
   const text = errorHeadline(error, t);
   const detail = host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
-  const again = isVersionChanged(error) && host.reload ? <Button type="button" size="sm" variant="grey" className="dash-btn" onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
-    : error.status === 403 ? null : <Button type="button" size="sm" variant="grey" className="dash-btn" onClick={retry}>{t("Retry")}</Button>;
+  // Sized by where it sits, like every dashboard button: 36px on a page or in a card, 32px in a row.
+  const size = place === "row" ? "sm" : "default";
+  const again = isVersionChanged(error) && host.reload ? <Button type="button" size={size} variant="grey" className={BTN} onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
+    : error.status === 403 ? null : <Button type="button" size={size} variant="grey" className={BTN} onClick={retry}>{t("Retry")}</Button>;
   // In place of a table, list or chart: the block's own space, as an empty one would have. Anything else: one line.
   if (place !== "row" && (node.t === "Table" || node.t === "List" || node.t === "Chart")) return carded(place, <div role="alert" className="dash-empty is-error">
     <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
@@ -241,7 +243,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Button": {
       if (typeof props.action !== "string") return null;
       return <ActionButton method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
-        confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} />;
+        confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} />;
     }
     case "Tabs": return <TabsBlock tabs={kidsOf(node).filter(child => child.t === "Tab")} scope={scope} at={at} />;
     case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
