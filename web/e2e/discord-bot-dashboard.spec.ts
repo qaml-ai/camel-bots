@@ -30,6 +30,20 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   await page.getByRole("tab", { name: "Manage" }).click();
   await expect(page.getByRole("button", { name: "Reset this week" })).toBeVisible();
   await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the bot's settings, as rows
+  // A switch is the size of Discord's own.
+  const enabled = page.getByRole("switch").first();
+  expect(await enabled.evaluate(el => [el.getBoundingClientRect().width, el.getBoundingClientRect().height])).toEqual([48, 24]);
+  // While Settings save, their fields are off, and none of them fades: not the switch, not a select.
+  const pale = await page.locator("fieldset.dash-settings-set").evaluate((set: HTMLFieldSetElement) => {
+    set.disabled = true;
+    const fields = [...set.querySelectorAll(".dash-switch, .dash-input")];
+    const seen = { fields: fields.length, selects: set.querySelectorAll("button.dash-select:disabled").length, pale: fields.filter(field => getComputedStyle(field).opacity !== "1").length };
+    set.disabled = false;
+    return seen;
+  });
+  expect(pale.fields).toBeGreaterThan(2);
+  expect(pale.selects).toBeGreaterThan(0);
+  expect(pale.pale).toBe(0);
   // What is live has no preview bar, and is only ever looked at as the owner.
   await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
   await expect(page.getByText("Test data. Only you see this.")).toHaveCount(0);
@@ -43,10 +57,21 @@ test("a danger button confirms first, then calls the method and the table refetc
   await page.getByRole("button", { name: "Reset this week" }).click();
   const dialog = page.getByRole("alertdialog");
   await expect(dialog).toContainText("Clear every score in this server?");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  // The window is Discord's: 400px wide, its two buttons one width, the keyboard on Cancel.
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  // Its width as laid out: the window is still growing in as this reads it.
+  const width = (control: Locator) => control.evaluate((el: HTMLElement) => el.offsetWidth);
+  expect(await width(dialog)).toBe(400);
+  expect(await width(cancel)).toBe(await width(dialog.getByRole("button", { name: "Reset this week" })));
+  await cancel.click();
+  await expect(dialog).toHaveCount(0);
+  // The cross at its top right does what Cancel does.
+  await page.getByRole("button", { name: "Reset this week" }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole("tab", { name: "This week" }).click();
-  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible(); // cancelled: nothing changed
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible(); // cancelled twice: nothing changed
   await page.getByRole("tab", { name: "Manage" }).click();
   await page.getByRole("button", { name: "Reset this week" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Reset this week" }).click();
@@ -60,8 +85,13 @@ test("the tickets page: a form with a confirm, and the list refetches without th
   await expect(page.getByText("Ban appeal")).toBeVisible();
   await expect(page.getByText("Role <i>missing</i> after verifying")).toBeVisible();
   await expect(page.getByRole("button", { name: "Close", exact: true })).toHaveCount(3);
+  // Who opened a ticket and when are one line.
+  await expect(page.getByText("by @mika · 25 minutes ago", { exact: true })).toBeVisible();
   await page.getByLabel("Reason").first().fill("Sorted out");
   await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  // Here the action's own name is "Close", so the window's cross is not a second "Close": it is named for what it
+  // does, like Cancel.
+  await expect(page.getByRole("alertdialog").getByRole("button", { name: "Cancel", exact: true })).toHaveCount(2);
   await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
   await expect(page.getByRole("button", { name: "Close", exact: true })).toHaveCount(2);
   await expect(page.getByText("Can't see the #rules channel")).toHaveCount(0);
@@ -169,7 +199,8 @@ test("View as: a member sees only the members' pages, an admin the admins' too, 
 
   await page.getByRole("button", { name: "View as you, the owner", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
-  await expect(bar).toHaveText(/Viewing as a server admin\. Pages only you see are hidden\./);
+  // mochi has no page that only its owner sees, so the bar doesn't say one is hidden.
+  await expect(bar).toHaveText(/Viewing as a server admin\. You see what a server admin sees\./);
   await expect(page.getByRole("button", { name: "View as a server admin", exact: true })).toContainText("Admin");
   await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
   await expect(inList(page, "Game night")).toBeVisible();
@@ -214,6 +245,10 @@ test("dark mode and keyboard: the controls reach focus and take Enter", async ({
   await expect(reset).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alertdialog")).toBeVisible();
+  // The keyboard starts on Cancel, with its ring.
+  const cancel = page.getByRole("alertdialog").getByRole("button", { name: "Cancel" });
+  await expect(cancel).toBeFocused();
+  expect((await focusRing(cancel))[0]).toBe("solid");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   // "View as" opens from the keyboard, and Enter picks.

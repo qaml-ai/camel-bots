@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, LogOut, Pencil, Shield } from "lucide-react";
 import { Dialog, DropdownMenu } from "radix-ui";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { isCut, Tip, TIP_ROOM, tipSide, type TipText } from "./tip";
 import { UnsavedBarRoom } from "./unsaved-bar";
 
 /** Who a page is for. Missing: not known yet, shown as a page for everyone. */
@@ -71,35 +72,6 @@ function Picture({ name, url, face, letters = 1, className }: { name: string; ur
 }
 const ServerIcon = ({ server }: { server: FrameServer }) => <Picture name={server.name} url={server.iconUrl} letters={2} className="dash-server-icon" />;
 
-/** What a tip says: a line, a smaller grey one under it, and the side it opens on (under, unless said). */
-type TipText = { main: string; sub?: string; side?: "top" | "right" };
-/** The look of the app's own tips (the rail's). A long name wraps inside 320px. */
-const TIP = "flex max-w-[min(320px,calc(100vw-16px))] flex-col rounded-md border border-input bg-popover px-3 py-[7px] text-left text-sm font-semibold break-words text-dc-strong shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
-/** Whether a name is cut short with "…" where it sits. */
-const isCut = (element: Element | null) => !!element && element.scrollWidth > element.clientWidth;
-
-/**
- * The app's own tip, in place of the browser's. `text` is asked as the pointer or the keyboard arrives, with the
- * element the tip is on, so a name shows in full only while it is cut short. Nothing to say: no tip.
- */
-function Tip({ text, children }: { text: (on: HTMLElement) => TipText | null; children: ReactElement }) {
-  const [tip, setTip] = useState<TipText | null>(null);
-  const has = useRef(false);
-  const ask = (on: HTMLElement) => { const next = text(on); has.current = next !== null; setTip(next); };
-  // The tip opens from a pointer's move and from focus. Stopping those here keeps it shut when there is nothing to
-  // say, and after a click that leaves focus behind (it is for the keyboard). Like the app's other plain tips, it
-  // closes as the pointer leaves, so it never sits over the next control.
-  return <Tooltip disableHoverableContent>
-    <TooltipTrigger asChild onPointerEnter={event => ask(event.currentTarget)} onPointerMove={event => { if (!has.current) event.preventDefault(); }}
-      onFocus={event => { ask(event.currentTarget); if (!has.current || !event.target.matches(":focus-visible")) event.preventDefault(); }}>
-      {children}
-    </TooltipTrigger>
-    <TooltipContent side={tip?.side ?? "bottom"} sideOffset={6} collisionPadding={8} arrow={false} className={TIP}>
-      {tip?.main}{tip?.sub ? <span className="text-xs font-normal text-muted-foreground">{tip.sub}</span> : null}
-    </TooltipContent>
-  </Tooltip>;
-}
-
 type Group = { key: string; heading: string | null; pages: readonly FramePage[] };
 
 /**
@@ -156,7 +128,7 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
   // A page's tip: its whole name while that is cut short, and "Admins only" where the shield stands for those words
   // (the side list has the heading). index.css says which side it opens on: beside a list row, under a tab.
   const pageTip = (item: FramePage, button: HTMLElement): TipText | null => {
-    const side = getComputedStyle(button).getPropertyValue("--dash-tip-side").trim() === "right" ? "right" : undefined;
+    const side = tipSide(button);
     const admins = button.querySelector(".dash-nav-shield")?.getClientRects().length ? t("Admins only") : undefined;
     if (isCut(button.querySelector(".dash-nav-title"))) return { main: item.title, sub: admins, side };
     return admins ? { main: admins, side } : null;
@@ -167,11 +139,14 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
       <div className="dash-top">
         <div className="dash-bot">
           <Picture name={bot.name} url={bot.avatarUrl} face={bot.face} />
-          <div className="dash-bot-id">
-            <Tip text={name => isCut(name) ? { main: bot.name } : null}><span className="dash-bot-name">{bot.name}</span></Tip>
-            <span className="dash-app-tag">{t("APP")}</span>
+          <div className="dash-bot-text">
+            <div className="dash-bot-id">
+              <Tip text={name => isCut(name) ? { main: bot.name, side: tipSide(name), past: name.closest(".dash-bot") } : null}><span className="dash-bot-name">{bot.name}</span></Tip>
+              <span className="dash-app-tag">{t("APP")}</span>
+            </div>
+            {/* In the side list only (index.css): a quiet second line, so the name has the whole first line. Narrow, Edit is in the viewer's sheet. */}
+            {onEdit ? <button type="button" className="dash-edit dash-focus" onClick={onEdit}>{t("Edit")}</button> : null}
           </div>
-          {onEdit ? <button type="button" className="dash-edit dash-focus" onClick={onEdit}><Pencil aria-hidden="true" />{t("Edit")}</button> : null}
         </div>
         <ServerControl servers={servers} server={server} onServer={onServer} />
         {viewer ? onEdit || onSignOut
@@ -198,7 +173,7 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
       {viewer ? <div className="dash-viewer">
         <Picture name={viewer.name} url={viewer.avatarUrl} />
         <div className="dash-viewer-id">
-          <div className="dash-viewer-name">{viewer.name}</div>
+          <Tip text={name => isCut(name) ? { main: viewer.name, side: "top" } : null}><div className="dash-viewer-name">{viewer.name}</div></Tip>
           {viewer.role ? <div className="dash-viewer-role">{viewer.role}</div> : null}
         </div>
         {/* The tip is on a wrapper, not the button, so a screen reader does not hear "Sign out" twice. */}
@@ -228,8 +203,16 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
   const current = servers.find(item => item.id === server) ?? (servers.length === 1 ? servers[0] : undefined);
   const pick = useRef<HTMLButtonElement>(null);
   const [align, setAlign] = useState<"start" | "end">("start");
-  // The server's whole name while it is cut short.
-  const whole = (on: HTMLElement): TipText | null => current && isCut(on.querySelector(".dash-server-name")) ? { main: current.name } : null;
+  // The server's whole name while it is cut short: beside the side list, under the top bar's button (index.css).
+  const whole = (on: HTMLElement): TipText | null => current && isCut(on.querySelector(".dash-server-name")) ? { main: current.name, side: tipSide(on) } : null;
+  // A cut name in the menu: its tip opens beside the menu, on the side with the room for it, so it covers no row.
+  // With room on neither side (a narrow window), over the row.
+  const rowTip = (item: FrameServer, name: HTMLElement): TipText | null => {
+    if (!isCut(name)) return null;
+    const menu = name.closest(".dash-menu"), box = menu?.getBoundingClientRect();
+    const side = !box ? "top" : window.innerWidth - box.right >= TIP_ROOM ? "right" : box.left >= TIP_ROOM ? "left" : "top";
+    return { main: item.name, side, past: menu };
+  };
   if (servers.length < 2 || !onServer) {
     if (!current) return null;
     return <div className="dash-server" role="group" aria-label={t("Server")}>
@@ -258,7 +241,8 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
           <DropdownMenu.RadioGroup value={current?.id ?? ""} onValueChange={onServer}>
             {servers.map(item => <DropdownMenu.RadioItem key={item.id} value={item.id} className="dash-menu-item">
               <ServerIcon server={item} />
-              <span className="dash-server-name">{item.name}</span>
+              {/* The tip is on the name, never the row: the row's highlight and focus are the menu's. */}
+              <Tip inMenu text={name => rowTip(item, name)}><span className="dash-server-name">{item.name}</span></Tip>
               <DropdownMenu.ItemIndicator asChild><Check aria-hidden="true" /></DropdownMenu.ItemIndicator>
             </DropdownMenu.RadioItem>)}
           </DropdownMenu.RadioGroup>

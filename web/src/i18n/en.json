@@ -3295,5 +3295,8 @@
   "The \"{column}\" column is empty. {bot} doesn't keep track of it yet.": "The \"{column}\" column is empty. {bot} doesn't keep track of it yet.",
   "The dashboard can't be shown. Fix this:": "The dashboard can't be shown. Fix this:",
   "The latest change has a problem. camel-builder can fix it.": "The latest change has a problem. camel-builder can fix it.",
-  "Things to fix": "Things to fix"
+  "Things to fix": "Things to fix",
+  "Viewing as a server admin. You see what a server admin sees.": "Viewing as a server admin. You see what a server admin sees.",
+  "Viewing as Sam, a member. Pages only you see are hidden.": "Viewing as Sam, a member. Pages only you see are hidden.",
+  "Viewing as Sam, a member. You see what a member sees.": "Viewing as Sam, a member. You see what a member sees."
 }

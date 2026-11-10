@@ -3,15 +3,17 @@ import { CircleAlert, Inbox, RefreshCw } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ActionButton, BTN, FormBlock } from "./actions";
 import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
+import { isCut, Tip } from "./tip";
 
 /**
  * The page renderer (docs/design/pages.md §4 and §7): one trusted component per node type, in a fixed switch. An
- * unknown type renders nothing and logs. Every bot string is a React text child or an alt/aria/title attribute: no
+ * unknown type renders nothing and logs. Every bot string is a React text child or an alt/aria attribute: no
  * HTML, no markdown, no links, and no `style` or `className` from the tree.
  *
  * The look is the dashboard block in index.css (`dash-*`). It lays out by the width the page has (a container),
@@ -34,8 +36,12 @@ const FLUSH: ReadonlySet<string> = new Set(["Table", "List", "Chart", "Form"]);
 const OWN_CARDS: ReadonlySet<string> = new Set(["Stat", "Section", "Tabs", "Settings"]);
 
 export function PageView({ host }: { host: PageHost }) {
-  return <PageHostProvider value={host}><NodeView node={host.tree.root} scope={null} /></PageHostProvider>;
+  // The tips' provider is the page's own, so they work wherever a page is drawn. They wait as long as the app's.
+  return <TooltipProvider delayDuration={300}><PageHostProvider value={host}><NodeView node={host.tree.root} scope={null} /></PageHostProvider></TooltipProvider>;
 }
+
+/** A tile's line in full, while it is cut short. */
+const whole = (main: string) => (line: HTMLElement) => isCut(line) ? { main } : null;
 
 function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
   const indexes = dataIndexes(node);
@@ -283,11 +289,12 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     }
     case "Stat": {
       const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
-      // Each line is cut with "…" when the tile is too narrow for it. Pointing at it shows the whole of it.
+      // Each line is cut with "…" when the tile is too narrow for it. Pointing at it then shows the whole of it, in
+      // the app's own tip.
       return <div className="dash-stat">
-        <div className="dash-stat-label" title={label || undefined}>{label}</div>
-        <div className="dash-stat-value" title={value}>{value}</div>
-        {hint ? <div className="dash-stat-hint" title={hint}>{hint}</div> : null}
+        <Tip text={whole(label)}><div className="dash-stat-label">{label}</div></Tip>
+        <Tip text={whole(value)}><div className="dash-stat-value">{value}</div></Tip>
+        {hint ? <Tip text={whole(hint)}><div className="dash-stat-hint">{hint}</div></Tip> : null}
       </div>;
     }
     case "Table": return <TableBlock node={node} props={props} />;

@@ -3295,5 +3295,8 @@
   "The \"{column}\" column is empty. {bot} doesn't keep track of it yet.": "「{column}」列は空です。{bot}はまだこれを記録していません。",
   "The dashboard can't be shown. Fix this:": "ダッシュボードを表示できません。次の問題を修正してください：",
   "The latest change has a problem. camel-builder can fix it.": "最新の変更に問題があります。camel-builderが修正できます。",
-  "Things to fix": "修正が必要な点"
+  "Things to fix": "修正が必要な点",
+  "Viewing as a server admin. You see what a server admin sees.": "サーバーの管理者として表示中です。サーバーの管理者と同じ内容が表示されます。",
+  "Viewing as Sam, a member. Pages only you see are hidden.": "Sam（メンバー）として表示中です。あなただけが見られるページは表示されません。",
+  "Viewing as Sam, a member. You see what a member sees.": "Sam（メンバー）として表示中です。メンバーと同じ内容が表示されます。"
 }

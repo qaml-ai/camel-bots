@@ -45,7 +45,8 @@ describe("the two example pages", () => {
     expect(out).toContain("Median time to close");
     expect(out).toContain(">47m<");
     expect(out).toContain("Role &lt;i&gt;missing&lt;/i&gt;");
-    expect(out).toContain("3 hours ago");
+    // Who opened it and when are one line.
+    expect(out).toContain(">by @ada · 3 hours ago</p>");
     expect(out).toContain("Reason");
     expect(out).toContain(">Close<");
     expect(out).toContain('data-settings="all"');
@@ -114,11 +115,15 @@ describe("Section and Stat", () => {
     // A section that asks for two across and has more than two tiles gets two across.
     expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b"), stat("c")])]) })).toContain('class="dash-stats"');
   });
-  it("keeps a tile's whole text for pointing at, since each line is cut when the tile is narrow", () => {
+  it("gives each line of a tile the app's own tip for when it is cut, never the browser's", () => {
     const out = one(node("Stat", { label: lit("Median time to close"), value: data(0, "n"), format: lit("number"), hint: lit("over the last seven days") }), { 0: ready({ n: 1234 }) });
-    expect(out).toContain('title="Median time to close"');
-    expect(out).toContain('title="1,234"');
-    expect(out).toContain('title="over the last seven days"');
+    expect(out).not.toContain("title=");
+    for (const [line, text] of [["label", "Median time to close"], ["value", "1,234"], ["hint", "over the last seven days"]]) {
+      expect(out).toMatch(new RegExp(`<div (?=[^>]*data-slot="tooltip-trigger")[^>]*class="dash-stat-${line}"[^>]*>${text}</div>`));
+    }
+    // A tile with no hint has two lines, so two tips.
+    const two = one(node("Stat", { label: lit("Open"), value: lit(3) }));
+    expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(2);
   });
   it("draws a titled section as one card, with a table or list flush inside it", () => {
     const out = html({ tree: treeOf([node("Section", { title: lit("Recent"), description: lit("Newest first") }, [

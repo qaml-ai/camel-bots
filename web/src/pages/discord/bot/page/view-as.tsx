@@ -15,7 +15,8 @@ import type { FramePerson } from "./frame";
  *
  * To use it somewhere: keep a `PageAs` in state ("owner" to start), give it to <ViewAs>, put it in the page scope
  * (`{ guild: null, preview: true, as }`) that the list (keys.pages, api.botPages), usePageView and <PageSurface> take,
- * give the frame `viewAsPerson(as, me, t)` as its `viewer`, and put <ViewingAsBar> above the frame with the same `me`.
+ * give the frame `viewAsPerson(as, me, t)` as its `viewer`, and put <ViewingAsBar> above the frame with the same `me`
+ * and what `hiddenFrom(as, the owner's own list)` says.
  */
 const SAM = { name: "Sam", tint: "#1baf7a" } as const;
 
@@ -66,13 +67,35 @@ export function ViewAs({ value, onChange, me, className }: { value: PageAs; onCh
   </DropdownMenu>;
 }
 
-/** The line that says the dashboard is shown with fewer rights, with the way back. Nothing while it's the owner's own view. */
-export function ViewingAsBar({ as, me, onBack }: { as: PageAs; me: Me; onBack: () => void }) {
+/** What the person looked as does not get, of the pages the owner has: the admins' pages, only the owner's own, or nothing. */
+export type Hidden = "admin" | "owner" | "none";
+
+/**
+ * `own` is the owner's own list, which has every page. A member gets none of the admins' pages or the owner's, an
+ * admin none of the owner's. With no list yet, nothing is said to be hidden.
+ */
+export function hiddenFrom(as: PageAs, own: ReadonlyArray<{ access?: "owner" | "guildAdmin" | "member" }> | undefined): Hidden {
+  if (as === "owner" || !own) return "none";
+  if (as === "member" && own.some(page => page.access === "guildAdmin")) return "admin";
+  return own.some(page => page.access === "owner") ? "owner" : "none";
+}
+
+/**
+ * The line that says the dashboard is shown with fewer rights, with the way back. Nothing while it's the owner's own
+ * view. It says pages are hidden only when some are (`hides`, from `hiddenFrom`).
+ */
+export function ViewingAsBar({ as, me, hides, onBack }: { as: PageAs; me: Me; hides: Hidden; onBack: () => void }) {
   const { t } = useI18n();
   if (as === "owner") return null;
+  const words = as === "member"
+    ? hides === "admin" ? t("Viewing as Sam, a member. Admin pages are hidden.")
+      : hides === "owner" ? t("Viewing as Sam, a member. Pages only you see are hidden.")
+        : t("Viewing as Sam, a member. You see what a member sees.")
+    : hides === "owner" ? t("Viewing as a server admin. Pages only you see are hidden.")
+      : t("Viewing as a server admin. You see what a server admin sees.");
   return <div role="status" className="flex min-h-9 flex-none items-center gap-2 bg-brand px-3 py-1 text-[13px] leading-[18px] font-medium text-white">
     <Face as={as} me={me} className="size-5 text-[20px] shadow-[0_0_0_2px_rgb(255_255_255/0.28)]" />
-    <span className="min-w-0 flex-1">{as === "member" ? t("Viewing as Sam, a member. Admin pages are hidden.") : t("Viewing as a server admin. Pages only you see are hidden.")}</span>
+    <span className="min-w-0 flex-1">{words}</span>
     <button type="button" className="h-7 flex-none rounded-md border border-white px-3 text-[13px] font-semibold whitespace-nowrap text-white outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white max-sm:h-10" onClick={onBack}>
       {t("Back to you")}
     </button>

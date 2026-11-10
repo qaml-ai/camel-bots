@@ -2,7 +2,7 @@ import { useId, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { isPageNode, resolveProps, type PageNode, type PageResolver } from "@shared/pages";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { DashSelect } from "./dash-select";
@@ -40,28 +40,38 @@ function useAction(method: string) {
 }
 
 /**
- * The dashboard's one confirm window: a title, a line of text under it, and two buttons under that, on the same
- * surface. With no `text`, `hidden` is what a screen reader hears under the title. The words are the caller's, already
- * translated. It grows a little and fades in. On a phone its buttons stack at full width (index.css, by the screen's
- * width, because the window opens outside the page).
+ * The dashboard's one confirm window, to the measure of Discord's own (index.css): a title, a cross at the top right,
+ * a line of text under the title, and under that two buttons of one width, the one that acts on the right. With no
+ * `text`, `hidden` is what a screen reader hears under the title. The words are the caller's, already translated. It
+ * grows a little and fades in. On a phone its buttons stack at full width (index.css, by the screen's width, because
+ * the window opens outside the page).
+ *
+ * The cross does what Cancel does. Its name is `close`, unless the action's own name is that same word (a page's
+ * "Close" for a ticket): two buttons with one name that do different things would be a trap, so there it is named
+ * `cancel`. It is the last thing in the window, so the keyboard still starts on Cancel.
  */
-export function ConfirmWindow({ title, text, hidden, action, cancel, tone, onConfirm, onCancel }: {
-  title: string; text?: string; hidden?: string; action: string; cancel: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void;
+export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone, onConfirm, onCancel }: {
+  title: string; text?: string; hidden?: string; action: string; cancel: string; close: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void;
 }) {
+  const sameWord = action.trim().toLowerCase() === close.trim().toLowerCase();
   return <AlertDialog open onOpenChange={open => { if (!open) onCancel(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className="bg-black/70" />
       <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
-        <div className="dash-modal-body">
-          <AlertDialogPrimitive.Title className="dash-modal-title">{title}</AlertDialogPrimitive.Title>
-          {text
-            ? <AlertDialogPrimitive.Description className="dash-modal-text">{text}</AlertDialogPrimitive.Description>
-            : <AlertDialogPrimitive.Description className="sr-only">{hidden}</AlertDialogPrimitive.Description>}
-        </div>
+        <AlertDialogPrimitive.Title className="dash-modal-title">{title}</AlertDialogPrimitive.Title>
+        {text
+          ? <AlertDialogPrimitive.Description className="dash-modal-text">{text}</AlertDialogPrimitive.Description>
+          : <AlertDialogPrimitive.Description className="sr-only">{hidden}</AlertDialogPrimitive.Description>}
+        {/* The buttons' look is the window's own (index.css), not the app's Button: its sizes are other ones. */}
         <div className="dash-modal-foot">
-          <AlertDialogCancel variant="grey" className="min-w-24">{cancel}</AlertDialogCancel>
-          <AlertDialogAction variant={tone === "danger" ? "danger" : "blurple"} className="min-w-24" onClick={onConfirm}>{action}</AlertDialogAction>
+          <AlertDialogPrimitive.Cancel className="dash-modal-btn dash-focus">{cancel}</AlertDialogPrimitive.Cancel>
+          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : "is-action")} onClick={onConfirm}>{action}</AlertDialogPrimitive.Action>
         </div>
+        {/* A plain button: a second Cancel of the dialog's would take the keyboard's first place from the real one. */}
+        <button type="button" className="dash-modal-close dash-focus" aria-label={sameWord ? cancel : close} onClick={onCancel}>
+          {/* Discord's cross: thin, 15px across. */}
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 1.5l13 13m0-13l-13 13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+        </button>
       </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   </AlertDialog>;
@@ -73,7 +83,7 @@ export function ConfirmWindow({ title, text, hidden, action, cancel, tone, onCon
  */
 function Confirm({ question, action, tone, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void }) {
   const { t } = usePageHost();
-  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Cancel")}
+  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Cancel")} close={t("Close")}
     tone={tone} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 

@@ -17,7 +17,7 @@ import { LoadError } from "../bot/page/page-tab";
 import { PageView } from "../bot/page/render";
 import { PageLoading, PageSettings } from "../bot/page/surface";
 import { usePageSource } from "../bot/page/use-page";
-import { ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
+import { hiddenFrom, ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
 import { tookDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
 import {
   brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords, ideaAsk, isGeneratedPage, keepSeen, keepSide,
@@ -233,6 +233,8 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
     /** Who the pages are looked at as, how they are asked for as that person, and whether their list is in yet. */
     as,
     viewAs: setAs,
+    /** What that person does not get, of the pages the owner has. The bar over the pages says so. */
+    hides: hiddenFrom(as, own.data),
     scope,
     settled,
     server: server.data,
@@ -511,7 +513,7 @@ export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { b
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {fixes.length ? <FixLine bot={bot} fixes={fixes} builder={builder} onSent={onSent} /> : null}
-      <ViewingAsBar as={as} me={me} onBack={() => dash.viewAs("owner")} />
+      <ViewingAsBar as={as} me={me} hides={dash.hides} onBack={() => dash.viewAs("owner")} />
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <DashboardFrame
           bot={{ name: bot.name, avatarUrl: face.picture, face }}

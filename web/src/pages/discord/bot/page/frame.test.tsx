@@ -64,8 +64,8 @@ describe("the page list", () => {
   it("leaves the browser's own tips out, for the app's", () => {
     const out = frame({ servers: SERVERS, server: "g2", onServer: () => {}, viewer: { name: "Illiana Reyes" }, onSignOut: () => {} });
     expect(out).not.toContain("title=");
-    // Every page, the bot's name, the server button and Sign out can show one.
-    expect(count(out, /data-slot="tooltip-trigger"/g)).toBe(PAGES.length + 3);
+    // Every page, the bot's name, the server button, the viewer's name and Sign out can show one.
+    expect(count(out, /data-slot="tooltip-trigger"/g)).toBe(PAGES.length + 4);
   });
   it("says when a page is only in the draft", () => {
     expect(frame()).not.toContain("Not live yet");
@@ -103,8 +103,11 @@ describe("what only some people get", () => {
     expect(frame({ viewer })).not.toContain("dash-edit");
     expect(frame({ viewer })).not.toContain(">Edit<");
     const out = frame({ viewer, onEdit: () => {} });
-    expect(out).toContain('class="dash-edit dash-focus"');
-    expect(out).toContain("Edit</button>");
+    // One quiet word on the line under the bot's name and its APP tag.
+    expect(out).toContain('class="dash-edit dash-focus">Edit</button>');
+    const text = out.slice(out.indexOf('class="dash-bot-text"'));
+    expect(text.indexOf("dash-app-tag")).toBeGreaterThan(0);
+    expect(text.indexOf("dash-edit")).toBeGreaterThan(text.indexOf("dash-app-tag"));
   });
   it("shows Sign out only when there is something for it to do", () => {
     expect(frame({ viewer })).not.toContain("Sign out");

@@ -14,7 +14,7 @@ import { DashboardFrame } from "./page/frame";
 import { LoadError, serversOf } from "./page/page-tab";
 import { PageLoading, PageSurface } from "./page/surface";
 import { usePageView } from "./page/use-page";
-import { ViewAs, ViewingAsBar, viewAsPerson } from "./page/view-as";
+import { hiddenFrom, ViewAs, ViewingAsBar, viewAsPerson } from "./page/view-as";
 
 /**
  * A bot's dashboard at full size, for its owner (/bots/$botId/dashboard): the frame and the open page fill the window.
@@ -73,6 +73,13 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
     enabled: comparedWith !== null, refetchOnWindowFocus: false, retry: false,
   });
 
+  // The owner's own list, while they look as someone else: it says what that person doesn't get. It is the list read
+  // as this opened, kept as it is: it is not asked for again (every read of the draft's pages builds the draft).
+  const own = useQuery({
+    queryKey: keys.pages(bot.id, null, true), queryFn: () => api.botPages(bot.id, { guild: null, preview: true }),
+    enabled: preview && as !== "owner", refetchOnWindowFocus: false, retry: false, staleTime: Infinity,
+  });
+
   const toChat = () => {
     buildInChat({ id: bot.id, name: bot.name });
     void navigate({ to: "/" });
@@ -82,7 +89,7 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
 
   return <div className="flex h-dvh flex-col bg-background">
     {preview ? <PreviewBar bot={bot} me={me} as={as} onAs={setAs} onBack={toChat} /> : null}
-    <ViewingAsBar as={as} me={me} onBack={() => setAs("owner")} />
+    <ViewingAsBar as={as} me={me} hides={hiddenFrom(as, own.data)} onBack={() => setAs("owner")} />
     {/* The frame gets the room that is left and scrolls inside it, whatever stands above. */}
     <div className="min-h-0 flex-1 overflow-auto">
       <DashboardFrame

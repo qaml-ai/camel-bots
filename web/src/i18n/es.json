@@ -3295,5 +3295,8 @@
   "The \"{column}\" column is empty. {bot} doesn't keep track of it yet.": "La columna «{column}» está vacía. {bot} aún no lo registra.",
   "The dashboard can't be shown. Fix this:": "No se puede mostrar el panel. Corrige esto:",
   "The latest change has a problem. camel-builder can fix it.": "El último cambio tiene un problema. camel-builder puede corregirlo.",
-  "Things to fix": "Cosas por corregir"
+  "Things to fix": "Cosas por corregir",
+  "Viewing as a server admin. You see what a server admin sees.": "Viendo como administrador del servidor. Ves lo que ve un administrador del servidor.",
+  "Viewing as Sam, a member. Pages only you see are hidden.": "Viendo como Sam, miembro. Las páginas que solo ves tú están ocultas.",
+  "Viewing as Sam, a member. You see what a member sees.": "Viendo como Sam, miembro. Ves lo que ve un miembro."
 }
