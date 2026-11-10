@@ -150,6 +150,54 @@ const CHOICES: Check = value => {
   return null;
 };
 
+/** What the page sends by itself with a list's own args: what a person typed, the page asked for and its size. */
+const SENT_NAMES: readonly string[] = ["q", "page", "limit"];
+/** The props that put controls on a Table or a List. Such a list keeps a fetch of its own. */
+const CONTROL_PROPS: readonly string[] = ["paged", "search", "filters"];
+const SEARCH_WORDS = "search is fixed words, in quotes: search=\"Search by name\". They are the box's grey hint.";
+const SEARCH_MOST = 60;
+const SEARCH: Check = value => {
+  if (typeof value !== "string") return SEARCH_WORDS;
+  if (!value.trim()) return "search needs its words: the box's grey hint, like search=\"Search by name\". For no search box, leave search out.";
+  if (value.length > SEARCH_MOST) return `search is the box's grey hint, 1 to ${SEARCH_MOST} characters; this is ${value.length}. Write a short one, like search="Search by name".`;
+  return null;
+};
+
+const FILTERS_LIST = "filters is a list like [{ name: \"kind\", label: \"Kind\", choices: [{ label: \"All\", value: \"all\" }, { label: \"Mine\", value: \"mine\" }] }]";
+const FILTERS_FIXED = `${FILTERS_LIST}, written out on the page. It can't come from data, config or the row.`;
+const FILTERS: Check = value => {
+  if (!Array.isArray(value) || !value.length) return FILTERS_LIST;
+  if (value.length > PAGE_LIMITS.filters) return `a list has ${PAGE_LIMITS.filters} filters at most; not ${value.length}. Take one out, or make two of them one filter.`;
+  const names = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "each filter is { name, label, choices }";
+    const extra = Object.keys(entry).find(key => key !== "name" && key !== "label" && key !== "choices");
+    if (extra) return `a filter is { name, label, choices }; not "${extra}"`;
+    const filter = entry as Record<string, PageLiteral>;
+    const name = filter.name;
+    if (name === undefined) return "each filter needs a name, like name: \"kind\". The data handler gets the pick under it.";
+    if (typeof name !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(name)) {
+      return `a filter's name is a plain name, like "kind": letters, digits and _ (up to 32, starting with a letter); not ${show(name)}`;
+    }
+    if (SENT_NAMES.includes(name)) return `a filter can't be named "${name}": the page sends q, page and limit itself. Give it another name, like "kind".`;
+    if (RESERVED.has(name)) return `a filter can't be named "${name}". Give it another name, like "kind".`;
+    if (names.has(name)) return `two filters are named "${name}"; give each its own name`;
+    names.add(name);
+    if (typeof filter.label !== "string" || !filter.label.trim()) return "a filter's label is text, in quotes, like \"Kind\"";
+    const choices = filter.choices;
+    if (!Array.isArray(choices)) return "a filter's choices is a list like [{ label: \"All\", value: \"all\" }, { label: \"Mine\", value: \"mine\" }]";
+    const problem = CHOICES(choices);
+    if (problem) return problem;
+    if (choices.length < 2) {
+      return `a filter has 2 to ${PAGE_LIMITS.filterChoices} choices; "${name}" has ${choices.length}. Write at least two, like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }], or take the filter out.`;
+    }
+    if (choices.length > PAGE_LIMITS.filterChoices) {
+      return `a filter has 2 to ${PAGE_LIMITS.filterChoices} choices; "${name}" has ${choices.length}. Keep the main ones, and let search find the rest.`;
+    }
+  }
+  return null;
+};
+
 const FIELD_LIST: Check = value => {
   if (!Array.isArray(value) || value.some(entry => typeof entry !== "string" || !entry)) return "fields is a list of config keys, in quotes, like [\"welcome\", \"channel\"]";
   return null;
@@ -202,11 +250,19 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       numbered: FLAG_RULE,
       empty: TEXT_RULE,
       limit: { form: "literal", check: integerOf("limit", 1, PAGE_LIMITS.rows) },
+      paged: { form: "bare", write: "<Table paged>", kit: true },
+      search: { form: "literal", fixed: SEARCH_WORDS, check: SEARCH, kit: true },
+      filters: { form: "literal", fixed: FILTERS_FIXED, check: FILTERS, kit: true },
     },
   },
   List: {
     children: "list",
-    props: { of: { form: "data", required: true }, empty: TEXT_RULE, limit: { form: "literal", check: integerOf("limit", 1, PAGE_LIMITS.rows) } },
+    props: {
+      of: { form: "data", required: true }, empty: TEXT_RULE, limit: { form: "literal", check: integerOf("limit", 1, PAGE_LIMITS.rows) },
+      paged: { form: "bare", write: "<List paged>", kit: true },
+      search: { form: "literal", fixed: SEARCH_WORDS, check: SEARCH, kit: true },
+      filters: { form: "literal", fixed: FILTERS_FIXED, check: FILTERS, kit: true },
+    },
   },
   Chart: {
     children: "none",
@@ -433,6 +489,8 @@ class Compiler {
   private usesKit = false;
   /** Where each part was written, for a problem found only once the parts around it are read. */
   private readonly where = new Map<PageNode, ts.Node>();
+  /** Set while a list with controls reads its `of`: that fetch is the list's own, merged with no other part's. */
+  private ownFetch = false;
 
   constructor(file: ts.SourceFile, context: PageContext, path: string) {
     this.file = file;
@@ -545,6 +603,7 @@ class Compiler {
     if (name === "style" || name === "className") return `<${component}> takes no ${name}: pages have no styling of their own (use tone, size, format, and Section's columns)`;
     if (name === "dangerouslySetInnerHTML") return `<${component}> takes no dangerouslySetInnerHTML: a page shows plain text only (a Text's children)`;
     if (ADDRESS_PROPS.includes(name)) return NO_ADDRESS;
+    if (CONTROL_PROPS.includes(name)) return `${name} is for a Table or a List: <${component}> takes no ${name}. Put it on the Table or List that shows the rows.`;
     const props = Object.keys(RULES[component].props);
     return props.length ? `<${component}> takes ${props.join(", ")}; not "${name}"` : `<${component}> takes no props; not "${name}"`;
   }
@@ -566,6 +625,9 @@ class Compiler {
     if (parent === "Form" && name !== "Field") this.fail(opening, `Form holds only Field; <${name}> goes next to the Form`);
     if (KIT_PARTS.has(name)) this.usesKit = true;
     const rule = RULES[name];
+    // What a list with paged, search or filters shows changes as a person pages and types, so its fetch is its own.
+    const controlled = (name === "Table" || name === "List") && opening.attributes.properties.some(attribute =>
+      ts.isJsxAttribute(attribute) && ts.isIdentifier(attribute.name) && CONTROL_PROPS.includes(attribute.name.text));
     const props: Record<string, PageProp> = {};
     const at = new Map<string, ts.Node>();
     const given = new Set<string>();
@@ -578,7 +640,9 @@ class Compiler {
       given.add(propName);
       at.set(propName, attribute);
       // `when` goes on any part but the ones that always show, so it is read here and not in each part's rules.
+      this.ownFetch = controlled && propName === "of";
       props[propName] = spec ? this.readProp(name, propName, spec, attribute, rows) : this.readWhen(name, parent, attribute, rows);
+      this.ownFetch = false;
       if (!spec || spec.kit) this.usesKit = true;
     }
     for (const [propName, spec] of Object.entries(rule.props)) {
@@ -591,6 +655,7 @@ class Compiler {
     if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given);
     if (name === "Field") this.checkField(node, at, given);
     const of = this.dataRefOf(props.of);
+    if (controlled && of && (name === "Table" || name === "List")) this.checkControls(name, node, at, given, of);
     const rowSchema = of ? this.rowSchema(of) : undefined;
     if ((name === "Table" || name === "Chart" || name === "List") && of) this.warnUnchecked(name, of, at.get("of")!);
     this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth);
@@ -601,6 +666,77 @@ class Compiler {
     if (name === "Button") this.checkButton(opening, node, given);
     if (name === "Section") this.checkSection(opening, node, at, given, rows);
     return node;
+  }
+
+  /**
+   * A Table or List with `paged`, `search` or `filters`. The page sends `q`, `page`, `limit` and each filter's pick
+   * with the list's own args, so none of those names may be written in `bot.data(…)`, and the first state (each
+   * filter's first choice, page one, the rows on a page) is written into the list's fetch here. A tab opened before
+   * kit 2 then asks for page one with the right filter, and the handler never sees one of them missing.
+   */
+  private checkControls(name: "Table" | "List", node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, of: DataRef): void {
+    const where = at.get("of")!;
+    const paged = given.has("paged");
+    const data = this.meta[of.index]!.name;
+    if (paged && !(of.path.length === 1 && of.path[0] === "rows")) {
+      this.fail(where, `a paged ${name} reads .rows; return { rows, total } from the data handler, and end of with .rows, like of={bot.data("${data}").rows}`);
+    }
+    const filters: Array<{ name: string; first: PageLiteral }> = [];
+    const written = this.literalProp(node, "filters");
+    for (const entry of Array.isArray(written) ? written : []) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const filter = entry as Record<string, PageLiteral>;
+      const first = Array.isArray(filter.choices) ? filter.choices[0] : undefined;
+      if (typeof filter.name !== "string" || !first || typeof first !== "object" || Array.isArray(first)) continue;
+      filters.push({ name: filter.name, first: (first as Record<string, PageLiteral>).value ?? null });
+    }
+    const args = this.data[of.index]!.args;
+    for (const sent of SENT_NAMES) {
+      if (!Object.hasOwn(args, sent)) continue;
+      const value = args[sent]!;
+      if (sent === "limit" && paged) {
+        const rows = "lit" in value && typeof value.lit === "number" && Number.isInteger(value.lit) && value.lit >= 1 && value.lit <= PAGE_LIMITS.rows ? value.lit : 10;
+        this.fail(where, `The page sends limit itself. Write limit={${rows}} on the ${name}.`);
+      }
+      this.fail(where, `q, page and limit are names the page keeps for a ${name} with paged, search or filters. Take ${sent} out of bot.data's args, or give it another name.`);
+    }
+    for (const filter of filters) {
+      if (Object.hasOwn(args, filter.name)) {
+        this.fail(at.get("filters")!, `the filter "${filter.name}" is also written in bot.data's args, and the filter's pick is what the page sends. Take ${filter.name} out of the args, or give the filter another name.`);
+      }
+    }
+    const write = (key: string, value: PageLiteral) => { Object.defineProperty(args, key, { value: { lit: value }, enumerable: true, writable: true, configurable: true }); };
+    for (const filter of filters) write(filter.name, filter.first);
+    if (paged) {
+      const limit = this.literalProp(node, "limit");
+      const rows = typeof limit === "number" ? limit : PAGE_LIMITS.pageRows;
+      // Always written on a paged list, so the renderer and the fetch read one number.
+      if (!given.has("limit")) node.p!.limit = { lit: rows };
+      write("page", 1);
+      write("limit", rows);
+    }
+    // What the bot declares, when the compiler has it: the runtime refuses an arg its input doesn't list.
+    const declared = this.context.data && Object.hasOwn(this.context.data, data) ? this.context.data[data] : undefined;
+    const input = schemaOf(declared?.input);
+    if (input && input.type === "object") {
+      const listed = schemaOf(input.properties) ?? {};
+      const sends = [...(given.has("search") ? ["q"] : []), ...filters.map(filter => filter.name), ...(paged ? ["page", "limit"] : [])];
+      const missing = sends.filter(key => !Object.hasOwn(listed, key));
+      if (missing.length) {
+        this.warn(where, `bot.data("${data}")'s input doesn't list ${missing.join(", ")}, which this ${name} sends: the call would be refused. Add ${missing.length === 1 ? "it" : "them"} to the input's properties in ui.data, and leave ${missing.length === 1 ? "it" : "them"} out of required.`);
+      }
+    }
+    const fields = paged ? schemaOf(this.meta[of.index]!.output?.properties) : undefined;
+    if (fields) {
+      const rows = schemaOf(fields.rows);
+      if (rows && rows.type !== "array") {
+        this.warn(where, `a paged ${name} reads rows as a list: make rows { type: "array", items: {…} } in bot.data("${data}")'s output`);
+      }
+      const total = schemaOf(fields.total);
+      if (total && total.type !== "number" && total.type !== "integer") {
+        this.warn(where, `total is how many rows there are in all, a number: make total { type: "integer" } in bot.data("${data}")'s output`);
+      }
+    }
   }
 
   /** `fact` and `tone` on a Section: a fact is a title over one part, and a box with a tone holds words, links and buttons. */
@@ -910,13 +1046,14 @@ class Compiler {
       this.fail(call, `bot.data("${name}") isn't in ui.data (have: ${have.length ? have.join(", ") : "none"})`);
     }
     const key = `${name}\u0000${Object.keys(args).sort().map(argument => `${argument}=${canonical(args[argument]!)}`).join("\u0000")}`;
-    const found = this.indexes.get(key);
+    const own = this.ownFetch;
+    const found = own ? undefined : this.indexes.get(key);
     if (found !== undefined) return found;
     if (this.data.length >= PAGE_LIMITS.fetches) {
       this.fail(call, `a page fetches ${PAGE_LIMITS.fetches} data entries at most; the same name and args is fetched once, so reuse one or split the page`);
     }
     const index = this.data.length;
-    this.indexes.set(key, index);
+    if (!own) this.indexes.set(key, index);
     this.data.push({ name, args });
     this.meta.push({ name, output: this.context.data?.[name]?.output });
     this.checkDataPath(index, [], call);

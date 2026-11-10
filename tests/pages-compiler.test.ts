@@ -797,3 +797,190 @@ test("a fact is a Section with a title over one part: a Text, Tag, DiscordLink o
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
 });
+
+test("a Table or List with paged, search or filters keeps its own fetch, with the first state written in", () => {
+  const fixture = kit2("list-controls");
+  sameBytes("list-controls");
+  onlyKnownShapes(fixture.tree);
+  assert.equal(fixture.tree.kit, 2);
+  assert.deepEqual(fixture.warnings, []);
+  const [table, list, notes] = childrenOf(fixture.tree.root) as [PageNode, PageNode, PageNode];
+  // 5.2: the props where they were written, and the fetch with each filter's first choice, page one and the rows on a page.
+  assert.deepEqual(Object.keys(table.p!), ["of", "paged", "limit", "search", "filters", "columns", "empty"]);
+  assert.equal(JSON.stringify([table.p!.of, table.p!.paged, table.p!.limit, table.p!.search]),
+    `[{"data":0,"path":["rows"]},{"lit":true},{"lit":10},{"lit":"Search by name, id or case number"}]`);
+  assert.equal(JSON.stringify(fixture.tree.data[0]),
+    `{"name":"moderation_cases","args":{"view":{"lit":"all"},"what":{"lit":"all"},"page":{"lit":1},"limit":{"lit":10}}}`);
+  // A paged list that wrote no limit gets 25, on the part and in the fetch. The same name and args above it is another fetch.
+  assert.equal(PAGE_LIMITS.pageRows, 25);
+  assert.equal(JSON.stringify(list.p), `{"of":{"data":1,"path":["rows"]},"paged":{"lit":true},"empty":{"lit":"No cases yet"},"limit":{"lit":25}}`);
+  assert.equal(JSON.stringify(fixture.tree.data[1]), `{"name":"moderation_cases","args":{"view":{"lit":"all"},"page":{"lit":1},"limit":{"lit":25}}}`);
+  // Not paged: the filter's first choice goes in, q is sent only once someone types, and no limit is written (50 stays the default).
+  assert.deepEqual(Object.keys(notes.p!), ["of", "search", "filters", "empty"]);
+  assert.equal(JSON.stringify(fixture.tree.data[2]), `{"name":"notes","args":{"kind":{"lit":"all"}}}`);
+  assert.equal(PAGE_LIMITS.rowsDefault, 50);
+
+  const columns = `columns={[{ key: "name", label: "Name" }]}`;
+  // Search alone leaves the args as they were written, and the part with no limit. A hint of 60 characters is the longest.
+  const searched = compiled(page(`<Table of={bot.data("people", { team: config.team })} search="Search by name" ${columns} />`)).tree;
+  assert.equal(JSON.stringify(searched.data), `[{"name":"people","args":{"team":{"config":"team"}}}]`);
+  assert.equal(JSON.stringify(childrenOf(searched.root)[0]!.p), `{"of":{"data":0,"path":[]},"search":{"lit":"Search by name"},"columns":{"lit":[{"key":"name","label":"Name"}]}}`);
+  assert.equal(searched.kit, 2);
+  assert.equal(compiled(page(`<Table of={bot.data("people")} search="${"a".repeat(60)}" ${columns} />`)).tree.kit, 2);
+  // Two filters, the first choice of one a number: what the page wrote stays first, then the filters, then page and limit.
+  const picked = compiled(page(`<List of={bot.data("log", { team: config.team }).rows} paged limit={50} filters={[
+      { name: "days", label: "Days", choices: [{ label: "A week", value: 7 }, { label: "A month", value: 30 }] },
+      { name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Joins", value: "join" }] }]}>{(row) => <Text>{row.line}</Text>}</List>`)).tree;
+  assert.equal(JSON.stringify(picked.data),
+    `[{"name":"log","args":{"team":{"config":"team"},"days":{"lit":7},"kind":{"lit":"all"},"page":{"lit":1},"limit":{"lit":50}}}]`);
+  assert.deepEqual(Object.keys(childrenOf(picked.root)[0]!.p!), ["of", "paged", "limit", "filters"]);
+  onlyKnownShapes(picked);
+  // A list with controls is not merged with a twin, before it or after it. Parts without controls share one fetch as before.
+  const twins = compiled(page(`<Stat label="n" value={bot.data("cases").total} />
+<Table of={bot.data("cases").rows} paged ${columns} />
+<Stat label="m" value={bot.data("cases").total} />
+<List of={bot.data("cases").rows} paged>{(row) => <Text>{row.name}</Text>}</List>
+<List of={bot.data("cases").rows} search="Find">{(row) => <Text>{row.name}</Text>}</List>
+<List of={bot.data("cases").rows}>{(row) => <Text>{row.name}</Text>}</List>`)).tree;
+  assert.equal(JSON.stringify(twins.data),
+    `[{"name":"cases","args":{}},{"name":"cases","args":{"page":{"lit":1},"limit":{"lit":25}}},{"name":"cases","args":{"page":{"lit":1},"limit":{"lit":25}}},{"name":"cases","args":{}}]`);
+  assert.deepEqual(childrenOf(twins.root).map(part => {
+    const read = part.p!.value ?? part.p!.of;
+    return read && "data" in read ? read.data : undefined;
+  }), [0, 1, 0, 2, 3, 0]);
+  onlyKnownShapes(twins);
+  // A Table with none of them is the bytes it was, merged as before, and q, page and limit are args like any other there.
+  const plain = compiled(page(`<Stat label="n" value={bot.data("cases").total} />
+<Table of={bot.data("cases").rows} limit={10} ${columns} />
+<Table of={bot.data("cases", { q: "a", page: 2, limit: 5 })} ${columns} />`)).tree;
+  assert.equal("kit" in plain, false);
+  assert.equal(JSON.stringify(plain.data), `[{"name":"cases","args":{}},{"name":"cases","args":{"q":{"lit":"a"},"page":{"lit":2},"limit":{"lit":5}}}]`);
+  assert.equal(JSON.stringify(childrenOf(plain.root)[1]!.p), `{"of":{"data":0,"path":["rows"]},"limit":{"lit":10},"columns":{"lit":[{"key":"name","label":"Name"}]}}`);
+});
+
+test("what a list's controls refuse, each with what to write", () => {
+  const columns = `columns={[{ key: "name", label: "Name" }]}`;
+  const rows = `bot.data("cases").rows`;
+  const table = (props: string, of = rows) => page(`<Table of={${of}} ${props} ${columns} />`);
+  const list = (props: string, of = rows) => page(`<List of={${of}} ${props}>{(row) => <Text>{row.name}</Text>}</List>`);
+  const two = `[{ label: "All", value: "all" }, { label: "Mine", value: "mine" }]`;
+  const filter = (name: string, choices = two) => `{ name: ${JSON.stringify(name)}, label: "Kind", choices: ${choices} }`;
+  const many = (count: number) => `[${Array.from({ length: count }, (_, index) => `{ label: "Choice ${index}", value: ${index} }`).join(", ")}]`;
+  const filtersList = `filters is a list like [{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]`;
+  const filtersFixed = `${filtersList}, written out on the page. It can't come from data, config or the row.`;
+  const searchWords = `search is fixed words, in quotes: search="Search by name". They are the box's grey hint.`;
+  const searchEmpty = `search needs its words: the box's grey hint, like search="Search by name". For no search box, leave search out.`;
+  const plainName = (written: string) => `a filter's name is a plain name, like "kind": letters, digits and _ (up to 32, starting with a letter); not ${written}`;
+  const notRows = (part: string) => `a paged ${part} reads .rows; return { rows, total } from the data handler, and end of with .rows, like of={bot.data("cases").rows}`;
+  const sentName = (name: string) => `a filter can't be named "${name}": the page sends q, page and limit itself. Give it another name, like "kind".`;
+  const kept = (part: string, sent: string) => `q, page and limit are names the page keeps for a ${part} with paged, search or filters. Take ${sent} out of bot.data's args, or give it another name.`;
+  const elsewhere = (prop: string, part: string) => `${prop} is for a Table or a List: <${part}> takes no ${prop}. Put it on the Table or List that shows the rows.`;
+  const tooFew = (count: number) => `a filter has 2 to 25 choices; "kind" has ${count}. Write at least two, like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }], or take the filter out.`;
+  const cases: Array<[string, string]> = [
+    // paged is a flag, and a paged list reads `.rows` of what the handler returns.
+    [table(`paged={true}`), "paged takes no value. Write <Table paged>."],
+    [table(`paged="yes"`), "paged takes no value. Write <Table paged>."],
+    [list(`paged={true}`), "paged takes no value. Write <List paged>."],
+    [table(`paged`, `bot.data("cases")`), notRows("Table")],
+    [list(`paged`, `bot.data("cases").list`), notRows("List")],
+    [table(`paged`, `bot.data("cases").rows[0]`), notRows("Table")],
+    [table(`paged`, `bot.data("cases").data.rows`), notRows("Table")],
+    // A filter's name is the arg the handler gets the pick under.
+    [table(`filters={[${filter("q")}]}`), sentName("q")],
+    [table(`filters={[${filter("page")}]}`), sentName("page")],
+    [list(`filters={[${filter("limit")}]}`), sentName("limit")],
+    [table(`filters={[${filter("kind")}, ${filter("kind")}]}`), `two filters are named "kind"; give each its own name`],
+    [table(`filters={[${filter("my kind")}]}`), plainName(`"my kind"`)],
+    [table(`filters={[${filter("1st")}]}`), plainName(`"1st"`)],
+    [table(`filters={[${filter("_kind")}]}`), plainName(`"_kind"`)],
+    [table(`filters={[${filter("")}]}`), plainName(`""`)],
+    [table(`filters={[${filter("a".repeat(33))}]}`), plainName(`"${"a".repeat(33)}"`)],
+    [table(`filters={[{ name: 5, label: "Kind", choices: ${two} }]}`), plainName("5")],
+    [table(`filters={[{ label: "Kind", choices: ${two} }]}`), `each filter needs a name, like name: "kind". The data handler gets the pick under it.`],
+    [table(`filters={[${filter("constructor")}]}`), `a filter can't be named "constructor". Give it another name, like "kind".`],
+    [table(`filters={[${filter("view")}]}`, `bot.data("cases", { view: "all" }).rows`),
+      `the filter "view" is also written in bot.data's args, and the filter's pick is what the page sends. Take view out of the args, or give the filter another name.`],
+    [list(`filters={[${filter("kind")}, ${filter("view")}]}`, `bot.data("cases", { view: config.view })`),
+      `the filter "view" is also written in bot.data's args, and the filter's pick is what the page sends. Take view out of the args, or give the filter another name.`],
+    // One to four filters, each with 2 to 25 choices, written out on the page.
+    [table(`filters={[${["a", "b", "c", "d", "e"].map(name => filter(name)).join(", ")}]}`), "a list has 4 filters at most; not 5. Take one out, or make two of them one filter."],
+    [table(`filters={[]}`), filtersList],
+    [table(`filters`), filtersList],
+    [table(`filters="kind"`), filtersList],
+    [table(`filters={["kind"]}`), "each filter is { name, label, choices }"],
+    [table(`filters={bot.data("kinds")}`), filtersFixed],
+    [table(`filters={config.filters}`), filtersFixed],
+    [table(`filters={[${filter("kind", `[{ label: "All", value: "all" }]`)}]}`), tooFew(1)],
+    [table(`filters={[${filter("kind", "[]")}]}`), tooFew(0)],
+    [table(`filters={[${filter("kind", many(26))}]}`), `a filter has 2 to 25 choices; "kind" has 26. Keep the main ones, and let search find the rest.`],
+    [table(`filters={[{ name: "kind", label: "Kind" }]}`), `a filter's choices is a list like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }]`],
+    [table(`filters={[${filter("kind", `[{ label: "All", value: "all", tone: "muted" }, { label: "Mine", value: "mine" }]`)}]}`), `a choice is { label, value }; not "tone"`],
+    [table(`filters={[${filter("kind", `[{ label: "All", value: true }, { label: "Mine", value: "mine" }]`)}]}`), "a choice's value is text or a number"],
+    [table(`filters={[{ name: "kind", label: "Kind", choices: ${two}, value: "all" }]}`), `a filter is { name, label, choices }; not "value"`],
+    [table(`filters={[{ name: "kind", choices: ${two} }]}`), `a filter's label is text, in quotes, like "Kind"`],
+    [table(`filters={[{ name: "kind", label: "", choices: ${two} }]}`), `a filter's label is text, in quotes, like "Kind"`],
+    // search is the box's grey hint: fixed words, 1 to 60 characters.
+    [table(`search="${"a".repeat(61)}"`), `search is the box's grey hint, 1 to 60 characters; this is 61. Write a short one, like search="Search by name".`],
+    [table(`search=""`), searchEmpty],
+    [table(`search="   "`), searchEmpty],
+    [table(`search`), searchWords],
+    [table(`search={5}`), searchWords],
+    [table(`search={true}`), searchWords],
+    [list(`search={config.hint}`), searchWords],
+    [list(`search={bot.data("cases").hint}`), searchWords],
+    // q, page and limit are the page's own names on such a list.
+    [table(`paged`, `bot.data("cases", { limit: 10 }).rows`), "The page sends limit itself. Write limit={10} on the Table."],
+    [list(`paged`, `bot.data("cases", { limit: 20 }).rows`), "The page sends limit itself. Write limit={20} on the List."],
+    [table(`paged`, `bot.data("cases", { limit: config.rows }).rows`), "The page sends limit itself. Write limit={10} on the Table."],
+    [table(`search="Find"`, `bot.data("cases", { q: "a" })`), kept("Table", "q")],
+    [list(`paged`, `bot.data("cases", { page: 2 }).rows`), kept("List", "page")],
+    [table(`search="Find"`, `bot.data("cases", { limit: 5 })`), kept("Table", "limit")],
+    [table(`filters={[${filter("kind")}]}`, `bot.data("cases", { page: 1 })`), kept("Table", "page")],
+    // And they are a list's: no other part takes them.
+    [page(`<Chart of={bot.data("days")} kind="bar" x="day" y="points" paged />`), elsewhere("paged", "Chart")],
+    [page(`<Section search="Find"><Text>a</Text></Section>`), elsewhere("search", "Section")],
+    [page(`<Stat label="A" value={1} filters={[]} />`), elsewhere("filters", "Stat")],
+  ];
+  for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
+  // The most of each compiles: four filters, and one with 25 choices.
+  const most = compiled(table(`filters={[${filter("a")}, ${filter("b")}, ${filter("c")}, ${filter("d", many(25))}]}`)).tree;
+  assert.equal(JSON.stringify(most.data), `[{"name":"cases","args":{"a":{"lit":"all"},"b":{"lit":"all"},"c":{"lit":"all"},"d":{"lit":0}}}]`);
+  assert.equal(PAGE_LIMITS.filters, 4);
+  assert.equal(PAGE_LIMITS.filterChoices, 25);
+  // A declared output without rows is the problem a missing field always was.
+  const lists = { type: "array", items: { type: "object", properties: { name: {} } } };
+  assert.match(problem(table(`paged`), { data: { cases: { output: { type: "object", properties: { list: lists } } } } }).message, /"rows" isn't a field of bot\.data\("cases"\)/);
+});
+
+test("a list's controls warn when the handler's input or output would not take them", () => {
+  const rows = { type: "array", items: { type: "object", properties: { name: { type: "string" } } } };
+  const output = { type: "object", properties: { rows, total: { type: "integer" } } };
+  const input = (...names: string[]) => ({ type: "object", properties: Object.fromEntries(names.map(name => [name, {}])) });
+  const all = input("view", "q", "what", "page", "limit");
+  const source = page(`<Table of={bot.data("cases", { view: "all" }).rows} paged search="Search"
+  filters={[{ name: "what", label: "What", choices: [{ label: "All", value: "all" }, { label: "Bans", value: "ban" }] }]}
+  columns={[{ key: "name", label: "Name" }]} />`);
+  const warnings = (context: PageContext, from = source) => compiled(from, context).warnings.map(warning => warning.message);
+  // The runtime refuses an arg the input doesn't list, so the names the page sends are named, in the order it sends them.
+  const unlisted = compiled(source, { data: { cases: { input: input("view"), output } } }).warnings;
+  assert.deepEqual(unlisted.map(warning => warning.message),
+    [`bot.data("cases")'s input doesn't list q, what, page, limit, which this Table sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
+  assert.deepEqual([unlisted[0]!.path, unlisted[0]!.line], ["ui/index.tsx", 5]);
+  assert.deepEqual(warnings({ data: { cases: { input: input("view", "what", "page", "limit"), output } } }),
+    [`bot.data("cases")'s input doesn't list q, which this Table sends: the call would be refused. Add it to the input's properties in ui.data, and leave it out of required.`]);
+  assert.equal(warnings({ data: { cases: { input: { type: "object" }, output } } }).length, 1);
+  // All listed, rows a list and total a number (or left out): nothing to say.
+  assert.deepEqual(warnings({ data: { cases: { input: all, output } } }), []);
+  assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows, total: { type: "number" } } } } } }), []);
+  assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows } } } } }), []);
+  assert.deepEqual(warnings({ data: { cases: { output } } }), []);
+  assert.deepEqual(warnings({}), []);
+  assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows: { type: "object", properties: {} }, total: { type: "integer" } } } } } }),
+    [`a paged Table reads rows as a list: make rows { type: "array", items: {…} } in bot.data("cases")'s output`]);
+  assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows, total: { type: "string" } } } } } }),
+    [`total is how many rows there are in all, a number: make total { type: "integer" } in bot.data("cases")'s output`]);
+  // A list that is not paged sends what was typed and the filters' picks, and no page or limit.
+  const notes = page(`<List of={bot.data("notes")} search="Search notes" filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}>{(row) => <Text>{row.text}</Text>}</List>`);
+  assert.deepEqual(warnings({ data: { notes: { input: input(), output: { type: "array", items: { type: "object", properties: { text: {} } } } } } }, notes),
+    [`bot.data("notes")'s input doesn't list q, kind, which this List sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
+});
