@@ -1055,7 +1055,8 @@ test("kit 2: keyboard only, a row's window, a confirm on top, and focus back eac
   await page.keyboard.press("Escape");
   await expect(confirm).toHaveCount(0);
   await expect(window).toBeVisible();
-  expect(await focusedText(page)).toBe("Accept");
+  // Radix gives the focus back a moment after the confirm has gone.
+  await expect.poll(() => focusedText(page)).toBe("Accept");
   await page.keyboard.press("Escape");
   await expect(window).toHaveCount(0);
   await expect(opener).toBeFocused();
