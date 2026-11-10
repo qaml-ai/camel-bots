@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configValueProblem, type BotConfigView, type ConfigPatch, type ConfigValue } from "@shared/bot-config";
 import { valueOf, type ConfigEdit } from "../config-pickers";
-import { draftReducer, editCounts, groupsOf, hasSaved, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, serverChanged, settingsPatch, shownValues, type SettingsDraft } from "./settings-edits";
+import { draftReducer, editCounts, groupsOf, hasSaved, isDirty, narrowedTo, NO_DRAFT, resetAllPatch, rowDiffers, serverChanged, settingsPatch, shownValues, type SettingsDraft } from "./settings-edits";
 import { C1, C2, C3, R1, view } from "./settings-fixture";
 
 /**
@@ -115,9 +115,72 @@ describe("what a save sends", () => {
       const back = await mockApi.setBotConfig("bot_mochi", settingsPatch(saved, { cooldown: null }).patch, false, cozy);
       expect(back.values.cooldown).toBe(30);
       expect(rowDiffers(back, {}, "cooldown")).toBe(false);
-      const cleared = await mockApi.setBotConfig("bot_mochi", resetAllPatch(back), false, cozy);
+      // A block that shows only two rows puts those back and leaves what it doesn't show.
+      const block = ["tone", "cooldown"];
+      expect(serverChanged(narrowedTo(back, block))).toBe(true);
+      const some = await mockApi.setBotConfig("bot_mochi", resetAllPatch(narrowedTo(back, block)), false, cozy);
+      expect(some.values).toMatchObject({ enabled: false, tone: "friendly", cooldown: 30, reminderEvery: 7_200_000, zone: "Asia/Tokyo" });
+      expect(serverChanged(narrowedTo(some, block))).toBe(false);
+      expect(serverChanged(some)).toBe(true);
+      const cleared = await mockApi.setBotConfig("bot_mochi", resetAllPatch(some), false, cozy);
       expect(serverChanged(cleared)).toBe(false);
+      expect(cleared.values).toMatchObject({ enabled: true, reminderEvery: before.inheritedValues.reminderEvery, zone: before.inheritedValues.zone });
     });
+  });
+});
+
+describe("a block that shows only some rows", () => {
+  it("is those rows in the bot's order, with only what is saved for them", () => {
+    const data = view({ cooldown: 90, note: "kept" }, { resetKeys: ["tone", "zone"] });
+    const block = narrowedTo(data, ["zone", "cooldown", "greeting", "gone"]);
+    expect(Object.keys(block.schema)).toEqual(["greeting", "cooldown", "zone"]);
+    expect(block.overrides).toEqual({ cooldown: 90 });
+    expect(block.resetKeys).toEqual(["zone"]);
+    expect(block.narrowed).toBe(true);
+    // The whole settings are not touched, and what they show stays whole.
+    expect(data).not.toHaveProperty("narrowed");
+    expect(Object.keys(data.overrides)).toEqual(["cooldown", "note"]);
+    expect(block.values).toBe(data.values);
+  });
+  it("offers \"Use bot defaults for all settings\" only when one of its own rows has something saved", () => {
+    const data = view({ cooldown: 90 });
+    expect(serverChanged(data)).toBe(true);
+    // Only a row the block doesn't show has a server value: no link.
+    expect(serverChanged(narrowedTo(data, ["note", "tone"]))).toBe(false);
+    expect(serverChanged(narrowedTo(data, ["note", "cooldown"]))).toBe(true);
+    // A saved value that no longer fits counts the same way.
+    const unfit = view({}, { resetKeys: ["tone"] });
+    expect(serverChanged(narrowedTo(unfit, ["note"]))).toBe(false);
+    expect(serverChanged(narrowedTo(unfit, ["tone"]))).toBe(true);
+    expect(serverChanged(narrowedTo(view({ cooldown: 90 }, { guild: null }), ["cooldown"]))).toBe(false);
+  });
+  it("puts back only its own rows that have something saved, by name, and never everything", () => {
+    const data = view({ cooldown: 90, note: "kept", tone: "formal" }, { resetKeys: ["zone"] });
+    const patch = resetAllPatch(narrowedTo(data, ["cooldown", "greeting", "zone"]));
+    expect(patch).toEqual({ revision: 4, schemaVersion: "1", baseRevision: 9, values: { cooldown: null, zone: null } });
+    expect(patch).not.toHaveProperty("resetAll");
+    expect(resetAllPatch(narrowedTo(data, ["tone"])).values).toEqual({ tone: null });
+    // The whole block, as before: one word for everything.
+    expect(resetAllPatch(data)).toEqual({ revision: 4, schemaVersion: "1", baseRevision: 9, values: {}, resetAll: true });
+  });
+  it("is checked against the same revisions as the whole settings, in a save and in a reset", () => {
+    const data = view({ cooldown: 90 });
+    const block = narrowedTo(data, ["cooldown", "note"]);
+    const base = ({ values: _values, resetAll: _all, ...rest }: ConfigPatch) => rest;
+    expect(base(settingsPatch(block, { note: "x" }).patch)).toEqual(base(settingsPatch(data, { note: "x" }).patch));
+    expect(base(resetAllPatch(block))).toEqual(base(resetAllPatch(data)));
+    expect(base(resetAllPatch(block))).toEqual({ revision: 4, schemaVersion: "1", baseRevision: 9 });
+    const defaults = narrowedTo(view({ note: "old" }, { guild: null }), ["note"]);
+    expect(settingsPatch(defaults, { note: "new" }).patch).toEqual({ revision: 4, schemaVersion: "1", values: { note: "new" } });
+  });
+  it("saves, resets and counts its rows as the whole settings do", () => {
+    const data = view({ cooldown: 90 });
+    const block = narrowedTo(data, ["cooldown", "note"]);
+    expect(settingsPatch(block, { cooldown: null, note: "x" }).patch).toEqual(settingsPatch(data, { cooldown: null, note: "x" }).patch);
+    expect(rowDiffers(block, {}, "cooldown")).toBe(true);
+    expect(draftReducer(NO_DRAFT, { type: "reset", latest: block, key: "cooldown" }).edits).toEqual({ cooldown: null });
+    // A row the block doesn't show is no row of its own.
+    expect(edit(block, "tone", "formal", true)).toBe(NO_DRAFT);
   });
 });
 

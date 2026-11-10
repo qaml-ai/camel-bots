@@ -10,7 +10,7 @@ import { editOf, type ConfigEdit } from "../config-pickers";
 import { usePickerTargets, type PickerTargets } from "../config-picker-fields";
 import { ConfirmWindow } from "./actions";
 import { DashSelect } from "./dash-select";
-import { draftReducer, editCounts, editProblem, groupsOf, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, serverChanged, settingsPatch, shownValues, type SettingsDraft } from "./settings-edits";
+import { draftReducer, editCounts, editProblem, groupsOf, isDirty, NO_DRAFT, resetAllPatch, rowDiffers, serverChanged, settingsPatch, shownValues, type SettingsData, type SettingsDraft } from "./settings-edits";
 import { SettingsPick, type PickOption } from "./settings-pick";
 import { UnsavedBar } from "./unsaved-bar";
 
@@ -23,7 +23,8 @@ import { UnsavedBar } from "./unsaved-bar";
  * draft and the patch live in ./settings-edits.ts, where they are tested without a page.
  */
 export interface SettingsRowsProps {
-  bot: string; preview: boolean; data: BotConfigView; onStateChange: (dirty: boolean, saving: boolean) => void;
+  /** The place's settings, or only some of their rows (`narrowedTo`, for a `<Settings fields>` block). */
+  bot: string; preview: boolean; data: SettingsData; onStateChange: (dirty: boolean, saving: boolean) => void;
   onSaved?: (saved: BotConfigView) => void;
   saveWith?: (patch: ConfigPatch) => Promise<BotConfigView>; cacheKey?: readonly unknown[];
   /** For the line above the rows ("How mochi works in Dice Goblins."). Without the bot's name there is no line. */

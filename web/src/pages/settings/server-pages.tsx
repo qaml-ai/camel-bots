@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { DashSelect } from "@/pages/discord/bot/page/dash-select";
 import { PageView } from "@/pages/discord/bot/page/render";
 import { usePageSource, usePageView } from "@/pages/discord/bot/page/use-page";
+import { narrowedTo } from "@/pages/discord/bot/page/settings-edits";
 import { SettingsRows } from "@/pages/discord/bot/page/settings-rows";
 import { UnsavedGuarded, useUnsavedGuard, useUnsavedReport } from "@/pages/discord/bot/page/unsaved-guard";
 
@@ -63,7 +64,7 @@ function ServerSettingsForm({ guild, bot, fields, onChanged }: { guild: string; 
     {settings.isPending ? <p role="status">{t("Loading settings…")}</p> : null}
     {settings.error ? <div role="alert">{errorText(settings.error)} <Button variant="ghost" onClick={() => void settings.refetch()}>{t("Try again")}</Button></div> : null}
     {settings.data ? <SettingsRows bot={bot} preview={false}
-      data={fields ? { ...settings.data, schema: Object.fromEntries(Object.entries(settings.data.schema).filter(([key]) => fields.includes(key))) } : settings.data}
+      data={fields ? narrowedTo(settings.data, fields) : settings.data}
       onStateChange={onStateChange} cacheKey={cacheKey} saveWith={patch => api.setServerBotSettings(guild, bot, patch)} /> : null}
   </>;
 }

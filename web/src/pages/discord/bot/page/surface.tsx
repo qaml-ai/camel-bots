@@ -7,10 +7,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { LoadError } from "./page-tab";
 import { PageView } from "./render";
+import { narrowedTo } from "./settings-edits";
 import { SettingsRows } from "./settings-rows";
 import { useUnsavedReport } from "./unsaved-guard";
 import { usePageSource } from "./use-page";
-import type { BotConfigView } from "@shared/bot-config";
 
 /** A page on its way. */
 export function PageLoading() {
@@ -54,6 +54,6 @@ export function PageSettings({ bot, scope, fields }: { bot: Bot; scope: PageScop
   const failed = unnamed && named.isError ? named : query.isError ? query : null;
   if (failed) return <LoadError onRetry={() => void failed.refetch()} />;
   if (guild === null || !query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
-  const data: BotConfigView = fields ? { ...query.data, schema: Object.fromEntries(Object.entries(query.data.schema).filter(([key]) => fields.includes(key))) } : query.data;
+  const data = fields ? narrowedTo(query.data, fields) : query.data;
   return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={report} botName={bot.name} />;
 }

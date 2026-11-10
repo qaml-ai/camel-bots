@@ -7,7 +7,7 @@ import type { BotConfigView, ConfigOption } from "@shared/bot-config";
 import type { ConfigForm } from "../config";
 import type { ConfigEdit } from "../config-pickers";
 import type { PickerTargets } from "../config-picker-fields";
-import { draftReducer, NO_DRAFT, settingsPatch, type SettingsDraft } from "./settings-edits";
+import { draftReducer, narrowedTo, NO_DRAFT, settingsPatch, type SettingsDraft } from "./settings-edits";
 import { C1, C2, C3, R1, R2, SCHEMA, view } from "./settings-fixture";
 import { SettingsRows, SettingsView } from "./settings-rows";
 import { UnsavedBarRoom } from "./unsaved-bar";
@@ -387,6 +387,13 @@ describe("Use bot defaults for all settings", () => {
   it("isn't offered for a change that isn't saved yet", () => {
     const data = view();
     expect(draw(data, after(data, typed("note", "x")))).not.toContain("Use bot defaults");
+  });
+  it("is offered by a block that shows only some rows when one of those rows has something saved", () => {
+    const data = view({ cooldown: 90 });
+    expect(draw(narrowedTo(data, ["note", "tone"]))).not.toContain("Use bot defaults");
+    const shown = draw(narrowedTo(data, ["note", "cooldown"]));
+    expect(count(shown, button)).toBe(1);
+    expect(rows(shown).map(row => row.label)).toEqual(["Cooldown", "Note"]);
   });
 });
 

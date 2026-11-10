@@ -27,6 +27,20 @@ export type DraftAction =
   | { type: "tried" }
   | { type: "clear" };
 
+/** Settings that may be only some of a place's rows (`narrowedTo`), and say so. */
+export type SettingsData = BotConfigView & { readonly narrowed?: true };
+
+/**
+ * What a `<Settings fields={[…]}>` block works on: only its rows, and of what this place saved only what is saved for
+ * them. So the block offers "Use bot defaults for all settings" for its own rows alone (`serverChanged`), and that
+ * puts back only them (`resetAllPatch`). What a save is checked against, the revisions, stays as it was.
+ */
+export function narrowedTo(data: BotConfigView, fields: readonly string[]): SettingsData {
+  const shown = (key: string) => fields.includes(key);
+  const rows = <Value>(all: Record<string, Value>) => Object.fromEntries(Object.entries(all).filter(([key]) => shown(key)));
+  return { ...data, schema: rows(data.schema), overrides: rows(data.overrides), resetKeys: data.resetKeys.filter(shown), narrowed: true };
+}
+
 /** This place (a server, or the bot's own defaults) has its own saved value for the row, fitting or not. */
 export const hasSaved = (data: BotConfigView, key: string) => Object.hasOwn(data.overrides, key) || data.resetKeys.includes(key);
 
@@ -97,8 +111,13 @@ export function settingsPatch(data: BotConfigView, edits: SettingsEdits): { patc
   return { patch, problems };
 }
 
-/** "Use bot defaults for all settings": everything this place saved goes. */
-export const resetAllPatch = (data: BotConfigView): ConfigPatch => ({ ...patchBase(data), values: {}, resetAll: true });
+/**
+ * "Use bot defaults for all settings": everything this place saved goes. A block that shows only some rows
+ * (`narrowedTo`) names the rows it puts back: `resetAll` would also drop what it doesn't show.
+ */
+export const resetAllPatch = (data: SettingsData): ConfigPatch => data.narrowed
+  ? { ...patchBase(data), values: Object.fromEntries(Object.keys(data.schema).filter(key => hasSaved(data, key)).map(key => [key, null])) }
+  : { ...patchBase(data), values: {}, resetAll: true };
 
 /** The row's value isn't the bot's default: something is saved for it here, or an edit is about to save something. */
 export function rowDiffers(data: BotConfigView, edits: SettingsEdits, key: string): boolean {
@@ -118,5 +137,5 @@ export function groupsOf(data: BotConfigView, values: Record<string, ConfigValue
   return [...groups].map(([group, keys]) => ({ group, keys }));
 }
 
-/** A server that saved something of its own: what "Use bot defaults for all settings" would drop. */
+/** A server that saved something of its own (for the rows shown, in a narrowed block): what "Use bot defaults for all settings" would drop. */
 export const serverChanged = (data: BotConfigView) => data.guild !== null && (Object.keys(data.overrides).length > 0 || data.resetKeys.length > 0);
