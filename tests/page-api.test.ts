@@ -131,7 +131,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await read("secret")).value[0].error.status, 403);
   // A member's list fetch is theirs to make. What `input` refuses is the general line for them: the reason is the owner's.
   assert.deepEqual((await list({ q: Q, page: 3, limit: 25 })).value, { rows: [{ member: M, asked: { q: Q, page: 3, limit: 25 } }] });
-  assert.deepEqual(await list({ page: "2" }), { ok: false, error: { status: 400, code: "request", message: "Couldn't load this. Try again" } });
+  assert.deepEqual(await list({ page: "2" }), { ok: false, error: { status: 400, code: "request", message: "Couldn't load this. Try again." } });
   // The bot's own no (call.refuse) is words for whoever pressed: 400 refused with the bot's line for a member too,
   // the same again for a retry of that call id, and inside the fetch's own answer for a data handler.
   const NO = "You need Ban Members", SHUT = "Only this server's staff can see this.";
@@ -145,7 +145,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const { rows: [quiet] } = await node.db.query("select count(*)::int as n from bot_events e where e.name in ('gate', 'closed') or e.reason = 'refused' or e::text ~ 'Ban Members|staff can see'");
   assert.equal(quiet.n, 0);
   // A crash beside it is still the general line for a member. Neither kept what its method wrote first.
-  assert.deepEqual(await call("member-boom-1", "boom"), { status: 400, value: { error: { code: "code", message: "Couldn't load this. Try again" } } });
+  assert.deepEqual(await call("member-boom-1", "boom"), { status: 400, value: { error: { code: "code", message: "Couldn't load this. Try again." } } });
   assert.deepEqual((await read("rows")).value[0].value.map((row: { v: string }) => row.v).sort(), ["manager", "owner"]);
   member = false;
   assert.equal((await request(`?guild=${G}`)).status, 403);

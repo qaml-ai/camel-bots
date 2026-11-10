@@ -110,7 +110,7 @@ async function logged(t: TestContext, work: () => Promise<void>) {
   finally { for (const spy of spies) spy.mock.restore(); }
   return lines;
 }
-const GENERAL = "Couldn't load this. Try again";
+const GENERAL = "Couldn't load this. Try again.";
 
 test("a refusal (call.refuse) reaches the owner, an admin and a member as the bot's words: 400 refused, for a method and for a data fetch", async () => {
   const { next, press, fetch } = answeringRoutes();
