@@ -653,8 +653,9 @@ with links, mentions or replies."
 6. Edits the card (§5.4).
 
 **Right call** marks the case confirmed and, for an AI rule, moves its nudge down by 0.01 (to −0.05 at most).
-Pressing **Remove it**, **Time out**, **Kick** or **Ban** on an Unsure card counts as a right call. **It's fine** on
-an Unsure card moves the nudge up by 0.01 (half an undo: the bot didn't act) and adds no example.
+Pressing **Remove it**, **Time out**, **Kick** or **Ban** on an Unsure card counts as a right call once it is done:
+one that was refused leaves the card open. **It's fine** on an Unsure card moves the nudge up by 0.01 (half an undo:
+the bot didn't act) and adds no example.
 
 **Why this is safe to learn from.** Only staff answer cards, and what they can change is small and visible:
 - the bar moves at most 6 points up or 5 down, never past 75% or 98%, and three undos are already most of it;
