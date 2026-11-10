@@ -57,6 +57,13 @@ script refuses to change an existing map without `--force`. Version 1 is #570 (3
 help desk's crisis line (6b6e5168), the character's /memories in DMs (7b88b841) and the /settings permission fix in #575
 (231ad1f4).
 
+**A new file in `lib/core/` reaches older bots on its own.** Adding a module to a bot (`addModules`) writes every core
+file the bot lacks and leaves the ones it has, so a bot made before the file gets it beside its older core, and a
+bot's check reads every `.ts` file, imported or not. A new core file has to typecheck beside every released core, or
+its code goes in a file core already has: the page handlers are in `compose.ts` for this reason. The version 1 bots in
+`tests/templates-update.test.ts` are today's files with version 1's laid over them, so they stop releasing when a new
+core file doesn't.
+
 **A module's page handlers are add-only.** A bot keeps its copy of a page once its owner has changed it, while the
 module's code under it goes on updating, so a page from any release must work against every later release of its
 module. Once released, a data or method (a module's `ui`) keeps its name, still takes every argument it took, and

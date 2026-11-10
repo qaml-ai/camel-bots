@@ -183,7 +183,7 @@ export interface ModuleTool<S extends Settings = Settings> {
 }
 
 /**
- * Who is using a module's page, and where: camel's own record of the call, never anything the page sent (pages.ts).
+ * Who is using a module's page, and where: camel's own record of the call, never anything the page sent (compose.ts).
  * It has no `rights`: owning or editing the bot says nothing about what someone may do in a server.
  */
 export interface PageCaller {

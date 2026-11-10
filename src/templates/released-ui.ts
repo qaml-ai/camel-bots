@@ -7,7 +7,7 @@
  * answers every field it answered. New names, new optional arguments and new answer fields are free.
  *
  * Who may run a handler (its `needs`) is not recorded: no page depends on it, and it must stay free to tighten.
- * Names here are the module's own (`cases`); a bot has them as `<module id>_<name>` (templates/lib/core/pages.ts).
+ * Names here are the module's own (`cases`); a bot has them as `<module id>_<name>` (templates/lib/core/compose.ts).
  * tests/templates-pages-copy.test.ts holds the tree to this; `npm run templates:released -- --current` writes the file.
  */
 import { readFileSync } from "node:fs";

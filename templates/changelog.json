@@ -379,7 +379,6 @@
         "lib/core/compose.ts",
         "lib/core/index.ts",
         "lib/core/module.ts",
-        "lib/core/pages.ts",
         "lib/core/version.ts"
       ],
       "data": false,

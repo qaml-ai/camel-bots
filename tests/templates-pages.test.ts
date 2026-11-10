@@ -1,4 +1,4 @@
-// A module's dashboard handlers (templates/lib/core/pages.ts), run through the real runtime with the test-only
+// A module's dashboard handlers (templates/lib/core/compose.ts), run through the real runtime with the test-only
 // "pagedemo" module (tests/templates-pages-rig.ts) as six people (the harness's PAGE_PEOPLE): the names a bot gets,
 // who may run what (Discord's answer, never camel's `rights`), where the server and the person come from, a second
 // server, the check on every call, the read-only start of a data handler, the builder's preview, and what compose
