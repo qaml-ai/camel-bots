@@ -4,12 +4,18 @@
 // as the preview's RecordingDiscordHost (messages checked as live checks them, nothing sent), and the bot's database
 // as live keeps it (src/storage/local-db.ts: the SQL guard, an event's writes kept only when it succeeds). Ada owns
 // both test servers, as the person owns a preview's: her commands pass any `requires`, Bo's and Cy's need permissions
-// given. templates/README.md ("Testing a module") says how to use it.
+// given. A module's dashboard page (ui/<id>.tsx) is compiled by the real page compiler, and its data and methods are
+// called as camel calls them (`page`, `pageAs` and PAGE_PEOPLE). templates/README.md ("Testing a module") says how to
+// use it.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { lintDraft } from "../src/api/draft-lint.ts";
+import { compilePages } from "../src/api/pages.ts";
+import { pageEvent } from "../src/app/page-calls.ts";
 import { RecordingDiscordHost, type PreviewAction } from "../src/app/preview.ts";
+import { PAGE_LIMITS, uiWarnings, type PageRights } from "../src/shared/bot-ui.ts";
+import type { PageTree } from "../src/shared/pages/tree.ts";
 import { commandCharacters, commandPath, COMMAND_LIMITS, COMMAND_PERMISSION_BITS, deniedCommand, findCommand } from "../src/discord/commands.ts";
 import { interactionPermissions } from "../src/discord/manage.ts";
 import { Builds, BundleError, bundleBot, runEvent, V8Exec, type CodeExecutor } from "../src/runtime/index.ts";
@@ -32,6 +38,33 @@ export const IDS = {
 export const OWNER = IDS.ada;
 const NAMES: Record<string, string> = { [IDS.ada]: "Ada", [IDS.bo]: "Bo", [IDS.cy]: "Cy" };
 const permissionBits = (permissions: CommandPermission[]) => permissions.reduce((all, permission) => all | COMMAND_PERMISSION_BITS[permission], 0n);
+/** A bot's code as check bundles and typechecks it (src/api/bots.ts, codeOf): not its notes, and not its pages. */
+const codeOf = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md") && !path.startsWith("ui/")));
+
+/**
+ * Who a module's page data and methods are tried as (`rig.pageAs`). `rights` is what camel says of them, `holds` what
+ * Discord says they hold in `guild` (null: not in that server; "all": the server's owner). The two differ on purpose:
+ * camel gives the bot's owner and editors "owner" in a server with no look at Discord, so a handler that trusted it
+ * would let the editor in.
+ */
+export const PAGE_PEOPLE = {
+  /** The bot's owner, who owns the server too. */
+  owner: { user: { id: IDS.ada, name: "Ada" }, rights: "owner", guild: IDS.guildA, holds: "all" },
+  /** Someone with Manage Server who has nothing to do with the bot. */
+  manager: { user: { id: IDS.bo, name: "Bo" }, rights: "manager", guild: IDS.guildA, holds: ["manageServer"] },
+  /** Staff without Manage Server: they kick, ban, time out and delete. To camel they are a member like any other. */
+  staff: { user: { id: "300000000000000004", name: "Dee" }, rights: "member", guild: IDS.guildA, holds: ["kick", "ban", "timeout", "manageMessages"] },
+  /** A plain member. */
+  member: { user: { id: IDS.cy, name: "Cy" }, rights: "member", guild: IDS.guildA, holds: [] },
+  /** An editor of the bot who isn't in the server: camel still calls them "owner" there. */
+  editor: { user: { id: "300000000000000005", name: "Eve" }, rights: "owner", guild: IDS.guildA, holds: null },
+  /** Someone with Manage Server in the second server only: what they send may name the first server's rows. */
+  otherServer: { user: { id: "300000000000000006", name: "Flo" }, rights: "manager", guild: IDS.guildB, holds: ["manageServer"] },
+} as const satisfies Record<string, { user: Person; rights: PageRights; guild: string; holds: "all" | readonly CommandPermission[] | null }>;
+export type PagePerson = keyof typeof PAGE_PEOPLE;
+/** Who camel says is calling a page's data or method, and from where (Ada, the owner, in guild A on the web by default). */
+export type PageAs = { user?: Person; rights?: PageRights; guild?: string; guildName?: string; preview?: boolean };
+const GUILD_NAMES: Record<string, string> = { [IDS.guildA]: "Guild A", [IDS.guildB]: "Guild B" };
 
 /**
  * What a bot's bundled script may weigh (src/runtime/build.ts's 4 MB, unminified), and each module's share. A bundle is
@@ -67,10 +100,34 @@ export const BUNDLE_BUDGET = {
 // job forms). A bot can have the commonest six and the newer modules, not all of everything, which is what this list is for.
 export const ALL_IN_ONE = ["moderation", "welcome", "leveling", "tickets", "verification", "giveaways", "character"] as const;
 
+/**
+ * What a module's dashboard page may ask of a bot. A bot has 32 page data and 32 page methods in all
+ * (src/shared/bot-ui.ts), its owner's own among them, and a bot over that can't be published. So a module has 4 data
+ * and 5 methods at most, and the commonest all-in-one 24 of each together, which leaves the bot's own pages 8.
+ */
+export const PAGE_BUDGET = { data: 4, methods: 5, allInOne: 24, limit: PAGE_LIMITS.items } as const;
+
+/** What is over PAGE_BUDGET: each module alone, and `together` added up. `ui` is by module id (currentUi's answer). */
+export function pageBudgetProblems(ui: Readonly<Record<string, { data: object; methods: object }>>, together: readonly string[] = ALL_IN_ONE): string[] {
+  const problems: string[] = [];
+  for (const kind of ["data", "methods"] as const) {
+    let sum = 0;
+    for (const [id, module] of Object.entries(ui)) {
+      const count = Object.keys(module[kind]).length;
+      if (count > PAGE_BUDGET[kind]) problems.push(`${id} has ${count} page ${kind}: a module has ${PAGE_BUDGET[kind]} at most`);
+      if (together.includes(id)) sum += count;
+    }
+    if (sum > PAGE_BUDGET.allInOne) {
+      problems.push(`${together.join(", ")} have ${sum} page ${kind} together: ${PAGE_BUDGET.allInOne} at most, so the bot's own pages keep ${PAGE_BUDGET.limit - PAGE_BUDGET.allInOne} of a bot's ${PAGE_BUDGET.limit}`);
+    }
+  }
+  return problems;
+}
+
 /** A composed bot's bundled script, in bytes, and its share of the limit: for budgets and the all-in-one combos. */
 export async function bundleSize(from: string[] | Record<string, string>, pool: CodeExecutor): Promise<{ bytes: number; share: number }> {
   const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
-  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+  const code = codeOf(files);
   const { script } = await bundleBot(code, "bot.ts", { pool });
   const bytes = Buffer.byteLength(script);
   return { bytes, share: Math.round((bytes / BUNDLE_LIMITS.scriptBytes) * 100) / 100 };
@@ -99,6 +156,8 @@ export interface Checked {
   /** The typecheck's wall time in its worker, first (a cold worker) and again (a warm one, as most checks are). */
   typecheckMs: { cold: number; warm: number };
   commands?: ReturnType<typeof commandBudget>;
+  /** The bot's pages as the page compiler made them (camel's own Settings page when the bot has none). */
+  pages?: PageTree[];
 }
 
 /**
@@ -116,9 +175,12 @@ export async function checkBotClean(files: Record<string, string>, options: { po
   return deadlineOnly(first.problems) ? checkBot(files, { ...options, wallMs: 60_000 }) : first;
 }
 
-/** camel-builder's `check` of a bot's files: bundle and load (the manifest's checks), typecheck, then draft-lint. */
+/**
+ * camel-builder's `check` of a bot's files: bundle and load (the manifest's checks), its pages through the page
+ * compiler (ui/*.tsx against the manifest's `ui`, as src/api/bots.ts's bundle does), typecheck, then draft-lint.
+ */
 export async function checkBot(files: Record<string, string>, options: { pool: CodeExecutor; builds?: Builds; wallMs?: number }): Promise<Checked> {
-  const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+  const code = codeOf(files);
   const builds = options.builds ?? new Builds({ workers: 1, ...(options.wallMs ? { wallMs: options.wallMs } : {}) });
   const problems: string[] = [];
   let bundled: Awaited<ReturnType<typeof bundleBot>> | undefined;
@@ -137,12 +199,16 @@ export async function checkBot(files: Record<string, string>, options: { pool: C
   const warm = await timed();
   problems.push(...cold.found.map(problem => `${problem.file ?? ""}:${problem.line ?? ""} ${problem.message}`));
   if (!options.builds) await builds.close();
-  const warnings = bundled ? lintDraft(code, bundled.handlers) : [];
+  // The pages, as the real check compiles them: a problem fails the check, and its warnings are the builder's.
+  const compiled = bundled ? compilePages(files, bundled.manifest) : undefined;
+  if (compiled) problems.push(...compiled.problems.map(problem => `${problem.file}:${problem.line} ${problem.message}`));
+  const warnings = bundled && compiled ? [...lintDraft(code, bundled.handlers), ...compiled.warnings, ...uiWarnings(bundled.manifest.ui)] : [];
   return {
     ok: problems.length === 0, problems, warnings, bundleBytes: bundled ? Buffer.byteLength(bundled.script) : 0,
     sourceBytes: Object.values(code).reduce((sum, text) => sum + Buffer.byteLength(text), 0),
     typecheckMs: { cold: cold.ms, warm: warm.ms },
     ...(bundled ? { manifest: bundled.manifest, handlers: bundled.handlers, script: bundled.script, commands: commandBudget(bundled.manifest) } : {}),
+    ...(compiled ? { pages: compiled.pages } : {}),
   };
 }
 
@@ -224,6 +290,12 @@ export class TemplateRig {
   roblox?: RobloxHost;
   twitchApi?: TwitchHost;
   feedsApi?: Feeds;
+  /**
+   * What Discord says someone holds in a server, by "<guild>:<user>": the permissions memberPermissions answers, or
+   * null for someone who isn't in it (fetchMember answers null too). Unset, the test server answers as a preview's
+   * does (Ada everything). `pageAs` sets it for the person it calls as; change it between calls to try a role taken away.
+   */
+  readonly inServer = new Map<string, readonly CommandPermission[] | null>();
   /** The bot's secrets by name (ctx.secrets holds a stand-in for each): empty, so a module that reads one sees none. */
   readonly secrets = new Set<string>();
   /** Every ctx.fetch the bot made, in order: what it asked, so a test can see it never reached the network. */
@@ -250,14 +322,14 @@ export class TemplateRig {
   /** A bot from catalog ids (or its files), bundled once. */
   static async start(from: string[] | Record<string, string>, pool: V8Exec): Promise<TemplateRig> {
     const files = Array.isArray(from) ? (await assembleTemplate(from)).files : from;
-    const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+    const code = codeOf(files);
     const { script, manifest } = await bundleBot(code, "bot.ts", { pool });
     return new TemplateRig({ bot: BOT, version: 1, script, manifest, createdAt: 0 }, pool);
   }
 
   /** Run new code against the same database (a new version of the bot, released). */
   async update(files: Record<string, string>): Promise<void> {
-    const code = Object.fromEntries(Object.entries(files).filter(([path]) => !path.endsWith(".md")));
+    const code = codeOf(files);
     const { script, manifest } = await bundleBot(code, "bot.ts", { pool: this.pool });
     this.version = { ...this.version, version: this.version.version + 1, script, manifest };
   }
@@ -363,6 +435,33 @@ export class TemplateRig {
       user: call.user ?? { id: IDS.ada, name: "Ada" },
       call: { id: call.id ?? this.id(), agent: { name: call.agent ?? Object.keys(this.version.manifest.agents ?? {})[0] ?? "agent", key: call.key ?? "rig" }, turn: null },
     } as BotEvent);
+  }
+
+  /**
+   * One of the bot's page data or methods (`ui.data[name]`, `ui.methods[name]`), called as camel calls it for a page:
+   * `outcome.result` is what it returned. `as` is camel's own record of who is calling and where (Ada, the owner, in
+   * guild A by default), which the page can't set; `args` are what the page sent. A call camel-bots turns away itself
+   * (no such handler, an argument the handler doesn't declare, a member calling managers' data) fails with reason
+   * "request" before any bot code; one the bot's code refuses fails with reason "code". Data runs read-only, as live.
+   */
+  page(op: "data" | "method", name: string, args: Record<string, unknown> = {}, as: PageAs = {}): Promise<Run> {
+    const guild = as.guild ?? IDS.guildA;
+    return this.run(pageEvent(
+      { bot: BOT, op, name, args, callId: `rig-page-${this.id()}` },
+      { user: as.user ?? { id: IDS.ada, name: "Ada" }, rights: as.rights ?? "owner", guild: { id: guild, name: as.guildName ?? GUILD_NAMES[guild] ?? "A server" }, surface: "web", preview: as.preview === true },
+    ));
+  }
+
+  /**
+   * `page`, as one of PAGE_PEOPLE: camel's rights for them, and what Discord says they hold in their server (`inServer`).
+   * `as` overrides either (the staff person with "owner" rights is an editor of the bot who is staff in the server).
+   */
+  pageAs(who: PagePerson, op: "data" | "method", name: string, args: Record<string, unknown> = {}, as: PageAs = {}): Promise<Run> {
+    const person = PAGE_PEOPLE[who];
+    const guild = as.guild ?? person.guild;
+    const key = `${guild}:${person.user.id}`;
+    if (person.holds !== "all" && !this.inServer.has(key)) this.inServer.set(key, person.holds);
+    return this.page(op, name, args, { user: person.user, rights: person.rights, ...as, guild });
   }
 
   /** What someone said in the voice call (a `speech` event; Ada in the lounge, addressed by default). */
@@ -507,7 +606,7 @@ export class TemplateRig {
       ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
-    const botRole = this.botRole;
+    const botRole = this.botRole, inServer = this.inServer;
     // The live host counts reads too, and shares the 200 actions across all work in this event.
     let discordActions = 0;
     const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
@@ -524,6 +623,12 @@ export class TemplateRig {
           const refusal = refusalFor(String(property), args);
           if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           if (property === "botRole" && botRole !== undefined) return botRole;
+          const held = property === "memberPermissions" || property === "fetchMember" ? inServer.get(`${args[0]}:${args[1]}`) : undefined;
+          if (held !== undefined) {
+            // The host's own checks (the manifest's flag, the ids) still run; only what Discord would say is the test's.
+            const answer = await value.apply(target, args);
+            return held === null ? null : property === "memberPermissions" ? [...held] : answer;
+          }
           return value.apply(target, args);
         };
       },
@@ -595,9 +700,11 @@ export class TemplateRig {
       // The outcome has the event's logs.
       log: () => {},
     };
-    db.begin();
+    // A page's data reads only, as on the live host: its database is opened read-only, and nothing is committed.
+    const readOnly = event.kind === "page" && event.op === "data";
+    db.begin(readOnly);
     const outcome = await runEvent({ version: this.version, event, host, pool: this.pool });
-    if (outcome.ok) this.commit();
+    if (outcome.ok && !readOnly) this.commit();
     else db.abort();
     for (const action of recording.actions) {
       if (action.type === "reply" || action.type === "send") {
