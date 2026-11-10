@@ -6,17 +6,28 @@ import { limitHit } from "../ops/limit-hits.ts";
 import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
-import type { Bots } from "./bots.ts";
+import { previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
-import { compilePages } from "./pages.ts";
+import { compilePages, isGeneratedPage } from "./pages.ts";
 
-const scope = z.object({ guild: z.string().nullable(), preview: z.boolean() });
+/**
+ * Who the owner looks at a preview's pages as: themselves, themselves with only a server admin's rights, or the test
+ * server's member (previewPageViewer). It only narrows what the owner sees, and only in a preview: the live routes
+ * refuse it.
+ */
+const viewAs = z.enum(["owner", "admin", "member"]);
+const VIEW_AS_RIGHTS = { owner: "owner", admin: "manager", member: "member" } as const;
+const scope = z.object({ guild: z.string().nullable(), preview: z.boolean(), as: viewAs.optional() });
 const args = z.record(z.string(), z.unknown());
 const name = z.string().regex(PAGE_NAME);
 export const PageDataInput = scope.extend({ version: z.number().int(), fetches: z.array(z.object({ name, args })).max(30) }).meta({ id: "PageDataInput" });
 export const PageCallInput = scope.extend({ version: z.number().int(), id: z.string().regex(PAGE_CALL_ID), method: name, args }).meta({ id: "PageCallInput" });
 type Scope = z.infer<typeof scope>;
+/** `as` is the preview's alone: a live page is never looked at with it, whoever asks. */
+function refuseLiveAs(scope: Scope) {
+  if (scope.as && !scope.preview) throw badRequest("as only works with preview=true");
+}
 
 /** Per viewer and bot, token bucket: 300/minute, burst 60. Idle entries expire; no per-bot limit. */
 export class PageGuard {
@@ -56,7 +67,9 @@ export class PageRoutes {
         : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
       if (event.op !== "method") return;
       const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
-      const rights = event.call.preview ? (await this.bots.worked(session.user.id, event.bot), "owner" as const)
+      // A preview is its owner's, also when they look at it as an admin or as its member: the check stays on the owner,
+      // and the rights are the narrower ones the call was made with.
+      const rights = event.call.preview ? (await this.bots.worked(proof.viewAs?.owner ?? session.user.id, event.bot), proof.viewAs?.rights ?? "owner" as const)
         : (await this.access.pageRights(session, event.bot, event.guild, async () => {
           if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
           return proof.guilds;
@@ -89,11 +102,15 @@ export class PageRoutes {
   }
 
   private async load(session: Session, bot: string, scope: Scope) {
+    refuseLiveAs(scope);
     // Authorize before reading source/config. A preview is always the owner's isolated test server.
     const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
       : await this.rights(session, bot, scope.guild ?? "");
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
-    const rights = actor?.rights ?? "owner";
+    // Only after the owner check above, and only ever narrower than the owner: a server admin's rights or a member's.
+    const rights = actor?.rights ?? VIEW_AS_RIGHTS[scope.as ?? "owner"];
+    const me = { id: session.user.id, name: session.user.name };
+    const viewer = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
     const access = {
       data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
@@ -101,7 +118,7 @@ export class PageRoutes {
     };
     const pages = (build.pages ?? compilePages({}, build.manifest).pages)
       .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
-    return { build, rights, level, pages, guild: actor?.guild ?? build.guild };
+    return { build, rights, level, pages, viewer, guild: actor?.guild ?? build.guild };
   }
 
   async list(session: Session, bot: string, scope: Scope) {
@@ -116,14 +133,16 @@ export class PageRoutes {
         this.guard.take(bot, session.user.id);
         data[tree.title.data] = await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version));
       }
-      return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—") };
+      // `sourceHash` is the tree's own, from the one build above: a reader can tell which pages changed without opening each.
+      return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—"), access: tree.access,
+        sourceHash: tree.sourceHash, ...(isGeneratedPage(tree) ? { generated: true } : {}) };
     }));
   }
 
   async tree(session: Session, bot: string, page: string, scope: Scope) {
     session = { ...session };
     this.guard.take(bot, session.user.id);
-    const { pages, build, rights, guild } = await this.load(session, bot, scope);
+    const { pages, build, rights, viewer, guild } = await this.load(session, bot, scope);
     const tree = pages.find(tree => tree.id === page);
     if (!tree) throw notFound("No such page");
     // Recompute config keys from surviving nodes, so pruned names and values never cross the wire.
@@ -134,7 +153,7 @@ export class PageRoutes {
       for (const entry of Object.values(value)) visit(entry);
     };
     visit(tree.root); visit(tree.data);
-    const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, { user: session.user, rights, guild, surface: "web", preview: scope.preview });
+    const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, { user: viewer, rights, guild, surface: "web", preview: scope.preview });
     const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id));
     return { tree: { ...shown, configKeys: [...keys] }, version: build.version,
       config: Object.fromEntries([...keys].map(key => [key, build.config[key]])),
@@ -153,12 +172,13 @@ export class PageRoutes {
       loaded.rights = current.rights;
     } else await this.bots.worked(session.user.id, bot);
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
-      user: { id: session.user.id, name: session.user.name }, rights: loaded.rights,
+      user: loaded.viewer, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,
     });
     event.pageAuth = { session: createHash("sha256").update(session.id).digest("hex"), version,
       guilds: (await (this.guilds.get(session) ?? Promise.resolve([]))).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
-      ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}) };
+      ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
+      ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
     const start = Date.now();
     let outcome;
     try { outcome = await this.bots.runPage(bot, session.user.id, loaded.build, event); }
@@ -175,6 +195,8 @@ export class PageRoutes {
   }
 
   async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
+    // Here too, so the request answers 400 and not one error for each fetch.
+    refuseLiveAs(input);
     session = { ...session };
     this.guard.take(bot, session.user.id, input.fetches.length);
     const names = this.userNames(session, bot, input, input.version);
@@ -198,10 +220,17 @@ export function pageScope(request: Request): Scope {
   const query = new URL(request.url).searchParams;
   const preview = query.get("preview");
   if (preview !== null && preview !== "true" && preview !== "false") throw badRequest("preview must be true or false");
-  return { guild: query.get("guild") || null, preview: preview === "true" };
+  const as = query.has("as") ? viewAs.safeParse(query.get("as")) : null;
+  if (as && !as.success) throw badRequest("as must be owner, admin or member");
+  return { guild: query.get("guild") || null, preview: preview === "true", ...(as ? { as: as.data } : {}) };
 }
 
-export const PageSummary = z.object({ id: z.string(), title: z.string() }).meta({ id: "PageSummary" });
+export const PageSummary = z.object({
+  id: z.string(), title: z.string(),
+  access: z.enum(["owner", "guildAdmin", "member"]).describe("Who the page is for: the bot's owner, its servers' admins, or their members"),
+  sourceHash: z.string().describe("The page's change id, the same as its tree's sourceHash: it is new whenever the page's file changes"),
+  generated: z.boolean().optional().describe("true on the Settings page made from the bot's settings, when its code has no page of its own"),
+}).meta({ id: "PageSummary" });
 export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional() }).meta({ id: "PageView" });
 export const PageDataResult = z.union([
   z.object({ ok: z.literal(true), value: z.unknown() }),

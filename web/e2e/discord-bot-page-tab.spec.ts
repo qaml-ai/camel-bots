@@ -1,102 +1,118 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
-/** The owner's Page tab on the bot page (docs/design/pages.md §4), against the mock's two example pages. */
+/**
+ * The owner's Dashboard tab on the bot page: the list of the bot's pages with who each is for, and the ways from it
+ * into the chat with camel-builder. A page itself opens at full size (discord-bot-dashboard.spec.ts).
+ */
 
-const open = async (page: import("@playwright/test").Page, bot = "bot_mochi", extra = "") => {
+const open = async (page: Page, bot = "bot_mochi", extra = "") => {
   await page.goto(`/bots/${bot}?mock=seeded&fast${extra}`);
-  await page.getByRole("tab", { name: "Page", exact: true }).click();
-  return page.getByRole("region", { name: "Page", exact: true });
+  await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  return page.getByRole("region", { name: "Dashboard", exact: true });
+};
+const row = (region: Locator, title: string) => region.getByRole("listitem").filter({ hasText: title });
+/** The chat's message box, once the chat has opened. */
+const box = async (page: Page) => {
+  await expect(page).toHaveURL(/\/$/);
+  return page.getByRole("combobox", { name: "Message camel-builder" });
 };
 
-test("the leaderboard: stats, table and chart; bot text is text; Manage has the button and the settings", { tag: "@smoke" }, async ({ page }) => {
+test("the list: each page with who it is for, and Add a page last", { tag: "@smoke" }, async ({ page }) => {
   const region = await open(page);
-  await expect(region.getByRole("heading", { name: "Leaderboard" })).toBeVisible();
-  await expect(region.getByText("Players", { exact: true })).toBeVisible();
-  await expect(region.getByRole("cell", { name: "@mika" })).toBeVisible();
-  // A name that looks like HTML shows as written, and creates no element.
-  await expect(region.getByRole("cell", { name: "@<b>sneaky</b>" })).toBeVisible();
-  expect(await region.locator("td b").count()).toBe(0);
-  await expect(region.getByRole("img", { name: "Points per day" })).toBeVisible();
-  await expect(region.getByRole("tab", { name: "Manage" })).toBeVisible();
-  await region.getByRole("tab", { name: "Manage" }).click();
-  await expect(region.getByRole("button", { name: "Reset this week" })).toBeVisible();
-  await expect(region.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the shipped settings form
-  await page.screenshot({ path: "/tmp/page-tab-leaderboard.png", fullPage: true });
+  await expect(region.getByRole("heading", { name: "Pages", exact: true })).toBeVisible();
+  await expect(region.getByRole("listitem")).toHaveCount(3);
+  await expect(row(region, "Leaderboard")).toContainText("Server members");
+  await expect(row(region, "Tickets")).toContainText("Server admins");
+  await expect(region.getByRole("listitem").last()).toContainText("Add a page");
+  await expect(region.getByRole("listitem").last()).toContainText("Tell camel-builder what you want on it.");
+  // All of it is live, and a bot with pages of its own gets no start card.
+  await expect(region.getByText("Not live yet")).toHaveCount(0);
+  await expect(region.getByText("Game night")).toHaveCount(0);
+  await expect(region.getByRole("heading", { name: "Add pages to mochi's dashboard" })).toHaveCount(0);
 });
 
-test("a danger button confirms first, then calls the method and the table refetches", async ({ page }) => {
+test("a link to the tab's old name, ?tab=page, opens the Dashboard tab", async ({ page }) => {
+  for (const tab of ["page", "dashboard"]) {
+    await page.goto(`/bots/bot_mochi?mock=seeded&fast&tab=${tab}`);
+    await expect(page.getByRole("tab", { name: "Dashboard", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("region", { name: "Dashboard", exact: true }).getByRole("listitem")).toHaveCount(3);
+  }
+});
+
+test("a row opens its page at full size, as it is live", async ({ page }) => {
   const region = await open(page);
-  await expect(region.getByRole("cell", { name: "@mika" })).toBeVisible();
-  await region.getByRole("tab", { name: "Manage" }).click();
-  await region.getByRole("button", { name: "Reset this week" }).click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("Clear every score in this server?");
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toHaveCount(0);
-  await region.getByRole("tab", { name: "This week" }).click();
-  await expect(region.getByRole("cell", { name: "@mika" })).toBeVisible(); // cancelled: nothing changed
-  await region.getByRole("tab", { name: "Manage" }).click();
-  await region.getByRole("button", { name: "Reset this week" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Reset this week" }).click();
-  await region.getByRole("tab", { name: "This week" }).click();
-  await expect(region.getByText("No points yet")).toBeVisible();
+  await row(region, "Leaderboard").getByRole("link").click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=index$/);
+  await expect(page.getByRole("heading", { name: "Leaderboard" }).first()).toBeVisible();
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
 });
 
-test("the tickets page: a form with a confirm, and the list refetches without the closed ticket", async ({ page }) => {
-  const region = await open(page);
-  await region.getByLabel("Page", { exact: true }).selectOption({ label: "Tickets" });
-  await expect(region.getByRole("heading", { name: "Tickets", exact: true })).toBeVisible();
-  await expect(region.getByText("Ban appeal")).toBeVisible();
-  await expect(region.getByText("Role <i>missing</i> after verifying")).toBeVisible();
-  const before = await region.getByRole("button", { name: "Close", exact: true }).count();
-  expect(before).toBe(3);
-  await region.getByLabel("Reason").first().fill("Sorted out");
-  await region.getByRole("button", { name: "Close", exact: true }).first().click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
-  await expect(region.getByRole("button", { name: "Close", exact: true })).toHaveCount(2);
-  await expect(region.getByText("Can't see the #rules channel")).toHaveCount(0);
+test("a page that is only in the draft says Not live yet, and opens as the draft", async ({ page }) => {
+  const region = await open(page, "bot_mochi", "&mockDraft=changed");
+  await expect(region.getByRole("listitem")).toHaveCount(4);
+  const night = row(region, "Game night");
+  await expect(night).toContainText("Server admins");
+  await expect(night).toContainText("Not live yet");
+  await expect(row(region, "Leaderboard")).not.toContainText("Not live yet");
+  await expect(row(region, "Tickets")).not.toContainText("Not live yet");
+  await night.getByRole("link").click();
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=game-night&preview=true$/);
+  await expect(page.getByRole("heading", { name: "Preview of mochi's dashboard" })).toBeVisible();
+  await expect(page.getByText("Pick a night, and mochi posts the sign-up in your server.")).toBeVisible();
 });
 
-test("preview shows the draft's data on the test server, and says what the builder should fix", async ({ page }) => {
-  const region = await open(page);
-  await region.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(region.getByRole("cell", { name: "@rowan" })).toBeVisible();
-  await expect(region.getByRole("cell", { name: "@mika" })).toHaveCount(0);
-  await expect(region.getByLabel("Server", { exact: true })).toBeDisabled();
-  await expect(region.getByRole("complementary", { name: "Notes for the builder" })).toContainText('"rank" isn\'t a field');
-  await region.getByRole("button", { name: "Live", exact: true }).click();
-  await expect(region.getByRole("cell", { name: "@mika" })).toBeVisible();
+test("Edit and Add a page open the chat with the ask started", async ({ page }) => {
+  let region = await open(page);
+  // Each page has its own Edit.
+  await expect(region.getByRole("button", { name: "Edit Leaderboard", exact: true })).toBeVisible();
+  await region.getByRole("button", { name: "Edit Tickets", exact: true }).click();
+  await expect(await box(page)).toHaveValue("@mochi On mochi's Tickets page, ");
+  region = await open(page);
+  await region.getByRole("button", { name: /^Add a page/ }).click();
+  await expect(await box(page)).toHaveValue("@mochi Add a page to mochi's dashboard that ");
 });
 
-test("a failing data shows an inline error to retry, with what the bot said for its owner", async ({ page }) => {
-  const region = await open(page, "bot_mochi", "&pagesFail=top");
-  const alert = region.getByRole("alert");
-  await expect(alert).toContainText("Couldn't load this. Try again");
-  await expect(alert).toContainText("Cannot read properties of undefined");
-  await expect(alert).toContainText("Run run_mock_7f3a");
-  // The rest of the page still loaded: the stats and the chart did not wait for the table.
-  await expect(region.getByText("Players", { exact: true })).toBeVisible();
-  await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
+test("a bot with no page of its own: the start card, and the Settings page made for it", async ({ page }) => {
+  let region = await open(page, "bot_quizzy");
+  await expect(region.getByRole("heading", { name: "Add pages to quizzy's dashboard" })).toBeVisible();
+  await expect(region.getByText("Pages your members and admins open on the web.", { exact: true })).toBeVisible();
+  await expect(region.getByRole("listitem")).toHaveCount(1);
+  const settings = row(region, "Settings");
+  await expect(settings).toContainText("Server admins");
+  await expect(settings).toContainText("Made for you from quizzy's settings.");
+  await expect(settings).not.toContainText("Not live yet");
+  // It is made from the bot's settings: nothing to edit here, and the start card already asks for a first page.
+  await expect(settings.getByRole("button")).toHaveCount(0);
+  await expect(region.getByText("Add a page", { exact: true })).toHaveCount(0);
+  await region.getByRole("button", { name: "Suggest some pages", exact: true }).click();
+  await expect(await box(page)).toHaveValue("@quizzy Suggest three pages for quizzy's dashboard.");
+  region = await open(page, "bot_quizzy");
+  await region.getByRole("button", { name: "Something else", exact: true }).click();
+  await expect(await box(page)).toHaveValue("@quizzy Add a page to quizzy's dashboard that ");
 });
 
-test("a bot without a page shows its settings; a server picker follows the bot's servers", async ({ page }) => {
-  const region = await open(page, "bot_quizzy");
-  await expect(region.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect(region.getByLabel("Page", { exact: true })).toHaveCount(0);
-  const server = region.getByLabel("Server", { exact: true });
-  await expect(server).toBeEnabled();
+test("a bot that was never published: its page is Not live yet, and opens as the draft", async ({ page }) => {
+  const region = await open(page, "bot_penny");
+  await expect(region.getByRole("heading", { name: "Add pages to penny's dashboard" })).toBeVisible();
+  const settings = row(region, "Settings");
+  await expect(settings).toContainText("Not live yet");
+  await expect(settings).toContainText("Made for you from penny's settings.");
+  await settings.getByRole("link").click();
+  await expect(page).toHaveURL(/\/bots\/bot_penny\/dashboard\?page=index&preview=true$/);
+  await expect(page.getByRole("heading", { name: "Preview of penny's dashboard" })).toBeVisible();
 });
 
-test("dark mode and keyboard: the controls reach focus and take Enter", async ({ page }) => {
+test("dark mode and keyboard: a row and its Edit take focus and Enter", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   const region = await open(page);
-  await region.getByRole("tab", { name: "Manage" }).focus();
+  const edit = region.getByRole("button", { name: "Edit Leaderboard", exact: true });
+  await edit.focus();
+  await expect(edit).toBeFocused();
+  const link = row(region, "Tickets").getByRole("link");
+  await link.focus();
+  await expect(link).toBeFocused();
   await page.keyboard.press("Enter");
-  const reset = region.getByRole("button", { name: "Reset this week" });
-  await reset.focus();
-  await expect(reset).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("alertdialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=tickets$/);
+  await expect(page.getByText("Ban appeal")).toBeVisible();
 });

@@ -32,6 +32,7 @@ import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 import { mockPages } from "./pages";
+import type { PageScope } from "../pages";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
 const configViews = new Map<string, ConfigState>();
@@ -162,8 +163,16 @@ function find(id: string): MockBot {
 }
 
 /** The mock enforces the same installed-server and management boundary as the page routes. */
-function pageViewer(id: string, scope: { guild: string | null; preview: boolean }): "owner" | "guildAdmin" {
-  if (scope.preview) { find(id); return "owner"; }
+function pageViewer(id: string, scope: PageScope): "owner" | "guildAdmin" | "member" {
+  // As the server does: `as` is for the owner's preview alone, where it only narrows what they see.
+  if (scope.as && !scope.preview) throw new ApiError(400, "invalid_request", "as only works with preview=true");
+  if (scope.preview) {
+    // As the server does: a preview is its test server's. No server asks for that one, and any other is refused.
+    const testServer = mockServerCopy.view(state, find(id)).copying?.guild ?? "100000000000000000";
+    if (scope.guild !== null && !/^\d{15,21}$/.test(scope.guild)) throw new ApiError(400, "invalid_request", "Choose a valid server for these settings");
+    if (scope.guild !== null && scope.guild !== testServer) throw new ApiError(404, "not_found", "The bot is not installed in that server");
+    return scope.as === "admin" ? "guildAdmin" : scope.as === "member" ? "member" : "owner";
+  }
   const guild = scope.guild;
   const own = state.bots.find(entry => entry.bot.id === id);
   if (own) {
@@ -951,7 +960,7 @@ export const mockApi: Api = {
   },
   async botPages(id, scope) {
     await latency();
-    return mockPages.list(id, pageViewer(id, scope));
+    return mockPages.list(id, pageViewer(id, scope), scope.preview);
   },
   async botPage(id, page, scope) {
     await latency();

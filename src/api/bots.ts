@@ -62,7 +62,7 @@ import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
 import { compilePages } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
-import { uiWarnings } from "../shared/bot-ui.ts";
+import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { sizeProblems } from "../templates/assemble.ts";
 import { draftSchema, liveSchemaWarnings, schemaCandidates } from "./draft-lint.ts";
@@ -81,6 +81,14 @@ export const PREVIEW_CHANNELS = Object.freeze({ try: PREVIEW_CHANNEL, general: "
 /** The test server's voice channels, which a preview's voice events are in: ids that read like Discord's. */
 export const PREVIEW_VOICE = Object.freeze({ lounge: "100000000000000003", games: "100000000000000004" });
 export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", name: "Alex" }, sam: { id: "200000000000000102", name: "Sam" } });
+/**
+ * Who a preview's pages are looked at as. The test server is the owner's and nobody else in it has a permission (Alex
+ * and Sam are plain members), so its admin is the owner themself, with an admin's narrower rights; its member is Sam.
+ * camel-builder's page check (`previewUi`) and the owner's "View as" (the page routes' `as`) both ask here.
+ */
+export function previewPageViewer(rights: PageRights, owner: { id: string; name: string }): { id: string; name: string } {
+  return rights === "member" ? PREVIEW_PEOPLE.sam : owner;
+}
 /** The server tag Sam shows on their profile (event.user.serverTag), to try a bot that reads one; nobody else shows one. */
 export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
@@ -926,7 +934,7 @@ export class Bots {
       tree: null, data: [], dataErrors: [], callErrors: [], stepErrors: [], assertions: [], pages: [], outline: "Fix the compile errors before previewing this page." };
     const loaded = await this.pageBuild(user.id, bot, true, null, { draft, build });
     const persona = input.as ?? "owner";
-    const viewer = persona === "owner" ? user : persona === "manager" ? PREVIEW_PEOPLE.sam : PREVIEW_PEOPLE.alex;
+    const viewer = previewPageViewer(persona, user);
     const result = await previewPage(input, { ...loaded, pages: build.pages }, bot, viewer, event => this.runPage(bot, user.id, loaded, event));
     return { ...result, compileErrors: [], warnings: build.warnings };
   }
