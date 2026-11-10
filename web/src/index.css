@@ -1871,7 +1871,13 @@
   .dash-win-section-body > .dash-list, .dash-win-section-body > .dash-listbox > .dash-list { border-top: 0; }
   .dash-window-refused { padding-top: 4px; }
   .dash-window-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--border); background: var(--card); }
+  /* A window opens outside the page, so the page's width says nothing in it: its body's buttons are 32px on a
+     computer (40px on a phone, below), its footer's 40px. */
+  .dash-window .dash-btn { min-height: 0; }
   .dash-window-foot > .dash-btn { min-height: 40px; }
+  @media (pointer: coarse) {
+    .dash-window .dash-btn { min-height: 40px; }
+  }
   .dash-window-x { top: 12px; right: 12px; }
   /* One dim, however many windows: on a computer the row's window is hidden while a confirm is over it, and the
      confirm adds no second dim. A phone keeps the window (it is the whole screen) and the confirm dims it. */
