@@ -10,7 +10,7 @@ test("shared imports stay in src/shared: the web app's Docker stage copies only 
   const folder = new URL("../src/shared/", import.meta.url);
   const files = (readdirSync(folder, { recursive: true }) as string[]).filter(name => name.endsWith(".ts"))
     .map(name => name.split("\\").join("/")).sort();
-  assert.deepEqual(files, ["announcements.ts", "app-start.ts", "attached.ts", "bot-config.ts", "bot-ui.ts", "card-answers.ts", "create-flow-steps.ts", "creators.ts", "credits-forecast.ts", "dictation.ts", "front-door.ts", "hello.ts", "known-names.ts", "lead-block.ts", "legal.ts", "made-with.ts", "manager-answer.ts", "next-steps.ts", "no-server.ts", "pages/compile.ts", "pages/index.ts", "pages/tree.ts", "paywall.ts", "referral-copy.ts", "rewards.ts", "safety-limits.ts", "secret-hosts.ts", "secrets.ts", "template-starts.ts", "version-label.ts", "voices.ts"]);
+  assert.deepEqual(files, ["announcements.ts", "app-start.ts", "attached.ts", "bot-config.ts", "bot-ui.ts", "card-answers.ts", "create-flow-steps.ts", "creators.ts", "credits-forecast.ts", "dictation.ts", "free-tier.ts", "front-door.ts", "hello.ts", "known-names.ts", "lead-block.ts", "legal.ts", "made-with.ts", "manager-answer.ts", "next-steps.ts", "no-server.ts", "pages/compile.ts", "pages/index.ts", "pages/tree.ts", "paywall.ts", "referral-copy.ts", "rewards.ts", "safety-limits.ts", "secret-hosts.ts", "secrets.ts", "template-starts.ts", "version-label.ts", "voices.ts"]);
 
   for (const name of files) {
     const source = readFileSync(new URL(name, folder), "utf8");
@@ -33,9 +33,9 @@ test("shared imports stay in src/shared: the web app's Docker stage copies only 
 
 test("referral words use the current amount for new claims and the saved amount for old rewards", async () => {
   const { REFERRAL_COPY: copy, REFERRAL_CREDITS } = await import("../src/shared/referral-copy.ts");
-  assert.equal(REFERRAL_CREDITS, 100);
+  assert.equal(REFERRAL_CREDITS, 25);
   assert.match(copy.reward("Alex", 1, 500), /500 credits added/);
-  assert.match(copy.tenth("Alex", "December 1", 500), /500 credits added.*still get their 100 credits/);
+  assert.match(copy.tenth("Alex", "December 1", 500), /500 credits added.*still get their 25 credits/);
   assert.equal(copy.statuses(500).granted, "Earned you 500 credits");
   assert.equal(copy.statuses(100).granted, "Earned you 100 credits");
 });

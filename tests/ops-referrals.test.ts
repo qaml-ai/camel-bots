@@ -80,7 +80,9 @@ test("user view includes both roles outside the day window, dates and refund amo
 
 test("waiting counts only eligible unreserved work, not reserved retries, capped or void", async () => {
   const db = await world();
-  await referral(db, "waiting");
+  // A claim waits for budget once the friend has started building (qualified); a pending one isn't due yet.
+  await referral(db, "waiting", "owner", { state: "qualified" });
+  await referral(db, "pending");
   await referral(db, "retry", "owner", { friend_month: "2026-10-01" });
   await referral(db, "qualified", "owner", { state: "qualified", friend_month: "2026-10-01", friend_granted_at: NOW });
   await referral(db, "void", "owner", { state: "void" });
