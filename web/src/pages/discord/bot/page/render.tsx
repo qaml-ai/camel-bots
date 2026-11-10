@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ActionButton, BTN, FormBlock, GREY } from "./actions";
+import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
@@ -344,6 +345,9 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
     case "Image": return <ImageBlock src={props.src} alt={asText(props.alt) ?? ""} width={props.width} height={props.height} />;
     case "Settings": return <Fragment>{host.renderSettings(Array.isArray(props.fields) ? props.fields.filter((key): key is string => typeof key === "string") : undefined)}</Fragment>;
+    case "Person": return <PersonView name={props.name} avatar={props.avatar} detail={props.detail} time={node.p?.time ? props.time ?? null : undefined} />;
+    case "Tag": return <TagView text={props.text} tone={props.tone} />;
+    case "DiscordLink": return <LinkPart node={node} props={props} />;
     default:
       console.warn("Unknown page component", (node as { t?: unknown }).t);
       return null;
@@ -362,15 +366,41 @@ function Empty({ text, chart }: { text?: string; chart?: boolean }) {
   </div>);
 }
 
-interface Column { key: string; label: string; format?: PageFormat; align: "start" | "end" }
+/**
+ * `<DiscordLink>`. The mark of a mention is the kind of id the page wrote (a channel, or a person), never the name's
+ * own first letter.
+ */
+function LinkPart({ node, props }: { node: PageNode; props: Record<string, unknown> }) {
+  const named = node.p?.name !== undefined;
+  return <DiscordLinkView to={{ channel: props.channel, message: props.message, user: props.user }} label={props.label} name={named ? props.name ?? "" : undefined}
+    kind={node.p?.channel !== undefined ? "channel" : "user"} />;
+}
+
+/**
+ * A column: a field of the row, and (kit 2) what kind of cell it is: a person (`avatar` names the picture's field), a
+ * label (`tag` names its tone's), or a link into Discord (`channel`, and `message`, name the ids' fields). One kind.
+ */
+interface Column { key: string; label: string; format?: PageFormat; align: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string }
+const fieldName = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 function columnsOf(value: unknown): Column[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((column: unknown) => {
     if (!column || typeof column !== "object") return [];
     const c = column as Record<string, unknown>;
     if (typeof c.key !== "string") return [];
-    return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format: pick<PageFormat>(c.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]), align: c.align === "end" ? "end" as const : "start" as const }];
+    const avatar = fieldName(c.avatar), tag = avatar ? undefined : fieldName(c.tag), channel = avatar || tag ? undefined : fieldName(c.channel);
+    return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format: avatar || tag || channel ? undefined : pick<PageFormat>(c.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]),
+      align: c.align === "end" ? "end" as const : "start" as const, avatar, tag, channel, message: channel ? fieldName(c.message) : undefined }];
   });
+}
+
+/** What a cell shows: the field as text, or the cell's kind. */
+function Cell({ column, row, locale }: { column: Column; row: unknown; locale: string }) {
+  const field = (name: string) => resolvePath(row, keyPath(name));
+  if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" />;
+  if (column.tag) return <TagView text={field(column.key)} tone={field(column.tag)} />;
+  if (column.channel) return <DiscordLinkView to={{ channel: field(column.channel), message: column.message ? field(column.message) : undefined }} name={field(column.key) ?? ""} kind="channel" />;
+  return <>{formatPageValue(field(column.key), column.format, locale)}</>;
 }
 
 /**
@@ -400,7 +430,7 @@ function TableBlock({ node, props }: { node: PageNode; props: Record<string, unk
         {rows.map((row, index) => <tr key={index} role="row">
           {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
           {columns.map(column => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums") || undefined}>
-            {formatPageValue(resolvePath(row, keyPath(column.key)), column.format, locale)}
+            <Cell column={column} row={row} locale={locale} />
           </td>)}
           {node.row ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td> : null}
         </tr>)}

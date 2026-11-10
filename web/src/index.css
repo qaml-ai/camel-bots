@@ -1393,6 +1393,75 @@
     .dash-modal-btn { flex: none; min-height: 44px; padding-block: 11px; }
   }
 
+  /* ==== Kit 2 (render.tsx, cells.tsx, message.tsx, controls.tsx, window.tsx), to the moderation boards. ==== */
+
+  /* A person (`<Person>`): the round picture, the name on one line, a small grey line under it. With no picture, the
+     first letter on one of the app's colours (`--tint`, cells.tsx); while the picture loads, a grey circle. */
+  .dash-avatar { background: var(--tint, var(--brand)); color: var(--brand-foreground); }
+  .dash-avatar.is-waiting { background: var(--dc-tile); }
+  .dash-person { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; vertical-align: middle; }
+  .dash-person.is-cell { gap: 8px; }
+  .dash-person-text { display: flex; flex-direction: column; min-width: 0; }
+  .dash-person-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .dash-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; unicode-bidi: isolate; }
+  .dash-person.is-head .dash-person-name { font-size: 20px; line-height: 24px; font-weight: 600; }
+  .dash-person-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-person.is-head .dash-person-sub { font-size: 14px; line-height: 20px; }
+  .dash-time { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
+
+  /* A label (`<Tag>`): one grey pill. A tone is an 8px dot before the word; danger is the one filled tag. Cut with
+     "…" when it is wider than its room (160px at most, or its column). */
+  .dash-tag {
+    display: inline-block;
+    flex: none;
+    max-width: min(100%, 160px);
+    height: 20px;
+    padding: 0 8px;
+    overflow: hidden;
+    border-radius: 10px;
+    background: var(--dc-tile);
+    color: var(--dc-subtle);
+    font-size: 12px;
+    line-height: 20px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .dash-tag:is(.is-success, .is-warning)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--warning); vertical-align: 0; }
+  .dash-tag.is-success::before { background: var(--success); }
+  .dash-tag.is-danger { background: var(--destructive); color: var(--brand-foreground); }
+
+  /* A link into Discord. With a name it is Discord's own mention; with words, a plain link with the "opens outside"
+     mark. With no server to go to, the same words in grey, not a link. */
+  .dash-mention {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    max-width: 100%;
+    padding: 0 3px 0 2px;
+    border-radius: 3px;
+    background: var(--dc-mention);
+    color: var(--dc-mention-text);
+    font-weight: 500;
+    white-space: nowrap;
+    vertical-align: bottom;
+  }
+  a.dash-mention:hover { background: var(--brand); color: var(--brand-foreground); }
+  .dash-mention-mark { flex: none; width: 12px; height: 12px; }
+  .dash-mention-mark.is-at { width: auto; height: auto; }
+  .dash-mention-name { min-width: 0; max-width: 240px; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate; }
+  .dash-mention.is-plain { background: none; color: var(--muted-foreground); }
+  .dash-link { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 3px; color: var(--dc-mention-text); font-weight: 500; }
+  a.dash-link:hover { text-decoration: underline; }
+  .dash-link > svg { flex: none; width: 14px; height: 14px; }
+  .dash-link.is-plain { color: var(--muted-foreground); }
+  /* Something to press with a finger is 40px tall, whatever it shows. */
+  @media (pointer: coarse) {
+    a:is(.dash-mention, .dash-link) { position: relative; }
+    a:is(.dash-mention, .dash-link)::after { content: ""; position: absolute; inset: -10px -4px; }
+  }
+
   /* From 560px of room: tables unfold, controls take their desktop sizes, columns sit side by side. */
   @container dash (min-width: 560px) {
     .dash-btn { min-height: 0; }
