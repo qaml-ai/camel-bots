@@ -3,6 +3,7 @@ import { Check, ChevronDown, LogOut, Pencil, Shield } from "lucide-react";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
+import { UnsavedBarRoom } from "./unsaved-bar";
 
 /** Who a page is for. Missing: not known yet, shown as a page for everyone. */
 export type FrameAccess = "owner" | "guildAdmin" | "member";
@@ -146,9 +147,12 @@ export function DashboardFrame({ bot, pages, page, onPage, servers = [], server 
       </div> : null}
       <div className="dash-main">
         <div className="dash-content">
-          {note ? <div className="dash-note">{note}</div> : null}
-          <div className="dash-body">{children}</div>
-          <footer className="dash-foot">{made("")}</footer>
+          {/* The unsaved changes bar of whatever the page holds comes after the footer and sticks to the bottom. */}
+          <UnsavedBarRoom>
+            {note ? <div className="dash-note">{note}</div> : null}
+            <div className="dash-body">{children}</div>
+            <footer className="dash-foot">{made("")}</footer>
+          </UnsavedBarRoom>
         </div>
       </div>
     </div>
