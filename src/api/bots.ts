@@ -852,16 +852,20 @@ export class Bots {
     for (const row of rows) {
       const tried = notAddedChannel(row.error);
       if (!tried) continue;
-      if (ownServers && (await this.deps.db.query(`select 1 from bot_channels c where c.channel = $2 and ${otherServerSql("$1", "c.guild")}`, [row.bot, tried.channel])).rowCount) continue;
       const list = found.get(row.bot) ?? [];
       const known = list.find(entry => entry.channelId === tried.channel);
       if (known) {
         known.failures += row.failures;
         known.channelName ??= tried.name;
-      } else if (list.length < 5) {
+      } else {
         list.push({ channelId: tried.channel, channelName: tried.name, failures: row.failures, lastAt: iso(row.last_at) });
       }
       found.set(row.bot, list);
+    }
+    for (const [bot, channels] of found) {
+      const others = ownServers ? (await this.deps.db.query(`select c.channel from bot_channels c
+        where c.channel = any($2) and ${otherServerSql("$1", "c.guild")}`, [bot, channels.map(channel => channel.channelId)])).rows : [];
+      found.set(bot, channels.filter(channel => !others.some(row => row.channel === channel.channelId)).slice(0, 5));
     }
     return found;
   }

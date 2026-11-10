@@ -392,7 +392,7 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
       const before = copies.calls.length;
       const read = await call("read_test_server", { bot });
       assert.equal(read.error, true);
-      assert.match(read.value, /someone else's server.*public link/);
+      assert.equal(read.value, "Error: Its test channel copies someone else's server. Call pick_test_server to copy one of yours.");
       assert.equal(copies.calls.length, before, "no real server copy is read");
       const offered = await call("pick_test_server", { bot });
       const choices = offered.asked.input_1.params.requestedSchema.properties.server.oneOf;
@@ -403,6 +403,20 @@ test("camel-builder's test server", { timeout: 120_000 }, async t => {
       assert.equal(answered.error, true);
       assert.match(answered.value, /someone else's server.*public link/);
       assert.equal(copies.calls.filter(call => call.method === "choose").length, chosenBefore);
+
+      counts.length = 0;
+      const another = await call("pick_test_server", { bot }, { key: "replace-other", answers: choose("another") });
+      assert.equal(another.error, false, another.value);
+      assert.equal(another.asked.input_2.params.url, `${publicUrl}/?copyServer=${bot}`);
+      const guild = "100000000000000003";
+      await db.query("update preview_copies set guild = $2 where bot = $1", [bot, guild]);
+      copies.sources.set(bot, { ...source, guild, name: "Server 2", chosen: true });
+      const replaced = await call("pick_test_server", { bot }, {
+        key: "replace-other", answers: { ...choose("another"), input_2: { action: "accept" } },
+      });
+      assert.equal(replaced.error, false, replaced.value);
+      assert.deepEqual(replaced.value, { done: true, bot: found, testServer: { copies: "Server 2", guild, chosen: true } });
+      assert.deepEqual(counts.map(([kind]) => kind), ["card_another", "card_another_picked"]);
     } finally {
       await db.query("delete from preview_copies where bot = $1", [bot]);
       await db.query("delete from bot_public_servers where bot = $1", [bot]);

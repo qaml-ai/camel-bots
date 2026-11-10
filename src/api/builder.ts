@@ -1851,11 +1851,15 @@ export class Builder {
       update builder_install_requests set fulfilled_at = now(), fulfilled_guild = $3, fulfilled_channel = $4
       where id = $1 and owner = $2 and fulfilled_at is null
         and not ${otherServerSql("builder_install_requests.bot", "$3")} returning agent, bot`, [id, owner, guild, channel]);
-    if (!row) return false;
-    const page = this.installPage(row.bot, id);
-    const input = (await this.pendingInputs(row.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
+    const request = row ?? (await this.config.db.query(`
+      select agent, bot from builder_install_requests where id = $1 and owner = $2 and fulfilled_at is null
+        and ${otherServerSql("builder_install_requests.bot", "$3")}`, [id, owner, guild])).rows[0];
+    if (!request) return false;
+    const page = this.installPage(request.bot, id);
+    const input = (await this.pendingInputs(request.agent)).find(entry => entry.kind === "url" && entry.detail?.url === page);
     if (!input) return false;
-    await this.answerInput(row.agent, input.id, { action: "accept" }, { id: owner });
+    await this.answerInput(request.agent, input.id, row ? { action: "accept" }
+      : { action: "decline", content: { reason: otherServerReason() } }, { id: owner });
     return true;
   }
 
@@ -2514,7 +2518,9 @@ export class Builder {
   /** Check the persisted/automatic copy before ServerCopies can read Discord. */
   private async requireOwnTestServer(owner: string, bot: string): Promise<void> {
     const selected = await previewCopySelection(this.config.db, owner, bot);
-    if (selected?.guild) await this.requireOwnServer(bot, selected.guild);
+    if (selected?.guild && await isOtherServer(this.config.db, bot, selected.guild)) {
+      throw new Error("Its test channel copies someone else's server. Call pick_test_server to copy one of yours.");
+    }
   }
 
   private async testServerSource(owner: string, bot: string): Promise<CopySource | undefined> {
@@ -2794,16 +2800,6 @@ export class Builder {
     const found = await this.botFor(caller.owner, args.bot);
     // A bot's hello is its owner's, whoever posts it (a shared bot's collaborator, say).
     const { owner } = await this.accessTo(caller.owner, found);
-    if (args.channel) {
-      const channel = args.channel.trim().replace(/^#/, "");
-      const { rows } = await this.config.db.query(`select 1 from bot_channels c where (c.channel = $2 or lower(c.name) = lower($2))
-        and ${otherServerSql("$1", "c.guild")}
-        -- A name shared with a channel the bot hears in an owned server still names that owned channel.
-        and not exists (select 1 from discord_bindings b join bot_channels own on own.guild = b.guild
-          where b.bot = $1 and (b.all_channels or own.channel = any(b.channels))
-            and (own.channel = $2 or lower(own.name) = lower($2)) and not ${otherServerSql("b.bot", "b.guild")})`, [found.id, channel]);
-      if (rows.length) throw new Error(otherServerReason());
-    }
     let draft: HelloDraft;
     try { draft = await hellos.draft(owner, found.id, { text: args.text, channel: args.channel }); }
     catch (error) {
@@ -2839,11 +2835,13 @@ export class Builder {
     if (!copies) throw new Error("Picking a test server isn't available here");
     const { owner } = caller;
     const found = await this.botFor(owner, args.bot);
-    const { rows: others } = await this.config.db.query("select guild from bot_public_servers where bot = $1", [found.id]);
-    const known = (await copies.known(owner, found.id).catch((error: unknown) => {
+    const servers = await copies.known(owner, found.id).catch((error: unknown) => {
       console.error(JSON.stringify({ type: "builder_test_server_failed", bot: found.id, error: error instanceof Error ? error.message : String(error) }));
       return [];
-    })).filter(server => !others.some(row => row.guild === server.guild)).slice(0, 3);
+    });
+    const { rows: others } = await this.config.db.query(`select guild from unnest($2::text[]) as servers(guild)
+      where ${otherServerSql("$1", "servers.guild")}`, [found.id, servers.map(server => server.guild)]);
+    const known = servers.filter(server => !others.some(row => row.guild === server.guild)).slice(0, 3);
     const count = (kind: TestServerKind) => this.config.testServers?.add(kind, { owner, bot: found.id, actor: "" });
     let answer: { server?: unknown } | undefined;
     try { answer = await context.ask<{ server?: unknown }>(pickServerMessage(), pickServerForm(known)); }
@@ -2863,8 +2861,8 @@ export class Builder {
       // Keep the copy from when they answered: this call runs again after the web picker.
       const before = await this.once(context, caller, "pick_test_server", async () => {
         count("card_another");
-        const source = (await this.testServerSource(owner, found.id))!;
-        return { guild: source.kind === "copy" ? source.guild : null };
+        const source = await copies.source(owner, found.id);
+        return { guild: source.kind === "copy" && !await isOtherServer(this.config.db, found.id, source.guild) ? source.guild : null };
       }, async kept => kept);
       const url = new URL("/", this.config.publicUrl);
       url.searchParams.set("copyServer", found.id);
@@ -3333,7 +3331,8 @@ export class Builder {
           const picked = args.server !== undefined || args.shared === true;
           const data = await bots.previewData(actor.owner, found.id, args.sql, { ...(args.server !== undefined ? { server: args.server } : {}), ...(args.shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) });
           if ("servers" in data && data.servers) {
-            const { rows: others } = await db.query("select guild from bot_public_servers where bot = $1", [found.id]);
+            const { rows: others } = await db.query(`select guild from unnest($2::text[]) as servers(guild)
+              where ${otherServerSql("$1", "servers.guild")}`, [found.id, data.servers]);
             data.servers = data.servers.filter(server => !others.some(row => row.guild === server));
           }
           return { bot: found, ...data };

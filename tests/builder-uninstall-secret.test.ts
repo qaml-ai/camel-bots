@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder } from "../src/api/builder.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
+import { otherServerReason } from "../src/shared/card-answers.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -323,12 +324,30 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
           if (name === "uninstall") assert.match(result.value, /Settings.*Let people use.*other servers.*stops that server adding it again/);
         }
       }
-      const hello = await call("post_hello", { bot: id, channel: OTHER_CHANNEL });
-      assert.equal(hello.error, true);
-      assert.match(hello.value, /someone else's server.*public link/);
     }
     assert.equal(discord.requests.length, requests, "refused calls never contact Discord");
     assert.deepEqual(await snapshot(), before);
+  });
+
+  await t.test("hello drafts exclude other servers and resolve an owner's uncached channel by name", async () => {
+    for (const id of [bot, tally]) {
+      const hello = await call("post_hello", { bot: id, channel: OTHER_CHANNEL });
+      assert.equal(hello.error, true);
+      assert.match(hello.value, /isn't added to that channel/);
+    }
+    const { rows: [binding] } = await db.query("select channels, all_channels from discord_bindings where bot = $1 and guild = $2", [tally, GUILD]);
+    await db.query("update discord_bindings set channels = '{}', all_channels = true where bot = $1 and guild = $2", [tally, GUILD]);
+    await db.query("delete from bot_channels where channel = $1", [GENERAL]);
+    await db.query("update bot_channels set name = 'general' where channel = $1", [OTHER_CHANNEL]);
+    try {
+      const hello = await call("post_hello", { bot: tally, channel: "general" });
+      assert.ok(hello.asked, String(hello.value));
+      assert.match(hello.asked.message, /Test server.*#general/);
+    } finally {
+      await db.query("update discord_bindings set channels = $3, all_channels = $4 where bot = $1 and guild = $2", [tally, GUILD, binding.channels, binding.all_channels]);
+      await db.query("insert into bot_channels (guild, channel, name) values ($1, $2, 'general') on conflict (channel) do update set name = excluded.name", [GUILD, GENERAL]);
+      await db.query("update bot_channels set name = 'visitors' where channel = $1", [OTHER_CHANNEL]);
+    }
   });
 
   await t.test("pending approvals and install cards recheck other-server status", async () => {
@@ -342,10 +361,16 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const waiting = await call("request_install", { bot: tally, guild: GUILD }, { key: "becomes-other" });
     assert.ok(waiting.asked);
     const request = new URL(waiting.asked.url!).searchParams.get("request")!;
+    const input = camelRun.ask(identity.agent, { kind: "url", message: waiting.asked.message, detail: { url: waiting.asked.url!, origin: publicUrl }, audience: [USERS.ana.id] });
     // Even an owner's prior binding follows the web's current `other` flag when the consent row exists.
     await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [tally, GUILD]);
     try {
       assert.equal(await builder.installRequest(USERS.ana.id, request), null);
+      assert.equal(await builder.installed(USERS.ana.id, request, GUILD, GENERAL), true);
+      assert.equal(input.state, "declined");
+      assert.deepEqual(input.answer?.content, { reason: otherServerReason() });
+      assert.equal((await db.query("select fulfilled_at from builder_install_requests where id = $1", [request])).rows[0].fulfilled_at, null);
+      assert.equal(await builder.installed(USERS.ana.id, request, GUILD, GENERAL), false, "the card is answered only once");
       const result = await call("request_install", { bot: tally, guild: GUILD }, { key: "becomes-other", answer: { action: "accept" } });
       assert.equal(result.error, true);
       assert.match(result.value, /someone else's server.*public link/);
@@ -353,6 +378,18 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
       assert.equal(added.error, true);
       assert.match(added.value, /someone else's server.*public link/);
     } finally { await db.query("delete from bot_public_servers where bot = $1 and guild = $2", [tally, GUILD]); }
+  });
+
+  await t.test("an install card without a server declines when the web picker chooses an other server", async () => {
+    assert.ok(builder);
+    const waiting = await call("request_install", { bot: tally }, { key: "picked-other" });
+    assert.ok(waiting.asked);
+    const request = new URL(waiting.asked.url!).searchParams.get("request")!;
+    const input = camelRun.ask(identity.agent, { kind: "url", message: waiting.asked.message, detail: { url: waiting.asked.url!, origin: publicUrl }, audience: [USERS.ana.id] });
+    assert.equal(await builder.pickedHere(USERS.ana.id, tally, OTHER, OTHER_CHANNEL), true);
+    assert.equal(input.state, "declined");
+    assert.deepEqual(input.answer?.content, { reason: otherServerReason() });
+    assert.equal((await db.query("select fulfilled_at from builder_install_requests where id = $1", [request])).rows[0].fulfilled_at, null);
   });
 
   await t.test("owned-server tools still work and their results exclude other-server bindings", async () => {
@@ -368,7 +405,10 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
   });
 
   await t.test("builder logs and failures still include other-server events, but the bot's server list and channel advice leave them out", async () => {
-    for (const [guild, channel, error] of [[GUILD, GENERAL, "Owned failure"], [OTHER, OTHER_CHANNEL, notAddedMessage(OTHER_CHANNEL, "visitors")]]) {
+    for (const [guild, channel, error] of [
+      [GUILD, GENERAL, "Owned failure"], [OTHER, OTHER_CHANNEL, notAddedMessage(OTHER_CHANNEL, "visitors")],
+      [GUILD, GENERAL, notAddedMessage(OTHER_CHANNEL, "visitors")], [GUILD, GENERAL, notAddedMessage(OTHER_SECOND, "visitors-two")],
+    ]) {
       const { rows: [event] } = await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, guild, channel, wall_ms, node)
         values ($1, 1, 'command', false, 'code', $2, $3, $4, 1, 'test') returning id`, [bot, error, guild, channel]);
       await db.query("insert into bot_logs (bot, event_id, level, message, at) values ($1, $2, 'error', $3, now())", [bot, event.id, error]);
