@@ -960,7 +960,7 @@
   /* Settings: cards of rows with hairlines between. A row's words on the left, its one control on the right; under
      560px of room the control drops under the words and takes the row's width. No field is wider than 400px. */
   .dash-settings { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  .dash-head + .dash-settings > .dash-settings-lead { margin-top: -16px; }
+  .dash-head + .dash-settings > .dash-settings-lead { margin-top: -16px; padding-bottom: 4px; }
   .dash-settings-set { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
   .dash-settings-part { min-width: 0; }
   .dash-settings-group {
@@ -978,7 +978,9 @@
   .dash-setting-words { flex: 1 1 0; min-width: 0; }
   .dash-setting-title { display: block; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
   .dash-setting-note { margin-top: 2px; color: var(--muted-foreground); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
-  .dash-setting-control { display: flex; flex: 0 0 100%; flex-direction: column; gap: 6px; min-width: 0; max-width: 400px; }
+  /* The control takes a whole line under the words; what is in it stops at 400px. */
+  .dash-setting-control { display: flex; flex: 0 0 100%; flex-direction: column; gap: 6px; min-width: 0; }
+  .dash-setting-control > * { max-width: 400px; }
   .dash-setting-short { width: 120px; }
   .dash-setting-hint { color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
   .dash-setting-problem { color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
@@ -1004,7 +1006,7 @@
   .dash-settings-all { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; min-width: 0; padding: 0 2px; }
   .dash-settings-all > .dash-setting-problem { flex: 0 0 100%; order: 1; font-size: 13px; line-height: 18px; }
   @container dash (min-width: 560px) {
-    .dash-setting { flex-wrap: nowrap; align-items: center; gap: 24px; padding: 14px 16px; }
+    .dash-setting { flex-wrap: nowrap; align-items: center; gap: 24px; }
     .dash-setting-control { flex: 0 0 240px; }
     /* A short field's column is only as wide as it needs, so "Reset" sits next to the field. */
     .dash-setting-control:has(> .dash-setting-short) { flex: 0 1 auto; max-width: 240px; }
@@ -1123,7 +1125,7 @@
   }
   @container dash (min-width: 560px) {
     .dash-save-bar { gap: 12px; padding: 10px 10px 10px 16px; }
-    .dash-save-reset { min-height: 32px; padding: 0 4px; }
+    .dash-save-reset { min-height: 36px; padding: 0 4px; }
   }
 
   /* Tabs inside a page. They scroll sideways at normal size, never squish. */
