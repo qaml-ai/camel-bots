@@ -674,6 +674,9 @@
                         "label": {
                           "lit": "Remove it"
                         },
+                        "tone": {
+                          "lit": "danger"
+                        },
                         "when": {
                           "row": [
                             "can_remove"
@@ -1116,7 +1119,7 @@
                           ]
                         },
                         "confirm": {
-                          "lit": "They are told by DM."
+                          "lit": "This takes back what was done."
                         }
                       },
                       "c": [
@@ -1193,7 +1196,7 @@
                           ]
                         },
                         "confirm": {
-                          "lit": "They are told by DM."
+                          "lit": "What was done stays."
                         }
                       },
                       "c": [
@@ -1806,7 +1809,7 @@
                             }
                           },
                           "label": {
-                            "lit": "Remove this strike"
+                            "lit": "Remove strike"
                           },
                           "when": {
                             "row": [
@@ -2301,7 +2304,7 @@
                   }
                 },
                 "label": {
-                  "lit": "Allow appeals again"
+                  "lit": "Allow appeals"
                 },
                 "when": {
                   "data": 5,
@@ -2404,14 +2407,7 @@
             },
             {
               "t": "Section",
-              "p": {
-                "when": {
-                  "data": 7,
-                  "path": [
-                    "has_message"
-                  ]
-                }
-              },
+              "p": {},
               "c": [
                 {
                   "t": "Person",
@@ -2899,7 +2895,7 @@
                   ]
                 },
                 "confirm": {
-                  "lit": "They are told by DM."
+                  "lit": "This takes back what was done."
                 }
               },
               "c": [
@@ -2978,7 +2974,7 @@
                   ]
                 },
                 "confirm": {
-                  "lit": "They are told by DM."
+                  "lit": "What was done stays."
                 }
               },
               "c": [

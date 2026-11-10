@@ -44,7 +44,7 @@ export default (
                 <Text>{row.undo_line}</Text>
               </Button>
               <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "remove" }}
-                label="Remove it" when={row.can_remove} confirm="The message is deleted.">
+                label="Remove it" tone="danger" when={row.can_remove} confirm="The message is deleted.">
                 <Text>{row.remove_line}</Text>
                 <Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
               </Button>
@@ -88,13 +88,13 @@ export default (
               <Text size="sm" tone="muted" when={row.ticket_id}>In a ticket</Text>
               <DiscordLink channel={row.ticket_id} name={row.ticket_name} when={row.ticket_id} />
               <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "accept" }}
-                label="Accept" when={row.can_answer} confirm="They are told by DM.">
+                label="Accept" when={row.can_answer} confirm="This takes back what was done.">
                 <Text title>Accept this appeal?</Text>
                 <Text>{row.accept_line}</Text>
                 <Field name="note" label="Note" type="text" multiline max={500} />
               </Button>
               <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "keep" }}
-                label="Keep it" when={row.can_answer} confirm="They are told by DM.">
+                label="Keep it" when={row.can_answer} confirm="What was done stays.">
                 <Text title>Keep the decision?</Text>
                 <Field name="note" label="Note" type="text" multiline max={500} />
               </Button>
@@ -163,7 +163,7 @@ export default (
                   <Text size="sm" tone="muted">{row.by}</Text>
                   <Text size="sm" tone="muted">{row.case_line}</Text>
                   <Text size="sm" tone="muted" format="relative">{row.at}</Text>
-                  <Button action={bot.method("moderation_unstrike")} args={{ case: row.case_id }} label="Remove this strike"
+                  <Button action={bot.method("moderation_unstrike")} args={{ case: row.case_id }} label="Remove strike"
                     when={row.counts} confirm="This strike stops counting.">
                     <Text title>Remove this strike?</Text>
                     <Text>{row.unstrike_line}</Text>
@@ -202,7 +202,7 @@ export default (
               choices={[{ label: "Forever", value: "forever" }, { label: "1 day", value: "1d" },
                 { label: "7 days", value: "7d" }, { label: "30 days", value: "30d" }]} />
           </Button>
-          <Button action={bot.method("moderation_allow_appeals")} args={{ member: row.user_id }} label="Allow appeals again"
+          <Button action={bot.method("moderation_allow_appeals")} args={{ member: row.user_id }} label="Allow appeals"
             when={bot.data("moderation_person", { member: row.user_id }).can_allow} confirm="They can appeal again.">
             <Text title>Allow appeals from {row.name}?</Text>
           </Button>
@@ -216,7 +216,7 @@ export default (
           <Text title>{row.headline}</Text>
           <Text size="sm">{row.case_line}</Text>
           <Text size="sm" format="relative">{row.at}</Text>
-          <Section when={bot.data("moderation_case", { case: row.case_id }).has_message}>
+          <Section>
             <Person name={row.name} avatar={row.avatar} time={row.at} />
             <Text quote when={bot.data("moderation_case", { case: row.case_id }).text}>{bot.data("moderation_case", { case: row.case_id }).text}</Text>
             <Text tone="muted" when={bot.data("moderation_case", { case: row.case_id }).gone_line}>{bot.data("moderation_case", { case: row.case_id }).gone_line}</Text>
@@ -257,13 +257,13 @@ export default (
             <Text>{bot.data("moderation_case", { case: row.case_id }).undo_line}</Text>
           </Button>
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "accept" }} label="Accept"
-            when={bot.data("moderation_case", { case: row.case_id }).can_answer} confirm="They are told by DM.">
+            when={bot.data("moderation_case", { case: row.case_id }).can_answer} confirm="This takes back what was done.">
             <Text title>Accept this appeal?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).accept_line}</Text>
             <Field name="note" label="Note" type="text" multiline max={500} />
           </Button>
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "keep" }} label="Keep it"
-            when={bot.data("moderation_case", { case: row.case_id }).can_answer} confirm="They are told by DM.">
+            when={bot.data("moderation_case", { case: row.case_id }).can_answer} confirm="What was done stays.">
             <Text title>Keep the decision?</Text>
             <Field name="note" label="Note" type="text" multiline max={500} />
           </Button>
