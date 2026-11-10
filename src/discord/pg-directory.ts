@@ -1,3 +1,5 @@
+import { publicRename } from "./public-names.ts";
+import { PUBLIC_CAPABILITIES } from "./public-consent.ts";
 /**
  * The Postgres `BotDirectory` (tables in migrations/001_discord.sql). Collisions are checked with `checkCollision`
  * under transaction-scoped advisory locks: one per bot, then one per guild in id order, so a bind and a rename that
@@ -8,6 +10,7 @@
  */
 
 import type { Db, Sql } from "../db.ts";
+import { invalidatePublicServers, lockPublicBot } from "./public-consent.ts";
 import { transaction } from "../db.ts";
 import type { BotManifest, HandlerName, Snowflake } from "../types.ts";
 import { ALL_CHANNELS, BindingConflict, type BindOptions, checkCollision, validateChannels, validateProfile, type AppBot, type Binding, type BotDirectory, type BotProfile, type CreatedChannel, type DmTalk, type GuildBot, type ModerationAction } from "./directory.ts";
@@ -72,17 +75,47 @@ async function checkGuilds(sql: Sql, p: BotProfile): Promise<void> {
   for (const guild of guilds) checkCollision(await guildProfiles(sql, guild), p);
 }
 
+/** Save a binding on the caller's transaction, so public consent becomes visible with it. */
+export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}, merge = false): Promise<void> {
+  const all = channels === ALL_CHANNELS;
+  let unique = all ? [] : validateChannels(channels);
+  await lockBot(sql, bot);
+  await lockGuilds(sql, [guild]);
+  if (merge) {
+    const { rows: [current] } = await sql.query("select channels, all_channels, all_auto, all_joined from discord_bindings where bot = $1 and guild = $2", [bot, guild]);
+    if (current?.all_channels && !current.all_auto && !current.all_joined) return;
+    if (!all) unique = [...new Set([...current?.channels ?? [], ...unique])];
+  }
+  const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
+  if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
+  if (rows[0].app) validateProfile(profile(rows[0]));
+  else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
+  await sql.query(
+    `insert into discord_bindings (guild, bot, channels, all_channels, all_auto, all_joined) values ($1, $2, $3, $4, $5, $6)
+     on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto,
+       all_joined = excluded.all_joined`,
+    [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
+  );
+  await queueGuilds(sql, [guild]);
+}
+
 export class PgBotDirectory implements BotDirectory {
   readonly #db: Db;
 
-  constructor(db: Db) {
+  readonly #leaveVoice?: (bot: string, guild: string) => Promise<unknown>;
+
+  constructor(db: Db, leaveVoice?: (bot: string, guild: string) => Promise<unknown>) {
     this.#db = db;
+    this.#leaveVoice = leaveVoice;
   }
 
   async upsertBot(p: BotProfile): Promise<void> {
     validateProfile(p);
     await transaction(this.#db, async (sql) => {
+      await lockPublicBot(sql, p.id);
       await lockBot(sql, p.id);
+      const { rows: [before] } = await sql.query("select name from discord_bots where bot = $1", [p.id]);
+      if (before && before.name !== p.name) await publicRename(sql, p.id, before.name, p.name);
       const app = (await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [p.id])).rows[0]?.app;
       if (!app) await checkGuilds(sql, p);
       await sql.query(
@@ -125,13 +158,17 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async leaveApp(bot: string): Promise<Snowflake[]> {
-    return transaction(this.#db, async (sql) => {
+    const guilds = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
       const { rowCount } = await sql.query("update discord_bots set app = null, updated_at = now() where bot = $1", [bot]);
       if (!rowCount) throw new BindingConflict(`unknown bot ${bot}`);
+      await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       return rows.map((r) => r.guild);
     });
+    invalidatePublicServers(this.#db, bot);
+    await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
+    return guilds;
   }
 
   async appBot(app: Snowflake): Promise<AppBot | null> {
@@ -158,13 +195,17 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async removeBot(bot: string): Promise<Snowflake[]> {
-    return transaction(this.#db, async (sql) => {
+    const guilds = await transaction(this.#db, async (sql) => {
       await lockBot(sql, bot);
+      await sql.query("delete from bot_public_servers where bot = $1", [bot]);
       const { rows } = await sql.query<{ guild: string }>("delete from discord_bindings where bot = $1 returning guild", [bot]);
       await sql.query("delete from discord_bots where bot = $1", [bot]);
       await queueGuilds(sql, rows.map((r) => r.guild));
       return rows.map((r) => r.guild);
     });
+    invalidatePublicServers(this.#db, bot);
+    await Promise.all(guilds.map(guild => this.endVoice(bot, guild)));
+    return guilds;
   }
 
   async setManifest(bot: string, manifest: BotManifest | null): Promise<void> {
@@ -178,14 +219,20 @@ export class PgBotDirectory implements BotDirectory {
   }
 
   async guildBots(guild: Snowflake): Promise<GuildBot[]> {
-    const { rows } = await this.#db.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
-      `select ${BOT_COLUMNS}, g.channels, g.all_channels, g.all_auto, b.manifest, v.handlers from discord_bindings g join discord_bots b using (bot) ${RELEASED}
-       where g.guild = $1 and b.app is null order by b.bot`,
+    const { rows } = await this.#db.query<BotRow & { channels: string[]; all_channels: boolean; all_auto: boolean; capabilities: string[] | null; manifest: BotManifest | null; handlers: HandlerName[] | null }>(
+      `select ${BOT_COLUMNS}, g.channels, g.all_channels, g.all_auto, b.manifest, v.handlers, p.capabilities from discord_bindings g join discord_bots b using (bot) ${RELEASED} left join bot_public_servers p on p.bot = g.bot and p.guild = g.guild
+       where g.guild = $1 and b.app is null
+         and not (p.bot is not null and exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null)) order by b.bot`,
       [guild],
     );
     return rows.map((row) => ({
-      bot: profile(row), channels: row.channels, ...(row.all_channels ? { all: true as const } : {}), ...(row.all_channels && row.all_auto ? { auto: true as const } : {}), manifest: row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}),
+      bot: profile(row), channels: row.channels, ...(row.all_channels ? { all: true as const } : {}), ...(row.all_channels && row.all_auto ? { auto: true as const } : {}), manifest: row.manifest && row.capabilities ? { ...row.manifest,
+        ...Object.fromEntries(Object.keys(PUBLIC_CAPABILITIES).filter(c => !row.capabilities!.includes(c)).map(c => [c, false])) } : row.manifest ?? null, ...(row.handlers ? { handlers: row.handlers } : {}),
     }));
+  }
+
+  async publicGuilds(bot: string): Promise<Snowflake[]> {
+    return (await this.#db.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(row => row.guild);
   }
 
   async botGuilds(bot: string): Promise<Snowflake[]> {
@@ -198,28 +245,24 @@ export class PgBotDirectory implements BotDirectory {
     return !!rowCount;
   }
 
+  async channelGuild(bot: string, channel: Snowflake): Promise<Snowflake | null> {
+    const { rows: [row] } = await this.#db.query<{ guild: string | null }>(`select coalesce(
+      (select guild from bot_channels where channel = $2),
+      (select guild from discord_bindings where bot = $1 and $2 = any(channels) limit 1),
+      (select guild from discord_created where bot = $1 and channel = $2 and kind in ('channel', 'thread') and not deleted limit 1)
+    ) as guild`, [bot, channel]);
+    return row?.guild ?? null;
+  }
+
   async manifest(bot: string): Promise<BotManifest | null> {
     const { rows } = await this.#db.query<{ manifest: BotManifest | null }>("select manifest from discord_bots where bot = $1", [bot]);
     return rows[0]?.manifest ?? null;
   }
 
   async bind(bot: string, guild: Snowflake, channels: Snowflake[] | typeof ALL_CHANNELS, options: BindOptions = {}): Promise<void> {
-    const all = channels === ALL_CHANNELS;
-    const unique = all ? [] : validateChannels(channels);
-    await transaction(this.#db, async (sql) => {
-      await lockBot(sql, bot);
-      await lockGuilds(sql, [guild]);
-      const { rows } = await sql.query<BotRow>(`select ${BOT_COLUMNS} from discord_bots b where b.bot = $1`, [bot]);
-      if (!rows[0]) throw new BindingConflict(`unknown bot ${bot}`);
-      if (rows[0].app) validateProfile(profile(rows[0]));
-      else checkCollision(await guildProfiles(sql, guild), profile(rows[0]));
-      await sql.query(
-        `insert into discord_bindings (guild, bot, channels, all_channels, all_auto, all_joined) values ($1, $2, $3, $4, $5, $6)
-         on conflict (guild, bot) do update set channels = excluded.channels, all_channels = excluded.all_channels, all_auto = excluded.all_auto,
-           all_joined = excluded.all_joined`,
-        [guild, bot, unique, all, all && options.auto === true, all && options.joined === true && options.auto !== true],
-      );
-      await queueGuilds(sql, [guild]);
+    await transaction(this.#db, async sql => {
+      await lockPublicBot(sql, bot);
+      await bindChannels(sql, bot, guild, channels, options);
     });
   }
 
@@ -240,13 +283,37 @@ export class PgBotDirectory implements BotDirectory {
 
   async unbind(bot: string, guild: Snowflake): Promise<void> {
     await transaction(this.#db, async (sql) => {
+      await lockPublicBot(sql, bot);
+      await sql.query("delete from bot_public_adds where guild = $2 and code in (select code from bot_public_links where bot = $1)", [bot, guild]);
       const { rowCount } = await sql.query("delete from discord_bindings where guild = $1 and bot = $2", [guild, bot]);
+      await sql.query("delete from bot_public_servers where bot = $1 and guild = $2", [bot, guild]);
       if (rowCount) await queueGuilds(sql, [guild]);
     });
+    invalidatePublicServers(this.#db, bot);
+    await this.endVoice(bot, guild);
   }
 
-  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
-    await this.#db.query("insert into discord_sent (channel, message, bot, depth) values ($1, $2, $3, $4) on conflict do nothing", [channel, message, bot, depth === 1 ? null : depth]);
+  private async endVoice(bot: string, guild: string) {
+    try { await this.#leaveVoice?.(bot, guild); }
+    catch (error) { console.error(JSON.stringify({ type: "removed_voice_leave_failed", bot, guild, error: String(error) })); }
+  }
+
+  async publicServer(bot: string, guild: Snowflake): Promise<boolean> {
+    return !!(await this.#db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
+  }
+
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1, originGuild?: Snowflake | null): Promise<void> {
+    await this.#db.query(`insert into discord_sent (channel, message, bot, depth, origin_guild) values ($1, $2, $3, $4, $5)
+      on conflict do nothing`, [channel, message, bot, depth === 1 ? null : depth, originGuild ?? null]);
+  }
+
+  async sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null> {
+    if (message) {
+      const { rows: [reply] } = await this.#db.query("select origin_guild from discord_sent where bot = $1 and channel = $2 and message = $3", [bot, channel, message]);
+      if (reply) return reply.origin_guild;
+    }
+    const { rows: [row] } = await this.#db.query("select origin_guild from discord_sent where bot = $1 and channel = $2 order by sent_at desc, message desc limit 1", [bot, channel]);
+    return row?.origin_guild ?? null;
   }
 
   async sent(channel: Snowflake, message: Snowflake): Promise<{ bot: string; depth: number } | null> {
@@ -414,8 +481,19 @@ export class PgBotDirectory implements BotDirectory {
       on conflict (app, channel) do nothing`, [key, seen.guild, seen.hidden]);
   }
 
-  async guildRemoved(guild: Snowflake): Promise<void> {
+  async guildRemoved(guild: Snowflake, left = false): Promise<void> {
     await this.#db.query("update discord_guilds set installed = false, updated_at = now() where guild = $1", [guild]);
+    // Public bots leave with camelBot; rejoining later must not silently grant them the owner's budget.
+    if (left) await transaction(this.#db, async sql => {
+      await sql.query("delete from bot_public_adds where guild = $1", [guild]);
+      await sql.query("delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)", [guild]);
+      await sql.query("delete from bot_public_servers where guild = $1", [guild]);
+    });
+    if (left) {
+      const { rows } = await this.#db.query("select v.bot from voice_calls v join discord_bots d on d.bot = v.bot where v.guild = $1 and d.app is null", [guild]);
+      await Promise.all(rows.map(row => this.endVoice(row.bot, guild)));
+    }
+    invalidatePublicServers(this.#db);
     await forgetApplied(this.#db, guild);
   }
 
@@ -468,8 +546,8 @@ export class PgBotDirectory implements BotDirectory {
 
   async startAction(bot: string, key: string, action: ModerationAction): Promise<{ done: boolean } | null> {
     const { rowCount } = await this.#db.query(
-      "insert into discord_actions (bot, key, guild, action, target, reason, n) values ($1, $2, $3, $4, $5, $6, $7) on conflict (bot, key) do nothing",
-      [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1],
+      "insert into discord_actions (bot, key, guild, action, target, reason, n, public_server) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict (bot, key) do nothing",
+      [bot, key, action.guild, action.action, action.target, action.reason, action.n ?? 1, action.publicServer ?? false],
     );
     if (rowCount) return null;
     const { rows } = await this.#db.query<{ done: boolean }>("select done from discord_actions where bot = $1 and key = $2", [bot, key]);
@@ -494,28 +572,39 @@ export class PgBotDirectory implements BotDirectory {
     await this.#db.query("delete from discord_actions where bot = $1 and key = $2 and not done", [bot, key]);
   }
 
-  async destroyed(bot: string, actions: string[], windowMs: number): Promise<number> {
+  async destroyed(bot: string, actions: string[], windowMs: number, guild?: string): Promise<number> {
     const { rows } = await this.#db.query<{ n: number }>(`
-      select coalesce(sum(n), 0)::int as n from discord_actions
+      select coalesce(sum(n), 0)::int as n from discord_actions a
       where bot = $1 and action = any($2) and at > now() - $3 * interval '1 millisecond'
-        and at > coalesce((select until from moderation_breakers where bot = $1 and until <= now()), '-infinity')`, [bot, actions, windowMs]);
+        and (case when $4 <> '' then guild = $4 and public_server else not public_server end)
+        and at > coalesce((select until from moderation_breakers where bot = $1 and scope = $4 and until <= now()), '-infinity')`, [bot, actions, windowMs, guild ?? ""]);
     return rows[0]?.n ?? 0;
   }
 
-  async breaker(bot: string): Promise<BreakerTrip | null> {
-    const { rows } = await this.#db.query<BreakerTrip>("select kind, count, max, guild, until from moderation_breakers where bot = $1 and until > now()", [bot]);
+  async breaker(bot: string, guild?: string): Promise<BreakerTrip | null> {
+    const { rows } = await this.#db.query<BreakerTrip>('select kind, count, max, guild, until, scope, link_off as "linkOff" from moderation_breakers where bot = $1 and scope = $2 and until > now()', [bot, guild ?? ""]);
     return rows[0] ?? null;
   }
 
-  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number): Promise<BreakerTrip> {
-    // A new trip, or the next one after an earlier one lifted: the owner is told again. One still on stays as it is.
-    const { rows } = await this.#db.query<BreakerTrip>(`
-      insert into moderation_breakers (bot, kind, count, max, guild, until) values ($1, $2, $3, $4, $5, now() + $6 * interval '1 millisecond')
-      on conflict (bot) do update set kind = excluded.kind, count = excluded.count, max = excluded.max, guild = excluded.guild, tripped_at = now(), until = excluded.until,
-        trips = moderation_breakers.trips + 1, notified_at = null, notice = null
-        where moderation_breakers.until <= now()
-      returning kind, count, max, guild, until`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs]);
-    return rows[0] ?? (await this.breaker(bot)) ?? { ...trip, until: new Date() };
+  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number, guild?: string): Promise<BreakerTrip> {
+    return transaction(this.#db, async sql => {
+      await lockPublicBot(sql, bot);
+      const { rows } = await sql.query<BreakerTrip>(`
+        insert into moderation_breakers (bot, kind, count, max, guild, until, scope) values ($1, $2, $3, $4, $5, now() + $6 * interval '1 millisecond', $7)
+        on conflict (bot, scope) do update set kind = excluded.kind, count = excluded.count, max = excluded.max, guild = excluded.guild, tripped_at = now(), until = excluded.until,
+          trips = moderation_breakers.trips + 1, notified_at = null, notice = null, link_off = false
+          where moderation_breakers.until <= now()
+        returning kind, count, max, guild, until, scope, link_off as "linkOff"`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs, guild ?? ""]);
+      const turnedOff = await sql.query(`update bot_public_links set "on" = false, changed_at = now() where bot = $1 and "on" and $2 <> ''
+        and (select count(*) from moderation_breakers where bot = $1 and scope <> '' and tripped_at > now() - interval '24 hours') >= 2
+        returning bot`, [bot, guild ?? ""]);
+      if (turnedOff.rowCount) {
+        await sql.query("update moderation_breakers set link_off = true where bot = $1 and scope = $2", [bot, guild ?? ""]);
+        await sql.query("delete from bot_public_adds where code in (select code from bot_public_links where bot = $1)", [bot]);
+        console.log(JSON.stringify({ type: "public_link", stage: "breaker_off", bot, guild: trip.guild }));
+      }
+      return { ...(rows[0] ?? (await sql.query<BreakerTrip>("select kind, count, max, guild, until, scope from moderation_breakers where bot = $1 and scope = $2", [bot, guild ?? ""])).rows[0]!), linkOff: !!turnedOff.rowCount };
+    });
   }
 
   async safetyLimits(bot: string): Promise<SafetyLimits | null> {

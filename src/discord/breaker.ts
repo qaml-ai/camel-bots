@@ -48,6 +48,12 @@ export const DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.fre
   erlcBan: "erlc",
 });
 
+/** In other servers these changes can disable a community without deleting anything. */
+export const PUBLIC_DESTRUCTIVE: Readonly<Record<string, DestructiveKind>> = Object.freeze({
+  ...DESTRUCTIVE, timeout: "members", setNickname: "members", removeRole: "roles", createRolePermissions: "roles", editRolePermissions: "roles",
+  setPermissions: "channels", lockChannel: "channels", unlockChannel: "channels", hideChannel: "channels", unhideChannel: "channels", renameChannel: "channels",
+});
+
 export interface BreakerLimits {
   /** The rolling window the counts are over. */
   windowMin: number;
@@ -105,6 +111,8 @@ export function withOwnerLimits(limits: BreakerLimits, own: SafetyLimits | null)
 /** A tripped breaker: what tripped it, and until when the bot's destructive actions are refused. */
 export interface BreakerTrip {
   kind: DestructiveKind;
+  scope?: string;
+  linkOff?: boolean;
   /** What the bot had destroyed in the window, with the action that tripped it. */
   count: number;
   max: number;
@@ -113,23 +121,25 @@ export interface BreakerTrip {
 }
 
 /** The ledger's actions of one kind. */
-export const actionsOf = (kind: DestructiveKind): string[] => Object.keys(DESTRUCTIVE).filter(action => DESTRUCTIVE[action] === kind);
+export const actionsOf = (kind: DestructiveKind, other = false): string[] => { const actions = other ? PUBLIC_DESTRUCTIVE : DESTRUCTIVE; return Object.keys(actions).filter(action => actions[action] === kind); };
 
 const STOPPED: Record<DestructiveKind, string> = { members: "bans and kicks", channels: "deletes of channels", roles: "deletes of roles", expressions: "deletes of emojis and stickers", events: "deletes of scheduled events", messages: "deletes of other people's messages", joins: "adding people to servers", voice: "moving and disconnecting members in voice", ranks: "Roblox rank changes", erlc: "ER:LC bans, kicks and unbans" };
 const DID: Record<DestructiveKind, string> = { members: "members banned or kicked", channels: "channels deleted", roles: "roles deleted", expressions: "emojis and stickers deleted", events: "scheduled events deleted", messages: "messages deleted", joins: "people added to servers", voice: "members moved or disconnected in voice", ranks: "Roblox ranks changed", erlc: "ER:LC bans, kicks and unbans run" };
 
 /** "bans and kicks", or with the other kinds the ledger has: what a tripped bot is refused. */
-export function stoppedActions(): string {
+export function stoppedActions(other = false): string {
+  if (other) return "moderation, role permission changes, channel permission changes and renames, and destructive actions";
   const kinds = (Object.keys(STOPPED) as DestructiveKind[]).filter(kind => actionsOf(kind).length).map(kind => STOPPED[kind]);
   return kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)}` : kinds[0] ?? "destructive actions";
 }
 
 /** What tripped it: "more than 20 members banned or kicked in 10 minutes". */
-export const tripReason = (trip: Pick<BreakerTrip, "kind" | "max">, windowMin: number) => `more than ${trip.max} ${DID[trip.kind]} in ${windowMin} minutes`;
+export const tripReason = (trip: Pick<BreakerTrip, "kind" | "max" | "scope">, windowMin: number) => `more than ${trip.max} ${trip.scope ? `${trip.kind} actions` : DID[trip.kind]} in ${windowMin} minutes`;
 
 /** What the bot (and its owner, in its logs) is told while its breaker is tripped. */
 export function breakerMessage(trip: BreakerTrip, limits: BreakerLimits, now = Date.now()): string {
   const minutes = Math.max(1, Math.ceil((trip.until.getTime() - now) / 60_000));
+  if (trip.scope) return `camel bots stopped this bot's moderation, role permission changes, channel permission changes and renames, and destructive actions in this server for ${minutes} more min (until ${trip.until.toISOString()}): more than ${trip.max} ${trip.kind} actions in ${limits.windowMin} minutes. Other servers use the default limits. Try again after the stop ends.`;
   return `camel bots stopped this bot's ${stoppedActions()} for ${minutes} more min (until ${trip.until.toISOString()}): ${tripReason(trip, limits.windowMin)}, ` +
     "its limit against runaway bots. Everything else still works (messages, timeouts, roles). Its owner can raise the limit for this bot in its settings (Safety limits)";
 }

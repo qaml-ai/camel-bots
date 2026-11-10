@@ -10,6 +10,7 @@ import { takeLimitHits } from "./limit-hits.ts";
  * line in the logs, not thousands of rows).
  */
 export type OpsEventKind =
+  | "public_add"
   | "paywall_shown" | "paywall_buy" | "paywall_invite"
   | "http_5xx" | "gateway_closed" | "gateway_stalled" | "gateway_fatal" | "node_started" | "drain" | "app_gateway"
   | "builder_send" | "builder_budget" | "builder_tool_error" | "builder_turn_error" | "bot_bound" | "ops_content_read" | "team_reply"

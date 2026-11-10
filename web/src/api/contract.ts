@@ -122,6 +122,19 @@ export interface Api {
   botHistory(id: string, cursor?: string): Promise<import("./types").BotHistory>;
   invitation(token: string): Promise<import("./types").BotInvitation>;
   joinBot(token: string): Promise<import("./types").BotSharing>;
+  /** Its link anyone can post (on Camel's app), its owner's and editors' to read. */
+  publicLink(id: string): Promise<import("./types").PublicLink>;
+  /** Turn it on (its owner only; 409 with `why` when it can't be yet), or off: `remove` takes it out of every other server too. */
+  setPublicLink(id: string, on: boolean, options?: { remove?: boolean }): Promise<import("./types").PublicLink>;
+  /** A new address: the old one stops working at once. Its owner only. */
+  newPublicLinkCode(id: string): Promise<import("./types").PublicLink>;
+  /** The servers it was added to through its link, newest first, 50 a page; `q` matches their names. */
+  publicServers(id: string, options?: { q?: string; cursor?: string }): Promise<import("./types").PublicServers>;
+  /** Take it out of one of them, and keep the link from adding it there again. */
+  removePublicServer(id: string, guildId: string): Promise<void>;
+  /** The public page's bot, for anyone (no sign-in): 404 `link_off` once its link is off or replaced. */
+  publicBot(code: string): Promise<import("./types").PublicBot>;
+  reportPublicBot(code: string, report: { reason: import("./types").PublicReportReason; detail?: string }): Promise<void>;
   webhooks(id: string): Promise<Array<{ name: string; url: string }>>;
   rotateWebhook(id: string, name: string): Promise<{ name: string; url: string }>;
   /** Its safety limits (@shared/safety-limits), for this bot alone: all at the defaults sets it back on them. */

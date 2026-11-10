@@ -197,6 +197,15 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
         : say(translateText("{who} removed the name of version {version}"), { version: { text: text(detail.version) ?? "?" } });
     case "shared":
       return say(translateText("{who} turned on editing with others"));
+    // Its link anyone can post (docs/design/public-add-link.md).
+    case "public_link_on":
+      return say(translateText("{who} turned on its link anyone can post"));
+    case "public_link_off":
+      return detail.remove ? say(translateText("{who} turned off its link and took it out of other servers")) : say(translateText("{who} turned off its link anyone can post"));
+    case "public_link_code":
+      return say(translateText("{who} replaced its link anyone can post"));
+    case "public_server_removed":
+      return say(translateText("{who} took it out of {server}"), server());
     case "unshared":
       return typeof detail.editors === "number" && detail.editors > 0 ? say(translateText("{who} removed all editors")) : say(translateText("{who} turned off editing with others"));
     case "invite_made":

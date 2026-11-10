@@ -102,6 +102,16 @@ export async function downApps(db: Db): Promise<DownApp[]> {
 export const portalUrl = (app: string) => `https://discord.com/developers/applications/${app}/bot`;
 /** The bot's page on camel bots with its token card open (web/src/router.tsx: `fix=token`). */
 export const tokenPageUrl = (publicUrl: string, bot: string) => new URL(`/bots/${bot}?fix=token`, publicUrl).toString();
+export const settingsLink = (publicUrl: string, bot: string) => new URL(`/bots/${encodeURIComponent(bot)}?tab=settings`, publicUrl).toString();
+
+export function publicAddNotice(bot: { id: string; name: string }, server: string, members: number | null, publicUrl: string): Notice {
+  const text = `${bot.name} was added to ${server} (${members === null ? "unknown" : members.toLocaleString("en-US")} members). See where it's used in its Settings.`;
+  const href = settingsLink(publicUrl, bot.id);
+  return { subject: `${bot.name} was added to ${server}`, text: `${escapeMarkdown(bot.name)} was added to ${escapeMarkdown(server)} (${members === null ? "unknown" : members.toLocaleString("en-US")} members). See where it's used in its Settings.\n${href}`,
+    html: userEmail({ title: `${bot.name} was added to ${server}`, preheader: text, publicUrl,
+      body: [paragraph(text), button("Settings", href)], footer: noticeFooter(bot.name, publicUrl) }) };
+}
+
 
 /** A notice: the same text for a DM and an email, the email's subject, and its HTML (src/api/user-email.ts). */
 export interface Notice { subject: string; text: string; html: string }
@@ -216,31 +226,36 @@ export function recoveredNotice(down: { bot: string; botName: string; appName: s
  * What the owner of a bot whose moderation breaker tripped is told (src/discord/breaker.ts): once per trip, by DM and
  * email, one try each (moderation_breakers.notified_at and notice).
  */
-export function breakerNotice(bot: { id: string; name: string }, trip: Pick<BreakerTrip, "kind" | "max" | "until">, publicUrl: string, windowMin = BREAKER_DEFAULTS.windowMin): Notice {
+export function breakerNotice(bot: { id: string; name: string }, trip: Pick<BreakerTrip, "kind" | "max" | "until" | "linkOff" | "scope">, publicUrl: string, windowMin = BREAKER_DEFAULTS.windowMin): Notice {
   const until = `${trip.until.toISOString().slice(0, 16).replace("T", " ")} UTC`;
-  const subject = `@${bot.name}: its ${stoppedActions()} are stopped until ${until}`;
+  const subject = `@${bot.name}: its ${stoppedActions(!!trip.scope)} are stopped until ${until}`;
   const page = new URL(`/bots/${bot.id}`, publicUrl).toString();
+  const linkOff = "Its link anyone can post is off now. Turn it on again in Settings.";
   const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
   return {
     subject,
     text: [
-      `Your bot @${bot.name} went past camel bots' limit: ${tripReason(trip, windowMin)}. Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`,
+      `Your bot @${bot.name} went past camel bots' limit: ${tripReason(trip, windowMin)}. Its ${stoppedActions(!!trip.scope)} are refused until ${until}. Everything else it does still works.`,
       "",
+      ...(trip.linkOff ? [linkOff, ""] : []),
+      ...(trip.scope ? ["This stop applies only in the server that tripped it.", ""] : []),
       `If a command or a loop went wrong, its logs show each action: ${page} (camel-builder can fix it). If you meant it, it works again after that time.`,
       "",
       `You get this because you run @${bot.name} on camel bots. To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`,
     ].join("\n"),
     html: userEmail({
-      title: subject, preheader: `Its ${stoppedActions()} are refused until ${until}. Everything else it does still works.`, publicUrl,
+      title: subject, preheader: `Its ${stoppedActions(!!trip.scope)} are refused until ${until}. Everything else it does still works.`, publicUrl,
       body: [
         statusPill("stopped"),
+        ...(trip.linkOff ? [paragraph(linkOff)] : []),
+        ...(trip.scope ? [paragraph("This stop applies only in the server that tripped it.")] : []),
         heading(`@${bot.name} went past its limit`),
         paragraph("camel bots paused some of its actions to protect your server from a runaway bot. Everything else it does still works."),
         embed({
           color: COLORS.amber,
           fields: [
             [{ name: "Why", value: capital(tripReason(trip, windowMin)) }],
-            [{ name: `Refused until ${until}`, value: capital(stoppedActions()) }],
+            [{ name: `Refused until ${until}`, value: capital(stoppedActions(!!trip.scope)) }],
           ],
         }, 32),
         paragraph("If a command or a loop went wrong, its logs show each action, and camel-builder can fix it. If you meant it, it works again after that time."),
@@ -483,9 +498,9 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
   const shown = problem.channels.slice(0, PERMISSION_LIMITS.channels);
   const more = problem.channels.length - shown.length;
   const place = (channel: RefusedChannel) => channel.name ? `#${channel.name}${channel.guildName ? ` (${channel.guildName})` : ""}` : `a channel (id ${channel.id})`;
-  const where = shown.length
-    ? `${shown.map(place).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`
-    : "a channel";
+  const locations = (markdown: boolean) => shown.map(channel => place(markdown ? { ...channel, name: channel.name && escapeMarkdown(channel.name), guildName: channel.guildName && escapeMarkdown(channel.guildName) } : channel)).join(shown.length === 2 && !more ? " and " : ", ");
+  const places = (markdown: boolean) => shown.length ? `${locations(markdown)}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}` : "a channel";
+  const where = places(false);
   const permission = shown.find(channel => channel.permission)?.permission ?? null;
   // A message refused may lack more than Send Messages (an embed, a file, a thread): name what goes with it.
   const allow = permission === "Send Messages" || !permission ? SEND_ALLOW : `View Channel and ${permission}`;
@@ -500,11 +515,11 @@ export function permissionNotice(problem: Pick<PermissionProblem, "bot" | "botNa
   return {
     subject,
     text: [
-      `Your bot ${at} can't ${verb} in ${where}. Discord blocked it ${problem.refused} times in the last hour (Missing Permissions): its role, ${role}, needs ${needs} there.`,
+      `Your bot ${at} can't ${verb} in ${places(true)}. Discord blocked it ${problem.refused} times in the last hour (Missing Permissions): its role, ${escapeMarkdown(role)}, needs ${needs} there.`,
       "",
       "To fix it, someone who manages that server:",
       "1. Opens the channel's settings > Permissions.",
-      `2. Adds the ${role} role (or picks it) and allows ${allow}.`,
+      `2. Adds the ${escapeMarkdown(role)} role (or picks it) and allows ${allow}.`,
       "Its next messages go through; nothing to change in the bot.",
       "",
       `Its page lists its recent errors: ${page}`,
@@ -595,7 +610,8 @@ export function hiddenNotice(problem: Pick<HiddenProblem, "bot" | "botName" | "a
   const shown = problem.channels.slice(0, PERMISSION_LIMITS.channels);
   const more = problem.channels.length - shown.length;
   const place = (channel: HiddenChannel) => `${channel.name ? `#${channel.name}` : `a channel (id ${channel.id})`}${channel.guildName ? ` (${channel.guildName})` : ""}`;
-  const where = `${shown.map(place).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`;
+  const places = (markdown: boolean) => `${shown.map(channel => place(markdown ? { ...channel, name: channel.name && escapeMarkdown(channel.name), guildName: channel.guildName && escapeMarkdown(channel.guildName) } : channel)).join(shown.length === 2 && !more ? " and " : ", ")}${more ? ` and ${more} more channel${more === 1 ? "" : "s"}` : ""}`;
+  const where = places(false);
   const many = problem.channels.length > 1;
   const role = problem.appName ?? "camelBot";
   const page = new URL(`/bots/${problem.bot}`, publicUrl).toString();
@@ -607,11 +623,11 @@ export function hiddenNotice(problem: Pick<HiddenProblem, "bot" | "botName" | "a
   return {
     subject,
     text: [
-      `Your bot ${at} is added to ${where}, but its role, ${role}, isn't allowed to view ${them} (${many ? "they're" : "it's"} private). So it hears nothing there and can't post there; its slash commands still work.`,
+      `Your bot ${at} is added to ${places(true)}, but its role, ${escapeMarkdown(role)}, isn't allowed to view ${them} (${many ? "they're" : "it's"} private). So it hears nothing there and can't post there; its slash commands still work.`,
       "",
       "To fix it, someone who manages that server:",
       `1. Opens ${many ? "each" : "the"} channel's settings > Permissions.`,
-      `2. Adds the ${role} role (or picks it) and allows ${VIEW_ALLOW}.`,
+      `2. Adds the ${escapeMarkdown(role)} role (or picks it) and allows ${VIEW_ALLOW}.`,
       "It hears that channel from then on; nothing to change in the bot.",
       "",
       `Or, if it shouldn't be there, take ${them} off on its page: ${page}`,
@@ -718,9 +734,9 @@ export function placementNotice(problem: Pick<PlacementProblem, "bot" | "botName
     return {
       subject,
       text: [
-        `Your bot ${at} is live and added to channels in ${where}, but its Discord app, ${problem.appName}, isn't in ${problem.servers.length > 1 ? "those servers" : "that server"}. So it can't hear or answer anyone there yet.`,
+        `Your bot ${at} is live and added to channels in ${escapeMarkdown(where)}, but its Discord app, ${escapeMarkdown(problem.appName)}, isn't in ${problem.servers.length > 1 ? "those servers" : "that server"}. So it can't hear or answer anyone there yet.`,
         "",
-        `Add ${problem.appName} to the server in one click on its page: ${page}`,
+        `Add ${escapeMarkdown(problem.appName)} to the server in one click on its page: ${page}`,
         "",
         footer,
       ].join("\n"),
@@ -989,7 +1005,7 @@ export class OwnerNotices {
     const { down, opened, resolved } = await this.track();
     await pauseFailingSchedules(this.options.db);
     let sent = 0;
-    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
+    if (this.options.send) sent = await this.deliver() + await this.deliverBreakers() + await this.deliverOverloads() + await this.deliverSchedulePauses() + await this.deliverDroppedAlarms() + await this.deliverNotAdded() + await this.deliverPermissions() + await this.deliverHidden() + await this.deliverPlacement() + await this.deliverPublicAdds() + await this.deliverTemplateUpdates() + await this.deliverFreeAi() + await this.deliverCreditsLow() + await this.deliverTips();
     console.log(JSON.stringify({ type: "metric", name: "owner_notices", down: down.length, opened, resolved, sent, sending: this.options.send }));
     return { down: down.length, opened, resolved, sent };
   }
@@ -1063,7 +1079,7 @@ export class OwnerNotices {
       update moderation_breakers m set notified_at = now()
       from discord_bots d, app_bots b, users u
       where m.notified_at is null and m.tripped_at > now() - interval '1 day' and d.bot = m.bot and b.bot = m.bot and u.id = b.owner
-      returning m.bot, m.kind, m.max, m.until, d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
+      returning m.bot, m.kind, m.max, m.until, m.scope, m.link_off as "linkOff", d.name, b.owner, ${EFFECTIVE_EMAIL_SQL("u")} as email, u.notify_offline`);
     let sent = 0;
     for (const row of rows) {
       const notice = breakerNotice({ id: row.bot, name: row.name }, row as BreakerTrip, publicUrl);
@@ -1082,7 +1098,7 @@ export class OwnerNotices {
           console.error(JSON.stringify({ type: "owner_notice_failed", user: row.owner, bot: row.bot, kind: "moderation_breaker", breaker: row.kind, channel, error: clip(error, 200) }));
         }
       }
-      await db.query("update moderation_breakers set notice = $2 where bot = $1", [row.bot, results.join("; ")]);
+      await db.query("update moderation_breakers set notice = $2 where bot = $1 and scope = $3", [row.bot, results.join("; "), row.scope]);
     }
     return sent;
   }
@@ -1402,6 +1418,24 @@ export class OwnerNotices {
     return sent;
   }
 
+  /** First five public servers, queued at the successful channel bind. */
+  async deliverPublicAdds(): Promise<number> {
+    const { db, publicUrl } = this.options;
+    const { rows } = await db.query(`select q.bot, q.user_id as owner, q.incident as guild, q.at, d.name, g.name as server, g.member_count
+      from permission_notices q join discord_bots d on d.bot = q.bot left join discord_guilds g on g.guild = q.incident
+      where q.kind = 'public_add_queue' and q.result = 'pending'
+      order by q.id`);
+    let sent = 0;
+    for (const row of rows) {
+      sent += await this.tellAboutBot({ bot: row.bot, botName: row.name, owner: row.owner, ...await this.ownerOf(row.owner),
+        firstAt: row.at, channels: [], permission: null, incident: row.guild,
+        notice: publicAddNotice({ id: row.bot, name: row.name }, row.server ?? "a server", row.member_count ?? null, publicUrl) }, "public_add");
+      await db.query(`update permission_notices set result = 'sent' where kind = 'public_add_queue' and bot = $1 and incident = $2
+        and exists (select 1 from permission_notices where kind = 'public_add' and bot = $1 and incident = $2)`, [row.bot, row.guild]);
+    }
+    return sent;
+  }
+
   /** First real users' tips due now (FirstUserNotices.deliver). How many went; a failure doesn't stop the round. */
   private async deliverTips(): Promise<number> {
     if (!this.options.tips || this.options.sendTips === false) return 0;
@@ -1441,9 +1475,9 @@ export class OwnerNotices {
       if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED || kind === "template_update") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
       // Free-AI and template-update notices wait on any notice; neither holds up a problem notice.
-      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
+      const recent = await sql.query("select 1 from permission_notices where user_id = $1 and kind <> 'public_add_queue' and at > now() - make_interval(hours => $2) and ($3 or kind not in ($4, $5)) limit 1",
         [owner, PERMISSION_LIMITS.quietHours, kind === FREE_AI_USED || kind === "template_update", FREE_AI_USED, "template_update"]);
-      if (recent.rowCount) return [];
+      if (kind !== "public_add" && recent.rowCount) return [];
       const claims: Array<{ id: number; via: Channel }> = [];
       skipped = due.optedOut ? "opted out" : due.skip ?? null;
       for (const via of ["dm", "email"] as const) {
@@ -1482,7 +1516,7 @@ export class OwnerNotices {
   private async toldOf(bot: string, kind = "missing_permissions", freeAi = false): Promise<{ lately: boolean; named: string[] }> {
     const { rows: [told] } = await this.options.db.query(`
       select exists (select 1 from permission_notices n join app_bots b on b.owner = n.user_id
-        where b.bot = $1 and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
+        where b.bot = $1 and n.kind <> 'public_add_queue' and n.at > now() - make_interval(hours => $2) and ($5 or n.kind not in ($6, $7))) as lately,
         coalesce(array_agg(distinct c) filter (where c is not null and kind = $4), '{}') as named
       from permission_notices left join lateral unnest(channels) as c on true
       where bot = $1 and at > now() - make_interval(days => $3)`, [bot, PERMISSION_LIMITS.quietHours, PERMISSION_LIMITS.channelDays, kind, freeAi, FREE_AI_USED, "template_update"]);

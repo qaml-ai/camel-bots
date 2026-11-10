@@ -30,7 +30,9 @@
  */
 
 import { createHash } from "node:crypto";
-import type { Db, Sql } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
+import { lockPublicBot } from "./public-consent.ts";
+import { publicRename } from "./public-names.ts";
 import type { Snowflake } from "../types.ts";
 import { newNameRefusal } from "../shared/known-names.ts";
 import { botPermissions, grantUrl } from "./install.ts";
@@ -212,11 +214,11 @@ export async function retryRefusedName(sql: Sql | Db, guild: Snowflake, change: 
  * asks for all of them, since Discord sets the role to exactly what is ticked: one bot's alone would take away what
  * the others need (a moderation bot's Kick Members, say).
  */
-export async function sharedAppPermissions(sql: Sql | Db, guild: Snowflake, also: string[] = []): Promise<bigint> {
+export async function sharedAppPermissions(sql: Sql | Db, guild: Snowflake, also: string[] = [], except: string[] = [], releasedOnly = false): Promise<bigint> {
   const { rows } = await sql.query<{ manifest: Parameters<typeof botPermissions>[0] }>(`
     select distinct on (bot) manifest from bot_versions
-    where bot in (select g.bot from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and d.app is null) or bot = any ($2::text[])
-    order by bot, version desc`, [guild, also]);
+    where (bot in (select g.bot from discord_bindings g join discord_bots d using (bot) where g.guild = $1 and d.app is null) or bot = any ($2::text[]))
+      and bot <> all($3::text[]) and (not $4 or exists (select 1 from bot_releases r where r.bot = bot_versions.bot and r.version = bot_versions.version)) order by bot, version desc`, [guild, also, except, releasedOnly]);
   return rows.reduce((all, row) => all | botPermissions(row.manifest, { sharedApp: true }), botPermissions(null, { sharedApp: true }));
 }
 
@@ -391,38 +393,50 @@ export class ServerProfiles {
    * before anything is saved.
    */
   async save(bot: string, by: string, input: ProfileInput): Promise<BotProfileView | null> {
-    // The name it has stays, even a known one (sent again with the rest of the form, or saved before the list had it).
-    const current = input.displayName === undefined ? undefined
-      : (await this.#db.query<{ display_name: string | null }>("select display_name from bot_profiles where bot = $1", [bot])).rows[0]?.display_name ?? null;
-    const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName", current);
-    const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
-    const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
-    const banner = input.banner === undefined ? undefined : input.banner === null ? null : parseImage(input.banner, "banner");
-    const set = (value: unknown) => value === undefined ? 0 : 1;
-    await this.#db.query(`
-      insert into bot_profiles (bot, display_name, bio, avatar, avatar_type, avatar_hash, banner, banner_type, banner_hash, set_by)
-      values ($1, $3, $5, $7, $8, $9, $11, $12, $13, $14)
-      on conflict (bot) do update set
-        display_name = case when $2 = 1 then excluded.display_name else bot_profiles.display_name end,
-        bio = case when $4 = 1 then excluded.bio else bot_profiles.bio end,
-        avatar = case when $6 = 1 then excluded.avatar else bot_profiles.avatar end,
-        avatar_type = case when $6 = 1 then excluded.avatar_type else bot_profiles.avatar_type end,
-        avatar_hash = case when $6 = 1 then excluded.avatar_hash else bot_profiles.avatar_hash end,
-        banner = case when $10 = 1 then excluded.banner else bot_profiles.banner end,
-        banner_type = case when $10 = 1 then excluded.banner_type else bot_profiles.banner_type end,
-        banner_hash = case when $10 = 1 then excluded.banner_hash else bot_profiles.banner_hash end,
-        set_by = excluded.set_by, updated_at = now()`,
-      [bot, set(displayName), displayName ?? null, set(bio), bio ?? null,
-        set(avatar), avatar?.bytes ?? null, avatar?.type ?? null, avatar?.hash ?? null,
-        set(banner), banner?.bytes ?? null, banner?.type ?? null, banner?.hash ?? null, by]);
-    await queueBotGuilds(this.#db, bot);
+    await transaction(this.#db, async sql => {
+      await lockPublicBot(sql, bot);
+      // The name it has stays, even a known one (sent again with the rest of the form, or saved before the list had it).
+      const current = input.displayName === undefined ? undefined
+        : (await sql.query<{ display_name: string | null }>("select display_name from bot_profiles where bot = $1", [bot])).rows[0]?.display_name ?? null;
+      const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName", current);
+      if (displayName !== undefined && displayName !== current) {
+        const name = (await sql.query("select name from discord_bots where bot = $1", [bot])).rows[0].name;
+        await publicRename(sql, bot, current ?? name, displayName ?? name, true);
+      }
+      const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
+      const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
+      const banner = input.banner === undefined ? undefined : input.banner === null ? null : parseImage(input.banner, "banner");
+      const set = (value: unknown) => value === undefined ? 0 : 1;
+      await sql.query(`
+        insert into bot_profiles (bot, display_name, bio, avatar, avatar_type, avatar_hash, banner, banner_type, banner_hash, set_by)
+        values ($1, $3, $5, $7, $8, $9, $11, $12, $13, $14)
+        on conflict (bot) do update set
+          display_name = case when $2 = 1 then excluded.display_name else bot_profiles.display_name end,
+          bio = case when $4 = 1 then excluded.bio else bot_profiles.bio end,
+          avatar = case when $6 = 1 then excluded.avatar else bot_profiles.avatar end,
+          avatar_type = case when $6 = 1 then excluded.avatar_type else bot_profiles.avatar_type end,
+          avatar_hash = case when $6 = 1 then excluded.avatar_hash else bot_profiles.avatar_hash end,
+          banner = case when $10 = 1 then excluded.banner else bot_profiles.banner end,
+          banner_type = case when $10 = 1 then excluded.banner_type else bot_profiles.banner_type end,
+          banner_hash = case when $10 = 1 then excluded.banner_hash else bot_profiles.banner_hash end,
+          set_by = excluded.set_by, updated_at = now()`,
+        [bot, set(displayName), displayName ?? null, set(bio), bio ?? null,
+          set(avatar), avatar?.bytes ?? null, avatar?.type ?? null, avatar?.hash ?? null,
+          set(banner), banner?.bytes ?? null, banner?.type ?? null, banner?.hash ?? null, by]);
+      await queueBotGuilds(sql, bot);
+    });
     return this.get(bot);
   }
 
   /** Back to no profile: its servers show camel's own (or another bot's there). */
   async clear(bot: string): Promise<void> {
-    await this.#db.query("delete from bot_profiles where bot = $1", [bot]);
-    await queueBotGuilds(this.#db, bot);
+    await transaction(this.#db, async sql => {
+      await lockPublicBot(sql, bot);
+      const { rows: [row] } = await sql.query("select d.name, p.display_name from discord_bots d left join bot_profiles p using (bot) where d.bot = $1", [bot]);
+      if (row?.display_name && row.display_name !== row.name) await publicRename(sql, bot, row.display_name, row.name, true);
+      await sql.query("delete from bot_profiles where bot = $1", [bot]);
+      await queueBotGuilds(sql, bot);
+    });
   }
 
   /** A profile image's bytes, by the hash its URL names (null once replaced). */

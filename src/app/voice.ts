@@ -1,3 +1,5 @@
+import { transaction, type Sql } from "../db.ts";
+import { lockPublicBot, publicServers, requirePublicCapability } from "../discord/public-consent.ts";
 /**
  * Bots talking in voice channels (VOICE=on; camelRun's docs/guides/voice-calls.md). camelRun holds the call itself:
  * the voice WebSocket, the audio, Discord's end-to-end encryption, and its realtime brain (brain: "realtime", a
@@ -284,6 +286,20 @@ export class VoiceCalls {
       throw new HostError(`channel ${channel} isn't a voice channel in one of the bot's servers (or the bot can't see it)`);
     }
     if (raw.type !== VOICE_CHANNEL) throw new HostError(`channel ${channel} isn't a voice channel: ctx.voice.join takes a voice channel's id`);
+    if (!profile.app) {
+      await this.#checkPublicBlock(bot, raw.guild_id);
+      try {
+        const consent = await publicServers(db, bot, this.#options.publicUrl ?? "https://bots.camelai.com");
+        await requirePublicCapability(consent, raw.guild_id, "listen");
+        if (speak) await requirePublicCapability(consent, raw.guild_id, "speak");
+        if (records) await requirePublicCapability(consent, raw.guild_id, "recordVoice");
+      } catch (error) {
+        await this.#hold(bot, raw.guild_id, "consent");
+        log("voice_consent_refused", { bot, guild: raw.guild_id, channel });
+        await this.#botLog(bot, "warn", (error as Error).message);
+        throw error;
+      }
+    }
     const app = profile.app ?? this.#options.sharedAppId;
     // What Discord would refuse without saying why (the join would wait 10 s, then fail): said now, with the grant link.
     const lacking = await this.#lacking(rest, raw.guild_id, raw, speak);
@@ -804,12 +820,16 @@ export class VoiceCalls {
   async #join(link: Link, request: Extract<VoiceRequest, { op: "join" }>): Promise<{ channel: Snowflake; guild: Snowflake }> {
     const { db } = this.#options;
     const { bot, app, guild, channel } = request;
-    // Every call talks (a join from a node on the release before realtime voice was the only voice may not).
+    // Claim under the same lock as removal/blocking, so a delayed gateway request cannot join after removal.
     const speak = request.speak === true;
-    // A row left joining by a node that died more than a minute ago is taken over.
-    await db.query("delete from voice_calls where app = $1 and guild = $2 and state = 'joining' and updated_at < now() - interval '1 minute'", [app, guild]);
-    const claimed = await db.query("insert into voice_calls (app, guild, bot, channel, state, node, speak) values ($1, $2, $3, $4, 'joining', $5, $6) on conflict (app, guild) do nothing",
-      [app, guild, bot, channel, this.#options.node, speak]);
+    const claimed = await transaction(db, async sql => {
+      await lockPublicBot(sql, bot);
+      await this.#checkPublicBlock(bot, guild, sql);
+      if (!(await sql.query("select 1 from discord_bindings where bot = $1 and guild = $2", [bot, guild])).rowCount) throw new HostError("The bot is no longer in that server");
+      await sql.query("delete from voice_calls where app = $1 and guild = $2 and state = 'joining' and updated_at < now() - interval '1 minute'", [app, guild]);
+      return sql.query("insert into voice_calls (app, guild, bot, channel, state, node, speak, agent_id) values ($1, $2, $3, $4, 'joining', $5, $6, $7) on conflict (app, guild) do nothing",
+        [app, guild, bot, channel, this.#options.node, speak, request.realtime?.agent ?? null]);
+    });
     if (!claimed.rowCount) {
       const { rows: [call] } = await db.query<Call>("select * from voice_calls where app = $1 and guild = $2", [app, guild]);
       if (!call) throw new HostError("The bot's voice call there just ended; try again");
@@ -831,7 +851,7 @@ export class VoiceCalls {
       };
       const ignore = [...new Set([...call.ignore, ...options.ignore ?? []])].slice(0, 50);
       if (call.session && ignore.length !== call.ignore.length) await this.#camelRun.updateVoiceSession(call.session, { ignoreUserIds: ignore });
-      await db.query("update voice_calls set options = $3, ignore = $4, updated_at = now() where app = $1 and guild = $2", [app, guild, JSON.stringify(options), JSON.stringify(ignore)]);
+      await db.query("update voice_calls set options = $3, ignore = $4, agent_id = $5, updated_at = now() where app = $1 and guild = $2", [app, guild, JSON.stringify(options), JSON.stringify(ignore), request.realtime?.agent ?? null]);
       return { channel, guild };
     }
     const key = `${app}:${guild}`;
@@ -862,6 +882,7 @@ export class VoiceCalls {
       const full = raw?.user_limit ? ` It may be full (it holds ${raw.user_limit}).` : "";
       return fail(`Discord didn't let the bot into ${raw?.name ? `voice channel ${raw.name}` : "that voice channel"} within ${Math.round((this.#options.joinTimeoutMs ?? 10_000) / 1000)} seconds.${full} Try again in a minute`);
     }
+    if (!(await db.query("select 1 from voice_calls where app = $1 and guild = $2 and bot = $3", [app, guild, bot])).rowCount) return fail("The voice call was cancelled");
     const options: CallOptions = request.options ?? {};
     // Other bots, and the members it was told to ignore: never transcribed (nor billed).
     const ignore = [...new Set([...this.#bots.get(guild) ?? [], ...options.ignore ?? []])].filter(user => user !== link.botUserId).slice(0, 50);
@@ -921,17 +942,18 @@ export class VoiceCalls {
           : "camel couldn't start the voice call; try again");
       }
     }
+    // camelRun says how the bot should be in the channel; it joined as its manifest said, and changes if they differ.
+    const talks = session.join ? !session.join.self_mute : speak;
+    if (talks !== speak) link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, talks));
+    const live = await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, options = $8, realtime = $9, updated_at = now() where app = $1 and guild = $2",
+      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options), Boolean(speak && request.realtime)]);
+    if (!live.rowCount) return fail("The voice call was cancelled", session.id);
     try {
       await link.rest.post(`/channels/${session.notice.channelId}/messages`, { body: { content: session.notice.text, allowed_mentions: { parse: [] } } });
     } catch (error) {
       console.error(JSON.stringify({ type: "voice_notice_failed", bot, app, guild, session: session.id, error: (error as Error).message.slice(0, 200) }));
       return fail("camel couldn't post the notice that the bot is listening in the voice channel's chat (it needs Send Messages there), so it didn't stay", session.id);
     }
-    // camelRun says how the bot should be in the channel; it joined as its manifest said, and changes if they differ.
-    const talks = session.join ? !session.join.self_mute : speak;
-    if (talks !== speak) link.command(GatewayOp.VOICE_STATE_UPDATE, joinOp(guild, channel, talks));
-    await db.query("update voice_calls set state = 'live', session = $3, voice_session = $4, ignore = $5, node = $6, speak = $7, options = $8, realtime = $9, updated_at = now() where app = $1 and guild = $2",
-      [app, guild, session.id, pending.sessionId, JSON.stringify(ignore), this.#options.node, talks, JSON.stringify(options), Boolean(speak && request.realtime)]);
     log("voice_joined", { bot, app, guild, channel, session: session.id });
     return { channel, guild };
   }
@@ -948,6 +970,7 @@ export class VoiceCalls {
   async #leave(link: Link | null, app: Snowflake, guild: Snowflake, { bot, reason = "requested" }: { bot?: string; reason?: string }): Promise<{ left: boolean }> {
     const { rows: [call] } = await this.#options.db.query<Call>("delete from voice_calls where app = $1 and guild = $2 and ($3::text is null or bot = $3) returning *", [app, guild, bot ?? null]);
     if (!call) return { left: false };
+    this.#pending.get(`${app}:${guild}`)?.done();
     // Someone disconnected it: it doesn't join there by itself again for a while.
     if (reason === "kicked") await this.#hold(call.bot, guild, "disconnected");
     if (call.session) await this.#camelRun.endVoiceSession(call.session).catch(error => console.error(JSON.stringify({ type: "voice_end_failed", bot: call.bot, session: call.session, error: (error as Error).message })));
@@ -1059,6 +1082,14 @@ export class VoiceCalls {
    * bots there whose released manifest joins by itself (`autoJoin`) into that channel, and
    * isn't held (it was told to leave, disconnected, or its join failed lately), joins it. Once at a time per server.
    */
+  async #checkPublicBlock(bot: string, guild: string, sql: Pick<Sql, "query"> = this.#options.db): Promise<void> {
+    if ((await sql.query(`select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+      and (exists (select 1 from bot_public_servers s where s.bot = l.bot and s.guild = $2)
+        or exists (select 1 from bot_public_blocks s where s.bot = l.bot and s.guild = $2 and s.blocked_by = 'team'))`, [bot, guild])).rowCount) {
+      throw new HostError("The team blocked this bot in other servers");
+    }
+  }
+
   async #autoJoin(app: Snowflake, guild: Snowflake, channel: Snowflake): Promise<void> {
     const key = `${app}:${guild}`;
     if (this.#autoJoining.has(key) || this.#pending.has(key)) return;

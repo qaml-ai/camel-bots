@@ -545,3 +545,36 @@ test("migrations/111: bots that answered in a DM in 30 days carry dmChat over; o
     [{ to: "talky", via: "target" }, { to: "@builder", via: "target" }, { to: "@builder", via: "target" }]);
 });
 
+
+for (const [label, make, skipped] of implementations) {
+  test(`${label}: final fixes: omitted message origins are null, without inheriting channel history`, { skip: skipped }, async () => {
+    const d = make(), { a, guild } = ids();
+    await d.recordSent(a, C1, `${a}-public`, 1, guild);
+    // Streams and non-host sends do not attribute a DM budget.
+    await d.recordSent(a, C1, `${a}-stream`);
+    assert.equal(await d.sentOrigin(a, C1, `${a}-stream`), null);
+    await d.recordSent(a, C1, `${a}-owner`, 1, null);
+    assert.equal(await d.sentOrigin(a, C1), null);
+    assert.equal(await d.sentOrigin(a, C1, `${a}-public`), guild);
+  });
+
+  test(`${label}: final fixes: unknown reply targets use the bot's latest DM origin`, { skip: skipped }, async () => {
+    const d = make(), { a, b, guild } = ids();
+    await d.recordSent(a, C1, `${a}-owner`, 1, null);
+    await d.recordSent(a, C1, `${a}-public`, 1, guild);
+    await d.recordSent(b, C1, `${a}-stranger`, 1, null);
+    assert.equal(await d.sentOrigin(a, C1, "person-replied-to-themselves"), guild);
+    assert.equal(await d.sentOrigin(a, C1, `${a}-stranger`), guild, "another bot's message is not the reply target");
+    assert.equal(await d.sentOrigin(a, C1, `${a}-owner`), null, "an explicit owner-budget reply must stay null");
+    assert.equal(await d.sentOrigin(a, C2, "unknown"), null, "another channel cannot supply the origin");
+  });
+}
+
+test("postgres: final fixes: recording a message never reads channel history", { skip }, async () => {
+  const queries: string[] = [];
+  const db = { query: (sql: string, args: unknown[]) => { queries.push(sql); return pg!.db.query(sql, args); } };
+  const d = new PgBotDirectory(db as never), { a } = ids();
+  await d.recordSent(a, C1, `${a}-message`);
+  assert.equal(queries.length, 1);
+  assert.doesNotMatch(queries[0]!, /\bselect\b/i);
+});

@@ -1435,6 +1435,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/bots/{id}/public-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The public add link and other-server count, for the owner or an editor. PUBLIC_LINKS=off returns 404 public_links_off */
+        get: operations["getApiBotsBy_idPubliclink"];
+        /** Turn on the public add link (owner only). Needs a live bot on Camel's app, server storage and an unreserved name; otherwise 409 with the reason */
+        put: operations["putApiBotsBy_idPubliclink"];
+        post?: never;
+        /** Turn off the link (owner only). With remove=1 also unbind every other server, without blocking */
+        delete: operations["deleteApiBotsBy_idPubliclink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/public-link/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the code (owner only). The old link stops working at once */
+        post: operations["postApiBotsBy_idPubliclinkCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/public-servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Other servers, newest first, 50 a page (owner or editor). q matches the server name without case; cursor is the previous next */
+        get: operations["getApiBotsBy_idPublicservers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/public-servers/{guild}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove the bot from this server and block public re-adds (owner or editor) */
+        delete: operations["deleteApiBotsBy_idPublicserversBy_guild"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public bot look, released commands and permissions. No account needed; 404 link_off for an ended link */
+        get: operations["getApiPublicbotsBy_code"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report a public bot. No account needed; usual mutation CSRF headers required. At most five reports per client per minute */
+        post: operations["postApiPublicbotsBy_codeReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/bots/{id}/sharing": {
         parameters: {
             query?: never;
@@ -4200,6 +4304,61 @@ export interface components {
             reason?: string;
             note?: string;
             days?: number;
+        };
+        PublicLink: {
+            on: boolean;
+            url: string | null;
+            /** @enum {boolean} */
+            canTurnOn: true;
+            servers: number;
+            available: boolean;
+        } | {
+            /** @enum {boolean} */
+            on: false;
+            /** @enum {string|null} */
+            url: null;
+            /** @enum {boolean} */
+            canTurnOn: false;
+            /** @enum {string} */
+            why: "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
+            servers: number;
+            available: boolean;
+        };
+        PublicServer: {
+            guildId: string;
+            name: string | null;
+            iconUrl: string | null;
+            members: number | null;
+            addedBy: {
+                name: string;
+            } | null;
+            addedAt: string;
+            people7d: number;
+        };
+        PublicServers: {
+            servers: components["schemas"]["PublicServer"][];
+            next: string | null;
+        };
+        PublicBot: {
+            code: string;
+            addUrl: string;
+            bot: {
+                name: string;
+                avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
+                about: string | null;
+                commands: {
+                    name: string;
+                    description: string;
+                }[];
+                asks: string[];
+            };
+        };
+        PublicBotReport: {
+            /** @enum {string} */
+            reason: "spam" | "scam" | "harmful" | "impersonation" | "other";
+            detail?: string;
         };
     };
     responses: never;
@@ -7551,6 +7710,263 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BotChanges"];
                 };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPubliclink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putApiBotsBy_idPubliclink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idPubliclink: {
+        parameters: {
+            query?: {
+                /** @description 1 to remove the bot from every other server too */
+                remove?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiBotsBy_idPubliclinkCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiBotsBy_idPublicservers: {
+        parameters: {
+            query?: {
+                /** @description Server name, case-insensitive */
+                q?: string;
+                /** @description The previous page’s next cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicServers"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idPublicserversBy_guild: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                guild: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiPublicbotsBy_codeReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicBotReport"];
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error */
             default: {

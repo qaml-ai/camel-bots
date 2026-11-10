@@ -39,7 +39,7 @@ export async function installedBots(sql: Pick<Sql, "query">, guild: string): Pro
 /**
  * Who saved settings. The caller authorized it (src/api/guild-access.ts for the web); `BotConfig.update` only rechecks
  * what its lock can see. `camel`: a camel account (`id` is users.id); `discord`: a Discord user acting in Discord
- * (`id` is their Discord id). `owner` edits bot defaults and any installed server; `manager` one server's server fields.
+ * (`id` is their Discord id). `owner` edits bot defaults and owner servers; `manager` one server's server fields.
  */
 export interface ConfigActor { kind: "camel" | "discord"; id: string; rights: "owner" | "manager" }
 
@@ -137,6 +137,9 @@ export class BotConfig {
       // A live server's installation is rechecked here; the share lock keeps the binding until commit.
       if (guild && scope === "live" && !(await configGuilds(sql, bot, true)).some(choice => choice.id === guild)) {
         throw new ApiError(404, "not_found", "The bot is not installed in that server");
+      }
+      if (guild && scope === "live" && actor.rights === "owner" && (await sql.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) {
+        throw new ApiError(403, "not_a_manager", "You need Manage Server or Administrator in that server");
       }
       const { schema, version, notify, activeGuilds } = await declaration(sql);
       await sql.query("insert into bot_config (bot, scope) values ($1, $2) on conflict do nothing", [bot, scope]);

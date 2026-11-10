@@ -79,7 +79,7 @@ const OPTIONS: Array<{ kind: AppChoice; title: string; recommended?: boolean; li
          <T source={"Commands like"} /> <Pill>{`/${name} ${command}`}</Pill>
       </>,
       "Ready now, nothing to set up",
-      "Only you can add it to servers",
+      "Post its link and anyone can add it",
     ],
   },
   {

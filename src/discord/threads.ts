@@ -6,6 +6,8 @@
  * when the map is full (oldest first) or a thread is deleted.
  */
 
+import { lookupChannel } from "./channel-lookups.ts";
+import { HostError } from "./manage.ts";
 import type { Snowflake } from "../types.ts";
 import { THREAD_TYPES, isSnowflake } from "./api.ts";
 import type { DiscordRest } from "./rest.ts";
@@ -49,22 +51,22 @@ export class ThreadMap {
    * The parent of a thread, or null for a channel that isn't one (or that we can't see). `rest` looks unknown channels
    * up with another app's token (a bring-your-own app sees servers the shared app may not be in).
    */
-  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest): Promise<Snowflake | null> {
+  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest, take: () => void | Promise<void> = () => {}, bot = "thread-map"): Promise<Snowflake | null> {
     const known = this.#parents.get(channel);
     if (known !== undefined) return known;
     if (!rest) return null;
-    const pending = this.#lookups.get(channel);
+    const key = `${bot}:${channel}`;
+    const pending = this.#lookups.get(key);
     if (pending) return pending;
-    const lookup = rest
-      .get<RawChannel>(`/channels/${channel}`)
+    const lookup = lookupChannel<RawChannel>(rest, bot, channel, take)
       .then((raw) => {
         this.#channel(raw);
         return this.#parents.get(channel) ?? null;
       })
-      // Not visible to the bot (or gone): not a thread we can route, but don't remember that, access can change.
-      .catch(() => null)
-      .finally(() => this.#lookups.delete(channel));
-    this.#lookups.set(channel, lookup);
+      // Refusals live for 60 seconds in lookupChannel; transient errors are never remembered.
+      .catch(error => { if (error instanceof HostError) throw error; return null; })
+      .finally(() => this.#lookups.delete(key));
+    this.#lookups.set(key, lookup);
     return lookup;
   }
 

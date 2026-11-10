@@ -640,6 +640,50 @@ export const botInvitationSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("ended") }),
 ]);
 export type BotInvitation = z.output<typeof botInvitationSchema>;
+/**
+ * A bot's link anyone can post (src/api/public-links.ts), on Camel's app: on, with its address; or off, and either
+ * ready to turn on or not yet, saying why. `servers`: the other servers it's in now (added through the link).
+ */
+export const PUBLIC_LINK_WHY = ["not_live", "own_app", "needs_server_storage", "name_reserved", "team_blocked"] as const;
+export const publicLinkSchema = z.object({
+  available: z.boolean(),
+  on: z.boolean(),
+  url: z.string().nullable(),
+  canTurnOn: z.boolean(),
+  why: z.enum(PUBLIC_LINK_WHY).optional(),
+  servers: z.number(),
+});
+export type PublicLink = z.output<typeof publicLinkSchema>;
+/** A server it was added to through its link: what we know of it, who added it, and how many people used it there this week. */
+export const publicServerSchema = z.object({
+  guildId: z.string(),
+  name: z.string().nullable(),
+  iconUrl: z.string().nullable(),
+  members: z.number().nullable(),
+  addedBy: z.object({ name: z.string() }).nullable(),
+  addedAt: z.string(),
+  people7d: z.number(),
+});
+export type PublicServer = z.output<typeof publicServerSchema>;
+export const publicServersSchema = z.object({ servers: z.array(publicServerSchema), next: z.string().nullable() });
+export type PublicServers = z.output<typeof publicServersSchema>;
+/** What the public page (/b/<code>) shows anyone: never its owner, never an id but the code. */
+export const publicBotSchema = z.object({
+  code: z.string(),
+  addUrl: z.string(),
+  bot: z.object({
+    name: z.string(),
+    avatarEmoji: z.string().nullable(),
+    avatarColor: z.string().nullable(),
+    picture: z.string().nullable(),
+    about: z.string().nullable(),
+    commands: z.array(z.object({ name: z.string(), description: z.string() })),
+    asks: z.array(z.string()),
+  }),
+});
+export type PublicBot = z.output<typeof publicBotSchema>;
+export const PUBLIC_REPORT_REASONS = ["spam", "scam", "harmful", "impersonation", "other"] as const;
+export type PublicReportReason = (typeof PUBLIC_REPORT_REASONS)[number];
 export const BRIEF_STATUSES = ["queued", "running", "done", "failed", "asked_back", "stopped"] as const;
 export const botActivitySchema = z.object({
   objective: z.string().nullable(),

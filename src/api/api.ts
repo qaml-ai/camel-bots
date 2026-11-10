@@ -1,3 +1,4 @@
+import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
 import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
@@ -11,7 +12,10 @@ import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { changesVia } from "./bot-changes.ts";
-import { addLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
+import { PublicLinks, LINK_OFF } from "./public-links.ts";
+import { sharedAppPermissions } from "../discord/server-profiles.ts";
+import { botPermissions, grantUrl } from "../discord/install.ts";
+import { addLinkPreview, publicLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
 import type { RobloxLinkClaim, RobloxLinkPages } from "./roblox-link.ts";
 import { AuthorizationError, type AuthorizeClaim, type BotAuthorizations } from "../discord/authorizations.ts";
 import { avatarUrl } from "../discord/api.ts";
@@ -52,6 +56,7 @@ import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
 
 export interface ApiConfig {
+  publicLinks?: PublicLinks;
   journey?: import("../journey/journey.ts").BotJourney;
   auth: Auth;
   bots: Bots;
@@ -289,6 +294,119 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return response;
   };
 
+  const publicLinks = () => {
+    if (!config.publicLinks) throw new ApiError(404, "public_links_off", "Public links are off.");
+    return config.publicLinks;
+  };
+  const publicFailed = (message = LINK_OFF, status = 400, code?: string) => installPage({ ok: false, title: message.replace(/\.$/, ""), detail: message, links: code ? [{ label: "Start again", href: `/b/${code}/add` }] : [] }, status);
+  const publicPreview = async (code: string) => {
+    const value = await publicLinks().publicBot(code);
+    return publicLinkPreview(value.bot, config.publicUrl);
+  };
+  const reportLimit = new ClientLimit(5);
+  route("GET", "/api/bots/:id/public-link", async (_request, params, context) => {
+    const links = publicLinks();
+    const { bot } = await worked(context, params);
+    return ok(S.PublicLink, await links.view(bot));
+  });
+  route("PUT", "/api/bots/:id/public-link", async (_request, params, context) => {
+    const links = publicLinks();
+    const { session, bot } = await owned(context, params);
+    return ok(S.PublicLink, await links.turnOn(bot, session.user.id));
+  });
+  route("DELETE", "/api/bots/:id/public-link", async (request, params, context) => {
+    const links = publicLinks();
+    const { session, bot } = await owned(context, params);
+    return ok(S.PublicLink, await links.turnOff(bot, session.user.id, new URL(request.url).searchParams.get("remove") === "1"));
+  });
+  route("POST", "/api/bots/:id/public-link/code", async (_request, params, context) => {
+    const links = publicLinks();
+    const { session, bot } = await owned(context, params);
+    return ok(S.PublicLink, await links.turnOn(bot, session.user.id, true));
+  });
+  route("GET", "/api/bots/:id/public-servers", async (request, params, context) => {
+    const links = publicLinks();
+    const { bot } = await worked(context, params), query = new URL(request.url).searchParams;
+    return ok(S.PublicServers, await links.servers(bot, query.get("q") ?? "", query.get("cursor")));
+  });
+  route("DELETE", "/api/bots/:id/public-servers/:guild", async (_request, params, context) => {
+    const links = publicLinks();
+    const { session, bot } = await worked(context, params);
+    await links.remove(bot, params.guild, session.user.id);
+    return new Response(null, { status: 204 });
+  });
+  route("GET", "/api/public-bots/:code", async (_request, params) => {
+    const links = publicLinks(), row = await links.live(params.code);
+    console.log(JSON.stringify({ type: "public_link", stage: "view", bot: row.bot }));
+    const value = await links.publicBot(params.code, row);
+    const permissions = botPermissions(row.manifest, { sharedApp: true });
+    const claim: UseClaim = { k: "use", c: params.code, capabilities: value.bot.asks, q: String(permissions), a: String(permissions), e: Date.now() + INSTALL_MS };
+    const token = auth.seal(Buffer.from(JSON.stringify({ k: "public-page", e: Date.now() + 10 * 60_000, claim })).toString("base64url"));
+    return ok(S.PublicBot, { ...value, addUrl: `/b/${params.code}/add?t=${encodeURIComponent(token)}` });
+  });
+  route("POST", "/api/public-bots/:code/report", async (request, params) => {
+    const links = publicLinks(), input = await body(request, S.PublicBotReport);
+    if (!reportLimit.take(clientIp(request))) {
+      limitHit("public_reports", null, null, 5);
+      throw new ApiError(429, "public_report_limited", "Too many reports. Try again in a minute.", undefined, ClientLimit.retryAfter());
+    }
+    await links.report(params.code, input.reason, input.detail, clientIp(request));
+    return new Response(null, { status: 204 });
+  });
+  route("GET", "/b/:code/picture", async (_request, params) => {
+    const row = await publicLinks().live(params.code);
+    const found = row.picture_hash && await bots.pictureFile(row.bot, row.picture_hash);
+    if (!found) throw notFound();
+    return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+  });
+  // Keep the public code as the sign-up ref; a redirect must not expose the bot's internal id either.
+  route("GET", "/b/:code/make", async (_request, params) => {
+    const row = await publicLinks().live(params.code).catch(() => null);
+    console.log(JSON.stringify({ type: "public_link", stage: "make", bot: row?.bot ?? null }));
+    return new Response(null, { status: 302, headers: { location: row ? `/new?ref=public-${params.code}` : "/new?ref=public-link-off", "cache-control": "no-store" } });
+  });
+  route("GET", "/b/:code/add", async (request, params) => {
+    const links = publicLinks();
+    try {
+      const row = await links.live(params.code);
+      if (isDiscordPreview(request.headers.get("user-agent"))) return await publicPreview(params.code);
+      const guild = new URL(request.url).searchParams.get("guild");
+      if (guild && !/^\d{15,21}$/.test(guild)) throw badRequest("Pick a server from Discord.");
+      const query = new URL(request.url).searchParams;
+      // A page token or a confirmation posted elsewhere (bot code can fetch both) must still take the person through
+      // our own page: the public page, or the confirm page for that server. A real click on either comes from this site.
+      if ((query.has("t") || query.has("confirmed")) && request.headers.has("sec-fetch-site") && request.headers.get("sec-fetch-site") !== "same-origin") {
+        const again = query.has("confirmed") && guild ? `/b/${params.code}/add?guild=${guild}` : `/b/${params.code}`;
+        return new Response(null, { status: 302, headers: { location: again, "cache-control": "no-store" } });
+      }
+      const confirmed = query.get("confirmed"), token = confirmed ?? query.get("t");
+      let claim: UseClaim;
+      if (token) {
+        let proof: { k: string; e: number; claim: UseClaim } | null = null;
+        try { const sealed = auth.unseal(token); proof = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString()) : null; } catch {}
+        if (proof?.k !== (confirmed ? "public-grant" : "public-page") || !Number.isFinite(proof.e) || proof.e <= Date.now() || proof.claim?.c !== params.code || (proof.claim.g ?? null) !== guild || proof.claim.e <= Date.now()) {
+          return confirmed ? publicFailed("This confirmation expired or the server changed. Start again.")
+            : new Response(null, { status: 302, headers: { location: `/b/${params.code}`, "cache-control": "no-store" } });
+        }
+        claim = { ...proof.claim, ...(confirmed ? { confirmed: true } : {}) };
+      } else if (guild) {
+        // This page shows released abilities without looking up the server's consent.
+        const permissions = botPermissions(row.manifest, { sharedApp: true });
+        claim = { k: "use", c: params.code, g: guild, capabilities: declaredCapabilities(row.manifest), q: String(permissions), a: String(permissions), e: Date.now() + INSTALL_MS };
+        const marker = auth.seal(Buffer.from(JSON.stringify({ k: "public-grant", e: Date.now() + 10 * 60_000, claim })).toString("base64url"));
+        return installPage({ ok: true, tab: "Allow abilities", title: `Allow ${row.name} in this server?`,
+          detail: "These are the abilities it is asking for:", steps: capabilityPhrases(claim.capabilities),
+          links: [{ label: "Continue to Discord", href: `/b/${params.code}/add?guild=${guild}&confirmed=${encodeURIComponent(marker)}` },
+            { label: "Cancel", href: `/b/${params.code}` }] });
+      } else return new Response(null, { status: 302, headers: { location: `/b/${params.code}`, "cache-control": "no-store" } });
+      if (guild) claim.a = String(await bots.serverPermissions(guild, row.bot, BigInt(claim.q)));
+      console.log(JSON.stringify({ type: "public_link", stage: "add", bot: row.bot }));
+      return new Response(null, { status: 302, headers: { location: installUrl({ clientId: config.discord.clientId, redirectUri: installRedirect,
+        state: auth.seal(Buffer.from(JSON.stringify(claim)).toString("base64url")), permissions: BigInt(claim.a),
+        ...(guild ? { guildId: guild, lockGuild: true } : {}) }) } });
+    } catch (error) { if (error instanceof ApiError) return publicFailed(error.message, error.status); throw error; }
+  });
+
   // Sign-in. `ref`: where the link that opened the sign-in page came from (the sales site's LOG IN, `/?ref=nav-login`,
   // which the page's button passes on: web/src/lib/sign-in.ts), kept with the sign-in as /new's is, so an account it
   // makes gets it as `signup_ref`. Anything cleanRef refuses is dropped. `agree`: the sign-in page's button, under its
@@ -380,12 +498,13 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
    * answers (`r`), and the server's system channel, name and picture (`s`, `n`, `i`). `notice`: why the last pick
    * didn't work (a private channel, say); the list is read again, so it offers what can be picked now.
    */
-  type PickClaim = { k: "pick"; b: string; u: string; g: string; e: number; v?: InstallVia; r?: string; s?: string; n?: string; i?: string };
+  type PickClaim = { k: "pick"; g: string; e: number; v?: InstallVia; r?: string; s?: string; n?: string; i?: string; o?: string; h?: string }
+    & ({ b: string; u: string; p?: never; q?: never } | { p: string; q: string; b?: never; u?: never });
   const pickClaim = (token: string): PickClaim | null => {
     const sealed = auth.unseal(token);
     try {
       const claim = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString("utf8")) as PickClaim : null;
-      return claim?.k === "pick" && typeof claim.b === "string" && typeof claim.u === "string" && /^\d{15,21}$/.test(claim.g) && claim.e > Date.now() ? claim : null;
+      return claim?.k === "pick" && (typeof claim.p === "string" ? typeof claim.q === "string" && /^\d+$/.test(claim.q) : typeof claim.b === "string" && typeof claim.u === "string") && /^\d{15,21}$/.test(claim.g) && claim.e > Date.now() ? claim : null;
     } catch { return null; }
   };
   const pickExpired = () => installPage({
@@ -393,26 +512,34 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     links: [{ label: "Open camel bots", href: "/" }],
   }, 400);
   const pickPage = async (claim: PickClaim, notice?: string): Promise<Response> => {
+    let publicBot: Awaited<ReturnType<PublicLinks["allowed"]>> | undefined;
+    if (claim.p) {
+      try { publicBot = await publicLinks().allowed(claim.p, claim.g); }
+      catch (error) { if (error instanceof ApiError) return publicFailed(error.message, error.status); throw error; }
+    }
+    const bot = publicBot?.bot ?? claim.b!, owner = publicBot?.owner ?? claim.u!;
+    notice ??= claim.o;
+    const extra = claim.h ? [{ label: "Give the other bots back their permissions", href: claim.h }] : [];
     const token = auth.seal(Buffer.from(JSON.stringify(claim)).toString("base64url"));
     const server = claim.n ?? "your server";
     const guild = { id: claim.g, name: claim.n ?? null, iconUrl: claim.i ?? null };
     const again = { label: "Check again", href: `${INSTALL_PICK_PATH}?t=${encodeURIComponent(token)}` };
-    const elsewhere = { label: "Wrong server? Add it to another", href: `/bots/${encodeURIComponent(claim.b)}/add` };
+    const elsewhere = { label: "Wrong server? Add it to another", href: claim.p ? `/b/${claim.p}/add` : `/bots/${encodeURIComponent(bot)}/add` };
     const [name, listed] = await Promise.all([
-      bots.get(claim.u, claim.b).then(found => found.name, () => null),
-      bots.channels(claim.g, claim.b).then(channels => ({ channels }), (error: unknown) => ({ error: error instanceof ApiError ? error.message : "Couldn't read the server's channels from Discord. Try again in a moment." })),
+      bots.get(owner, bot).then(found => found.name, () => null),
+      bots.channels(claim.g, bot).then(channels => ({ channels }), (error: unknown) => ({ error: error instanceof ApiError ? error.message : "Couldn't read the server's channels from Discord. Try again in a moment." })),
     ]);
     if (name === null) return pickExpired();
     if ("error" in listed) {
       console.error(JSON.stringify({ type: "install_failed", stage: "pick_list", bot: claim.b, owner: claim.u, via: claim.v ?? null, guild: claim.g }));
-      return installPage({ ok: false, title: `Couldn't list ${server}'s channels`, guild, detail: listed.error, ...(notice ? { notice } : {}), links: [again, elsewhere] }, 502);
+      return installPage({ ok: false, title: `Couldn't list ${server}'s channels`, guild, detail: listed.error, ...(notice ? { notice } : {}), links: [...extra, again, elsewhere] }, 502);
     }
     const { channels } = listed;
     if (!channels.length) {
       return installPage({
         ok: false, title: `camelBot can't see a channel in ${server}`, guild, ...(notice ? { notice } : {}),
         detail: "It was added, but every text channel there is private to it. In Discord, open a channel's settings, then Permissions, add camelBot and allow View Channel and Send Messages, then check again.",
-        links: [again, elsewhere],
+        links: [...extra, again, elsewhere],
       });
     }
     const suggested = helloChannelOf(channels, claim.s ?? null);
@@ -423,7 +550,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         action: INSTALL_PICK_PATH, fields: { t: token }, label: "Add it to this channel",
         select: { name: "channel", label: "Channel", options: channels.map(channel => ({ value: channel.id, label: `#${channel.name}`, group: channel.category })), ...(suggested ? { selected: suggested.id } : {}) },
       },
-      links: [elsewhere],
+      links: [...extra, elsewhere],
     });
   };
   route("GET", INSTALL_PICK_PATH, async request => {
@@ -444,6 +571,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       return pickExpired();
     }
     const channel = form.get("channel") ?? "";
+    if (claim.p !== undefined) return /^\d{15,21}$/.test(channel) ? publicBind(claim, channel) : pickPage(claim, "Pick a channel from the list.");
     const session = context.session?.user.id === claim.u ? "owner" : context.session ? "other" : "none";
     const fields = { bot: claim.b, owner: claim.u, via: claim.v ?? null, guild: claim.g, session };
     if (!/^\d{15,21}$/.test(channel)) return pickPage(claim, "Pick a channel from the list.");
@@ -515,6 +643,66 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   };
 
+  type UseClaim = { capabilities: string[]; k: "use"; c: string; q: string; a: string; e: number; g?: string; confirmed?: true };
+  const publicSuccess = async (claim: PickClaim, channel: string, added: Awaited<ReturnType<typeof bots.bind>>) => {
+    const binding = added.bindings.find(b => b.guildId === claim.g && (channel === ALL_CHANNELS || b.channelId === channel));
+    return installPage({ ok: true, title: channel === ALL_CHANNELS ? `@${added.name} is in every channel` : `@${added.name} is in #${binding?.channelName ?? "your channel"}`,
+      detail: `On ${binding?.guildName ?? claim.n ?? "your server"}. Type / there to use its commands.`,
+      ...(claim.o ? { notice: claim.o } : {}),
+      links: [{ label: "Open in Discord", href: `https://discord.com/channels/${claim.g}${channel === ALL_CHANNELS ? "" : `/${channel}`}` },
+        { label: "Make your own bot", href: `/b/${claim.p}/make` },
+        ...(claim.h ? [{ label: "Give the other bots back their permissions", href: claim.h }] : [])],
+    });
+  };
+  const publicBind = async (claim: PickClaim, channel: string) => {
+    try {
+      const added = await publicLinks().bind(claim.p!, claim.g, channel, channel === ALL_CHANNELS, { expires: claim.e, permissions: BigInt(claim.q!) });
+      return publicSuccess(claim, channel, added);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      if (error.code === "public_add_expired") return publicFailed(error.message, error.status, claim.p);
+      if (error.code === "link_off" || error.code === "public_links_off" || error.code === "public_server_blocked") return publicFailed(error.message, error.status);
+      const row = await publicLinks().live(claim.p!);
+      return pickPage(claim, error.code === "conflict" ? `This server already has a Camel bot called ${row.name}.` : error.message);
+    }
+  };
+  const publicInstalled = async (url: URL, state: string, claim: UseClaim): Promise<Response> => {
+    try {
+      const links = publicLinks();
+      if (!Array.isArray(claim.capabilities) || !claim.capabilities.every(c => typeof c === "string") || typeof claim.c !== "string" || typeof claim.q !== "string" || !/^\d+$/.test(claim.q) || typeof claim.a !== "string" || !/^\d+$/.test(claim.a) || !Number.isFinite(claim.e) || claim.e <= Date.now()) return publicFailed("This install link expired. Start again.");
+      const row = await links.live(claim.c);
+      const redirect = readInstallRedirect(url, state);
+      if (!redirect.ok) return publicFailed(redirect.error);
+      if (claim.g && claim.g !== redirect.guildId) return publicFailed("The server changed. Start again.");
+      const installed = await completeInstall({ ...config.discord, clientId: config.discord.clientId, clientSecret: config.discord.clientSecret,
+        redirectUri: installRedirect, code: redirect.code, guildId: redirect.guildId });
+      const { guildId, guild, legacyWebhook } = installed;
+      // Exchange first, then check again: the maker may have turned it off while Discord was open.
+      await links.allowed(claim.c, guildId);
+      if (legacyWebhook) void deleteInstallWebhook(legacyWebhook.webhook, config.discord).catch(() => {});
+      const was = await directory.isInstalled(guildId);
+      const union = await sharedAppPermissions(links.db, guildId, [], [row.bot], true);
+      const ticked = (installed.permissions ?? 0n) & BigInt(claim.a);
+      if (installed.permissions == null) console.warn(JSON.stringify({ type: "public_link", stage: "no_managed_role", bot: row.bot, guild: guildId }));
+      const capabilities = installed.permissions == null ? [] : grantedCapabilities(claim.capabilities, ticked);
+      const missing = was && (ticked & union) !== union;
+      // Discord sets camelBot's role to exactly what a screen ticks: the grant asks for every Camel bot's there, this one's too.
+      const everyone = union | botPermissions(row.manifest, { sharedApp: true });
+      await directory.guildInstalled(guildId, guild.name ?? "");
+      const expires = Date.now() + INSTALL_MS;
+      const added = await links.installed(claim.c, guildId, installed.installer, expires, { permissions: ticked & BigInt(claim.q), capabilities, confirmed: claim.confirmed === true && claim.g === guildId });
+      if ("confirm" in added && added.confirm) return new Response(null, { status: 302, headers: { location: `/b/${claim.c}/add?guild=${guildId}`, "cache-control": "no-store" } });
+      if (added.updated) return installPage({ ok: true, title: `Updated: ${added.name} can now ${capabilityPhrases(added.capabilities).map(p => p[0]!.toLowerCase() + p.slice(1)).join(", ") || "use only what needs no consent"} in ${guild.name ?? "your server"}.`, detail: "You can close this tab and go back to Discord.", links: [] });
+      const pick: PickClaim = { k: "pick", g: guildId, e: expires, p: claim.c, q: String(ticked & BigInt(claim.q)),
+        ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}), ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}),
+        ...(missing ? { o: "The other Camel bots in this server need their permissions back.", h: grantUrl(config.discord.clientId, guildId, everyone) } : {}) };
+      return await (added.needsChannel ? pickPage(pick) : publicBind(pick, ALL_CHANNELS));
+    } catch (error) {
+      if (error instanceof ApiError || error instanceof InstallExchangeError) return publicFailed(error.message, error instanceof ApiError ? error.status : 400);
+      throw error;
+    }
+  };
+
   route("GET", "/auth/install/callback", async (request, _params, context) => {
     const url = new URL(request.url);
     const state = url.searchParams.get("state") ?? "";
@@ -529,6 +717,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     if (claim?.k === "authz") return authorized(url, claim as unknown as AuthorizeClaim);
     // Someone on camel's Roblox link page, saying who they are on Discord (src/api/roblox-link.ts).
     if (claim?.k === "rblx" && config.robloxLink) return config.robloxLink.discordBack(url, claim as unknown as RobloxLinkClaim);
+    if (claim?.k === "use") return publicInstalled(url, state, claim as unknown as UseClaim);
     // The channel picker's token is sealed too: never an install's state.
     if (claim?.k !== undefined) claim = null;
     const signedInAs = context.session?.user.id ?? null;
@@ -1606,7 +1795,14 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           return null;
         }
       }
-      const isApi = path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
+      const publicPage = /^\/b\/([^/]+)$/.exec(path);
+      const publicRoute = /^\/b\//.test(path) || /^\/api\/public-bots(?:\/|$)/.test(path) || /^\/api\/bots\/[^/]+\/public-(?:link|servers)(?:\/|$)/.test(path);
+      if (publicRoute) publicLinks();
+      if (publicPage && request.method === "GET") {
+        publicLinks().check();
+        return isDiscordPreview(request.headers.get("user-agent")) ? await publicPreview(publicPage[1]!) : null;
+      }
+      const isApi = publicRoute || path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
       // A tip's Stop these form (TIPS_STOP_PATH) is from an email, signed by its token; the held sign-in's form and the
@@ -1804,6 +2000,14 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version, and the code files and commands changed since the live one", response: S.BotChanges },
+  { method: "GET", path: "/api/bots/{id}/public-link", summary: "The public add link and other-server count, for the owner or an editor. PUBLIC_LINKS=off returns 404 public_links_off", response: S.PublicLink },
+  { method: "PUT", path: "/api/bots/{id}/public-link", summary: "Turn on the public add link (owner only). Needs a live bot on Camel's app, server storage and an unreserved name; otherwise 409 with the reason", response: S.PublicLink },
+  { method: "DELETE", path: "/api/bots/{id}/public-link", summary: "Turn off the link (owner only). With remove=1 also unbind every other server, without blocking", response: S.PublicLink, query: { remove: "1 to remove the bot from every other server too" } },
+  { method: "POST", path: "/api/bots/{id}/public-link/code", summary: "Replace the code (owner only). The old link stops working at once", response: S.PublicLink },
+  { method: "GET", path: "/api/bots/{id}/public-servers", summary: "Other servers, newest first, 50 a page (owner or editor). q matches the server name without case; cursor is the previous next", response: S.PublicServers, query: { q: "Server name, case-insensitive", cursor: "The previous page’s next cursor" } },
+  { method: "DELETE", path: "/api/bots/{id}/public-servers/{guild}", summary: "Remove the bot from this server and block public re-adds (owner or editor)", status: 204 },
+  { method: "GET", path: "/api/public-bots/{code}", summary: "Public bot look, released commands and permissions. No account needed; 404 link_off for an ended link", response: S.PublicBot },
+  { method: "POST", path: "/api/public-bots/{code}/report", summary: "Report a public bot. No account needed; usual mutation CSRF headers required. At most five reports per client per minute", body: S.PublicBotReport, status: 204 },
   { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
   { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },
   { method: "DELETE", path: "/api/bots/{id}/sharing", summary: "Unshare the bot (its owner): its editors leave and pending invites are revoked, its manager agent stops, and its owner's camel-builder writes its code again; its draft and versions stay. 403 owner_only for a collaborator", response: S.BotSharing },

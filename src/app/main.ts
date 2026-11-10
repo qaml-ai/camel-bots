@@ -140,6 +140,8 @@ const rewardsMode = env.CREDIT_REWARDS ?? DEFAULT_REWARDS.mode;
 if (rewardsMode !== "off" && rewardsMode !== "team" && rewardsMode !== "on") throw new Error('CREDIT_REWARDS must be "off", "team" or "on"');
 const rewardsMonthlyCredits = Number(env.REWARDS_MONTHLY_CREDITS ?? DEFAULT_REWARDS.monthlyCredits);
 if (!Number.isSafeInteger(rewardsMonthlyCredits) || rewardsMonthlyCredits <= 0) throw new Error("REWARDS_MONTHLY_CREDITS must be a positive integer");
+const publicLinks = env.PUBLIC_LINKS ?? "on";
+if (publicLinks !== "on" && publicLinks !== "off") throw new Error('PUBLIC_LINKS must be "on" or "off"');
 const startsMode = templateStartsMode(env.TEMPLATE_STARTS);
 // Referrals stay attributed while off; grants are covered by the referrer's rollout group.
 const referralsMode = env.REFERRALS ?? "off";
@@ -236,6 +238,7 @@ const node = await createNode({
   // DISCORD_APP_GATEWAYS: on or off; by default the node holding shard 0 holds the apps' gateway connections.
   ...(env.DISCORD_APP_GATEWAYS ? { appGateways: { run: env.DISCORD_APP_GATEWAYS === "on" } } : {}),
   ...(voice ? { voice } : {}),
+  publicLinks,
   templateStarts: startsMode,
   referrals: { mode: referralsMode, monthlyUsd: referralsMonthlyUsd },
   rewards: { mode: rewardsMode, monthlyCredits: rewardsMonthlyCredits },

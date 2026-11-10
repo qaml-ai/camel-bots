@@ -3,7 +3,7 @@ import { botPageSummarySchema, botPageViewSchema, pageCallResponseSchema, pageDa
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
-import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema } from "./types";
+import { botActivitySchema, botHistorySchema, botInvitationSchema, botInviteSchema, botSharingSchema, publicBotSchema, publicLinkSchema, publicServersSchema } from "./types";
 import { flushBotJourney } from "@/lib/bot-journey";
 import { z } from "zod";
 import { signInUrl } from "@/lib/sign-in";
@@ -119,6 +119,24 @@ export const realApi: Api = {
   botHistory: (id, cursor) => json(botHistorySchema, "GET", `/api/bots/${enc(id)}/history${cursor ? `?cursor=${enc(cursor)}` : ""}`),
   invitation: token => json(botInvitationSchema, "GET", `/api/bot-invites/${enc(token)}`),
   joinBot: token => json(botSharingSchema, "POST", `/api/bot-invites/${enc(token)}/join`),
+  publicLink: id => json(publicLinkSchema, "GET", `/api/bots/${enc(id)}/public-link`),
+  setPublicLink: (id, on, options = {}) =>
+    json(publicLinkSchema, on ? "PUT" : "DELETE", `/api/bots/${enc(id)}/public-link${!on && options.remove ? "?remove=1" : ""}`),
+  newPublicLinkCode: id => json(publicLinkSchema, "POST", `/api/bots/${enc(id)}/public-link/code`),
+  publicServers: (id, options = {}) => {
+    const query = new URLSearchParams();
+    if (options.q) query.set("q", options.q);
+    if (options.cursor) query.set("cursor", options.cursor);
+    const search = query.size ? `?${query}` : "";
+    return json(publicServersSchema, "GET", `/api/bots/${enc(id)}/public-servers${search}`);
+  },
+  async removePublicServer(id, guildId) {
+    await request("DELETE", `/api/bots/${enc(id)}/public-servers/${enc(guildId)}`);
+  },
+  publicBot: code => json(publicBotSchema, "GET", `/api/public-bots/${enc(code)}`),
+  async reportPublicBot(code, report) {
+    await request("POST", `/api/public-bots/${enc(code)}/report`, report);
+  },
   webhooks: id => json(z.array(z.object({ name: z.string(), url: z.string() })), "GET", `/api/bots/${enc(id)}/webhooks`),
   rotateWebhook: (id, name) => json(z.object({ name: z.string(), url: z.string() }), "POST", `/api/bots/${enc(id)}/webhooks/${enc(name)}/rotate`),
   updateBot: (id, patch) => json(botSchema, "PATCH", `/api/bots/${enc(id)}`, patch),

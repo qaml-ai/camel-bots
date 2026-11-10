@@ -787,7 +787,7 @@ export function gatewayHandler(options: {
           return seen(channelVisibility(type, data));
         case "GUILD_DELETE": {
           const guild = data as { id: Snowflake; unavailable?: boolean };
-          if (!guild.unavailable) await options.directory.guildRemoved(guild.id);
+          if (!guild.unavailable) await options.directory.guildRemoved(guild.id, true);
           return;
         }
         case "ENTITLEMENT_CREATE":

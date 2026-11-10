@@ -40,15 +40,24 @@ test("the gateway's channel and thread events fill the map without any REST call
   assert.deepEqual(fake.requests.map((r) => r.path), [`/channels/${T1}`], "only the deleted thread was looked up");
 });
 
-test("REST fallback: concurrent lookups share one request; failures aren't remembered", async () => {
+test("REST fallback: concurrent lookups share a request; 403/404s are cached per bot for 60 seconds", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const threads = new ThreadMap({ rest });
+  const parent = (channel: string, bot = "fallback") => threads.parentOf(channel, rest, () => {}, bot);
   fake.handler = () => ({ delayMs: 50, body: { id: T1, type: 11, parent_id: BOUND } });
-  assert.deepEqual(await Promise.all([threads.parentOf(T1), threads.parentOf(T1), threads.parentOf(T1)]), [BOUND, BOUND, BOUND]);
+  assert.deepEqual(await Promise.all([parent(T1), parent(T1), parent(T1)]), [BOUND, BOUND, BOUND]);
   assert.equal(fake.requests.length, 1);
   fake.handler = () => ({ status: 403, body: { code: 50001, message: "Missing Access" } });
-  assert.equal(await threads.parentOf(T2), null);
+  assert.equal(await parent(T2), null);
   fake.handler = () => ({ body: { id: T2, type: 11, parent_id: BOUND } });
-  assert.equal(await threads.parentOf(T2), BOUND, "access granted later is seen");
+  assert.equal(await parent(T2), null, "the refusal is remembered for this bot");
+  assert.equal(fake.requests.length, 2);
+  t.mock.timers.tick(60_000);
+  assert.equal(await parent(T2), BOUND, "access granted later is seen after the cache expires");
+  fake.handler = () => ({ status: 404, body: { code: 10003 } });
+  assert.equal(await parent(T3), null);
+  fake.handler = () => ({ body: { id: T3, type: 11, parent_id: BOUND } });
+  assert.equal(await parent(T3, "another-bot"), BOUND, "another bot has its own refusal cache");
 });
 
 test("the map is bounded", async () => {

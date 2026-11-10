@@ -1158,3 +1158,49 @@ test("a preview runs a draft's tool, and records agent sends without starting tu
   assert.match(sent.outcome.logs.map(log => log.message).join("\n"), /agent\.send to the agent \(key 200000000000000001\) was not run: a preview starts no agent turns/);
   assert.equal(camelRun.calls.filter(call => call.path.endsWith("/prompt")).length, 0);
 });
+
+test("round 3: tool origins never trust keys; only the recorded voice agent gets its call's guild", async () => {
+  const db = (await testDatabase()).pool(), runtime = await fakeAgentRuntime();
+  after(() => runtime.close());
+  const { agentToolsHandler } = await import("../src/api/agent-tools.ts");
+  const { Versions } = await import("../src/app/versions.ts");
+  const events: BotEvent[] = [];
+  const handler = agentToolsHandler({ db, versions: { released: async () => ({ manifest: { tools: [{ name: "lookup", input: {} }] } }) } as unknown as InstanceType<typeof Versions>,
+    runtime: runtime.url, tenant: async () => "test", publicUrl: PUBLIC_URL,
+    dispatch: async event => { events.push(event); return { ran: false, reason: "captured" }; } });
+  const key = `voice-${GUILD}`;
+  await db.query("insert into bot_agents (bot, name, key, agent_id) values ($1, 'helper', $2, 'forged')", [BOT, key]);
+  const call = async (subject = `bot:${BOT}`) => {
+    const before = events.length;
+    const token = await runtime.rt.token({ subject, agent: "forged", context: { bot: BOT, agent: "helper", key }, tenant: "test" }, toolsAudience("test", BOT, PUBLIC_URL));
+    const response = await handler(new Request(`${PUBLIC_URL}/agents/mcp/${BOT}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup", arguments: {} } }) }), BOT);
+    assert.equal(response.status, 200); await response.text();
+    assert.equal(events.length, before + 1, "the tool was dispatched");
+    return events.at(-1)!;
+  };
+  assert.equal((await call()).guild, null, "a bot-wide agent cannot choose a server in its key");
+  await db.query("insert into voice_calls (app, guild, bot, channel, state, node, agent_id) values ($1, $2, $3, $4, 'live', 'node', 'someone-else')", [APP, GUILD, BOT, CHANNEL]);
+  assert.equal((await call()).guild, null, "another agent's voice call grants no origin");
+  await db.query("update voice_calls set agent_id = 'forged'");
+  assert.equal((await call()).guild, GUILD);
+  await db.query("insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd) values ('dm', $1, 'helper', $2, 'forged', 'running', 1)", [BOT, key]);
+  assert.equal((await call()).guild, null, "a DM/feed/bot-wide turn never falls back to voice");
+  await db.query("update bot_agent_turns set guild = '100000000000000009'");
+  assert.equal((await call()).guild, "100000000000000009");
+  await db.query("delete from bot_agent_turns; delete from voice_calls");
+  assert.equal((await call()).guild, null, "an ended voice call grants no origin");
+  // A call from before voice_calls kept its agent: its key still names one of the owner's own servers, never an other.
+  await db.query("insert into discord_bots (bot, name) values ($1, 'keyed') on conflict (bot) do nothing", [BOT]);
+  await db.query("insert into discord_bindings (guild, bot) values ($1, $2)", [GUILD, BOT]);
+  assert.equal((await call()).guild, null, "an ended legacy call cannot authorize its key");
+  await db.query("insert into voice_calls (app, guild, bot, channel, state, node) values ($1, $2, $3, $4, 'live', 'node')", [APP, GUILD, BOT, CHANNEL]);
+  assert.equal((await call()).guild, GUILD, "an owner's server from an older live call's key");
+  await db.query("update voice_calls set agent_id = 'someone-else'");
+  assert.equal((await call()).guild, null, "a modern call cannot authorize a different agent's key");
+  await db.query("update voice_calls set agent_id = null");
+  await db.query("insert into users (id, name) values ('keyed-owner', 'Keyed') on conflict do nothing");
+  await db.query("insert into app_bots (bot, owner) values ($1, 'keyed-owner') on conflict do nothing", [BOT]);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  assert.equal((await call("keyed-owner")).guild, null, "an other server never from a key");
+});

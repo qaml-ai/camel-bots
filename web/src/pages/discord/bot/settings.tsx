@@ -39,6 +39,7 @@ import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
 import { UseRow } from "./invite-link";
+import { PublicLinkSection } from "./public-link";
 import { ConfigRow } from "./config";
 import { SecretsRow } from "./secrets";
 
@@ -132,6 +133,7 @@ function LetPeopleUse({ bot, app, onOpen, onAdd, adding, onSwitchApp }: { bot: B
       addReady={commands > 0 || bot.releasedVersion !== null}
       adding={adding}
       onSwitchApp={bot.app || !appsUnavailable(apps.error) ? onSwitchApp : undefined}
+      publicLink={(fallback) => <PublicLinkSection bot={bot} owner={bot.sharing?.role !== "collaborator"} fallback={fallback} />}
     />
   );
 }

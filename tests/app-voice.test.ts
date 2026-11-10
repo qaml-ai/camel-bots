@@ -890,7 +890,8 @@ test("a release: speak turned on joins again realtime, the same manifest changes
   await w.eventually(async () => (await w.calls()).some(call => call.session === "vs_2" && call.state === "live"), 20_000);
   assert.ok(camelRun.calls.some(call => call.method === "DELETE" && call.path === "/v1/voice/sessions/vs_1"));
   assert.equal(camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").at(-1)!.body.brain, "realtime");
-  assert.match(rest.find("POST", `/channels/${VOICE}/messages`).at(-1)!.body.content, /^\*\*mochi\*\* is listening, transcribing speech and may speak/);
+  // The notice is posted once the call is live, not before: wait for it as for the call (under load it comes later).
+  await w.eventually(async () => /^\*\*mochi\*\* is listening, transcribing speech and may speak/.test(rest.find("POST", `/channels/${VOICE}/messages`).at(-1)?.body.content ?? ""), 20_000);
   assert.deepEqual((await w.a.db.query("select speak, realtime from voice_calls where bot = 'mochi'")).rows, [{ speak: true, realtime: true }]);
   const logs = async () => (await w.a.db.query("select message from bot_logs where bot = 'mochi' and event_id = 0 order by id")).rows.map(row => row.message);
   await w.eventually(async () => (await logs()).includes(`camel: joined voice channel ${VOICE} again to talk: its new version speaks`));
@@ -1258,4 +1259,89 @@ test("realtimeFailure: a voice on another provider that failed before its call g
   assert.equal(realtimeFailure({ ...early, utterances: 3 }, "elevenlabs"), "dropped", "people were heard: it had got going");
   assert.equal(realtimeFailure({ ...early, startedAt: now - EARLY_FAILURE_MS }, "elevenlabs"), "dropped");
   for (const detail of ["media_crashed", "realtime_credit_failed", "realtime_unavailable", undefined]) assert.equal(realtimeFailure({ ...early, detail }, "elevenlabs"), null, String(detail));
+});
+
+
+test("public auto-join ignores a server without listening consent", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER.replace("autoJoin: false,", "autoJoin: true,"));
+  await w.a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await w.a.db.query("insert into app_bots (bot, owner) values ('mochi', 'owner')");
+  await w.a.db.query("insert into bot_public_servers (bot, guild, capabilities) values ('mochi', $1, '{voice}')", [GUILD]);
+  const enter = (channel: string | null) => w.gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", {
+    guild_id: GUILD, channel_id: channel, user_id: USER.id, session_id: "s-public", member: { user: USER },
+  });
+  const before = w.voiceOps().length;
+  enter(VOICE);
+  enter(null); enter(LOUNGE);
+  // A following gateway event is a barrier: the earlier voice events have been handled.
+  w.gateway.dispatchTo(w.session(), "GUILD_CREATE", { id: GUILD, name: "Consent checked", channels: [] });
+  await w.eventually(async () => (await w.a.db.query("select name from discord_guilds where guild = $1", [GUILD])).rows[0]?.name === "Consent checked");
+  assert.equal(w.voiceOps().length, before);
+  assert.deepEqual((await w.a.db.query("select * from voice_auto_join_holds where bot = 'mochi'")).rows, [], "no refused join is attempted at all");
+});
+
+test("round 3: team blocks stop automatic voice and removal ends the live session", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ voice: true });
+  await w.release("mochi", TALKER.replace("autoJoin: false,", "autoJoin: true,"));
+  await w.a.db.query("insert into users (id, name) values ('owner', 'Owner') on conflict do nothing");
+  await w.a.db.query("insert into app_bots (bot, owner) values ('mochi', 'owner')");
+  await w.a.db.query("insert into bot_public_servers (bot, guild, capabilities, permissions) values ('mochi', $1, '{listen,speak,voice}', $2)", [GUILD, String((1n << 20n) | (1n << 21n))]);
+  await w.a.db.query("insert into bot_public_links (bot, code, made_by, blocked_at) values ('mochi', 'testcode', 'team', now())");
+  const enter = (channel: string | null) => w.gateway.dispatchTo(w.session(), "VOICE_STATE_UPDATE", { guild_id: GUILD, channel_id: channel, user_id: USER.id, session_id: "s-blocked", member: { user: USER } });
+  const before = w.voiceOps().length;
+  enter(VOICE);
+  w.gateway.dispatchTo(w.session(), "GUILD_CREATE", { id: GUILD, name: "Block checked", channels: [] });
+  await w.eventually(async () => (await w.a.db.query("select name from discord_guilds where guild = $1", [GUILD])).rows[0]?.name === "Block checked");
+  assert.equal(w.voiceOps().length, before);
+  assert.equal((await w.a.db.query("select 1 from voice_auto_join_holds where bot = 'mochi'")).rowCount, 0);
+  await w.a.db.query("update bot_public_links set blocked_at = null");
+  // The normal join works after unblocking; removing through PublicLinks uses the real cross-node leave path.
+  await w.join("mochi");
+  const session = (await w.calls())[0].session;
+  const { PublicLinks } = await import("../src/api/public-links.ts");
+  const { VoiceCalls } = await import("../src/app/voice.ts");
+  const voice = new VoiceCalls({ db: w.b.db, directory: w.b.directory, node: "node-b", sharedAppId: APP,
+    internalSecret: "test-secret", webhookSecret: SECRET, accept: async () => true, camelRun: { url: w.camelRun.url, apiKey: "camelrun-key" }, restOf: async () => { throw new Error("leave does not read Discord"); } });
+  const links = new PublicLinks({ db: w.b.db, bots: { syncServer: async () => {} } as never, voice, publicUrl: "https://bots.example" });
+  await links.remove("mochi", GUILD, "owner");
+  assert.deepEqual(await w.calls(), []);
+  await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
+});
+
+test("round 4: manager removals and guild removal end live voice sessions", { skip, timeout: 90_000 }, async t => {
+  for (const mode of ["unbindBot", "Bots.unbind", "guildRemoved"]) await t.test(mode, async () => {
+    const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
+    const session = (await w.calls())[0].session;
+    const admin = { directory: w.b.directory, registrar: { syncGuild: async () => null } };
+    if (mode === "unbindBot") {
+      const { unbindBot } = await import("../src/discord/admin.ts");
+      await unbindBot(admin as never, "mochi", GUILD);
+    } else if (mode === "Bots.unbind") {
+      const { Bots } = await import("../src/api/bots.ts");
+      await new Bots({ db: w.b.db, admin } as never).unbind("mochi", GUILD, CHANNEL);
+    } else await w.b.directory.guildRemoved(GUILD, true);
+    assert.deepEqual(await w.calls(), []);
+    assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
+  });
+});
+
+test("final fixes: removing a bot or leaving its app ends the live voice session", { skip, timeout: 90_000 }, async t => {
+  for (const mode of ["removeBot", "leaveApp"] as const) await t.test(mode, async () => {
+    const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
+    const session = (await w.calls())[0].session;
+    assert.deepEqual(await w.b.directory[mode]("mochi"), [GUILD]);
+    assert.deepEqual(await w.calls(), []);
+    assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
+    await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
+  });
+});
+
+test("round 4: joining an existing voice call records the requested agent", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
+  const response = await fetch(`${w.a.url}/internal/voice`, { method: "POST", headers: { "content-type": "application/json", "x-camel-internal": "test-secret" },
+    body: JSON.stringify({ op: "join", bot: "mochi", app: APP, guild: GUILD, channel: LOUNGE, name: "mochi", subject: "owner", realtime: { agent: "voice-agent" } }) });
+  assert.equal(response.status, 200); assert.equal((await response.json()).ok, true);
+  assert.equal((await w.a.db.query("select agent_id from voice_calls")).rows[0].agent_id, "voice-agent");
 });

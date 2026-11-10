@@ -333,3 +333,29 @@ test("/camel invite: private link and counts, no live bot, and a cached command 
   assert.equal((await invoke()).data.content, "Invites aren't open yet.");
   assert.equal(made, 2);
 });
+
+test("/camel add offers public bots already here, binds without a release and uses their consent link", async () => {
+  const { bots, calls } = fakeBots();
+  bots.alreadyHere = async (guild, user) => guild === GUILD && user !== ANA.id ? [{ id: "public1", name: "guest", app: null, public: true,
+    grant: `https://bots.test/b/abcdefghij/add?guild=${GUILD}`, permissions: BOT_PERMISSIONS }] : [];
+  bots.addPublic = async (user, bot, guild, channel) => { calls.push(`public ${user} ${bot} ${guild} ${channel}`); };
+  bots.permissions = async () => BOT_PERMISSIONS | MODERATION_PERMISSIONS;
+  const handle = createCamelHandler({ subcommands: [addCommand(bots)], rest });
+  const choices = await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value: "gu", focused: true }], { user: BO }));
+  assert.deepEqual(choices.data.choices, [{ name: "guest (already here)", value: "public1" }]);
+  const reply = await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value: "public1" }], { user: BO, app: BOT_PERMISSIONS | MODERATION_PERMISSIONS }));
+  assert.deepEqual(calls, [`public ${BO.id} public1 ${GUILD} ${CHANNEL}`]);
+  assert.equal(reply.data.components![0].components[0].url, `https://bots.test/b/abcdefghij/add?guild=${GUILD}`);
+  await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value: "mochi1" }], { user: BO }));
+  assert.equal(calls.length, 1, "another person's bot is unavailable without its row for this server");
+  assert.deepEqual((await answer(handle, interaction(InteractionType.AUTOCOMPLETE, "add", [{ name: "bot", value: "", focused: true }], { user: BO, guild: false }))).data.choices, []);
+});
+
+test("round 2: /camel add uses public consent even for the bot's owner", async () => {
+  const { bots, calls } = fakeBots();
+  bots.alreadyHere = async () => [{ id: "mochi1", name: "mochi", app: null, public: true, permissions: BOT_PERMISSIONS }];
+  bots.addPublic = async (user, bot, guild, channel) => { calls.push(`public ${user} ${bot} ${guild} ${channel}`); };
+  const handle = createCamelHandler({ subcommands: [addCommand(bots)], rest });
+  await answer(handle, interaction(InteractionType.APPLICATION_COMMAND, "add", [{ name: "bot", value: "mochi1" }], { user: ANA, permissions: MANAGE_CHANNELS }));
+  assert.deepEqual(calls, [`public ${ANA.id} mochi1 ${GUILD} ${CHANNEL}`]);
+});

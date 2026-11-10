@@ -1,3 +1,4 @@
+import { lockPublicBot, publicStorageProblem } from "../discord/public-consent.ts";
 import type pg from "pg";
 import { transaction } from "../db.ts";
 import type { BotManifest, BotVersion, HandlerName } from "../types.ts";
@@ -31,6 +32,9 @@ export interface VersionSource {
 export type VersionMetadata = Pick<BotVersion, "version" | "handlers"> & {
   storage?: "bot" | "server";
   hasMigrations?: true;
+  hasOtherServers?: true;
+  publicLinkOn?: true;
+  publicBlocked?: true;
 };
 
 /**
@@ -46,15 +50,21 @@ export class Versions {
   private readonly maxBytes: number;
   constructor(db: pg.Pool, maxBytes = 64 * 1024 * 1024) { this.db = db; this.maxBytes = maxBytes; }
 
-  /** Routing needs no script or manifest bodies, even while a forward waits on another node. */
+  /** Routing reads fresh every event, including other-server presence; only immutable bundles are cached. */
   async releasedMetadata(bot: string): Promise<VersionMetadata | null> {
     const { rows } = await this.db.query(`select v.version, v.handlers, v.manifest ->> 'storage' as storage,
-      (v.manifest ? 'migrations' or v.manifest ? 'sharedMigrations') as has_migrations from bot_releases r
+      (v.manifest ? 'migrations' or v.manifest ? 'sharedMigrations') as has_migrations,
+      exists (select 1 from bot_public_servers s where s.bot = r.bot) as has_other_servers,
+      exists (select 1 from bot_public_links l where l.bot = r.bot and l."on" and l.blocked_at is null) as public_link_on,
+      exists (select 1 from bot_public_links l where l.bot = r.bot and l.blocked_at is not null) as public_blocked from bot_releases r
       join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1`, [bot]);
     return rows[0] ? {
       version: rows[0].version,
       ...(rows[0].handlers ? { handlers: rows[0].handlers } : {}),
       ...(rows[0].storage === "bot" || rows[0].storage === "server" ? { storage: rows[0].storage } : {}),
+      ...(rows[0].public_blocked ? { publicBlocked: true as const } : {}),
+      ...(rows[0].has_other_servers ? { hasOtherServers: true as const } : {}),
+      ...(rows[0].public_link_on ? { publicLinkOn: true as const } : {}),
       ...(rows[0].has_migrations ? { hasMigrations: true as const } : {}),
     } : null;
   }
@@ -138,6 +148,12 @@ export class Versions {
 
   /** Point the bot at `version`, in `client`'s transaction when given (the release syncs schedules in the same one). */
   async release(bot: string, version: number, client: pg.Pool | pg.PoolClient = this.db, healBase?: number): Promise<BotVersion> {
+    if (client === this.db) return transaction(this.db, sql => this.release(bot, version, sql, healBase));
+    await lockPublicBot(client, bot);
+    const found = await this.get(bot, version, client);
+    if (!found) throw new Error(`Bot ${bot} has no version ${version}`);
+    const problem = await publicStorageProblem(client, bot, found.manifest);
+    if (problem) throw new Error(problem);
     if (healBase !== undefined) {
       const { rowCount } = await client.query(`update bot_releases set version = $2, released_at = now()
         where bot = $1 and version = $3 and exists

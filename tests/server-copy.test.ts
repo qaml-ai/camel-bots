@@ -2,7 +2,7 @@ import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../src/api/http.ts";
 import { PreviewServer } from "../src/app/preview-server.ts";
-import { COPY_TTL_MS, NotAddedError, PgServerCopies, copyPermissions, type CopySource, type ServerCopy } from "../src/app/server-copy.ts";
+import { previewCopySelection, COPY_TTL_MS, NotAddedError, PgServerCopies, copyPermissions, type CopySource, type ServerCopy } from "../src/app/server-copy.ts";
 import { CHANNEL_OBFUSCATED, Permissions, snowflakeTime } from "../src/discord/api.ts";
 import { appInstallUrl } from "../src/discord/apps.ts";
 import { BOT_PERMISSIONS, SHARED_APP_PERMISSIONS } from "../src/discord/install.ts";
@@ -537,4 +537,37 @@ test("copyPermissions gives owners and administrators every permission, otherwis
   assert.deepEqual(copyPermissions(copy, [], OTHER), ["view", "send"]);
   copy.roles[0]!.permissions = ["administrator"];
   assert.deepEqual(copyPermissions(copy, [], OTHER), [...COMMAND_PERMISSIONS]);
+});
+
+
+test("other servers are never automatic copies or known owner choices", async () => {
+  await installed(GUILD);
+  await bind(BOT, GUILD);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  assert.deepEqual(await copies.known(OWNER, BOT), []);
+  assert.deepEqual(await copies.source(OWNER, BOT), madeUp);
+  assert.equal((await previewCopySelection(db, OWNER, BOT))?.guild, null);
+  await addBot("sibling");
+  assert.deepEqual(await copies.source(OWNER, "sibling"), madeUp);
+  assert.equal((await previewCopySelection(db, OWNER, "sibling"))?.guild, null);
+  await pick(GUILD);
+  const chosen = await copies.read(OWNER, BOT);
+  assert.equal(chosen.copy, null, "a saved choice still needs Manage Server in an other server");
+});
+
+test("round 3: choose refuses an other server even when camel is present", async () => {
+  await installed(GUILD);
+  await bind(BOT, GUILD);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  await assert.rejects(copies.choose(OWNER, BOT, GUILD), /other server|isn't in/);
+  assert.equal((await db.query("select 1 from preview_copies where bot = $1", [BOT])).rowCount, 0);
+  assert.equal(fake.requests.length, 0);
+});
+
+test("round 4: other servers are absent from test-server choices, even when installed", async () => {
+  await bind(BOT, GUILD); await installed(GUILD); await installed(SECOND);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  const choices = await copies.choices(OWNER, BOT, [GUILD, SECOND].map(id => ({ id, name: NAMES[id]!, icon: null })));
+  assert.deepEqual(choices.map(row => row.guild), [SECOND]);
+  assert.equal(choices[0].ready, true);
 });

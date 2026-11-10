@@ -41,12 +41,12 @@ export const showUseRow = () => showRow(USE_ROW_ID);
 
 /**
  * Settings, right under "Discord app" (docs/discord-ui.md): how other people get to use the bot, for both apps. Its own
- * app has a link anyone can follow to add it to their server (safe to post: it only adds the bot). On Camel's app only
- * its owner adds it, with the header's Add to Discord flow (`onAdd`), and a bot gets a public link by moving to its own
- * app (`onSwitchApp`). Collaborators never see it.
+ * app has a link anyone can follow to add it to their server (safe to post: it only adds the bot). On Camel's app its
+ * owner adds it with the header's Add to Discord flow (`onAdd`), and its link anyone can post is `publicLink`'s
+ * (docs/design/public-add-link.md); where the server has none, a bot gets one by moving to its own app (`onSwitchApp`).
  * `onOpen`: its server link was followed here (not copied for someone else), so the picker watches for the app to join.
  */
-export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = false, onSwitchApp }: {
+export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = false, onSwitchApp, publicLink }: {
   bot: Pick<Bot, "name" | "app">;
   app: DiscordApp | undefined;
   onOpen?: (() => void) | undefined;
@@ -56,11 +56,25 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
   adding?: boolean;
   /** Absent where people's own apps aren't offered: then there's nothing to move to. */
   onSwitchApp?: (() => void) | undefined;
+  /**
+   * On Camel's app, its link anyone can post (public-link.tsx), given what the row shows where the server has no such
+   * links: the way to one by moving to its own app.
+   */
+  publicLink?: ((fallback: ReactNode) => ReactNode) | undefined;
 }) {
   const { t } = useI18n();
   // Its own app's name on its own app: that's the name people see when they add it.
   const title = t("Let people use {name}", { name: bot.app?.name ?? bot.name });
   if (!bot.app) {
+    const ownAppWay = onSwitchApp ? (
+      <Disclosure label={t("Want a link anyone can post?")}>
+        {/* Not "we walk you through it": Switch app only says where to make one and takes its token. */}
+        <p className="text-[13px] text-muted-foreground">{t("Only you can add {name} while it runs on Camel's app. To get a link anyone can post, move it to its own Discord app. It's free.", { name: bot.name })}</p>
+        <div>
+          <Button variant="grey" className={small} onClick={onSwitchApp}>{t("Set up its own app")}</Button>
+        </div>
+      </Disclosure>
+    ) : null;
     return (
       <UseRowFrame
         title={title}
@@ -73,15 +87,7 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
         ) : null}
       >
         {onAdd && !addReady ? <p className="text-[13px] text-muted-foreground">{t("Ready to add once camel-builder gives it a command")}</p> : null}
-        {onSwitchApp ? (
-          <Disclosure label={t("Want a link anyone can post?")}>
-            {/* Not "we walk you through it": Switch app only says where to make one and takes its token. */}
-            <p className="text-[13px] text-muted-foreground">{t("Only you can add {name} while it runs on Camel's app. To get a link anyone can post, move it to its own Discord app. It's free.", { name: bot.name })}</p>
-            <div>
-              <Button variant="grey" className={small} onClick={onSwitchApp}>{t("Set up its own app")}</Button>
-            </div>
-          </Disclosure>
-        ) : null}
+        {publicLink ? publicLink(ownAppWay) : ownAppWay}
       </UseRowFrame>
     );
   }

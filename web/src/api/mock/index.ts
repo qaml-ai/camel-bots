@@ -1,5 +1,6 @@
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { mockSharing } from "./sharing";
+import { mockPublicLinks } from "./public-links";
 import { mockHistory } from "./history";
 import { TEMPLATE_STARTS, templateStartBlock } from "@shared/template-starts";
 import { startAddOnIds } from "@shared/create-flow-steps";
@@ -454,6 +455,7 @@ let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
 const sharing = mockSharing(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
+const publicLinks = mockPublicLinks(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
 const history = mockHistory(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
 /**
  * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
@@ -471,6 +473,7 @@ export const mockApi: Api = {
   ...apps,
   ...help,
   ...sharing,
+  ...publicLinks,
   ...history,
   mode: "mock",
   ops: mockOps(latency, state),

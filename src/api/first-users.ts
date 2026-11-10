@@ -315,7 +315,7 @@ export class FirstUsers {
       where b.bot = $1 and b.owner = $2`, [bot, owner]);
     if (!row) throw notFound("No such bot");
     const { rows: bindings } = await db.query<{ guild: string; channels: string[]; all: boolean }>(
-      "select guild, channels, all_channels as all from discord_bindings where bot = $1 order by created_at, guild", [bot]);
+      "select guild, channels, all_channels as all from discord_bindings b where bot = $1 and not exists (select 1 from bot_public_servers p where p.bot = b.bot and p.guild = b.guild) order by created_at, guild", [bot]);
     if (!bindings.length) throw new ApiError(409, "not_in_a_server", `@${row.name} isn't in a server yet. Add it to one first.`);
     const servers = bindings.map(binding => binding.guild);
     /** Whether the bot is added to `channel` of `guild`: one of its channels there, or it hears every channel there. */

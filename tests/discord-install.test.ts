@@ -57,7 +57,7 @@ test("completing the install trusts the token response's guild, not the URL's", 
   // The server as the token response has it: its name and picture (to show which one it was), and its system channel
   // (a channel to suggest).
   assert.deepEqual(await completeInstall({ ...base, guildId: GUILD }), {
-    guildId: GUILD, guildName: "Cafe", installer: { id: "300000000000000001", name: "Ana" }, legacyWebhook: null,
+    guildId: GUILD, guildName: "Cafe", permissions: null, installer: { id: "300000000000000001", name: "Ana" }, legacyWebhook: null,
     guild: { id: GUILD, name: "Cafe", iconUrl: `https://cdn.discordapp.com/icons/${GUILD}/${"a".repeat(32)}.png`, systemChannelId: "200000000000000007" },
   });
   await assert.rejects(completeInstall({ ...base, guildId: "100000000000000002" }), /doesn't match/);
@@ -117,4 +117,18 @@ test("on the shared app a bot also asks for Change Nickname and Manage Webhooks 
   // Under its own app, its look is the app's own: no nickname needed.
   assert.equal(botPermissions(null, { sharedApp: false }) & SHARED_APP_PERMISSIONS, 0n);
   assert.deepEqual(permissionNames(SHARED_APP_PERMISSIONS | CHANNEL_PERMISSIONS), ["Manage Channels", "Manage Threads", "Create Public Threads", "Create Private Threads", "Change Nickname", "Manage Webhooks"]);
+});
+
+
+test("install consent comes from this app's managed role in the token response", async () => {
+  let roles = [
+    { managed: false, tags: { bot_id: CLIENT }, permissions: "8" },
+    { managed: true, tags: { bot_id: "another-app" }, permissions: "8" },
+    { managed: true, tags: { bot_id: CLIENT }, permissions: "1024" },
+  ];
+  fake.handler = req => req.path === "/oauth2/token" ? { body: { guild: { id: GUILD, roles } } } : undefined;
+  const options = { clientId: CLIENT, clientSecret: "secret", redirectUri: "https://bots.test/r", code: "abc", apiBase: fake.url, guildId: GUILD };
+  assert.equal((await completeInstall(options)).permissions, 1024n);
+  roles = roles.slice(0, 2);
+  assert.equal((await completeInstall(options)).permissions, null);
 });

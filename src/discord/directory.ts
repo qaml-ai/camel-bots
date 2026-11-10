@@ -157,10 +157,13 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
   /** A bot's binding in a guild (null: it isn't bound there), whichever app it runs under. */
   binding(bot: string, guild: Snowflake): Promise<Binding | null>;
   botGuilds(bot: string): Promise<Snowflake[]>;
+  publicGuilds(bot: string): Promise<Snowflake[]>;
   /** The guilds where a bot hears every channel (ALL_CHANNELS). */
   allChannelGuilds(bot: string): Promise<Snowflake[]>;
   /** Whether `channel` is one of the bot's channels by name (a guild's every channel, ALL_CHANNELS, isn't asked here: see `allChannelGuilds`). */
   isBoundChannel(bot: string, channel: Snowflake): Promise<boolean>;
+  /** A channel's known server, from saved channel details, bindings or channels the bot made; no Discord lookup. */
+  channelGuild(bot: string, channel: Snowflake): Promise<Snowflake | null>;
   /** The manifest of the bot's released version, or null when it has none. */
   manifest(bot: string): Promise<BotManifest | null>;
   /**
@@ -174,11 +177,15 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * already (its owner's picks stay). Returns whether it bound. Not for a bot on the shared app (false).
    */
   bindJoined(bot: string, guild: Snowflake): Promise<boolean>;
+  /** Whether this is an other server now, for a target absent from an event's consent snapshot. */
+  publicServer?(bot: string, guild: Snowflake): Promise<boolean>;
   /**
    * Which bot sent a message (the shared app has one Discord user, so this is the only way to tell), and its chain
-   * depth (1 by default; hear-bots.ts).
+   * depth (1 by default; hear-bots.ts). The host supplies budget origins explicitly; omitted or null means none.
    */
-  recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number): Promise<void>;
+  recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number, originGuild?: Snowflake | null): Promise<void>;
+  /** The other-server budget origin of a reply to this bot, falling back to its latest message in this DM. */
+  sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null>;
   sentBy(channel: Snowflake, message: Snowflake): Promise<string | null>;
   /** Which bot sent a message and its chain depth, or null. */
   sent(channel: Snowflake, message: Snowflake): Promise<{ bot: string; depth: number } | null>;
@@ -230,7 +237,7 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * gives them (GUILD_CREATE, GUILD_UPDATE: guilds.ts); a detail left out keeps what was stored.
    */
   guildInstalled(guild: Snowflake, name: string, details?: GuildDetails): Promise<void>;
-  guildRemoved(guild: Snowflake): Promise<void>;
+  guildRemoved(guild: Snowflake, left?: boolean): Promise<void>;
   /**
    * The shared app's roles in a server, or a role's permissions there, may have changed (from the gateway: a role that
    * now has Change Nickname, its own member's roles, or GUILD_CREATE: `change` null): a name Discord refused there is
@@ -281,6 +288,8 @@ export interface CreatedChannels {
 /** A moderation or role action a bot takes (ban, addRole, …): what the ledger keeps. */
 export interface ModerationAction {
   guild: Snowflake;
+  /** The server was an other server when this action began; removal must not move it into the owner's counter. */
+  publicServer?: boolean;
   /** The call: "ban", "kick", "addRole", … */
   action: string;
   /** Its user, role or channel. */
@@ -303,11 +312,11 @@ export interface ModerationActions {
    * How many things (`n`, summed) a bot's `actions` destroyed in the last `windowMs`, done or under way. Those from
    * before its breaker last lifted don't count again.
    */
-  destroyed(bot: string, actions: string[], windowMs: number): Promise<number>;
+  destroyed(bot: string, actions: string[], windowMs: number, guild?: string): Promise<number>;
   /** A bot's breaker (breaker.ts), while it is tripped. */
-  breaker(bot: string): Promise<BreakerTrip | null>;
+  breaker(bot: string, guild?: string): Promise<BreakerTrip | null>;
   /** Trip a bot's breaker for `cooloffMs`; one already tripped stays as it is. */
-  tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number): Promise<BreakerTrip>;
+  tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number, guild?: string): Promise<BreakerTrip>;
   /** The safety limits its owner raised for it (src/shared/safety-limits.ts; bot_safety_limits), or null: the defaults. */
   safetyLimits(bot: string): Promise<SafetyLimits | null>;
 }
@@ -500,6 +509,9 @@ export class MemoryBotDirectory implements BotDirectory {
     }));
   }
 
+  readonly otherServers = new Map<string, Set<string>>();
+  async publicGuilds(bot: string): Promise<Snowflake[]> { return [...(this.otherServers.get(bot) ?? [])]; }
+
   async botGuilds(bot: string): Promise<Snowflake[]> {
     return [...this.#bindings].filter(([, bots]) => bots.has(bot)).map(([guild]) => guild);
   }
@@ -510,6 +522,15 @@ export class MemoryBotDirectory implements BotDirectory {
       if (bound !== undefined && bound !== ALL_CHANNELS && bound.includes(channel)) return true;
     }
     return false;
+  }
+
+  async channelGuild(bot: string, channel: Snowflake): Promise<Snowflake | null> {
+    for (const [guild, bots] of this.#bindings) {
+      const bound = bots.get(bot);
+      if (bound !== undefined && bound !== ALL_CHANNELS && bound.includes(channel)) return guild;
+    }
+    const made = await this.createdChannel(bot, channel);
+    return made && (made.kind === "channel" || made.kind === "thread") ? made.guild : null;
   }
 
   async manifest(bot: string) {
@@ -544,17 +565,27 @@ export class MemoryBotDirectory implements BotDirectory {
     if (bots?.size === 0) this.#bindings.delete(guild);
   }
 
-  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
+  readonly #origins = new Map<string, Snowflake>();
+
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1, originGuild?: Snowflake | null): Promise<void> {
     if (this.#sent.has(`${channel}/${message}`)) return;
     this.#sent.set(`${channel}/${message}`, bot);
     this.#sentAt.set(`${channel}/${message}`, Date.now());
+    if (originGuild) this.#origins.set(`${channel}/${message}`, originGuild);
     if (depth !== 1) this.#depths.set(`${channel}/${message}`, depth);
     if (this.#sent.size > this.#maxSent) {
       const oldest = this.#sent.keys().next().value!;
       this.#sent.delete(oldest);
       this.#sentAt.delete(oldest);
       this.#depths.delete(oldest);
+      this.#origins.delete(oldest);
     }
+  }
+
+  async sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null> {
+    const reply = message && this.#sent.get(`${channel}/${message}`) === bot ? `${channel}/${message}` : undefined;
+    const key = reply ?? [...this.#sent].reverse().find(([key, sender]) => key.startsWith(`${channel}/`) && sender === bot)?.[0];
+    return key ? this.#origins.get(key) ?? null : null;
   }
 
   async sent(channel: Snowflake, message: Snowflake) {
@@ -706,7 +737,7 @@ export class MemoryBotDirectory implements BotDirectory {
     this.actions.set(bot, rows);
     const prior = rows.get(key);
     if (prior) return { done: prior.done };
-    rows.set(key, { ...action, done: false, at: Date.now() });
+    rows.set(key, { ...action, publicServer: action.publicServer ?? this.otherServers.get(bot)?.has(action.guild) ?? false, done: false, at: Date.now() });
     return null;
   }
 
@@ -728,22 +759,22 @@ export class MemoryBotDirectory implements BotDirectory {
     if (this.actions.get(bot)?.get(key)?.done === false) this.actions.get(bot)!.delete(key);
   }
 
-  async destroyed(bot: string, actions: string[], windowMs: number) {
-    const lifted = this.breakers.get(bot)?.until.getTime() ?? 0;
+  async destroyed(bot: string, actions: string[], windowMs: number, guild?: string) {
+    const lifted = this.breakers.get(guild ? `${bot}:${guild}` : bot)?.until.getTime() ?? 0;
     const since = Math.max(Date.now() - windowMs, lifted <= Date.now() ? lifted : 0);
-    return [...(this.actions.get(bot)?.values() ?? [])].filter(row => actions.includes(row.action) && row.at > since).reduce((sum, row) => sum + (row.n ?? 1), 0);
+    return [...(this.actions.get(bot)?.values() ?? [])].filter(row => actions.includes(row.action) && row.at > since && (guild ? row.guild === guild && row.publicServer : !row.publicServer)).reduce((sum, row) => sum + (row.n ?? 1), 0);
   }
 
-  async breaker(bot: string) {
-    const trip = this.breakers.get(bot);
+  async breaker(bot: string, guild?: string) {
+    const trip = this.breakers.get(guild ? `${bot}:${guild}` : bot);
     return trip && trip.until.getTime() > Date.now() ? trip : null;
   }
 
-  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number) {
-    const open = await this.breaker(bot);
+  async tripBreaker(bot: string, trip: Omit<BreakerTrip, "until">, cooloffMs: number, guild?: string) {
+    const open = await this.breaker(bot, guild);
     if (open) return open;
-    const tripped = { ...trip, until: new Date(Date.now() + cooloffMs) };
-    this.breakers.set(bot, tripped);
+    const tripped = { ...trip, ...(guild ? { scope: guild } : {}), until: new Date(Date.now() + cooloffMs) };
+    this.breakers.set(guild ? `${bot}:${guild}` : bot, tripped);
     return tripped;
   }
 

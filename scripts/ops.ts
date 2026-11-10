@@ -6,6 +6,7 @@
 //   scripts/ops.ts login                       fetch the token from Secrets Manager (camel-bots/OPS_TOKEN; AWS credentials)
 //   scripts/ops.ts users                       every user: signup, ref, last seen, builder turns, bots, events, failures, apps
 //   scripts/ops.ts bot <id|name>               one bot: manifest, bindings, app and gateway, recent events, versions and changes
+//   scripts/ops.ts public [<bot>]             public links, servers and reports; public off <bot> [--remove] [reason...] writes
 //   scripts/ops.ts changes <id|name> [--by <user>] [--limit 50] [--before <id>]   who changed what on a bot, newest first;
 //                                              --by alone: what that person changed across bots (kept 90 days)
 //   scripts/ops.ts code <id|name> [--version N|--saved] [path]   a bot's code, for debugging and safety: its live version's
@@ -100,6 +101,9 @@ const saved = flag("saved") !== undefined;
 const by = flag("by");
 const limit = flag("limit");
 const before = flag("before");
+const removeAt = args.indexOf("--remove");
+const publicRemove = removeAt >= 0;
+if (publicRemove) args.splice(removeAt, 1);
 const [command, ...rest] = args;
 
 function die(message: string): never { console.error(message); process.exit(1); }
@@ -201,6 +205,27 @@ const commands: Record<string, () => Promise<void> | void> = {
     }
     table(`${body.name} (${body.bot}), ${which}: ${body.files.length} files`, body.files, 120);
   },
+  async public() {
+    if (rest[0] === "unblock") {
+      if (!rest[1]) die("usage: scripts/ops.ts public unblock <bot>");
+      const result = await get(`public-links/${encodeURIComponent(rest[1])}/unblock`, { method: "POST", body: {} });
+      if (asJson) return void console.log(JSON.stringify(result, null, 2));
+      kv({ public: "unblocked (link stays off)", servers: result.servers });
+      return;
+    }
+    if (rest[0] === "off") {
+      if (!rest[1]) die("usage: scripts/ops.ts public off <bot> [--remove] [reason...]");
+      const result = await get(`public-links/${encodeURIComponent(rest[1])}/off`, { method: "POST", body: { remove: publicRemove, reason: rest.slice(2).join(" ") } });
+      if (asJson) return void console.log(JSON.stringify(result, null, 2));
+      kv({ public: "off", servers: result.servers });
+      return;
+    }
+    const body = await get(`public-links${rest[0] ? `?bot=${encodeURIComponent(rest[0])}` : ""}`);
+    if (asJson) return void console.log(JSON.stringify(body, null, 2));
+    table("public links", body.links);
+    table("other servers", body.servers);
+    table("reports", body.reports);
+  },
   async bot() {
     if (!rest[0]) die("usage: scripts/ops.ts bot <id|name>");
     const { bot } = await get(`bots/${encodeURIComponent(rest[0])}`);
@@ -208,6 +233,7 @@ const commands: Record<string, () => Promise<void> | void> = {
     kv({
       bot: `@${bot.name} (${bot.id})`, owner: bot.owner ? `${bot.owner.name} (${bot.owner.id})` : null, paused: bot.paused,
       released: bot.released ? `v${bot.released}, ${ago(bot.releasedAt)}` : "never", "served by": bot.servedBy, "last event": ago(bot.lastEventAt),
+      public: bot.public ? `${bot.public.on ? "on" : "off"}, ${bot.public.servers} servers, ${bot.public.reports} reports` : null,
       "24h": `used ${bot.last24h.used} (quietly ${bot.last24h.quiet ?? "-"}), failed ${bot.last24h.failed}, heard ${bot.last24h.heard}`,
       commands: bot.manifest?.commands.join(", "), schedules: bot.manifest?.schedules.join(", "), agents: bot.manifest?.agents.join(", "), tools: bot.manifest?.tools.join(", "),
       app: bot.app ? `${bot.app.name} (${bot.app.id}): ${bot.app.status}${bot.app.statusDetail ? ` (${bot.app.statusDetail})` : ""}; gateway ${bot.app.gateway ?? "-"}${bot.app.gatewayDetail ? ` (${bot.app.gatewayDetail})` : ""} since ${ago(bot.app.gatewaySince)}` : "camel app",

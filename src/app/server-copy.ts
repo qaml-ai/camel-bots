@@ -103,10 +103,11 @@ export async function previewCopySelection(sql: Pick<Sql, "query">, owner: strin
         when cardinality(own.guilds) > 0 then case when cardinality(own.guilds) = 1 then own.guilds[1] end
         else case when cardinality(others.guilds) = 1 then others.guilds[1] end end as guild
     from app_bots a join discord_bots d on d.bot = a.bot left join preview_copies p on p.bot = a.bot
-    cross join lateral (select array_agg(g.guild order by g.guild) as guilds from discord_bindings g where g.bot = a.bot) own
+    cross join lateral (select array_agg(g.guild order by g.guild) as guilds from discord_bindings g where g.bot = a.bot and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)) own
     cross join lateral (select array_agg(distinct g.guild order by g.guild) as guilds
       from discord_bindings g join app_bots sibling on sibling.bot = g.bot join discord_bots sd on sd.bot = sibling.bot
-      where sibling.owner = a.owner and sibling.bot <> a.bot and sd.app is not distinct from d.app) others
+      where sibling.owner = a.owner and sibling.bot <> a.bot and sd.app is not distinct from d.app
+        and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)) others
     where a.bot = $1 and ${workedBy("a", "$2")} ${lock ? "for share of d" : ""}`, [bot, owner]);
   return row ?? null;
 }
@@ -140,7 +141,8 @@ export class PgServerCopies implements ServerCopies {
       app = owned.app;
       ({ guild, chosen } = await this.#resolve(owned.owner, bot, app));
       if (guild === null) return { source: { kind: "made-up", chosen }, copy: null };
-      const bound = (await this.#options.directory.botGuilds(bot)).includes(guild);
+      const other = (await this.#options.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
+      const bound = !other && (await this.#options.directory.botGuilds(bot)).includes(guild);
       if (!bound) {
         const { rows } = app === null
           ? await this.#options.db.query<{ installed: boolean }>("select installed from discord_guilds where guild = $1", [guild])
@@ -190,6 +192,9 @@ export class PgServerCopies implements ServerCopies {
   async choose(owner: string, bot: string, guild: Snowflake | null): Promise<CopySource> {
     const owned = await this.#owned(owner, bot);
     if (!owned) throw notFound("No such bot");
+    if (guild !== null && (await this.#options.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) {
+      throw new ApiError(403, "other_server", "An other server cannot be used as a test-server copy");
+    }
     if (guild !== null && !await this.#present(bot, owned.app, guild)) {
       const names = await this.#names(owned.app, guild);
       throw new NotAddedError(`${names.app} isn't in ${names.guild} yet`, this.#addUrl(owned.app, guild));
@@ -203,6 +208,7 @@ export class PgServerCopies implements ServerCopies {
       if (!before || current.preview_generation !== owned.generation || before.app !== owned.app) {
         throw new ApiError(409, "preview_changed", "The bot or its test data changed. Reload the test server choices and try again.");
       }
+      if (guild && (await sql.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) throw new ApiError(403, "other_server", "An other server cannot be used as a test-server copy");
       await sql.query(`insert into preview_copies (bot, guild) values ($1, $2)
         on conflict (bot) do update set guild = excluded.guild, chosen_at = now()`, [bot, guild]);
       if (before.guild !== guild) await sql.query("delete from preview_server where bot = $1 and generation = $2", [bot, owned.generation]);
@@ -217,7 +223,8 @@ export class PgServerCopies implements ServerCopies {
       with used as (
         select b.guild, count(*) as bots from discord_bindings b join app_bots a on a.bot = b.bot
         join discord_bots d on d.bot = b.bot
-        where a.owner = $1 and d.app is not distinct from $2::text group by b.guild
+        where a.owner = $1 and d.app is not distinct from $2::text
+          and not exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = b.guild) group by b.guild
       ), candidates as (
         select guild from used union select guild from app_guilds where app = $2 and installed
       )
@@ -234,8 +241,10 @@ export class PgServerCopies implements ServerCopies {
   async choices(owner: string, bot: string, managed: ReadonlyArray<{ id: string; name: string; icon: string | null }>): Promise<CopyChoice[]> {
     const owned = await this.#owned(owner, bot);
     if (!owned) return [];
-    const ready = await this.#ready(bot, owned.app, managed.map(server => server.id));
-    return managed.map(({ id, name, icon }) => ({
+    const { rows: others } = await this.#options.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    const choices = managed.filter(server => !others.some(row => row.guild === server.id));
+    const ready = await this.#ready(bot, owned.app, choices.map(server => server.id));
+    return choices.map(({ id, name, icon }) => ({
       guild: id, name, iconUrl: icon ? `https://cdn.discordapp.com/icons/${id}/${icon}.png?size=256` : null,
       ready: ready.has(id), ...(!ready.has(id) ? { addUrl: this.#addUrl(owned.app, id) } : {}),
     }));
@@ -256,12 +265,14 @@ export class PgServerCopies implements ServerCopies {
   async #resolve(owner: string, bot: string, app: Snowflake | null): Promise<{ guild: Snowflake | null; chosen: boolean }> {
     const { rows } = await this.#options.db.query<{ guild: string | null }>("select guild from preview_copies where bot = $1", [bot]);
     if (rows[0]) return { guild: rows[0].guild, chosen: true };
-    const bound = await this.#options.directory.botGuilds(bot);
+    const { rows: othersHere } = await this.#options.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    const bound = (await this.#options.directory.botGuilds(bot)).filter(guild => !othersHere.some(row => row.guild === guild));
     if (bound.length) return { guild: bound.length === 1 ? bound[0]! : null, chosen: false };
     const others = await this.#options.db.query<{ guild: string }>(`
       select distinct b.guild from discord_bindings b
       join app_bots a on a.bot = b.bot join discord_bots d on d.bot = b.bot
-      where a.owner = $1 and a.bot <> $2 and d.app is not distinct from $3::text`, [owner, bot, app]);
+      where a.owner = $1 and a.bot <> $2 and d.app is not distinct from $3::text
+        and not exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = b.guild)`, [owner, bot, app]);
     return { guild: others.rows.length === 1 ? others.rows[0]!.guild : null, chosen: false };
   }
 
@@ -324,10 +335,12 @@ export class PgServerCopies implements ServerCopies {
         ? this.#options.db.query<{ guild: string }>("select guild from discord_guilds where installed and guild = any($1::text[])", [guilds])
         : this.#options.db.query<{ guild: string }>("select guild from app_guilds where app = $1 and installed and guild = any($2::text[])", [app, guilds]),
     ]);
-    return new Set([...bound, ...rows.map(row => row.guild)]);
+    const { rows: others } = await this.#options.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    return new Set([...bound, ...rows.map(row => row.guild)].filter(guild => !others.some(row => row.guild === guild)));
   }
 
   async #present(bot: string, app: Snowflake | null, guild: Snowflake): Promise<boolean> {
+    if ((await this.#options.db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount) return false;
     if ((await this.#ready(bot, app, [guild])).has(guild)) return true;
     try {
       const { rest } = await this.#client(app);

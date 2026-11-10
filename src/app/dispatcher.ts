@@ -1,3 +1,4 @@
+import { publicServers } from "../discord/public-consent.ts";
 import { StorageTurns } from "./storage-turns.ts";
 import { EventStores, MigrationError } from "./event-stores.ts";
 import { BotConfig, previewConfigScope } from "./bot-config.ts";
@@ -139,6 +140,7 @@ class OwnerAway extends ForwardFailed {}
 export const PREVIEW_QUERY_RETRY_MS = 500;
 
 export interface DispatcherOptions {
+  publicUrl?: string;
   copies?: ServerCopies;
   node: string;
   db: pg.Pool;
@@ -461,8 +463,15 @@ export class Dispatcher {
       return { ran: false, reason: "the bot has no message handler", skipped: true };
     }
     const { rows } = await db.query(`
-      select b.paused, a.status as app_status from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
-      where b.bot = $1`, [event.bot]);
+      select b.paused, a.status as app_status,
+        exists (select 1 from bot_public_links l where l.bot = b.bot and l.blocked_at is not null and (
+          exists (select 1 from bot_public_servers s where s.bot = b.bot and s.guild = $2)
+          or exists (select 1 from bot_public_blocks s where s.bot = b.bot and s.guild = $2 and s.blocked_by = 'team')
+          or ($2::text is null and $3::text is not null and b.owner <> $3
+            and not exists (select 1 from bot_collaborators c where c.bot = b.bot and c.person = $3)))) as public_blocked
+      from app_bots b left join discord_bots d on d.bot = b.bot left join discord_apps a on a.application_id = d.app
+      where b.bot = $1`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null]);
+    if (rows[0]?.public_blocked) return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
     if (event.kind === "schedule" && !event.once && (await db.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and guild is not distinct from $3 and resumed_at is null", [event.bot, event.name, event.guild])).rowCount) {
       return { ran: false, reason: "the schedule is paused", skipped: true };
     }
@@ -492,7 +501,8 @@ export class Dispatcher {
   async pageMember(event: PageEvent, manifest: BotManifest, user: string): Promise<string | null> {
     if (event.call.preview) return Object.values(PREVIEW_PEOPLE).find(person => person.id === user)?.name ?? null;
     const clock = new EventClock({ wallMs: 10_000 });
-    const { host } = await this.discordHost(event, manifest, [], clock);
+    const metadata = await this.options.versions.releasedMetadata(event.bot);
+    const { host } = await this.discordHost(event, manifest, [], clock, undefined, undefined, metadata?.hasOtherServers === true, metadata?.publicLinkOn === true);
     return (await host.fetchMember(event.guild, user))?.name ?? null;
   }
 
@@ -688,7 +698,7 @@ export class Dispatcher {
    * The event's Discord host: with the shared app's token, or its bot's own app's (throws AppUnavailable when that can't
    * be used), and what the running version's manifest lets it do.
    */
-  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number): Promise<{ host: DiscordBotHost; shared: boolean }> {
+  private async discordHost(event: BotEvent, manifest: BotManifest, logs: EventOutcome["logs"], clock: EventClock, rateWaitMs?: () => number, moderationWaitMs?: () => number, hasOtherServers = false, publicLinkOn = false): Promise<{ host: DiscordBotHost; shared: boolean }> {
     const { directory, apps } = this.options.discord;
     const profile = await directory.bot(event.bot);
     const app = profile?.app;
@@ -709,7 +719,7 @@ export class Dispatcher {
     if (!app) {
       // On the shared app, its DM messages start with its name line, have its button, and are counted.
       const inDms = { ...(profile ? this.inDms(profile) : {}), ...(this.options.dms ? { dms: this.options.dms } : {}) };
-      return { host: new DiscordBotHost({ ...this.options.discord, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
+      return { host: new DiscordBotHost({ ...this.options.discord, publicLinkOn, publicConsent: hasOtherServers ? await publicServers(this.options.db, event.bot, this.options.publicUrl ?? "https://bots.camelai.com") : undefined, event, capabilities, modals, log, deadline, ...(rateWaitMs ? { rateWaitMs } : {}), ...(moderationWaitMs ? { moderationWaitMs } : {}), ...inDms }), shared: true };
     }
     if (!apps) throw new Error("bring-your-own Discord apps are not configured on this server");
     const client = await apps.client(app);
@@ -890,7 +900,7 @@ export class Dispatcher {
       mayWait: () => event.kind !== "page" && !this.draining && (eventLane(event) !== "background" || backlog.backlog < BACKLOGGED),
     });
     const moderationWaitMs = () => moderationWaitAllowed(backlog.backlog, backlog.waitingIn("background"));
-    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs);
+    const { host: discord, shared } = await this.discordHost(event, version.manifest, hostLogs, clock, rateWaitMs, moderationWaitMs, metadata.hasOtherServers === true, metadata.publicLinkOn === true);
     // An alarm runs only for the claim that still holds it, which this marks taken: once, whichever node claimed it. It
     // is deleted (`done`) once the handler has run, so a retry after this node died mid-handler runs it again. One whose
     // handler failed on the platform's side (the sandbox or host, its writes not saved by us, Postgres refusing a host
@@ -940,7 +950,7 @@ export class Dispatcher {
       },
       agent: this.agentHost(event, discord, () => { startedTurn = true; }),
       // Joining posts camel's notice in the voice channel's chat: people see it, so it has acted.
-      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
+      ...(this.options.voice ? { voice: this.voiceHost(event, version.manifest, discord, () => { joinedVoice = true; }, text => discord.progress(text)) } : {}),
       ...(this.options.roblox ? { roblox: this.liveRoblox(event, version.manifest, discord, working) } : {}),
       ...(this.options.twitch ? { twitch: this.options.twitch.host(event.bot, version.manifest, working) } : {}),
       // The outcome carries the event's logs, and they are recorded with it.
@@ -965,6 +975,15 @@ export class Dispatcher {
       throw error;
     }
     try {
+      // Events may have waited in the queue since the route check. A team block wins before their handler starts.
+      if ((metadata.hasOtherServers || metadata.publicBlocked) && (await this.options.db.query(`select 1 from bot_public_links l where l.bot = $1 and l.blocked_at is not null
+        and (exists (select 1 from bot_public_servers s where s.bot = $1 and s.guild = $2)
+          or exists (select 1 from bot_public_blocks s where s.bot = $1 and s.guild = $2 and s.blocked_by = 'team')
+          or ($2::text is null and $3::text is not null and not exists (select 1 from app_bots b where b.bot = $1 and b.owner = $3)
+            and not exists (select 1 from bot_collaborators c where c.bot = $1 and c.person = $3)))`, [event.bot, event.guild, "user" in event ? event.user?.id ?? null : null])).rowCount) {
+        if (!queue) database.abortEvent();
+        return { ran: false, reason: "the team blocked this bot in other servers", skipped: true };
+      }
       if (queue) {
         const legacy = Promise.allSettled([...(this.legacyStorageTurns.get(event.bot) ?? [])]);
         if (event.kind === "page") {
@@ -1146,8 +1165,22 @@ export class Dispatcher {
    * `progress`: says what a command is doing while it shows "thinking…": a join waits for Discord (10 s at most) and
    * camelRun, so the person sees "Joining…" rather than a long think.
    */
-  private voiceHost(event: BotEvent, manifest: BotManifest, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
+  private voiceHost(event: BotEvent, manifest: BotManifest, discord: DiscordBotHost, acted: () => void, progress: (text: string) => Promise<void>): NonNullable<BotHost["voice"]> {
     const voice = this.options.voice!;
+    const consent = async (capability: "listen" | "speak" | "recordVoice" | "playAudio", guild: string | null) => {
+      if (guild) await discord.requirePublicCapability(capability, guild);
+      else for (const call of await voice.list(event.bot)) await discord.requirePublicCapability(capability, call.guild);
+    };
+    const recordingGuilds = new Map<string, Promise<string | null>>();
+    const recordConsent = async (id: string) => {
+      let read = recordingGuilds.get(id);
+      if (!read) {
+        read = this.options.db.query("select guild from voice_recordings where bot = $1 and id = $2", [event.bot, id]).then(({ rows }) => rows[0]?.guild ?? null);
+        recordingGuilds.set(id, read);
+      }
+      const guild = await read;
+      if (guild) await consent("recordVoice", guild);
+    };
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };
     const talks = () => { listens(); if (manifest.speak !== true) throw new HostError(SPEAK_NEEDED); };
@@ -1161,6 +1194,9 @@ export class Dispatcher {
           channel = await voice.channelOf(event.bot, event.guild, user);
           if (!channel) throw new HostError(NOT_IN_VOICE);
         }
+        await discord.requirePublicChannelCapability("listen", channel);
+        if (manifest.speak) await discord.requirePublicChannelCapability("speak", channel);
+        if (manifest.recordVoice) await discord.requirePublicChannelCapability("recordVoice", channel);
         await progress(`Joining <#${channel}>…`);
         const result = await voice.join(event.bot, channel, { speak: manifest.speak === true, options: joinOptions(options), wakeWords: manifest.wakeWords ?? [], unasked: !personAsked(event), records: manifest.recordVoice === true });
         acted();
@@ -1170,46 +1206,56 @@ export class Dispatcher {
         listens();
         const where = guild ?? event.guild;
         if (!where) throw new HostError("ctx.voice.channelOf(user, guild) needs the server's id outside a server's event");
+        await consent("listen", where);
         return voice.channelOf(event.bot, where, user);
       },
       leave: async guild => {
         listens();
+        await consent("listen", guild ?? event.guild ?? null);
         return voice.leave(event.bot, guild ?? event.guild ?? null);
       },
       list: async () => {
         listens();
-        return voice.list(event.bot);
+        const calls = await voice.list(event.bot);
+        const allowed = [];
+        for (const call of calls) { try { await discord.requirePublicGuild(call.guild); allowed.push(call); } catch (error) { if (!(error instanceof HostError)) throw error; } }
+        return allowed;
       },
       stop: async guild => {
         listens();
+        await consent("listen", guild ?? event.guild ?? null);
         return voice.stop(event.bot, guild ?? event.guild ?? null);
       },
       record: {
         start: async (guild, options) => {
           records();
           // Starting posts camel's notice in the voice channel's chat: people see it, so it has acted.
+          await consent("recordVoice", guild ?? event.guild ?? null);
           const started = await voice.recordStart(event.bot, guild ?? event.guild ?? null, options);
           acted();
           return started;
         },
         stop: async guild => {
           records();
+          await consent("recordVoice", guild ?? event.guild ?? null);
           const stopped = await voice.recordStop(event.bot, guild ?? event.guild ?? null);
           acted();
           return stopped;
         },
-        get: async id => { records(); return voice.recording(event.bot, id); },
-        delete: async id => { records(); return voice.deleteRecording(event.bot, id); },
-        file: async (id, name) => { records(); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
+        get: async id => { records(); await recordConsent(id); return voice.recording(event.bot, id); },
+        delete: async id => { records(); await recordConsent(id); return voice.deleteRecording(event.bot, id); },
+        file: async (id, name) => { records(); await recordConsent(id); return voice.recordingFile(event.bot, id, name, EVENT_FILES.bytes); },
       },
       say: async (text, options) => {
         talks();
+        await consent("speak", options.guild ?? event.guild ?? null);
         const said = await voice.say(event.bot, options.guild ?? event.guild ?? null, text, options.interrupt ? { interrupt: true } : {});
         acted();
         return said;
       },
       prompt: async (instructions, options) => {
         talks();
+        await consent("speak", options.guild ?? event.guild ?? null);
         const said = await voice.prompt(event.bot, options.guild ?? event.guild ?? null, instructions, options.interrupt ? { interrupt: true } : {});
         acted();
         return said;
@@ -1217,12 +1263,15 @@ export class Dispatcher {
       play: async (source, { guild, ...options }) => {
         talks();
         if (manifest.playAudio !== true) throw new HostError(PLAY_AUDIO_NEEDED);
+        await consent("playAudio", guild ?? event.guild ?? null);
+        await consent("speak", guild ?? event.guild ?? null);
         const played = await voice.play(event.bot, guild ?? event.guild ?? null, source, options);
         acted();
         return played;
       },
       audio: async ({ guild, ...control }) => {
         talks();
+        await consent("speak", guild ?? event.guild ?? null);
         return voice.audio(event.bot, guild ?? event.guild ?? null, Object.keys(control).length ? control : undefined);
       },
     };

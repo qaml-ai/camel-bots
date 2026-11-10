@@ -58,7 +58,8 @@ test("the repair puts back each lost alarm once, with its data, and touches noth
 
   const before = Date.now();
   const ran = await migrate(db);
-  assert.deepEqual(ran, [ALARM_REPAIR]);
+  // Later migrations run here too (any branch's); what matters is that the repair ran, and what it changed.
+  assert.ok(ran.includes(ALARM_REPAIR), JSON.stringify(ran));
   const rows = async () => (await db.query("select bot, name, source, data, guild, attempts, claim, next_at, fire_at from bot_schedules order by bot, name")).rows;
   const after = await rows();
   assert.deepEqual(after.map(row => [row.bot, row.name, row.source, row.data]), [

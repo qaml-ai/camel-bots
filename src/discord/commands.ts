@@ -623,7 +623,9 @@ export class CommandRegistrar {
   async registerBot(bot: string): Promise<SyncResult[]> {
     const results: SyncResult[] = [];
     const failures: unknown[] = [];
-    const guilds = await this.#directory.botGuilds(bot);
+    const others = new Set(await this.#directory.publicGuilds(bot));
+    const guilds = (await this.#directory.botGuilds(bot)).filter(guild => !others.has(guild));
+    for (const guild of others) void this.syncGuild(guild, bot).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
     for (const [index, guild] of guilds.entries()) {
       try { results.push(await this.syncGuild(guild, bot)); }
       catch (error) {

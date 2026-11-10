@@ -233,7 +233,7 @@ export async function healCandidates(db: Db, seconds: number, team: string[] = [
     from unnest($2::text[]) as x(bot)
     left join app_bots b on b.bot = x.bot left join discord_bots d on d.bot = x.bot left join users u on u.id = b.owner
     left join bot_releases r on r.bot = x.bot left join bot_insights i on i.bot = x.bot
-    left join moderation_breakers m on m.bot = x.bot left join bot_workers w on w.bot = x.bot`, [team, bots]);
+    left join lateral (select max(tripped_at) as tripped_at from moderation_breakers where bot = x.bot) m on true left join bot_workers w on w.bot = x.bot`, [team, bots]);
   const factOf = new Map(facts.map(row => [row.bot as string, row]));
   const now = Date.now();
   const candidates: HealCandidate[] = [...merged.values()].map(entry => {
