@@ -379,10 +379,17 @@
         "lib/core/compose.ts",
         "lib/core/index.ts",
         "lib/core/module.ts",
-        "lib/core/version.ts"
+        "lib/core/version.ts",
+        "lib/moderation/README.md",
+        "lib/moderation/appeals.ts",
+        "lib/moderation/buttons.ts",
+        "lib/moderation/commands.ts",
+        "lib/moderation/index.ts",
+        "lib/moderation/raid.ts",
+        "lib/moderation/staff.ts"
       ],
       "data": false,
-      "summary": "The shared code is ready for modules that come with a dashboard page, and nothing changes in how your bot works."
+      "summary": "Moderation's staff actions (answering a flag, undoing, acting on a member, notes, appeals and raid mode) can now be run by other parts of the bot, not only from a Discord card, and the shared code is ready for modules that come with a dashboard page. Nothing changes in Discord."
     }
   ]
 }
