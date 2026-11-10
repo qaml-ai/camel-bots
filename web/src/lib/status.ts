@@ -1,6 +1,6 @@
 import { translate as translateText } from "@/i18n";
 import type { Bot } from "@/api/types";
-import { placeText } from "./binding";
+import { otherServers, otherServersText, ownBindings, placeText } from "./binding";
 
 /** Shown only when it means something: green when live, yellow when the bot needs you. */
 export type StatusDot = "green" | "yellow";
@@ -32,7 +32,15 @@ export function statusLine(bot: Pick<Bot, "status" | "bindings" | "releasedVersi
     const [first, ...rest] = unreached;
     return { text: translateText("Not answering in {value1}{value2}", { value1: String(placeText(first)), value2: String((rest.length ? ` +${rest.length}` : "")) }), dot: "yellow", changes };
   }
-  const [first, ...rest] = bot.bindings;
-  const text = first ? translateText("Live in {value1}{value2}", { value1: String(placeText(first)), value2: String((rest.length ? ` +${rest.length}` : "")) }) : "Live";
+  // The place named is one of its own. A server other people added it to with its public link is one more, however
+  // many channels it has there; in such servers only, "Live in 2 other servers".
+  const others = otherServers(bot.bindings);
+  const [first, ...rest] = ownBindings(bot.bindings);
+  const more = rest.length + others;
+  const text = first
+    ? translateText("Live in {value1}{value2}", { value1: String(placeText(first)), value2: String((more ? ` +${more}` : "")) })
+    : others
+      ? translateText("Live in {value1}{value2}", { value1: otherServersText(others), value2: "" })
+      : "Live";
   return { text, dot: "green", changes };
 }

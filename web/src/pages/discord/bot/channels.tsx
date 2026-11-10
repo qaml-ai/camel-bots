@@ -1,6 +1,7 @@
 import { translate as translateText } from "@/i18n";
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { ExternalLink, Loader2, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -8,8 +9,9 @@ import { chatsInDms } from "@shared/no-server";
 import { api, type Binding, type Bot } from "@/api";
 import { errorText, keys, storeBot, useApp, useCheck, useGuildIcons, useVersions } from "@/api/queries";
 import { Button } from "@/components/ui/button";
-import { ALL_CHANNELS, bindingKey, placeText } from "@/lib/binding";
+import { ALL_CHANNELS, bindingKey, otherServers, ownBindings, placeText } from "@/lib/binding";
 import { howToUse } from "@/lib/bot-settings";
+import { whole } from "@/lib/usage";
 import { GuildIcon } from "../../bot/add/pickers";
 import { small } from "./problems";
 
@@ -27,14 +29,20 @@ export function useFirstCommand(bot: Bot): string | null {
   return live?.manifest.commands[0] ?? check.data?.manifest?.commands?.[0]?.name ?? null;
 }
 
-/** Where it is: its channels (open one in Discord, or take it out of one), Add to a channel, and how people use it there. */
+/**
+ * Where it is: its channels (open one in Discord, or take it out of one), Add to a channel, and how people use it there.
+ * The servers other people added it to with its public link are not rows (its owner can't open or leave a channel
+ * there from here): one line under the rows counts them, with a link to Settings, which lists them.
+ */
 export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const client = useQueryClient();
+  const own = ownBindings(bot.bindings);
+  const others = otherServers(bot.bindings);
   // Each server's picture: a placeholder while the list of servers comes, then the picture, else (not in it, or the list
   // didn't come) its initials. isLoading, not isPending: off (no channels), the query is pending but never comes.
-  const guilds = useGuildIcons(bot.bindings.length > 0);
+  const guilds = useGuildIcons(own.length > 0);
   // A channel being taken out keeps its row, marked, until the server says (so a second click can't land on the next).
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef(new Set<string>());
@@ -63,8 +71,9 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
       const row = list.current?.querySelector(`[data-channel="${key}"]`);
       const active = document.activeElement;
       if (!active || active === document.body || row?.contains(active)) {
-        const at = now.bindings.findIndex((item) => bindingKey(item) === key);
-        const next = now.bindings[at + 1] ?? now.bindings[at - 1];
+        const rows = ownBindings(now.bindings);
+        const at = rows.findIndex((item) => bindingKey(item) === key);
+        const next = rows[at + 1] ?? rows[at - 1];
         focusNext.current = next ? bindingKey(next) : ADD;
       }
       settled.current = Date.now() + SETTLE_MS;
@@ -81,7 +90,7 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   return (
     <div className="grid gap-3">
       <ul ref={list} aria-label={t("Its channels")} className="rounded-xl border bg-card">
-        {bot.bindings.map((binding) => {
+        {own.map((binding) => {
           const key = bindingKey(binding);
           const leaving = removing.has(key);
           const place = placeText(binding);
@@ -117,11 +126,27 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
             </li>
           );
         })}
-        {!bot.bindings.length ? (
+        {!own.length ? (
           <li className="p-6 text-center text-sm text-muted-foreground">
-            {chatsInDms(bot)
-              ? translateMessage("{value1} isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.", { value1: bot.name })
-              : translateMessage("{value1} isn't in any channel right now. It only answers in the channels it's added to.", { value1: bot.name })}
+            {others
+              ? t("{name} isn't in any of your servers right now.", { name: bot.name })
+              : chatsInDms(bot)
+                ? translateMessage("{value1} isn't in any channel right now. In a server, it only answers in the channels it's added to. You can still talk to it in your Discord DMs with camelBot.", { value1: bot.name })
+                : translateMessage("{value1} isn't in any channel right now. It only answers in the channels it's added to.", { value1: bot.name })}
+          </li>
+        ) : null}
+        {others ? (
+          <li className="flex items-center gap-3 border-t px-3.5 py-2.5 max-sm:flex-col max-sm:items-start max-sm:gap-2">
+            <span className="min-w-0 flex-1 text-[13px] text-muted-foreground">
+              {others === 1
+                ? t("Someone added {name} to 1 other server with your link.", { name: bot.name })
+                : t("People added {name} to {count} other servers with your link.", { name: bot.name, count: whole(others, locale) })}
+            </span>
+            <Button asChild variant="grey" className={small}>
+              <Link to="/bots/$botId" params={{ botId: bot.id }} search={{ tab: "settings" }}>
+                {t("Show in Settings")}
+              </Link>
+            </Button>
           </li>
         ) : null}
       </ul>

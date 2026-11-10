@@ -3300,5 +3300,11 @@
   "isn't live yet. Publish it so people can use it in Discord.": "अभी live नहीं है। Discord में लोगों के इस्तेमाल के लिए इसे प्रकाशित करें।",
   "Save or reset your changes first.": "पहले अपने बदलाव सहेजें या रीसेट करें।",
   "{bot}'s dashboard": "{bot} का डैशबोर्ड",
-  "The dashboard can't be shown. Find what is wrong and fix it.": "डैशबोर्ड नहीं दिखाया जा सकता। पता करें कि क्या गलत है और उसे ठीक करें।"
+  "The dashboard can't be shown. Find what is wrong and fix it.": "डैशबोर्ड नहीं दिखाया जा सकता। पता करें कि क्या गलत है और उसे ठीक करें।",
+  "1 other server": "1 दूसरे सर्वर",
+  "{value1} other servers": "{value1} दूसरे सर्वरों",
+  "Someone added {name} to 1 other server with your link.": "किसी ने आपके लिंक से {name} को 1 दूसरे सर्वर में जोड़ा।",
+  "People added {name} to {count} other servers with your link.": "लोगों ने आपके लिंक से {name} को {count} दूसरे सर्वरों में जोड़ा।",
+  "Show in Settings": "सेटिंग में दिखाएँ",
+  "{name} isn't in any of your servers right now.": "{name} अभी आपके किसी सर्वर में नहीं है।"
 }

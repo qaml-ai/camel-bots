@@ -3300,5 +3300,11 @@
   "isn't live yet. Publish it so people can use it in Discord.": "todavía no está publicado. Publícalo para que la gente pueda usarlo en Discord.",
   "Save or reset your changes first.": "Guarda o restablece tus cambios primero.",
   "{bot}'s dashboard": "Panel de {bot}",
-  "The dashboard can't be shown. Find what is wrong and fix it.": "No se puede mostrar el panel. Busca qué falla y corrígelo."
+  "The dashboard can't be shown. Find what is wrong and fix it.": "No se puede mostrar el panel. Busca qué falla y corrígelo.",
+  "1 other server": "1 servidor más",
+  "{value1} other servers": "{value1} servidores más",
+  "Someone added {name} to 1 other server with your link.": "Alguien añadió {name} a 1 servidor más con tu enlace.",
+  "People added {name} to {count} other servers with your link.": "La gente añadió {name} a {count} servidores más con tu enlace.",
+  "Show in Settings": "Mostrar en Ajustes",
+  "{name} isn't in any of your servers right now.": "{name} no está en ninguno de tus servidores ahora."
 }

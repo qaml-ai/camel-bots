@@ -3300,5 +3300,11 @@
   "isn't live yet. Publish it so people can use it in Discord.": "まだ公開されていません。公開するとDiscordで使えるようになります。",
   "Save or reset your changes first.": "先に変更を保存するかリセットしてください。",
   "{bot}'s dashboard": "{bot}のダッシュボード",
-  "The dashboard can't be shown. Find what is wrong and fix it.": "ダッシュボードを表示できません。問題を見つけて修正してください。"
+  "The dashboard can't be shown. Find what is wrong and fix it.": "ダッシュボードを表示できません。問題を見つけて修正してください。",
+  "1 other server": "ほかの1サーバー",
+  "{value1} other servers": "ほかの{value1}サーバー",
+  "Someone added {name} to 1 other server with your link.": "あなたのリンクで、ほかの人が{name}をほかの1サーバーに追加しました。",
+  "People added {name} to {count} other servers with your link.": "あなたのリンクで、ほかの人が{name}をほかの{count}サーバーに追加しました。",
+  "Show in Settings": "設定で表示",
+  "{name} isn't in any of your servers right now.": "{name}は現在あなたのどのサーバーにも追加されていません。"
 }

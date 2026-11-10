@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import type { Binding } from "@/api/types";
 import { approvalWords, closedWords, pictureWords } from "./approval";
 
 const mochi = { name: "mochi", status: "live" as const, releasedVersion: 2, bindings: [{ guildId: "g", guildName: "Dice Goblins", channelId: "c", channelName: "dice-tower", camelInstalled: true }] };
@@ -175,4 +176,16 @@ it("words changing a bot's own app's picture or banner, from the call's files, b
   // An app that runs no bot: by its name, the result's once it ran.
   expect(approvalWords("bot__set_app_pictures", { app: "1300", avatar: "/workspace/a.png" }, null, { app: { name: "Juniper" } }).title).toBe("Change Juniper's picture in Discord?");
   expect(pictureWords({})).toEqual({ what: "picture", removes: false });
+});
+
+it("says where a live bot answers by its own places, not the servers other people added it to with its link", () => {
+  const theirs = (guildId: string, channelId: string): Binding => ({ guildId, guildName: "Night Owls", channelId, channelName: "general", other: true });
+  const own: Binding = mochi.bindings[0];
+  const detail = (bindings: Binding[]) => approvalWords("bot__publish_bot", { bot: "b1" }, { ...mochi, bindings }).detail;
+  // Someone else's server that comes first is not the place named, and is not one of the "more channels".
+  expect(detail([theirs("a", "a1"), own])).toBe("mochi in #dice-tower switches to its saved changes.");
+  expect(detail([theirs("a", "a1"), own, { ...own, channelId: "c2", channelName: "rolls" }, theirs("b", "b1")])).toBe("mochi in #dice-tower and 1 more channel switches to its saved changes.");
+  // In other people's servers only: how many, two channels in one of them counting once.
+  expect(detail([theirs("a", "a1"), theirs("a", "a2"), theirs("b", "b1")])).toBe("mochi in 2 other servers switches to its saved changes.");
+  expect(detail([theirs("a", "a1")])).toBe("mochi in 1 other server switches to its saved changes.");
 });

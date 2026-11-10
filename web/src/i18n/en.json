@@ -3300,5 +3300,11 @@
   "isn't live yet. Publish it so people can use it in Discord.": "isn't live yet. Publish it so people can use it in Discord.",
   "Save or reset your changes first.": "Save or reset your changes first.",
   "{bot}'s dashboard": "{bot}'s dashboard",
-  "The dashboard can't be shown. Find what is wrong and fix it.": "The dashboard can't be shown. Find what is wrong and fix it."
+  "The dashboard can't be shown. Find what is wrong and fix it.": "The dashboard can't be shown. Find what is wrong and fix it.",
+  "1 other server": "1 other server",
+  "{value1} other servers": "{value1} other servers",
+  "Someone added {name} to 1 other server with your link.": "Someone added {name} to 1 other server with your link.",
+  "People added {name} to {count} other servers with your link.": "People added {name} to {count} other servers with your link.",
+  "Show in Settings": "Show in Settings",
+  "{name} isn't in any of your servers right now.": "{name} isn't in any of your servers right now."
 }

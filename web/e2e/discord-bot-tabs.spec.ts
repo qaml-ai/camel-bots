@@ -269,6 +269,40 @@ test("Channels: a second click on × takes it out of that channel only", async (
   await expect(panel.getByRole("button", { name: "Add to a channel" })).toBeFocused();
 });
 
+test("Channels: a server someone else added it to with its link is no row, only a line that leads to Settings", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=other-server&fast");
+  await expect(page.getByRole("tab", { name: "Channels" })).toBeVisible();
+  // One channel of its own (#dice-tower), and Night Owls, where someone else added it: first in its list.
+  await page.evaluate(() => {
+    const state = JSON.parse(sessionStorage.getItem("camel-bots:mock")!);
+    const mochi = state.bots.find((entry: { bot: { id: string } }) => entry.bot.id === "bot_mochi");
+    mochi.bot.bindings = mochi.bot.bindings.filter((binding: { guildId: string }) => binding.guildId !== "900000000000000001");
+    sessionStorage.setItem("camel-bots:mock", JSON.stringify(state));
+  });
+  await page.goto("/bots/bot_mochi");
+  await page.getByRole("tab", { name: "Channels" }).click();
+  const panel = page.getByRole("tabpanel");
+  const list = panel.getByRole("list", { name: "Its channels" });
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("listitem").first()).toContainText("#dice-tower");
+  await expect(list).not.toContainText("Night Owls");
+  await expect(list.getByRole("link", { name: /Open in Discord/ })).toHaveCount(1);
+  await expect(list.getByRole("button", { name: /^Remove from/ })).toHaveCount(1);
+  const others = list.getByRole("listitem").filter({ hasText: "Someone added mochi to 1 other server with your link." });
+  await expect(others.getByRole("link", { name: "Show in Settings" })).toHaveAttribute("href", "/bots/bot_mochi?tab=settings");
+
+  // Its last own channel gone: the focus is on Add to a channel (someone else's server has no row to take it), and the
+  // words are about the owner's servers, since it is still in a channel somewhere.
+  await list.getByRole("button", { name: "Remove from #dice-tower" }).click();
+  await expect(page.getByText("mochi left #dice-tower")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Add to a channel" })).toBeFocused();
+  await expect(panel).toContainText("mochi isn't in any of your servers right now.");
+  await expect(panel).not.toContainText("isn't in any channel");
+  await expect(others).toBeVisible();
+  await others.getByRole("link", { name: "Show in Settings" }).click();
+  await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+});
+
 test("Channels on its own app: top-level commands, a mention, and its name once Message Content is on", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "apps", "Channels");
   const how = panel.getByRole("region", { name: "How people use it" });
