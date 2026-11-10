@@ -856,7 +856,7 @@ export const PublicServer = z.object({
   addedBy: z.object({ name: z.string() }).nullable(), addedAt: z.string(), people7d: z.number().int(),
 }).meta({ id: "PublicServer" });
 export const PublicServers = z.object({ servers: z.array(PublicServer), next: z.string().nullable() }).meta({ id: "PublicServers" });
-export const PublicBot = z.object({ code: z.string(), bot: z.object({
+export const PublicBot = z.object({ code: z.string(), addUrl: z.string(), bot: z.object({
   name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable(),
   about: z.string().nullable(), commands: z.array(z.object({ name: z.string(), description: z.string() })), asks: z.array(z.string()),
 }) }).meta({ id: "PublicBot" });

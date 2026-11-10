@@ -109,6 +109,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
       if (!bot || (code !== "demo" && !links.get(bot.id)?.on)) throw new ApiError(404, "link_off", "This link doesn't work anymore.");
       return {
         code,
+        addUrl: `/b/${encodeURIComponent(code)}/add?t=mock-page`,
         bot: {
           name: bot.name, avatarEmoji: bot.avatarEmoji, avatarColor: bot.avatarColor ?? null, picture: bot.picture ?? null,
           about: "Rolls dice, flips coins and keeps score for your game nights. Ask it for a random pick when nobody can decide.",

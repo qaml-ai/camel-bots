@@ -670,6 +670,7 @@ export type PublicServers = z.output<typeof publicServersSchema>;
 /** What the public page (/b/<code>) shows anyone: never its owner, never an id but the code. */
 export const publicBotSchema = z.object({
   code: z.string(),
+  addUrl: z.string(),
   bot: z.object({
     name: z.string(),
     avatarEmoji: z.string().nullable(),

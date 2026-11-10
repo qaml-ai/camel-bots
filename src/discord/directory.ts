@@ -175,11 +175,15 @@ export interface BotDirectory extends CreatedChannels, ModerationActions {
    * already (its owner's picks stay). Returns whether it bound. Not for a bot on the shared app (false).
    */
   bindJoined(bot: string, guild: Snowflake): Promise<boolean>;
+  /** Whether this is an other server now, for a target absent from an event's consent snapshot. */
+  publicServer?(bot: string, guild: Snowflake): Promise<boolean>;
   /**
    * Which bot sent a message (the shared app has one Discord user, so this is the only way to tell), and its chain
-   * depth (1 by default; hear-bots.ts).
+   * depth (1 by default; hear-bots.ts). An omitted origin keeps this bot's conversation origin; null resets it.
    */
-  recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number): Promise<void>;
+  recordSent(bot: string, channel: Snowflake, message: Snowflake, depth?: number, originGuild?: Snowflake | null): Promise<void>;
+  /** The other-server budget origin of a reply's message, or the bot's latest message in this DM. */
+  sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null>;
   sentBy(channel: Snowflake, message: Snowflake): Promise<string | null>;
   /** Which bot sent a message and its chain depth, or null. */
   sent(channel: Snowflake, message: Snowflake): Promise<{ bot: string; depth: number } | null>;
@@ -550,17 +554,27 @@ export class MemoryBotDirectory implements BotDirectory {
     if (bots?.size === 0) this.#bindings.delete(guild);
   }
 
-  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
+  readonly #origins = new Map<string, Snowflake>();
+
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1, originGuild?: Snowflake | null): Promise<void> {
     if (this.#sent.has(`${channel}/${message}`)) return;
+    originGuild = originGuild === undefined ? await this.sentOrigin(bot, channel) : originGuild;
     this.#sent.set(`${channel}/${message}`, bot);
     this.#sentAt.set(`${channel}/${message}`, Date.now());
+    if (originGuild) this.#origins.set(`${channel}/${message}`, originGuild);
     if (depth !== 1) this.#depths.set(`${channel}/${message}`, depth);
     if (this.#sent.size > this.#maxSent) {
       const oldest = this.#sent.keys().next().value!;
       this.#sent.delete(oldest);
       this.#sentAt.delete(oldest);
       this.#depths.delete(oldest);
+      this.#origins.delete(oldest);
     }
+  }
+
+  async sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null> {
+    const key = message ? `${channel}/${message}` : [...this.#sent].reverse().find(([key, sender]) => key.startsWith(`${channel}/`) && sender === bot)?.[0];
+    return key && this.#sent.get(key) === bot ? this.#origins.get(key) ?? null : null;
   }
 
   async sent(channel: Snowflake, message: Snowflake) {

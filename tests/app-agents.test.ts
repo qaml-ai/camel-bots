@@ -1193,7 +1193,12 @@ test("round 3: tool origins never trust keys; only the recorded voice agent gets
   // A call from before voice_calls kept its agent: its key still names one of the owner's own servers, never an other.
   await db.query("insert into discord_bots (bot, name) values ($1, 'keyed') on conflict (bot) do nothing", [BOT]);
   await db.query("insert into discord_bindings (guild, bot) values ($1, $2)", [GUILD, BOT]);
-  assert.equal((await call()).guild, GUILD, "an owner's server from an older call's key");
+  assert.equal((await call()).guild, null, "an ended legacy call cannot authorize its key");
+  await db.query("insert into voice_calls (app, guild, bot, channel, state, node) values ($1, $2, $3, $4, 'live', 'node')", [APP, GUILD, BOT, CHANNEL]);
+  assert.equal((await call()).guild, GUILD, "an owner's server from an older live call's key");
+  await db.query("update voice_calls set agent_id = 'someone-else'");
+  assert.equal((await call()).guild, null, "a modern call cannot authorize a different agent's key");
+  await db.query("update voice_calls set agent_id = null");
   await db.query("insert into users (id, name) values ('keyed-owner', 'Keyed') on conflict do nothing");
   await db.query("insert into app_bots (bot, owner) values ($1, 'keyed-owner') on conflict do nothing", [BOT]);
   await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);

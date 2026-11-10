@@ -338,7 +338,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/public-bots/:code", async (_request, params) => {
     const links = publicLinks(), row = await links.live(params.code);
     console.log(JSON.stringify({ type: "public_link", stage: "view", bot: row.bot }));
-    return ok(S.PublicBot, await links.publicBot(params.code));
+    const value = await links.publicBot(params.code, row);
+    const permissions = botPermissions(row.manifest, { sharedApp: true });
+    const claim: UseClaim = { k: "use", c: params.code, capabilities: value.bot.asks, q: String(permissions), a: String(permissions), e: Date.now() + INSTALL_MS };
+    const token = auth.seal(Buffer.from(JSON.stringify({ k: "public-page", e: Date.now() + 10 * 60_000, claim })).toString("base64url"));
+    return ok(S.PublicBot, { ...value, addUrl: `/b/${params.code}/add?t=${encodeURIComponent(token)}` });
   });
   route("POST", "/api/public-bots/:code/report", async (request, params) => {
     const links = publicLinks(), input = await body(request, S.PublicBotReport);
@@ -368,29 +372,28 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       if (isDiscordPreview(request.headers.get("user-agent"))) return await publicPreview(params.code);
       const guild = new URL(request.url).searchParams.get("guild");
       if (guild && !/^\d{15,21}$/.test(guild)) throw badRequest("Pick a server from Discord.");
-      const permissions = botPermissions(row.manifest, { sharedApp: true });
-      const asked = guild ? await bots.serverPermissions(guild, row.bot, permissions) : permissions;
-      // The confirmation seals the exact released names shown, even if a publish happens before Continue.
-      let claim: UseClaim = { k: "use", c: params.code, capabilities: declaredCapabilities(row.manifest), q: String(permissions), a: String(asked), e: Date.now() + INSTALL_MS, ...(guild ? { g: guild } : {}) };
-      const confirmed = new URL(request.url).searchParams.get("confirmed");
-      if (confirmed) {
+      const query = new URL(request.url).searchParams;
+      const confirmed = query.get("confirmed"), token = confirmed ?? query.get("t");
+      let claim: UseClaim;
+      if (token) {
         let proof: { k: string; e: number; claim: UseClaim } | null = null;
-        try { const sealed = auth.unseal(confirmed); proof = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString()) : null; } catch {}
-        if (proof?.k !== "public-grant" || !Number.isFinite(proof.e) || proof.e <= Date.now() || proof.claim?.c !== params.code || proof.claim.g !== guild || proof.claim.e <= Date.now()) {
-          return publicFailed("This confirmation expired or the server changed. Start again.");
+        try { const sealed = auth.unseal(token); proof = sealed ? JSON.parse(Buffer.from(sealed, "base64url").toString()) : null; } catch {}
+        if (proof?.k !== (confirmed ? "public-grant" : "public-page") || !Number.isFinite(proof.e) || proof.e <= Date.now() || proof.claim?.c !== params.code || (proof.claim.g ?? null) !== guild || proof.claim.e <= Date.now()) {
+          return confirmed ? publicFailed("This confirmation expired or the server changed. Start again.")
+            : new Response(null, { status: 302, headers: { location: `/b/${params.code}`, "cache-control": "no-store" } });
         }
-        claim = proof.claim;
+        claim = { ...proof.claim, ...(confirmed ? { confirmed: true } : {}) };
       } else if (guild) {
-        const agreed = (await links.db.query("select capabilities from bot_public_servers where bot = $1 and guild = $2", [row.bot, guild])).rows[0];
-        const added = agreed ? claim.capabilities.filter(name => !agreed.capabilities.includes(name)) : [];
-        if (added.length) {
-          const marker = auth.seal(Buffer.from(JSON.stringify({ k: "public-grant", e: Date.now() + 10 * 60_000, claim })).toString("base64url"));
-          return installPage({ ok: true, tab: "Allow new abilities", title: `Allow ${row.name} to do more in this server?`,
-            detail: "These are the new abilities it is asking for:", steps: capabilityPhrases(added),
-            links: [{ label: "Continue to Discord", href: `/b/${params.code}/add?guild=${guild}&confirmed=${encodeURIComponent(marker)}` },
-              { label: "Cancel", href: `/b/${params.code}` }] });
-        }
-      }
+        // This page shows released abilities without looking up the server's consent.
+        const permissions = botPermissions(row.manifest, { sharedApp: true });
+        claim = { k: "use", c: params.code, g: guild, capabilities: declaredCapabilities(row.manifest), q: String(permissions), a: String(permissions), e: Date.now() + INSTALL_MS };
+        const marker = auth.seal(Buffer.from(JSON.stringify({ k: "public-grant", e: Date.now() + 10 * 60_000, claim })).toString("base64url"));
+        return installPage({ ok: true, tab: "Allow abilities", title: `Allow ${row.name} in this server?`,
+          detail: "These are the abilities it is asking for:", steps: capabilityPhrases(claim.capabilities),
+          links: [{ label: "Continue to Discord", href: `/b/${params.code}/add?guild=${guild}&confirmed=${encodeURIComponent(marker)}` },
+            { label: "Cancel", href: `/b/${params.code}` }] });
+      } else return new Response(null, { status: 302, headers: { location: `/b/${params.code}`, "cache-control": "no-store" } });
+      if (guild) claim.a = String(await bots.serverPermissions(guild, row.bot, BigInt(claim.q)));
       console.log(JSON.stringify({ type: "public_link", stage: "add", bot: row.bot }));
       return new Response(null, { status: 302, headers: { location: installUrl({ clientId: config.discord.clientId, redirectUri: installRedirect,
         state: auth.seal(Buffer.from(JSON.stringify(claim)).toString("base64url")), permissions: BigInt(claim.a),
@@ -634,7 +637,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     }
   };
 
-  type UseClaim = { capabilities: string[]; k: "use"; c: string; q: string; a: string; e: number; g?: string };
+  type UseClaim = { capabilities: string[]; k: "use"; c: string; q: string; a: string; e: number; g?: string; confirmed?: true };
   const publicSuccess = async (claim: PickClaim, channel: string, added: Awaited<ReturnType<typeof bots.bind>>) => {
     const binding = added.bindings.find(b => b.guildId === claim.g && (channel === ALL_CHANNELS || b.channelId === channel));
     return installPage({ ok: true, title: channel === ALL_CHANNELS ? `@${added.name} is in every channel` : `@${added.name} is in #${binding?.channelName ?? "your channel"}`,
@@ -681,7 +684,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const everyone = union | botPermissions(row.manifest, { sharedApp: true });
       await directory.guildInstalled(guildId, guild.name ?? "");
       const expires = Date.now() + INSTALL_MS;
-      const added = await links.installed(claim.c, guildId, installed.installer, expires, { permissions: ticked & BigInt(claim.q), capabilities });
+      const added = await links.installed(claim.c, guildId, installed.installer, expires, { permissions: ticked & BigInt(claim.q), capabilities, confirmed: claim.confirmed === true && claim.g === guildId });
+      if ("confirm" in added && added.confirm) return new Response(null, { status: 302, headers: { location: `/b/${claim.c}/add?guild=${guildId}`, "cache-control": "no-store" } });
       if (added.updated) return installPage({ ok: true, title: `Updated: ${added.name} can now ${capabilityPhrases(added.capabilities).map(p => p[0]!.toLowerCase() + p.slice(1)).join(", ") || "use only what needs no consent"} in ${guild.name ?? "your server"}.`, detail: "You can close this tab and go back to Discord.", links: [] });
       const pick: PickClaim = { k: "pick", g: guildId, e: expires, p: claim.c, q: String(ticked & BigInt(claim.q)),
         ...(guild.name ? { n: guild.name } : {}), ...(guild.iconUrl ? { i: guild.iconUrl } : {}), ...(guild.systemChannelId ? { s: guild.systemChannelId } : {}),

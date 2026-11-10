@@ -1,12 +1,14 @@
 import type { Sql } from "../db.ts";
-import { PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "../api/public-links.ts";
+import { PUBLIC_RESERVED_NAMES, reservedDisplayName, PUBLIC_NAME_RESERVED } from "../api/public-links.ts";
 import { ApiError } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
 /** Called under lockPublicBot, in the same transaction as the name change. Both visible names share one budget. */
-export async function publicRename(sql: Sql, bot: string, before: string, name: string): Promise<void> {
-  if (!(await sql.query("select 1 from bot_public_servers where bot = $1 limit 1", [bot])).rowCount) return;
-  if (PUBLIC_RESERVED_NAMES.has(name.toLowerCase())) throw new ApiError(409, "name_reserved", PUBLIC_NAME_RESERVED);
+export async function publicRename(sql: Sql, bot: string, before: string, name: string, display = false): Promise<void> {
+  const others = (await sql.query("select 1 from bot_public_servers where bot = $1 limit 1", [bot])).rowCount;
+  const on = others || (await sql.query('select 1 from bot_public_links where bot = $1 and "on"', [bot])).rowCount;
+  if (on && (display ? reservedDisplayName(name) : PUBLIC_RESERVED_NAMES.has(name.toLowerCase()))) throw new ApiError(409, "name_reserved", PUBLIC_NAME_RESERVED);
+  if (!others) return;
   const { rows: recent } = await sql.query("select at from bot_public_renames where bot = $1 and at > now() - interval '1 hour' order by at", [bot]);
   if (recent.length >= 2) {
     const minutes = Math.max(1, Math.ceil((recent[recent.length - 2].at.getTime() + 3_600_000 - Date.now()) / 60_000));

@@ -428,7 +428,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const snapshotGc = new SnapshotGc({ db, objects: config.objects, ownership });
   snapshotGc.start();
   const store = new BotStore({ db, objects: config.objects, ownership, dir: config.dir });
-  const directory = config.directory ?? new PgBotDirectory(db);
+  const directory = config.directory ?? new PgBotDirectory(db, async (bot, guild) => { await voice?.leave(bot, guild); });
   // Bots hearing bots (src/discord/hear-bots.ts): the node's breaker, whose trips go in the bots' logs (event 0), which
   // camel-builder's logs tool reads, and in the node's.
   const botMessages: BotMessageOptions = {

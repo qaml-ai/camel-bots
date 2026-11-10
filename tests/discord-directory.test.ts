@@ -545,3 +545,16 @@ test("migrations/111: bots that answered in a DM in 30 days carry dmChat over; o
     [{ to: "talky", via: "target" }, { to: "@builder", via: "target" }, { to: "@builder", via: "target" }]);
 });
 
+
+for (const [label, make, skipped] of implementations) {
+  test(`${label}: round 4: streamed DM replies retain budget origin until an explicit owner-server send`, { skip: skipped }, async () => {
+    const d = make(), { a, guild } = ids();
+    await d.recordSent(a, C1, `${a}-public`, 1, guild);
+    // TurnStream writes through this same ledger, without a guild of its own.
+    await d.recordSent(a, C1, `${a}-stream`);
+    assert.equal(await d.sentOrigin(a, C1, `${a}-stream`), guild);
+    await d.recordSent(a, C1, `${a}-owner`, 1, null);
+    assert.equal(await d.sentOrigin(a, C1), null);
+    assert.equal(await d.sentOrigin(a, C1, `${a}-public`), guild);
+  });
+}

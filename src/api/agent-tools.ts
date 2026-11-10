@@ -107,9 +107,10 @@ export function agentToolsHandler(config: AgentToolsConfig): (request: Request, 
       // may inherit that call's guild when there is no turn; bot-chosen keys carry no authority.
       const voice = origin ? undefined : (await db.query("select guild from voice_calls where bot = $1 and agent_id = $2 and state = 'live'", [bot, identity.agent])).rows[0];
       // Calls started before voice_calls kept their agent: a `voice-<guild>` key still names the server, but only one
-      // of the owner's own (bound, and not an other server), where the bot may act anyway. Never an other server.
+      // of the owner's own, and only while that legacy call is still live.
       const keyed = !origin && !voice ? /^voice-(\d{17,20})$/.exec(key)?.[1] : undefined;
       const ownServer = keyed ? (await db.query(`select 1 from discord_bindings g where g.bot = $1 and g.guild = $2
+        and exists (select 1 from voice_calls v where v.bot = g.bot and v.guild = g.guild and v.state = 'live' and v.agent_id is null)
         and not exists (select 1 from bot_public_servers s where s.bot = g.bot and s.guild = g.guild)`, [bot, keyed])).rowCount : 0;
       const event: ToolEvent = {
         kind: "tool", bot, at: Date.now(), name, args: args ?? {},

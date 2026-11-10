@@ -5,6 +5,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
+import { nameKey } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
@@ -15,6 +16,13 @@ import { queueGuilds } from "../discord/server-profiles.ts";
 import { declaredCapabilities, invalidatePublicServers, lockPublicBot } from "../discord/public-consent.ts";
 
 export const PUBLIC_RESERVED_NAMES = new Set("discord support admin mod moderator staff system official nitro wumpus clyde automod mee6 dyno carl carlbot carl-bot probot wick arcane tickettool ticket-tool dank-memer dankmemer pokecord mudae rythm groovy".split(" "));
+/** Display names are free text: normalize words as bot names, without matching substrings. */
+export function reservedDisplayName(name: string | null): boolean {
+  if (!name) return false;
+  const normalized = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "");
+  const words = [...normalized.split(/[^\p{L}\p{N}]+/gu), ...normalized.split(/[^\p{L}\p{N}-]+/gu)];
+  return PUBLIC_RESERVED_NAMES.has(nameKey(name)) || words.some(word => PUBLIC_RESERVED_NAMES.has(nameKey(word)));
+}
 export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Discord's first.";
 export const LINK_OFF = "This link doesn't work anymore.";
 export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
@@ -22,14 +30,14 @@ export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } |
 type LinkBot = {
   bot: string; owner: string; name: string; app: string | null; version: number | null;
   manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null; blocked_at: Date | null;
-  avatar_emoji: string | null; avatar_color: string | null; picture_hash: string | null; bio: string | null;
+  avatar_emoji: string | null; avatar_color: string | null; picture_hash: string | null; display_name: string | null; bio: string | null;
 };
 const SELECT = `select b.bot, b.owner, d.name, d.app, r.version, v.manifest, v.handlers, l.code, l."on", l.blocked_at,
-  b.avatar_emoji, b.avatar_color, b.picture_hash, p.bio from app_bots b join discord_bots d using (bot)
+  b.avatar_emoji, b.avatar_color, b.picture_hash, p.display_name, p.bio from app_bots b join discord_bots d using (bot)
   left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
   left join bot_public_links l on l.bot = b.bot left join bot_profiles p on p.bot = b.bot`;
 const whyNot = (row: LinkBot): PublicLinkWhy | null => !row.version ? "not_live" : row.app ? "own_app"
-  : row.manifest?.storage !== "server" ? "needs_server_storage" : PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) ? "name_reserved" : null;
+  : row.manifest?.storage !== "server" ? "needs_server_storage" : (PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) || reservedDisplayName(row.display_name)) ? "name_reserved" : null;
 const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
   not_live: `Publish ${name} first. People add the version that's live.`,
   own_app: `${name} has its own app, so use that app's link.`,
@@ -116,23 +124,29 @@ export class PublicLinks {
       return guilds;
     });
     // Start every leave even if one server's gateway is unavailable.
-    await Promise.all(guilds.map(async guild => {
-      if (remove) this.syncLater(bot, guild);
-      await this.options.voice?.leave(bot, guild);
-    }));
+    await this.leaveVoice(bot, guilds);
+    for (const guild of guilds) this.syncLater(bot, guild);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_link_off", { remove, ...(reason ? { reason } : {}) });
     return this.view(bot);
+  }
+  private async leaveVoice(bot: string, guilds: string[]) {
+    const results = await Promise.allSettled(guilds.map(guild => this.options.voice?.leave(bot, guild)));
+    results.forEach((result, i) => {
+      if (result.status === "rejected") console.error(JSON.stringify({ type: "public_voice_leave_failed", bot, guild: guilds[i], error: String(result.reason) }));
+    });
   }
   private syncLater(bot: string, guild: string) {
     void this.options.bots.syncServer(bot, guild).catch(error => console.error(JSON.stringify({ type: "public_command_sync_failed", bot, guild, error: (error as Error).message })));
   }
   async unblock(bot: string, user = "team") {
-    await this.locked(bot, async sql => {
+    const guilds = await this.locked(bot, async sql => {
       await this.bot(bot, sql);
       await sql.query("update bot_public_links set blocked_at = null, blocked_by = null where bot = $1", [bot]);
       await sql.query("delete from bot_public_blocks where bot = $1 and blocked_by = 'team'", [bot]);
+      return (await sql.query("select guild from bot_public_servers where bot = $1", [bot])).rows.map(r => r.guild as string);
     });
+    for (const guild of guilds) this.syncLater(bot, guild);
     await recordChange(this.db, bot, user, "public_link_off", { unblocked: true });
     return this.view(bot);
   }
@@ -153,13 +167,13 @@ export class PublicLinks {
       return row;
     });
     if (!removed) return;
-    await this.options.voice?.leave(bot, guild);
+    await this.leaveVoice(bot, [guild]);
     invalidatePublicServers(this.db, bot);
     await recordChange(this.db, bot, user, "public_server_removed", { guild, ...(removed.name ? { server: removed.name } : {}), blocked: block });
     this.syncLater(bot, guild);
   }
-  async publicBot(code: string) {
-    const row = await this.live(code);
+  async publicBot(code: string, live?: LinkBot) {
+    const row = live ?? await this.live(code);
     return { code, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
       picture: row.picture_hash ? `/b/${code}/picture` : null, about: row.bio ? ownAboutMe(row.bio) || null : null,
       commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.name} ${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
@@ -175,10 +189,14 @@ export class PublicLinks {
     return row;
   }
   /** The callback authorizes a pick; only binding makes an other server. */
-  async installed(code: string, guild: string, installer: { id: string; name: string } | null, expires: number, grant: { permissions: bigint; capabilities: string[] } = { permissions: 0n, capabilities: [] }) {
+  async installed(code: string, guild: string, installer: { id: string; name: string } | null, expires: number, grant: { permissions: bigint; capabilities: string[]; confirmed?: boolean } = { permissions: 0n, capabilities: [] }) {
     const row = await this.live(code);
     return this.locked(row.bot, async sql => {
       const current = await this.allowed(code, guild, sql);
+      const agreed = (await sql.query("select capabilities from bot_public_servers where bot = $1 and guild = $2", [row.bot, guild])).rows[0];
+      if (agreed && !grant.confirmed && grant.capabilities.some(name => !agreed.capabilities.includes(name))) {
+        return { ...current, confirm: true, updated: false, capabilities: agreed.capabilities as string[], needsChannel: false };
+      }
       const updated = await sql.query(`update bot_public_servers p set permissions = p.permissions | $3::bigint,
         capabilities = array(select distinct unnest(p.capabilities || $4::text[]))
         where p.bot = $1 and p.guild = $2 and exists (select 1 from discord_bindings b where b.bot = p.bot and b.guild = p.guild)

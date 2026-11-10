@@ -1170,10 +1170,15 @@ export class Dispatcher {
       if (guild) await discord.requirePublicCapability(capability, guild);
       else for (const call of await voice.list(event.bot)) await discord.requirePublicCapability(capability, call.guild);
     };
+    const recordingGuilds = new Map<string, Promise<string | null>>();
     const recordConsent = async (id: string) => {
-      if (!await discord.hasPublicServers()) return;
-      const { rows: [row] } = await this.options.db.query("select guild from voice_recordings where bot = $1 and id = $2", [event.bot, id]);
-      if (row) await consent("recordVoice", row.guild);
+      let read = recordingGuilds.get(id);
+      if (!read) {
+        read = this.options.db.query("select guild from voice_recordings where bot = $1 and id = $2", [event.bot, id]).then(({ rows }) => rows[0]?.guild ?? null);
+        recordingGuilds.set(id, read);
+      }
+      const guild = await read;
+      if (guild) await consent("recordVoice", guild);
     };
     const listens = () => { if (manifest.listen !== true) throw new HostError(LISTEN_NEEDED); };
     const records = () => { listens(); if (manifest.recordVoice !== true) throw new HostError(RECORD_NEEDED); };

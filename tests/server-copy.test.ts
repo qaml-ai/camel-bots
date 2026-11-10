@@ -563,3 +563,11 @@ test("round 3: choose refuses an other server even when camel is present", async
   assert.equal((await db.query("select 1 from preview_copies where bot = $1", [BOT])).rowCount, 0);
   assert.equal(fake.requests.length, 0);
 });
+
+test("round 4: other servers are absent from test-server choices, even when installed", async () => {
+  await bind(BOT, GUILD); await installed(GUILD); await installed(SECOND);
+  await db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [BOT, GUILD]);
+  const choices = await copies.choices(OWNER, BOT, [GUILD, SECOND].map(id => ({ id, name: NAMES[id]!, icon: null })));
+  assert.deepEqual(choices.map(row => row.guild), [SECOND]);
+  assert.equal(choices[0].ready, true);
+});

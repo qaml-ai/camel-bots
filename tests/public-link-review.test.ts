@@ -233,12 +233,13 @@ test("round 2: a host loads consent once, lazily, including an empty result", as
   const consent = await publicServers(db, "mochi", origin);
   assert.equal(reads, 0);
   const fake = await new FakeRest().start(); after(() => fake.stop());
+  fake.handler = () => ({ body: { id: ELSE_CHANNEL, guild_id: ELSEWHERE, type: 0 } });
   const host = new DiscordBotHost({ directory, rest: new DiscordRest({ token: "t", baseUrl: fake.url }), applicationId: APP,
     limiter: new SendLimiter(), publicConsent: consent, capabilities: { mentionEveryone: true },
     event: { kind: "message", bot: "mochi", guild: GUILD, channel: CHANNEL, user: { id: OWNER, name: "Ana" }, at: Date.now(), message: { id: snowflake(), content: "hi", mentionsBot: true } } });
   await host.requirePublicChannelCapability("history", ELSE_CHANNEL);
   await host.requirePublicChannelCapability("moderation", ELSE_CHANNEL);
-  assert.equal(reads, 1); assert.equal(fake.find("GET", `/channels/${ELSE_CHANNEL}`).length, 0);
+  assert.equal(reads, 1); assert.equal(fake.find("GET", `/channels/${ELSE_CHANNEL}`).length, 1);
   // A new event sees newly installed servers; an existing event keeps its one snapshot.
   await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
   await assert.rejects(requirePublicCapability(await publicServers(db, "mochi", origin), GUILD, "history"), /hasn't allowed/);
@@ -292,7 +293,7 @@ test("round 2: grants merge at once; all-channel picks keep an owner's channels;
   assert.equal((await db.query("select count(*)::int as n from bot_public_adds")).rows[0].n, 0);
   assert.equal((await db.query("select count(*)::int as n from bot_public_servers")).rows[0].n, 0);
   await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
-  const granted = await links.installed(code, GUILD, null, expires, { permissions: BOT_PERMISSIONS, capabilities: ["history"] });
+  const granted = await links.installed(code, GUILD, null, expires, { permissions: BOT_PERMISSIONS, capabilities: ["history"], confirmed: true });
   assert.equal(granted.updated, true);
   assert.deepEqual((await db.query("select capabilities from bot_public_servers")).rows[0].capabilities, ["history"]);
   await links.bindHere("mochi", GUILD, ALL_CHANNELS, OWNER);
@@ -416,7 +417,7 @@ test("round 2: an existing other server gets new consent in the callback", async
   await db.query("insert into bot_public_servers (bot, guild, capabilities) values ('mochi', $1, '{history}')", [GUILD]);
   const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
   const on = await links.turnOn("mochi", OWNER), code = new URL(on.url!).pathname.split("/").at(-1)!;
-  const result = await links.installed(code, GUILD, null, Date.now() + 60_000, { permissions: BOT_PERMISSIONS, capabilities: ["members"] });
+  const result = await links.installed(code, GUILD, null, Date.now() + 60_000, { permissions: BOT_PERMISSIONS, capabilities: ["members"], confirmed: true });
   assert.equal(result.updated, true);
   assert.deepEqual(new Set((await db.query("select capabilities from bot_public_servers")).rows[0].capabilities), new Set(["history", "members"]));
 });
@@ -572,8 +573,8 @@ test("round 3: grants show new bitless abilities and seal exactly what was shown
   const get = (path: string) => api(new Request(new URL(path, origin)));
   const response = (await get(`/b/${code}/add?guild=${GUILD}`))!, html = await response.text();
   assert.equal(response.status, 200, html);
-  assert.match(html, /Allow mochi to do more in this server\?/);
-  assert.match(html, /See the member list/); assert.match(html, /Record voice/); assert.doesNotMatch(html, /Read message history/);
+  assert.match(html, /Allow mochi in this server\?/);
+  assert.match(html, /See the member list/); assert.match(html, /Record voice/); assert.match(html, /Read message history/);
   assert.match(html, /Continue to Discord/); assert.match(html, /Cancel/);
   const href = /href="([^"]+confirmed=[^"]+)"/.exec(html)![1].replaceAll("&amp;", "&");
   await db.query(`update bot_versions set manifest = manifest || '{"moderation":true}'`);
@@ -658,4 +659,41 @@ test("round 3: other-server sends and moderation share one separate budget", asy
   for (let n = 0; n < SAFETY_DEFAULTS.moderationPerMinute; n++) await make(ELSEWHERE, { moderationLimiter }).editRole(ROLE, { name: "Member" });
   await assert.rejects(make(ELSEWHERE, { moderationLimiter }).editRole(ROLE, { name: "Member" }), /slow down/);
   await make(GUILD, { moderationLimiter }).editRole(ROLE, { name: "Member" });
+});
+
+test("round 4: a running event checks new target guilds even with no consent snapshot", async t => {
+  for (const snapshot of [false, true]) await t.test(String(snapshot), async () => {
+    const { db } = await fixture(), directory = new PgBotDirectory(db);
+    const consent = snapshot ? await publicServers(db, "mochi", origin) : undefined;
+    await consent?.load?.();
+    let checks = 0;
+    const query = db.query.bind(db);
+    db.query = ((sql: string, ...args: unknown[]) => { if (sql.includes("bot_public_servers")) checks++; return (query as Function)(sql, ...args); }) as typeof db.query;
+    const fake = await new FakeRest().start(); after(() => fake.stop());
+    fake.handler = () => ({ body: { id: ELSE_CHANNEL, guild_id: ELSEWHERE, type: 0 } });
+    const host = new DiscordBotHost({ directory, publicConsent: consent, rest: new DiscordRest({ token: "test", baseUrl: fake.url }), applicationId: APP, limiter: new SendLimiter(),
+      event: { kind: "message", bot: "mochi", guild: GUILD, channel: CHANNEL, at: Date.now(), user: { id: OWNER, name: "Ana" }, message: { id: snowflake(), content: "hi", mentionsBot: true } } });
+    await host.requirePublicGuild(GUILD); assert.equal(checks, 0);
+    await directory.bind("mochi", ELSEWHERE, [ELSE_CHANNEL]);
+    await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [ELSEWHERE]); checks = 0;
+    await assert.rejects(host.requirePublicGuild(ELSEWHERE), /event in that same server/);
+    await assert.rejects(host.requirePublicGuild(ELSEWHERE), /event in that same server/);
+    await assert.rejects(host.send(ELSE_CHANNEL, "must not reach the newly added server"), /event in that same server/);
+    assert.equal(fake.find("POST", `/channels/${ELSE_CHANNEL}/messages`).length, 0);
+    assert.equal(checks, 1, "one lookup per unknown target per event");
+  });
+});
+
+test("round 4: everyone pings keep independent per-channel budgets in other servers", async () => {
+  const { make, directory, consent, fake, all } = await hostFixture(ELSEWHERE);
+  const third = "100000000000000003", channel = "200000000000000003";
+  await directory.bind("mochi", third, [channel]);
+  const capabilities = { ...all, mentionEveryone: true };
+  for (const guild of [ELSEWHERE, third]) { consent.servers.set(guild, Permissions.MENTION_EVERYONE); consent.capabilities.set(guild, new Set(["mentionEveryone"])); }
+  const pingLimiter = new SendLimiter({ limit: 1 });
+  await make(ELSEWHERE, { pingLimiter, capabilities }).send(ELSE_CHANNEL, "@everyone one");
+  await make(third, { pingLimiter, capabilities }).send(channel, "@everyone two");
+  assert.ok(fake.find("POST", `/channels/${channel}/messages`).at(-1)!.body.allowed_mentions.parse.includes("everyone"));
+  await make(third, { pingLimiter, capabilities }).send(channel, "@everyone held");
+  assert.ok(!fake.find("POST", `/channels/${channel}/messages`).at(-1)!.body.allowed_mentions.parse.includes("everyone"));
 });

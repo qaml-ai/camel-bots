@@ -71,7 +71,8 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   const path = `/api/bots/${bot.id}/public-link`;
   const count = async (table: string, where = "", args: unknown[] = []) => Number((await db.query(`select count(*) from ${table} where bot = $1 ${where}`, [bot.id, ...args])).rows[0].count);
   const add = async (code: string, g?: string) => {
-    let response = await fetch(`${base}/b/${code}/add${g ? `?guild=${g}` : ""}`, { redirect: "manual" });
+    const path = g ? `/b/${code}/add?guild=${g}` : (await call("GET", `/api/public-bots/${code}`, undefined, "")).body.addUrl;
+    let response = await fetch(new URL(path, base), { redirect: "manual" });
     if (response.status === 200) {
       const html = await response.text();
       const href = /href="([^"]+confirmed=[^"]+)"/.exec(html)![1].replaceAll("&amp;", "&");

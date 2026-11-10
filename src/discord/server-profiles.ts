@@ -401,7 +401,7 @@ export class ServerProfiles {
       const displayName = input.displayName === undefined ? undefined : cleanText(input.displayName, "displayName", current);
       if (displayName !== undefined && displayName !== current) {
         const name = (await sql.query("select name from discord_bots where bot = $1", [bot])).rows[0].name;
-        await publicRename(sql, bot, current ?? name, displayName ?? name);
+        await publicRename(sql, bot, current ?? name, displayName ?? name, true);
       }
       const bio = input.bio === undefined ? undefined : cleanText(input.bio, "bio");
       const avatar = input.avatar === undefined ? undefined : input.avatar === null ? null : parseImage(input.avatar, "avatar");
@@ -433,7 +433,7 @@ export class ServerProfiles {
     await transaction(this.#db, async sql => {
       await lockPublicBot(sql, bot);
       const { rows: [row] } = await sql.query("select d.name, p.display_name from discord_bots d left join bot_profiles p using (bot) where d.bot = $1", [bot]);
-      if (row?.display_name && row.display_name !== row.name) await publicRename(sql, bot, row.display_name, row.name);
+      if (row?.display_name && row.display_name !== row.name) await publicRename(sql, bot, row.display_name, row.name, true);
       await sql.query("delete from bot_profiles where bot = $1", [bot]);
       await queueBotGuilds(sql, bot);
     });

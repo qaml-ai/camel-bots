@@ -241,8 +241,10 @@ export class PgServerCopies implements ServerCopies {
   async choices(owner: string, bot: string, managed: ReadonlyArray<{ id: string; name: string; icon: string | null }>): Promise<CopyChoice[]> {
     const owned = await this.#owned(owner, bot);
     if (!owned) return [];
-    const ready = await this.#ready(bot, owned.app, managed.map(server => server.id));
-    return managed.map(({ id, name, icon }) => ({
+    const { rows: others } = await this.#options.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    const choices = managed.filter(server => !others.some(row => row.guild === server.id));
+    const ready = await this.#ready(bot, owned.app, choices.map(server => server.id));
+    return choices.map(({ id, name, icon }) => ({
       guild: id, name, iconUrl: icon ? `https://cdn.discordapp.com/icons/${id}/${icon}.png?size=256` : null,
       ready: ready.has(id), ...(!ready.has(id) ? { addUrl: this.#addUrl(owned.app, id) } : {}),
     }));
@@ -333,7 +335,8 @@ export class PgServerCopies implements ServerCopies {
         ? this.#options.db.query<{ guild: string }>("select guild from discord_guilds where installed and guild = any($1::text[])", [guilds])
         : this.#options.db.query<{ guild: string }>("select guild from app_guilds where app = $1 and installed and guild = any($2::text[])", [app, guilds]),
     ]);
-    return new Set([...bound, ...rows.map(row => row.guild)]);
+    const { rows: others } = await this.#options.db.query("select guild from bot_public_servers where bot = $1", [bot]);
+    return new Set([...bound, ...rows.map(row => row.guild)].filter(guild => !others.some(row => row.guild === guild)));
   }
 
   async #present(bot: string, app: Snowflake | null, guild: Snowflake): Promise<boolean> {

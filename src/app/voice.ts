@@ -851,7 +851,7 @@ export class VoiceCalls {
       };
       const ignore = [...new Set([...call.ignore, ...options.ignore ?? []])].slice(0, 50);
       if (call.session && ignore.length !== call.ignore.length) await this.#camelRun.updateVoiceSession(call.session, { ignoreUserIds: ignore });
-      await db.query("update voice_calls set options = $3, ignore = $4, updated_at = now() where app = $1 and guild = $2", [app, guild, JSON.stringify(options), JSON.stringify(ignore)]);
+      await db.query("update voice_calls set options = $3, ignore = $4, agent_id = $5, updated_at = now() where app = $1 and guild = $2", [app, guild, JSON.stringify(options), JSON.stringify(ignore), request.realtime?.agent ?? null]);
       return { channel, guild };
     }
     const key = `${app}:${guild}`;

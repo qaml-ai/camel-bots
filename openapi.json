@@ -14708,6 +14708,9 @@
           "code": {
             "type": "string"
           },
+          "addUrl": {
+            "type": "string"
+          },
           "bot": {
             "type": "object",
             "properties": {
@@ -14768,6 +14771,7 @@
         },
         "required": [
           "code",
+          "addUrl",
           "bot"
         ]
       },

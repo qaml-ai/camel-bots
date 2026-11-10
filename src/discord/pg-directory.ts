@@ -102,8 +102,11 @@ export async function bindChannels(sql: Sql, bot: string, guild: Snowflake, chan
 export class PgBotDirectory implements BotDirectory {
   readonly #db: Db;
 
-  constructor(db: Db) {
+  readonly #leaveVoice?: (bot: string, guild: string) => Promise<unknown>;
+
+  constructor(db: Db, leaveVoice?: (bot: string, guild: string) => Promise<unknown>) {
     this.#db = db;
+    this.#leaveVoice = leaveVoice;
   }
 
   async upsertBot(p: BotProfile): Promise<void> {
@@ -272,10 +275,27 @@ export class PgBotDirectory implements BotDirectory {
       if (rowCount) await queueGuilds(sql, [guild]);
     });
     invalidatePublicServers(this.#db, bot);
+    await this.endVoice(bot, guild);
   }
 
-  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1): Promise<void> {
-    await this.#db.query("insert into discord_sent (channel, message, bot, depth) values ($1, $2, $3, $4) on conflict do nothing", [channel, message, bot, depth === 1 ? null : depth]);
+  private async endVoice(bot: string, guild: string) {
+    try { await this.#leaveVoice?.(bot, guild); }
+    catch (error) { console.error(JSON.stringify({ type: "removed_voice_leave_failed", bot, guild, error: String(error) })); }
+  }
+
+  async publicServer(bot: string, guild: Snowflake): Promise<boolean> {
+    return !!(await this.#db.query("select 1 from bot_public_servers where bot = $1 and guild = $2", [bot, guild])).rowCount;
+  }
+
+  async recordSent(bot: string, channel: Snowflake, message: Snowflake, depth = 1, originGuild?: Snowflake | null): Promise<void> {
+    await this.#db.query(`insert into discord_sent (channel, message, bot, depth, origin_guild) values ($1, $2, $3, $4,
+      case when $6 then (select origin_guild from discord_sent where bot = $3 and channel = $1 order by sent_at desc, message desc limit 1) else $5::text end)
+      on conflict do nothing`, [channel, message, bot, depth === 1 ? null : depth, originGuild ?? null, originGuild === undefined]);
+  }
+
+  async sentOrigin(bot: string, channel: Snowflake, message?: Snowflake): Promise<Snowflake | null> {
+    const { rows: [row] } = await this.#db.query("select origin_guild from discord_sent where bot = $1 and channel = $2 and ($3::text is null or message = $3) order by sent_at desc, message desc limit 1", [bot, channel, message ?? null]);
+    return row?.origin_guild ?? null;
   }
 
   async sent(channel: Snowflake, message: Snowflake): Promise<{ bot: string; depth: number } | null> {
@@ -451,6 +471,10 @@ export class PgBotDirectory implements BotDirectory {
       await sql.query("delete from discord_bindings where guild = $1 and bot in (select bot from bot_public_servers where guild = $1)", [guild]);
       await sql.query("delete from bot_public_servers where guild = $1", [guild]);
     });
+    if (left) {
+      const { rows } = await this.#db.query("select v.bot from voice_calls v join discord_bots d on d.bot = v.bot where v.guild = $1 and d.app is null", [guild]);
+      await Promise.all(rows.map(row => this.endVoice(row.bot, guild)));
+    }
     invalidatePublicServers(this.#db);
     await forgetApplied(this.#db, guild);
   }

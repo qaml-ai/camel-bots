@@ -127,7 +127,7 @@ function BotCard({ data, onReport }: { data: PublicBot; onReport: () => void }) 
 
       <div className="mt-6 grid w-full gap-2">
         <Button asChild variant="blurple" className={wide}>
-          <a href={`/b/${encodeURIComponent(data.code)}/add`}>{t("Add to server")}</a>
+          <a href={data.addUrl}>{t("Add to server")}</a>
         </Button>
         <p className="text-[13px] text-muted-foreground">{t("You need Manage Server. Discord's screen says camelBot, the app {name} runs in. Then you pick a channel.", { name: bot.name })}</p>
       </div>

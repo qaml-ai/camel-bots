@@ -4341,6 +4341,7 @@ export interface components {
         };
         PublicBot: {
             code: string;
+            addUrl: string;
             bot: {
                 name: string;
                 avatarEmoji: string | null;

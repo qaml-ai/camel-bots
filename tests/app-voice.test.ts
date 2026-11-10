@@ -1309,3 +1309,28 @@ test("round 3: team blocks stop automatic voice and removal ends the live sessio
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
 });
+
+test("round 4: manager removals and guild removal end live voice sessions", { skip, timeout: 90_000 }, async t => {
+  for (const mode of ["unbindBot", "Bots.unbind", "guildRemoved"]) await t.test(mode, async () => {
+    const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
+    const session = (await w.calls())[0].session;
+    const admin = { directory: w.b.directory, registrar: { syncGuild: async () => null } };
+    if (mode === "unbindBot") {
+      const { unbindBot } = await import("../src/discord/admin.ts");
+      await unbindBot(admin as never, "mochi", GUILD);
+    } else if (mode === "Bots.unbind") {
+      const { Bots } = await import("../src/api/bots.ts");
+      await new Bots({ db: w.b.db, admin } as never).unbind("mochi", GUILD, CHANNEL);
+    } else await w.b.directory.guildRemoved(GUILD, true);
+    assert.deepEqual(await w.calls(), []);
+    assert.ok(w.camelRun.calls.some(call => call.method === "DELETE" && call.path === `/v1/voice/sessions/${session}`));
+  });
+});
+
+test("round 4: joining an existing voice call records the requested agent", { skip, timeout: 60_000 }, async () => {
+  const w = await world({ voice: true }); await w.release("mochi"); await w.join("mochi");
+  const response = await fetch(`${w.a.url}/internal/voice`, { method: "POST", headers: { "content-type": "application/json", "x-camel-internal": "test-secret" },
+    body: JSON.stringify({ op: "join", bot: "mochi", app: APP, guild: GUILD, channel: LOUNGE, name: "mochi", subject: "owner", realtime: { agent: "voice-agent" } }) });
+  assert.equal(response.status, 200); assert.equal((await response.json()).ok, true);
+  assert.equal((await w.a.db.query("select agent_id from voice_calls")).rows[0].agent_id, "voice-agent");
+});
