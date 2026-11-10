@@ -648,11 +648,19 @@ Create tables in `manifest.migrations` (SQL strings, oldest first), not in handl
 Never add `storage: "server"` to a bot that already has data, or to a template bot: its data would stay behind in the shared database. `preview_data` takes `server` to read one server's database.
 
 ## Pages
-<!-- index: pages: before a bot's web page: stats, tables, buttons, forms -->
+<!-- index: pages: before a bot's web page: tables, search, row windows, buttons -->
 A page is `ui/<id>.tsx` (`ui/index.tsx` first): only `@camel/ui` imports and `export default (<Page>…</Page>)`.
-Components: Page, Section, Text, Stat, Table, List, Chart, Form+Field, Button, Tabs+Tab, Image, Settings.
+Components: Page, Section, Text, Stat, Table, List, Chart, Form+Field, Button, Tabs+Tab, Image, Settings, Person, Tag, DiscordLink, Window.
 Values are literals, `config.KEY`, `bot.data("name", args)` and its fields, or the row in `(row) => …` under List or Table. No other code: no variables, operators, conditions or `.map`; compute in the data handler and format with `format`.
 Handlers: `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: { … } }`. `call` is trusted (`call.user`, `call.guild`, `call.rights`); filter every row by `call.guild.id`, and treat `args` as untrusted.
 `access`: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the server). A member method changes only `call.user.id`'s rows.
 Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make the changes and run once per click. A result is 64,000 characters at most.
+People, labels, links: `<Person name avatar detail time>`, `<Tag text tone>` (tone is default, muted, success, warning or danger; return it from the data handler), `<DiscordLink channel message label>` or `user`. Write `name={row.channel_name}` in place of `label` for a #mention. A page can't hold a web address. Table columns take `avatar`, `tag`, `channel`, `message`, each naming a row field.
+A List row that starts with `<Person>` is drawn like a Discord message: `time` on the Person, `<Text quote>` for their words, small Texts and links (they share a line), a `<Tag>`, then Buttons.
+Big lists: on Table or List write `paged`, `search="hint"`, `filters={[{ name, label, choices }]}`, `limit={10}` and read `of={bot.data("x").rows}`. The handler gets `q`, `page` (from 1), `limit` and each filter's name in `args` (optional in `input`). It checks `page` and `limit` are whole numbers, clamps `limit` to 200, and returns `{ rows, total }`. Send short rows.
+One row's details: `<Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>` as a child of Page, opened with `opens="member"` on a Table or List. A `<Person>` or `<Text title>` first is its head. Buttons last are its footer. Only inside a Window may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. A Table row has room for two Buttons; the rest go in its Window.
+Asking first: `confirm="…"` on a Button opens a window. Inside the Button put `<Text title>Ban {row.name}?</Text>`, a `<Text>` for a sentence from the handler, and `<Field>`s for a reason or a choice (a select). `when={row.x}` hides a Field. Fields reach the method beside `args`.
+Saying no: `call.refuse("You need Ban Members")` stops the handler, undoes its writes, and shows those words (plain text, 200 characters) to whoever pressed. Check first, act after. Anything else thrown is a crash.
+`when={value}` hides a part while the value is false, 0, empty or missing. It is for looks: the handler still checks. `<Section tone="danger" title="…">` is a red notice box for Text and Buttons (`warning` is amber). `order={10}` on Page sorts a bot's pages.
+A small label over a value: `<Section title="Joined" fact>` holding one Text, Tag, DiscordLink or Person. Facts that follow each other share a row. A fact that is a sentence goes in `<Section columns={1}>`.
 A bot without `ui/` gets a page of its Settings. After saving, check the page with preview_ui (as owner, then member), fix what it shows, and tell the person it's on the bot's page on bots.camelai.com and in its servers' Server settings for their admins.
