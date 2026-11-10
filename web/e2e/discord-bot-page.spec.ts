@@ -699,8 +699,12 @@ const followInvite = async (page: Page, context: BrowserContext) => {
   await context.route("https://discord.com/**", (route) => route.fulfill({ body: "Discord" }));
   await page.getByRole("tab", { name: "Settings" }).click();
   await expect(page.getByText("After you add it, come back to this tab.")).toBeVisible();
+  // "Let people use" names the link for its app (#738) and shows it without its https://; it still goes to Discord's
+  // add screen.
+  const invite = page.getByRole("link", { name: "Nimbus's link" });
+  await expect(invite).toHaveAttribute("href", /^https:\/\/discord\.com\/oauth2\/authorize/);
   const popup = context.waitForEvent("page");
-  await page.getByRole("link", { name: /^https:\/\/discord\.com\/oauth2\/authorize/ }).first().click();
+  await invite.click();
   await (await popup).close();
 };
 
@@ -784,6 +788,37 @@ test("Add to Discord on an own app: a server added any way moves on, and Discord
   const moved = await appGuildsCalls(page);
   await page.clock.fastForward(60_000);
   expect(await appGuildsCalls(page)).toBe(moved);
+});
+
+test("Add to Discord on an own app: once it stops asking, the wait says Check again instead of spinning, and that finds the server", async ({ page, context }) => {
+  await page.clock.install();
+  await context.route("https://discord.com/**", (route) => route.fulfill({ body: "Discord" }));
+  await page.goto("/bots/bot_nimbus?mock=problems&fast&pick=1");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Server" }).click();
+  await page.getByRole("option", { name: /Cozy Corner/ }).click();
+  // Long enough that the asking from when it opened is over: it counts from the click.
+  await page.clock.fastForward("04:00");
+  const popup = context.waitForEvent("page");
+  await dialog.getByRole("button", { name: /^Add .+ to Cozy Corner$/ }).click();
+  await (await popup).close();
+  const waiting = dialog.getByText(/^Waiting\s+for\s+.+\s+to\s+join…/);
+  await expect(waiting).toBeVisible();
+  await page.clock.fastForward("04:00");
+  await expect(waiting).toBeVisible();
+
+  // Nothing joined for a few minutes: it stops asking, and says so.
+  await page.clock.fastForward("01:01");
+  await expect(waiting).toHaveCount(0);
+  await expect(dialog.getByText("Approved it in Discord?")).toBeVisible();
+  const stopped = await appGuildsCalls(page);
+  await page.clock.fastForward(60_000);
+  expect(await appGuildsCalls(page)).toBe(stopped);
+
+  // Approved since: Check again asks, and it moves on to the channel.
+  await appJoins(page, "bot_nimbus", COZY);
+  await dialog.getByRole("button", { name: "Check again" }).click();
+  await expect(dialog.getByRole("combobox", { name: "Channel" })).toBeVisible();
 });
 
 test("All channels: one of two cards in Add to a channel, picked after a warning of what it reads and costs, then one row for the server", async ({ page }) => {
