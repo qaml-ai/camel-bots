@@ -21,7 +21,9 @@ export const ui = {
   rows: { access: "member", async run(_, ctx) { return ctx.sql.query("select v from notes"); } },
   secret: { async run() { return "secret"; } },
   admin: { access: "guildAdmin", async run() { return "admin"; } },
-  sneaky: { async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('bad')"); } }
+  sneaky: { async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('bad')"); } },
+  people: { access: "member", input: { type: "object", properties: { q: { type: "string" }, page: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 100 }, role: { type: "string" } } },
+   async run(args) { return { rows: [{ member: "300000000000000002", asked: args }], ...(args.q ? {} : { total: 41 }) }; } }
  },
  methods: {
   add: { access: "guildAdmin", async run(_, ctx, call) { await ctx.sql.exec("create table if not exists notes(id integer primary key, v text)"); await ctx.sql.exec("insert into notes(v) values (?)", call.rights); return call; } },
@@ -78,6 +80,32 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.match((await read("sneaky")).value[0].error.message, /data handlers only read/);
   assert.equal((await read("rows")).value[0].value.length, 1);
   assert.match((await read("big")).value[0].error.message, /at most 64000/);
+  // A numbered list: its search text, page, rows a page and filter are plain args of its fetch. They reach the
+  // handler as sent and its answer comes back whole: { rows, total }, or { rows } from a handler that does not count.
+  const Q = "zebra-search-5521", ROLE = "night-shift-88";
+  const list = async (args: object) => (await request("/data", { ...scope, fetches: [{ name: "people", args }] })).value[0];
+  const said: string[] = [];
+  const spies = (["log", "info", "warn", "error", "debug"] as const).map(level => t.mock.method(console, level, (...parts: unknown[]) => { said.push(parts.map(String).join(" ")); }));
+  try {
+    const asked = { q: Q, page: 2, limit: 25, role: ROLE };
+    assert.deepEqual(await list(asked), { ok: true, value: { rows: [{ member: M, asked }] } });
+    assert.deepEqual(await list({ page: 1, limit: 10 }), { ok: true, value: { rows: [{ member: M, asked: { page: 1, limit: 10 } }], total: 41 } });
+    // What the handler's `input` does not take is refused before the handler runs. The owner is told which arg.
+    for (const [args, problem] of [[{ q: 7 }, "$.q: expected text"], [{ page: "2" }, "$.page: expected a finite integer"], [{ page: 1.5 }, "$.page: expected a finite integer"],
+      [{ page: 0 }, "$.page: use at least 1"], [{ limit: 500 }, "$.limit: use at most 100"], [{ q: Q, sort: ROLE }, "$.sort: no such field"]] as const) {
+      assert.deepEqual(await list(args), { ok: false, error: { status: 400, code: "request", message: `The data's args: ${problem}` } }, JSON.stringify(args));
+    }
+  } finally { for (const spy of spies) spy.mock.restore(); }
+  // The whole way through a node, no log line holds the search text or the filter's value: the page call's line says
+  // which handler, as whom and how it ended. Nothing kept in Postgres holds them either.
+  assert.deepEqual(said.filter(line => line.includes(Q) || line.includes(ROLE)), []);
+  assert.deepEqual(said.filter(line => line.includes('"type":"page_call"')).map(line => JSON.parse(line)).map(line => [line.method, line.rights, line.outcome]),
+    [...Array.from({ length: 2 }, () => ["people", "owner", "ok"]), ...Array.from({ length: 6 }, () => ["people", "owner", "request"])]);
+  const { rows: [kept] } = await node.db.query(`select
+    (select count(*)::int from bot_events e where e::text ~ $1) as events,
+    (select count(*)::int from bot_event_payloads p where p::text ~ $1) as payloads,
+    (select count(*)::int from bot_logs l where l::text ~ $1) as logs`, [`${Q}|${ROLE}`]);
+  assert.deepEqual(kept, { events: 0, payloads: 0, logs: 0 });
   assert.equal((await call("stale-call-1", "add", { version: version + 1 })).status, 409);
   who = M; manager = true;
   assert.equal((await call("manager-add-1")).value.result.rights, "manager");
@@ -91,6 +119,9 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await call("member-add-1")).status, 403);
   assert.equal((await call("member-join-1", "join")).status, 200);
   assert.equal((await read("secret")).value[0].error.status, 403);
+  // A member's list fetch is theirs to make. What `input` refuses is the general line for them: the reason is the owner's.
+  assert.deepEqual((await list({ q: Q, page: 3, limit: 25 })).value, { rows: [{ member: M, asked: { q: Q, page: 3, limit: 25 } }] });
+  assert.deepEqual(await list({ page: "2" }), { ok: false, error: { status: 400, code: "request", message: "Couldn't load this. Try again" } });
   member = false;
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = Infinity;
