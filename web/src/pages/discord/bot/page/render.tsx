@@ -11,7 +11,7 @@ import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, PlainRow, rowParts, rowShape, shapeClasses, type RowShape } from "./message";
+import { FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, type RowShape } from "./message";
 import { useShown } from "./shown";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
@@ -290,8 +290,8 @@ const toneOfSection = (node: PageNode, props: Record<string, unknown>) => (node.
 /** How many tiles go across when the page has the room: what the section asked for, else what divides them evenly. */
 const tilesAcross = (count: number, asked?: 2 | 3) => asked ?? (count <= 2 ? 2 : count % 3 === 0 && count % 4 !== 0 ? 3 : 4);
 
-/** What a run of parts in a block is: a message (written as one, 13.5), or one part that shows. */
-type Piece = { message: PageNode[] } | { one: PageNode };
+/** What a run of parts in a block is: a message (written as one, 13.5), or one part that shows. `at`: where it was written, its key. */
+type Piece = { message: PageNode[]; at: number } | { one: PageNode; at: number };
 
 /**
  * A node's children, in order, without those `when` hides (spec 7.2). Parts that follow each other gather: Stats into
@@ -307,15 +307,17 @@ function Blocks({ nodes, scope, across, one }: { nodes: readonly PageNode[]; sco
     const length = messageLength(nodes, i);
     if (length) {
       const parts = nodes.slice(i, i + length).filter(part => shown.has(part));
-      if (parts[0]?.t === "Person") pieces.push({ message: parts });
-      else for (const part of parts) pieces.push({ one: part });
+      if (parts[0]?.t === "Person") pieces.push({ message: parts, at: i });
+      else for (const part of parts) pieces.push({ one: part, at: nodes.indexOf(part) });
       i += length - 1;
-    } else if (shown.has(nodes[i]!)) pieces.push({ one: nodes[i]! });
+    } else if (shown.has(nodes[i]!)) pieces.push({ one: nodes[i]!, at: i });
   }
+  // Keys are where a part was written, so one that appears or hides never moves its neighbours' state.
+  const key = (node: PageNode) => nodes.indexOf(node);
   const out: ReactNode[] = [];
   for (let i = 0; i < pieces.length; i++) {
     const piece = pieces[i]!;
-    if ("message" in piece) { out.push(<MessageBlock key={i} parts={piece.message} row={scope?.row} draw={draw} />); continue; }
+    if ("message" in piece) { out.push(<MessageBlock key={piece.at} parts={piece.message} row={scope?.row} draw={draw} />); continue; }
     const node = piece.one;
     const run = (same: (next: PageNode) => boolean) => {
       let end = i;
@@ -324,10 +326,11 @@ function Blocks({ nodes, scope, across, one }: { nodes: readonly PageNode[]; sco
       i = end - 1;
       return parts;
     };
-    if (node.t === "Stat") { const stats = run(next => next.t === "Stat"); out.push(<TilesRow key={i} stats={stats} scope={scope} across={across} />); continue; }
-    if (node.t === "Button") { const buttons = run(next => next.t === "Button"); out.push(<div key={i} className="dash-btns">{buttons.map(draw)}</div>); continue; }
-    if (isFact(node)) { const facts = run(isFact); out.push(<FactsRow key={i} facts={facts} scope={scope} one={one} />); continue; }
-    out.push(draw(node, i));
+    const at = piece.at;
+    if (node.t === "Stat") { const stats = run(next => next.t === "Stat"); out.push(<TilesRow key={at} stats={stats} keys={stats.map(key)} scope={scope} across={across} />); continue; }
+    if (node.t === "Button") { const buttons = run(next => next.t === "Button"); out.push(<div key={at} className="dash-btns">{buttons.map(button => draw(button, key(button)))}</div>); continue; }
+    if (isFact(node)) { const facts = run(isFact); out.push(<FactsRow key={at} facts={facts} keys={facts.map(key)} scope={scope} one={one} />); continue; }
+    out.push(draw(node, at));
   }
   // An info box shown by `when` says so once when it appears, politely, and never takes the focus (spec 7.6).
   for (const node of nodes) if (node.t === "Section" && node.p?.tone !== undefined && node.p?.when !== undefined) out.push(<LiveTitle key={`live-${nodes.indexOf(node)}`} node={node} shown={shown.has(node)} />);
@@ -346,14 +349,14 @@ function LiveTitle({ node, shown }: { node: PageNode; shown: boolean }) {
  * the row, as tall as a tile, with one Retry that asks again for every failed fetch of the row; the bot's words once
  * when every tile was refused with the same ones. While it asks again the tiles show their loading shape.
  */
-function TilesRow({ stats, scope, across }: { stats: PageNode[]; scope: Scope; across?: 2 | 3 }) {
+function TilesRow({ stats, keys, scope, across }: { stats: PageNode[]; keys: number[]; scope: Scope; across?: 2 | 3 }) {
   const count = stats.length, n = tilesAcross(count, across);
   // One or two tiles would each stretch across half the page, so they keep the width of three across. A section
   // that asks for two across and holds one or two tiles means the same thing: it has no third to give room to.
   const className = cn("dash-stats", n > 2 && `dash-stats-${n}`, n === 2 && count <= 2 && "dash-stats-few");
   const all = useAllFailed(stats);
   if (all) return <div className={className}><RowFailed {...all} tall /></div>;
-  return <div className={className}>{stats.map((stat, k) => <NodeView key={k} node={stat} scope={scope} />)}</div>;
+  return <div className={className}>{stats.map((stat, k) => <NodeView key={keys[k]} node={stat} scope={scope} />)}</div>;
 }
 
 /**
@@ -388,10 +391,10 @@ function RowFailed({ error, retry, tall }: { error: Failure; retry: () => void; 
  * Facts that follow each other (spec 7.7): one row that wraps, each at least 140px; in a `<Section columns={1}>` each
  * its own row. When every fact in the row failed, one message for them all.
  */
-function FactsRow({ facts, scope, one }: { facts: PageNode[]; scope: Scope; one?: boolean }) {
+function FactsRow({ facts, keys, scope, one }: { facts: PageNode[]; keys: number[]; scope: Scope; one?: boolean }) {
   const all = useAllFailed(facts);
   if (all) return <RowFailed {...all} />;
-  return <dl className={cn("dash-facts", one && "is-one")}><FactsContext.Provider value={true}>{facts.map((fact, k) => <NodeView key={k} node={fact} scope={scope} />)}</FactsContext.Provider></dl>;
+  return <dl className={cn("dash-facts", one && "is-one")}><FactsContext.Provider value={true}>{facts.map((fact, k) => <NodeView key={keys[k]} node={fact} scope={scope} />)}</FactsContext.Provider></dl>;
 }
 
 /**
@@ -437,6 +440,7 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   const columns = props.columns === 2 || props.columns === 3 ? props.columns : undefined;
   const one = props.columns === 1;
   const kids = kidsOf(node);
+  const shown = new Set(useShown(kids, scope?.row));
   const tone = toneOfSection(node, props);
   if (tone && place !== "row") return <InfoBox node={node} tone={tone} title={title} description={description} scope={scope} />;
   // Inside a list row or a table cell: a small heading over its lines, which follow a row's rules.
@@ -447,10 +451,13 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   </section>;
   const rides = Boolean(title) && ridesTitle(kids);
   const rest = rides ? kids.slice(1) : kids;
-  const ride = rides ? <span className="dash-head-act"><NodeView node={kids[0]!} scope={scope} /></span> : null;
+  // The button that rides the title keeps its `when`.
+  const ride = rides && shown.has(kids[0]!) ? <span className="dash-head-act"><NodeView node={kids[0]!} scope={scope} /></span> : null;
+  /** A columns Section's parts, each in its cell: those that show, keyed where they were written. */
+  const cells = (parts: readonly PageNode[]) => parts.map(kid => (shown.has(kid) ? <NodeView key={kids.indexOf(kid)} node={kid} scope={scope} /> : null));
   // In a row's window: a titled Section is a heading over its parts, never a card in a card.
   if (place === "window") {
-    if (!title && !description) return <div className={cn("dash-win-stack", columns && `dash-cols dash-cols-${columns}`)}>{columns ? rest.map((kid, k) => <NodeView key={k} node={kid} scope={scope} />) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
+    if (!title && !description) return <div className={cn("dash-win-stack", columns && `dash-cols dash-cols-${columns}`)}>{columns ? cells(rest) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
     return <section className="dash-win-section" aria-label={title}>
       <div className="dash-win-section-head">
         {title ? <h3 className="dash-win-section-title">{title}</h3> : null}
@@ -484,7 +491,7 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
       {description ? <p className="dash-card-note">{description}</p> : null}
     </div> : null}
     {columns && !tiles
-      ? <div className={`dash-cols dash-cols-${columns}`}>{kids.map((kid, index) => <NodeView key={index} node={kid} scope={scope} />)}</div>
+      ? <div className={`dash-cols dash-cols-${columns}`}>{cells(kids)}</div>
       : <Blocks nodes={kids} scope={scope} across={columns} one={one} />}
   </section>;
 }
@@ -499,7 +506,7 @@ function WindowSubsections({ children }: { children: ReactNode }) {
 /** A row's parts by the row's rules (message.tsx), without those `when` hides. */
 function RowFlow({ parts, scope }: { parts: readonly PageNode[]; scope: Scope }) {
   const shown = useShown(parts, scope?.row);
-  return <Flow parts={shown} row={scope?.row} draw={(part, key) => <NodeView key={key} node={part} scope={scope} />} />;
+  return <Flow parts={shown} written={parts} row={scope?.row} draw={(part, key) => <NodeView key={key} node={part} scope={scope} />} />;
 }
 
 /**
@@ -517,9 +524,9 @@ function InfoBox({ node, tone, title, description, scope }: { node: PageNode; to
     <div className="dash-info-text">
       {title ? <h3 className="dash-info-title">{title}</h3> : null}
       {description ? <p>{description}</p> : null}
-      <PlaceContext.Provider value="info">{words.map((part, k) => <NodeView key={k} node={part} scope={scope} />)}</PlaceContext.Provider>
+      <PlaceContext.Provider value="info">{words.map(part => <NodeView key={kidsOf(node).indexOf(part)} node={part} scope={scope} />)}</PlaceContext.Provider>
     </div>
-    {buttons.length ? <div className="dash-info-acts"><PlaceContext.Provider value="info">{buttons.map((part, k) => <NodeView key={k} node={part} scope={scope} />)}</PlaceContext.Provider></div> : null}
+    {buttons.length ? <div className="dash-info-acts"><PlaceContext.Provider value="info">{buttons.map(part => <NodeView key={kidsOf(node).indexOf(part)} node={part} scope={scope} />)}</PlaceContext.Provider></div> : null}
   </section>;
 }
 
@@ -667,6 +674,8 @@ function useRowPress(opens: string | null, row: unknown) {
   const windows = useWindows();
   if (!opens) return undefined;
   return (event: MouseEvent<HTMLElement>) => {
+    // A press inside a window opened from the row (a confirm, a note) reaches the row through React's portal: not ours.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     const target = event.target as Element;
     const own = target.closest("a, button, input, select, textarea, label, [role=switch], [role=combobox], [role=radio]");
     if (own && !own.classList.contains("dash-open")) return;
@@ -707,6 +716,8 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
 function TableRow({ node, row, index, columns, numbered, opens, go, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; go: boolean; locale: string }) {
   const { t } = usePageHost();
   const press = useRowPress(opens, row);
+  // The actions column's template keeps its `when` (`(row) => <Button when={row.can_ban} />`).
+  const acts = useShown(node.row ? [node.row] : [], row).length > 0;
   return <tr role="row" className={cn(opens && "is-opens")} onClick={press}>
     {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
     {columns.map((column, at) => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col") || undefined}>
@@ -714,7 +725,7 @@ function TableRow({ node, row, index, columns, numbered, opens, go, locale }: { 
       {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} /></button>
         : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
     </td>)}
-    {node.row ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td> : null}
+    {node.row ? <td role="cell" className="dash-table-act">{acts ? <PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider> : null}</td> : null}
     {go ? <td role="cell" className="dash-table-go" aria-hidden="true"><ChevronRight /></td> : null}
   </tr>;
 }
@@ -741,9 +752,9 @@ function RowItem({ template, row, shape, opens }: { template?: PageNode; row: un
   const opener = opens ? { opens: true as const } : undefined;
   return <li className={cn("dash-item", message && "dash-msg", opens && "is-opens", !shown.some(isQuote) && "is-short")} onClick={press}>
     {!template ? null
-      : titled ? <NodeView node={template} scope={scope} />
-        : message ? <MessageRow parts={shown} row={row} shape={shape} draw={draw} opener={opener} />
-          : <PlainRow parts={shown} row={row} shape={shape} draw={draw} opener={opener} />}
+      : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{opens ? <OpenHidden /> : null}</> : null)
+        : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} />
+          : <PlainRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} />}
   </li>;
 }
 
@@ -887,7 +898,7 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
   const body = refused !== null
     ? <div role="alert" className="dash-refuse dash-window-refused"><CircleAlert aria-hidden="true" /><div className="dash-refuse-text"><p>{refused}</p></div></div>
     : <PlaceContext.Provider value="window"><Blocks nodes={layout.body} scope={scope} /></PlaceContext.Provider>;
-  const footer = <PlaceContext.Provider value="foot">{foot.map((button, k) => <NodeView key={k} node={button} scope={scope} />)}</PlaceContext.Provider>;
+  const footer = <PlaceContext.Provider value="foot">{foot.map(button => <NodeView key={layout.foot.indexOf(button)} node={button} scope={scope} />)}</PlaceContext.Provider>;
   return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} onClose={onClose} />;
 }
 

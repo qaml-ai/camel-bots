@@ -97,6 +97,8 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
       <DialogPrimitive.Content ref={box} aria-describedby={undefined} tabIndex={-1}
         className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
+        // Escape in a search box with words in it empties the box (controls.tsx); the window stays.
+        onEscapeKeyDown={event => { const at = event.target; if (at instanceof HTMLInputElement && at.type === "search" && at.value) event.preventDefault(); }}
         onCloseAutoFocus={event => {
           if (!from?.isConnected) return;
           event.preventDefault();

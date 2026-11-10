@@ -1879,11 +1879,12 @@
     .dash-window .dash-btn { min-height: 40px; }
   }
   .dash-window-x { top: 12px; right: 12px; }
-  /* One dim, however many windows: on a computer the row's window is hidden while a confirm is over it, and the
-     confirm adds no second dim. A phone keeps the window (it is the whole screen) and the confirm dims it. */
+  /* One dim, however many windows: on a computer the row's window is not seen while a confirm is over it, and the
+     confirm adds no second dim. It is see-through, not hidden, so focus can go back into it as the confirm closes. A
+     phone keeps the window (it is the whole screen) and the confirm dims it. */
   @media (min-width: 560px) {
     .dash-dim.is-stacked { background: transparent; }
-    body:has(.dash-modal) .dash-window { visibility: hidden; }
+    body:has(.dash-modal) .dash-window { opacity: 0; }
   }
   /* A phone: the whole screen, the app's phone header with the back arrow at the top, no cross, the footer above the
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */

@@ -128,33 +128,35 @@ function Quote({ node, row, whole }: { node: PageNode; row?: unknown; whole?: bo
  * A row's or a message's parts under the name, in the order written: a quote as a quote, small parts as one " · " line,
  * Buttons that follow each other on one line, anything else as it always is.
  */
-export function Flow({ parts, row, draw, whole, buttons = true }: { parts: readonly PageNode[]; row?: unknown; draw: Draw; whole?: boolean; buttons?: boolean }) {
+export function Flow({ parts, written = parts, row, draw, whole, buttons = true }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; draw: Draw; whole?: boolean; buttons?: boolean }) {
+  // Keys are where a part was written, so one that `when` shows or hides never moves its neighbours' state.
+  const key = (node: PageNode) => written.indexOf(node);
   const out: ReactNode[] = [];
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]!;
-    if (isQuote(part)) { out.push(<Quote key={i} node={part} row={row} whole={whole} />); continue; }
+    if (isQuote(part)) { out.push(<Quote key={key(part)} node={part} row={row} whole={whole} />); continue; }
     if (isSmall(part)) {
       let end = i;
       while (parts[end] && isSmall(parts[end]!)) end++;
-      out.push(<MetaLine key={i} parts={parts.slice(i, end)} row={row} />);
+      out.push(<MetaLine key={key(part)} parts={parts.slice(i, end)} row={row} />);
       i = end - 1;
       continue;
     }
     if (isFact(part)) {
       let end = i;
       while (parts[end] && isFact(parts[end]!)) end++;
-      out.push(<dl key={i} className="dash-facts"><FactsContext.Provider value={true}>{parts.slice(i, end).map((fact, k) => <Fragment key={k}>{draw(fact, k)}</Fragment>)}</FactsContext.Provider></dl>);
+      out.push(<dl key={key(part)} className="dash-facts"><FactsContext.Provider value={true}>{parts.slice(i, end).map(fact => <Fragment key={key(fact)}>{draw(fact, key(fact))}</Fragment>)}</FactsContext.Provider></dl>);
       i = end - 1;
       continue;
     }
     if (part.t === "Button" && buttons) {
       let end = i;
       while (parts[end]?.t === "Button") end++;
-      out.push(<div key={i} className="dash-btns">{parts.slice(i, end).map((button, k) => <Fragment key={k}>{draw(button, k)}</Fragment>)}</div>);
+      out.push(<div key={key(part)} className="dash-btns">{parts.slice(i, end).map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div>);
       i = end - 1;
       continue;
     }
-    out.push(<Fragment key={i}>{draw(part, i)}</Fragment>);
+    out.push(<Fragment key={key(part)}>{draw(part, key(part))}</Fragment>);
   }
   return <>{out}</>;
 }
@@ -188,7 +190,8 @@ function Picture({ person, row }: { person: PageNode; row?: unknown }) {
  * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons
  * go to their own cells; on a row that opens a window, the whole row is the target and the name is its button.
  */
-export function MessageRow({ parts, row, shape, draw, opener }: { parts: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+export function MessageRow({ parts, written = parts, row, shape, draw, opener }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+  const key = (node: PageNode) => written.indexOf(node);
   const person = parts[0]!;
   const tags = parts.filter(part => part.t === "Tag");
   const buttons = parts.filter(part => part.t === "Button");
@@ -197,10 +200,10 @@ export function MessageRow({ parts, row, shape, draw, opener }: { parts: readonl
     <Picture person={person} row={row} />
     <div className="dash-msg-body">
       <Head person={person} row={row} opener={opener} />
-      <Flow parts={rest} row={row} draw={draw} />
+      <Flow parts={rest} written={written} row={row} draw={draw} />
     </div>
-    {shape.tag ? <div className="dash-msg-tag">{tags.map((tag, index) => <Fragment key={index}>{draw(tag, index)}</Fragment>)}</div> : null}
-    {shape.acts ? <div className="dash-msg-acts">{buttons.map((button, index) => <Fragment key={index}>{draw(button, index)}</Fragment>)}</div> : null}
+    {shape.tag ? <div className="dash-msg-tag">{tags.map(tag => <Fragment key={key(tag)}>{draw(tag, key(tag))}</Fragment>)}</div> : null}
+    {shape.acts ? <div className="dash-msg-acts">{buttons.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null}
     {shape.go ? <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span> : null}
   </>;
 }
@@ -210,24 +213,25 @@ export function MessageRow({ parts, row, shape, draw, opener }: { parts: readonl
  * follow each other on one line, a Tag at the right end of the first line. On a row that opens a window, its first
  * part is the button that opens it.
  */
-export function PlainRow({ parts, row, shape, draw, opener }: { parts: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+export function PlainRow({ parts, written = parts, row, shape, draw, opener }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+  const key = (node: PageNode) => written.indexOf(node);
   const tags = parts.filter(part => part.t === "Tag");
   // A row with neither: its parts as they always stood, with the two "follow each other" rules.
-  if (!tags.length && !opener) return <div className="dash-row"><Flow parts={parts} row={row} draw={draw} /></div>;
+  if (!tags.length && !opener) return <div className="dash-row"><Flow parts={parts} written={written} row={row} draw={draw} /></div>;
   const rest = parts.filter(part => part.t !== "Tag");
   const [first, ...after] = rest;
   const words = opener && first?.t === "Text" && !isQuote(first);
   const lead = !first ? null : words ? <OpenLead node={first} row={row} /> : <>
-    {isSmall(first) || isQuote(first) ? <Flow parts={[first]} row={row} draw={draw} /> : draw(first, 0)}
+    {isSmall(first) || isQuote(first) ? <Flow parts={[first]} written={written} row={row} draw={draw} /> : draw(first, key(first))}
     {opener ? <OpenHidden /> : null}
   </>;
   return <>
     <div className="dash-row-body">
       {first || tags.length ? <div className="dash-row-first">
         <div className="dash-row-lead">{lead}</div>
-        {tags.length ? <div className="dash-row-tags">{tags.map((tag, index) => <Fragment key={index}>{draw(tag, index)}</Fragment>)}</div> : null}
+        {tags.length ? <div className="dash-row-tags">{tags.map(tag => <Fragment key={key(tag)}>{draw(tag, key(tag))}</Fragment>)}</div> : null}
       </div> : null}
-      <Flow parts={after} row={row} draw={draw} />
+      <Flow parts={after} written={written} row={row} draw={draw} />
     </div>
     {shape.go ? <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span> : null}
   </>;
@@ -240,8 +244,8 @@ function OpenLead({ node, row }: { node: PageNode; row?: unknown }) {
   const p = ready ? resolveProps(node, at) : {};
   return <button type="button" className={cn("dash-open dash-open-lead", p.size === "sm" && "is-sm", p.tone === "muted" && "is-muted")}>{ready ? textOf(node, at, locale) : "…"}</button>;
 }
-/** For a row whose first part cannot be a button (a link, a tile): a button for the keyboard only. */
-function OpenHidden() {
+/** For a row whose first part cannot be a button (a link, a tile, a titled Section): a button for the keyboard only. */
+export function OpenHidden() {
   const { t } = usePageHost();
   return <button type="button" className="dash-open sr-only">{t("Open")}</button>;
 }

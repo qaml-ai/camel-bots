@@ -125,6 +125,15 @@ describe("a Button's window (kit 2)", () => {
     expect(mayBeCells(six)).toBe(false);
     expect(mayBeCells(fieldsOf(ban, { row }).find(f => f.name === "length")!)).toBe(true);
   });
+  it("waits for what a field's default reads, then opens with it", () => {
+    const fromData: PageNode = { t: "Button", p: { action: lit("act"), label: lit("Rename"), confirm: lit("New name.") }, c: [
+      { t: "Field", p: { name: lit("name"), label: lit("Name"), type: lit("text"), default: { data: 0, path: ["name"] } } },
+    ] };
+    const loading = draw(fromData, { row });
+    expect(loading).not.toContain(">Name<");
+    expect(loading).toContain("dash-skel dash-modal-form");
+    expect(draw(fromData, { row }, { 0: { status: "ready", value: { name: "Moderation" } } })).toMatch(/<input[^>]*value="Moderation"/);
+  });
   it("holds a text field to its most characters", () => {
     const say = (source: string, values: Record<string, string | number> = {}) => source.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
     const reason = fieldsOf(ban, { row }).find(f => f.name === "reason")!;

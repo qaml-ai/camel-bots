@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ChevronDown, Search, X } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import { PAGE_LIMITS } from "@shared/pages";
@@ -175,7 +175,8 @@ export function ControlsBar({ controls, state, set, timer, off }: { controls: Li
         onChange={event => { set({ ...state, typed: event.target.value }); timer.typed(event.target.value); }}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); timer.enter(state.typed); }
-          else if (event.key === "Escape" && state.typed) { event.preventDefault(); event.stopPropagation(); timer.enter(""); set({ ...state, typed: "" }); }
+          // Escape empties the box and the search (the box first: the search then writes over it).
+          else if (event.key === "Escape" && state.typed) { event.preventDefault(); event.stopPropagation(); set({ ...state, typed: "" }); timer.enter(""); }
         }} />
       {state.typed ? <button type="button" className="dash-clear dash-focus" aria-label={t("Clear search")} onClick={() => { set({ ...state, typed: "" }); timer.enter(""); box.current?.focus(); }}>
         <X aria-hidden="true" />
@@ -227,7 +228,8 @@ function TwoWay({ filter, value, off, onPick }: { filter: Filter; value: string;
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
-  const name = `filter-${filter.name}`;
+  // Its own radio group: two lists with a filter of the same name never share one.
+  const name = useId();
   return <div className="dash-two-slot">
     <div ref={measure} className="dash-two is-measure" aria-hidden="true">{filter.choices.map(choice => <span key={String(choice.value)} className="dash-two-part">{choice.label}</span>)}</div>
     {fits

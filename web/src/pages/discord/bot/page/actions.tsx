@@ -466,9 +466,17 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   const data: unknown[] = [];
   for (const [index, state] of states) if (state.status === "ready") data[index] = state.value;
   const here: PageResolver = { ...at, data, config: host.config };
-  // The fields as the window opened: their `when` reads the row or a setting, which a window does not change.
-  const [fields] = useState(() => (node ? fieldsOf(node, here) : []));
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries(fields.map(field => [field.name, field.initial])));
+  // The fields as the window opened, once what their defaults read is in (or failed): their `when` reads the row or a
+  // setting, which a window does not change, and what is typed is never written over by a later answer.
+  const fieldsIn = fieldNodes.flatMap(dataIndexes).every(index => states.get(index)?.status === "ready" || states.get(index)?.status === "error");
+  const [opened, setOpened] = useState<FieldSpec[] | null>(() => (fieldsIn && node ? fieldsOf(node, here) : null));
+  const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries((opened ?? []).map(field => [field.name, field.initial])));
+  if (opened === null && fieldsIn && node) {
+    const first = fieldsOf(node, here);
+    setOpened(first);
+    setValues(Object.fromEntries(first.map(field => [field.name, field.initial])));
+  }
+  const fields = opened ?? [];
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const base = useId();
@@ -477,7 +485,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
     setProblems(old => (old[name] ? Object.fromEntries(Object.entries(old).filter(([key]) => key !== name)) : old));
   };
   const send = () => {
-    if (busy) return;
+    if (busy || (opened === null && fieldNodes.length)) return;
     const found: Record<string, string> = {};
     for (const field of fields) {
       const input = document.getElementById(`${base}-${field.name}`);
@@ -517,7 +525,8 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       const p = resolveProps(kid, here);
       return <div key={index} className="dash-modal-person"><PersonView name={p.name} avatar={p.avatar} detail={p.detail} time={kid.p?.time ? p.time ?? null : undefined} /></div>;
     })}
-    {fields.length ? <WindowFields fields={fields} base={base} values={values} problems={problems} busy={busy} set={set} onEnter={send} /> : null}
+    {fields.length ? <WindowFields fields={fields} base={base} values={values} problems={problems} busy={busy} set={set} onEnter={send} />
+      : opened === null && fieldNodes.length ? <span className="dash-skel dash-modal-form" style={{ width: "100%", height: 64 }} /> : null}
   </>;
   return { title, body, problem, send, first: () => (fields[0] ? document.getElementById(`${base}-${fields[0].name}`) : null) };
 }

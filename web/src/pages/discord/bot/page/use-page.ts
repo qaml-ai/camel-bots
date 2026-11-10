@@ -1,5 +1,5 @@
-import { useCallback, useMemo, type ReactNode } from "react";
-import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PageTree } from "@shared/pages";
 import { api } from "@/api";
 import { keys } from "@/api/queries";
@@ -67,15 +67,21 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
         retryDelay: (_count: number, error: unknown) => Math.min(60_000, errorOf(error).retryAfterMs ?? 1000),
         staleTime: 5_000,
         refetchOnWindowFocus: false,
-        ...(options.keep ? { placeholderData: keepPreviousData, gcTime: 60_000 } : {}),
+        ...(options.keep ? { gcTime: 60_000 } : {}),
       })),
     });
+    // A list's last answer, kept here: a new search, filter or page is a new query (useQueries gives it an observer of
+    // its own, with nothing kept), and until it answers the rows on screen stay, marked stale.
+    const kept = useRef(new Map<number, unknown>());
     const states = new Map<number, DataState>();
     results.forEach((result, i) => {
       const { index, args } = fetches[i]!;
+      const answered = result.data !== undefined || result.isSuccess;
+      if (options.keep && answered) kept.current.set(index, result.data);
       states.set(index, args === null ? { status: "ready", value: undefined }
-        : result.data !== undefined || result.isSuccess ? { status: "ready", value: result.data, ...(options.keep && (result.isPlaceholderData || result.isFetching) ? { stale: true } : {}) }
-          : result.isError ? { status: "error", error: errorOf(result.error) } : { status: "loading" });
+        : answered ? { status: "ready", value: result.data, ...(options.keep && result.isFetching ? { stale: true } : {}) }
+          : result.isError ? { status: "error", error: errorOf(result.error) }
+            : options.keep && kept.current.has(index) ? { status: "ready", value: kept.current.get(index), stale: true } : { status: "loading" });
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
