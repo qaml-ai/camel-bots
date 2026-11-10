@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
 import {
-  mayAccess, PAGE_MISSING_TEXT, PAGE_TREE_VERSION, prunePage, resolvePath, resolveProp, resolveProps, resolveValue,
-  type PageNode, type PageTree, type PageValue,
+  mayAccess, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, PAGE_TREE_VERSION, prunePage, resolvePath, resolveProp, resolveProps, resolveValue,
+  type PageNode, type PageNodeType, type PageTree, type PageValue,
 } from "../src/shared/pages/tree.ts";
 
 const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
@@ -84,6 +84,84 @@ test("values resolve from settings, data results, and the row", () => {
   // A field that isn't there is undefined, which the renderer shows as "—".
   assert.equal(resolveValue({ data: 0, path: ["rank"] }, at), undefined);
   assert.equal(PAGE_MISSING_TEXT, "—");
+});
+
+test("the kit is 2 and the tree's version is still 1", () => {
+  assert.equal(PAGE_KIT, 2);
+  assert.equal(PAGE_TREE_VERSION, 1);
+  // A page that uses nothing from kit 2 says nothing about a kit or an order.
+  const page = tree(LEADERBOARD);
+  assert.equal("kit" in page, false);
+  assert.equal("order" in page, false);
+});
+
+test("kit 2's limits", () => {
+  assert.deepEqual(
+    {
+      windows: PAGE_LIMITS.windows, windowFields: PAGE_LIMITS.windowFields, filters: PAGE_LIMITS.filters, filterChoices: PAGE_LIMITS.filterChoices,
+      searchCharacters: PAGE_LIMITS.searchCharacters, refusalCharacters: PAGE_LIMITS.refusalCharacters, pageRows: PAGE_LIMITS.pageRows,
+    },
+    { windows: 8, windowFields: 5, filters: 4, filterChoices: 25, searchCharacters: 100, refusalCharacters: 200, pageRows: 25 },
+  );
+  // The ones from before are what they were.
+  assert.deepEqual(
+    { nodes: PAGE_LIMITS.nodes, depth: PAGE_LIMITS.depth, fetches: PAGE_LIMITS.fetches, pages: PAGE_LIMITS.pages, rows: PAGE_LIMITS.rows, rowsDefault: PAGE_LIMITS.rowsDefault },
+    { nodes: 600, depth: 24, fetches: 30, pages: 10, rows: 200, rowsDefault: 50 },
+  );
+});
+
+test("a value shape this build does not know is a missing value, not a throw", () => {
+  const at = { data: [{ a: 1 }], config: { k: "v" }, row: { name: "Alex" } };
+  for (const strange of [{ soon: ["a"] }, {}, { input: "q" }, { data: 0 }, { row: "name" }, { path: ["a"] }, null, "text", 3, undefined]) {
+    assert.equal(resolveValue(strange as unknown as PageValue, at), undefined, JSON.stringify(strange));
+  }
+  for (const strange of [{ soon: ["a"] }, {}, { input: "q" }, { data: 0 }, { row: "name" }]) {
+    assert.equal(resolveProp(strange as unknown as PageValue, at), undefined, JSON.stringify(strange));
+  }
+  // A node that carries one resolves its other props as before.
+  const strange: PageNode = { t: "Text", p: { tone: { lit: "muted" }, later: { soon: 1 } as unknown as PageValue } };
+  assert.deepEqual(resolveProps(strange, at), { tone: "muted", later: undefined });
+  // And an args map with one keeps its other arguments.
+  assert.deepEqual(resolveProp({ args: { id: { row: ["name"] }, later: { soon: 1 } as unknown as PageValue } }, at), { id: "Alex", later: undefined });
+});
+
+test("a tree can hold kit 2's parts, its kit and its order, and pruning keeps all three", () => {
+  const names: PageNodeType[] = ["Person", "Tag", "DiscordLink", "Window"];
+  const page: PageTree = {
+    v: 1, id: "people", title: { lit: "People" }, access: "member", refresh: "live",
+    data: [{ name: "people", args: {} }], methods: [], configKeys: [], sourceHash: "0",
+    root: {
+      t: "Page", p: { title: { lit: "People" } },
+      c: [
+        {
+          t: "List", p: { of: { data: 0, path: [] }, opens: { lit: "member" } },
+          row: {
+            t: "Section", c: [
+              { t: "Person", p: { name: { row: ["name"] }, avatar: { row: ["avatar"] } } },
+              { t: "Tag", p: { text: { row: ["status"] }, tone: { row: ["tone"] } } },
+              { t: "DiscordLink", p: { channel: { row: ["channel_id"] }, label: { lit: "Open the channel" } } },
+            ],
+          },
+        },
+        { t: "Window", p: { id: { lit: "member" }, title: { lit: "Member" } }, row: { t: "Section", c: [{ t: "Person", p: { name: { row: ["name"] } } }] } },
+      ],
+    },
+    kit: PAGE_KIT, order: 10,
+  };
+  const seen = new Set<string>();
+  const walk = (at: PageNode): void => {
+    seen.add(at.t);
+    for (const entry of at.c ?? []) if ("t" in entry) walk(entry);
+    if (at.row) walk(at.row);
+  };
+  walk(page.root);
+  for (const name of names) assert.ok(seen.has(name), name);
+  const member = prunePage(page, "member", { data: { people: "member" } })!;
+  assert.equal(member.kit, 2);
+  assert.equal(member.order, 10);
+  assert.deepEqual(member.root, page.root);
+  // The tree's keys come out in the order they went in, so what a tab gets is what was stored.
+  assert.deepEqual(Object.keys(member), Object.keys(page));
 });
 
 test("a resolved path only reads own fields", () => {
