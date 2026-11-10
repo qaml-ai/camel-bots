@@ -27,6 +27,11 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     if (result.ok) pages.push(result.tree);
     else problems.push(...result.problems.map(({ path, line, message }) => ({ file: path, line, message })));
   }
+  // Pages with an `order` come first, low first; the rest follow by path, as before. The same order twice stays by
+  // path: the pages were compiled in path order and the sort keeps ties as they were. The list is stored and sent in
+  // this order and the web shows it as it gets it, so a tab from before `order` shows the new order too.
+  const rank = (page: PageTree) => page.order ?? Number.POSITIVE_INFINITY;
+  pages.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) < rank(b) ? -1 : 1));
   return { pages, problems, warnings };
 }
 
