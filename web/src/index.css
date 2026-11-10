@@ -1218,11 +1218,12 @@
   .dash-save-slot:empty { display: none; }
   .dash-save { position: sticky; bottom: 16px; z-index: 4; min-width: 0; pointer-events: none; }
   .dash-save-slot > .dash-save { position: static; }
-  /* A field the keyboard brings into view stops above the bar, never under it: the bar's 54px, its 16 or 20px from
-     the bottom and 16px of air, and more when the bar carries a note. The room is asked for by the fields, not by
-     what scrolls, so the bar's own buttons (always in view) never move the page. */
-  .dash-content:has(> .dash-save-slot > .dash-save) .dash-body, .dash-settings:has(> .dash-save) > .dash-settings-set { --dash-save-room: 90px; }
-  .dash-content:has(> .dash-save-slot .dash-save-alert) .dash-body, .dash-settings:has(> .dash-save .dash-save-alert) > .dash-settings-set { --dash-save-room: 150px; }
+  /* A field the keyboard brings into view stops above the bar, never under it: the bar with its buttons under its
+     sentence (94px, 54px while they share a line: nothing here can tell which), its 16 or 20px from the bottom and
+     16px of air, and more when the bar carries a note. The room is asked for by the fields, not by what scrolls, so
+     the bar's own buttons (always in view) never move the page. */
+  .dash-content:has(> .dash-save-slot > .dash-save) .dash-body, .dash-settings:has(> .dash-save) > .dash-settings-set { --dash-save-room: 130px; }
+  .dash-content:has(> .dash-save-slot .dash-save-alert) .dash-body, .dash-settings:has(> .dash-save .dash-save-alert) > .dash-settings-set { --dash-save-room: 190px; }
   :is(.dash-body, .dash-settings-set) :is(input, textarea, button, a, [tabindex]) { scroll-margin-bottom: var(--dash-save-room, 0px); }
   .dash-save-box {
     overflow: hidden;
@@ -1234,10 +1235,16 @@
   }
   .dash-save-alert { padding: 10px 16px; border-bottom: 1px solid var(--dc-window-border); color: var(--dc-red-soft); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
   .dash-save-alert strong { font-weight: 600; }
-  .dash-save-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 16px; }
-  .dash-save-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
+  /* The bar never cuts its words. The sentence and the buttons share one line while they fit. When they do not (a
+     narrow page, a language with longer words), the buttons go under the sentence, packed right, at their own size;
+     the sentence itself wraps only when it is longer than the bar, and the buttons one under the other only when
+     both are. The sentence is padded to the buttons' height, so a bar of one line is as tall as it was and a bar of
+     two has the same air above its words. */
+  .dash-save-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; padding: 6px 6px 6px 16px; }
+  .dash-save-text { flex: 1 1 auto; min-width: 0; padding: 10px 0; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-save-acts { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 4px; min-width: 0; margin-left: auto; }
   .dash-save-long { display: none; }
-  /* 8px each side on a phone: with 12px the short words lose their end on a 375px screen (the bar is 343px there). */
+  /* 8px each side on a phone: with 12px the short words need a second line on a 375px screen (the bar is 343px there). */
   .dash-save-reset { flex: none; min-height: 40px; padding: 0 8px; border-radius: 4px; color: var(--foreground); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
   .dash-save-reset:hover { text-decoration: underline; text-underline-offset: 4px; }
   .dash-save-reset:disabled { color: var(--dc-faint); text-decoration: none; cursor: default; }
@@ -1253,7 +1260,9 @@
     .dash-save-short { display: none; }
   }
   @container dash (min-width: 560px) {
-    .dash-save-bar { gap: 12px; padding: 10px 10px 10px 16px; }
+    .dash-save-bar { column-gap: 12px; padding: 10px 10px 10px 16px; }
+    .dash-save-text { padding: 8px 0; }
+    .dash-save-acts { column-gap: 12px; }
     .dash-save-reset { min-height: 36px; padding: 0 4px; }
   }
 

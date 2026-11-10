@@ -346,6 +346,40 @@ test("a narrow page: a Settings field the keyboard brings into view stops above 
   expect(fields).toBeGreaterThan(4);
 });
 
+test("the unsaved bar never cuts its words: where one line has no room, its buttons go under the sentence, packed right", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  /** How the bar is drawn: whether each of its words is whole, where the buttons are, and how tall things are. */
+  const drawn = () => page.locator(".dash-save-bar").evaluate(bar => {
+    const text = bar.querySelector(".dash-save-text")!, acts = bar.querySelector(".dash-save-acts")!;
+    const buttons = [...acts.querySelectorAll("button")];
+    return {
+      whole: [text, ...buttons].every(piece => piece.scrollWidth <= piece.clientWidth && getComputedStyle(piece).textOverflow !== "ellipsis"),
+      under: acts.getBoundingClientRect().top >= text.getBoundingClientRect().bottom - 1,
+      fromRight: Math.round(bar.getBoundingClientRect().right - parseFloat(getComputedStyle(bar).paddingRight) - acts.getBoundingClientRect().right),
+      sentence: Math.round(text.getBoundingClientRect().height),
+      buttons: buttons.map(button => Math.round(button.getBoundingClientRect().height)),
+      bar: Math.round(bar.getBoundingClientRect().height),
+    };
+  });
+  const change = async () => {
+    await page.getByRole("tab", { name: "Manage" }).click();
+    await page.getByRole("switch").first().click();
+    await expect(page.locator(".dash-save-bar")).toBeVisible();
+  };
+  // English on a phone: the short sentence and both buttons share one line, as tall as the buttons.
+  await open(page);
+  await change();
+  await expect(page.getByText("Unsaved changes.", { exact: true })).toBeVisible();
+  expect(await drawn()).toEqual({ whole: true, under: false, fromRight: 0, sentence: 40, buttons: [40, 40], bar: 52 });
+  // French, whose words are the longest: no room for one line, so the buttons go under the sentence, packed right, at
+  // their own size. The sentence is shorter than the bar and stays on one line.
+  await open(page, "&lang=fr");
+  await change();
+  await expect(page.getByText("Modifications non enregistrées.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Enregistrer les modifications", exact: true })).toBeVisible();
+  expect(await drawn()).toMatchObject({ whole: true, under: true, fromRight: 0, sentence: 40, buttons: [40, 40] });
+});
+
 test("dark mode and keyboard: the controls reach focus and take Enter", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await open(page, "&preview=true");

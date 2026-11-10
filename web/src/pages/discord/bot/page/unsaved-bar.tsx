@@ -11,6 +11,9 @@ import { GREY, Words } from "./actions";
  *
  * In the dashboard frame it sits in the frame's own place for it, after the footer (UnsavedBarRoom). Anywhere else it
  * stays where it is drawn and sticks to the bottom of whatever scrolls.
+ *
+ * Its words are never cut. While the sentence and the buttons fit on one line they share it; when they do not (a
+ * narrow page, a language with longer words) the buttons go under the sentence, packed right (index.css).
  */
 const Room = createContext<HTMLElement | null>(null);
 
@@ -47,16 +50,18 @@ export function UnsavedBar({ form, saving = false, alert, again, onReset, onSave
           <span className="dash-save-long">{t("You have unsaved changes.")}</span>
           <span className="dash-save-short">{t("Unsaved changes.")}</span>
         </p>
-        {again
-          ? <Button type="button" size="sm" variant="grey" className={cn(DO, GREY)} onClick={again.run}>{again.label}</Button>
-          : <>
-            <button type="button" className="dash-save-reset dash-focus" disabled={saving} onClick={onReset}>{t("Reset")}</button>
-            {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
-            <Button type={form && !saving ? "submit" : "button"} form={form} size="sm" variant="green" className={DO} aria-disabled={saving || undefined} aria-busy={saving || undefined}
-              onClick={form || saving ? undefined : onSave}>
-              <Words busy={saving}>{t("Save changes")}</Words>
-            </Button>
-          </>}
+        <div className="dash-save-acts">
+          {again
+            ? <Button type="button" size="sm" variant="grey" className={cn(DO, GREY)} onClick={again.run}>{again.label}</Button>
+            : <>
+              <button type="button" className="dash-save-reset dash-focus" disabled={saving} onClick={onReset}>{t("Reset")}</button>
+              {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
+              <Button type={form && !saving ? "submit" : "button"} form={form} size="sm" variant="green" className={DO} aria-disabled={saving || undefined} aria-busy={saving || undefined}
+                onClick={form || saving ? undefined : onSave}>
+                <Words busy={saving}>{t("Save changes")}</Words>
+              </Button>
+            </>}
+        </div>
       </div>
     </div>
   </div>;
