@@ -99,6 +99,9 @@ behave as before, and a bot with no other servers pays nothing extra.
   response shows its permissions granted (never the redirect's URL), plus bitless ones (history, members, presence,
   `recordVoice`). The host checks by name. A capability a later publish adds needs a grant through the link
   (`/b/<code>/add?guild=`), which shows new abilities before Discord and updates consent at once.
+- **New abilities are confirmed.** A server that already has the bot gains abilities a later release asks for only
+  after its manager sees them listed ("Allow {name} to do more in this server?") and then Discord's screen; a bare add
+  link goes to the public page first, which lists them.
 - **Nothing reaches across.** A call into an other server needs an event from that server. DMs there go only to the
   person whose event it is. Roles and channel overwrites the bot makes or edits there can't carry more permissions
   than that server granted. A voice bot's automatic every-channel binding opens no channel for sends or reads. Audit
