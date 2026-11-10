@@ -314,7 +314,8 @@ the normal event limits.
 - **i18n.** Our own labels ("Retry", "Nothing here yet", "Reload", confirm dialog buttons) go through `t()` and all the
   `web/src/i18n/*.json` files (`check:i18n` enforces this). Bot strings are shown as written.
 - **API routes.** They go in src/api/api.ts next to `/api/bots/:id/config` (api.ts:1179):
-  - `GET  /api/bots/:id/pages?guild=&preview=` returns the list of pages this viewer can open, as `{id,title,access}`.
+  - `GET  /api/bots/:id/pages?guild=&preview=` returns the list of pages this viewer can open, as
+    `{id,title,access,sourceHash,generated?}` (the fields are described under the plan table below).
   - `GET  /api/bots/:id/pages/:page?guild=&preview=` returns the pruned tree, version and resolved config values.
   - `POST /api/bots/:id/pages/data` takes `{guild, preview, version, fetches:[{name,args}]}` (at most 30 per request)
     and returns results or errors per fetch.
@@ -325,9 +326,16 @@ the normal event limits.
 - **How people reach a page.**
   - Owner: the **Dashboard** tab on the bot page (web/src/pages/discord/bot/page/page-tab.tsx; `?tab=page`, its first
     name, still opens it). It lists the live pages, each with who it is for, and a page that is only in the draft as
-    "Not live yet". A row opens the page at full size, `/bots/:id/dashboard?page=&server=` (dashboard-view.tsx), and
-    with `preview=true` the draft, under a bar with "View as" and Publish. Who the draft is looked at as is in the
-    address too (`as=admin` or `as=member`, left out for the owner's own view), so "Open full size" in the chat keeps it.
+    "Not live yet". A row opens the page at full size, `/bots/:id/dashboard?page=` (dashboard-view.tsx), and with
+    `preview=true` the draft, under a bar with "View as" and Publish. A row sends no `server`: the full-size view opens
+    on the first of the owner's own servers, and its server menu puts `server=` in the address when another is picked.
+    Who the draft is looked at as is in the address too (`as=admin` or `as=member`, left out for the owner's own view),
+    so "Open full size" in the chat keeps it.
+    A server someone else added the bot to with its public link is in the owner's bindings too, marked `other: true`
+    by the bots list. Its pages refuse the owner there (403: in that server the owner is anyone), so the dashboards
+    never read it: the tab's live list, the full-size view and its server menu use the owner's own servers only, and a
+    `server=` that names such a server opens the first own one, like any unknown id. A bot that is only in other
+    people's servers lists its draft, says nothing about what is live, and has no server to open at full size.
   - Manager: Settings → Server settings → server → bot (web/src/pages/settings/servers-section.tsx:76). This shows
     the bot's pages instead of only `BotServerSettings`. A bot without `ui/` keeps today's view, which is the
     generated Settings page. `ServerBot.hasServerSettings` (guild-access.ts:18) becomes `hasPage`, so a bot with a page
@@ -553,7 +561,7 @@ in Discord with /camel page.
 | P2 | `ui` export: prelude describe, `loadScript` validation, `PageEvent`, read-only host mode (port #677 `beginEvent readOnly` and host refusals), dedupe table in bot SQLite | — ∥ P1 |
 | P3 | `checkDraft` wiring: compile problems and warnings, `bot_versions.pages`, rollback copy | P1, P2 |
 | P4 | API routes (pages, page, data, call), `GuildAccess` authorization, guard with `limitHit`, preview vs live, `PAGES_ENABLED` | P3 |
-| P5 | Web renderer components and the owner Page tab with server picker and preview toggle, plus i18n | P1 (mock API) ∥ P4 |
+| P5 | Web renderer components and the owner Page tab with server picker and preview toggle, plus i18n. (The tab was replaced by the Dashboard tab and the full-size view, see "How people reach a page".) | P1 (mock API) ∥ P4 |
 | P6 | Server settings integration and `hasPage`; generated Settings page for bots without `ui/` | P5 |
 | P7 | SSE `changed` stream and client refetch coalescing | P4 ∥ P5 |
 | P8 | `preview_ui` for pages (port #677 browser worker, label steps, `as` personas) and the `pages` guide with the prompt line | P4, P5 |
