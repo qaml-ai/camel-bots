@@ -1,8 +1,9 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
+import { cn } from "@/lib/utils";
+import { GREY, Words } from "./actions";
 
 /**
  * The unsaved changes bar (the Game night board): it floats at the bottom of the page area only while something has
@@ -14,7 +15,7 @@ import { useI18n } from "@/i18n";
 const Room = createContext<HTMLElement | null>(null);
 
 /** The bar's button: a full 40px for a finger while the page is narrow (dash-btn), the small size from 560px of room. Its side padding is set here because the app's Button sets its own the same way. */
-const DO = "dash-btn dash-save-do @max-[560px]/dash:px-4";
+const DO = "dash-btn dash-save-do relative @max-[560px]/dash:px-4";
 
 /** The frame's place for the bar: the last thing in the page area, under everything given here. */
 export function UnsavedBarRoom({ children }: { children: ReactNode }) {
@@ -47,13 +48,13 @@ export function UnsavedBar({ form, saving = false, alert, again, onReset, onSave
           <span className="dash-save-short">{t("Unsaved changes.")}</span>
         </p>
         {again
-          ? <Button type="button" size="sm" variant="grey" className={DO} onClick={again.run}>{again.label}</Button>
+          ? <Button type="button" size="sm" variant="grey" className={cn(DO, GREY)} onClick={again.run}>{again.label}</Button>
           : <>
             <button type="button" className="dash-save-reset dash-focus" disabled={saving} onClick={onReset}>{t("Reset")}</button>
-            {/* While it saves the button stays green and spins; a second press does nothing. */}
+            {/* While it saves the button stays green at its own width and shows the dots; a second press does nothing. */}
             <Button type={form && !saving ? "submit" : "button"} form={form} size="sm" variant="green" className={DO} aria-disabled={saving || undefined} aria-busy={saving || undefined}
               onClick={form || saving ? undefined : onSave}>
-              {saving ? <Loader2 className="animate-spin" aria-hidden /> : null}{t("Save changes")}
+              <Words busy={saving}>{t("Save changes")}</Words>
             </Button>
           </>}
       </div>

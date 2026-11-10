@@ -1,5 +1,6 @@
 import { useEffect, useId, useReducer, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Inbox } from "lucide-react";
 import { api } from "@/api";
 import { ApiError } from "@/api/types";
 import { errorText, keys } from "@/api/queries";
@@ -96,7 +97,8 @@ export function SettingsRows({ bot, preview, data: latest, onStateChange, onSave
       void client.invalidateQueries({ queryKey: cacheKey ?? keys.config(bot, preview, guild) });
     }}
     onAskResetAll={setAsking}
-    onResetAll={() => { setAsking(false); save.mutate(resetAllPatch(data)); }} />;
+    // The confirm window stays open, its button busy, until the save has ended either way.
+    onResetAll={() => save.mutate(resetAllPatch(data), { onSettled: () => setAsking(false) })} />;
 }
 
 /** The words for a value that can't be saved. The shared rule decides whether it can; this says why, plainly. */
@@ -244,12 +246,13 @@ export function SettingsView({ formId, idBase, data, draft, saving, failure, ask
         {failed && !dirty ? <p className="dash-setting-problem" role="alert">{failed}</p> : null}
         {failure?.kind === "conflict" && !dirty ? <button type="button" className="dash-setting-reset dash-focus" onClick={onLoadAgain}>{t("Load again")}</button> : null}
       </div> : null}
-    </fieldset> : <div className="dash-settings-none">
-      <p className="dash-sub">{t("No settings yet.")}</p>
-      {preview ? <p className="dash-sub">{t("Ask camel-builder to add one.")}</p> : null}
-    </div>}
+    </fieldset> : <div className="dash-card"><div className="dash-empty">
+      <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>
+      <p className="dash-empty-title">{t("No settings yet.")}</p>
+      {preview ? <p className="dash-empty-note">{t("Ask camel-builder to add one.")}</p> : null}
+    </div></div>}
     {dirty ? <UnsavedBar form={formId} saving={saving} alert={alert} again={failure?.kind === "conflict" ? { label: t("Load again"), run: onLoadAgain } : undefined} onReset={onResetEdits} /> : null}
     {asking ? <ConfirmWindow title={t("Use bot defaults for all settings")} text={t("Every setting here goes back to the bot's default. This can't be undone.")}
-      action={t("Use bot defaults")} cancel={t("Cancel")} close={t("Close")} tone="danger" onConfirm={onResetAll} onCancel={() => onAskResetAll(false)} /> : null}
+      action={t("Use bot defaults")} cancel={t("Cancel")} close={t("Close window")} tone="danger" busy={saving} onConfirm={onResetAll} onCancel={() => onAskResetAll(false)} /> : null}
   </form>;
 }

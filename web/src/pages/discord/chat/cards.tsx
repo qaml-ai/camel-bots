@@ -7,6 +7,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { api, ApiError, type Bot, type BuilderChat, type DiscordApp } from "@/api";
 import { errorText, keys, storeApp, usePreviewServer, useServerProfile } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
+import { Dots } from "@/components/discord/dots";
 import { LiveAppChecks, NewAppSteps } from "@/components/discord/own-app-setup";
 import { TokenField } from "@/components/discord/token-field";
 import { setupFailed } from "@/lib/app-setup";
@@ -74,17 +75,6 @@ export function Resolved({ tone = "ok", children }: { tone?: "ok" | "muted" | "w
       <Icon aria-hidden className={cn("size-4 flex-none", tone === "ok" && "text-dc-green-text")} />
       <span>{children}</span>
     </p>
-  );
-}
-
-/** Discord's loading dots, in a busy button. */
-function Dots() {
-  return (
-    <span aria-hidden className="inline-flex gap-[3px]">
-      {[0, 0.2, 0.4].map((delay) => (
-        <i key={delay} className="size-1.5 rounded-full bg-current [animation:dc-dots_1.4s_ease-in-out_infinite_both]" style={{ animationDelay: `${delay}s` }} />
-      ))}
-    </span>
   );
 }
 

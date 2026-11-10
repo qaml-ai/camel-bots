@@ -5,7 +5,7 @@ import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type 
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ActionButton, BTN, FormBlock } from "./actions";
+import { ActionButton, BTN, FormBlock, GREY } from "./actions";
 import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
@@ -156,8 +156,8 @@ function DataError({ node, error, retry }: { node: PageNode; error: { status: nu
   const detail = host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
   // Sized by where it sits, like every dashboard button: 36px on a page or in a card, 32px in a row.
   const size = place === "row" ? "sm" : "default";
-  const again = isVersionChanged(error) && host.reload ? <Button type="button" size={size} variant="grey" className={BTN} onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
-    : error.status === 403 ? null : <Button type="button" size={size} variant="grey" className={BTN} onClick={retry}>{t("Retry")}</Button>;
+  const again = isVersionChanged(error) && host.reload ? <Button type="button" size={size} variant="grey" className={cn(BTN, GREY)} onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
+    : error.status === 403 ? null : <Button type="button" size={size} variant="grey" className={cn(BTN, GREY)} onClick={retry}>{t("Retry")}</Button>;
   const label = asText(usePropsSoFar(node).label);
   // In place of a table, list or chart: the block's own space, as an empty one would have. Anything else: one line.
   if (place !== "row" && (node.t === "Table" || node.t === "List" || node.t === "Chart")) {
@@ -253,7 +253,7 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   </section>;
   const tiles = kids.length > 0 && kids.every(kid => kid.t === "Stat");
   return <section className="dash-stack" aria-label={title}>
-    {title || description ? <div>
+    {title || description ? <div className="dash-stack-head">
       {title ? <h3 className="dash-card-title">{title}</h3> : null}
       {description ? <p className="dash-card-note">{description}</p> : null}
     </div> : null}
@@ -337,7 +337,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
 function Empty({ text, chart }: { text?: string; chart?: boolean }) {
   const { t } = usePageHost();
   const place = useContext(PlaceContext);
-  const words = text || t("Nothing here yet");
+  const words = text || t("Nothing here yet.");
   if (place === "row") return <p className="dash-sub">{words}</p>;
   return carded(place, <div className={cn("dash-empty", chart && "is-chart")}>
     <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>

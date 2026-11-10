@@ -2,7 +2,7 @@ import type { PageNode, PageTree } from "@shared/pages";
 import { describe, expect, it } from "vitest";
 import type { PageError } from "@/api/pages";
 import {
-  type Fix, type Translate, addPageStart, brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords,
+  type Fix, type Translate, addPageStart, brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, fixWords,
   hasPageFile, ideaAsk, isGeneratedPage, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
 } from "./dashboard-side";
 
@@ -169,8 +169,8 @@ describe("things to fix", () => {
   ];
 
   it("lists each once, the pages' own before the checker's", () => {
-    expect(fixList([...fixes, fixes[0]!], ["One warning", "One warning", " ", "Another"]))
-      .toEqual([...fixes, { kind: "note", page: null, text: "One warning" }, { kind: "note", page: null, text: "Another" }]);
+    expect(fixList([...fixes, fixes[0]!], ["ui/index.tsx: One warning", "ui/index.tsx: One warning", " ", "ui/tickets.tsx: Another"]))
+      .toEqual([...fixes, { kind: "note", page: null, text: "ui/index.tsx: One warning" }, { kind: "note", page: null, text: "ui/tickets.tsx: Another" }]);
   });
 
   it("gives a checker's warning the name of the page whose file it starts with", () => {
@@ -179,28 +179,60 @@ describe("things to fix", () => {
     expect(fixList([], warnings, pages)).toEqual([
       { kind: "note", page: "Leaderboard", text: 'ui/index.tsx: "rank" isn\'t a field' },
       { kind: "note", page: "My rolls", text: "ui/my-rolls.tsx:12: unused" },
-      // A file that is no page of the draft (any more), another file of the bot, a helper under ui/: no page to name.
+      // A file that is no page of the draft (any more): no page to name. Another file of the bot and a helper under
+      // ui/ are no page's file, so they are left out.
       { kind: "note", page: null, text: "ui/gone.tsx: old" },
-      { kind: "note", page: null, text: "bot.ts: other" },
-      { kind: "note", page: null, text: "ui/shared/card.tsx: helper" },
     ]);
+  });
+
+  it("leaves out the standing caution on a method members can call: a bot with nothing else wrong has nothing to fix", () => {
+    const caution = "ui.methods.close: members can call this: make sure it checks who is asking";
+    expect(fixList([], [caution])).toEqual([]);
+    expect(fixList([], [caution], [{ id: "index", title: "Leaderboard" }])).toEqual([]);
+    // Beside a real thing to fix, it is still left out, of the list and so of what is sent.
+    expect(fixList([fixes[0]!], [caution, "ui/index.tsx:3: unchecked"], [{ id: "index", title: "Leaderboard" }]))
+      .toEqual([fixes[0], { kind: "note", page: "Leaderboard", text: "ui/index.tsx:3: unchecked" }]);
+    expect(fixAsk("mochi", fixList([], [caution]), t)).toBe("@mochi Fix these on mochi's dashboard:");
   });
 
   it("says them in the board's words", () => {
     expect(fixWords(fixes[0]!, "mochi", t)).toEqual({ page: "Leaderboard.", text: 'The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.' });
     expect(fixWords(fixes[1]!, "mochi", t)).toEqual({ page: "My rolls.", text: '"Best streak" is empty. mochi doesn\'t keep track of it yet.' });
-    // The checker's warning is shown word for word, after its page's name when it has one.
-    expect(fixWords({ kind: "note", page: "Leaderboard", text: 'ui/index.tsx: "rank" isn\'t a field' }, "mochi", t)).toEqual({ page: "Leaderboard.", text: 'ui/index.tsx: "rank" isn\'t a field' });
-    expect(fixWords({ kind: "note", page: null, text: "bot.ts: other" }, "mochi", t)).toEqual({ page: null, text: "bot.ts: other" });
+    // The checker's warning is never shown: the owner reads one plain sentence, with the page's name when it has one.
+    expect(fixWords({ kind: "note", page: "Leaderboard", text: 'ui/index.tsx: "rank" isn\'t a field' }, "mochi", t)).toEqual({ page: null, text: 'Part of "Leaderboard" hasn\'t been checked yet.' });
+    expect(fixWords({ kind: "note", page: null, text: "ui/gone.tsx: old" }, "mochi", t)).toEqual({ page: null, text: "Part of this dashboard hasn't been checked yet." });
     expect(fixCount(1, t)).toBe("1 thing to fix on this dashboard.");
     expect(fixCount(2, t)).toBe("2 things to fix on this dashboard.");
+  });
+
+  it("gives the owner one line a page, however many warnings the page has, and counts those lines", () => {
+    const pages = [{ id: "index", title: "Leaderboard" }, { id: "my-rolls", title: "My rolls" }];
+    const all = fixList(fixes, ['ui/index.tsx:4: "rank" isn\'t checked', "ui/index.tsx:9: \"streak\" isn't checked", "ui/my-rolls.tsx:12: unchecked", "ui/gone.tsx: old", "ui/older.tsx: old"], pages);
+    // Every warning is kept, for camel-builder.
+    expect(all).toHaveLength(7);
+    const lines = fixLines(all, "mochi", t);
+    expect(lines).toEqual([
+      { page: "Leaderboard.", text: 'The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.' },
+      { page: "My rolls.", text: '"Best streak" is empty. mochi doesn\'t keep track of it yet.' },
+      { page: null, text: 'Part of "Leaderboard" hasn\'t been checked yet.' },
+      { page: null, text: 'Part of "My rolls" hasn\'t been checked yet.' },
+      // Two files that are no page of the draft: one line for the dashboard.
+      { page: null, text: "Part of this dashboard hasn't been checked yet." },
+    ]);
+    expect(fixCount(lines.length, t)).toBe("5 things to fix on this dashboard.");
+    // One page with two warnings and nothing else: one thing to fix.
+    const one = fixLines(fixList([], ["ui/index.tsx:4: a", "ui/index.tsx:9: b"], pages), "mochi", t);
+    expect(one).toEqual([{ page: null, text: 'Part of "Leaderboard" hasn\'t been checked yet.' }]);
+    expect(fixCount(one.length, t)).toBe("1 thing to fix on this dashboard.");
   });
 });
 
 describe("what the buttons say to camel-builder", () => {
   it("names the bot, as a person would, and puts one thing on a line", () => {
-    expect(fixAsk("mochi", [{ kind: "column", page: "Leaderboard", label: "Natural 20s" }, { kind: "note", page: "Shop", text: "ui/shop.tsx: A warning" }, { kind: "note", page: null, text: "Another" }], t))
-      .toBe('@mochi Fix these on mochi\'s dashboard:\nLeaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.\nShop. ui/shop.tsx: A warning\nAnother');
+    // A column or a field in the words the owner reads. Every warning of the checker's word for word, each on its own
+    // line, two of one page's included: camel-builder is who they were written for.
+    expect(fixAsk("mochi", [{ kind: "column", page: "Leaderboard", label: "Natural 20s" }, { kind: "note", page: "Shop", text: "ui/shop.tsx:3: A warning" }, { kind: "note", page: "Shop", text: "ui/shop.tsx:8: A second" }, { kind: "note", page: null, text: "ui/gone.tsx: old" }], t))
+      .toBe('@mochi Fix these on mochi\'s dashboard:\nLeaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.\nui/shop.tsx:3: A warning\nui/shop.tsx:8: A second\nui/gone.tsx: old');
     expect(brokenAsk("mochi", ["bot.ts, line 3. Unexpected token"], t)).toBe("@mochi The dashboard can't be shown. Fix this:\nbot.ts, line 3. Unexpected token");
     expect(suggestAsk("penny", t)).toBe("@penny Suggest three pages for penny's dashboard.");
     expect(ideaAsk("penny", "Show who invited the most people.", t)).toBe("@penny Add a page to penny's dashboard. Show who invited the most people.");

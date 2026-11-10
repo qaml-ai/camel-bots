@@ -55,8 +55,9 @@ function rows(out: string) {
 }
 const rowOf = (out: string, label: string) => rows(out).find(row => row.label === label);
 /** A button by its words: its opening tag and whatever comes before the words inside it. */
+/** A button by its words, from its opening tag to them. A button that can be busy keeps its words in a span, under the dots. */
 const buttonNamed = (out: string, words: string) => {
-  const end = out.indexOf(`${words}</button>`);
+  const end = [`${words}</button>`, `>${words}</span>`].map(text => out.indexOf(text)).find(at => at >= 0) ?? -1;
   return end < 0 ? "" : out.slice(out.lastIndexOf("<button", end), end);
 };
 const resets = (out: string) => [...out.matchAll(/aria-label="Reset ([^"]*)"/g)].map(match => match[1]);
@@ -166,13 +167,13 @@ describe("the rows", () => {
   });
   it("says so when a bot has no settings", () => {
     const out = draw(view({}, { schema: {} }));
-    expect(out).toContain('<p class="dash-sub">No settings yet.</p>');
+    expect(out).toContain('<p class="dash-empty-title">No settings yet.</p>');
     expect(out).not.toContain("Ask camel-builder");
     expect(out).not.toContain("dash-setting-card");
   });
   it("tells the owner how to get one, in the bot's draft", () => {
     const out = draw(view({}, { schema: {} }), NO_DRAFT, { preview: true });
-    expect(out).toContain('<p class="dash-sub">No settings yet.</p><p class="dash-sub">Ask camel-builder to add one.</p>');
+    expect(out).toContain('<p class="dash-empty-title">No settings yet.</p><p class="dash-empty-note">Ask camel-builder to add one.</p>');
     expect(draw(view(), NO_DRAFT, { preview: true })).not.toContain("Ask camel-builder");
   });
 });
@@ -234,13 +235,17 @@ describe("changing rows", () => {
     expect(draw(data, after(data, typed("cooldown", "3"), typed("cooldown", "30")))).not.toContain("dash-save");
     expect(draw(data, after(data, chose("tone", "formal"), chose("tone", "friendly")))).not.toContain("dash-save");
   });
-  it("turns everything off while it saves, and keeps the button green and spinning", () => {
+  it("turns everything off while it saves, and keeps the button green with Discord's dots over its words", () => {
     const data = view();
     const out = draw(data, after(data, typed("note", "x")), { saving: true });
     expect(out).toContain('<fieldset class="dash-settings-set" disabled="">');
     const save = buttonNamed(out, "Save changes");
-    for (const part of ['type="button"', 'aria-disabled="true"', 'aria-busy="true"', "animate-spin"]) expect(save).toContain(part);
+    for (const part of ['type="button"', 'aria-disabled="true"', 'aria-busy="true"', "bg-dc-green"]) expect(save).toContain(part);
     expect(save).not.toContain('type="submit"');
+    // The words keep their room (hidden, not gone), so the button keeps its width; the dots sit over them. No ring.
+    expect(out).toContain('<span class="opacity-0">Save changes</span>');
+    expect(out.slice(out.indexOf(">Save changes</span>")).split("</button>")[0]).toContain("dc-dots");
+    expect(out).not.toContain("animate-spin");
     expect(out).toContain('<button type="button" class="dash-save-reset dash-focus" disabled="">Reset</button>');
   });
 });

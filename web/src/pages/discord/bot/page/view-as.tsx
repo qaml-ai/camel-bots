@@ -18,13 +18,24 @@ import type { FramePerson } from "./frame";
  * give the frame `viewAsPerson(as, me, t)` as its `viewer`, and put <ViewingAsBar> above the frame with the same `me`
  * and what `hiddenFrom(as, the owner's own list)` says.
  */
-const SAM = { name: "Sam", tint: "#1baf7a" } as const;
+const SAM = { name: "Sam", tint: "var(--chart-3)" } as const;
+
+/**
+ * The width under which the place it is in is in its phone layout, where the button is 40px tall for a finger and
+ * shows an eye for its words: the window's 640px, or the 900px under which the chat's preview window is the whole
+ * screen (`chat`).
+ */
+export type ViewAsPhone = "window" | "chat";
+const PHONE = {
+  window: { button: "max-sm:h-10 max-sm:gap-1 max-sm:px-1.5", words: "max-sm:hidden", eye: "sm:hidden", row: "max-sm:min-h-10", back: "max-sm:h-10" },
+  chat: { button: "max-[900px]:h-10 max-[900px]:gap-1 max-[900px]:px-1.5", words: "max-[900px]:hidden", eye: "min-[900px]:hidden", row: "max-[900px]:min-h-10", back: "max-[900px]:h-10" },
+} as const;
 
 type Translate = (source: string, values?: Record<string, string | number>) => string;
 
 /** The person the frame shows as looking: the owner, the owner as an admin, or the test server's Sam. */
 export function viewAsPerson(as: PageAs, me: Pick<Me, "name" | "avatarUrl">, t: Translate): FramePerson {
-  if (as === "member") return { name: t("Sam"), role: t("Member") };
+  if (as === "member") return { name: t("Sam"), role: t("Member"), tint: SAM.tint };
   return { name: me.name, avatarUrl: me.avatarUrl ?? null, role: as === "admin" ? t("Admin") : t("Owner") };
 }
 
@@ -37,19 +48,21 @@ function Face({ as, me, className }: { as: PageAs; me: Me; className?: string })
 }
 
 /** The button and its menu. The button shows a face and one word, and its name for screen readers says the whole choice. */
-export function ViewAs({ value, onChange, me, className }: { value: PageAs; onChange: (as: PageAs) => void; me: Me; className?: string }) {
+export function ViewAs({ value, onChange, me, phone = "window", className }: { value: PageAs; onChange: (as: PageAs) => void; me: Me; phone?: ViewAsPhone; className?: string }) {
   const { t } = useI18n();
+  const narrow = PHONE[phone];
   const word = value === "owner" ? t("You") : value === "admin" ? t("Admin") : t("Sam");
   const named = value === "owner" ? t("View as you, the owner") : value === "admin" ? t("View as a server admin") : t("View as Sam, a member");
   const choices: Array<[PageAs, string]> = [["owner", t("You, the owner")], ["admin", t("You, as a server admin")], ["member", t("Sam, a member")]];
   return <DropdownMenu>
     {/* Its focus ring is an outline, which the shared trigger hides after a click: the ring is the keyboard's. */}
     <DropdownMenuTrigger aria-label={named} className={cn(
-      "inline-flex h-8 flex-none items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/6 max-sm:h-10 max-sm:gap-1 max-sm:px-1.5",
+      "inline-flex h-8 flex-none items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium whitespace-nowrap text-muted-foreground hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/6",
+      narrow.button,
       className,
     )}>
-      <span className="max-sm:hidden">{t("View as")}</span>
-      <Eye aria-hidden className="size-4 sm:hidden" />
+      <span className={narrow.words}>{t("View as")}</span>
+      <Eye aria-hidden className={cn("size-4", narrow.eye)} />
       <Face as={value} me={me} className="size-4 text-[16px]" />
       <span className="text-dc-strong">{word}</span>
       <ChevronDown aria-hidden className="size-3.5" />
@@ -57,7 +70,7 @@ export function ViewAs({ value, onChange, me, className }: { value: PageAs; onCh
     <DropdownMenuContent align="end" className="w-[248px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]">
       <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground">{t("View as")}</DropdownMenuLabel>
       {choices.map(([as, label]) => (
-        <DropdownMenuItem key={as} role="menuitemradio" aria-checked={value === as} className="min-h-8 gap-2.5 max-sm:min-h-10" onSelect={() => onChange(as)}>
+        <DropdownMenuItem key={as} role="menuitemradio" aria-checked={value === as} className={cn("min-h-8 gap-2.5", narrow.row)} onSelect={() => onChange(as)}>
           <Face as={as} me={me} className="size-5 text-[20px]" />
           <span className="min-w-0 flex-1">{label}</span>
           {value === as ? <Check aria-hidden /> : null}
@@ -82,21 +95,20 @@ export function hiddenFrom(as: PageAs, own: ReadonlyArray<{ access?: "owner" | "
 
 /**
  * The line that says the dashboard is shown with fewer rights, with the way back. Nothing while it's the owner's own
- * view. It says pages are hidden only when some are (`hides`, from `hiddenFrom`).
+ * view. It says pages are hidden only when some are (`hides`, from `hiddenFrom`); with none hidden, or the list not
+ * known yet, it says who is looking and no more.
  */
-export function ViewingAsBar({ as, me, hides, onBack }: { as: PageAs; me: Me; hides: Hidden; onBack: () => void }) {
+export function ViewingAsBar({ as, me, hides, phone = "window", onBack }: { as: PageAs; me: Me; hides: Hidden; phone?: ViewAsPhone; onBack: () => void }) {
   const { t } = useI18n();
   if (as === "owner") return null;
+  const some = hides !== "none";
   const words = as === "member"
-    ? hides === "admin" ? t("Viewing as Sam, a member. Admin pages are hidden.")
-      : hides === "owner" ? t("Viewing as Sam, a member. Pages only you see are hidden.")
-        : t("Viewing as Sam, a member. You see what a member sees.")
-    : hides === "owner" ? t("Viewing as a server admin. Pages only you see are hidden.")
-      : t("Viewing as a server admin. You see what a server admin sees.");
+    ? some ? t("Viewing as Sam, a member. Pages Sam can't open are hidden.") : t("Viewing as Sam, a member.")
+    : some ? t("Viewing as a server admin. Pages only you can open are hidden.") : t("Viewing as a server admin.");
   return <div role="status" className="flex min-h-9 flex-none items-center gap-2 bg-brand px-3 py-1 text-[13px] leading-[18px] font-medium text-white">
-    <Face as={as} me={me} className="size-5 text-[20px] shadow-[0_0_0_2px_rgb(255_255_255/0.28)]" />
+    <Face as={as} me={me} className="size-5 text-[20px] ring-2 ring-white" />
     <span className="min-w-0 flex-1">{words}</span>
-    <button type="button" className="h-7 flex-none rounded-md border border-white px-3 text-[13px] font-semibold whitespace-nowrap text-white outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white max-sm:h-10" onClick={onBack}>
+    <button type="button" className={cn("h-7 flex-none rounded-md border border-white px-3 text-[13px] font-semibold whitespace-nowrap text-white outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-white", PHONE[phone].back)} onClick={onBack}>
       {t("Back to you")}
     </button>
   </div>;

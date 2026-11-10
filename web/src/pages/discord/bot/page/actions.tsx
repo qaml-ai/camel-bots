@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 import { isPageNode, resolveProps, type PageNode, type PageResolver } from "@shared/pages";
+import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -46,15 +46,17 @@ function useAction(method: string) {
  * grows a little and fades in. On a phone its buttons stack at full width (index.css, by the screen's width, because
  * the window opens outside the page).
  *
- * The cross does what Cancel does. Its name is `close`, unless the action's own name is that same word (a page's
- * "Close" for a ticket): two buttons with one name that do different things would be a trap, so there it is named
- * `cancel`. It is the last thing in the window, so the keyboard still starts on Cancel.
+ * The cross does what Cancel does and is always named `close` ("Close window"), never the action's word. It is the
+ * last thing in the window, so the keyboard still starts on Cancel.
+ *
+ * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
+ * and fill, and nothing in the window takes a press until the caller closes it.
  */
-export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone, onConfirm, onCancel }: {
-  title: string; text?: string; hidden?: string; action: string; cancel: string; close: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void;
+export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone, busy = false, onConfirm, onCancel }: {
+  title: string; text?: string; hidden?: string; action: string; cancel: string; close: string; tone: "default" | "danger"; busy?: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
-  const sameWord = action.trim().toLowerCase() === close.trim().toLowerCase();
-  return <AlertDialog open onOpenChange={open => { if (!open) onCancel(); }}>
+  const leave = () => { if (!busy) onCancel(); };
+  return <AlertDialog open onOpenChange={open => { if (!open) leave(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className="bg-black/70" />
       <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
@@ -64,13 +66,17 @@ export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone
           : <AlertDialogPrimitive.Description className="sr-only">{hidden}</AlertDialogPrimitive.Description>}
         {/* The buttons' look is the window's own (index.css), not the app's Button: its sizes are other ones. */}
         <div className="dash-modal-foot">
-          <AlertDialogPrimitive.Cancel className="dash-modal-btn dash-focus">{cancel}</AlertDialogPrimitive.Cancel>
-          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : "is-action")} onClick={onConfirm}>{action}</AlertDialogPrimitive.Action>
+          <AlertDialogPrimitive.Cancel className="dash-modal-btn dash-focus" aria-disabled={busy || undefined}>{cancel}</AlertDialogPrimitive.Cancel>
+          {/* The press is ours alone: the caller closes the window, when the call has ended. */}
+          <AlertDialogPrimitive.Action className={cn("dash-modal-btn dash-focus", tone === "danger" ? "is-danger" : "is-action")} aria-disabled={busy || undefined} aria-busy={busy || undefined}
+            onClick={event => { event.preventDefault(); if (!busy) onConfirm(); }}>
+            <Words busy={busy}>{action}</Words>
+          </AlertDialogPrimitive.Action>
         </div>
         {/* A plain button: a second Cancel of the dialog's would take the keyboard's first place from the real one. */}
-        <button type="button" className="dash-modal-close dash-focus" aria-label={sameWord ? cancel : close} onClick={onCancel}>
-          {/* Discord's cross: thin, 15px across. */}
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 1.5l13 13m0-13l-13 13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+        <button type="button" className="dash-modal-close dash-focus" aria-label={close} aria-disabled={busy || undefined} onClick={leave}>
+          {/* Discord's cross: thin, 15px across with its round ends. */}
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.25 1.25l13.5 13.5m0-13.5l-13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
         </button>
       </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
@@ -81,10 +87,10 @@ export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone
  * A page's confirm (`confirm="…"`): what the button does as the title, the bot's question as text under it, and our
  * buttons. A control with no words of its own gets the question as the title.
  */
-function Confirm({ question, action, tone, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; onConfirm: () => void; onCancel: () => void }) {
+function Confirm({ question, action, tone, busy, onConfirm, onCancel }: { question: string; action: string; tone: "default" | "danger"; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   const { t } = usePageHost();
-  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Cancel")} close={t("Close")}
-    tone={tone} onConfirm={onConfirm} onCancel={onCancel} />;
+  return <ConfirmWindow title={action || question} text={action ? question : undefined} hidden={t("Confirm")} action={action || t("Continue")} cancel={t("Cancel")} close={t("Close window")}
+    tone={tone} busy={busy} onConfirm={onConfirm} onCancel={onCancel} />;
 }
 
 /** Where a control sits (render.tsx): by itself on the page, in a section's card, or in a list row or table cell. */
@@ -94,13 +100,20 @@ type Place = "page" | "card" | "row";
 export const BTN = "dash-btn relative @max-[559.98px]/dash:px-4";
 
 /**
- * A button's words. While its call runs they give way to a spinner: the button keeps its fill, its width and its
- * name, so nothing beside it moves. The button is marked busy, not disabled, so it does not turn grey.
+ * The one grey button of a dashboard, over the app's `Button variant="grey"`: the look of the confirm window's
+ * Cancel. Every grey button a page draws takes it (page, row, form); the app's own grey stays as it is elsewhere.
  */
-function Words({ busy, children }: { busy: boolean; children: string }) {
+export const GREY = "border border-secondary bg-dc-tile text-dc-strong hover:bg-secondary";
+
+/**
+ * A button's words. While its call runs they give way to Discord's three dots: the button keeps its fill, its width
+ * and its name, so nothing beside it moves. The button is marked busy, not disabled, so it does not turn grey. The
+ * button itself has to be `relative`.
+ */
+export function Words({ busy, children }: { busy: boolean; children: string }) {
   return <>
     <span className={busy ? "opacity-0" : undefined}>{children}</span>
-    {busy ? <span className="absolute inset-0 grid place-items-center" aria-hidden="true"><Loader2 className="animate-spin" /></span> : null}
+    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span> : null}
   </>;
 }
 
@@ -114,11 +127,11 @@ export function ActionButton({ method, label, args, confirm, tone, place = "page
     else void action.run(args);
   };
   return <>
-    <Button type="button" size={place === "row" ? "sm" : "default"} variant={tone === "danger" ? "danger" : "grey"} className={cn(BTN, "self-start justify-self-start", action.busy && "pointer-events-none")}
+    <Button type="button" size={place === "row" ? "sm" : "default"} variant={tone === "danger" ? "danger" : "grey"} className={cn(BTN, tone !== "danger" && GREY, "self-start justify-self-start", action.busy && "pointer-events-none")}
       aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
       <Words busy={action.busy}>{label}</Words>
     </Button>
-    {asking ? <Confirm question={confirm!} action={label} tone={tone} onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); void action.run(args); }} /> : null}
+    {asking ? <Confirm question={confirm!} action={label} tone={tone} busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void action.run(args).finally(() => setAsking(false))} /> : null}
   </>;
 }
 
@@ -164,12 +177,12 @@ export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<s
 export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false): string | undefined {
   if (field.type === "boolean") return undefined;
   const text = typeof raw === "string" ? raw.trim() : "";
-  if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number");
-  if (text === "") return field.required ? t("This field is required") : undefined;
+  if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number.");
+  if (text === "") return field.required ? t("This field is required.") : undefined;
   if (field.type !== "number") return undefined;
   const number = Number(text);
-  if (field.min !== undefined && number < field.min) return t("Use {min} or more", { min: field.min });
-  if (field.max !== undefined && number > field.max) return t("Use {max} or less", { max: field.max });
+  if (field.min !== undefined && number < field.min) return t("Enter {min} or more.", { min: field.min });
+  if (field.max !== undefined && number > field.max) return t("Enter {max} or less.", { max: field.max });
   return undefined;
 }
 
@@ -241,9 +254,10 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         {problem ? <p id={problemId} className="dash-error">{problem}</p> : null}
       </div>;
     })}
-    <Button type="submit" size="default" variant="blurple" className={cn(BTN, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+    {/* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */}
+    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" && GREY, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
       <Words busy={action.busy}>{submitLabel}</Words>
     </Button>
-    {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" onCancel={() => setAsking(false)} onConfirm={() => { setAsking(false); void run(); }} /> : null}
+    {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().finally(() => setAsking(false))} /> : null}
   </form>;
 }

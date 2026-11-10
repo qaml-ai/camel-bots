@@ -332,8 +332,6 @@
 @layer components {
   /* ---- The frame. It fills its parent and the page scrolls inside it. --dash-bg: the surface it sits on. */
   .dash-frame {
-    --dash-panel: #0c0c0e;
-    --dash-off: #4e5058;
     /* Two names for the one box: the side list's rules ask for `dash-wide`, which a frame that keeps its tabs on top
        does not answer to. */
     container: dash-frame dash-wide / inline-size;
@@ -413,6 +411,8 @@
     line-height: 20px;
     font-weight: 600;
   }
+  /* A copy of the app's AppTag (create/discord-bits.tsx). That file brings the create flow's Markdown and avatar
+     pieces with it, so the dashboard, a chunk of its own, draws the tag here. */
   .dash-app-tag {
     flex: none;
     height: 16px;
@@ -552,19 +552,22 @@
     font-size: 12px;
     line-height: 16px;
   }
-  .dash-body { flex: 1 0 auto; min-width: 0; padding: 20px 16px 32px; }
+  /* --dash-side: the page's side padding, for what runs through it to the edge (a page's own tabs on a phone). */
+  .dash-body { --dash-side: 16px; flex: 1 0 auto; min-width: 0; padding: 20px var(--dash-side) 32px; }
   .dash-note + .dash-body { padding-top: 16px; }
   .dash-foot { display: flex; flex: none; justify-content: center; padding: 12px; }
   @container dash-frame (min-width: 560px) {
     .dash-top { padding: 6px 18px 6px 24px; }
     .dash-pages-row { padding-left: 14px; }
+    /* What ends the row ("Add a page", in the chat) ends on the line the page under it ends on. */
+    .dash-pages-row::after { width: 12px; }
     .dash-note { padding: 12px 24px 0; }
-    .dash-body { padding: 24px 24px 40px; }
+    .dash-body { --dash-side: 24px; padding: 24px var(--dash-side) 40px; }
   }
 
   /* The side list (wide): a fixed 248px column against the left edge that never stretches. The page takes the
      rest and sits centred in it, never wider than 960px of content. */
-  /* Edit: a quiet word on the line under the bot's name, so the name has the whole of the first line. The two lines
+  /* Edit: a pencil and a quiet word on the line under the bot's name, so the name has the whole of the first line. The two lines
      and the room between them are as tall as the picture (20 + 6 + 14), and the keyboard's ring stays clear of the
      name above. The place to click is larger than the word. */
   .dash-edit {
@@ -578,6 +581,7 @@
     cursor: pointer;
   }
   .dash-edit::after { content: ""; position: absolute; inset: -5px -8px; }
+  .dash-edit svg { flex: none; width: 12px; height: 12px; }
   .dash-edit:hover { color: var(--dc-strong); text-decoration: underline; text-underline-offset: 2px; }
   @media (pointer: coarse) {
     .dash-edit::after { inset: -13px -12px; }
@@ -611,7 +615,7 @@
     .dash-bot { grid-column: 1; grid-row: 1; gap: 10px; margin: 24px 12px 0; padding-left: 10px; --dash-tip-side: right; }
     .dash-bot > .dash-pic { --size: 40px; }
     .dash-bot-text { display: flex; flex: 1 1 0; flex-direction: column; gap: 6px; }
-    .dash-edit { display: block; }
+    .dash-edit { display: inline-flex; align-items: center; gap: 4px; }
     .dash-server { grid-column: 1; grid-row: 2; min-width: 0; margin: 12px 12px 0; }
     .dash-server-pick, .dash-server-static { gap: 10px; padding: 0 10px; color: var(--dc-strong); font-weight: 600; --dash-tip-side: right; }
     .dash-server-pick > .dash-server-icon, .dash-server-static > .dash-server-icon { --size: 24px; border-radius: 8px; font-size: 11px; }
@@ -667,12 +671,12 @@
       padding: 0 12px 0 22px;
       border-top: 1px solid var(--border);
       border-right: 1px solid var(--border);
-      background: var(--dash-panel);
+      background: var(--dc-field);
     }
     .dash-main { grid-column: 2; grid-row: 1 / -1; }
     .dash-content { max-width: 1040px; padding: 0 40px; }
     .dash-note { padding: 24px 0 0; }
-    .dash-body { padding: 32px 0 48px; }
+    .dash-body { --dash-side: 0px; padding: 32px 0 48px; }
     .dash-note + .dash-body { padding-top: 16px; }
     .dash-foot { display: none; }
   }
@@ -691,6 +695,8 @@
     box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
     color: var(--foreground);
   }
+  /* Opened from the side list, the menu is as wide as its button, so it stays inside the list. A cut name has its tip. */
+  .dash-menu-fit { width: var(--radix-dropdown-menu-trigger-width); min-width: 0; max-width: var(--radix-dropdown-menu-trigger-width); }
   .dash-menu-item {
     display: flex;
     align-items: center;
@@ -729,7 +735,7 @@
     background: var(--popover);
     box-shadow: 0 -8px 24px rgb(0 0 0 / 55%);
   }
-  .dash-sheet-grab { width: 40px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--dash-off); }
+  .dash-sheet-grab { width: 40px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--dc-grey-hover); }
   .dash-sheet-head { display: flex; align-items: center; gap: 12px; padding: 16px 0; }
   .dash-sheet-head .dash-pic { --size: 40px; }
   .dash-sheet-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; }
@@ -1041,32 +1047,33 @@
      560px of room the control drops under the words and takes the row's width. No field is wider than 400px. */
   .dash-settings { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .dash-head + .dash-settings > .dash-settings-lead { margin-top: -16px; padding-bottom: 4px; }
+  /* Under a section's heading (render.tsx) the same line sits 4px below it. */
+  .dash-stack-head + .dash-settings > .dash-settings-lead { margin-top: -12px; padding-bottom: 4px; }
   .dash-settings-set { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-  /* A bot with no settings: its one or two lines stay together. */
-  .dash-settings-none { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .dash-settings-part { min-width: 0; }
+  /* A group's heading reads as a section's or a card's: written as typed, bright. */
   .dash-settings-group {
     margin-bottom: 8px;
-    color: var(--muted-foreground);
-    font-size: 12px;
-    line-height: 16px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    color: var(--dc-strong);
+    font-size: 16px;
+    line-height: 20px;
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
     overflow-wrap: anywhere;
   }
   .dash-setting { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; padding: 16px; }
   .dash-setting + .dash-setting { border-top: 1px solid var(--border); }
   .dash-setting-words { flex: 1 1 0; min-width: 0; }
-  .dash-setting-title { display: block; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
-  .dash-setting-note { margin-top: 2px; color: var(--muted-foreground); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-setting-title { display: block; color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-setting-note { margin-top: 4px; color: var(--muted-foreground); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
   /* The control takes a whole line under the words; what is in it stops at 400px. */
   .dash-setting-control { display: flex; flex: 0 0 100%; flex-direction: column; gap: 6px; min-width: 0; }
   .dash-setting-control > * { max-width: 400px; }
   .dash-setting-short { width: 120px; }
   .dash-setting-hint { color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
   .dash-setting-problem { color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-  .dash-setting-quiet { color: var(--muted-foreground); font-size: 13px; line-height: 20px; }
+  .dash-setting-quiet { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
   .dash-input[aria-invalid="true"] { border-color: var(--dc-red-soft); }
   /* A switch stays beside its words at every width. */
   .dash-setting.is-switch { flex-wrap: nowrap; align-items: center; gap: 16px; }
@@ -1077,16 +1084,17 @@
     flex: none;
     border-radius: 4px;
     color: var(--muted-foreground);
-    font-size: 13px;
+    font-size: 14px;
     line-height: 20px;
     font-weight: 500;
     cursor: pointer;
   }
   .dash-setting-reset::after { content: ""; position: absolute; inset: -10px -8px; }
   .dash-setting-reset:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
-  .dash-setting-reset:disabled { opacity: 0.5; text-decoration: none; cursor: default; }
+  /* While Settings save, a Reset link keeps its look: it only stops taking a press. */
+  .dash-setting-reset:disabled { color: var(--muted-foreground); text-decoration: none; cursor: default; }
   .dash-settings-all { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; min-width: 0; padding: 0 2px; }
-  .dash-settings-all > .dash-setting-problem { flex: 0 0 100%; order: 1; font-size: 13px; line-height: 18px; }
+  .dash-settings-all > .dash-setting-problem { flex: 0 0 100%; order: 1; }
   @container dash (min-width: 560px) {
     .dash-setting { flex-wrap: nowrap; align-items: center; gap: 24px; }
     .dash-setting-control { flex: 0 0 240px; }
@@ -1104,10 +1112,19 @@
     .dash-setting.is-long { flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
     .dash-setting.is-long > .dash-setting-control { flex: 0 0 100%; }
     .dash-setting.is-long > .dash-setting-reset { margin-right: 0; }
+    /* A field with a line under it (a hint, or what is wrong): the label and "Reset" stay on the field's middle, a
+       20px line on a 40px field, and a problem line appearing moves neither. Long text has its words above it. */
+    .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) { align-items: flex-start; }
+    .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) > .dash-setting-words { padding-top: 10px; }
+    .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) > .dash-setting-reset { margin-top: 10px; }
+  }
+  /* With room, the field is wide enough to show a default choice whole. A short field keeps its own width. */
+  @container dash (min-width: 720px) {
+    .dash-setting-control { flex-basis: 320px; }
   }
 
   /* A channel or a role (settings-pick.tsx): a closed field showing what is chosen, which opens the server's list. */
-  .dash-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; }
+  .dash-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; text-align: left; cursor: pointer; }
   .dash-pick:focus { border-color: var(--input); }
   .dash-pick[aria-invalid="true"] { border-color: var(--dc-red-soft); }
   /* Pressed with a mouse or a finger, it shows no ring when its list closes and focus comes back to it. */
@@ -1165,7 +1182,7 @@
   .dash-pick-line[aria-disabled="true"] { opacity: 0.5; cursor: default; }
   .dash-pick-detail { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
   .dash-pick-tick { flex: none; width: 16px; height: 16px; }
-  .dash-pick-note { padding: 8px 14px; color: var(--muted-foreground); font-size: 13px; line-height: 18px; }
+  .dash-pick-note { padding: 8px 14px; color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
   .dash-pick-list + .dash-pick-note { padding-top: 2px; }
   .dash-pick-paste-row { display: flex; gap: 8px; padding: 0 8px 8px; }
   .dash-pick-paste-row > .dash-input { flex: 1 1 0; min-width: 0; }
@@ -1180,6 +1197,12 @@
   .dash-save-slot:empty { display: none; }
   .dash-save { position: sticky; bottom: 16px; z-index: 4; min-width: 0; pointer-events: none; }
   .dash-save-slot > .dash-save { position: static; }
+  /* A field the keyboard brings into view stops above the bar, never under it: the bar's 54px, its 16 or 20px from
+     the bottom and 16px of air, and more when the bar carries a note. The room is asked for by the fields, not by
+     what scrolls, so the bar's own buttons (always in view) never move the page. */
+  .dash-content:has(> .dash-save-slot > .dash-save) .dash-body, .dash-settings:has(> .dash-save) > .dash-settings-set { --dash-save-room: 90px; }
+  .dash-content:has(> .dash-save-slot .dash-save-alert) .dash-body, .dash-settings:has(> .dash-save .dash-save-alert) > .dash-settings-set { --dash-save-room: 150px; }
+  :is(.dash-body, .dash-settings-set) :is(input, textarea, button, a, [tabindex]) { scroll-margin-bottom: var(--dash-save-room, 0px); }
   .dash-save-box {
     overflow: hidden;
     border: 1px solid var(--dc-window-border);
@@ -1188,7 +1211,7 @@
     box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
     pointer-events: auto;
   }
-  .dash-save-alert { padding: 10px 16px; border-bottom: 1px solid var(--dc-window-border); color: var(--dc-red-soft); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-save-alert { padding: 10px 16px; border-bottom: 1px solid var(--dc-window-border); color: var(--dc-red-soft); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
   .dash-save-alert strong { font-weight: 600; }
   .dash-save-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 16px; }
   .dash-save-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
@@ -1248,6 +1271,9 @@
     /* On a phone the filled box stays 24px tall and a thumb gets 40px. */
     .dash-tabs-list { margin: -8px -4px; padding: 8px 4px; }
     .dash-tab::before { content: ""; position: absolute; inset: -8px 0; }
+    /* In the frame a page's own tabs run to the screen's edges and scroll under them: the row takes back the page's
+       side padding and keeps it as its own inset, so the first tab stays in line with the page and a ring has room. */
+    .dash-body .dash-page > .dash-tabs > .dash-tabs-list { margin-inline: calc(-1 * var(--dash-side)); padding-inline: var(--dash-side); scroll-padding-inline: var(--dash-side); }
   }
   .dash-tab-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .dash-tab-panel[hidden] { display: none; }
@@ -1268,8 +1294,9 @@
   .dash-chart-key { flex: none; width: 8px; height: 8px; border-radius: 2px; }
 
   /* The confirm window, over the dimmed page, to the measure of Discord's own: one surface 400px wide with 24px
-     around its words, a cross at its top right, and under the words two buttons of one width that fill the row, the
-     one that acts on the right. It opens outside the page, so its phone rules go by the screen's width. */
+     around its words inside its 1px edge (so each button is 171px wide), a cross at its top right, and under the
+     words two buttons of one width that fill the row, the one that acts on the right. It opens outside the page, so
+     its phone rules go by the screen's width. */
   .dash-modal {
     position: fixed;
     top: 50%;
@@ -1278,13 +1305,13 @@
     width: calc(100% - 32px);
     max-width: 400px;
     max-height: calc(100% - 32px);
-    padding: 23px;
+    padding: 24px;
     overflow: hidden auto;
     translate: -50% -50%;
     border: 1px solid var(--dc-window-border);
     border-radius: 12px;
     outline: none;
-    background: var(--popover);
+    background: var(--card);
     box-shadow: 0 16px 48px rgb(0 0 0 / 60%);
   }
   /* The title keeps clear of the cross. */
@@ -1292,8 +1319,10 @@
   .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; }
   .dash-modal-foot { display: flex; gap: 8px; margin-top: 24px; }
   /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A long
-     name wraps, and both buttons grow with it. */
+     name wraps, and both buttons grow with it. While the action's call runs it shows the dots over its own fill, and
+     nothing in the window takes a press. */
   .dash-modal-btn {
+    position: relative;
     display: inline-flex;
     flex: 1 1 0;
     align-items: center;
@@ -1318,7 +1347,8 @@
   .dash-modal-btn.is-action:hover { background: var(--dc-blurple-hover); }
   .dash-modal-btn.is-danger { background: var(--destructive); }
   .dash-modal-btn.is-danger:hover { background: var(--dc-red-hover); }
-  /* The cross: 32px to press, its middle 29px from the window's top and right edges. */
+  :is(.dash-modal-btn, .dash-modal-close)[aria-disabled="true"] { pointer-events: none; }
+  /* The cross: 32px to press, drawn 15px across, its middle 29px from the window's top and right edges. */
   .dash-modal-close {
     position: absolute;
     top: 12px;

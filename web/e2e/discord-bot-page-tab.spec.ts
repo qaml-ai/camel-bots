@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { inNewTab } from "./mock-discord";
 
 /**
  * The owner's Dashboard tab on the bot page: the list of the bot's pages with who each is for, and the ways from it
- * into the chat with camel-builder. A page itself opens at full size (discord-bot-dashboard.spec.ts).
+ * into the chat with camel-builder. A page itself opens at full size (discord-bot-dashboard.spec.ts), in a new tab
+ * as the row's arrow says: this tab stays on the bot's page, the way back.
  */
 
 const open = async (page: Page, bot = "bot_mochi", extra = "") => {
@@ -41,11 +43,14 @@ test("a link to the tab's old name, ?tab=page, opens the Dashboard tab", async (
 
 test("a row opens its page at full size, as it is live", async ({ page }) => {
   const region = await open(page);
-  await row(region, "Leaderboard").getByRole("link").click();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=index$/);
-  await expect(page.getByRole("heading", { name: "Leaderboard" }).first()).toBeVisible();
-  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
-  await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
+  const live = await inNewTab(page, () => row(region, "Leaderboard").getByRole("link").click());
+  await expect(live).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=index$/);
+  await expect(live.getByRole("heading", { name: "Leaderboard" }).first()).toBeVisible();
+  await expect(live.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(live.getByText("Preview of mochi's dashboard")).toHaveCount(0);
+  // The tab it was opened from has not moved.
+  await expect(page).toHaveURL(/\/bots\/bot_mochi\?/);
+  await expect(region.getByRole("listitem")).toHaveCount(3);
 });
 
 test("a page that is only in the draft says Not live yet, and opens as the draft", async ({ page }) => {
@@ -56,10 +61,10 @@ test("a page that is only in the draft says Not live yet, and opens as the draft
   await expect(night).toContainText("Not live yet");
   await expect(row(region, "Leaderboard")).not.toContainText("Not live yet");
   await expect(row(region, "Tickets")).not.toContainText("Not live yet");
-  await night.getByRole("link").click();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=game-night&preview=true$/);
-  await expect(page.getByRole("heading", { name: "Preview of mochi's dashboard" })).toBeVisible();
-  await expect(page.getByText("Pick a night, and mochi posts the sign-up in your server.")).toBeVisible();
+  const draft = await inNewTab(page, () => night.getByRole("link").click());
+  await expect(draft).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=game-night&preview=true$/);
+  await expect(draft.getByRole("heading", { name: "Preview of mochi's dashboard" })).toBeVisible();
+  await expect(draft.getByText("Pick a night, and mochi posts the sign-up in your server.")).toBeVisible();
 });
 
 test("Edit and Add a page open the chat with the ask started", async ({ page }) => {
@@ -98,9 +103,9 @@ test("a bot that was never published: its page is Not live yet, and opens as the
   const settings = row(region, "Settings");
   await expect(settings).toContainText("Not live yet");
   await expect(settings).toContainText("Made for you from penny's settings.");
-  await settings.getByRole("link").click();
-  await expect(page).toHaveURL(/\/bots\/bot_penny\/dashboard\?page=index&preview=true$/);
-  await expect(page.getByRole("heading", { name: "Preview of penny's dashboard" })).toBeVisible();
+  const draft = await inNewTab(page, () => settings.getByRole("link").click());
+  await expect(draft).toHaveURL(/\/bots\/bot_penny\/dashboard\?page=index&preview=true$/);
+  await expect(draft.getByRole("heading", { name: "Preview of penny's dashboard" })).toBeVisible();
 });
 
 test("dark mode and keyboard: a row and its Edit take focus and Enter", async ({ page }) => {
@@ -112,7 +117,7 @@ test("dark mode and keyboard: a row and its Edit take focus and Enter", async ({
   const link = row(region, "Tickets").getByRole("link");
   await link.focus();
   await expect(link).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=tickets$/);
-  await expect(page.getByText("Ban appeal")).toBeVisible();
+  const tickets = await inNewTab(page, () => page.keyboard.press("Enter"));
+  await expect(tickets).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=tickets$/);
+  await expect(tickets.getByText("Ban appeal")).toBeVisible();
 });

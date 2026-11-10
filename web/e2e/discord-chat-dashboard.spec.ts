@@ -103,6 +103,11 @@ test("a bot with no pages of its own gets the start card, and its two buttons", 
   await expect(card.getByRole("button")).toHaveText(["Suggest some pages", "Something else"]);
   // Nothing to fix on a dashboard nobody wrote.
   await expect(toFix(page, "penny")).toHaveCount(0);
+  // penny has no setting either, so the card stands alone: no empty Settings page under it asks a second time. The
+  // page's place in the row stays.
+  await expect(tab(page, "penny", "Settings")).toBeVisible();
+  await expect(panel(page, "penny").getByText("No settings yet.")).toHaveCount(0);
+  await expect(panel(page, "penny").getByText("Ask camel-builder to add one.")).toHaveCount(0);
   await expect(panel(page, "penny").getByText("Test data. Only you see this.")).toBeVisible();
 
   // "Something else" starts the message and leaves the rest to the person.
@@ -133,13 +138,14 @@ test("things to fix: one closed line above the page, its details, and a button t
 
   await line.click();
   await expect(line).toHaveAttribute("aria-expanded", "true");
-  // The checker's warning, word for word, after the name of the page whose file it is about.
-  await expect(fix.getByRole("listitem")).toHaveText([`Leaderboard. ${WARNING}`]);
+  // The owner reads plain words that name the page. The checker's own text goes to camel-builder alone.
+  await expect(fix.getByRole("listitem")).toHaveText(['Part of "Leaderboard" hasn\'t been checked yet.']);
+  await expect(fix).not.toContainText("ui/index.tsx");
 
   await fix.getByRole("button", { name: "Ask camel-builder to fix" }).click();
   const sent = mine(page, "Fix these on mochi's dashboard:");
   await expect(sent).toHaveCount(1);
-  await expect(sent).toContainText(`@mochi Fix these on mochi's dashboard: Leaderboard. ${WARNING}`);
+  await expect(sent).toContainText(`@mochi Fix these on mochi's dashboard: ${WARNING}`);
 });
 
 test("things to fix name what a page shows that the bot keeps no track of", async ({ page }) => {
@@ -148,11 +154,17 @@ test("things to fix name what a page shows that the bot keeps no track of", asyn
   const fix = toFix(page, "mochi");
   const line = fix.getByRole("button", { name: /things to fix on this dashboard\./ });
   await expect(line).toContainText("3 things to fix on this dashboard.");
+  // The sentence is never cut, at a wide window or a narrow one: the button goes under it when the two don't fit.
+  const whole = () => line.getByText("3 things to fix on this dashboard.").evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis");
+  expect(await whole()).toBe(true);
+  await page.setViewportSize({ width: 1100, height: 900 });
+  expect(await whole()).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
   await line.click();
   await expect(fix.getByRole("listitem")).toHaveText([
     'Leaderboard. "Best streak" is empty. mochi doesn\'t keep track of it yet.',
     'Leaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.',
-    `Leaderboard. ${WARNING}`,
+    'Part of "Leaderboard" hasn\'t been checked yet.',
   ]);
 
   await fix.getByRole("button", { name: "Ask camel-builder to fix" }).click();
@@ -172,7 +184,12 @@ test("View as: the draft's pages as a member or a server admin has them, under a
   await expect(page.getByRole("menuitemradio")).toContainText(["You, the owner", "You, as a server admin", "Sam, a member"]);
   await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
   const bar = mochi.getByRole("status").filter({ hasText: "Viewing as" });
-  await expect(bar).toHaveText(/Viewing as Sam, a member\. Admin pages are hidden\./);
+  await expect(bar).toHaveText(/Viewing as Sam, a member\. Pages Sam can't open are hidden\./);
+  // "Add a page" is the builder's own: gone while the dashboard is shown as someone else has it.
+  const add = mochi.getByRole("button", { name: "Add a page" });
+  await expect(add).toHaveCount(0);
+  // So are the things to fix: the bar sits straight under the window's top row.
+  await expect(toFix(page, "mochi")).toHaveCount(0);
   const asSam = mochi.getByRole("button", { name: "View as Sam, a member", exact: true });
   // The menu hands focus back to its button, and after a click the button shows no ring: a ring is the keyboard's.
   await expect(asSam).toBeFocused();
@@ -188,12 +205,18 @@ test("View as: the draft's pages as a member or a server admin has them, under a
 
   await bar.getByRole("button", { name: "Back to you" }).click();
   await expect(bar).toHaveCount(0);
+  await expect(add).toBeVisible();
+  await expect(toFix(page, "mochi")).toBeVisible();
   await expect(tab(page, "mochi", "Tickets")).toBeVisible();
   await expect(tab(page, "mochi", "Game night")).toBeVisible();
 
   await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
+  // mochi has no page that only its owner sees, so the bar says who is looking and no more.
   await expect(bar).toContainText("Viewing as a server admin.");
+  await expect(bar).not.toContainText("hidden");
+  await expect(add).toHaveCount(0);
+  await expect(toFix(page, "mochi")).toHaveCount(0);
   await expect(tab(page, "mochi", "Tickets")).toBeVisible();
   await expect(tab(page, "mochi", "Game night")).toBeVisible();
 
@@ -205,7 +228,7 @@ test("View as: the draft's pages as a member or a server admin has them, under a
   await expect(card).toBeVisible();
   await penny.getByRole("button", { name: "View as you, the owner", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
-  await expect(penny.getByText("Nothing here yet", { exact: true })).toBeVisible();
+  await expect(penny.getByText("Nothing here yet.", { exact: true })).toBeVisible();
   await expect(card).toHaveCount(0);
   await expect(fullSize(page, "penny")).toHaveAttribute("aria-disabled", "true");
   await penny.getByRole("status").filter({ hasText: "Viewing as" }).getByRole("button", { name: "Back to you" }).click();

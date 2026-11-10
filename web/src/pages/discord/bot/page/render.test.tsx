@@ -48,7 +48,7 @@ describe("the two example pages", () => {
     // Who opened it and when are one line.
     expect(out).toContain(">by @ada · 3 hours ago</p>");
     expect(out).toContain("Reason");
-    expect(out).toContain(">Close<");
+    expect(out).toContain(">Close ticket<");
     expect(out).toContain('data-settings="all"');
   });
 
@@ -362,7 +362,7 @@ describe("states", () => {
     expect(out(failed(429, "rate_limited", { retryAfterMs: 4200 }))).toContain("trying again in 5 s");
   });
   it("our words go through the catalog", () => {
-    expect(one(node("Table", { of: data(0), columns: lit([]) }), { 0: ready([]) }, { catalog: { "Nothing here yet": "Aún no hay nada aquí" } })).toContain("Aún no hay nada aquí");
+    expect(one(node("Table", { of: data(0), columns: lit([]) }), { 0: ready([]) }, { catalog: { "Nothing here yet.": "Aún no hay nada aquí" } })).toContain("Aún no hay nada aquí");
   });
 });
 

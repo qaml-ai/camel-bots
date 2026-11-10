@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { inNewTab } from "./mock-discord";
 
 /**
  * The owner's Dashboard tab and the dashboard at full size on a phone: one column, nothing scrolls sideways, and
@@ -27,11 +28,11 @@ test("phone: the Dashboard tab's rows fit at 375 px, tags and all", async ({ pag
   expect(await fits(page)).toBe(true);
   await tall(region.getByRole("link"));
   await tall(region.getByRole("button"));
-  // A row still opens its page.
-  await region.getByRole("listitem").filter({ hasText: "Tickets" }).getByRole("link").tap();
-  await expect(page).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=tickets$/);
-  await expect(page.getByText("Ban appeal")).toBeVisible();
-  expect(await fits(page)).toBe(true);
+  // A row still opens its page, in a new tab as its arrow says.
+  const tickets = await inNewTab(page, () => region.getByRole("listitem").filter({ hasText: "Tickets" }).getByRole("link").tap());
+  await expect(tickets).toHaveURL(/\/bots\/bot_mochi\/dashboard\?page=tickets$/);
+  await expect(tickets.getByText("Ban appeal")).toBeVisible();
+  expect(await fits(tickets)).toBe(true);
 });
 
 test("phone: the start card and the Settings row of a bot with no page of its own", async ({ page }) => {
@@ -82,7 +83,7 @@ test("phone: the preview's bar fits, and View as says who it is", async ({ page 
   await expect(bar.getByRole("button", { name: "View as Sam, a member", exact: true })).toBeVisible();
   await oneRow();
   const viewing = page.getByRole("status").filter({ hasText: "Viewing as" });
-  await expect(viewing).toContainText("Viewing as Sam, a member. Admin pages are hidden.");
+  await expect(viewing).toContainText("Viewing as Sam, a member. Pages Sam can't open are hidden.");
   await tall(viewing.getByRole("button", { name: "Back to you" }));
   expect(await fits(page)).toBe(true);
 });

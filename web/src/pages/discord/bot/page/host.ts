@@ -9,7 +9,7 @@ export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load"
   if (error.status === 403) return t("You no longer have access");
   if (isVersionChanged(error)) return t("This page was updated. Reload");
   if (error.status === 429) return t("Too many updates; trying again in {seconds} s", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
-  return failed === "load" ? t("Couldn't load this. Try again") : t("Couldn't do that. Try again");
+  return failed === "load" ? t("Couldn't load this. Try again.") : t("Couldn't do that. Try again.");
 }
 
 /**

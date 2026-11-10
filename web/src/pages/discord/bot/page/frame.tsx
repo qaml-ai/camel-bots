@@ -12,8 +12,11 @@ export type FrameAccess = "owner" | "guildAdmin" | "member";
 /** A page in the dashboard's list. `unpublished`: only in the draft, not live yet. */
 export type FramePage = { id: string; title: string; access?: FrameAccess; unpublished?: boolean };
 export type FrameServer = { id: string; name: string; iconUrl?: string | null };
-/** The person looking. `role` is the line under their name ("Owner", "Admin", "Member"), already translated. */
-export type FramePerson = { name: string; avatarUrl?: string | null; role?: string };
+/**
+ * The person looking. `role` is the line under their name ("Owner", "Admin", "Member"), already translated. `tint`: the
+ * colour behind their initial while they have no picture, for someone who has one colour everywhere (the test server's Sam).
+ */
+export type FramePerson = { name: string; avatarUrl?: string | null; role?: string; tint?: string };
 /** What stands in for a bot with no picture, as everywhere in the app: its emoji on its colour (lib/rail.ts, faceOf). */
 export type FrameFace = { emoji: string; color?: string | null };
 
@@ -64,12 +67,20 @@ const initials = (name: string, count: number) => name.trim().split(/\s+/).slice
  * A round picture of the bot or a person; a square one of a server. With no picture (or one that doesn't load): the
  * bot's `face` when it has one, else the name's first letters.
  */
-function Picture({ name, url, face, letters = 1, className }: { name: string; url?: string | null; face?: FrameFace; letters?: number; className?: string }) {
+function Picture({ name, url, face, tint, letters = 1, className }: { name: string; url?: string | null; face?: FrameFace; tint?: string; letters?: number; className?: string }) {
   const [broken, setBroken] = useState<string | null>(null);
   if (url && broken !== url) return <span className={cn("dash-pic", className)} aria-hidden="true"><img src={url} alt="" referrerPolicy="no-referrer" onError={() => setBroken(url)} /></span>;
   if (face) return <span className={cn("dash-pic dash-pic-emoji", className)} style={face.color ? { background: face.color } : undefined} aria-hidden="true">{face.emoji}</span>;
-  return <span className={cn("dash-pic", className)} aria-hidden="true">{initials(name, letters)}</span>;
+  return <span className={cn("dash-pic", tint && "text-white", className)} style={tint ? { background: tint } : undefined} aria-hidden="true">{initials(name, letters)}</span>;
 }
+/** The person looking, in their own colour when they have one. */
+const Person = ({ viewer }: { viewer: FramePerson }) => <Picture name={viewer.name} url={viewer.avatarUrl} tint={viewer.tint} />;
+/**
+ * A tip in the side list opens beside the list: 8px outside its edge (the 248px line), however far inside that edge
+ * its own element ends. The pages' box is the list's column. Anywhere else (index.css says which): under, as usual.
+ */
+const besideList = (on: Element): Pick<TipText, "side" | "past" | "gap"> =>
+  tipSide(on) === "right" ? { side: "right", past: on.closest(".dash-app")?.querySelector(":scope > .dash-pages"), gap: 8 } : {};
 const ServerIcon = ({ server }: { server: FrameServer }) => <Picture name={server.name} url={server.iconUrl} letters={2} className="dash-server-icon" />;
 
 type Group = { key: string; heading: string | null; pages: readonly FramePage[] };
@@ -123,15 +134,17 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
       { key: "guildAdmin", heading: t("For admins"), pages: of("guildAdmin") },
       { key: "owner", heading: t("Only you"), pages: of("owner") },
     ].filter(group => group.pages.length)
+      // A lone group of pages for everyone has no heading: there is no other group to tell it from. A lone "For
+      // admins" or "Only you" still says who can open it.
+      .map((group, _, all) => all.length === 1 && group.key === "member" ? { ...group, heading: null } : group)
     : [{ key: "all", heading: null, pages }];
   const made = (extra: string) => <a className={cn("dash-made dash-focus", extra)} href={MADE_WITH_URL} target="_blank" rel="noreferrer">{t("Made with camelAI")}</a>;
   // A page's tip: its whole name while that is cut short, and "Admins only" where the shield stands for those words
   // (the side list has the heading). index.css says which side it opens on: beside a list row, under a tab.
   const pageTip = (item: FramePage, button: HTMLElement): TipText | null => {
-    const side = tipSide(button);
     const admins = button.querySelector(".dash-nav-shield")?.getClientRects().length ? t("Admins only") : undefined;
-    if (isCut(button.querySelector(".dash-nav-title"))) return { main: item.title, sub: admins, side };
-    return admins ? { main: admins, side } : null;
+    if (isCut(button.querySelector(".dash-nav-title"))) return { main: item.title, sub: admins, ...besideList(button) };
+    return admins ? { main: admins, ...besideList(button) } : null;
   };
 
   return <div ref={setRoot} className={cn("dash-frame", pagesOnTop && "dash-frame-tabs", className)}>
@@ -141,17 +154,19 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
           <Picture name={bot.name} url={bot.avatarUrl} face={bot.face} />
           <div className="dash-bot-text">
             <div className="dash-bot-id">
-              <Tip text={name => isCut(name) ? { main: bot.name, side: tipSide(name), past: name.closest(".dash-bot") } : null}><span className="dash-bot-name">{bot.name}</span></Tip>
+              <Tip text={name => isCut(name) ? { main: bot.name, ...besideList(name) } : null}><span className="dash-bot-name">{bot.name}</span></Tip>
               <span className="dash-app-tag">{t("APP")}</span>
             </div>
-            {/* In the side list only (index.css): a quiet second line, so the name has the whole first line. Narrow, Edit is in the viewer's sheet. */}
-            {onEdit ? <button type="button" className="dash-edit dash-focus" onClick={onEdit}>{t("Edit")}</button> : null}
+            {/* In the side list only (index.css): a pencil and a quiet word on a second line, so the name has the whole first line. Its tip says where it goes. Narrow, Edit is in the viewer's sheet. */}
+            {onEdit ? <Tip text={on => ({ main: t("Ask camel-builder to change {value1}", { value1: bot.name }), ...besideList(on) })}>
+              <button type="button" className="dash-edit dash-focus" onClick={onEdit}><Pencil aria-hidden="true" />{t("Edit")}</button>
+            </Tip> : null}
           </div>
         </div>
         <ServerControl servers={servers} server={server} onServer={onServer} />
         {viewer ? onEdit || onSignOut
           ? <ViewerMenu viewer={viewer} botName={bot.name} container={root} onEdit={onEdit} onSignOut={onSignOut} />
-          : <span className="dash-viewer-pic"><Picture name={viewer.name} url={viewer.avatarUrl} /></span> : null}
+          : <span className="dash-viewer-pic"><Person viewer={viewer} /></span> : null}
       </div>
       <nav ref={nav} className="dash-pages" aria-label={t("Pages")}>
         <div ref={row} className="dash-pages-row" data-fade={fade ? "end" : undefined}>
@@ -171,7 +186,7 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
       </nav>
       {made("dash-made-side")}
       {viewer ? <div className="dash-viewer">
-        <Picture name={viewer.name} url={viewer.avatarUrl} />
+        <Person viewer={viewer} />
         <div className="dash-viewer-id">
           <Tip text={name => isCut(name) ? { main: viewer.name, side: "top" } : null}><div className="dash-viewer-name">{viewer.name}</div></Tip>
           {viewer.role ? <div className="dash-viewer-role">{viewer.role}</div> : null}
@@ -203,8 +218,9 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
   const current = servers.find(item => item.id === server) ?? (servers.length === 1 ? servers[0] : undefined);
   const pick = useRef<HTMLButtonElement>(null);
   const [align, setAlign] = useState<"start" | "end">("start");
+  const [fit, setFit] = useState(false);
   // The server's whole name while it is cut short: beside the side list, under the top bar's button (index.css).
-  const whole = (on: HTMLElement): TipText | null => current && isCut(on.querySelector(".dash-server-name")) ? { main: current.name, side: tipSide(on) } : null;
+  const whole = (on: HTMLElement): TipText | null => current && isCut(on.querySelector(".dash-server-name")) ? { main: current.name, ...besideList(on) } : null;
   // A cut name in the menu: its tip opens beside the menu, on the side with the room for it, so it covers no row.
   // With room on neither side (a narrow window), over the row.
   const rowTip = (item: FrameServer, name: HTMLElement): TipText | null => {
@@ -221,11 +237,14 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
   }
   // The menu shares an edge with its button: the right one where the button sits in the right half of the frame (the
   // top bar), the left one in the side list. A menu wider than its button then never hangs off both of its edges.
+  // In the side list (index.css marks it, as it does for the tips) the menu is exactly as wide as its button, so it
+  // stays inside the list.
   const place = (open: boolean) => {
     const button = pick.current, frame = button?.closest(".dash-frame");
     if (!open || !button || !frame) return;
     const at = button.getBoundingClientRect(), box = frame.getBoundingClientRect();
     setAlign(at.left + at.width / 2 > box.left + box.width / 2 ? "end" : "start");
+    setFit(tipSide(button) === "right");
   };
   return <div className="dash-server" role="group" aria-label={t("Server")}>
     <DropdownMenu.Root onOpenChange={place}>
@@ -237,7 +256,7 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
         </DropdownMenu.Trigger>
       </Tip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="dash-menu" align={align} sideOffset={4} collisionPadding={8}>
+        <DropdownMenu.Content className={cn("dash-menu", fit && "dash-menu-fit")} align={align} sideOffset={4} collisionPadding={8}>
           <DropdownMenu.RadioGroup value={current?.id ?? ""} onValueChange={onServer}>
             {servers.map(item => <DropdownMenu.RadioItem key={item.id} value={item.id} className="dash-menu-item">
               <ServerIcon server={item} />
@@ -258,13 +277,13 @@ function ViewerMenu({ viewer, botName, container, onEdit, onSignOut }: { viewer:
   const [open, setOpen] = useState(false);
   const run = (action: () => void) => () => { setOpen(false); action(); };
   return <Dialog.Root open={open} onOpenChange={setOpen}>
-    <Dialog.Trigger className="dash-viewer-pic dash-focus" aria-label={viewer.name}><Picture name={viewer.name} url={viewer.avatarUrl} /></Dialog.Trigger>
+    <Dialog.Trigger className="dash-viewer-pic dash-focus" aria-label={viewer.name}><Person viewer={viewer} /></Dialog.Trigger>
     <Dialog.Portal container={container}>
       <Dialog.Overlay className="dash-sheet-dim" />
       <Dialog.Content className="dash-sheet" aria-describedby={undefined}>
         <div className="dash-sheet-grab" aria-hidden="true" />
         <div className="dash-sheet-head">
-          <Picture name={viewer.name} url={viewer.avatarUrl} />
+          <Person viewer={viewer} />
           <div className="min-w-0">
             <Dialog.Title className="dash-sheet-name">{viewer.name}</Dialog.Title>
             {viewer.role ? <div className="dash-sheet-role">{viewer.role}</div> : null}

@@ -168,7 +168,10 @@ export type Fix =
   | { kind: "field"; page: string; label: string }
   /** A table column no row has a value for. */
   | { kind: "column"; page: string; label: string }
-  /** A warning from the checker, shown word for word. `page`: the page it is about, when it names that page's file. */
+  /**
+   * A warning from the checker about a page's file. `text` is the warning word for word, for camel-builder alone: the
+   * owner reads fixWords. `page`: that page's name, null when the draft has no page for the file.
+   */
   | { kind: "note"; page: string | null; text: string };
 
 const literal = (value: unknown): string | null => {
@@ -244,28 +247,34 @@ export function emptyColumns(tree: PageTree, data: ReadonlyMap<number, unknown>)
 const NOTE_FILE = /^ui\/([a-z][a-z0-9-]{0,31})\.tsx\b/;
 
 /**
- * One list of things to fix, each once: the pages' own (in the order given), then the checker's warnings. `pages`
- * gives a warning the name of the page whose file it names, as the owner knows it.
+ * One list of things to fix, each once: the pages' own (in the order given), then the checker's warnings about a
+ * page's file. `pages` gives a warning the name of the page whose file it names, as the owner knows it. Any other
+ * warning is left out, here and in what is sent to camel-builder: the standing caution on a method members can call
+ * ("ui.methods.close: members can call this…") stays for as long as the method does, so it is nothing to fix.
  */
 export function fixList(found: readonly Fix[], warnings: readonly string[], pages: readonly Pick<BotPageSummary, "id" | "title">[] = []): Fix[] {
   const out: Fix[] = [];
   const seen = new Set<string>();
-  const note = (text: string): Fix => {
+  const notes = warnings.flatMap((text): Fix[] => {
     const file = NOTE_FILE.exec(text)?.[1];
-    return { kind: "note", page: pages.find((page) => page.id === file)?.title ?? null, text };
-  };
-  for (const fix of [...found, ...warnings.map(note)]) {
+    return file ? [{ kind: "note", page: pages.find((page) => page.id === file)?.title ?? null, text }] : [];
+  });
+  for (const fix of [...found, ...notes]) {
     const key = fix.kind === "note" ? `note\n${fix.text}` : `${fix.kind}\n${fix.page}\n${fix.label}`;
-    if (seen.has(key) || (fix.kind === "note" && !fix.text.trim())) continue;
+    if (seen.has(key)) continue;
     seen.add(key);
     out.push(fix);
   }
   return out;
 }
 
-/** A thing to fix as it is said: the page it is on (null when the checker's names none), and what is wrong. */
+/**
+ * A thing to fix as its owner reads it: the page it is on, and what is wrong. A checker's warning is one plain
+ * sentence that names its page itself (so no page before it). It says "not checked", which is all such a warning
+ * means. The warning's own words are for camel-builder (fixAsk).
+ */
 export function fixWords(fix: Fix, bot: string, t: Translate): { page: string | null; text: string } {
-  if (fix.kind === "note") return { page: fix.page ? t("{page}.", { page: fix.page }) : null, text: fix.text };
+  if (fix.kind === "note") return { page: null, text: fix.page ? t("Part of \"{page}\" hasn't been checked yet.", { page: fix.page }) : t("Part of this dashboard hasn't been checked yet.") };
   return {
     page: t("{page}.", { page: fix.page }),
     text: fix.kind === "column"
@@ -274,7 +283,21 @@ export function fixWords(fix: Fix, bot: string, t: Translate): { page: string | 
   };
 }
 
-/** The line above the page: how many there are. */
+/** The lines the owner reads: each column and field, and one line for a page's warnings however many it has. */
+export function fixLines(fixes: readonly Fix[], bot: string, t: Translate): Array<{ page: string | null; text: string }> {
+  const out: Array<{ page: string | null; text: string }> = [];
+  const noted = new Set<string | null>();
+  for (const fix of fixes) {
+    if (fix.kind === "note") {
+      if (noted.has(fix.page)) continue;
+      noted.add(fix.page);
+    }
+    out.push(fixWords(fix, bot, t));
+  }
+  return out;
+}
+
+/** The line above the page: how many there are, counted as the lines the owner reads (fixLines). */
 export function fixCount(count: number, t: Translate): string {
   return count === 1 ? t("1 thing to fix on this dashboard.") : t("{count} things to fix on this dashboard.", { count });
 }
@@ -282,9 +305,10 @@ export function fixCount(count: number, t: Translate): string {
 /** What the app sends to camel-builder for a bot: said to it by name, as the person would. */
 const toBuilder = (bot: string, lines: readonly string[]) => `@${bot} ${lines.join("\n")}`;
 
-/** "Ask camel-builder to fix", on the things to fix: the list, one a line. */
+/** "Ask camel-builder to fix", on the things to fix: the list, one a line. Every checker's warning goes as it was written. */
 export function fixAsk(bot: string, fixes: readonly Fix[], t: Translate): string {
   return toBuilder(bot, [t("Fix these on {bot}'s dashboard:", { bot }), ...fixes.map((fix) => {
+    if (fix.kind === "note") return fix.text;
     const words = fixWords(fix, bot, t);
     return words.page ? `${words.page} ${words.text}` : words.text;
   })]);

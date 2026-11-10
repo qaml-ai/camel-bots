@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../../chat/chat-store";
+import { GREY } from "./actions";
 
 /** The servers a bot answers in, once each. */
 export function serversOf(bot: Pick<Bot, "bindings">): Array<{ id: string; name: string }> {
@@ -20,8 +21,8 @@ export function serversOf(bot: Pick<Bot, "bindings">): Array<{ id: string; name:
 export function LoadError({ onRetry }: { onRetry: () => void }) {
   const { t } = useI18n();
   return <div role="alert" className="grid justify-items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
-    <p>{t("Couldn't load this. Try again")}</p>
-    <Button type="button" size="sm" variant="grey" onClick={onRetry}>{t("Retry")}</Button>
+    <p>{t("Couldn't load this. Try again.")}</p>
+    <Button type="button" size="sm" variant="grey" className={GREY} onClick={onRetry}>{t("Retry")}</Button>
   </div>;
 }
 
@@ -100,7 +101,8 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
         {rows.map(row => {
           const title = row.generated ? t("Settings") : row.title;
           return <li key={`${row.notLive}:${row.id}`} className="grid min-h-[72px] grid-cols-[minmax(0,1fr)_auto] items-center pr-2 transition-colors has-[>a:hover]:bg-white/4">
-            <Link to="/bots/$botId/dashboard" params={{ botId: bot.id }} search={{ page: row.id, ...(row.notLive ? { preview: true } : {}) }}
+            {/* The arrow says it, as in Discord: the dashboard opens in a new tab, and this tab stays behind as the way back. */}
+            <Link to="/bots/$botId/dashboard" params={{ botId: bot.id }} search={{ page: row.id, ...(row.notLive ? { preview: true } : {}) }} target="_blank" rel="noreferrer"
               className="group/row grid min-w-0 content-center gap-1.5 self-stretch py-3 pr-3 pl-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset max-sm:min-h-12">
               <span className="flex items-center gap-0.5 text-sm leading-5 font-medium text-dc-strong">
                 <span className="truncate">{title}</span>

@@ -52,6 +52,8 @@ test("phone: the preview window's two sides, the dashboard's things to fix, and 
   const lineBox = (await line.boundingBox())!, askBox = (await ask.boundingBox())!;
   expect(askBox.y).toBeGreaterThanOrEqual(lineBox.y + lineBox.height);
   expect(askBox.x + askBox.width).toBeLessThanOrEqual(390);
+  // The sentence itself is whole: never cut short.
+  expect(await line.getByText("3 things to fix on this dashboard.").evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis")).toBe(true);
   await noSideScroll(page);
   await line.tap();
   await expect(fix.getByRole("listitem")).toHaveCount(3);

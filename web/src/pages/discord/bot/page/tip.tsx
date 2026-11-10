@@ -4,9 +4,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 /**
  * What a tip says: a line, a smaller grey one under it, and the side it opens on (under, unless said). `past`, for a
  * tip at the left or the right: the box it opens beside, when its own element ends short of that box's edge (a name
- * inside a row, a row inside a menu).
+ * inside a row, a row inside a menu). `gap`: its distance from that box's edge, when it is not the usual one.
  */
-export type TipText = { main: string; sub?: string; side?: "top" | "right" | "left"; past?: Element | null };
+export type TipText = { main: string; sub?: string; side?: "top" | "right" | "left"; past?: Element | null; gap?: number };
 /** The look of the app's own tips (the rail's). A long name wraps inside 320px. */
 const TIP = "max-w-[min(320px,calc(100vw-16px))] rounded-md border border-input bg-popover px-3 py-[7px] text-left text-sm font-semibold break-words text-dc-strong shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
 /** A tip's distance from what it is on, or from the box it opens beside. */
@@ -58,7 +58,7 @@ export function Tip({ text, inMenu, children }: { text: (on: HTMLElement) => Tip
     // Beside a box its element ends short of: the room between the two edges is added to the tip's distance.
     const from = next.past?.getBoundingClientRect(), at = on.getBoundingClientRect();
     const short = !from ? 0 : next.side === "right" ? from.right - at.right : next.side === "left" ? at.left - from.left : 0;
-    setTip({ main: next.main, sub: next.sub, side: next.side ?? "bottom", away: TIP_GAP + Math.max(0, short) });
+    setTip({ main: next.main, sub: next.sub, side: next.side ?? "bottom", away: (next.gap ?? TIP_GAP) + Math.max(0, short) });
   };
   // The tip opens from a pointer's move and from focus. Stopping those here keeps it shut when there is nothing to
   // say, and after a click that leaves focus behind (it is for the keyboard). Like the app's other plain tips, it

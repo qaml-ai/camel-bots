@@ -20,7 +20,7 @@ import { usePageSource } from "../bot/page/use-page";
 import { hiddenFrom, ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
 import { tookDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
 import {
-  brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixList, fixWords, ideaAsk, isGeneratedPage, keepSeen, keepSide,
+  brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, ideaAsk, isGeneratedPage, keepSeen, keepSide,
   pageChanges, seenOf, sideOf, suggestAsk, type Fix, type PageChange, type Shows, type Side,
 } from "./dashboard-side";
 import type { PageButton } from "./turn-pages";
@@ -192,6 +192,11 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
     view: { data: view?.data, error: view?.error ? pageErrorOf(view.error) : null },
     files: files.data,
   }, t);
+  // A start with no setting to show either: the start card stands alone, so "nothing here yet" is said once. These are
+  // the settings the page under the card would read (the same key), so nothing is read twice.
+  const starting = shows.kind === "pages" && shows.start;
+  const config = useQuery({ queryKey: keys.config(bot.id, DRAFT.preview), queryFn: () => api.botConfig(bot.id, DRAFT.preview), enabled: open && starting, refetchOnWindowFocus: false });
+  const startAlone = starting && as === "owner" && !config.isError && (!config.data || !Object.keys(config.data.schema).length);
 
   // What each page found missing as it was drawn: it counts while that build of the page is the one loaded.
   const [found, setFound] = useState<Record<string, { version: number; fixes: Fix[] }>>({});
@@ -244,6 +249,8 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
     retry,
     /** The page "Open full size" opens; null while there is none to open. */
     fullSize: shows.kind === "pages" ? shown : null,
+    /** A new bot with no setting either, in its owner's own view: the start card stands alone, no empty page under it. */
+    startAlone,
   };
 }
 export type Dashboard = ReturnType<typeof useDashboard>;
@@ -380,19 +387,22 @@ function AddPage({ onClick }: { onClick: () => void }) {
 
 /**
  * Things to fix, in one line above the page: how many, the list under "Details", and a button that asks camel-builder
- * to fix them all. Closed until asked. Where the line has no room, the button goes under it.
+ * to fix them all. Closed until asked. Where the line has no room, the button goes under it. The owner reads plain
+ * words, one line a page for what could not be checked. camel-builder is sent every warning as the checker wrote it.
  */
 function FixLine({ bot, fixes, builder, onSent }: { bot: Bot; fixes: readonly Fix[]; builder: Builder; onSent: () => void }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const list = useId();
   const ask = useAsk(builder, onSent);
+  const lines = fixLines(fixes, bot.name, t);
   return (
-    <section aria-label={t("Things to fix")} className="mx-3 mt-3 flex-none rounded-lg border border-[#4a3a12] bg-[#16110a] text-sm">
+    <section aria-label={t("Things to fix")} className="mx-3 mt-3 flex-none rounded-lg border border-warning/35 bg-warning/10 text-sm">
       <div className="flex flex-wrap items-center gap-x-3 pr-[5px] pl-4">
-        <button type="button" aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)} className={cn("flex h-[42px] min-w-0 flex-[1_1_260px] items-center gap-3 rounded-md text-left", ring)}>
+        <button type="button" aria-expanded={open} aria-controls={list} onClick={() => setOpen(!open)} className={cn("flex min-h-[42px] min-w-0 flex-[1_1_auto] items-center gap-3 rounded-md py-[11px] text-left", ring)}>
           <AlertTriangle aria-hidden className="size-[18px] flex-none text-warning" />
-          <span className="min-w-0 truncate font-medium text-dc-strong">{fixCount(fixes.length, t)}</span>
+          {/* The sentence is never cut: when it and the button do not fit on one line, the button goes under it. */}
+          <span className="min-w-0 font-medium text-dc-strong">{fixCount(lines.length, t)}</span>
           <span className="flex flex-none items-center gap-1 text-[13px] leading-5 font-medium text-dc-text">
             {t("Details")}
             <ChevronDown aria-hidden className={cn("size-3.5 transition-transform", open && "rotate-180")} />
@@ -403,16 +413,13 @@ function FixLine({ bot, fixes, builder, onSent }: { bot: Bot; fixes: readonly Fi
         </Button>
       </div>
       {ask.problem ? <p role="alert" className="px-4 pb-2 text-sm text-dc-red-text">{ask.problem}</p> : null}
-      <ul id={list} hidden={!open} className="grid max-h-[40vh] gap-1.5 overflow-y-auto border-t border-[rgb(240_178_50/0.16)] px-4 pt-2.5 pb-3 text-dc-text [scrollbar-width:thin]">
-        {fixes.map((fix, at) => {
-          const words = fixWords(fix, bot.name, t);
-          return (
-            <li key={at} className="relative pl-[30px] break-words before:absolute before:top-2 before:left-[7px] before:size-1 before:rounded-full before:bg-warning">
-              {words.page ? <><b className="font-semibold text-dc-strong">{words.page}</b>{" "}</> : null}
-              {words.text}
-            </li>
-          );
-        })}
+      <ul id={list} hidden={!open} className="grid max-h-[40vh] gap-1.5 overflow-y-auto border-t border-warning/20 px-4 pt-2.5 pb-3 text-dc-text [scrollbar-width:thin]">
+        {lines.map((words, at) => (
+          <li key={at} className="relative pl-[30px] break-words before:absolute before:top-2 before:left-[7px] before:size-1 before:rounded-full before:bg-warning">
+            {words.page ? <><b className="font-semibold text-dc-strong">{words.page}</b>{" "}</> : null}
+            {words.text}
+          </li>
+        ))}
       </ul>
     </section>
   );
@@ -460,7 +467,7 @@ export function StartCard({ bot, ideas, builder, onElse, onSent }: { bot: Bot; i
   // The button's own padding with a picture is even; here the picture's side is the tighter one.
   const button = "has-[>svg]:pr-4 has-[>svg]:pl-3 [&_svg]:text-dc-subtle";
   return (
-    <section aria-label={t("Add pages")} className="rounded-lg border border-dashed border-[#3f4147] p-4">
+    <section aria-label={t("Add pages")} className="rounded-lg border border-dashed border-input p-4">
       <h2 className="flex items-center gap-2 text-base leading-5 font-semibold text-dc-strong">
         <CamelAvatar className="size-5 flex-none" />
         {t("Add pages to {bot}'s dashboard", { bot: bot.name })}
@@ -512,8 +519,9 @@ export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { b
   const place = { id: server?.copying?.guild ?? "test", name: server?.copying?.name ?? t("Test server"), iconUrl: server?.copying?.iconUrl ?? null };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {fixes.length ? <FixLine bot={bot} fixes={fixes} builder={builder} onSent={onSent} /> : null}
-      <ViewingAsBar as={as} me={me} hides={dash.hides} onBack={() => dash.viewAs("owner")} />
+      {/* Things to fix are the builder's own tool: viewing as someone else shows what that person sees. */}
+      {fixes.length && as === "owner" ? <FixLine bot={bot} fixes={fixes} builder={builder} onSent={onSent} /> : null}
+      <ViewingAsBar as={as} me={me} hides={dash.hides} phone="chat" onBack={() => dash.viewAs("owner")} />
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
         <DashboardFrame
           bot={{ name: bot.name, avatarUrl: face.picture, face }}
@@ -523,15 +531,18 @@ export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { b
           servers={[place]}
           server={place.id}
           viewer={as === "owner" && bot.sharing?.role === "collaborator" ? { ...viewer, role: t("Editor") } : viewer}
-          tabsEnd={<AddPage onClick={onAddPage} />}
+          // "Add a page" is the builder's own: viewing as someone else shows what that person sees.
+          tabsEnd={as === "owner" ? <AddPage onClick={onAddPage} /> : undefined}
           note={<p className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"><Lock aria-hidden className="size-3 flex-none" />{t("Test data. Only you see this.")}</p>}
           pagesOnTop
         >
           <div className="grid gap-6">
             {/* The start card is the builder's own, so it shows in their own view only. */}
             {shows.start && as === "owner" ? <StartCard bot={bot} ideas={NO_IDEAS} builder={builder} onElse={onAddPage} onSent={onSent} /> : null}
-            {!dash.settled ? <PageLoading />
-              : !open ? <p className="text-sm text-muted-foreground">{t("Nothing here yet")}</p>
+            {/* A new bot with no setting either has the card alone: an empty Settings page under it would ask a second time. */}
+            {dash.startAlone ? null
+              : !dash.settled ? <PageLoading />
+              : !open ? <p className="text-sm text-muted-foreground">{t("Nothing here yet.")}</p>
                 : view?.data ? <Surface key={`${as}:${open.id}:${view.data.version}`} bot={bot} scope={scope} page={open.id} title={titleOf(open)} view={view.data} reload={dash.reload} onFound={dash.onFound} />
                   : view?.error && pageErrorOf(view.error).status !== 400 ? <LoadError onRetry={() => void view.refetch()} />
                     : <PageLoading />}

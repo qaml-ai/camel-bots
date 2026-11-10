@@ -104,14 +104,15 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
         server={preview ? "test" : guild}
         onServer={preview ? undefined : server => open({ server })}
         viewer={viewAsPerson(as, me, t)}
-        onEdit={toChat}
+        // Edit is the owner's own: viewing as someone else shows what that person sees, and the bar above is the way back.
+        onEdit={as === "owner" ? toChat : undefined}
         note={preview ? <p className="flex items-center gap-1.5 text-xs leading-4 text-muted-foreground"><Lock aria-hidden className="size-3 flex-none" />{t("Test data. Only you see this.")}</p> : undefined}
       >
         {scope === null
           ? <p className="text-sm text-muted-foreground">{t("Add this bot to a server to see its page there.")}</p>
           : pages.isError ? <LoadError onRetry={() => void pages.refetch()} />
           : !settled ? <PageLoading />
-          : shown === null ? <p className="text-sm text-muted-foreground">{t("Nothing here yet")}</p>
+          : shown === null ? <p className="text-sm text-muted-foreground">{t("Nothing here yet.")}</p>
           : view.isError ? <LoadError onRetry={() => void view.refetch()} />
           : !view.data ? <PageLoading />
           : <PageSurface key={`${guild}:${preview}:${as}:${shown}:${view.data.version}`} bot={bot} scope={scope} view={view.data} reload={() => void view.refetch()} />}
@@ -133,7 +134,7 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
   const publishes = bot.releasedVersion !== null && pending > 0;
   const changes = useQuery({ queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt], queryFn: () => api.changes(bot.id), enabled: publishes });
   const next = changes.data?.nextVersion;
-  return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:gap-x-1 max-sm:py-1 max-sm:pr-2 max-sm:pl-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+  return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:gap-x-1 max-sm:py-1 max-sm:pr-4 max-sm:pl-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
     <div className="flex items-center">
       <Button type="button" variant="ghost" size="sm" className="pr-3 pl-2 text-foreground max-sm:h-10" onClick={onBack}><ArrowLeft aria-hidden />{t("Back to chat")}</Button>
     </div>

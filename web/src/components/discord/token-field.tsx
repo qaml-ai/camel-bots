@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Dots } from "@/components/discord/dots";
 import { errorText } from "@/lib/errors";
 import { looksLikeToken } from "@/lib/token";
 import { cn } from "@/lib/utils";
@@ -13,17 +14,6 @@ import {T, useI18n} from "@/i18n";
 const PORTAL = "https://discord.com/developers/applications";
 
 type Problem = { kind: "rejected" } | { kind: "not_token" } | { kind: "other"; text: string };
-
-/** Discord's loading dots. */
-function Dots() {
-  return (
-    <span aria-hidden className="inline-flex gap-[3px]">
-      {[0, 0.2, 0.4].map((delay) => (
-        <i key={delay} className="size-1.5 rounded-full bg-current [animation:dc-dots_1.4s_ease-in-out_infinite_both]" style={{ animationDelay: `${delay}s` }} />
-      ))}
-    </span>
-  );
-}
 
 /**
  * The private field for a Discord bot token (docs/discord-ui.md), shaped like Discord's Add Friend box: one dark field

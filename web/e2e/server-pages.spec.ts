@@ -21,10 +21,14 @@ test("a manager opens another owner's member page with fixed server context and 
   await expect(dialog.getByRole("button", { name: "Reset this week" })).toBeVisible();
   await expect(dialog.getByLabel("Greeting", { exact: true })).toBeVisible();
   await expect(dialog.getByLabel("Owner note", { exact: true })).toHaveCount(0);
-  await dialog.getByLabel("Override Greeting for this server", { exact: true }).check();
+  // The dashboard's own rows: no "override" box to tick first. A change brings the unsaved bar; saving takes the bar
+  // away, keeps the value for this server, and the row then offers the way back to the bot's default.
+  await expect(dialog.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
   await dialog.getByLabel("Greeting", { exact: true }).fill("Hello Dice Goblins");
-  await dialog.getByRole("button", { name: "Save settings", exact: true }).click();
-  await expect(dialog.getByRole("button", { name: "Save settings", exact: true })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Save changes", exact: true })).toHaveCount(0);
+  await expect(dialog.getByLabel("Greeting", { exact: true })).toHaveValue("Hello Dice Goblins");
+  await expect(dialog.getByRole("button", { name: "Reset Greeting", exact: true })).toBeVisible();
   await dialog.getByLabel("Page", { exact: true }).selectOption("tickets");
   await expect(dialog.getByRole("heading", { name: "Tickets", exact: true })).toBeVisible();
 });

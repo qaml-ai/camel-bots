@@ -45,6 +45,18 @@ describe("the page list", () => {
     expect(out).not.toContain("dash-nav-heading");
     expect(out).not.toContain("For everyone");
   });
+  it("gives a lone group for everyone no heading, and keeps one that says who else it is for", () => {
+    const everyone = frame({ pages: PAGES.filter(page => page.access === "member"), page: "board" });
+    expect(everyone).toContain(">Leaderboard<");
+    expect(everyone).not.toContain("dash-nav-heading");
+    expect(everyone).not.toContain("For everyone");
+    const admins = frame({ pages: PAGES.filter(page => page.access === "guildAdmin"), page: "night" });
+    expect(count(admins, /class="dash-nav-heading"/g)).toBe(1);
+    expect(admins).toContain(">For admins<");
+    const own = frame({ pages: PAGES.filter(page => page.access === "owner"), page: "notes" });
+    expect(count(own, /class="dash-nav-heading"/g)).toBe(1);
+    expect(own).toContain(">Only you<");
+  });
   it("marks the open page, and only it, as the current one", () => {
     const out = frame({ page: "night" });
     expect(count(out, /aria-current="page"/g)).toBe(1);
@@ -103,8 +115,8 @@ describe("what only some people get", () => {
     expect(frame({ viewer })).not.toContain("dash-edit");
     expect(frame({ viewer })).not.toContain(">Edit<");
     const out = frame({ viewer, onEdit: () => {} });
-    // One quiet word on the line under the bot's name and its APP tag.
-    expect(out).toContain('class="dash-edit dash-focus">Edit</button>');
+    // A pencil and one quiet word on the line under the bot's name and its APP tag.
+    expect(out).toMatch(/<button[^>]*class="dash-edit dash-focus"[^>]*><svg[^>]*lucide-pencil[^>]*>[\s\S]*?<\/svg>Edit<\/button>/);
     const text = out.slice(out.indexOf('class="dash-bot-text"'));
     expect(text.indexOf("dash-app-tag")).toBeGreaterThan(0);
     expect(text.indexOf("dash-edit")).toBeGreaterThan(text.indexOf("dash-app-tag"));

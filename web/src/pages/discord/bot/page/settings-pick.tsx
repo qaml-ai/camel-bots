@@ -7,6 +7,7 @@ import { useI18n } from "@/i18n";
 import type { ConfigOption } from "@shared/bot-config";
 import { pastedId, searchTargets, type PickerTarget } from "../config-pickers";
 import type { PickerTargets } from "../config-picker-fields";
+import { GREY } from "./actions";
 
 /**
  * A channel or role setting in the dashboard's Settings: a closed field showing what is chosen, which opens the
@@ -162,7 +163,7 @@ export function SettingsPick({ id, option, value, targets, disabled, invalid, de
               <input ref={paste} type="text" className="dash-input" autoComplete="off" aria-label={channel ? t("Channel id") : t("Role id")} placeholder={channel ? t("Channel id") : t("Role id")}
                 aria-invalid={pasteProblem ? true : undefined} value={pasted} onChange={event => { setPasted(event.target.value); setPasteProblem(""); }}
                 onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(); } }} />
-              <Button type="button" size="sm" variant="grey" className="dash-btn" disabled={!pasted.trim()} onClick={add}>{t("Add")}</Button>
+              <Button type="button" size="sm" variant="grey" className={`dash-btn ${GREY}`} disabled={!pasted.trim()} onClick={add}>{t("Add")}</Button>
             </div>
             {pasteProblem ? <p className="dash-pick-problem" role="alert">{pasteProblem}</p> : null}
           </div>}
