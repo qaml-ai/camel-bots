@@ -19,7 +19,7 @@ import { PageLoading, PageSettings } from "../bot/page/surface";
 import { useUnsavedLeave } from "../bot/page/unsaved-guard";
 import { usePageSource } from "../bot/page/use-page";
 import { hiddenFrom, ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
-import { tookDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
+import { takeDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
 import {
   brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, ideaAsk, keepSeen, keepSide, onlyGenerated,
   pageChanges, seenOf, sideOf, suggestAsk, type Fix, type PageChange, type Shows, type Side,
@@ -97,14 +97,15 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
     setSideState(next);
   }, [bot.id]);
 
-  // "Open Leaderboard" under a reply: this side, on that page.
-  const asked = useDashboardAsk(bot.id);
+  // "Open Leaderboard" under a reply: this side, on that page. An ask for another bot than this panel's is dropped.
+  const ask = useDashboardAsk();
   useEffect(() => {
-    if (!asked) return;
-    tookDashboardAsk();
-    setPicked(asked);
+    if (!ask) return;
+    const page = takeDashboardAsk(bot.id);
+    if (page === null) return;
+    setPicked(page);
     setSide("dashboard");
-  }, [asked, setSide]);
+  }, [ask, bot.id, setSide]);
 
   // The server the test channel copies, for its name over the pages. The pages themselves are never asked for by server.
   const server = usePreviewServer(bot.id);

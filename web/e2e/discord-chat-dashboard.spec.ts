@@ -339,6 +339,26 @@ test("a reply that changed a page gets a button that opens the Dashboard side on
   await expect(log.getByRole("button", { name: /^Open / })).toHaveText(["Open Tickets"]);
 });
 
+test("Open <page> wins over another bot named in the message box: the window goes to the button's bot and is kept there, and the words stay", async ({ page }) => {
+  await open(page, "mochi");
+  await message(page).fill("@mochi Sort the Tickets page by age");
+  await message(page).press("Enter");
+  const button = page.getByRole("log", { name: "Messages with camel-builder" }).getByRole("button", { name: "Open Tickets", exact: true });
+  await expect(button).toBeVisible();
+  // Another bot is being written to, so the window shows that one.
+  await message(page).fill("@penny make it greet people");
+  await expect(panel(page, "penny")).toBeVisible();
+  await expect(panel(page, "mochi")).toHaveCount(0);
+
+  await button.click();
+  await expect(panel(page, "mochi")).toBeVisible();
+  await expect(panel(page, "penny")).toHaveCount(0);
+  await expect(dashboardSide(page, "mochi")).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, "mochi", "Tickets")).toHaveAttribute("aria-current", "page");
+  await expect(panel(page, "mochi").getByRole("button", { name: /^Testing mochi, kept here/ })).toBeVisible();
+  await expect(message(page)).toHaveValue("@penny make it greet people");
+});
+
 test("a draft with a problem: the dashboard can't be shown, and camel-builder is one button away", async ({ page }) => {
   await open(page, "mochi", "&pagesDraft=broken");
   await dashboardSide(page, "mochi").click();

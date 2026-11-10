@@ -228,7 +228,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
     await chat.send(text, { data: { viewing: panel?.id } });
   };
   // "Open Leaderboard" under a reply: the preview window, on its Dashboard side, on that page.
-  const onOpenPage = useCallback((bot: string, page: string) => openDashboard(bot, page, newest), [newest]);
+  const onOpenPage = useCallback((bot: string, page: string) => openDashboard(bot, page, newest, list), [newest, list]);
   // How often camel-builder has changed the panel's bot so far: what tells its dashboard to read the pages again.
   const changes = useMemo(() => draftChanges(messages, list, panel?.id), [messages, list, panel?.id]);
   // A message refused because camel-builder's free AI is used up. The chat client doesn't throw for it: it marks the

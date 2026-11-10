@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { type ChatDraft, prefill, setAside } from "@/lib/chat-draft";
-import type { BotRef } from "@/lib/current-bot";
+import { byRef, panelBot, type BotRef } from "@/lib/current-bot";
 
 /**
  * What the chat page keeps while the app is open, wherever the person goes in between: the message box and the drafts
@@ -23,7 +23,7 @@ export interface ChatUi {
   trying: boolean;
   /** A bot whose test channel opens its server picker once it shows (`/?copyServer=<bot id>`): it takes it then. */
   serverPicker: string | null;
-  /** A bot whose test panel was asked to show its dashboard on a page ("Open Leaderboard" under a reply): taken once. */
+  /** A bot whose test panel was asked to show its dashboard on a page ("Open Leaderboard" under a reply): taken once, by the panel that shows then. */
   dashboardAsk: { bot: string; page: string } | null;
 }
 
@@ -59,12 +59,27 @@ export const useServerPickerAsk = (id: string) => useSyncExternalStore(subscribe
 /** The test channel took its picker's ask. */
 export const tookServerPicker = () => set({ serverPicker: null });
 
-/** Show a bot's test panel on its Dashboard side, on a page (over the chat on phones), as a button in the chat asks. */
-export const openDashboard = (bot: string, page: string, since: string | null) =>
-  set({ ...(state.pinned ? { pinned: bot } : { focus: { id: bot, since } }), trying: true, dashboardAsk: { bot, page } });
-/** The page a bot's panel was asked to show, until it takes it; null for none. */
-export const useDashboardAsk = (bot: string) => useSyncExternalStore(subscribe, () => (state.dashboardAsk?.bot === bot ? state.dashboardAsk.page : null));
-export const tookDashboardAsk = () => set({ dashboardAsk: null });
+/**
+ * Show a bot's test panel on its Dashboard side, on a page (over the chat on phones), as a button in the chat asks.
+ * The button's bot wins. A pin moves to it, and where another bot named in the message box would keep the panel
+ * (`panelBot` puts it before the bot the chat is about), the press pins the button's bot. The typed words stay.
+ */
+export const openDashboard = (bot: string, page: string, since: string | null, bots: readonly BotRef[]) => {
+  const held = byRef(bots, bot) === bot && panelBot({ bots, pinned: null, typing: state.draft.text, chat: bot }) !== bot;
+  set({ ...(state.pinned || held ? { pinned: bot } : { focus: { id: bot, since } }), trying: true, dashboardAsk: { bot, page } });
+};
+/** The ask a test panel waits for: only a change of it re-renders (not each key typed). */
+export const useDashboardAsk = () => useSyncExternalStore(subscribe, () => state.dashboardAsk);
+/**
+ * The panel that shows `bot` takes the ask, once: the page to open, when the ask is for its bot. An ask for another
+ * bot is dropped here. It is never kept for a panel that shows later.
+ */
+export function takeDashboardAsk(bot: string): string | null {
+  const ask = state.dashboardAsk;
+  if (!ask) return null;
+  set({ dashboardAsk: null });
+  return ask.bot === bot ? ask.page : null;
+}
 
 /** The message box takes focus (with the caret at the end) without glowing. */
 export const focusComposer = () => set({ cue: { tick: state.cue.tick + 1, caret: null, glow: false } });
