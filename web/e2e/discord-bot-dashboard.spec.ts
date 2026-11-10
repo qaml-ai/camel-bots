@@ -382,9 +382,10 @@ test("a bot without a page of its own shows the Settings page made for it, live 
   await expect(page.getByText("No settings yet.", { exact: true })).toBeVisible();
   // What is live is not camel-builder's to change from here.
   await expect(page.getByText("Ask camel-builder to add one.")).toHaveCount(0);
-  // Never published and in no server: nothing is live, and its draft is its test server's.
+  // Never published: nothing is live, so it is looked at as its draft, whether or not the address says so.
   await open(page, "", "bot_penny");
-  await expect(page.getByText("Add this bot to a server to see its page there.")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Preview of penny's dashboard" })).toBeVisible();
+  await expect(page.getByText("Add this bot to a server to see its page there.")).toHaveCount(0);
   await open(page, "&preview=true", "bot_penny");
   await expect(page.getByRole("heading", { level: 1, name: "Preview of penny's dashboard" })).toBeVisible();
   await expect(page.getByText("No settings yet.", { exact: true })).toBeVisible();

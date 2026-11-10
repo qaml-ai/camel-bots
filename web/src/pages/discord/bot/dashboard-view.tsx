@@ -45,7 +45,8 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
   const { t } = useI18n();
   const search = useSearch({ from: "/bots/$botId/dashboard" });
   const navigate = useNavigate({ from: "/bots/$botId/dashboard" });
-  const preview = search.preview === true;
+  // A bot with no release has only its draft: it is looked at as the draft, whether or not the address says so.
+  const preview = search.preview === true || bot.releasedVersion === null;
   // Who the owner looks at the draft as: in the address, so "Open full size" keeps the view the chat had. What's live
   // is always shown as theirs, whatever the address says.
   const as: PageAs = preview ? search.as ?? "owner" : "owner";
