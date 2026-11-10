@@ -159,6 +159,23 @@ test("final fixes: a page token from another site returns to the public page", a
   }
 });
 
+test("final fixes: a confirmation link from another site returns to the confirm page", async () => {
+  const { links, get } = await fixture();
+  const code = codeOf((await links.turnOn("mochi", OWNER)).url);
+  // The confirm page: anyone can fetch it (bot code too), and its Continue link carries the marker.
+  const page = await get(`/b/${code}/add?guild=${GUILD}`);
+  const html = await page.text();
+  const href = /href="([^"]*confirmed=[^"]*)"/.exec(html)?.[1]?.replaceAll("&amp;", "&");
+  assert.ok(href, html);
+  for (const site of ["cross-site", "same-site", "none"]) {
+    const response = await get(href!, { "sec-fetch-site": site });
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("location"), `/b/${code}/add?guild=${GUILD}`, "back to the list, never straight to Discord");
+  }
+  const clicked = await get(href!, { "sec-fetch-site": "same-origin" });
+  assert.equal(new URL(clicked.headers.get("location")!).origin, "https://discord.com");
+});
+
 const scheduled = { kind: "schedule", bot: "mochi", guild: null, channel: null, user: null, name: "tick", at: Date.now(), scheduledAt: Date.now(), firedAt: Date.now() } as const;
 
 test("final fixes: private, disabled, blocked and own-app hosts do not probe public targets", async t => {

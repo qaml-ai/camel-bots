@@ -373,9 +373,11 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       const guild = new URL(request.url).searchParams.get("guild");
       if (guild && !/^\d{15,21}$/.test(guild)) throw badRequest("Pick a server from Discord.");
       const query = new URL(request.url).searchParams;
-      // A page token posted elsewhere must still take the person through the public page.
-      if (query.has("t") && request.headers.has("sec-fetch-site") && request.headers.get("sec-fetch-site") !== "same-origin") {
-        return new Response(null, { status: 302, headers: { location: `/b/${params.code}`, "cache-control": "no-store" } });
+      // A page token or a confirmation posted elsewhere (bot code can fetch both) must still take the person through
+      // our own page: the public page, or the confirm page for that server. A real click on either comes from this site.
+      if ((query.has("t") || query.has("confirmed")) && request.headers.has("sec-fetch-site") && request.headers.get("sec-fetch-site") !== "same-origin") {
+        const again = query.has("confirmed") && guild ? `/b/${params.code}/add?guild=${guild}` : `/b/${params.code}`;
+        return new Response(null, { status: 302, headers: { location: again, "cache-control": "no-store" } });
       }
       const confirmed = query.get("confirmed"), token = confirmed ?? query.get("t");
       let claim: UseClaim;

@@ -188,3 +188,6 @@ The signer's key is never used directly. Owner DMs escape server names and other
 - `/b/:code/add?guild=` reveals the union of released permissions for a server id.
 - Persona impersonation.
 - `/camel add` accepts channel-level Manage Channels.
+- An event that began while the link was off and the bot had no other servers isn't checked against a server a
+  stranger adds before it ends (at most an event's length, after the owner turns the link on).
+- Agent replies streamed into DMs record no origin server, so a stranger's reply to one uses the owner's budget.
