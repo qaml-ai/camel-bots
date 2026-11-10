@@ -76,7 +76,8 @@ test("The public page: the bot, what it can do in a server, Add to Discord, Repo
   await page.goto("/b/demo?fast");
   await expect(page.getByRole("heading", { name: "mochi", level: 1 })).toBeVisible();
   await expect(page.getByText("/mochi roll")).toBeVisible();
-  await expect(page.getByText("Discord's screen will say camelBot")).toBeVisible();
+  await expect(page.getByText("Discord will show the name camelBot. That's normal, mochi runs on it.")).toBeVisible();
+  await expect(page.getByText("The person who made mochi can see the messages it reads there.")).toBeVisible();
   // What it can do in a server starts open: the first thing, then each ability it asks for. People can fold it.
   const fold = page.locator("details");
   await expect(fold).toHaveAttribute("open", "");
@@ -113,16 +114,31 @@ test("The public page: a bot that asks for nothing more says so in one line, wit
   await expect(page.getByText(/\d permissions?$/)).toHaveCount(0);
 });
 
+test("The public page: with ten commands, Show 4 more brings the rest and moves the focus to the first it brought", async ({ page }) => {
+  await page.goto("/b/demo?fast&mockPublicCommands=10");
+  await expect(page.getByText("/mochi cmd6")).toBeVisible();
+  await expect(page.getByText("/mochi cmd7")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show 4 more" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "/mochi cmd7" })).toBeFocused();
+  await expect(page.getByText("/mochi cmd10")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveCount(0);
+});
+
 test("Dashboard tab: the link card shows the link while it is on, and the way to Settings while it is off", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard&mockPublic=mochi");
   const tab = page.getByRole("region", { name: "Dashboard", exact: true });
+  // The rows wait for the card the first time: when they show, it is already above them, so nothing jumps.
+  await tab.getByRole("listitem").first().waitFor();
+  expect(await tab.getByRole("heading", { name: "mochi's link" }).count()).toBe(1);
   await expect(tab.getByRole("heading", { name: "mochi's link" })).toBeVisible();
+  await expect(tab.getByText("Post the link anywhere. Anyone who opens it can add mochi to their server.")).toBeVisible();
   await expect(tab.getByRole("link", { name: "Open mochi's page" })).toHaveAttribute("href", /\/b\/demo$/);
   await expect(tab.getByRole("textbox", { name: "mochi's link" })).toHaveValue(/\/b\/demo$/);
   await expect(tab.getByRole("button", { name: "Copy mochi's link" })).toBeVisible();
 
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard");
   await expect(tab.getByRole("heading", { name: "A page anyone can open" })).toBeVisible();
+  await expect(tab.getByText("in Settings to get a link you can post anywhere. Anyone who opens it can add mochi to their server.")).toBeVisible();
   await tab.getByRole("button", { name: "Open Settings" }).click();
   const row = page.locator("#let-people-use");
   await expect(row.getByRole("switch", { name: "Anyone can add mochi" })).toBeVisible();

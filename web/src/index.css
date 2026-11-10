@@ -1492,10 +1492,12 @@
   .ab-name .ab-app-tag { display: inline-block; margin-left: 10px; vertical-align: middle; }
   .ab-cta { grid-area: cta; align-self: center; height: 40px; margin-top: 12px; padding: 0 20px; font-size: 14px; }
   .ab-cta-skel { display: block; width: 136px; }
-  .ab-desc { grid-area: desc; max-width: 720px; margin-top: 8px; font-size: 16px; line-height: 24px; white-space: pre-line; text-wrap: pretty; overflow-wrap: anywhere; }
+  /* Its maker's words (and the command descriptions below): marks stacked on a letter never paint outside the box. */
+  .ab-desc { grid-area: desc; max-width: 720px; margin-top: 8px; font-size: 16px; line-height: 24px; white-space: pre-line; text-wrap: pretty; overflow-wrap: anywhere; overflow: clip; }
   /* Our words when its maker wrote none: quiet, never in the maker's style. */
   .ab-desc.ab-desc-none { font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
-  .ab-quiet { grid-area: quiet; max-width: 720px; margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: pretty; }
+  /* It holds the name: a 32-letter one with no break in it wraps, and its marks stay inside. */
+  .ab-quiet { grid-area: quiet; max-width: 720px; margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: pretty; overflow-wrap: anywhere; overflow: clip; }
 
   /* ---- Under the card: the main part and the side column */
   .ab-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; margin-top: 24px; }
@@ -1509,7 +1511,7 @@
   .ab-cmds-list { padding: 4px 0; }
   .ab-cmd { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; outline: none; }
   .ab-cmd-name { padding: 1px 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--dc-strong); overflow-wrap: anywhere; }
-  .ab-cmd-desc { font-size: 13px; line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  .ab-cmd-desc { font-size: 13px; line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; overflow: clip; }
   /* 32px to tap (40 compact), the words where an 18px line would put them. */
   .ab-more { display: flex; align-items: center; min-height: 32px; margin: -7px 12px 3px; justify-self: start; font-size: 13px; line-height: 18px; }
 
@@ -1527,9 +1529,9 @@
   .ab-fold[open] > summary { border-radius: 7px 7px 0 0; }
   .ab-fold[open] > summary > svg { transform: rotate(180deg); }
   .ab-fold:not([open]) .ab-when-open, .ab-fold[open] .ab-when-closed { display: none; }
-  .ab-need { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 14px; line-height: 20px; }
+  .ab-need { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 14px; line-height: 20px; text-wrap: pretty; }
   .ab-need > svg { flex: none; margin-top: 2px; color: var(--muted-foreground); }
-  .ab-fold-flat { display: flex; align-items: center; min-height: 48px; padding: 14px 16px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dc-strong); }
+  .ab-fold-flat { display: flex; align-items: center; min-height: 48px; padding: 14px 16px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dc-strong); text-wrap: pretty; }
 
   /* The side column: quiet facts under the same small headings. */
   .ab-facts { display: grid; gap: 8px; font-size: 14px; line-height: 20px; text-wrap: pretty; }

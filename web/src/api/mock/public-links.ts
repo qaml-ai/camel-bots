@@ -6,6 +6,8 @@ import { ApiError, type PublicLink, type PublicServer } from "../types";
  * on; `?mockPublic=<bot name>` starts that bot with its link on and `mockPublicServers` other servers (default 3; 120
  * shows paging and search). `?mockPublicWhy=needs_server_storage` (or name_reserved) refuses to turn one on, as the
  * server does. The public page (`/b/<code>`) finds a bot by its code: `/b/demo` is mochi's in mock mode.
+ * `?mockPublicCommands=<n>` gives the page n made-up commands ("/mochi cmd1" …, an emoji in each description) instead
+ * of its four.
  */
 type MockBot = { id: string; name: string; avatarEmoji: string; avatarColor?: string | null; picture?: string | null; app: unknown; releasedVersion: number | null };
 interface MockLink { code: string; on: boolean; removed: Set<string>; servers: PublicServer[] }
@@ -33,6 +35,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
   const available = params.get("mockPublicAvailable") !== "false";
   const startOn = params.get("mockPublic");
   const startServers = Number(params.get("mockPublicServers") ?? 3);
+  const madeUp = params.has("mockPublicCommands") ? Number(params.get("mockPublicCommands")) : null;
   const find = (id: string) => {
     const bot = bots().find((entry) => entry.id === id);
     if (!bot) throw new ApiError(404, "not_found", "No such bot");
@@ -113,12 +116,14 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
         bot: {
           name: bot.name, avatarEmoji: bot.avatarEmoji, avatarColor: bot.avatarColor ?? null, picture: bot.picture ?? null,
           about: "Rolls dice, flips coins and keeps score for your game nights. Ask it for a random pick when nobody can decide.",
-          commands: [
-            { name: `/${bot.name} roll`, description: "Roll dice, like 2d6" },
-            { name: `/${bot.name} flip`, description: "Flip a coin" },
-            { name: `/${bot.name} pick`, description: "Pick one of your choices at random" },
-            { name: `/${bot.name} score`, description: "Show the scoreboard" },
-          ],
+          commands: madeUp !== null
+            ? Array.from({ length: madeUp }, (_, index) => ({ name: `/${bot.name} cmd${index + 1}`, description: `Made-up command ${index + 1}, to try paging 🎲` }))
+            : [
+              { name: `/${bot.name} roll`, description: "Roll dice, like 2d6" },
+              { name: `/${bot.name} flip`, description: "Flip a coin" },
+              { name: `/${bot.name} pick`, description: "Pick one of your choices at random" },
+              { name: `/${bot.name} score`, description: "Show the scoreboard" },
+            ],
           asks: params.get("mockPublicAsks") === "none" ? [] : ["messages", "history"],
         },
       };

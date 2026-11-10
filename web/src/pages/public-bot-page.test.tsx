@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { PublicBotPage } from "./public-bot-page";
@@ -92,4 +94,40 @@ it("says what it is when its maker wrote nothing, quietly, and shows its own wor
 it("trims its maker's About and keeps at most one empty line in a row", () => {
   page.bot = { ...bot, about: "\n  Rolls dice.\r\n\r\n\r\n \n\nFlips coins.\n\nKeeps score.  \n\n\n" };
   expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain('<p class="ab-desc">Rolls dice.\n\nFlips coins.\n\nKeeps score.</p>');
+});
+
+it("counts a line nobody can see as empty: zero-width and format characters, the Hangul and Braille blanks", () => {
+  page.bot = { ...bot, about: "Rolls dice.\n\u200b\n\u3164\n\u2800\n\ufeff \u3000\n\u2060\u00ad\n\uffa0\u115f\u1160\nFlips coins." };
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain('<p class="ab-desc">Rolls dice.\n\nFlips coins.</p>');
+  // Nothing anyone can see: our quiet words instead.
+  page.bot = { ...bot, about: "\u200b\n\u3164\n\u2800\u2028\u200d" };
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain('<p class="ab-desc ab-desc-none">A Discord bot made with camelBots.</p>');
+});
+
+it("keeps at most six line breaks in its maker's About, whatever the break: the rest are spaces", () => {
+  const lines = Array.from({ length: 10 }, (_, index) => `Line ${index + 1}`);
+  const kept = '<p class="ab-desc">Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7 Line 8 Line 9 Line 10</p>';
+  // Unicode's own line and paragraph separators, and the old ones, are breaks too.
+  for (const separator of ["\n", "\r\n", "\r", "\u2028", "\u2029", "\u0085", "\v", "\f"]) {
+    page.bot = { ...bot, about: lines.join(separator) };
+    expect(renderToStaticMarkup(<PublicBotPage code="demo" />), JSON.stringify(separator)).toContain(kept);
+  }
+});
+
+it("has words for every ability the server can ask for (src/discord/public-consent.ts)", () => {
+  const source = readFileSync(path.resolve(import.meta.dirname, "../../../src/discord/public-consent.ts"), "utf8");
+  const list = source.match(/PUBLIC_CAPABILITIES = \{([\s\S]*?)\} as const/)?.[1] ?? "";
+  const names = [...list.matchAll(/(\w+): "/g)].map((match) => match[1]!);
+  expect(names.length).toBeGreaterThan(20);
+  // One by one: a name without words would drop out, and a bot asking only for it would look as if it asks for nothing.
+  for (const name of names) {
+    page.bot = { ...bot, asks: [name] };
+    expect(renderToStaticMarkup(<PublicBotPage code="demo" />), name).toContain("2 permissions");
+  }
+  page.bot = { ...bot, asks: names };
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain(`${names.length + 1} permissions`);
+});
+
+it("says who can see what it reads, with its name, in the normal colour", () => {
+  expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain("<p>The person who made mochi can see the messages it reads there.</p>");
 });

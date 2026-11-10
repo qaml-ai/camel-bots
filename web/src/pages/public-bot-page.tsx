@@ -137,8 +137,25 @@ const tintOf = (bot: PublicBot["bot"]) => {
   return color && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
 };
 
-/** Its maker's About, trimmed, with never more than one empty line in a row. */
-const aboutOf = (about: string | null) => about?.replace(/\r\n?/g, "\n").replace(/\n(?:[ \t]*\n){2,}/g, "\n\n").trim() || null;
+/** How many line breaks its maker's About keeps: any after these are spaces, so it can't push the page down. */
+const ABOUT_BREAKS = 6;
+/**
+ * A line nobody can see: white space, format characters (zero-width ones), and the Hangul and Braille blanks
+ * (U+3164, U+115F, U+1160, U+FFA0, U+2800). It counts as empty.
+ */
+const BLANK_LINE = /^[\s\p{Cf}\u3164\u115f\u1160\uffa0\u2800]*$/u;
+
+/**
+ * Its maker's About: every kind of line break made one, lines nobody can see emptied, never more than one empty line in
+ * a row, trimmed, and at most `ABOUT_BREAKS` breaks.
+ */
+function aboutOf(about: string | null) {
+  if (!about) return null;
+  const lines = about.replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, "\n").split("\n").map((line) => (BLANK_LINE.test(line) ? "" : line));
+  let breaks = 0;
+  const text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim().replace(/\n/g, () => (++breaks > ABOUT_BREAKS ? " " : "\n"));
+  return text || null;
+}
 
 function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HTMLHeadingElement>; onReport: () => void }) {
   const { t } = useI18n();
@@ -189,7 +206,7 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
             </Button>
             {/* Its maker's words, or ours in the quiet style: the two never look alike. */}
             {about ? <p className="ab-desc">{about}</p> : <p className="ab-desc ab-desc-none">{t("A Discord bot made with camelBots.")}</p>}
-            <p className="ab-quiet">{t("You need the Manage Server permission. Discord's screen will say camelBot. That's the app {name} runs on. Then you pick a channel.", { name: bot.name })}</p>
+            <p className="ab-quiet">{t("Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.", { name: bot.name })}</p>
           </div>
         </section>
 
@@ -246,7 +263,7 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
               <h2 className="ab-caps ab-h">{t("In your server")}</h2>
               <div className="ab-facts">
                 <p>{withCommand(t("It's free for your server. To take it out, use {command} in its channel."))}</p>
-                <p className="text-muted-foreground">{t("Its maker can see what it reads there.")}</p>
+                <p>{t("The person who made {name} can see the messages it reads there.", { name: bot.name })}</p>
               </div>
             </section>
             <section>
@@ -308,8 +325,9 @@ function ReportDialog({ code, name, open, onClose }: { code: string; name: strin
     <Dialog open={open} onOpenChange={(next) => !next && !send.isPending && close()}>
       <DialogContent showCloseButton={false} className={cn(modalContent(true), "sm:max-w-[440px]")}>
         <div className={modalHead}>
-          <DialogTitle className="text-xl leading-tight font-semibold text-dc-strong">{t("Report {name}", { name })}</DialogTitle>
-          <DialogDescription className="mt-1.5 text-sm text-muted-foreground">{t("Reports go to the camelBots team, not {name}'s maker.", { name })}</DialogDescription>
+          {/* A 32-letter name with no break in it wraps rather than running past the window. */}
+          <DialogTitle className="text-xl leading-tight font-semibold wrap-anywhere text-dc-strong">{t("Report {name}", { name })}</DialogTitle>
+          <DialogDescription className="mt-1.5 text-sm text-pretty wrap-anywhere text-muted-foreground">{t("Reports go to the camelBots team, not {name}'s maker.", { name })}</DialogDescription>
         </div>
         <div className={modalBody}>
           <fieldset className="grid gap-1.5">

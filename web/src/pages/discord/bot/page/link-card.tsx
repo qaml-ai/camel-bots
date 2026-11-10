@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { api, type Bot } from "@/api";
@@ -12,6 +12,13 @@ import { GREY } from "./actions";
 const quiet = "gap-[3px] text-dc-subtle hover:bg-dc-tile hover:text-dc-strong has-[>svg]:px-2 dark:hover:bg-dc-tile max-sm:h-10 [&>svg]:text-muted-foreground hover:[&>svg]:text-current";
 
 /**
+ * The card's read of the link: the query Settings' row reads, only for the bot's owner and only on Camel's app.
+ * PageTab reads it too, so its rows wait for the card the first time (page-tab.tsx).
+ */
+export const publicPageQuery = (bot: Pick<Bot, "id" | "app">, owner: boolean) =>
+  queryOptions({ queryKey: publicLinkKey(bot.id), queryFn: () => api.publicLink(bot.id), retry: false, enabled: owner && !bot.app });
+
+/**
  * The bot's page on the web (`/b/<code>`, pages/public-bot-page.tsx), first on its Dashboard tab: the same link
  * Settings' "Anyone can add {name}" turns on, read from the same query, so turning it on or off there shows here at
  * once. No second switch. On: the address to copy and Open. Off, for its owner: what turning it on gives, and the way
@@ -21,10 +28,9 @@ const quiet = "gap-[3px] text-dc-subtle hover:bg-dc-tile hover:text-dc-strong ha
  */
 export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "name" | "app">; owner: boolean; onUse?: () => void }) {
   const { t } = useI18n();
-  const shown = owner && !bot.app;
-  const link = useQuery({ queryKey: publicLinkKey(bot.id), queryFn: () => api.publicLink(bot.id), retry: false, enabled: shown });
+  const link = useQuery(publicPageQuery(bot, owner));
   const found = link.data;
-  if (!shown || !found?.available) return null;
+  if (!owner || bot.app || !found?.available) return null;
   if (found.on && found.url) {
     return (
       <div className="rounded-xl border bg-card px-4 pt-2.5 pb-4">
@@ -40,7 +46,7 @@ export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "n
           <LinkField url={found.url} label={t("{name}'s link", { name: bot.name })} copyText={t("Copy")} copyLabel={t("Copy {name}'s link", { name: bot.name })} onCopied={() => toast.success(t("Link copied"))} />
         </div>
         <p className="mt-2 text-[13px] leading-[18px] text-pretty text-muted-foreground">
-          {t("{name}'s home on the web. Anyone with the link sees what it does and can add it to their server.", { name: bot.name })}
+          {t("{name}'s page on the web. Post the link anywhere. Anyone who opens it can add {name} to their server.", { name: bot.name })}
         </p>
       </div>
     );
@@ -51,7 +57,7 @@ export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "n
       <div className="grid gap-1">
         <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("A page anyone can open")}</h3>
         <p className="text-[13px] leading-[18px] text-pretty text-muted-foreground">
-          {t("Turn on “Anyone can add {name}” in Settings. Then anyone with its link can see what it does and add it.", { name: bot.name })}
+          {t("Turn on “Anyone can add {name}” in Settings to get a link you can post anywhere. Anyone who opens it can add {name} to their server.", { name: bot.name })}
         </p>
       </div>
       <Button type="button" variant="grey" size="sm" className={`${GREY} max-sm:h-10 max-sm:w-full`} onClick={onUse}>{t("Open Settings")}</Button>

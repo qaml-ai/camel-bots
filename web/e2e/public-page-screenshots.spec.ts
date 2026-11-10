@@ -35,6 +35,12 @@ for (const width of [1440, 768, 390]) {
     await expect(page.getByRole("heading", { name: "This link doesn't work anymore" })).toBeVisible();
     await shot(page, "about-05-link-off", width, false);
 
+    // Ten commands, all shown: an emoji and descenders in each description, to see that nothing is cut.
+    await page.goto("/b/demo?fast&mockPublicCommands=10");
+    await page.getByRole("button", { name: "Show 4 more" }).click();
+    await expect(page.getByText("/mochi cmd10")).toBeVisible();
+    await shot(page, "about-06-ten-commands", width);
+
     const tab = page.getByRole("region", { name: "Dashboard", exact: true });
     await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard&mockPublic=mochi");
     await expect(tab.getByRole("heading", { name: "mochi's link" })).toBeVisible();
