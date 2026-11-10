@@ -1,0 +1,7 @@
+import { Page, Text } from "@camel/ui";
+
+export default (
+  <Page title="Rules" order={20}>
+    <Text>Be kind.</Text>
+  </Page>
+);

@@ -1,0 +1,243 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "button-window",
+  "title": {
+    "lit": "Members"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "members",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "moderation_act"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Members"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "No members"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "name"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_act"
+                },
+                "label": {
+                  "lit": "Ban"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "confirm": {
+                  "lit": "They can't join again until the ban is lifted."
+                },
+                "args": {
+                  "args": {
+                    "user": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "ban"
+                    }
+                  }
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Ban "
+                    },
+                    {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    {
+                      "lit": "?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 500
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_act"
+                },
+                "label": {
+                  "lit": "Time out"
+                },
+                "confirm": {
+                  "lit": "They can't send messages or join voice until it ends."
+                },
+                "args": {
+                  "args": {
+                    "user": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "timeout"
+                    }
+                  }
+                }
+              },
+              "c": [
+                {
+                  "t": "Person",
+                  "p": {
+                    "name": {
+                      "row": [
+                        "name"
+                      ]
+                    },
+                    "avatar": {
+                      "row": [
+                        "avatar"
+                      ]
+                    },
+                    "detail": {
+                      "row": [
+                        "user_id"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "row": [
+                        "timeout_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "length"
+                    },
+                    "label": {
+                      "lit": "How long"
+                    },
+                    "type": {
+                      "lit": "select"
+                    },
+                    "default": {
+                      "lit": "1h"
+                    },
+                    "choices": {
+                      "lit": [
+                        {
+                          "label": "10 mins",
+                          "value": "10m"
+                        },
+                        {
+                          "label": "1 hour",
+                          "value": "1h"
+                        },
+                        {
+                          "label": "1 day",
+                          "value": "1d"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "tell"
+                    },
+                    "label": {
+                      "lit": "Tell them why"
+                    },
+                    "type": {
+                      "lit": "boolean"
+                    },
+                    "default": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

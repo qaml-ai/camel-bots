@@ -1,0 +1,17 @@
+import { Page, Section, List, Text, Tag, bot } from "@camel/ui";
+
+export default (
+  <Page title="Tickets">
+    <Tag text={bot.data("status").words} tone={bot.data("status").tone} />
+    <Tag text="Beta" tone="warning" />
+    <Tag text="Plain" />
+    <List of={bot.data("tickets")} empty="No tickets">
+      {(row) => (
+        <Section>
+          <Text>{row.title}</Text>
+          <Tag text={row.status} tone={row.tone} />
+        </Section>
+      )}
+    </List>
+  </Page>
+);

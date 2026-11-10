@@ -1,0 +1,213 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "list-controls",
+  "title": {
+    "lit": "Cases"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "moderation_cases",
+      "args": {
+        "view": {
+          "lit": "all"
+        },
+        "what": {
+          "lit": "all"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    },
+    {
+      "name": "moderation_cases",
+      "args": {
+        "view": {
+          "lit": "all"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 25
+        }
+      }
+    },
+    {
+      "name": "notes",
+      "args": {
+        "kind": {
+          "lit": "all"
+        }
+      }
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Cases"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": [
+              "rows"
+            ]
+          },
+          "paged": {
+            "lit": true
+          },
+          "limit": {
+            "lit": 10
+          },
+          "search": {
+            "lit": "Search by name, id or case number"
+          },
+          "filters": {
+            "lit": [
+              {
+                "name": "what",
+                "label": "What happened",
+                "choices": [
+                  {
+                    "label": "Everything",
+                    "value": "all"
+                  },
+                  {
+                    "label": "Strikes from staff",
+                    "value": "warn"
+                  },
+                  {
+                    "label": "Timeouts",
+                    "value": "timeout"
+                  },
+                  {
+                    "label": "Bans",
+                    "value": "ban"
+                  }
+                ]
+              }
+            ]
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Member"
+              },
+              {
+                "key": "what",
+                "label": "What happened"
+              },
+              {
+                "key": "at",
+                "label": "When",
+                "format": "relative"
+              }
+            ]
+          },
+          "empty": {
+            "lit": "No cases yet"
+          }
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": [
+              "rows"
+            ]
+          },
+          "paged": {
+            "lit": true
+          },
+          "empty": {
+            "lit": "No cases yet"
+          },
+          "limit": {
+            "lit": 25
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "name"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 2,
+            "path": []
+          },
+          "search": {
+            "lit": "Search notes"
+          },
+          "filters": {
+            "lit": [
+              {
+                "name": "kind",
+                "label": "Kind",
+                "choices": [
+                  {
+                    "label": "All",
+                    "value": "all"
+                  },
+                  {
+                    "label": "Mine",
+                    "value": "mine"
+                  }
+                ]
+              }
+            ]
+          },
+          "empty": {
+            "lit": "No notes"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "text"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

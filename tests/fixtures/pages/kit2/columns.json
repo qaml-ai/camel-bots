@@ -1,0 +1,65 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "columns",
+  "title": {
+    "lit": "Cases"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "cases",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Cases"
+      }
+    },
+    "c": [
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "No cases yet"
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Member",
+                "avatar": "avatar"
+              },
+              {
+                "key": "status",
+                "label": "Status",
+                "tag": "tone"
+              },
+              {
+                "key": "channel_name",
+                "label": "Where",
+                "channel": "channel_id",
+                "message": "message_id"
+              },
+              {
+                "key": "at",
+                "label": "When",
+                "format": "relative"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

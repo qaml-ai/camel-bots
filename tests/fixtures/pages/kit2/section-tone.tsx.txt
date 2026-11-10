@@ -1,0 +1,16 @@
+import { Page, Section, Text, Button, DiscordLink, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Safety" access="guildAdmin">
+    <Section tone="danger" title="Possible raid" when={bot.data("overview").raid}>
+      <Text>{bot.data("overview").raid.started_line}</Text>
+      <Text>{bot.data("overview").raid.done_line}</Text>
+      <Button action={bot.method("raid")} args={{ raid: bot.data("overview").raid.raid_id, what: "end" }} label="End raid mode" />
+      <Button action={bot.method("raid")} args={{ raid: bot.data("overview").raid.raid_id, what: "ban" }}
+        label="Ban the spam accounts" tone="danger" confirm="Their messages from the last day are deleted too." />
+    </Section>
+    <Section tone="warning" title="Slow mode is on" description="New members wait ten minutes before they can post.">
+      <DiscordLink channel={config.alertsChannel} name="alerts" />
+    </Section>
+  </Page>
+);

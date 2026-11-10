@@ -1,0 +1,20 @@
+import { Page, Section, List, Text, Stat, Button, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Server">
+    <Section title="Raid mode" when={bot.data("overview").raid}>
+      <Text>{bot.data("overview").raid.started_line}</Text>
+      <Button action={bot.method("end_raid")} label="End raid mode" when={bot.data("overview").raid.can_end} />
+    </Section>
+    <Stat label="Queue" value={bot.data("overview").queue} when={config.showQueue} />
+    <List of={bot.data("flagged")} empty="Nothing flagged">
+      {(row) => (
+        <Section>
+          <Text>{row.name}</Text>
+          <Text tone="muted" when={row.gone_line}>{row.gone_line}</Text>
+          <Button action={bot.method("undo")} args={{ case: row.case_id }} label="Undo" when={row.can_undo} />
+        </Section>
+      )}
+    </List>
+  </Page>
+);

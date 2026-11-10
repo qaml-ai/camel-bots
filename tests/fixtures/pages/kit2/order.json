@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "order",
+  "title": {
+    "lit": "Rules"
+  },
+  "order": 20,
+  "access": "owner",
+  "refresh": "live",
+  "data": [],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Rules"
+      },
+      "order": {
+        "lit": 20
+      }
+    },
+    "c": [
+      {
+        "t": "Text",
+        "p": {},
+        "c": [
+          {
+            "lit": "Be kind."
+          }
+        ]
+      }
+    ]
+  }
+}
