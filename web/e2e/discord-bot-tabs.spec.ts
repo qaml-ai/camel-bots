@@ -303,6 +303,24 @@ test("Channels: a server someone else added it to with its link is no row, only 
   await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
 });
 
+test("Channels: \"Show in Settings\" works every time, since a press on a tab takes the tab out of the address", async ({ page }) => {
+  const panel = await open(page, "bot_mochi", "other-server", "Channels");
+  const tab = (name: string) => page.getByRole("tab", { name });
+  await panel.getByRole("link", { name: "Show in Settings" }).click();
+  await expect(tab("Settings")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=settings/);
+  // Back by its tab: the address stops naming Settings, so the link is a change again.
+  await tab("Channels").click();
+  await expect(tab("Channels")).toHaveAttribute("aria-selected", "true");
+  await expect(page).not.toHaveURL(/[?&]tab=/);
+  await panel.getByRole("link", { name: "Show in Settings" }).click();
+  await expect(tab("Settings")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=settings/);
+  // A press on the tab the address names leaves the address as it is.
+  await tab("Settings").click();
+  await expect(page).toHaveURL(/[?&]tab=settings/);
+});
+
 test("Channels on its own app: top-level commands, a mention, and its name once Message Content is on", async ({ page }) => {
   const panel = await open(page, "bot_juniper", "apps", "Channels");
   const how = panel.getByRole("region", { name: "How people use it" });

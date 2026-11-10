@@ -117,6 +117,13 @@ function Page({ bot }: { bot: Bot }) {
   useEffect(() => {
     if (search.tab) setSection(sectionOf(search.tab));
   }, [search.tab]);
+  // A press on a tab that leaves the one the address names takes `tab` out of the address in the same step (no new
+  // history entry). Left in, a link to that tab again (Channels' "Show in Settings") would lead to the address the
+  // page is already at, and nothing would happen.
+  const press = (next: Section) => {
+    setSection(next);
+    if (search.tab && sectionOf(search.tab) !== next) void navigate({ search: (prev) => ({ ...prev, tab: undefined }), replace: true });
+  };
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
   // Only a shared bot has editors (the bot itself says whether it's shared), so an unshared bot's page asks nothing more.
   const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true, enabled: !!bot.sharing }).data?.collaborators.length ?? 0;
@@ -219,7 +226,7 @@ function Page({ bot }: { bot: Bot }) {
             </div>
           </div>
         ) : null}
-        <Tabs value={shown} onValueChange={(value) => setSection(value as Section)} className="gap-4">
+        <Tabs value={shown} onValueChange={(value) => press(value as Section)} className="gap-4">
           {/* At their own size everywhere: on a phone the row scrolls sideways (TabsList). */}
           <TabsList variant="underline" aria-label={translateMessage("{value1}'s sections", { value1: bot.name })}>
             {sections.map(([id, label]) => (
