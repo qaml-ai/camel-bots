@@ -258,14 +258,13 @@ test("View as: the draft's pages as a member or a server admin has them, under a
 
   await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
-  // mochi has no page that only its owner sees, so the bar says who is looking and no more.
-  await expect(bar).toContainText("Viewing as a server admin.");
-  await expect(bar).not.toContainText("hidden");
+  // The draft's Game night is only its owner's: an admin's row is without it, and the bar says what is hidden.
+  await expect(bar).toHaveText(/Viewing as a server admin\. Pages only you can open are hidden\./);
   await expect(fullSize(page, "mochi")).toHaveAttribute("href", /[?&]as=admin$/);
   await expect(add).toHaveCount(0);
   await expect(toFix(page, "mochi")).toHaveCount(0);
   await expect(tab(page, "mochi", "Tickets")).toBeVisible();
-  await expect(tab(page, "mochi", "Game night")).toBeVisible();
+  await expect(tab(page, "mochi", "Game night")).toHaveCount(0);
 
   // A bot with only the Settings page it was given: a member has no page at all, and the start card is its owner's.
   await message(page).fill("@penny ");

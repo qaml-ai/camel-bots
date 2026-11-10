@@ -57,7 +57,7 @@ test("a page that is only in the draft says Not live yet, and opens as the draft
   const region = await open(page, "bot_mochi", "&mockDraft=changed");
   await expect(region.getByRole("listitem")).toHaveCount(4);
   const night = row(region, "Game night");
-  await expect(night).toContainText("Server admins");
+  await expect(night).toContainText("Only you");
   await expect(night).toContainText("Not live yet");
   await expect(row(region, "Leaderboard")).not.toContainText("Not live yet");
   await expect(row(region, "Tickets")).not.toContainText("Not live yet");

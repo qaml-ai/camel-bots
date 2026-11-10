@@ -6,7 +6,7 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 /**
  * The pages routes, imitated (docs/design/pages.md §3–§4): bot_mochi has the doc's two example pages (the leaderboard
  * and the tickets), every other bot the generated one that shows only its Settings. The owner sees the whole tree.
- * bot_mochi's draft has one page more (Game night), which no server has yet.
+ * bot_mochi's draft has one page more (Game night), which no server has yet and which only its owner opens.
  *
  * Live and preview keep separate data, as the server's do. `?pagesFail=top` (or `week`, a comma list) makes those
  * data fail the way a throwing handler does, and `?pagesFail=*` every one, for the error states.
@@ -50,10 +50,13 @@ const SETTINGS_ONLY: PageTree = {
   root: { t: "Page", p: { title: { lit: "Settings" } }, c: [{ t: "Settings" }] },
 };
 
-/** A page that is only in bot_mochi's draft: its preview has it, and no server does until the draft is published. */
+/**
+ * A page that is only in bot_mochi's draft: its preview has it, and no server does until the draft is published. It is
+ * the owner's own ("Only you"), so the draft looked at as a server admin differs from the owner's view of it.
+ */
 const GAME_NIGHT: PageTree = {
-  v: 1, id: "game-night", title: { lit: "Game night" }, access: "guildAdmin", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-game-night",
-  root: { t: "Page", p: { title: { lit: "Game night" }, access: { lit: "guildAdmin" } }, c: [{ t: "Text", p: {}, c: [{ lit: "Pick a night, and mochi posts the sign-up in your server." }] }] },
+  v: 1, id: "game-night", title: { lit: "Game night" }, access: "owner", refresh: "off", data: [], methods: [], configKeys: [], sourceHash: "mock-game-night",
+  root: { t: "Page", p: { title: { lit: "Game night" }, access: { lit: "owner" } }, c: [{ t: "Text", p: {}, c: [{ lit: "Pick a night, and mochi posts the sign-up in your server." }] }] },
 };
 
 /** The pages a bot has: its live ones, or (`preview`) its draft's. */
@@ -139,9 +142,9 @@ export const mockPages = {
   page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
     checkDraft(scope.preview);
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);
-    if (!found) throw new ApiError(404, "not_found", "That page isn't here anymore.");
-    const tree = prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS);
-    if (!tree) throw new ApiError(403, "forbidden", "You no longer have access");
+    // As the server does: a page this person may not open answers as one that isn't there.
+    const tree = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
+    if (!found || !tree) throw new ApiError(404, "not_found", "That page isn't here anymore.");
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
       // The checker's warning is about a page somebody wrote: the generated Settings page has none.
@@ -158,11 +161,15 @@ export const mockPages = {
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
+        // As the server does: what the bot's code said, and its run, go to the owner's own view. Anyone else (a server
+        // admin, a member, the owner looking as one) gets the plain sentence.
+        if (viewer !== "owner") return { ok: false, error: { status: e.status, code: e.code, message: e.code === "handler_error" ? "Couldn't load this. Try again." : e.message } };
         return { ok: false, error: { status: e.status, code: e.code, message: e.message, runId: "run_mock_7f3a" } };
       }
     });
   },
   call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
+    checkDraft(request.preview);
     checkVersion(request, request.version);
     if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);

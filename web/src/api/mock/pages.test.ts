@@ -32,12 +32,15 @@ describe("the mock's pages", () => {
     const ids = async (as?: "owner" | "admin" | "member") => (await api.botPages("bot_mochi", { ...draft, ...(as ? { as } : {}) })).map(page => page.id);
     expect(await ids()).toEqual(["index", "tickets", "game-night"]);
     expect(await ids("owner")).toEqual(await ids());
-    expect(await ids("admin")).toEqual(["index", "tickets", "game-night"]);
+    // The draft's own page is only its owner's: an admin's list is without it.
+    expect(await ids("admin")).toEqual(["index", "tickets"]);
     expect(await ids("member")).toEqual(["index"]);
     await expect(api.botPage("bot_mochi", "game-night", live)).rejects.toMatchObject({ status: 404 });
-    expect((await api.botPage("bot_mochi", "game-night", draft)).tree.access).toBe("guildAdmin");
-    // A member is refused the admins' page, and gets the shared one without its admin-only parts.
-    await expect(api.botPage("bot_mochi", "tickets", { ...draft, as: "member" })).rejects.toMatchObject({ status: 403 });
+    expect((await api.botPage("bot_mochi", "game-night", draft)).tree.access).toBe("owner");
+    // A page a person may not open answers as one that isn't there, as the server's does. A member gets the shared
+    // page without its admin-only parts.
+    await expect(api.botPage("bot_mochi", "game-night", { ...draft, as: "admin" })).rejects.toMatchObject({ status: 404, code: "not_found" });
+    await expect(api.botPage("bot_mochi", "tickets", { ...draft, as: "member" })).rejects.toMatchObject({ status: 404, code: "not_found" });
     const whole = await api.botPage("bot_mochi", "index", draft);
     const asMember = await api.botPage("bot_mochi", "index", { ...draft, as: "member" });
     expect(asMember.tree.methods).toEqual([]);
@@ -115,5 +118,35 @@ describe("the mock's pages", () => {
     const [week, top] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "week", args: {} }, { name: "top", args: {} }] });
     expect(week).toMatchObject({ ok: true });
     expect(top).toMatchObject({ ok: false, error: { status: 500, code: "handler_error", runId: expect.any(String) } });
+  });
+
+  test("what a failing handler said, and its run, go to the owner's own view only", async () => {
+    await load("?mock=seeded&fast&pagesFail=top");
+    const top = async (scope: { guild: string | null; preview: boolean; as?: "admin" | "member" }, bot = "bot_mochi") =>
+      (await api.botPageData(bot, { ...scope, version: scope.preview ? 2 : 1, fetches: [{ name: "top", args: {} }] }))[0];
+    const said = expect.stringContaining("Cannot read properties of undefined");
+    expect(await top(live)).toMatchObject({ ok: false, error: { message: said, runId: expect.any(String) } });
+    expect(await top({ guild: null, preview: true })).toMatchObject({ ok: false, error: { message: said, runId: expect.any(String) } });
+    const plain = { ok: false, error: { status: 500, code: "handler_error", message: "Couldn't load this. Try again." } };
+    // The owner looking as an admin or as a member, and a server's admin on somebody else's bot.
+    expect(await top({ guild: null, preview: true, as: "admin" })).toEqual(plain);
+    expect(await top({ guild: null, preview: true, as: "member" })).toEqual(plain);
+    expect(await top(live, "b00000000000000aa")).toEqual(plain);
+  });
+
+  test("a broken draft refuses a button press too", async () => {
+    await load("?mock=seeded&fast&pagesDraft=broken");
+    await expect(api.botPageCall("bot_mochi", { guild: null, preview: true, version: 2, id: "b1", method: "resetWeek", args: {} })).rejects.toMatchObject({ status: 400 });
+    await api.botPageCall("bot_mochi", { ...live, version: 1, id: "b2", method: "resetWeek", args: {} });
+  });
+
+  test("a server someone else added the bot to refuses its owner, as the server does", async () => {
+    await load("?mock=other-server&fast");
+    const bot = await api.bot("bot_mochi");
+    // The other person's server comes first, as the bots list sends it (by server id), and it alone is marked.
+    expect(bot.bindings.map(binding => [binding.guildId, binding.other ?? null])).toEqual([["890000000000000001", true], ["900000000000000002", null], ["900000000000000001", null]]);
+    await expect(api.botPages("bot_mochi", { guild: "890000000000000001", preview: false })).rejects.toMatchObject({ status: 403, code: "page_forbidden", message: "You no longer have access" });
+    await expect(api.botPage("bot_mochi", "index", { guild: "890000000000000001", preview: false })).rejects.toMatchObject({ status: 403, code: "page_forbidden" });
+    expect(await api.botPages("bot_mochi", live)).toHaveLength(2);
   });
 });

@@ -288,13 +288,12 @@ test("View as: a member sees only the members' pages, an admin the admins' too, 
 
   await page.getByRole("button", { name: "View as you, the owner", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
-  // mochi has no page that only its owner sees, so the bar says who is looking and no more.
-  await expect(bar).toContainText("Viewing as a server admin.");
-  await expect(bar).not.toContainText("hidden");
+  // The draft's Game night is only its owner's: an admin's list is without it, and the bar says what is hidden.
+  await expect(bar).toHaveText(/Viewing as a server admin\. Pages only you can open are hidden\./);
   await expect(edit).toHaveCount(0);
   await expect(page.getByRole("button", { name: "View as a server admin", exact: true })).toContainText("Admin");
   await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
-  await expect(inList(page, "Game night")).toBeVisible();
+  await expect(inList(page, "Game night")).toHaveCount(0);
 });
 
 test("View as is in the address: the draft opens as that person, a choice rewrites it in place, what's live ignores it", async ({ page }) => {
@@ -353,6 +352,16 @@ test("a failing data shows an inline error to retry, with what the bot said for 
   expect(await said.evaluate(el => [el.scrollWidth <= el.clientWidth, getComputedStyle(el).userSelect, getComputedStyle(el).fontSize, getComputedStyle(el).lineHeight])).toEqual([true, "text", "12px", "16px"]);
   await details.click();
   await expect(said).toBeHidden();
+
+  // What the bot said is its owner's own. The draft looked at as a server admin or as a member has the plain sentence
+  // and Retry, and no Details to open.
+  for (const as of ["admin", "member"]) {
+    await open(page, `&preview=true&as=${as}&pagesFail=top`);
+    await expect(alert).toContainText("Couldn't load this. Try again.");
+    await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Cannot read properties of undefined")).toHaveCount(0);
+  }
 });
 
 test("a bot without a page of its own shows the Settings page made for it, live and as a draft", async ({ page }) => {
