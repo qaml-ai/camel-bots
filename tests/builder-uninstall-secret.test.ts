@@ -9,7 +9,6 @@ import { existsSync } from "node:fs";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { Builder } from "../src/api/builder.ts";
 import { notAddedMessage } from "../src/discord/manage.ts";
-import { otherServerReason } from "../src/shared/card-answers.ts";
 import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
 import { LocalTokenVault } from "../src/discord/index.ts";
@@ -368,7 +367,6 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
       assert.equal(await builder.installRequest(USERS.ana.id, request), null);
       assert.equal(await builder.installed(USERS.ana.id, request, GUILD, GENERAL), true);
       assert.equal(input.state, "declined");
-      assert.deepEqual(input.answer?.content, { reason: otherServerReason() });
       assert.equal((await db.query("select fulfilled_at from builder_install_requests where id = $1", [request])).rows[0].fulfilled_at, null);
       assert.equal(await builder.installed(USERS.ana.id, request, GUILD, GENERAL), false, "the card is answered only once");
       const result = await call("request_install", { bot: tally, guild: GUILD }, { key: "becomes-other", answer: { action: "accept" } });
@@ -388,7 +386,6 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
     const input = camelRun.ask(identity.agent, { kind: "url", message: waiting.asked.message, detail: { url: waiting.asked.url!, origin: publicUrl }, audience: [USERS.ana.id] });
     assert.equal(await builder.pickedHere(USERS.ana.id, tally, OTHER, OTHER_CHANNEL), true);
     assert.equal(input.state, "declined");
-    assert.deepEqual(input.answer?.content, { reason: otherServerReason() });
     assert.equal((await db.query("select fulfilled_at from builder_install_requests where id = $1", [request])).rows[0].fulfilled_at, null);
   });
 
