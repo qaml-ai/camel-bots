@@ -45,3 +45,28 @@ test("phone: every notice fits", async ({ page }) => {
     await noSideScroll(page);
   }
 });
+
+test("phone: kit 2's record is the whole screen with the phone header; a refused Ban stacks its buttons and says why", async ({ page }) => {
+  await page.goto("/bots/bot_mochi/dashboard?page=moderation&mock=seeded&fast&mockPages=kit2");
+  await expect(page.getByRole("heading", { name: "Moderation", level: 2 })).toBeVisible();
+  await page.getByRole("tab", { name: "People" }).tap();
+  await page.getByRole("tabpanel", { name: "People" }).getByRole("button", { name: "mika", exact: true }).tap();
+  const record = page.getByRole("dialog", { name: "Member" });
+  await expect(record).toBeVisible();
+  const box = (await record.boundingBox())!;
+  expect(box.width).toBe(375);
+  await expect(record.getByRole("button", { name: "Close window" })).toBeVisible();
+  await record.getByRole("button", { name: "Ban", exact: true }).tap();
+  const ban = page.getByRole("alertdialog", { name: "Ban mika?" });
+  await ban.getByRole("textbox", { name: "Reason" }).fill("Scam links");
+  // The action on top, Cancel under it.
+  const act = (await ban.getByRole("button", { name: "Ban", exact: true }).boundingBox())!, cancel = (await ban.getByRole("button", { name: "Cancel" }).boundingBox())!;
+  expect(act.y).toBeLessThan(cancel.y);
+  await ban.getByRole("button", { name: "Ban", exact: true }).tap();
+  await expect(ban.getByRole("alert")).toContainText("Discord won't let the bot ban mika.");
+  await noSideScroll(page);
+  await ban.getByRole("button", { name: "Cancel" }).tap();
+  await record.getByRole("button", { name: "Close window" }).tap();
+  await expect(record).toHaveCount(0);
+  await noSideScroll(page);
+});
