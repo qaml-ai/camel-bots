@@ -145,7 +145,7 @@ describe("a List's row (13.1)", () => {
     expect(line).toContain("No scam links");
     expect(line).toContain(">trading</bdi>");
   });
-  it("ends every row on a chevron when it opens a window and has no Button, even when when hides a row's Button", () => {
+  it("ends every row on a chevron when it opens a window and has no Button, and never when it has one that when hides", () => {
     const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
     const history = node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), node("Text", { size: lit("sm") }, [row("case_line")])]);
     const opens = list(history, [mika, mika], { opens: lit("case") }, [window]);
