@@ -19,9 +19,9 @@ for (const width of [1440, 768, 390]) {
 
     await page.goto("/b/demo?fast");
     await expect(page.getByRole("heading", { name: "mochi", level: 1 })).toBeVisible();
-    await shot(page, "about-01", width);
-    await page.getByText("Reads and sends messages, and 2 more.").click();
+    // What it can do in a server starts open when it asks for more than reading and sending.
     await expect(page.getByText("Delete messages")).toBeVisible();
+    await shot(page, "about-01", width);
     await shot(page, "about-02-open", width);
     await page.getByRole("button", { name: "Report this bot" }).click();
     await expect(page.getByRole("dialog", { name: "Report mochi" })).toBeVisible();

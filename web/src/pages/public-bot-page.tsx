@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Flag, Link2Off, TriangleAlert } from "lucide-react";
-import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/api";
 import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicReportReason } from "@/api/types";
@@ -16,10 +16,10 @@ import { pictureColor } from "@/lib/create-flow";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/i18n";
 
-/** How many commands show before "Show N more". */
+/** How many commands show before "Show N more" (with one more, they all show: never "Show 1 more"). */
 const COMMANDS_SHOWN = 6;
 /** The calm card's one button, full width. */
-const gateCta = "mt-6 h-11 w-full text-base";
+const gateCta = "mt-6 h-11 w-full";
 /** Where a page with no bot to name sends people who want their own. */
 const MAKE_OFF = "/new?ref=public-link-off";
 
@@ -33,6 +33,16 @@ export function PublicBotPage({ code }: { code: string }) {
   const { t } = useI18n();
   const found = useQuery({ queryKey: ["public-bots", code], queryFn: () => api.publicBot(code), retry: false });
   const [reporting, setReporting] = useState(false);
+  // Try again puts the loading shape back, and the button goes with it: the focus goes to the heading of whatever
+  // comes (the bot, a link that stopped working, or this card again), never to the page.
+  const title = useRef<HTMLHeadingElement>(null);
+  const retried = useRef(false);
+  const settled = found.status !== "pending";
+  useEffect(() => {
+    if (!settled || !retried.current) return;
+    retried.current = false;
+    title.current?.focus();
+  }, [settled]);
   const name = found.data?.bot.name;
   useEffect(() => {
     if (name) document.title = t("Add {name} to Discord", { name });
@@ -43,26 +53,35 @@ export function PublicBotPage({ code }: { code: string }) {
   if (found.isError) {
     const off = found.error instanceof ApiError && found.error.status === 404;
     body = off ? (
-      <Gate icon={<Link2Off aria-hidden className="size-8" />} title={t("This link doesn't work anymore")} note={t("Ask whoever posted it for a new one.")}>
+      <Gate titleRef={title} icon={<Link2Off aria-hidden className="size-8" />} title={t("This link doesn't work anymore")} note={t("Ask whoever posted it for a new one.")}>
         <Button asChild variant="blurple" className={gateCta}><a href={MAKE_OFF}>{t("Make your own bot")}</a></Button>
       </Gate>
     ) : (
-      <Gate icon={<TriangleAlert aria-hidden className="size-8" />} title={t("Couldn't load this bot")} note={<span role="alert">{errorText(found.error)}</span>}>
-        <Button variant="grey" className={gateCta} onClick={() => void found.refetch()}>{t("Try again")}</Button>
+      <Gate titleRef={title} icon={<TriangleAlert aria-hidden className="size-8" />} title={t("Couldn't load this bot")} note={<span role="alert">{errorText(found.error)}</span>}>
+        <Button
+          variant="grey"
+          className={gateCta}
+          onClick={() => {
+            retried.current = true;
+            void found.refetch();
+          }}
+        >
+          {t("Try again")}
+        </Button>
       </Gate>
     );
   } else if (!found.data) {
     body = <Loading />;
   } else {
-    body = <About data={found.data} onReport={() => setReporting(true)} />;
+    body = <About data={found.data} titleRef={title} onReport={() => setReporting(true)} />;
   }
   return (
     <div className="ab-page">
       <header className="ab-top">
         <a className="ab-mark ab-focus" href={make}>camelAI</a>
       </header>
-      {/* Not `contents`: a box without its own layout box can drop out of the accessibility tree, and its news with it. */}
-      <div aria-live="polite" className="flex flex-[1_0_auto] flex-col">{body}</div>
+      {/* Not a live region: it would read the whole page out when the bot comes. An error says itself (`role="alert"`). */}
+      <div className="flex flex-[1_0_auto] flex-col">{body}</div>
       <footer className="ab-foot">
         <p className="ab-made">{t("Made with camelAI.")} <a className="ab-link ab-focus" href={make}>{t("Build your own bot.")}</a></p>
       </footer>
@@ -72,13 +91,13 @@ export function PublicBotPage({ code }: { code: string }) {
 }
 
 /** One calm card a little above the middle: the link that stopped working, or the page that didn't load. */
-function Gate({ icon, title, note, children }: { icon: ReactNode; title: string; note: ReactNode; children: ReactNode }) {
+function Gate({ titleRef, icon, title, note, children }: { titleRef: Ref<HTMLHeadingElement>; icon: ReactNode; title: string; note: ReactNode; children: ReactNode }) {
   return (
     <main className="ab-gate-wrap">
       <section className="ab-card ab-gate">
         <div aria-hidden className="ab-gate-banner" />
         <span aria-hidden className="ab-gate-pic">{icon}</span>
-        <h1 className="ab-gate-title">{title}</h1>
+        <h1 ref={titleRef} tabIndex={-1} className="ab-gate-title">{title}</h1>
         <p className="ab-gate-note">{note}</p>
         {children}
       </section>
@@ -98,6 +117,8 @@ function Loading() {
           <div className="ab-hero-body">
             <span className="ab-pic bg-secondary" />
             <span className="ab-name"><span className="ab-skel block h-7 w-40" /></span>
+            {/* Add to Discord's box: the name row is its height already. */}
+            <span className="ab-cta ab-skel ab-cta-skel" />
             <span className="ab-desc grid gap-2 pt-2"><span className="ab-skel block h-4 w-full max-w-[560px]" /><span className="ab-skel block h-4 w-2/3 max-w-[380px]" /></span>
           </div>
         </section>
@@ -106,13 +127,20 @@ function Loading() {
   );
 }
 
-/** A bot's own colour, when it's one: the banner and its pictures take it. Anything else is the brand's. */
+/**
+ * A bot's own colour, when it's one: the banner and its pictures take it. Anything else is the brand's, as is a bot
+ * with an uploaded picture (its emoji's colour is one nobody sees there).
+ */
 const tintOf = (bot: PublicBot["bot"]) => {
+  if (bot.picture) return null;
   const color = pictureColor(bot.avatarEmoji ?? "🤖", bot.avatarColor);
   return color && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
 };
 
-function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
+/** Its maker's About, trimmed, with never more than one empty line in a row. */
+const aboutOf = (about: string | null) => about?.replace(/\r\n?/g, "\n").replace(/\n(?:[ \t]*\n){2,}/g, "\n\n").trim() || null;
+
+function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HTMLHeadingElement>; onReport: () => void }) {
   const { t } = useI18n();
   const { bot } = data;
   // What it asks for beyond reading and sending in its channels, by capability (src/discord/public-consent.ts).
@@ -129,13 +157,20 @@ function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
     robloxRanks: t("Change Roblox ranks"), erlcCommands: t("Run ER:LC commands"),
   };
   const asked = bot.asks.map((name) => words[name]).filter((value): value is string => !!value);
+  const about = aboutOf(bot.about);
   const [all, setAll] = useState(false);
-  const shown = all ? bot.commands : bot.commands.slice(0, COMMANDS_SHOWN);
+  const shown = all || bot.commands.length <= COMMANDS_SHOWN + 1 ? bot.commands : bot.commands.slice(0, COMMANDS_SHOWN);
   const more = bot.commands.length - shown.length;
+  // Show more takes itself away: the focus goes to the first command it brought.
+  const firstNew = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (all) firstNew.current?.focus();
+  }, [all]);
   const tint = tintOf(bot);
+  // The emoji is 60% of the circle, as on the boards (BotPicture's own is half). No colour of its own: the brand's.
   const picture = (className: string) => (
     <span aria-hidden className={className}>
-      <BotPicture picture={bot.picture} emoji={bot.avatarEmoji ?? "🤖"} color={tint} className="size-full text-[1em]" />
+      <BotPicture picture={bot.picture} emoji={bot.avatarEmoji ?? "🤖"} color={tint ?? "var(--brand)"} className="size-full text-[1.2em]" />
     </span>
   );
   return (
@@ -146,14 +181,15 @@ function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
           <div className="ab-hero-body">
             {picture("ab-pic")}
             <div className="ab-name">
-              <h1 id="ab-name">{bot.name}</h1>
+              <h1 id="ab-name" ref={titleRef} tabIndex={-1}>{bot.name}</h1>
               <span className="ab-app-tag">{t("APP")}</span>
             </div>
             <Button asChild variant="blurple" size="lg" className="ab-cta px-5">
               <a href={data.addUrl}>{t("Add to Discord")}</a>
             </Button>
-            <p className="ab-desc">{bot.about ?? t("A Discord bot made with camelBots.")}</p>
-            <p className="ab-quiet">{t("You need Manage Server. Discord's screen says camelBot, the app {name} runs in. Then you pick a channel.", { name: bot.name })}</p>
+            {/* Its maker's words, or ours in the quiet style: the two never look alike. */}
+            {about ? <p className="ab-desc">{about}</p> : <p className="ab-desc ab-desc-none">{t("A Discord bot made with camelBots.")}</p>}
+            <p className="ab-quiet">{t("You need the Manage Server permission. Discord's screen will say camelBot. That's the app {name} runs on. Then you pick a channel.", { name: bot.name })}</p>
           </div>
         </section>
 
@@ -165,8 +201,8 @@ function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
                 <div className="ab-card grid">
                   <div className="ab-cmds-head">{picture("ab-cmds-pic")}<span className="ab-caps">{bot.name}</span></div>
                   <ul className="ab-cmds-list">
-                    {shown.map((command) => (
-                      <li key={command.name} className="ab-cmd">
+                    {shown.map((command, index) => (
+                      <li key={command.name} className="ab-cmd" ref={index === COMMANDS_SHOWN ? firstNew : undefined} tabIndex={all && index === COMMANDS_SHOWN ? -1 : undefined}>
                         <span className="ab-cmd-name">{command.name}</span>
                         {command.description ? <span className="ab-cmd-desc">{command.description}</span> : null}
                       </li>
@@ -174,7 +210,7 @@ function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
                   </ul>
                   {more > 0 ? (
                     <button type="button" onClick={() => setAll(true)} className="ab-more ab-link ab-focus">
-                      {more === 1 ? t("Show 1 more") : t("Show {count} more", { count: String(more) })}
+                      {t("Show {count} more", { count: String(more) })}
                     </button>
                   ) : null}
                 </div>
@@ -183,24 +219,25 @@ function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
 
             <section>
               <h2 className="ab-caps ab-h">{t("What it can do in a server")}</h2>
-              <details className="ab-card ab-fold">
-                <summary>
-                  <span className="ab-when-closed">
-                    {asked.length === 0 ? t("Reads and sends messages.")
-                      : asked.length === 1 ? t("Reads and sends messages, and 1 more.")
-                      : t("Reads and sends messages, and {count} more.", { count: String(asked.length) })}
-                  </span>
-                  <span className="ab-when-open">
-                    {asked.length === 0 ? t("1 permission") : t("{count} permissions", { count: String(asked.length + 1) })}
-                  </span>
-                  <ChevronDown aria-hidden className="size-4" />
-                </summary>
-                <ul>
-                  <li className="ab-need"><Check aria-hidden className="size-4" />{t("Read and send messages in the channels you pick.")}</li>
-                  {asked.map((line) => <li key={line} className="ab-need"><Check aria-hidden className="size-4" />{line}</li>)}
-                </ul>
-                {asked.length ? <p className="ab-fold-note">{t("Discord's screen asks you to allow each of these when you add it.")}</p> : null}
-              </details>
+              {asked.length ? (
+                // Open from the start: what it asks for is there to read before Add, with no click. People can fold it.
+                <details className="ab-card ab-fold" open>
+                  <summary>
+                    <span className="ab-when-closed">
+                      {asked.length === 1 ? t("Reads and sends messages, and 1 more.") : t("Reads and sends messages, and {count} more.", { count: String(asked.length) })}
+                    </span>
+                    <span className="ab-when-open">{t("{count} permissions", { count: String(asked.length + 1) })}</span>
+                    <ChevronDown aria-hidden className="size-4" />
+                  </summary>
+                  <ul>
+                    <li className="ab-need"><Check aria-hidden className="size-4" />{t("Read and send messages in the channels you pick")}</li>
+                    {asked.map((line) => <li key={line} className="ab-need"><Check aria-hidden className="size-4" />{line}</li>)}
+                  </ul>
+                </details>
+              ) : (
+                // Nothing beyond reading and sending: one line, nothing to open.
+                <p className="ab-card ab-fold-flat">{t("Read and send messages in the channels you pick")}</p>
+              )}
             </section>
           </div>
 
@@ -227,13 +264,16 @@ function About({ data, onReport }: { data: PublicBot; onReport: () => void }) {
   );
 }
 
-/** A sentence with `{command}` in it: /camel remove there, never broken across lines. */
+/**
+ * A sentence with `{command}` in it: /camel remove there in Discord's command pill (create/discord-bits.tsx's `Pill`,
+ * drawn here so this page doesn't load the create flow), never broken across lines.
+ */
 function withCommand(sentence: string) {
   const [before, after] = sentence.split("{command}");
   return (
     <>
       {before}
-      <code>/camel remove</code>
+      <span className="rounded-[3px] bg-dc-mention px-[3px] font-medium whitespace-nowrap text-dc-mention-text">/camel remove</span>
       {after}
     </>
   );

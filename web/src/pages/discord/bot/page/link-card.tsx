@@ -15,14 +15,16 @@ const quiet = "gap-[3px] text-dc-subtle hover:bg-dc-tile hover:text-dc-strong ha
  * The bot's page on the web (`/b/<code>`, pages/public-bot-page.tsx), first on its Dashboard tab: the same link
  * Settings' "Anyone can add {name}" turns on, read from the same query, so turning it on or off there shows here at
  * once. No second switch. On: the address to copy and Open. Off, for its owner: what turning it on gives, and the way
- * to Settings. Nothing when it can't be on yet (Settings says why), for an editor while it's off, or when the server
- * doesn't offer links.
+ * to Settings. Nothing when it can't be on yet (Settings says why), or when the server doesn't offer links. Nothing for
+ * an editor, on or off, and nothing for a bot on its own app, which has that app's link (a link left from before the
+ * move would be stale).
  */
-export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "name">; owner: boolean; onUse?: () => void }) {
+export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "name" | "app">; owner: boolean; onUse?: () => void }) {
   const { t } = useI18n();
-  const link = useQuery({ queryKey: publicLinkKey(bot.id), queryFn: () => api.publicLink(bot.id), retry: false });
+  const shown = owner && !bot.app;
+  const link = useQuery({ queryKey: publicLinkKey(bot.id), queryFn: () => api.publicLink(bot.id), retry: false, enabled: shown });
   const found = link.data;
-  if (!found?.available) return null;
+  if (!shown || !found?.available) return null;
   if (found.on && found.url) {
     return (
       <div className="rounded-xl border bg-card px-4 pt-2.5 pb-4">
@@ -43,7 +45,7 @@ export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "n
       </div>
     );
   }
-  if (!found.canTurnOn || !owner || !onUse) return null;
+  if (!found.canTurnOn || !onUse) return null;
   return (
     <div className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
       <div className="grid gap-1">

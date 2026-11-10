@@ -189,7 +189,18 @@ export function LinkField({ url, label, copyText, copyLabel, follow = false, ico
                 {url.replace(/^https:\/\//, "")}
               </a>
             ) : (
-              <input readOnly value={url} aria-label={label} onFocus={(event) => event.target.select()} className="h-full min-w-0 flex-1 truncate bg-transparent text-sm text-dc-strong outline-none" />
+              // Shown without its https:// too. A copy by hand still takes the whole link, so Discord makes it a link.
+              <input
+                readOnly
+                value={url.replace(/^https:\/\//, "")}
+                aria-label={label}
+                onFocus={(event) => event.target.select()}
+                onCopy={(event) => {
+                  event.preventDefault();
+                  event.clipboardData.setData("text/plain", url);
+                }}
+                className="h-full min-w-0 flex-1 truncate bg-transparent text-sm text-dc-strong outline-none"
+              />
             )}
           </div>
           <Button

@@ -1486,10 +1486,15 @@
     padding: 0 24px 24px;
   }
   .ab-pic { grid-area: pic; display: block; justify-self: start; border-radius: 50%; width: 96px; height: 96px; margin-top: -48px; font-size: 96px; box-shadow: 0 0 0 6px var(--card); }
-  .ab-name { grid-area: name; display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 12px; align-self: center; }
-  .ab-name h1 { min-width: 0; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.01em; color: var(--dc-strong); overflow-wrap: anywhere; text-wrap: pretty; }
+  /* Inline, so a name that wraps has the APP tag after its last word, as Discord draws it. */
+  .ab-name { grid-area: name; display: block; min-width: 0; margin-top: 12px; align-self: center; font-size: 28px; line-height: 34px; text-wrap: pretty; }
+  .ab-name h1 { display: inline; font-size: 28px; line-height: 34px; font-weight: 700; letter-spacing: -0.01em; color: var(--dc-strong); overflow-wrap: anywhere; outline: none; }
+  .ab-name .ab-app-tag { display: inline-block; margin-left: 10px; vertical-align: middle; }
   .ab-cta { grid-area: cta; align-self: center; height: 40px; margin-top: 12px; padding: 0 20px; font-size: 14px; }
+  .ab-cta-skel { display: block; width: 136px; }
   .ab-desc { grid-area: desc; max-width: 720px; margin-top: 8px; font-size: 16px; line-height: 24px; white-space: pre-line; text-wrap: pretty; overflow-wrap: anywhere; }
+  /* Our words when its maker wrote none: quiet, never in the maker's style. */
+  .ab-desc.ab-desc-none { font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
   .ab-quiet { grid-area: quiet; max-width: 720px; margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: pretty; }
 
   /* ---- Under the card: the main part and the side column */
@@ -1502,15 +1507,17 @@
   .ab-cmds-head .ab-caps { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ab-cmds-pic { display: block; flex: none; width: 20px; height: 20px; border-radius: 50%; font-size: 20px; }
   .ab-cmds-list { padding: 4px 0; }
-  .ab-cmd { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; }
-  .ab-cmd-name { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--dc-strong); overflow-wrap: anywhere; }
+  .ab-cmd { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; outline: none; }
+  .ab-cmd-name { padding: 1px 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--dc-strong); overflow-wrap: anywhere; }
   .ab-cmd-desc { font-size: 13px; line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; }
-  .ab-more { margin: 0 12px 10px; justify-self: start; font-size: 13px; line-height: 18px; }
+  /* 32px to tap (40 compact), the words where an 18px line would put them. */
+  .ab-more { display: flex; align-items: center; min-height: 32px; margin: -7px 12px 3px; justify-self: start; font-size: 13px; line-height: 18px; }
 
-  /* What it can do in a server: one row that opens. Closed, it says the first thing and how many more. */
+  /* What it can do in a server: one row that opens, open from the start. Closed, it says the first thing and how many
+   * more. With nothing beyond reading and sending, one flat line. */
   .ab-fold > summary {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    min-height: 48px; padding: 0 16px; border-radius: 7px; list-style: none; cursor: pointer;
+    min-height: 48px; padding: 14px 16px; border-radius: 7px; list-style: none; cursor: pointer;
     font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dc-strong);
   }
   .ab-fold > summary::-webkit-details-marker { display: none; }
@@ -1520,13 +1527,12 @@
   .ab-fold[open] > summary { border-radius: 7px 7px 0 0; }
   .ab-fold[open] > summary > svg { transform: rotate(180deg); }
   .ab-fold:not([open]) .ab-when-open, .ab-fold[open] .ab-when-closed { display: none; }
-  .ab-need { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 14px; line-height: 20px; }
-  .ab-need > svg { flex: none; color: var(--muted-foreground); }
-  .ab-fold-note { padding: 12px 16px; border-top: 1px solid var(--border); font-size: 13px; line-height: 18px; color: var(--muted-foreground); text-wrap: pretty; }
+  .ab-need { display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); font-size: 14px; line-height: 20px; }
+  .ab-need > svg { flex: none; margin-top: 2px; color: var(--muted-foreground); }
+  .ab-fold-flat { display: flex; align-items: center; min-height: 48px; padding: 14px 16px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dc-strong); }
 
   /* The side column: quiet facts under the same small headings. */
   .ab-facts { display: grid; gap: 8px; font-size: 14px; line-height: 20px; text-wrap: pretty; }
-  .ab-facts code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; color: var(--dc-strong); white-space: nowrap; }
   .ab-links { margin: -6px 0; }
   .ab-links a, .ab-links button {
     display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0; border: 0; border-radius: 4px; background: none;
@@ -1543,8 +1549,8 @@
     display: grid; place-items: center; width: 80px; height: 80px; margin-top: -44px; border-radius: 50%;
     background: var(--secondary); color: var(--dc-subtle); box-shadow: 0 0 0 6px var(--card);
   }
-  .ab-gate-title { margin-top: 20px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--dc-strong); text-wrap: balance; }
-  .ab-gate-note { margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: balance; }
+  .ab-gate-title { margin-top: 14px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--dc-strong); text-wrap: balance; outline: none; }
+  .ab-gate-note { margin-top: 4px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: balance; }
 
   /* ---- Loading: the card's shape, quiet */
   .ab-skel { border-radius: 4px; background: var(--dc-tile); }
@@ -1561,9 +1567,10 @@
     .ab-banner { height: 96px; }
     .ab-hero-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pic" "name" "desc" "cta" "quiet"; padding: 0 16px 16px; }
     .ab-pic { width: 80px; height: 80px; margin-top: -40px; font-size: 80px; }
-    .ab-name h1 { font-size: 24px; line-height: 30px; }
+    .ab-name, .ab-name h1 { font-size: 24px; line-height: 30px; }
     .ab-desc { line-height: 22px; }
-    .ab-cta { width: 100%; margin-top: 16px; }
+    .ab-cta, .ab-cta-skel { width: 100%; margin-top: 16px; }
+    .ab-more { min-height: 40px; margin: -11px 12px -1px; }
     .ab-quiet { margin-top: 8px; font-size: 13px; line-height: 18px; }
     .ab-grid { gap: 24px; }
     .ab-side { display: flex; }

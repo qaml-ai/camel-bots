@@ -23,6 +23,7 @@ import { ABOUT_ME_MAX } from "@shared/made-with";
 import { small } from "./problems";
 import { AppTag } from "./settings";
 import { MadeWithSwitch } from "./made-with-switch";
+import { publicLinkKey } from "./public-link";
 
 import {T, useI18n} from "@/i18n";
 
@@ -35,7 +36,11 @@ function useSaveProfile(botId: string) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (patch: ProfilePatch | null) => api.saveServerProfile(botId, patch),
-    onSuccess: (fresh) => client.setQueryData<ServerProfile>(keys.serverProfile(botId), fresh),
+    onSuccess: (fresh, patch) => {
+      client.setQueryData<ServerProfile>(keys.serverProfile(botId), fresh);
+      // A new name (or none, with the look removed) can change whether its public link may be on: read it again.
+      if (!patch || "displayName" in patch) void client.invalidateQueries({ queryKey: publicLinkKey(botId) });
+    },
   });
 }
 
