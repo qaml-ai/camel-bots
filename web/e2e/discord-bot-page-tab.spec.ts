@@ -76,7 +76,7 @@ test("Edit and Add a page open the chat with the ask started", async ({ page }) 
 test("a bot with no page of its own: the start card, and the Settings page made for it", async ({ page }) => {
   let region = await open(page, "bot_quizzy");
   await expect(region.getByRole("heading", { name: "Add pages to quizzy's dashboard" })).toBeVisible();
-  await expect(region.getByText("Pages your members and admins open on the web. Pick one to start.")).toBeVisible();
+  await expect(region.getByText("Pages your members and admins open on the web.", { exact: true })).toBeVisible();
   await expect(region.getByRole("listitem")).toHaveCount(1);
   const settings = row(region, "Settings");
   await expect(settings).toContainText("Server admins");

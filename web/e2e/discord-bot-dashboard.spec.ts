@@ -140,13 +140,13 @@ test("a draft with changes: the bar says so, and Publish puts them live", async 
 test("View as: a member sees only the members' pages, an admin the admins' too, and Back to you returns", async ({ page }) => {
   await open(page, "&preview=true&page=tickets");
   await expect(page.getByRole("heading", { name: "Tickets", exact: true }).first()).toBeVisible();
-  await page.getByRole("button", { name: "View as You", exact: true }).click();
-  await expect(page.getByRole("menuitemradio")).toContainText(["You, the owner", "Alex, a server admin", "Sam, a member"]);
+  await page.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await expect(page.getByRole("menuitemradio")).toContainText(["You, the owner", "You, as a server admin", "Sam, a member"]);
   await expect(page.getByRole("menuitemradio", { name: "You, the owner" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
   const bar = page.getByRole("status").filter({ hasText: "Viewing as" });
   await expect(bar).toHaveText(/Viewing as Sam, a member\. Admin pages are hidden\./);
-  await expect(page.getByRole("button", { name: "View as Sam", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "View as Sam, a member", exact: true })).toBeVisible();
   // The admins' pages are gone from the list, and the open one gives way to the first a member has.
   await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
   await expect(inList(page, "Tickets")).toHaveCount(0);
@@ -157,9 +157,10 @@ test("View as: a member sees only the members' pages, an admin the admins' too, 
   await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
   await expect(inList(page, "Game night")).toBeVisible();
 
-  await page.getByRole("button", { name: "View as You", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "Alex, a server admin" }).click();
-  await expect(bar).toHaveText(/Viewing as Alex, a server admin\. Pages only you see are hidden\./);
+  await page.getByRole("button", { name: "View as you, the owner", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
+  await expect(bar).toHaveText(/Viewing as a server admin\. Pages only you see are hidden\./);
+  await expect(page.getByRole("button", { name: "View as a server admin", exact: true })).toContainText("Admin");
   await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
   await expect(inList(page, "Game night")).toBeVisible();
 });
@@ -203,13 +204,13 @@ test("dark mode and keyboard: the controls reach focus and take Enter", async ({
   await page.keyboard.press("Escape");
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
   // "View as" opens from the keyboard, and Enter picks.
-  const viewAs = page.getByRole("button", { name: "View as You", exact: true });
+  const viewAs = page.getByRole("button", { name: "View as you, the owner", exact: true });
   await viewAs.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("menuitemradio", { name: "You, the owner" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   // The menu moves its focus a moment after the key, so Enter waits for it.
-  await expect(page.getByRole("menuitemradio", { name: "Alex, a server admin" })).toBeFocused();
+  await expect(page.getByRole("menuitemradio", { name: "You, as a server admin" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: "View as Alex", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "View as a server admin", exact: true })).toBeVisible();
 });

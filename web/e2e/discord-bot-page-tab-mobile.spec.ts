@@ -57,16 +57,30 @@ test("phone: the leaderboard at full size fits at 375 px", async ({ page }) => {
 
 test("phone: the preview's bar fits, and View as says who it is", async ({ page }) => {
   await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&preview=true&mockDraft=changed");
-  await expect(page.getByRole("heading", { level: 1, name: "Preview of mochi's dashboard" })).toContainText("Unpublished changes");
+  // A phone's bar says just "Preview" beside the chip: the bot's name is in the frame's top bar right under it.
+  await expect(page.getByRole("heading", { level: 1, name: /^Preview\s*Unpublished changes$/ })).toBeVisible();
+  await expect(page.getByText("Preview of mochi's dashboard")).toBeHidden();
   await expect(page.getByRole("cell", { name: "@rowan" })).toBeVisible();
   expect(await fits(page)).toBe(true);
-  const bar = page.getByRole("banner").filter({ hasText: "Preview of mochi's dashboard" });
+  const bar = page.getByRole("banner").filter({ has: page.getByRole("button", { name: "Back to chat" }) });
   await tall(bar.getByRole("button"));
+  // Back to chat, View as and Publish hold one row at this width, whoever is picked.
+  const oneRow = async () => {
+    await expect(bar.getByRole("button")).toHaveCount(3);
+    const tops = await bar.getByRole("button").evaluateAll(all => all.map(one => Math.round(one.getBoundingClientRect().top)));
+    expect(new Set(tops).size, tops.join(" ")).toBe(1);
+  };
+  await oneRow();
   // The words "View as" give way to an eye, and the button's name still carries them and who.
-  await bar.getByRole("button", { name: "View as You", exact: true }).tap();
+  await bar.getByRole("button", { name: "View as you, the owner", exact: true }).tap();
   await tall(page.getByRole("menuitemradio"));
+  await page.getByRole("menuitemradio", { name: "You, as a server admin" }).tap();
+  await expect(bar.getByRole("button", { name: "View as a server admin", exact: true })).toContainText("Admin");
+  await oneRow();
+  await bar.getByRole("button", { name: "View as a server admin", exact: true }).tap();
   await page.getByRole("menuitemradio", { name: "Sam, a member" }).tap();
-  await expect(bar.getByRole("button", { name: "View as Sam", exact: true })).toBeVisible();
+  await expect(bar.getByRole("button", { name: "View as Sam, a member", exact: true })).toBeVisible();
+  await oneRow();
   const viewing = page.getByRole("status").filter({ hasText: "Viewing as" });
   await expect(viewing).toContainText("Viewing as Sam, a member. Admin pages are hidden.");
   await tall(viewing.getByRole("button", { name: "Back to you" }));

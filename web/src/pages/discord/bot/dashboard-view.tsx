@@ -19,8 +19,8 @@ import { ViewAs, ViewingAsBar, viewAsPerson } from "./page/view-as";
 /**
  * A bot's dashboard at full size, for its owner (/bots/$botId/dashboard): the frame and the open page fill the window.
  * It shows what is live, in one of the bot's servers (`server`), on the page `page`. With `preview` it shows the
- * unpublished draft with its test data instead, under a bar that says so, where the owner can also look at it as the
- * test server's admin or member ("View as") and publish.
+ * unpublished draft with its test data instead, under a bar that says so, where the owner can also look at it as a
+ * server admin or as the test server's member would ("View as") and publish.
  */
 export function BotDashboardPage({ botId, me }: { botId: string; me: Me }) {
   const { t } = useI18n();
@@ -81,7 +81,7 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
 
   return <div className="flex h-dvh flex-col bg-background">
     {preview ? <PreviewBar bot={bot} me={me} as={as} onAs={setAs} onBack={toChat} /> : null}
-    <ViewingAsBar as={as} onBack={() => setAs("owner")} />
+    <ViewingAsBar as={as} me={me} onBack={() => setAs("owner")} />
     {/* The frame gets the room that is left and scrolls inside it, whatever stands above. */}
     <div className="min-h-0 flex-1 overflow-auto">
       <DashboardFrame
@@ -114,8 +114,9 @@ function View({ bot, me }: { bot: Bot; me: Me }) {
 
 /**
  * The bar over the draft's dashboard: the way back to the chat, what this is, who it is looked at as, and Publish
- * (as the bot's own page offers it: once it has been published and there is something new). On a phone the name
- * moves to a line of its own.
+ * (as the bot's own page offers it: once it has been published and there is something new). On a phone the title
+ * moves to a line of its own and is just "Preview", and the row above it sits closer together, so that Back to chat,
+ * View as and Publish hold one row at 375 px.
  */
 function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageAs; onAs: (as: PageAs) => void; onBack: () => void }) {
   const { t } = useI18n();
@@ -124,15 +125,17 @@ function PreviewBar({ bot, me, as, onAs, onBack }: { bot: Bot; me: Me; as: PageA
   const publishes = bot.releasedVersion !== null && pending > 0;
   const changes = useQuery({ queryKey: [...keys.bot(bot.id), "changes", bot.updatedAt], queryFn: () => api.changes(bot.id), enabled: publishes });
   const next = changes.data?.nextVersion;
-  return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:py-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+  return <header className="z-30 flex flex-none flex-wrap items-center gap-x-3 border-b bg-background pr-3 pl-2 max-sm:gap-x-1 max-sm:py-1 max-sm:pr-2 max-sm:pl-1 sm:grid sm:h-[52px] sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
     <div className="flex items-center">
       <Button type="button" variant="ghost" size="sm" className="pr-3 pl-2 text-foreground max-sm:h-10" onClick={onBack}><ArrowLeft aria-hidden />{t("Back to chat")}</Button>
     </div>
     <h1 className="flex min-w-0 items-center gap-2 text-sm leading-5 font-semibold text-dc-strong max-sm:order-last max-sm:basis-full max-sm:px-2 max-sm:pt-1 max-sm:pb-2">
-      <span className="truncate">{t("Preview of {bot}'s dashboard", { bot: bot.name })}</span>
+      {/* A phone's width has no room for the bot's name here, and the frame's top bar says it right below. */}
+      <span className="sm:hidden">{t("Preview")}</span>
+      <span className="truncate max-sm:hidden">{t("Preview of {bot}'s dashboard", { bot: bot.name })}</span>
       {bot.releasedVersion !== null && bot.draftChanged ? <span className="flex-none rounded-full bg-brand/18 px-2 py-px text-xs font-semibold whitespace-nowrap text-dc-blurple-text">{t("Unpublished changes")}</span> : null}
     </h1>
-    <div className="flex items-center justify-end gap-2 max-sm:ml-auto">
+    <div className="flex items-center justify-end gap-2 max-sm:ml-auto max-sm:gap-1">
       <ViewAs value={as} onChange={onAs} me={me} />
       {publishes ? <Button type="button" variant="green" size="sm" className="px-3.5 max-sm:h-10" disabled={release.isPending} onClick={() => release.mutate({})}>
         <Rocket aria-hidden />{next ? t("Publish v{version}", { version: next }) : t("Publish")}

@@ -3132,13 +3132,16 @@
   "Preview of {bot}'s dashboard": "{bot} के डैशबोर्ड का पूर्वावलोकन",
   "Test data. Only you see this.": "टेस्ट डेटा। इसे केवल आप देखते हैं।",
   "View as": "इस रूप में देखें",
-  "View as {name}": "{name} के रूप में देखें",
   "You, the owner": "आप, मालिक",
-  "Alex, a server admin": "Alex, सर्वर एडमिन",
   "Sam, a member": "Sam, सदस्य",
   "Viewing as Sam, a member. Admin pages are hidden.": "Sam, सदस्य के रूप में देख रहे हैं। एडमिन पेज छिपे हुए हैं।",
-  "Viewing as Alex, a server admin. Pages only you see are hidden.": "Alex, सर्वर एडमिन के रूप में देख रहे हैं। केवल आपको दिखने वाले पेज छिपे हुए हैं।",
   "Back to you": "अपने व्यू पर लौटें",
   "Admin": "एडमिन",
-  "Member": "सदस्य"
+  "Member": "सदस्य",
+  "You, as a server admin": "आप, सर्वर एडमिन के रूप में",
+  "Viewing as a server admin. Pages only you see are hidden.": "सर्वर एडमिन के रूप में देख रहे हैं। केवल आपको दिखने वाले पेज छिपे हुए हैं।",
+  "View as you, the owner": "आप, मालिक के रूप में देखें",
+  "View as a server admin": "सर्वर एडमिन के रूप में देखें",
+  "View as Sam, a member": "Sam, सदस्य के रूप में देखें",
+  "Pages your members and admins open on the web.": "ऐसे पेज जिन्हें आपके सदस्य और एडमिन वेब पर खोलते हैं।"
 }

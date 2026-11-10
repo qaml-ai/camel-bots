@@ -3132,13 +3132,16 @@
   "Preview of {bot}'s dashboard": "Aperçu du tableau de bord de {bot}",
   "Test data. Only you see this.": "Données de test. Vous seul voyez ceci.",
   "View as": "Voir en tant que",
-  "View as {name}": "Voir en tant que {name}",
   "You, the owner": "Vous, le propriétaire",
-  "Alex, a server admin": "Alex, administrateur du serveur",
   "Sam, a member": "Sam, membre",
   "Viewing as Sam, a member. Admin pages are hidden.": "Vue en tant que Sam, membre. Les pages des administrateurs sont masquées.",
-  "Viewing as Alex, a server admin. Pages only you see are hidden.": "Vue en tant qu’Alex, administrateur du serveur. Les pages que vous seul voyez sont masquées.",
   "Back to you": "Revenir à vous",
   "Admin": "Administrateur",
-  "Member": "Membre"
+  "Member": "Membre",
+  "You, as a server admin": "Vous, en tant qu’administrateur du serveur",
+  "Viewing as a server admin. Pages only you see are hidden.": "Vue en tant qu’administrateur du serveur. Les pages que vous seul voyez sont masquées.",
+  "View as you, the owner": "Voir en tant que vous, le propriétaire",
+  "View as a server admin": "Voir en tant qu’administrateur du serveur",
+  "View as Sam, a member": "Voir en tant que Sam, membre",
+  "Pages your members and admins open on the web.": "Des pages que vos membres et administrateurs ouvrent sur le Web."
 }

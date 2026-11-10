@@ -3132,13 +3132,16 @@
   "Preview of {bot}'s dashboard": "Preview of {bot}'s dashboard",
   "Test data. Only you see this.": "Test data. Only you see this.",
   "View as": "View as",
-  "View as {name}": "View as {name}",
   "You, the owner": "You, the owner",
-  "Alex, a server admin": "Alex, a server admin",
   "Sam, a member": "Sam, a member",
   "Viewing as Sam, a member. Admin pages are hidden.": "Viewing as Sam, a member. Admin pages are hidden.",
-  "Viewing as Alex, a server admin. Pages only you see are hidden.": "Viewing as Alex, a server admin. Pages only you see are hidden.",
   "Back to you": "Back to you",
   "Admin": "Admin",
-  "Member": "Member"
+  "Member": "Member",
+  "You, as a server admin": "You, as a server admin",
+  "Viewing as a server admin. Pages only you see are hidden.": "Viewing as a server admin. Pages only you see are hidden.",
+  "View as you, the owner": "View as you, the owner",
+  "View as a server admin": "View as a server admin",
+  "View as Sam, a member": "View as Sam, a member",
+  "Pages your members and admins open on the web.": "Pages your members and admins open on the web."
 }

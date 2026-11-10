@@ -37,17 +37,22 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("img", { name: "Points per day" })).toBeVisible();
     await shot(page, "dash-04-full-live", width);
 
-    // The draft under its bar, the "View as" menu, and the draft as a member.
+    // The draft under its bar, the "View as" menu, and the draft as a member and as a server admin.
     await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&preview=true&mockDraft=changed");
     await expect(page.getByRole("button", { name: /^Publish/ })).toBeVisible();
     await expect(page.getByRole("cell", { name: "@rowan" })).toBeVisible();
     await shot(page, "dash-05-full-preview", width);
-    await page.getByRole("button", { name: "View as You", exact: true }).click();
+    await page.getByRole("button", { name: "View as you, the owner", exact: true }).click();
     await expect(page.getByRole("menuitemradio", { name: "Sam, a member" })).toBeVisible();
     await shot(page, "dash-06-view-as-menu", width);
     await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Viewing as Sam" })).toBeVisible();
     await expect(page.getByRole("cell", { name: "@rowan" })).toBeVisible();
     await shot(page, "dash-07-as-member", width);
+    await page.getByRole("button", { name: "View as Sam, a member", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Viewing as a server admin" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: "@rowan" })).toBeVisible();
+    await shot(page, "dash-08-as-admin", width);
   });
 }

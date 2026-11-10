@@ -84,7 +84,7 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
   return <section aria-label={t("Dashboard")} className="grid gap-6">
     {hasOwn ? null : <div className={`${card} p-4`}>
       <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("Add pages to {bot}'s dashboard", { bot: bot.name })}</h3>
-      <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Pages your members and admins open on the web. Pick one to start.")}</p>
+      <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{ideas.length ? t("Pages your members and admins open on the web. Pick one to start.") : t("Pages your members and admins open on the web.")}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {ideas.length
           ? ideas.map(text => <Button key={text} type="button" variant="grey" className={idea} onClick={() => ask(text)}><Plus aria-hidden className="text-dc-subtle" />{text}</Button>)

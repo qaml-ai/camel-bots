@@ -3132,13 +3132,16 @@
   "Preview of {bot}'s dashboard": "{bot}のダッシュボードのプレビュー",
   "Test data. Only you see this.": "テストデータです。あなただけに表示されます。",
   "View as": "表示する立場",
-  "View as {name}": "{name}として表示",
   "You, the owner": "あなた（オーナー）",
-  "Alex, a server admin": "Alex（サーバーの管理者）",
   "Sam, a member": "Sam（メンバー）",
   "Viewing as Sam, a member. Admin pages are hidden.": "Sam（メンバー）として表示中です。管理者用のページは表示されません。",
-  "Viewing as Alex, a server admin. Pages only you see are hidden.": "Alex（サーバーの管理者）として表示中です。あなただけが見られるページは表示されません。",
   "Back to you": "自分の表示に戻る",
   "Admin": "管理者",
-  "Member": "メンバー"
+  "Member": "メンバー",
+  "You, as a server admin": "あなた（サーバーの管理者として）",
+  "Viewing as a server admin. Pages only you see are hidden.": "サーバーの管理者として表示中です。あなただけが見られるページは表示されません。",
+  "View as you, the owner": "あなた（オーナー）として表示",
+  "View as a server admin": "サーバーの管理者として表示",
+  "View as Sam, a member": "Sam（メンバー）として表示",
+  "Pages your members and admins open on the web.": "メンバーや管理者がウェブで開くページです。"
 }
