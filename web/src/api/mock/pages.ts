@@ -1,6 +1,8 @@
 import { isPageNode, prunePage, type PageNode, type PageTree, type PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
+import { isKit2Data, isKit2Method, KIT2_ACCESS, kit2Book, kit2Call, kit2Data, type Kit2Book } from "./pages-kit2";
+import { KIT2_TREES, MODERATION_TREE } from "./pages-kit2-trees";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 
 /**
@@ -16,7 +18,26 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  * number and a table column its data has nothing for.
  */
 
-const ITEM_ACCESS = { data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin" }, methods: { resetWeek: "guildAdmin", close: "guildAdmin" } } as const;
+const ITEM_ACCESS = {
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", ...KIT2_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", ...KIT2_ACCESS.methods },
+} as const;
+
+/**
+ * Kit 2's pages (pages-kit2.ts), on bot_mochi beside its own: `?mockPages=kit2` adds the moderation page of the kit's
+ * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
+ * tests/fixtures/pages/kit2 too. Kept for the tab, so moving around the app keeps them.
+ */
+function kitPages(): "kit2" | "fixtures" | null {
+  const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
+  try {
+    if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
+    const kept = asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null;
+    return kept === "kit2" || kept === "fixtures" ? kept : null;
+  } catch {
+    return asked === "kit2" || asked === "fixtures" ? asked : null;
+  }
+}
 
 const MINUTE = 60_000;
 interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
@@ -26,6 +47,8 @@ interface Book {
   /** Calls already answered, by id: a repeat gets the same answer and runs nothing. */
   calls: Map<string, PageCallResponse>;
   closedToday: number;
+  /** Kit 2's pages' data. */
+  kit2: Kit2Book;
 }
 
 // `user_id` holds what the server sends for Text/Table `format="user"`: it has already swapped the id for @name.
@@ -40,6 +63,7 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   ],
   calls: new Map(),
   closedToday: 4,
+  kit2: kit2Book(now),
 });
 const books = { live: fresh(false), preview: fresh(true) };
 const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
@@ -65,11 +89,17 @@ const GAME_NIGHT: PageTree = {
 /** The pages a bot has: its live ones, or (`preview`) its draft's. */
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
-  return [
+  const kit = kitPages();
+  const added = kit === "fixtures" ? KIT2_TREES : kit === "kit2" ? [MODERATION_TREE] : [];
+  const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
     ...(preview ? [{ id: "game-night", title: "Game night", tree: GAME_NIGHT }] : []),
+    ...added.map(tree => ({ id: tree.id, title: "lit" in tree.title ? String(tree.title.lit) : tree.id, tree })),
   ];
+  // As the server sorts them (src/api/pages.ts): a given order low first, index counting as 0, then the rest by file.
+  const rank = (page: { id: string; tree: PageTree }) => page.tree.order ?? (page.id === "index" ? 0 : Infinity);
+  return added.length ? pages.map((page, at) => ({ page, at })).sort((a, b) => rank(a.page) - rank(b.page) || (rank(a.page) === Infinity ? a.page.id.localeCompare(b.page.id) : a.at - b.at)).map(({ page }) => page) : pages;
 }
 
 /**
@@ -114,8 +144,9 @@ function withGaps(page: PageTree): PageTree {
 /** A page as a scope has it: the draft's leaderboard is the changed one under `?pagesDraft=gaps`. */
 const treeIn = (tree: PageTree, preview: boolean): PageTree => (preview && tree === LEADERBOARD_TREE && draftIs("gaps") ? withGaps(tree) : tree);
 
-function dataOf(book: Book, name: string, args: Record<string, unknown>): unknown {
+function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer: PageViewer): unknown {
   if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
+  if (isKit2Data(name)) return kit2Data(book.kit2, name, args, viewer);
   switch (name) {
     case "week": {
       const players = book.scores.length;
@@ -166,13 +197,15 @@ export const mockPages = {
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
-        if (viewer === "member" && !["top", "week"].includes(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
-        return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args)) };
+        if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
         // As the server does: what the bot's code said, and its run, go to the owner's own view. Anyone else (a server
         // admin, a member, the owner looking as one) gets the plain sentence.
+        // The bot's own no is its words for whoever asked (`refused`, src/api/page-routes.ts).
         if (viewer !== "owner") return { ok: false, error: { status: e.status, code: e.code, message: e.code === "handler_error" ? "Couldn't load this. Try again." : e.message } };
+        if (e.code === "refused") return { ok: false, error: { status: 400, code: "refused", message: e.message } };
         return { ok: false, error: { status: e.status, code: e.code, message: e.message, runId: "run_mock_7f3a" } };
       }
     });
@@ -180,12 +213,14 @@ export const mockPages = {
   call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
     checkDraft(request.preview);
     checkVersion(request, request.version);
-    if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
+    if (viewer === "member" && !isKit2Method(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
     if (done) return done;
     let result: unknown;
-    if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
+    // A kit 2 method that says no throws its words (400 refused) and keeps no answer: nothing changed.
+    if (isKit2Method(request.method)) result = kit2Call(book.kit2, request.method, request.args, viewer);
+    else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };
     } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "close") {
