@@ -29,8 +29,10 @@ type Row = BotPageSummary & { notLive: boolean };
 
 const tag = "inline-flex h-[22px] flex-none items-center gap-[5px] rounded text-xs font-medium whitespace-nowrap";
 const card = "overflow-hidden rounded-xl border bg-card";
-/** 40px tall on a phone, as every button inside the tab. */
-const quiet = "gap-1.5 px-2 max-sm:h-10 max-sm:min-w-10";
+/** "Edit": grey words, a tile behind them on hover. 40px tall on a phone, as every button inside the tab. */
+const quiet = "gap-1.5 text-dc-subtle hover:bg-dc-tile hover:text-dc-strong has-[>svg]:px-2 dark:hover:bg-dc-tile max-sm:h-10 max-sm:min-w-10 [&>svg]:text-muted-foreground hover:[&>svg]:text-current";
+/** A start-card button: its icon sits closer to the edge than its words. */
+const idea = "has-[>svg]:pr-4 max-sm:h-10";
 
 /**
  * The owner's Dashboard tab: the pages people can open today, each with who it is for. It lists what is LIVE. A page
@@ -85,11 +87,11 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
       <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Pages your members and admins open on the web. Pick one to start.")}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         {ideas.length
-          ? ideas.map(idea => <Button key={idea} type="button" variant="grey" size="sm" className="pr-4 pl-3 max-sm:h-10" onClick={() => ask(idea)}><Plus aria-hidden className="text-dc-subtle" />{idea}</Button>)
-          : <Button type="button" variant="grey" size="sm" className="pr-4 pl-3 max-sm:h-10" onClick={() => ask(t("Suggest three pages for {bot}'s dashboard.", { bot: bot.name }))}>
+          ? ideas.map(text => <Button key={text} type="button" variant="grey" className={idea} onClick={() => ask(text)}><Plus aria-hidden className="text-dc-subtle" />{text}</Button>)
+          : <Button type="button" variant="grey" className={idea} onClick={() => ask(t("Suggest three pages for {bot}'s dashboard.", { bot: bot.name }))}>
             <Lightbulb aria-hidden className="text-dc-subtle" />{t("Suggest some pages")}
           </Button>}
-        <Button type="button" variant="grey" size="sm" className="pr-4 pl-3 max-sm:h-10" onClick={addPage}><Pencil aria-hidden className="text-dc-subtle" />{t("Something else")}</Button>
+        <Button type="button" variant="grey" className={idea} onClick={addPage}><Pencil aria-hidden className="text-dc-subtle" />{t("Something else")}</Button>
       </div>
     </div>}
     {rows.length || hasOwn ? <div className="grid gap-2">
@@ -116,7 +118,7 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
             {/* The Settings page is made from the bot's settings, which its Settings tab changes: nothing to edit here. */}
             {row.generated ? null : <Button type="button" variant="ghost" size="sm" className={quiet} aria-label={t("Edit {page}", { page: title })}
               onClick={() => ask(t("On {bot}'s {page} page, ", { bot: bot.name, page: title }))}>
-              <Pencil aria-hidden className="size-3.5 text-muted-foreground" />{t("Edit")}
+              <Pencil aria-hidden className="size-3.5" />{t("Edit")}
             </Button>}
           </li>;
         })}
