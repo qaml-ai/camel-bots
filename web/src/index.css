@@ -924,19 +924,16 @@
   .dash-input::placeholder { color: var(--dc-faint); opacity: 1; }
   .dash-input:focus { border-color: var(--brand); }
   .dash-input:disabled { opacity: 0.5; }
-  textarea.dash-input { min-height: 88px; resize: vertical; }
-  .dash-select { position: relative; display: block; }
-  .dash-select > select { appearance: none; padding-right: 36px; cursor: pointer; }
-  .dash-select > svg {
-    position: absolute;
-    top: 50%;
-    right: 12px;
-    width: 16px;
-    height: 16px;
-    margin-top: -8px;
-    color: var(--muted-foreground);
-    pointer-events: none;
-  }
+  /* Typed words are 16px at every width: one size everywhere, and a phone zooms into a field with smaller ones. */
+  input.dash-input, textarea.dash-input { font-size: 16px; }
+  /* A number is typed: no arrows to step it. */
+  input.dash-input[type="number"] { appearance: textfield; }
+  input.dash-input[type="number"]::-webkit-outer-spin-button,
+  input.dash-input[type="number"]::-webkit-inner-spin-button { margin: 0; appearance: none; }
+  /* Long text grows with what is typed, up to a point, with no grip to drag. */
+  textarea.dash-input { min-height: 88px; max-height: 200px; resize: none; field-sizing: content; }
+  /* The one select (dash-select.tsx): the app's Select, whose own classes carry the rest of its look. */
+  .dash-select { cursor: pointer; }
   .dash-field-switch { display: flex; align-items: center; gap: 16px; min-height: 40px; cursor: pointer; }
   .dash-field-switch > .dash-label { flex: 1 1 0; min-width: 0; margin-bottom: 0; }
   .dash-switch {
@@ -947,7 +944,7 @@
     appearance: none;
     border: 0;
     border-radius: 12px;
-    background-color: #4e5058;
+    background-color: var(--dc-faint);
     background-image: radial-gradient(circle at center, #fff 0, #fff 8.5px, transparent 9px);
     background-repeat: no-repeat;
     background-position: 3px 3px;
@@ -955,11 +952,178 @@
     transition: background-color 0.15s, background-position 0.15s;
     cursor: pointer;
   }
-  .dash-switch:checked { background-color: var(--success); background-position: 19px 3px; }
+  /* On is the app's own switch colour, so the dashboard agrees with the rest of the app. */
+  .dash-switch:checked { background-color: var(--brand); background-position: 19px 3px; }
   .dash-switch:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-switch:disabled { opacity: 0.5; cursor: default; }
+
+  /* Settings: cards of rows with hairlines between. A row's words on the left, its one control on the right; under
+     560px of room the control drops under the words and takes the row's width. No field is wider than 400px. */
+  .dash-settings { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .dash-head + .dash-settings > .dash-settings-lead { margin-top: -16px; }
+  .dash-settings-set { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+  .dash-settings-part { min-width: 0; }
+  .dash-settings-group {
+    margin-bottom: 8px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    overflow-wrap: anywhere;
+  }
+  .dash-setting { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 12px; padding: 16px; }
+  .dash-setting + .dash-setting { border-top: 1px solid var(--border); }
+  .dash-setting-words { flex: 1 1 0; min-width: 0; }
+  .dash-setting-title { display: block; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-setting-note { margin-top: 2px; color: var(--muted-foreground); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-setting-control { display: flex; flex: 0 0 100%; flex-direction: column; gap: 6px; min-width: 0; max-width: 400px; }
+  .dash-setting-short { width: 120px; }
+  .dash-setting-hint { color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+  .dash-setting-problem { color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+  .dash-setting-quiet { color: var(--muted-foreground); font-size: 13px; line-height: 20px; }
+  .dash-input[aria-invalid="true"] { border-color: var(--dc-red-soft); }
+  /* A switch stays beside its words at every width. */
+  .dash-setting.is-switch { flex-wrap: nowrap; align-items: center; gap: 16px; }
+  .dash-setting.is-switch > .dash-setting-control { flex: none; }
+  /* "Reset" beside a row's control, and the other quiet text buttons of Settings. A finger gets more room than it shows. */
+  .dash-setting-reset {
+    position: relative;
+    flex: none;
+    border-radius: 4px;
+    color: var(--muted-foreground);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .dash-setting-reset::after { content: ""; position: absolute; inset: -10px -8px; }
+  .dash-setting-reset:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
+  .dash-setting-reset:disabled { opacity: 0.5; text-decoration: none; cursor: default; }
+  .dash-settings-all { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; min-width: 0; padding: 0 2px; }
+  .dash-settings-all > .dash-setting-problem { flex: 0 0 100%; order: 1; font-size: 13px; line-height: 18px; }
+  @container dash (min-width: 560px) {
+    .dash-setting { flex-wrap: nowrap; align-items: center; gap: 24px; padding: 14px 16px; }
+    .dash-setting-control { flex: 0 0 240px; }
+    /* A short field's column is only as wide as it needs, so "Reset" sits next to the field. */
+    .dash-setting-control:has(> .dash-setting-short) { flex: 0 1 auto; max-width: 240px; }
+    .dash-setting-control > .dash-setting-short { align-self: flex-end; }
+    .dash-setting-control > .dash-setting-short ~ p { text-align: right; }
+    .dash-setting-control > .dash-setting-quiet { text-align: right; }
+    .dash-setting-reset { margin-right: -12px; }
+    .dash-settings-all > .dash-setting-reset { margin-right: 0; }
+    /* Long text keeps its place under the words. */
+    .dash-setting.is-long { flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
+    .dash-setting.is-long > .dash-setting-control { flex: 0 0 100%; }
+    .dash-setting.is-long > .dash-setting-reset { margin-right: 0; }
+  }
+
+  /* A channel or a role (settings-pick.tsx): a closed field showing what is chosen, which opens the server's list. */
+  .dash-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; cursor: pointer; }
+  .dash-pick:focus { border-color: var(--input); }
+  .dash-pick[aria-invalid="true"] { border-color: var(--dc-red-soft); }
+  /* Pressed with a mouse or a finger, it shows no ring when its list closes and focus comes back to it. */
+  .dash-pick[data-pointer] { outline: none; }
+  .dash-pick:disabled { cursor: default; }
+  .dash-pick-value { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .dash-pick-name, .dash-pick-none, .dash-pick-gone { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dash-pick-none, .dash-pick-gone { color: var(--muted-foreground); }
+  .dash-pick-hash { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+  .dash-pick-more { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
+  .dash-pick-arrow { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+  /* A role as Discord shows one: a pill with a dot in the role's colour. */
+  .dash-role {
+    --role: #949ba4;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 22px;
+    margin: -1px 0;
+    padding: 0 8px 0 6px;
+    border-radius: 6px;
+    background: var(--dc-tile);
+    color: var(--foreground);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .dash-role::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--role); }
+  .dash-role-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* Its list opens outside the frame, in the look of the frame's own menu. */
+  .dash-pick-menu {
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    width: max(240px, var(--radix-popover-trigger-width));
+    max-width: calc(100vw - 16px);
+    max-height: min(360px, var(--radix-popover-content-available-height));
+    border: 1px solid var(--dc-window-border);
+    border-radius: 8px;
+    outline: none;
+    background: var(--popover);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 18px;
+  }
+  .dash-pick-search { flex: none; width: auto; margin: 6px 6px 0; }
+  .dash-pick-list { flex: 1 1 auto; min-height: 0; padding: 6px; overflow-y: auto; outline: none; }
+  .dash-pick-line { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 8px; border-radius: 4px; cursor: pointer; user-select: none; }
+  .dash-pick-line > .dash-pick-value { flex: 1 1 0; }
+  /* The line the keyboard or the pointer is on. */
+  .dash-pick-line[data-active] { background: var(--brand); color: #fff; }
+  .dash-pick-line[data-active] :is(.dash-pick-hash, .dash-pick-detail, .dash-pick-gone) { color: inherit; }
+  .dash-pick-line[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+  .dash-pick-detail { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-pick-tick { flex: none; width: 16px; height: 16px; }
+  .dash-pick-note { padding: 8px 14px; color: var(--muted-foreground); font-size: 13px; line-height: 18px; }
+  .dash-pick-list + .dash-pick-note { padding-top: 2px; }
+  .dash-pick-paste-row { display: flex; gap: 8px; padding: 0 8px 8px; }
+  .dash-pick-paste-row > .dash-input { flex: 1 1 0; min-width: 0; }
+  .dash-pick-problem { padding: 0 14px 10px; color: var(--dc-red-soft); font-size: 12px; line-height: 16px; }
   @media (pointer: coarse) {
-    /* A phone zooms into a field whose words are under 16px. */
-    .dash-input { font-size: 16px; }
+    .dash-pick-line { min-height: 40px; }
+  }
+
+  /* The unsaved changes bar (unsaved-bar.tsx). In the frame it comes after the footer and stays at the bottom of the
+     page area; anywhere else it stays at the bottom of whatever scrolls. Only the bar itself takes a press. */
+  .dash-save-slot { position: sticky; bottom: 0; z-index: 4; flex: none; margin-top: auto; padding: 0 16px 16px; pointer-events: none; }
+  .dash-save-slot:empty { display: none; }
+  .dash-save { position: sticky; bottom: 16px; z-index: 4; min-width: 0; pointer-events: none; }
+  .dash-save-slot > .dash-save { position: static; }
+  .dash-save-box {
+    overflow: hidden;
+    border: 1px solid var(--dc-window-border);
+    border-radius: 8px;
+    background: var(--popover);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+    pointer-events: auto;
+  }
+  .dash-save-alert { padding: 10px 16px; border-bottom: 1px solid var(--dc-window-border); color: var(--dc-red-soft); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-save-alert strong { font-weight: 600; }
+  .dash-save-bar { display: flex; align-items: center; gap: 4px; padding: 6px 6px 6px 16px; }
+  .dash-save-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
+  .dash-save-long { display: none; }
+  .dash-save-reset { flex: none; min-height: 40px; padding: 0 12px; border-radius: 4px; color: var(--foreground); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
+  .dash-save-reset:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .dash-save-reset:disabled { color: var(--dc-faint); text-decoration: none; cursor: default; }
+  .dash-save-do { flex: none; }
+  @container dash-frame (min-width: 560px) {
+    .dash-save-slot { padding: 0 24px 20px; }
+  }
+  @container dash-frame (min-width: 900px) {
+    .dash-save-slot { padding: 0 0 20px; }
+  }
+  @container dash (min-width: 480px) {
+    .dash-save-long { display: inline; }
+    .dash-save-short { display: none; }
+  }
+  @container dash (min-width: 560px) {
+    .dash-save-bar { gap: 12px; padding: 10px 10px 10px 16px; }
+    .dash-save-reset { min-height: 32px; padding: 0 4px; }
   }
 
   /* Tabs inside a page. They scroll sideways at normal size, never squish. */
