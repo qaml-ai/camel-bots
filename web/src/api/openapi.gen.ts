@@ -2332,6 +2332,11 @@ export interface components {
              * @enum {boolean}
              */
             joined?: true;
+            /**
+             * @description Someone else added the bot there with its public link, so its owner has no owner's rights in that server (its pages answer them as they answer anyone there). Stays true when the owner later adds channels there themselves
+             * @enum {boolean}
+             */
+            other?: true;
             /** @description Whether the shared camel app is in the binding's server, as its gateway last said (also for servers the user doesn't manage, which GET /api/guilds leaves out). A bot under its own app needs that app there instead */
             camelInstalled: boolean;
         };

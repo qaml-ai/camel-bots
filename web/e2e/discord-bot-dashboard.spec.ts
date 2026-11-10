@@ -13,6 +13,14 @@ const inList = (page: Page, title: string) => page.getByRole("navigation").getBy
 const focusRing = (control: Locator) => control.evaluate(el => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow]);
 const COZY_CORNER = "900000000000000001";
 const DICE_GOBLINS = "900000000000000002";
+/** Someone else's server, where they added mochi with its public link (`?mock=other-server`). First in mochi's list. */
+const NIGHT_OWLS = "890000000000000001";
+/** The owner's Dashboard tab on the bot's page. */
+const tabOf = async (page: Page, mock: string) => {
+  await page.goto(`/bots/bot_mochi?mock=${mock}&fast`);
+  await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  return page.getByRole("region", { name: "Dashboard", exact: true });
+};
 /** Opens the role setting's list in the open page's Settings: the list opens from its field. */
 const openRoles = (page: Page) => page.getByRole("combobox", { name: "Roles to ping", exact: true }).click();
 /** A choice in that list: each server has its own roles. A role is drawn as Discord draws one, without the "@". */
@@ -181,6 +189,44 @@ test("the frame's server menu changes the server, and the address follows", asyn
   await openRoles(page);
   await expect(role(page, "Mods")).toBeVisible();
   await expect(role(page, "Game Master")).toHaveCount(0);
+});
+
+test("a server someone else added the bot to: the dashboards read the owner's own servers, never that one", async ({ page }) => {
+  // Night Owls is first in the bot's list, and its pages refuse the bot's owner. The tab lists what is live all the same.
+  const tab = await tabOf(page, "other-server");
+  await expect(tab.getByRole("listitem")).toHaveCount(3);
+  await expect(tab.getByRole("listitem").filter({ hasText: "Leaderboard" })).toContainText("Server members");
+  await expect(tab.getByRole("listitem").filter({ hasText: "Tickets" })).toContainText("Server admins");
+  await expect(tab.getByText("Couldn't load this")).toHaveCount(0);
+  await expect(tab.getByText("Not live yet")).toHaveCount(0);
+  // At full size the page is the first own server's, and the menu offers the owner's servers only.
+  await open(page, "", "bot_mochi", "other-server");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  const menu = page.getByRole("group", { name: "Server", exact: true }).getByRole("button");
+  await expect(menu).toContainText("Dice Goblins");
+  await menu.click();
+  await expect(page.getByRole("menuitemradio")).toContainText(["Dice Goblins", "Cozy Corner"]);
+  await expect(page.getByRole("menuitemradio", { name: "Night Owls" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // Its id in the address is a server the owner cannot look at: the first of their own, as for any unknown id.
+  await open(page, `&server=${NIGHT_OWLS}`, "bot_mochi", "other-server");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(menu).toContainText("Dice Goblins");
+  await expect(page.getByText("Couldn't load this")).toHaveCount(0);
+});
+
+test("a bot that is only in other people's servers: the tab lists its draft and says nothing about live, and no server opens at full size", async ({ page }) => {
+  const tab = await tabOf(page, "other-server-only");
+  // The draft's pages, and Add a page. Those servers may well have them, so no row says "Not live yet".
+  await expect(tab.getByRole("listitem")).toHaveCount(4);
+  await expect(tab.getByText("Couldn't load this")).toHaveCount(0);
+  await expect(tab.getByText("Not live yet")).toHaveCount(0);
+  // Each row opens as the draft: there is no server the owner can look at.
+  await expect(tab.getByRole("listitem").filter({ hasText: "Leaderboard" }).getByRole("link")).toHaveAttribute("href", /\/bots\/bot_mochi\/dashboard\?page=index&preview=true$/);
+  await expect(tab.getByRole("listitem").filter({ hasText: "Game night" }).getByRole("link")).toHaveAttribute("href", /\/bots\/bot_mochi\/dashboard\?page=game-night&preview=true$/);
+  await open(page, "", "bot_mochi", "other-server-only");
+  await expect(page.getByText("Add this bot to a server to see its page there.")).toBeVisible();
+  await expect(page.getByText("Couldn't load this")).toHaveCount(0);
 });
 
 test("preview=true: the draft with its test data, under a bar that says so", async ({ page }) => {

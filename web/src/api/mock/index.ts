@@ -176,7 +176,10 @@ function pageViewer(id: string, scope: PageScope): "owner" | "guildAdmin" | "mem
   const guild = scope.guild;
   const own = state.bots.find(entry => entry.bot.id === id);
   if (own) {
-    if (!own.bot.bindings.some(binding => binding.guildId === guild)) throw new ApiError(404, "not_found", "This bot is not in that server");
+    const here = own.bot.bindings.filter(binding => binding.guildId === guild);
+    if (!here.length) throw new ApiError(404, "not_found", "This bot is not in that server");
+    // As the server does (GuildAccess.pageRights): in a server someone else added it to, its owner is anyone.
+    if (here.some(binding => binding.other)) throw new ApiError(403, "page_forbidden", "You no longer have access");
     return "owner";
   }
   if (!guild || !OTHER_BOTS[guild]?.some(bot => bot.id === id)) throw new ApiError(404, "not_found", "This bot is not in that server");

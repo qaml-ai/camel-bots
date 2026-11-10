@@ -10,10 +10,14 @@ import { useI18n } from "@/i18n";
 import { buildInChat } from "../../chat/chat-store";
 import { GREY } from "./actions";
 
-/** The servers a bot answers in, once each. */
+/**
+ * The servers whose pages the bot's owner can open, once each: the servers the bot is in, without the ones someone
+ * else added it to with its public link (`other`). There the owner is anyone, and its pages refuse them ("You no
+ * longer have access"), so a dashboard that read the first server of all could fail for good.
+ */
 export function serversOf(bot: Pick<Bot, "bindings">): Array<{ id: string; name: string }> {
   const seen = new Map<string, string>();
-  for (const binding of bot.bindings) if (!seen.has(binding.guildId)) seen.set(binding.guildId, binding.guildName);
+  for (const binding of bot.bindings) if (!binding.other && !seen.has(binding.guildId)) seen.set(binding.guildId, binding.guildName);
   return [...seen].map(([id, name]) => ({ id, name }));
 }
 
@@ -40,8 +44,10 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * that is only in the unpublished draft is listed too, marked "Not live yet", and opens as the draft. A row opens the
  * page at full size (/bots/$botId/dashboard); changing a page happens in the chat with camel-builder.
  *
- * Live means released and in a server: the list is the first server's (pages are the same in every server; only
- * their data differs). A bot that isn't there yet has only its draft, so all of its pages are "Not live yet".
+ * Live means released and in a server of the owner's: the list is the first one's (pages are the same in every
+ * server; only their data differs). A bot that isn't there yet has only its draft, so all of its pages are "Not live
+ * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
+ * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
  *
  * `ideas`: pages to offer a bot that has none of its own. None are made yet, so it offers to suggest some.
  */
@@ -49,6 +55,8 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
   const { t } = useI18n();
   const navigate = useNavigate();
   const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
+  // Live somewhere the owner cannot look: "Not live yet" could be false, so the rows say nothing.
+  const liveElsewhere = bot.releasedVersion !== null && liveGuild === null && bot.bindings.some(binding => binding.other);
   const live = useQuery({
     queryKey: keys.pages(bot.id, liveGuild, false), queryFn: () => api.botPages(bot.id, { guild: liveGuild, preview: false }),
     enabled: liveGuild !== null, refetchOnWindowFocus: false, retry: false,
@@ -100,6 +108,7 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
       <ul className={`${card} [&>li+li]:border-t`}>
         {rows.map(row => {
           const title = row.generated ? t("Settings") : row.title;
+          const notLive = row.notLive && !liveElsewhere;
           return <li key={`${row.notLive}:${row.id}`} className="grid min-h-[72px] grid-cols-[minmax(0,1fr)_auto] items-center pr-2 transition-colors has-[>a:hover]:bg-white/4">
             {/* The arrow says it, as in Discord: the dashboard opens in a new tab, and this tab stays behind as the way back. */}
             <Link to="/bots/$botId/dashboard" params={{ botId: bot.id }} search={{ page: row.id, ...(row.notLive ? { preview: true } : {}) }} target="_blank" rel="noreferrer"
@@ -110,9 +119,9 @@ export function PageTab({ bot, ideas = [] }: { bot: Bot; ideas?: readonly string
               </span>
               <span className="flex min-w-0 items-center gap-1.5 text-xs leading-4 text-muted-foreground max-sm:flex-wrap max-sm:gap-y-1">
                 {row.access ? <Audience access={row.access} /> : null}
-                {row.notLive ? <span className={`${tag} px-[7px] text-muted-foreground shadow-[inset_0_0_0_1px_rgb(255_255_255/0.14)]`}>{t("Not live yet")}</span> : null}
+                {notLive ? <span className={`${tag} px-[7px] text-muted-foreground shadow-[inset_0_0_0_1px_rgb(255_255_255/0.14)]`}>{t("Not live yet")}</span> : null}
                 {row.generated ? <>
-                  {row.access || row.notLive ? <span aria-hidden className="max-sm:hidden">·</span> : null}
+                  {row.access || notLive ? <span aria-hidden className="max-sm:hidden">·</span> : null}
                   <span className="min-w-0 text-pretty max-sm:basis-full sm:truncate">{t("Made for you from {bot}'s settings.", { bot: bot.name })}</span>
                 </> : null}
               </span>

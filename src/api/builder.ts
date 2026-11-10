@@ -438,7 +438,7 @@ export function serverSetup(manifest: BotManifest | undefined, files: Record<str
   }
   return said.join(" ");
 }
-const channelOf = ({ camelInstalled: _, ...binding }: z.infer<typeof S.Binding>) => binding;
+const channelOf = ({ camelInstalled: _, other: __, ...binding }: z.infer<typeof S.Binding>) => binding;
 /**
  * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,
  * open_bot and logs. Nothing when there are none.

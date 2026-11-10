@@ -782,7 +782,9 @@ export class Bots {
       where ${workedBy("b", "$1")} and ($2::text is null or b.bot = $2) order by b.updated_at desc`, [user, only ?? null, TEMPLATE_HASH]);
     const ids = rows.map(row => row.bot);
     const { rows: bindings } = await this.deps.db.query(`
-      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined
+      select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined,
+        -- Someone else added it there with its public link (bot_public_servers): the same row GuildAccess.pageRights reads.
+        exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild) as other
       -- A server where it hears every channel is one binding, without a channel.
       from discord_bindings g cross join unnest(case when g.all_channels then array[null]::text[] else g.channels end) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
@@ -806,6 +808,8 @@ export class Bots {
           ...(binding.all_channels && binding.all_auto ? { auto: true as const, ...(readsChannels(row.released_handlers) ? { pickChannels: true as const } : {}) } : {}),
           // Every channel because its own app joined the server: it hears them all, until someone picks channels there.
           ...(binding.all_channels && binding.all_joined ? { joined: true as const } : {}),
+          // Someone else's server (its public link): the people who work on the bot have no owner's rights there.
+          ...(binding.other ? { other: true as const } : {}),
         })),
       notAddedChannels: notAdded.get(row.bot) ?? [],
       pausedSchedules: schedulePauses.filter(pause => pause.bot === row.bot).map(pause => ({ name: pause.name, reason: pause.reason, failures: pause.failures, pausedAt: iso(pause.paused_at) })),

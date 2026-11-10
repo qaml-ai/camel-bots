@@ -174,6 +174,8 @@ export const GUILDS: Guild[] = [
  * and a bot of theirs can be in one of its channels, put there with `/camel add` (Manage Channels is enough for that).
  */
 export const BOOK_CLUB = { id: "900000000000000005", name: "Book Club", botInstalled: true };
+/** Someone else's server, where they added a bot of Rowan's with its public link (`?mock=other-server`). Its id sorts before every server of Rowan's. */
+export const NIGHT_OWLS = { id: "890000000000000001", name: "Night Owls" };
 
 /**
  * Other people's camel bots in Rowan's servers, added before any of theirs: Dice Goblins has goblin-gm, with a look of its
@@ -429,7 +431,10 @@ const seedPebble = (now: number) =>
  * with mochi and juniper also in Book Club's #reading, a server Rowan doesn't manage, and juniper in Study Hall's
  * #general, where camel isn't. `?mock=looks`: mochi has a look (its uploaded picture is its picture in Camel too), and is
  * also in Cozy Corner's #general, where when it was added isn't known, and Book Club's #reading, where Discord took all
- * of its look but the name.
+ * of its look but the name. `?mock=other-server`: someone else added mochi to their server (Night Owls) with its public
+ * link. Its id sorts before mochi's own servers' (Dice Goblins, and Cozy Corner too here), as the bots list sends it,
+ * and mochi's owner is refused its pages there (./index `pageViewer`). `?mock=other-server-only`: Night Owls is the
+ * only server mochi is in.
  */
 export function seedState(scenario: string | null): MockState {
   const now = Date.now();
@@ -577,6 +582,13 @@ export function seedState(scenario: string | null): MockState {
       { guildId: BOOK_CLUB.id, guildName: BOOK_CLUB.name, channelId: "950000000000000001", channelName: "reading" },
     );
     state.looks = { [GUILDS[0].id]: { addedUnknown: true }, [BOOK_CLUB.id]: { nameRefused: true } };
+  }
+  if (scenario === "other-server" || scenario === "other-server-only") {
+    const mochi = state.bots.find((entry) => entry.bot.id === "bot_mochi")!;
+    const theirs = { guildId: NIGHT_OWLS.id, guildName: NIGHT_OWLS.name, channelId: "890000000000000002", channelName: "general", other: true as const };
+    const cozy = { guildId: GUILDS[0].id, guildName: GUILDS[0].name, channelId: "910000000000000001", channelName: "general" };
+    mochi.bot.bindings = scenario === "other-server" ? [theirs, ...mochi.bot.bindings, cozy] : [theirs];
+    state.installed.push(NIGHT_OWLS.id);
   }
   return state;
 }

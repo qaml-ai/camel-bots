@@ -302,12 +302,23 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal((await back(seal({ k: "use", b: bot.id, c: code, e: Date.now() - 1 }))).status, 400);
   });
   await t.test("owner binding preserves consent, and removal blocks public installs", async () => {
+    // The bots list marks a server someone else added the bot to (`other`): its owner has no owner's rights there, so
+    // their dashboards leave it out. A server of the owner's own has no mark. The other server's id sorts first here.
+    const marks = async (cookie = ana) => (await call("GET", `/api/bots/${bot.id}`, undefined, cookie)).body.bindings
+      .map((binding: { guildId: string; channelId: string | null; other?: true }) => [binding.guildId, binding.channelId, binding.other ?? null]);
+    await db.query("insert into discord_bindings (bot, guild, channels) values ($1, $2, $3)", [bot.id, OWN, [GENERAL]]);
+    assert.deepEqual(await marks(), [[GUILD, GENERAL, true], [OWN, GENERAL, null]]);
+    assert.deepEqual((await call("GET", "/api/bots")).body.find((listed: { id: string }) => listed.id === bot.id).bindings.map((binding: { other?: true }) => binding.other ?? null), [true, null]);
+    assert.deepEqual(await marks(bo), await marks(), "the bot's editor is told the same");
+    await db.query("delete from discord_bindings where bot = $1 and guild = $2", [bot.id, OWN]);
     manages = false;
     assert.equal((await call("POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: OTHER_CHANNEL })).status, 403);
     assert.equal(await count("bot_public_servers"), 1);
     manages = true;
     assert.equal((await call("POST", `/api/bots/${bot.id}/bindings`, { guildId: GUILD, channelId: OTHER_CHANNEL })).status, 201);
     assert.equal(await count("bot_public_servers"), 1);
+    // The owner added a channel there themselves: it is still the other person's server, so both stay marked.
+    assert.deepEqual(await marks(), [[GUILD, GENERAL, true], [GUILD, OTHER_CHANNEL, true]]);
     const page = await back((await add(code)).searchParams.get("state")!); assert.match(page.html, /Updated:/);
     assert.equal(await count("bot_public_servers"), 1, "owner and editor binds preserve consent");
     await new PgBotDirectory(db).unbind(bot.id, GUILD);
