@@ -1,5 +1,5 @@
 import { Component, createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, ShieldAlert, TriangleAlert } from "lucide-react";
+import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, Siren, TriangleAlert } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, PAGE_KIT, PAGE_LIMITS, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, type RowShape } from "./message";
+import { endButtons, FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, type RowShape } from "./message";
 import { useRoom } from "./room";
 import { useShown } from "./shown";
 import { isCut, Tip } from "./tip";
@@ -152,20 +152,22 @@ const LOADING_WIDTHS = [152, 128, 144] as const;
 /**
  * A table that is loading: its heading strip and one-line rows where the page has room, each with a shape at the
  * right for every number column. On a phone, the rows a table of one or two columns has there (a number over its
- * column's name), or for a wider one a line for each column. As many rows as the table's `limit`, five at most.
+ * column's name), or for a wider one a line for each column. A table of people keeps one line a row, with the
+ * picture, as its folded rows have. As many rows as the table's `limit`, five at most.
  */
 function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
   const place = useContext(PlaceContext);
   const props = usePropsSoFar(node);
   const columns = columnsOf(props.columns);
   const numbered = props.numbered === true;
-  const fold = columns.length > 2 || Boolean(node.row);
+  const people = peopleOf(columns, useOpens(props)) !== null;
+  const fold = !people && (columns.length > 2 || Boolean(node.row));
   const ends = columns.filter(column => column.align === "end");
   const rows = Math.min(5, limitOf(props.limit));
   const rank = numbered ? <Skel width={12} height={14} className="dash-skel-rank" /> : null;
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
-  return carded(place, <div ref={room} className={cn("dash-table-loading", fold && "is-fold", columns.length > 3 && "is-wide")} aria-busy="true">
+  return carded(place, <div ref={room} className={cn("dash-table-loading", fold && "is-fold", people && "is-people", columns.length > 3 && "is-wide")} aria-busy="true">
     {words}
     <div className="dash-skel-head">
       {numbered ? <Skel width={12} height={10} className="dash-skel-rank" /> : null}
@@ -175,6 +177,7 @@ function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
     {Array.from({ length: rows }, (_, index) => <div key={index} className="dash-skel-row">
       <div className="dash-skel-line">
         {rank}
+        {people ? <Skel width={32} height={32} className="dash-skel-face" /> : null}
         <Skel width={LOADING_WIDTHS[index % 3]!} height={14} />
         <span className="dash-skel-ends">{ends.map(column => <span key={column.key} className="dash-skel-end"><Skel width={40} height={14} /><Skel width={32} height={10} /></span>)}</span>
       </div>
@@ -469,7 +472,8 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
         {ride}
       </div>
       {description ? <p className="dash-sub">{description}</p> : null}
-      <WindowSubsections><Blocks nodes={rest} scope={scope} across={columns} one={one} /></WindowSubsections>
+      {/* A titled Section in here is a question over its words (an appeal's), not a second label (index.css). */}
+      <div className="dash-win-section-body"><Blocks nodes={rest} scope={scope} across={columns} one={one} /></div>
     </section>;
   }
   if (place !== "page") return <section className="dash-row" aria-label={title}>
@@ -501,13 +505,6 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   </section>;
 }
 
-/** A titled Section inside a window's titled Section: a question over its words (an appeal's), not a second label. */
-const SubContext = createContext(false);
-function WindowSubsections({ children }: { children: ReactNode }) {
-  const nested = useContext(SubContext);
-  return <div className={cn("dash-win-section-body", nested && "is-nested")}><SubContext.Provider value={true}>{children}</SubContext.Provider></div>;
-}
-
 /** A row's parts by the row's rules (message.tsx), without those `when` hides. */
 function RowFlow({ parts, scope }: { parts: readonly PageNode[]; scope: Scope }) {
   const shown = useShown(parts, scope?.row);
@@ -523,7 +520,7 @@ function InfoBox({ node, tone, title, description, scope }: { node: PageNode; to
   const parts = useShown(kidsOf(node), scope?.row).filter(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Button");
   const words = parts.filter(part => part.t !== "Button"), buttons = parts.filter(part => part.t === "Button");
   if (!title && !description && !parts.length) return null;
-  const Icon = tone === "danger" ? ShieldAlert : TriangleAlert;
+  const Icon = tone === "danger" ? Siren : TriangleAlert;
   return <section role="group" aria-label={title} className={cn("dash-info", `is-${tone}`)}>
     <Icon aria-hidden="true" className="dash-info-icon" />
     <div className="dash-info-text">
@@ -606,7 +603,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
     case "Image": return <ImageBlock src={props.src} alt={asText(props.alt) ?? ""} width={props.width} height={props.height} />;
     case "Settings": return <Fragment>{host.renderSettings(Array.isArray(props.fields) ? props.fields.filter((key): key is string => typeof key === "string") : undefined)}</Fragment>;
-    case "Person": return <PersonView name={props.name} avatar={props.avatar} detail={props.detail} time={node.p?.time ? props.time ?? null : undefined} size={place === "fact" ? "cell" : "part"} />;
+    case "Person": return <PersonView name={props.name} avatar={props.avatar} detail={props.detail} time={node.p?.time ? props.time ?? null : undefined} size={place === "fact" ? "fact" : "part"} />;
     case "Tag": return <TagView text={props.text} tone={props.tone} />;
     case "DiscordLink": return <LinkPart node={node} props={props} />;
     // Opened from a row (window.tsx), never drawn where it is written.
@@ -657,10 +654,33 @@ function columnsOf(value: unknown): Column[] {
   });
 }
 
-/** What a cell shows: the field as text, or the cell's kind. */
-function Cell({ column, row, locale }: { column: Column; row: unknown; locale: string }) {
+/** A plain column: words, with no kind and no format. A number column: `format: "number"` or `align: "end"`. */
+const isPlainColumn = (column: Column) => !column.avatar && !column.tag && !column.channel && !column.format && column.align !== "end";
+const isNumberColumn = (column: Column) => !column.avatar && !column.tag && !column.channel && (column.format === "number" || column.align === "end");
+
+/**
+ * A table of people (decisions critic 1, item 3): its rows open a window and its first column is a person. Folded (under
+ * its unfold width), each row is the boards' member row: the person leads, the first plain column after it is the line
+ * under the name ("Label: value"), the first number column sits at the right with its name under it, then the chevron.
+ * Its other columns are not drawn there (they are in the window). Any other table folds as it always did.
+ */
+interface People { sub?: Column; count?: Column }
+function peopleOf(columns: readonly Column[], opens: string | null): People | null {
+  if (opens === null || !columns[0]?.avatar) return null;
+  const rest = columns.slice(1);
+  return { sub: rest.find(isPlainColumn), count: rest.find(isNumberColumn) };
+}
+/** The line under a person's name in a folded table of people: the column's name and the row's value. */
+function foldLine(column: Column | undefined, row: unknown, locale: string): string | undefined {
+  if (!column) return undefined;
+  const value = formatPageValue(resolvePath(row, keyPath(column.key)), column.format, locale);
+  return value ? `${column.label}: ${value}` : undefined;
+}
+
+/** What a cell shows: the field as text, or the cell's kind. `fold`: a person's line in a folded table of people. */
+function Cell({ column, row, locale, fold }: { column: Column; row: unknown; locale: string; fold?: string }) {
   const field = (name: string) => resolvePath(row, keyPath(name));
-  if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" />;
+  if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" fold={fold} />;
   if (column.tag) return <TagView text={field(column.key)} tone={field(column.tag)} />;
   if (column.channel) return <DiscordLinkView to={{ channel: field(column.channel), message: column.message ? field(column.message) : undefined }} name={field(column.key) ?? ""} kind="channel" />;
   return <>{formatPageValue(field(column.key), column.format, locale)}</>;
@@ -691,49 +711,58 @@ function useRowPress(opens: string | null, row: unknown) {
 /**
  * A table. Under its card's 560px a table with more than two columns (the row's number aside) folds: each row is a
  * small block and each cell a line with its column's name beside it; one with more than three columns folds under
- * 840px. One with two or fewer stays one line a row, and a number says what it counts under itself. The roles are
- * spelled out because a folded table is no longer laid out as one, and a browser would otherwise stop reading it as
- * rows and cells. A table whose rows open a window (and that has no buttons column) ends each row on a chevron.
+ * 840px. One with two or fewer stays one line a row, and a number says what it counts under itself. A table of people
+ * folds into the boards' member rows instead (`peopleOf`). The roles are spelled out because a folded table is no
+ * longer laid out as one, and a browser would otherwise stop reading it as rows and cells. A row that opens a window
+ * and shows no Button ends on a chevron: in a column of its own, or in its empty actions cell.
  */
 function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
   const { t, locale } = usePageHost();
   const columns = columnsOf(props.columns);
   const numbered = props.numbered === true;
   const opens = useOpens(props);
-  const go = opens !== null && !node.row;
-  const fold = columns.length > 2 || Boolean(node.row) || go;
+  const people = peopleOf(columns, opens);
+  const fold = columns.length > 2 || Boolean(node.row) || opens !== null;
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
   return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined}>
-    <table role="table" className={cn("dash-table", fold && "dash-table-fold", columns.length > 3 && "is-wide", opens && "is-opens")}>
+    <table role="table" className={cn("dash-table", fold && !people && "dash-table-fold", people && "is-people", columns.length > 3 && "is-wide", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
           {numbered ? <th role="columnheader" scope="col" className="dash-rank">#</th> : null}
           {columns.map(column => <th key={column.key} role="columnheader" scope="col" className={cn(column.align === "end" && "dash-num", column.tag && "dash-tag-col") || undefined}>{column.label}</th>)}
-          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th> : null}
-          {go ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
+          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th>
+            : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {rows.map((row, index) => <TableRow key={index} node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} go={go} locale={locale} />)}
+        {rows.map((row, index) => <TableRow key={index} node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} people={people} locale={locale} />)}
       </tbody>
     </table>
   </div>;
 }
-function TableRow({ node, row, index, columns, numbered, opens, go, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; go: boolean; locale: string }) {
+function TableRow({ node, row, index, columns, numbered, opens, people, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; people: People | null; locale: string }) {
   const { t } = usePageHost();
   const press = useRowPress(opens, row);
-  // The actions column's template keeps its `when` (`(row) => <Button when={row.can_ban} />`).
+  // The actions column's template keeps its `when` (`(row) => <Button when={row.can_ban} />`). A row that opens a window
+  // with nothing in that cell ends on the chevron in its place.
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
+  const go = opens !== null && !acts;
   return <tr role="row" className={cn(opens && "is-opens")} onClick={press}>
     {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
-    {columns.map((column, at) => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col") || undefined}>
-      {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
-      {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} /></button>
-        : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
-    </td>)}
-    {node.row ? <td role="cell" className="dash-table-act">{acts ? <PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider> : null}</td> : null}
-    {go ? <td role="cell" className="dash-table-go" aria-hidden="true"><ChevronRight /></td> : null}
+    {columns.map((column, at) => {
+      const lead = people !== null && at === 0;
+      const fold = people && at === 0 ? foldLine(people.sub, row, locale) : undefined;
+      return <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col",
+        column.avatar && "dash-person-cell", lead && "dash-fold-lead", people && at > 0 && (column === people.count ? "dash-fold-num" : "dash-fold-off")) || undefined}>
+        {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
+        {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} fold={fold} /></button>
+          : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
+      </td>;
+    })}
+    {node.row && acts ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
+      : go ? <td role="cell" className="dash-table-go" aria-hidden="true"><ChevronRight /></td>
+        : node.row ? <td role="cell" className="dash-table-act" /> : null}
   </tr>;
 }
 
@@ -759,11 +788,15 @@ function RowItem({ template, row, shape, opens }: { template?: PageNode; row: un
   const message = !titled && shape.person && shown[0]?.t === "Person";
   const draw = (part: PageNode, key: number) => <NodeView key={key} node={part} scope={scope} />;
   const opener = opens ? { opens: true as const } : undefined;
-  return <li className={cn("dash-item", message && "dash-msg", opens && "is-opens", !shown.some(isQuote) && "is-short")} onClick={press}>
+  // Each row's own: it ends on the chevron when it opens a window and shows no Button (third addendum, item 13), and a
+  // plain row's last Buttons that show take their own cell.
+  const go = opens !== null && !shown.some(part => part.t === "Button");
+  const end = !titled && !message && endButtons(parts).some(part => shown.includes(part));
+  return <li className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short")} onClick={press}>
     {!template ? null
       : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{opens ? <OpenHidden /> : null}</> : null)
-        : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} />
-          : <PlainRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} />}
+        : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} go={go} />
+          : <PlainRow parts={shown} written={parts} row={row} draw={draw} opener={opener} go={go} />}
   </li>;
 }
 

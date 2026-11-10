@@ -377,10 +377,12 @@ function Choices({ field, id, labelId, value, busy, set }: { field: FieldSpec; i
   </>;
 }
 
+/** Whether a text field's count shows: once it is within 20 of its most. */
+const counts = (text: string, max: number) => [...text].length >= max - 20;
 /** A text field's count, once it is within 20 of its most: "480/500". */
 function Count({ text, max, locale }: { text: string; max: number; locale: string }) {
   const count = [...text].length;
-  if (count < max - 20) return null;
+  if (!counts(text, max)) return null;
   const number = new Intl.NumberFormat(locale);
   return <span className={cn("dash-field-count", count > max && "is-over")}>{number.format(count)}/{number.format(max)}</span>;
 }
@@ -407,7 +409,8 @@ function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
         <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} aria-disabled={busy || undefined} onChange={event => { if (!busy) set(field.name, event.target.checked); }} />
       </label>;
       const text = String(value);
-      const counted = field.type === "text" && field.max !== undefined;
+      // The line under a field is there only with something in it: a problem, or the count near the most.
+      const counted = field.type === "text" && field.max !== undefined && counts(text, field.max);
       return <div key={field.name} className={cn("dash-field", field.required && "is-required")}>
         <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
         {field.type === "select"

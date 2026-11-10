@@ -4,7 +4,8 @@ import { cn } from "@/lib/utils";
 /**
  * The dashboard's one select, in page Forms and in Settings: the app's Select (never the computer's own menu) with
  * the `dash-input` look on the closed field and the dashboard's menu look on the list, a tick on the chosen line.
- * The field shows 16px like a typed one, and the open list is exactly as wide as its field (its border included).
+ * The field shows 16px like a typed one, and the open list is exactly as wide as its field (its border included) and
+ * starts 4px under it (its offset alone: the app's Select would move it 4px more).
  * The words of the open list start where the closed field's words start (the list's 1px edge, its 6px and a line's
  * 6px are the field's 1px edge and 12px).
  *
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
  * app's menus.
  */
 const FIELD = "dash-input dash-select w-full min-w-0 rounded-[8px] bg-dc-field text-[16px] leading-5 shadow-none disabled:cursor-default disabled:opacity-100 data-[size=default]:h-auto dark:bg-dc-field dark:hover:bg-dc-field [&>svg]:opacity-100";
-export const DASH_LIST = "rounded-[8px] border-dc-window-border shadow-[0_8px_24px_rgb(0_0_0/55%)] [&_[data-radix-select-viewport]]:min-w-[calc(var(--radix-select-trigger-width)-2px)] [&_[data-radix-select-viewport]]:p-1.5";
+export const DASH_LIST = "rounded-[8px] border-dc-window-border shadow-[0_8px_24px_rgb(0_0_0/55%)] data-[side=bottom]:translate-y-0 [&_[data-radix-select-viewport]]:min-w-[calc(var(--radix-select-trigger-width)-2px)] [&_[data-radix-select-viewport]]:p-1.5";
 export const DASH_LINE = "min-h-8 rounded-[4px] pl-1.5 leading-[18px] focus:bg-accent focus:text-dc-strong pointer-coarse:min-h-10 [&_svg]:text-current!";
 const WINDOW_LINE = "min-h-10 py-2.5 text-base leading-5";
 

@@ -888,6 +888,21 @@
     font-weight: 400;
     text-transform: lowercase;
   }
+  /* A table of people (render.tsx, `peopleOf`), folded (under 840px of card with more than three columns, else 560px):
+     each row the boards' member row, and still a table, so the rows line up. The person leads, with its line under the
+     name ("Next strike: 1 day timeout", 12/16 muted); the first number sits at the right with its column's name under
+     it, as above; then the 32px chevron cell. Its other columns are there for a screen reader only (they are in the
+     window). */
+  .dash-fold-sub { display: none; }
+  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) thead, .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-off { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) .dash-fold-sub { display: block; }
+  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-lead { width: 100%; max-width: 0; }
+  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-num { text-align: right; white-space: nowrap; font-size: 16px; line-height: 20px; }
+  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-num::after { content: attr(data-label); display: block; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; text-transform: lowercase; }
+  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-table-go { width: 32px; padding-left: 0; }
+  /* A person's 32px picture keeps a row that is a table's line 48px: its cell is 7px above and below (the boards'). */
+  .dash-table:not(.dash-table-fold, .is-people) td.dash-person-cell,
+  .dash-table:is(.dash-table-fold, .is-people):is(.is-wide:where([data-room~="840"] *), :not(.is-wide):where([data-room~="560"] *)) td.dash-person-cell { padding-block: 7px; }
 
 
   /* List: one row a thing, hairlines between. */
@@ -981,6 +996,11 @@
   .dash-skel-cell { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 28px; }
   .dash-table-loading.is-fold .dash-skel-row { padding: 6px 16px; }
   .dash-table-loading.is-fold .dash-skel-line { display: none; }
+  /* A table of people loads as its rows look: the picture and a line, one 56px row each, until it unfolds. */
+  .dash-skel-face { margin-right: 12px; border-radius: 50%; }
+  .dash-table-loading.is-people.is-wide .dash-skel-head:not(:where([data-room~="840"] *)) { display: none; }
+  .dash-table-loading.is-people.is-wide .dash-skel-line:not(:where([data-room~="840"] *)) { height: 56px; }
+  .dash-table-loading.is-people.is-wide .dash-skel-head + .dash-skel-row:not(:where([data-room~="840"] *)) { border-top: 0; }
 
   /* Forms: the label over its field, a switch at the right of its words. */
   .dash-form { display: flex; flex-direction: column; gap: 20px; min-width: 0; padding: 4px 16px 20px; }
@@ -1415,7 +1435,7 @@
   .dash-avatar { background: var(--tint, var(--brand)); color: var(--brand-foreground); }
   .dash-avatar.is-waiting { background: var(--dc-tile); }
   .dash-person { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; vertical-align: middle; }
-  .dash-person.is-cell { gap: 8px; }
+  .dash-person.is-fact { gap: 8px; }
   .dash-person-text { display: flex; flex-direction: column; min-width: 0; }
   .dash-person-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
   .dash-person-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; unicode-bidi: isolate; }
@@ -1552,7 +1572,7 @@
   }
   @media (max-width: 559.98px) {
     /* A window on a phone: its fields, its cells and its own buttons are a thumb tall. */
-    .dash-modal :is(.dash-input, .dash-select) { min-height: 44px; }
+    .dash-modal :is(input.dash-input, .dash-select) { min-height: 44px; }
     .dash-modal .dash-cell { height: 44px; }
     .dash-modal .dash-switch-row { min-height: 44px; }
   }
@@ -1562,7 +1582,8 @@
   .dash-listbox { display: flex; flex-direction: column; min-width: 0; }
   :is(.dash-list, .dash-table-wrap).is-stale { opacity: 0.5; transition: opacity 0.15s 0.1s; }
   .dash-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; padding: 12px 16px; }
-  .dash-bar + :is(.dash-list, .dash-table-wrap, .dash-empty, .dash-table-loading) { border-top: 1px solid var(--border); }
+  /* A table draws its own line under the bar (its heading's, or its first row's). */
+  .dash-bar + :is(.dash-list, .dash-empty, .dash-table-loading) { border-top: 1px solid var(--border); }
   .dash-listbox > .dash-list:first-child, .dash-listbox > .dash-empty:first-child { border-top: 0; }
   /* The search grows with the room it has, 240 to 320px. When it and the filters do not fit one line, it runs the full
      width and the filters take their own line, scrolling sideways at their own size. */
@@ -1684,7 +1705,8 @@
   .dash-open { color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .dash-open::after { content: ""; position: absolute; inset: 0; z-index: 0; }
   .dash-open:focus-visible { outline: 0; }
-  .dash-open:focus-visible::after { border-radius: 7px; outline: 2px solid var(--brand); outline-offset: -2px; }
+  /* The keyboard's ring has room: 4px inside the row, so 2px clear of the card's edge and the lines between rows. */
+  .dash-open:focus-visible::after, .dash-table tr.is-opens .dash-open:focus-visible::after { border-radius: 6px; outline: 2px solid var(--brand); outline-offset: -4px; }
   :is(.dash-item, tr).is-opens:hover .dash-open, .dash-open:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
   :is(.dash-item, tr).is-opens :is(a, button:not(.dash-open), input, select, textarea, label, [role="combobox"]) { position: relative; z-index: 1; }
   .dash-open-lead.is-sm { font-size: 12px; line-height: 16px; }
@@ -1697,6 +1719,18 @@
   .dash-row-tags { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 50%; }
   .dash-item.is-opens:not(.dash-msg) { flex-direction: row; align-items: center; gap: 12px; }
   .dash-item.is-opens:not(.dash-msg) > .dash-row-body { flex: 1 1 auto; }
+  /* Its Buttons written last (message.tsx, `dash-row-end`): under its words, 8px down, until the row has 560px of room
+     (its card's, or a row window's on a computer, where the window is 600px); from there in a column at the right,
+     12px from the words and centred on them (the boards' record, `.m-case`). Every such row, on every page. */
+  .dash-item.is-opens.has-end:not(.dash-msg) { flex-direction: column; align-items: stretch; row-gap: 8px; }
+  .dash-item.has-end:where([data-room~="560"] *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+  .dash-item.has-end:where([data-room~="560"] *) > * { align-self: center; }
+  .dash-row-end:where([data-room~="560"] *) { flex-wrap: nowrap; justify-content: flex-end; }
+  @media (min-width: 560px) {
+    .dash-item.has-end:where(.dash-window-body *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
+    .dash-item.has-end:where(.dash-window-body *) > * { align-self: center; }
+    .dash-row-end:where(.dash-window-body *) { flex-wrap: nowrap; justify-content: flex-end; }
+  }
 
   /* The " · " line: small parts that follow each other. The dot is drawn in the 16px before each part and the line
      cuts its own first 16px, so a wrapped line never starts or ends on a dot. Not read out. */
@@ -1718,9 +1752,11 @@
   /* A row that starts with a person is a Discord message: the picture in its own column, the name and its time on
      the first line, the rest under the name. Under 560px of card the picture is 32px, from 560px 40px. The tag sits at
      the right of the name's line and the buttons under the words, until the card has room for their columns. */
-  .dash-item.dash-msg { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: 12px; align-items: start; padding: 16px; }
+  /* Its lines are spaced by their own margins only: a row has no gap between its grid's rows. */
+  .dash-item.dash-msg { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; column-gap: 12px; row-gap: 0; align-items: start; padding: 16px; }
   .dash-item.dash-msg.is-short { padding-block: 12px; }
-  .dash-list.has-go > .dash-item.dash-msg { grid-template-columns: 32px minmax(0, 1fr) auto 16px; }
+  /* A row that ends on the chevron (it opens a window and shows no Button) has a 16px column for it. */
+  .dash-item.dash-msg.is-go { grid-template-columns: 32px minmax(0, 1fr) auto 16px; }
   .dash-msg-pic { grid-row: 1 / span 3; }
   .dash-msg-pic > .dash-avatar { --size: 32px; display: flex; }
   .dash-msg-body { display: contents; }
@@ -1746,20 +1782,22 @@
   .dash-msg.is-block > .dash-msg-body > * { grid-column: auto; }
   /* By the room the card has (data-room, room.ts). */
   .dash-item.dash-msg:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 16px; }
-  .dash-list.has-go > .dash-item.dash-msg:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto 16px; }
+  .dash-item.dash-msg.is-go:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto 16px; }
   .dash-msg-pic > .dash-avatar:where([data-room~="560"] *) { --size: 40px; }
 
   /* The wide shape. The list is one grid and every row takes its columns (subgrid), so a column is as wide as the
      widest in the list; without subgrid each row sizes its own. The grid has an empty track at each edge, so a row
      keeps its 16px sides inside its own hover fill. A tag column is 120px; a buttons column as wide as its widest
      set; both are pinned to the picture's height. One side column (a tag, a chevron, or buttons alone): from a 720px
-     card. A tag and buttons: from an 840px card. */
+     card. A tag and buttons: from an 840px card. A list with buttons whose rows may show none (`has-go`, each one's
+     `when`) has no column of its own for the chevron: a row with no buttons ends on it at the far right of the buttons'
+     column (the boards' Appeals, the ticket appeal). */
   /* By the room the card has (data-room, room.ts). The general rules weigh two classes (their conditions in :where), so
      the one for a list's own columns wins: a tag and a chevron get 120px and 16px, never one side column between them. */
   .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go):where([data-room~="720"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) auto 0; }
-  .dash-list.is-msgs.has-tag.has-go:where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 16px 0; }
+  .dash-list.is-msgs.has-tag.has-go:not(.has-acts):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 16px 0; }
   .dash-list.is-msgs.has-tag:not(.has-go, .has-acts):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 120px 0; }
-  .dash-list.is-msgs.has-go:not(.has-tag):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 16px 0; }
+  .dash-list.is-msgs.has-go:not(.has-tag, .has-acts):where([data-room~="720"] *) { grid-template-columns: 0 40px minmax(0, 1fr) 16px 0; }
 
   /* By the room the card has (data-room, room.ts). */
   .dash-list.is-msgs.has-tag.has-acts:where([data-room~="840"] *) { display: grid; column-gap: 16px; grid-template-columns: 0 40px minmax(0, 1fr) 120px auto 0; }
@@ -1769,7 +1807,7 @@
   .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) .dash-msg-pic:where([data-room~="720"] *) { grid-column: 2; grid-row: auto; }
   .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) .dash-msg-body:where([data-room~="720"] *) { grid-column: 3; display: block; min-width: 0; }
   .dash-list.is-msgs:where(:not(.has-tag.has-acts)):where(.has-tag, .has-acts, .has-go) :is(.dash-msg-tag, .dash-msg-acts, .dash-msg-go):where([data-room~="720"] *) { grid-column: 4; grid-row: auto; }
-  .dash-list.is-msgs.has-tag.has-go .dash-msg-go:where([data-room~="720"] *) { grid-column: 5; }
+  .dash-list.is-msgs.has-tag.has-go:not(.has-acts) .dash-msg-go:where([data-room~="720"] *) { grid-column: 5; }
 
   /* By the room the card has (data-room, room.ts). */
   .dash-list.is-msgs.has-tag.has-acts > .dash-item.dash-msg:where([data-room~="840"] *) { grid-column: 1 / -1; grid-template-columns: subgrid; padding-inline: 0; }
@@ -1880,11 +1918,14 @@
   .dash-win-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
   .dash-win-section-title { color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; }
   .dash-win-section-body { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-  .dash-win-section-body.is-nested .dash-win-section { margin-top: 0; gap: 4px; }
-  .dash-win-section-body.is-nested .dash-win-section-head { min-height: 0; }
-  .dash-win-section-body.is-nested .dash-win-section-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+  /* A titled section inside another (an appeal's questions): a question over its words, in sentence case. */
+  .dash-win-section-body .dash-win-section { margin-top: 0; gap: 4px; }
+  .dash-win-section-body .dash-win-section-head { min-height: 0; }
+  .dash-win-section-body .dash-win-section-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0; text-transform: none; }
   .dash-win-section-body > .dash-list, .dash-win-section-body > .dash-listbox > .dash-list { border-top: 0; }
   .dash-window-refused { padding-top: 4px; }
+  /* A line under a message in a window (the case's), 20px above and below it, before the part after it. */
+  .dash-window-body > :is(.dash-msg.is-block, .dash-win-stack:has(> .dash-msg.is-block)) + :not(.sr-only) { padding-top: 20px; border-top: 1px solid var(--border); }
   .dash-window-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--border); background: var(--card); }
   /* A window opens outside the page, so the page's width says nothing in it: its body's buttons are 32px on a
      computer (40px on a phone, below), its footer's 40px. */
@@ -1913,6 +1954,9 @@
     .dash-window-foot > .dash-btn { flex: 1 1 0; min-width: max-content; min-height: 44px; padding-inline: 4px; }
     .dash-window-foot.is-many > .dash-btn { flex: 1 1 30%; padding-inline: 2px; }
     .dash-window-body .dash-btn { min-height: 40px; }
+    /* A message in it: a 32px picture, 12px from the words. */
+    .dash-window .dash-msg.is-block { grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; }
+    .dash-window .dash-msg.is-block > .dash-msg-pic > .dash-avatar { --size: 32px; }
   }
 
   /* A drop-down is blurple-edged while its list is open, as a field being typed in is. */

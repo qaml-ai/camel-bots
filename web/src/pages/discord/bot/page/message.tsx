@@ -15,8 +15,12 @@ import { isCut, Tip } from "./tip";
  * time on the first line, the rest under the name. Its Tags and Buttons go to the right in their own columns once its
  * card has the room (720px with one of them, 840px with both), and line up down the list; under that the Tag sits at
  * the right of the name's line and the Buttons under the words. A row that starts with anything else stays parts one
- * under another, with three rules: Buttons that follow each other share a line, small parts that follow each other
- * share a line joined by " · ", and a Tag sits at the right end of the first line.
+ * under another, with four rules: Buttons that follow each other share a line, small parts that follow each other
+ * share a line joined by " · ", a Tag sits at the right end of the first line, and the Buttons written last go to a
+ * column at the right once the row has 560px of room (index.css), under the words below that.
+ *
+ * A row that opens a window and shows no Button ends on a chevron; one that shows a Button has none. That is decided
+ * for each row from the Buttons that show (third addendum, item 13).
  *
  * Parts a row draws as it always did come back through `draw` (render.tsx), so this file needs nothing of it.
  */
@@ -44,16 +48,30 @@ const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode
  */
 export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
 
+/** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
+const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined);
+
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
- * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window with
- * no Button) end on a chevron.
+ * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window, when
+ * a row can show no Button) keep a place for the chevron. Which rows end on one is each row's own (`RowItem`).
  */
 export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean }
 export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const parts = rowParts(root);
   const acts = parts.some(part => part.t === "Button");
-  return { person: parts[0]?.t === "Person", tag: parts.some(part => part.t === "Tag"), acts, go: opens && !acts };
+  return { person: parts[0]?.t === "Person", tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts) };
+}
+
+/**
+ * The Buttons written last in a row that does not start with a Person (the run of Buttons at its end, after at least one
+ * other part): they go to the row's right-hand column (index.css). Read from the row as written, so a row never changes
+ * its shape while its data loads.
+ */
+export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
+  let start = written.length;
+  while (start > 0 && written[start - 1]!.t === "Button") start--;
+  return start > 0 ? written.slice(start) : [];
 }
 
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
@@ -186,11 +204,15 @@ function Picture({ person, row }: { person: PageNode; row?: unknown }) {
   return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} className="dash-msg-avatar" /></div>;
 }
 
+/** The chevron that ends a row that opens a window and shows no Button. */
+const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
+
 /**
  * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons
- * go to their own cells; on a row that opens a window, the whole row is the target and the name is its button.
+ * go to their own cells; on a row that opens a window, the whole row is the target and the name is its button. `go`:
+ * the row shows no Button, so the chevron takes the Buttons' cell.
  */
-export function MessageRow({ parts, written = parts, row, shape, draw, opener }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+export function MessageRow({ parts, written = parts, row, shape, draw, opener, go }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener; go?: boolean }) {
   const key = (node: PageNode) => written.indexOf(node);
   const person = parts[0]!;
   const tags = parts.filter(part => part.t === "Tag");
@@ -203,25 +225,28 @@ export function MessageRow({ parts, written = parts, row, shape, draw, opener }:
       <Flow parts={rest} written={written} row={row} draw={draw} />
     </div>
     {shape.tag ? <div className="dash-msg-tag">{tags.map(tag => <Fragment key={key(tag)}>{draw(tag, key(tag))}</Fragment>)}</div> : null}
-    {shape.acts ? <div className="dash-msg-acts">{buttons.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null}
-    {shape.go ? <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span> : null}
+    {go ? <Chevron /> : shape.acts ? <div className="dash-msg-acts">{buttons.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null}
   </>;
 }
 
 /**
  * A row that does not start with a Person: parts one under another, small parts on one " · " line, Buttons that
- * follow each other on one line, a Tag at the right end of the first line. On a row that opens a window, its first
- * part is the button that opens it.
+ * follow each other on one line, a Tag at the right end of the first line, and the Buttons written last in a cell of
+ * their own after the words (`dash-row-end`: under them, or at the right with room). On a row that opens a window, its
+ * first part is the button that opens it. `go`: the row shows no Button, so it ends on the chevron.
  */
-export function PlainRow({ parts, written = parts, row, shape, draw, opener }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; shape: RowShape; draw: Draw; opener?: Opener }) {
+export function PlainRow({ parts, written = parts, row, draw, opener, go }: { parts: readonly PageNode[]; written?: readonly PageNode[]; row?: unknown; draw: Draw; opener?: Opener; go?: boolean }) {
   const key = (node: PageNode) => written.indexOf(node);
-  const tags = parts.filter(part => part.t === "Tag");
+  const last = endButtons(written);
+  const ends = parts.filter(part => last.includes(part));
+  const words = parts.filter(part => !last.includes(part));
+  const end = ends.length ? <div className="dash-btns dash-row-end">{ends.map(button => <Fragment key={key(button)}>{draw(button, key(button))}</Fragment>)}</div> : null;
+  const tags = words.filter(part => part.t === "Tag");
   // A row with neither: its parts as they always stood, with the two "follow each other" rules.
-  if (!tags.length && !opener) return <div className="dash-row"><Flow parts={parts} written={written} row={row} draw={draw} /></div>;
-  const rest = parts.filter(part => part.t !== "Tag");
+  if (!tags.length && !opener) return <><div className="dash-row"><Flow parts={words} written={written} row={row} draw={draw} /></div>{end}</>;
+  const rest = words.filter(part => part.t !== "Tag");
   const [first, ...after] = rest;
-  const words = opener && first?.t === "Text" && !isQuote(first);
-  const lead = !first ? null : words ? <OpenLead node={first} row={row} /> : <>
+  const lead = !first ? null : opener && first.t === "Text" && !isQuote(first) ? <OpenLead node={first} row={row} /> : <>
     {isSmall(first) || isQuote(first) ? <Flow parts={[first]} written={written} row={row} draw={draw} /> : draw(first, key(first))}
     {opener ? <OpenHidden /> : null}
   </>;
@@ -233,7 +258,8 @@ export function PlainRow({ parts, written = parts, row, shape, draw, opener }: {
       </div> : null}
       <Flow parts={after} written={written} row={row} draw={draw} />
     </div>
-    {shape.go ? <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span> : null}
+    {end}
+    {go ? <Chevron /> : null}
   </>;
 }
 

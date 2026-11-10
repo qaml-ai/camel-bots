@@ -44,24 +44,30 @@ export function PersonTime({ value }: { value: unknown }) {
   return <Tip text={() => ({ main: full })}><time className="dash-time" dateTime={date.toISOString()}>{discordTime(date.getTime(), Date.now(), locale)}</time></Tip>;
 }
 
-export type PersonSize = "part" | "cell" | "head";
+export type PersonSize = "part" | "cell" | "fact" | "head";
 
 /**
  * `<Person>`: the picture, the name on one line, and a small grey line under it (`detail`). `time` sits beside the
- * name. In a table cell the picture is 24px and the small line is left out; as a window's head it is 40px with the name
- * at 20/24. A List row and a message draw their person themselves (message.tsx).
+ * name. In a table cell the picture is 32px, 12px from the name (the boards' People); as a fact's value it is 24px,
+ * 8px from it; in both the small line is left out. As a window's head it is 40px with the name at 20/24. A List row
+ * and a message draw their person themselves (message.tsx).
+ *
+ * `fold`: in a table of people, the line under the name its folded row shows (index.css shows it only there). The
+ * words are in a cell of their own as well, so it is not read out twice, and the row's button keeps the name alone.
  */
-export function PersonView({ name, avatar, detail, time, size = "part" }: { name: unknown; avatar: unknown; detail?: unknown; time?: unknown; size?: PersonSize }) {
+export function PersonView({ name, avatar, detail, time, size = "part", fold }: { name: unknown; avatar: unknown; detail?: unknown; time?: unknown; size?: PersonSize; fold?: string }) {
   const shown = text(name) || "—";
-  const sub = size === "cell" ? "" : text(detail);
+  const small = size === "cell" || size === "fact";
+  const sub = small ? "" : text(detail);
   return <span className={cn("dash-person", `is-${size}`)}>
-    <Avatar name={shown} src={avatar} size={size === "cell" ? 24 : size === "head" ? 40 : 32} />
+    <Avatar name={shown} src={avatar} size={size === "fact" ? 24 : size === "head" ? 40 : 32} />
     <span className="dash-person-text">
       <span className="dash-person-line">
         <Tip text={whole(shown)}><bdi className="dash-person-name">{shown}</bdi></Tip>
-        {time !== undefined && size !== "cell" ? <PersonTime value={time} /> : null}
+        {time !== undefined && !small ? <PersonTime value={time} /> : null}
       </span>
       {sub ? <span className="dash-person-sub">{sub}</span> : null}
+      {fold ? <span className="dash-person-sub dash-fold-sub" aria-hidden="true">{fold}</span> : null}
     </span>
   </span>;
 }

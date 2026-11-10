@@ -145,14 +145,32 @@ describe("a List's row (13.1)", () => {
     expect(line).toContain("No scam links");
     expect(line).toContain(">trading</bdi>");
   });
-  it("ends every row on a chevron when it opens a window and has no Button, and never when it has one that when hides", () => {
+  it("ends a row on a chevron when it opens a window and shows no Button, decided row by row from the Buttons that show (13.7)", () => {
     const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
     const history = node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), node("Text", { size: lit("sm") }, [row("case_line")])]);
     const opens = list(history, [mika, mika], { opens: lit("case") }, [window]);
     expect(opens.match(/class="dash-msg-go"/g)).toHaveLength(2);
     expect(opens).toMatch(/<button type="button" class="dash-msg-name dash-open">/);
+    // A Button that `when` hides in one row: that row ends on the chevron in the Buttons' place, the other shows its
+    // Button and no chevron. The list keeps a place for the chevron, since a row can show no Button.
     const withButton = node("Section", {}, [...(history.c as PageNode[]), button("Undo", { when: row("can_undo") })]);
-    expect(list(withButton, [mika], { opens: lit("case") }, [window])).not.toContain("dash-msg-go");
+    const some = list(withButton, [{ ...mika, can_undo: true }, { ...mika, name: "kato", can_undo: false }], { opens: lit("case") }, [window]);
+    expect(some).toContain('class="dash-list is-msgs has-acts has-go"');
+    expect(some.match(/class="dash-msg-go"/g)).toHaveLength(1);
+    expect(some.match(/>Undo</g)).toHaveLength(1);
+    expect(some).toMatch(/<li class="dash-item dash-msg is-opens is-short">(?:(?!<\/li>).)*>Undo<(?:(?!<\/li>).)*<\/li><li class="dash-item dash-msg is-opens is-go is-short">(?:(?!<\/li>).)*kato(?:(?!<\/li>).)*class="dash-msg-go"/s);
+    expect(some).not.toMatch(/is-go[^"]*">(?:(?!<\/li>).)*class="dash-msg-acts"/s);
+    // A Button with no `when` always shows: no row ends on a chevron, and the list keeps no place for one.
+    const always = list(node("Section", {}, [...(history.c as PageNode[]), button("Undo")]), [mika], { opens: lit("case") }, [window]);
+    expect(always).not.toContain("dash-msg-go");
+    expect(always).not.toContain("has-go");
+  });
+  it("ends a plain row on a chevron the same way, row by row", () => {
+    const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
+    const plain = node("Section", {}, [text("Warned", {}), node("Text", { size: lit("sm") }, [row("by")]), button("Remove strike", { when: row("counts") })]);
+    const out = list(plain, [{ by: "by Rowan", counts: true }, { by: "by kai", counts: false }], { opens: lit("case") }, [window]);
+    expect(out.match(/class="dash-msg-go"/g)).toHaveLength(1);
+    expect(out).toMatch(/by kai(?:(?!<\/li>).)*class="dash-msg-go"/s);
   });
   it("is no button at all when its Window is not in the tree this tab got", () => {
     const history = node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar") })]);
@@ -167,11 +185,59 @@ describe("a List's row (13.1)", () => {
     expect(out).toMatch(/class="dash-row-first"><div class="dash-row-lead"><p[^>]*>Warned<\/p><\/div><div class="dash-row-tags">/);
     expect(out).toMatch(/<div class="dash-meta"><span class="dash-meta-i"><span>by Rowan<\/span><\/span><span class="dash-meta-i"><span>Case 987/);
   });
+  it("puts a plain row's last Buttons in a cell of their own after its words; a Button written before other parts stays in them", () => {
+    const record = node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag"), tone: row("tone") }), node("Text", { size: lit("sm") }, [row("by")]), button("Remove strike", { when: row("counts") })]);
+    const out = list(record, [{ what: "Removed", tag: "Strike", tone: "warning", by: "by warden", counts: true }, { what: "Warned", tag: "Kept", tone: "default", by: "by Rowan", counts: false }]);
+    expect(out.match(/class="dash-item has-end/g)).toHaveLength(1);
+    expect(out.match(/class="dash-btns dash-row-end"/g)).toHaveLength(1);
+    expect(out).toMatch(/<li class="dash-item has-end is-short"><div class="dash-row-body">(?:(?!<\/li>).)*by warden(?:(?!<\/li>).)*<\/div><div class="dash-btns dash-row-end">(?:(?!<\/li>).)*Remove strike/s);
+    // A row with no Tag and no window: its words, then the Buttons' cell.
+    const bare = list(node("Section", {}, [text("Warned"), button("One"), button("Two")]), [{}]);
+    expect(bare).toMatch(/<li class="dash-item has-end is-short"><div class="dash-row">(?:(?!<\/li>).)*Warned(?:(?!<\/li>).)*<\/div><div class="dash-btns dash-row-end">(?:(?!<\/div>).)*One(?:(?!<\/div>).)*Two/s);
+    // A Button with words after it, and a row of Buttons alone, keep their Buttons in the words.
+    expect(list(node("Section", {}, [text("a"), button("One"), text("b")]), [{}])).not.toContain("dash-row-end");
+    expect(list(node("Section", {}, [button("One"), button("Two")]), [{}])).not.toContain("dash-row-end");
+  });
   it("draws a Person with a time and a quote after it in a Section as one message, and the Text after a Tag outside it", () => {
     const out = html({ tree: tree([node("Section", {}, [node("Person", { name: lit("dax"), avatar: lit(null), time: lit(Date.now()) }), node("Text", { quote: lit(true) }, [lit("free skins")]), node("Text", { size: lit("sm") }, [lit("It had a file.")]), node("Tag", { text: lit("Urgent"), tone: lit("danger") }), text("after the tag")])]) });
     expect(out.match(/class="dash-msg is-block"/g)).toHaveLength(1);
     expect(out).toMatch(/dash-msg is-block.*free skins.*It had a file\..*<\/div><\/div>.*Urgent.*after the tag/s);
     expect(out).toContain('<blockquote class="dash-quote is-whole">free skins</blockquote>');
+  });
+});
+
+describe("a table of people (decisions critic 1, item 3)", () => {
+  const window = node("Window", { id: lit("member"), title: lit("Member") }, undefined, { row: node("Section", {}, [text("in the window")]) });
+  const columns = lit([
+    { key: "name", label: "Member", avatar: "avatar" },
+    { key: "strikes", label: "Strikes", format: "number" },
+    { key: "next", label: "Next strike" },
+    { key: "last_at", label: "Last case", format: "relative" },
+    { key: "cases", label: "Cases", format: "number" },
+  ]);
+  const people = [{ name: "mika", avatar: null, strikes: 3, next: "1 day timeout", last_at: Date.now(), cases: 7 }];
+  const table = (p: PageNode["p"], kids: PageNode[] = [window]) => html({ tree: tree([node("Table", { of: data(0), columns, ...p }), ...kids]), data: { 0: ready(people) } });
+  it("folds into the boards' member row: the person with its line, the first number at the right, the rest for a screen reader", () => {
+    const out = table({ opens: lit("member") });
+    expect(out).toContain('class="dash-table is-people is-wide is-opens"');
+    expect(out).not.toContain("dash-table-fold");
+    // The person's line under the name; the row's button keeps the name alone.
+    expect(out).toContain('<td role="cell" data-label="Member" class="dash-person-cell dash-fold-lead"><button type="button" class="dash-open">');
+    expect(out).toContain('<span class="dash-person-sub dash-fold-sub" aria-hidden="true">Next strike: 1 day timeout</span>');
+    expect(out).toContain('data-label="Strikes" class="tabular-nums dash-count-cell dash-fold-num">3</td>');
+    expect(out).toContain('data-label="Next strike" class="dash-fold-off">1 day timeout</td>');
+    expect(out).toContain('data-label="Cases" class="tabular-nums dash-count-cell dash-fold-off">7</td>');
+    expect(out).toContain('<td role="cell" class="dash-table-go" aria-hidden="true">');
+  });
+  it("is only a table whose rows open a window and whose first column is a person: any other folds as it did", () => {
+    expect(table({}, [])).toContain('class="dash-table dash-table-fold is-wide"');
+    expect(table({ opens: lit("member") }, [])).not.toContain("is-people");
+    expect(table({}, [])).not.toContain("dash-fold-sub");
+  });
+  it("draws a person in a table cell at 32px, and as a fact's value at 24px", () => {
+    expect(table({})).toMatch(/class="dash-person is-cell"><span aria-hidden="true" class="dash-pic dash-avatar[^"]*" style="--size:32px/);
+    const fact = html({ tree: tree([node("Section", { title: lit("Invited by"), fact: lit(true) }, [node("Person", { name: lit("kai"), avatar: lit(null) })])]) });
+    expect(fact).toMatch(/class="dash-person is-fact"><span aria-hidden="true" class="dash-pic dash-avatar[^"]*" style="--size:24px/);
   });
 });
 

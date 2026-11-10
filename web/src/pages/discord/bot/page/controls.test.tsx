@@ -98,6 +98,19 @@ describe("a list with controls, drawn", () => {
     expect(out).toContain('aria-label="Page 124"');
     expect(out).toMatch(/class="dash-step dash-focus" aria-disabled="true"[^>]*>.*Back/);
     expect(out).toContain('placeholder="Search by name"');
+    // Back and Next carry chevrons, as the boards draw them.
+    expect(out).toMatch(/lucide-chevron-left[^>]*>.*?<\/svg>Back/);
+    expect(out).toMatch(/Next<svg[^>]*lucide-chevron-right/);
+  });
+  it("puts the search's magnifier at the box's right end, and the clear cross in its place once there are words", () => {
+    const empty = html({ tree: tree(list({ search: lit("Search by name") })), data: { 0: ready({ rows: tenRows, total: 10 }) } });
+    expect(empty).toMatch(/<label class="dash-search"><input[^>]*><svg[^>]*lucide-search/);
+    expect(empty).not.toContain("Clear search");
+    const store = listStore();
+    store.set("0:" + JSON.stringify({ view: "all", what: "all", page: 1, limit: 10 }), { typed: "mika", q: "mika", filters: {}, page: 1 });
+    const typed = html({ tree: tree(list({ search: lit("Search by name") })), byArgs: { [JSON.stringify({ view: "all", what: "all", page: 1, limit: 10, q: "mika" })]: ready({ rows: tenRows, total: 10 }) }, lists: store });
+    expect(typed).toMatch(/<label class="dash-search"><input[^>]*><button type="button" class="dash-clear dash-focus" aria-label="Clear search">/);
+    expect(typed).not.toContain("lucide-search");
   });
   it("draws no pager when everything fits on one page, and 'Page 2' with no total", () => {
     expect(html({ tree: tree(list({})), data: { 0: ready({ rows: tenRows.slice(0, 4), total: 4 }) } })).not.toContain("dash-pager");

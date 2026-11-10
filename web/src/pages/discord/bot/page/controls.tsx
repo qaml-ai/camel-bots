@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown, Search, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { Select as SelectPrimitive } from "radix-ui";
 import { PAGE_LIMITS } from "@shared/pages";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
@@ -159,7 +159,8 @@ function useStacked(bar: React.RefObject<HTMLDivElement | null>, filters: React.
  * The bar over a list (spec 5.4, the boards' `.m-bar`): a search box that grows from 240 to 320px, and the filters to
  * its right. When they do not fit one line, the filters take their own line under a full-width search and scroll
  * sideways at their normal size. It stays while the list is empty, loading or failed, so a search that found nothing
- * can be cleared.
+ * can be cleared. The box's magnifier is at its right end, as Discord's and the boards' are; once there are words in
+ * it, the clear cross takes that place.
  */
 export function ControlsBar({ controls, state, set, timer, off }: { controls: ListControls; state: ListState; set: (next: ListState) => void; timer: SearchTimer; off?: boolean }) {
   const { t } = usePageHost();
@@ -170,7 +171,6 @@ export function ControlsBar({ controls, state, set, timer, off }: { controls: Li
   const pick = (name: string, value: string) => set(pickFilter(state, name, value));
   return <div ref={bar} className={cn("dash-bar", stacked && "is-stacked")}>
     {controls.search !== undefined ? <label className="dash-search">
-      <Search aria-hidden="true" />
       <input ref={box} type="search" value={state.typed} placeholder={hint} aria-label={hint} disabled={off} maxLength={PAGE_LIMITS.searchCharacters}
         onChange={event => { set({ ...state, typed: event.target.value }); timer.typed(event.target.value); }}
         onKeyDown={event => {
@@ -180,7 +180,7 @@ export function ControlsBar({ controls, state, set, timer, off }: { controls: Li
         }} />
       {state.typed ? <button type="button" className="dash-clear dash-focus" aria-label={t("Clear search")} onClick={() => { set({ ...state, typed: "" }); timer.enter(""); box.current?.focus(); }}>
         <X aria-hidden="true" />
-      </button> : null}
+      </button> : <Search aria-hidden="true" />}
     </label> : null}
     <div ref={picks} className="dash-picks">
       {controls.filters.map(filter => filter.choices.length === 2
@@ -275,7 +275,7 @@ export function Pager({ controls, state, answer, onPage }: { controls: ListContr
     {total !== undefined && answer.rows.length ? <span className="dash-count">{t("Showing {from}–{to} of {total}", { from: number.format(from), to: number.format(to), total: number.format(total) })}</span> : null}
     <nav className={cn("dash-pager", pages !== undefined && "has-numbers")} aria-label={t("Pages")}>
       <button ref={back} type="button" className="dash-step dash-focus" aria-disabled={!hasBack || undefined} onClick={step(page - 1, hasBack)}>
-        <ArrowLeft aria-hidden="true" />{t("Back")}
+        <ChevronLeft aria-hidden="true" />{t("Back")}
       </button>
       {pages !== undefined ? <span className="dash-pager-numbers">
         {pagerNumbers(page, pages).map((n, index) => n === null
@@ -284,7 +284,7 @@ export function Pager({ controls, state, answer, onPage }: { controls: ListContr
       </span> : null}
       <span className="dash-at">{pages !== undefined ? t("Page {n} of {pages}", { n: number.format(page), pages: number.format(pages) }) : t("Page {n}", { n: number.format(page) })}</span>
       <button ref={next} type="button" className="dash-step dash-focus" aria-disabled={!hasNext || undefined} onClick={step(page + 1, hasNext)}>
-        {t("Next")}<ArrowRight aria-hidden="true" />
+        {t("Next")}<ChevronRight aria-hidden="true" />
       </button>
     </nav>
   </div>;
