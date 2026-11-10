@@ -375,10 +375,11 @@
     user-select: none;
   }
   .dash-pic img { width: 100%; height: 100%; object-fit: cover; }
+  /* A tile lighter than the button's hover and open fill and than the menu, so it never melts into them. */
   .dash-server-icon {
     --size: 20px;
     border-radius: 6px;
-    background: var(--dc-tile);
+    background: var(--secondary);
     color: var(--dc-strong);
     font-size: 9px;
   }
@@ -407,14 +408,13 @@
   .dash-app-tag {
     flex: none;
     height: 16px;
-    padding: 0 5px;
+    padding: 0 4px;
     border-radius: 4px;
     background: var(--brand);
     color: #fff;
     font-size: 10px;
     line-height: 16px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
+    font-weight: 600;
     text-transform: uppercase;
   }
   .dash-edit { display: none; }
@@ -435,10 +435,12 @@
     text-align: left;
   }
   .dash-server-pick { cursor: pointer; }
-  .dash-server-pick:hover, .dash-server-pick[data-state="open"] { background: var(--dc-tile); }
+  .dash-server-pick:hover { background: rgb(255 255 255 / 5%); }
+  /* Open is read from aria-expanded: the button's data-state belongs to its tip. */
+  .dash-server-pick[aria-expanded="true"] { background: var(--dc-tile); }
   .dash-server-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dash-server-chevron { flex: none; width: 14px; height: 14px; color: var(--muted-foreground); transition: transform 0.15s; }
-  .dash-server-pick[data-state="open"] .dash-server-chevron { transform: rotate(180deg); }
+  .dash-server-pick[aria-expanded="true"] .dash-server-chevron { transform: rotate(180deg); }
   .dash-viewer-pic { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; }
   .dash-viewer-pic .dash-pic { --size: 28px; }
   button.dash-viewer-pic { cursor: pointer; }
@@ -446,12 +448,14 @@
 
   /* The page list: a row of tabs that scrolls sideways at normal size (narrow), a list with headings (wide). */
   .dash-pages { min-width: 0; border-bottom: 1px solid var(--border); }
+  /* Where the list or the page scrolls and a bar shows, a thin one. */
+  .dash-pages, .dash-main { scrollbar-width: thin; scrollbar-color: var(--secondary) transparent; }
   .dash-pages-row {
     display: flex;
     align-items: stretch;
-    gap: 12px;
+    gap: 4px;
     margin-bottom: -1px;
-    padding-left: 10px;
+    padding-left: 6px;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -469,9 +473,13 @@
     display: inline-flex;
     flex: none;
     align-items: center;
+    justify-content: center;
     gap: 8px;
-    min-width: 0;
-    padding: 12px 6px;
+    /* A one-letter name still gets a thumb's width. A very long one is cut with "…" and never fills a phone. */
+    min-width: 40px;
+    max-width: 240px;
+    padding: 12px 10px;
+    border-radius: 8px;
     color: var(--muted-foreground);
     font-size: 14px;
     line-height: 20px;
@@ -480,18 +488,20 @@
     cursor: pointer;
   }
   .dash-nav-item:hover { color: var(--foreground); }
+  /* The keyboard's ring sits inside the tab: rounded, 4px under the top bar and clear of the line under the tab. */
+  .dash-nav-item:focus-visible { outline-offset: -4px; }
   .dash-nav-item[aria-current="page"] { color: var(--dc-strong); }
   .dash-nav-item[aria-current="page"]::after {
     content: "";
     position: absolute;
-    right: 6px;
+    right: 10px;
     bottom: 0;
-    left: 6px;
+    left: 10px;
     height: 2px;
     background: var(--dc-strong);
   }
   .dash-nav-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .dash-nav-shield { flex: none; width: 12px; height: 12px; margin-right: -3px; }
+  .dash-nav-shield { flex: none; width: 16px; height: 16px; margin-right: -2px; }
   .dash-pill {
     display: inline-flex;
     flex: none;
@@ -539,7 +549,7 @@
   .dash-foot { display: flex; flex: none; justify-content: center; padding: 12px; }
   @container dash-frame (min-width: 560px) {
     .dash-top { padding: 6px 18px 6px 24px; }
-    .dash-pages-row { padding-left: 18px; }
+    .dash-pages-row { padding-left: 14px; }
     .dash-note { padding: 12px 24px 0; }
     .dash-body { padding: 24px 24px 40px; }
   }
@@ -578,17 +588,18 @@
   }
   .dash-icon-btn:hover { background: var(--dc-tile); color: var(--dc-strong); }
   .dash-icon-btn svg { width: 18px; height: 18px; }
+  .dash-viewer .dash-icon-btn svg { width: 20px; height: 20px; }
   @container dash-frame (min-width: 900px) {
     .dash-app {
       grid-template-columns: 248px minmax(0, 1fr);
       grid-template-rows: auto auto minmax(0, 1fr) auto auto;
     }
-    .dash-app::before { content: ""; grid-column: 1; grid-row: 1 / -1; background: var(--card); }
+    /* The list's own surface, with a line where it meets the page. The line is inside the 248px. */
+    .dash-app::before { content: ""; grid-column: 1; grid-row: 1 / -1; border-right: 1px solid var(--border); background: var(--card); }
     .dash-top { display: contents; }
     .dash-bot { grid-column: 1; grid-row: 1; gap: 10px; margin: 24px 12px 0; padding-left: 10px; }
     .dash-bot > .dash-pic { --size: 40px; }
     .dash-bot-id { flex: 1 1 0; }
-    .dash-bot-name { font-size: 18px; line-height: 22px; letter-spacing: -0.01em; }
     .dash-edit { display: inline-flex; }
     .dash-server { grid-column: 1; grid-row: 2; min-width: 0; margin: 12px 12px 0; }
     .dash-server-pick, .dash-server-static { gap: 10px; padding: 0 10px; color: var(--dc-strong); font-weight: 600; }
@@ -613,7 +624,11 @@
     .dash-nav-sep { display: block; height: 1px; margin: 8px 10px; background: var(--input); }
     .dash-nav-item {
       display: flex;
+      justify-content: flex-start;
       width: 100%;
+      max-width: none;
+      /* A row's tip opens beside the list, where it covers no other row. frame.tsx reads this. */
+      --dash-tip-side: right;
       min-height: 32px;
       margin-bottom: 2px;
       padding: 6px 10px;
@@ -623,7 +638,8 @@
       text-align: left;
     }
     .dash-nav-item:hover { background: rgb(255 255 255 / 5%); color: var(--foreground); }
-    .dash-nav-item[aria-current="page"] { background: var(--dc-tile); color: var(--dc-strong); }
+    .dash-nav-item:focus-visible { outline-offset: -2px; }
+    .dash-nav-item[aria-current="page"] { background: var(--accent); color: var(--dc-strong); }
     .dash-nav-item[aria-current="page"]::after { content: none; }
     .dash-nav-title { flex: 1 1 auto; }
     .dash-nav-shield { display: none; }
@@ -638,6 +654,8 @@
       gap: 8px;
       height: 52px;
       padding: 0 12px 0 22px;
+      border-top: 1px solid var(--border);
+      border-right: 1px solid var(--border);
       background: var(--dash-panel);
     }
     .dash-main { grid-column: 2; grid-row: 1 / -1; }
@@ -672,13 +690,14 @@
     outline: none;
     font-size: 14px;
     line-height: 18px;
+    font-weight: 500;
     cursor: pointer;
     user-select: none;
   }
   .dash-menu-item > .dash-server-name { flex: 1 1 auto; }
   .dash-menu-item svg { flex: none; width: 16px; height: 16px; }
-  .dash-menu-item[data-highlighted] { background: var(--brand); color: #fff; }
-  .dash-menu-item[data-highlighted] .dash-server-icon { background: rgb(255 255 255 / 18%); color: #fff; }
+  /* The row under the pointer or the arrow keys: grey, as in the app's other menus. */
+  .dash-menu-item[data-highlighted] { background: var(--accent); color: var(--dc-strong); }
   @media (pointer: coarse) {
     .dash-menu-item { min-height: 40px; }
   }
@@ -1011,38 +1030,39 @@
 
   /* Tabs inside a page. They scroll sideways at normal size, never squish. */
   .dash-tabs { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  /* Filled items, as on Discord's Friends bar, so they never read as a second row of the frame's underlined page
+     tabs. The 4px around the row is room for the keyboard's ring inside the scrolling box. */
   .dash-tabs-list {
     display: flex;
     gap: 8px;
-    margin: 0 -6px;
+    margin: -4px;
+    padding: 4px;
     overflow-x: auto;
     scrollbar-width: none;
-    background: linear-gradient(var(--border), var(--border)) no-repeat 6px 100% / calc(100% - 12px) 1px;
   }
   .dash-tabs-list::-webkit-scrollbar { display: none; }
   .dash-tab {
     position: relative;
     flex: none;
-    padding: 10px 6px;
-    color: var(--muted-foreground);
-    font-size: 14px;
+    min-width: 40px;
+    padding: 2px 8px;
+    border-radius: 4px;
+    color: var(--dc-subtle);
+    font-size: 16px;
     line-height: 20px;
     font-weight: 500;
+    text-align: center;
     white-space: nowrap;
     cursor: pointer;
   }
-  .dash-tab:hover { color: var(--foreground); }
-  .dash-tab[data-state="active"] { color: var(--dc-strong); }
-  .dash-tab[data-state="active"]::after {
-    content: "";
-    position: absolute;
-    right: 6px;
-    bottom: 0;
-    left: 6px;
-    height: 2px;
-    background: var(--dc-strong);
+  .dash-tab:hover { background: rgb(255 255 255 / 5%); color: var(--foreground); }
+  .dash-tab[data-state="active"] { background: var(--accent); color: var(--dc-strong); }
+  .dash-tab:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  @container dash (max-width: 559.98px) {
+    /* On a phone the filled box stays 24px tall and a thumb gets 40px. */
+    .dash-tabs-list { margin: -8px -4px; padding: 8px 4px; }
+    .dash-tab::before { content: ""; position: absolute; inset: -8px 0; }
   }
-  .dash-tab:focus-visible { border-radius: 4px; outline: 2px solid var(--brand); outline-offset: -2px; }
   .dash-tab-panel { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
   .dash-tab-panel[hidden] { display: none; }
   .dash-tab-panel:focus-visible { border-radius: 4px; outline: 2px solid var(--brand); outline-offset: 4px; }
@@ -1115,7 +1135,6 @@
     .dash-skel-end > .dash-skel + .dash-skel, .dash-skel-cell { display: none; }
     .dash-table-loading.is-fold .dash-skel-row { padding: 0; }
     .dash-table-loading.is-fold .dash-skel-line { display: flex; }
-    .dash-tab { padding: 2px 6px 9px; }
   }
   @container dash (min-width: 720px) {
     /* One or two tiles keep the width of three across. They do not stretch over half the page each. */

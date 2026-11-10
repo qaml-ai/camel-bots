@@ -52,13 +52,20 @@ describe("the page list", () => {
     expect(count(frame({ page: null }), /aria-current/g)).toBe(0);
   });
   it("lists every page as a real button", () => {
-    expect(count(frame(), /<button type="button" class="dash-nav-item/g)).toBe(4);
+    const out = frame();
+    expect(count(out, /<button [^>]*class="dash-nav-item dash-focus-in"/g)).toBe(4);
+    expect(count(out, /<button (?![^>]*type="button")/g)).toBe(0);
   });
   it("gives an admins' page the shield, named for people who can't see it", () => {
     const out = frame();
     expect(count(out, /dash-nav-shield/g)).toBe(1);
     expect(out).toContain('aria-label="Admins only"');
-    expect(out).toContain('title="Admins only"');
+  });
+  it("leaves the browser's own tips out, for the app's", () => {
+    const out = frame({ servers: SERVERS, server: "g2", onServer: () => {}, viewer: { name: "Illiana Reyes" }, onSignOut: () => {} });
+    expect(out).not.toContain("title=");
+    // Every page, the bot's name, the server button and Sign out can show one.
+    expect(count(out, /data-slot="tooltip-trigger"/g)).toBe(PAGES.length + 3);
   });
   it("says when a page is only in the draft", () => {
     expect(frame()).not.toContain("Not live yet");
@@ -70,6 +77,7 @@ describe("the server", () => {
   it("is a menu when there is more than one", () => {
     const out = frame({ servers: SERVERS, server: "g2", onServer: () => {} });
     expect(out).toContain('aria-haspopup="menu"');
+    expect(out).toContain('aria-expanded="false"'); // index.css reads this for the open look
     expect(out).toContain(">Board Game Cafe<");
     expect(out).not.toContain(">Dice Tower<"); // in the menu, which is closed
   });
