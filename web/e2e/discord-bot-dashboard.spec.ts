@@ -545,6 +545,8 @@ test("dark mode and keyboard: the controls reach focus and take Enter", async ({
   expect((await focusRing(cancel))[0]).toBe("solid");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  // Focus is back on the button that opened the window.
+  await expect(reset).toBeFocused();
   // "View as" opens from the keyboard, and Enter picks.
   const viewAs = page.getByRole("button", { name: "View as you, the owner", exact: true });
   await viewAs.focus();

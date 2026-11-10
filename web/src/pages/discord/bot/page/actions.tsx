@@ -51,15 +51,27 @@ function useAction(method: string) {
  *
  * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
  * and fill, and nothing in the window takes a press until the caller closes it.
+ *
+ * When it closes, focus goes back to what had it when the window opened (the button that asked), while that is still
+ * in the page. The dialog gives focus back to its own trigger, and this window has none.
  */
 export function ConfirmWindow({ title, text, hidden, action, cancel, close, tone, busy = false, onConfirm, onCancel }: {
   title: string; text?: string; hidden?: string; action: string; cancel: string; close: string; tone: "default" | "danger"; busy?: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
   const leave = () => { if (!busy) onCancel(); };
+  const opener = useRef<Element | null>(null);
   return <AlertDialog open onOpenChange={open => { if (!open) leave(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className="bg-black/70" />
-      <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
+      <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+        // Read before the dialog moves focus to Cancel (ours runs first).
+        onOpenAutoFocus={() => { opener.current = document.activeElement; }}
+        onCloseAutoFocus={event => {
+          const from = opener.current;
+          if (!(from instanceof HTMLElement) || from === document.body || !from.isConnected) return;
+          event.preventDefault();
+          from.focus();
+        }}>
         <AlertDialogPrimitive.Title className="dash-modal-title">{title}</AlertDialogPrimitive.Title>
         {text
           ? <AlertDialogPrimitive.Description className="dash-modal-text">{text}</AlertDialogPrimitive.Description>
