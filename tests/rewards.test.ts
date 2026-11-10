@@ -1,11 +1,11 @@
-import { after, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Rewards, rewardPerson, rewardTouch, REWARDS_SCAN_SQL, type RewardsOptions } from "../src/app/rewards.ts";
 import { createApi, type ApiConfig } from "../src/api/api.ts";
 import { ApiError } from "../src/api/http.ts";
 import { Referrals } from "../src/app/referrals.ts";
-import { DEFAULT_REWARDS, REWARDS } from "../src/shared/rewards.ts";
+import { DEFAULT_REWARDS, FREE_CREDIT_DAYS, REWARD_COPY, REWARDS } from "../src/shared/rewards.ts";
 import { eventChosen } from "../src/app/dispatcher.ts";
 import { person } from "../src/discord/api.ts";
 import type { MessageEvent } from "../src/types.ts";
@@ -24,6 +24,9 @@ const { pool } = await testDatabase();
 const db = pool();
 const camelRun = await fakeCamelRun();
 after(() => camelRun.close());
+// The fake validates grant expiry against Date.now(); these fixtures use a fixed program clock.
+beforeEach(() => { mock.method(Date, "now", () => START.getTime()); });
+afterEach(() => mock.restoreAll());
 const credits = new EndUserCredits({ db, camelRun: { url: camelRun.url, apiKey: camelRun.apiKey }, builderDailyUsd: 1, botDailyUsd: 1, triageDailyUsd: 1 });
 const DAY = 86_400_000, START = new Date("2026-11-10T12:00:00Z");
 let sequence = 0;
@@ -76,6 +79,34 @@ test("first round starts at the newest event, earns nothing, then an installed s
   assert.equal((await ledger()).length, 0);
   await f.use({ guild: server }); await f.service.round();
   assert.equal(balance(f.user), 60);
+});
+
+test("every reward kind grants a lot ending after the shared free-credit duration, leaving old credit alone", async () => {
+  const f = await fixture();
+  await credits.grant(f.user, { amount: microOfCredits(100), key: `reward:old:${f.user}` });
+  const maker = (await f.use({ guild: await guild() }))!;
+  await f.service.round();
+  await signup(maker); await bot(maker); await referral(maker, f.user);
+  await code(); await f.service.redeem(f.user, "CAMEL50");
+  await f.service.round();
+  const rows = await ledger();
+  assert.deepEqual([...new Set(rows.map(row => row.kind))].sort(), ["code", "friend_bot", "maker", "person", "server"]);
+  for (const row of rows) {
+    const lot = camelRun.endUser(row.user_id).lots.find(lot => lot.key === `reward:${row.key}`)!;
+    assert.equal(lot.amount, microOfCredits(row.credits));
+    assert.equal(lot.expiresAt, START.getTime() + FREE_CREDIT_DAYS * DAY);
+  }
+  assert.ok(!camelRun.endUser(f.user).lots.some(lot => lot.key === `reward:old:${f.user}`));
+});
+
+test("reward copy says how long the credits last, right after it names them", () => {
+  const link = "https://bots.example/free-credits";
+  const lasts = `They last ${FREE_CREDIT_DAYS} days.`;
+  assert.equal(REWARD_COPY.first(10, link), `**Your bots just earned you 10 free credits.** ${lasts} See every way to earn: ${link}`);
+  assert.equal(REWARD_COPY.weekly(20, link), `**Your bots earned you 20 more free credits this week.** ${lasts} See every way to earn: ${link}`);
+  assert.equal(REWARD_COPY.maker(50, link), `**Someone who used your bot just published their own.** You earned 50 free credits. ${lasts} See every way to earn: ${link}`);
+  assert.equal(REWARD_COPY.friend_bot(50, link, true), `**You published your first bot!** You and the friend who invited you each get 50 more free credits. ${lasts} See every way to earn: ${link}`);
+  assert.equal(REWARD_COPY.friend_bot(50, link, false), `**Your friend published their first bot.** You each get 50 more free credits. ${lasts} See every way to earn: ${link}`);
 });
 
 test("only successful visible use by a known person other than the owner counts, with an old enough account", async () => {
@@ -186,6 +217,7 @@ test("budget reservations include every kind; the next month pays oldest first w
   assert.ok(takeLimitHits().some(hit => hit.limit === "rewards_budget"));
   f.time(new Date("2026-12-02T12:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 60);
   assert.equal((await ledger()).find(row => row.kind === "server")?.month.toISOString().slice(0, 10), "2026-12-01");
+  assert.equal(camelRun.endUser(f.user).lots.find(lot => lot.key.startsWith("reward:server:"))?.expiresAt, Date.parse("2026-12-02T12:00:00Z") + FREE_CREDIT_DAYS * DAY);
   f.time(new Date("2027-01-02T12:00:00Z")); await f.service.round(); assert.equal(balance(f.user), 70);
 });
 
@@ -216,6 +248,7 @@ test("notices send the first paid reward, then a weekly sum, claim before sendin
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   // Two rounds at once: the DM may go before the other round has paid its reward, so its sum can be either. Only ever one DM.
   assert.equal(sent.length, 2); assert.match(sent[1], /(10|20) more free credits/);
+  assert.ok(sent.every(text => text.includes(`credits.** They last ${FREE_CREDIT_DAYS} days. See every way to earn:`)));
   await db.query("update users set notify_referrals=false where id=$1", [f.user]);
   await f.use(); await f.service.round(); assert.equal(sent.length, 2); assert.ok((await ledger()).every(row => row.notified_at));
   await db.query("update users set notify_referrals=true where id=$1", [f.user]);
@@ -552,6 +585,7 @@ test("maker and friend bonuses notify once at once without changing the weekly c
   f.time(new Date(START.getTime() + DAY));
   await Promise.all([f.service.round(), new Rewards(f.service.options).round()]);
   assert.equal(sent.length, 4); // initial person, maker, and one bonus per side
+  assert.ok(sent.every(({ text }) => text.includes(` They last ${FREE_CREDIT_DAYS} days. See every way to earn:`)));
   assert.equal((await db.query("select rewards_notified_at from users where id=$1", [f.user])).rows[0].rewards_notified_at.toISOString(), START.toISOString());
   assert.equal((await db.query("select rewards_notified_at from users where id=$1", [maker])).rows[0].rewards_notified_at, null);
   await f.service.round(); assert.equal(sent.length, 4);

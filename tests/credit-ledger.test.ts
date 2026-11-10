@@ -115,6 +115,23 @@ test("lots: the plan's credits that expire first, said with their date", async (
   assert.deepEqual(view.expiring, { credits: 300, at: new Date(expires).toISOString() });
 });
 
+test("a lot's expiry has no label when camelRun's reference is only the lot's key; other history keeps its own words", async () => {
+  const createdAt = Date.now();
+  const entries = [
+    { lot: "reward:person:1", reference: "reward:person:1", description: null },
+    { lot: "free-credits-2026-11:ana", reference: "free-credits-2026-11:ana", description: null },
+    { lot: "discord-plan:s1:2026-11-01", reference: "Plan credits expired", description: null },
+    { lot: "another:lot", reference: "Other expiry", description: null },
+  ].map(({ lot, ...words }, i) => ({ id: i + 1, createdAt, kind: "expiry", key: `expiry:${i}`, amount: -100_000, metadata: { lot }, ...words }));
+  const lotted = new CreditLedger({ db, credits: Object.assign(Object.create(credits), {
+    endUsers: { ledger: async () => ({ entries, next: null }) },
+  }) });
+  const view = await lotted.view("ana");
+  assert.deepEqual(view.history.rows.map(row => [row.kind, row.label]), [
+    ["expiry", null], ["expiry", null], ["expiry", "Plan credits expired"], ["expiry", "Other expiry"],
+  ]);
+});
+
 test("today's light view has the ledger's exact balance and free and paid pool amounts", async () => {
   const now = Date.now();
   const [full, today] = await Promise.all([ledger.view("ana", { now }), ledger.today("ana", now)]);

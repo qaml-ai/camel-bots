@@ -1337,7 +1337,6 @@
   "Invite friends and get your bots out there. Credits keep camel-builder and your bots going after the day's free AI.": "Invitez des amis et faites connaître vos bots. Les crédits prolongent l’utilisation de camel-builder et de vos bots après le quota quotidien gratuit d’IA.",
   "Publish your first bot to start earning.": "Publiez votre premier bot pour commencer à gagner des crédits.",
   "Publish my bot": "Publier mon bot",
-  "Free credits don't expire and have no cash value.": "Les crédits gratuits n’expirent pas et n’ont aucune valeur monétaire.",
   "Invite a friend": "Inviter un ami",
   "Copy just the link": "Copier uniquement le lien",
   "Get people using your bots": "Faire utiliser vos bots",
@@ -3240,5 +3239,9 @@
   "Took “Made with camelAI” off {value1}": "“Made with camelAI” retiré de {value1}",
   "Put “Made with camelAI” back on {value1}": "“Made with camelAI” remis sur {value1}",
   "Waiting for you to take “Made with camelAI” off": "En attente du retrait de “Made with camelAI”",
-  "Waiting for you to put “Made with camelAI” back": "En attente de la remise de “Made with camelAI”"
+  "Waiting for you to put “Made with camelAI” back": "En attente de la remise de “Made with camelAI”",
+  "Free credits last {value1} days and have no cash value.": "Les crédits gratuits durent {value1} jours et n’ont aucune valeur monétaire.",
+  "Free credits": "Crédits gratuits",
+  "{count} end {date}.": "{count} expirent le {date}.",
+  "They last {value1} days.": "Ils durent {value1} jours."
 }

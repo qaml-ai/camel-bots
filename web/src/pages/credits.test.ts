@@ -81,6 +81,16 @@ test("at today's pace the credits run out before the reset; out of them, the row
   expect(out).not.toContain("At today's pace");
 });
 
+test("the free-credit legend names only the credits ending on the earliest date", () => {
+  const html = render({ ...ledger, balance: ledger.balance! + 150, lots: [...ledger.lots!,
+    { credits: 100, expiresAt: "2026-12-10T00:00:00.000Z", plan: false },
+    { credits: 40, expiresAt: "2026-12-01T00:00:00.000Z", plan: false },
+    { credits: 10, expiresAt: "2026-12-01T00:00:00.000Z", plan: false },
+  ] });
+  for (const text of ["Free credits", "150", "50 end Dec 1.", "camelBot Plus", "Used after free AI. Ends Dec 1.", "Bought and earned", "Used last. Never expire."]) expect(html).toContain(text);
+  expect(html).not.toContain("150 end Dec 1.");
+});
+
 test("a camelRun without lots, an unread balance or day, and nothing yet: each says so", () => {
   const html = render({ ...ledger, balance: null, lots: null, expiring: null, today: null, spend: null, days: [], history: { rows: [], next: null } });
   for (const text of ["Your balance couldn't be read just now.", "Today's free AI couldn't be read just now.", "Nothing yet. Purchases, your plan's months, rewards and what you spend credits on show here."]) expect(html).toContain(text);

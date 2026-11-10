@@ -13,7 +13,7 @@ import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { tellPaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import { REFERRAL_COPY, REFERRAL_CREDITS } from "@shared/referral-copy";
-import { REWARDS } from "@shared/rewards";
+import { FREE_CREDIT_DAYS, REWARDS } from "@shared/rewards";
 import { useI18n } from "@/i18n";
 
 /**
@@ -63,7 +63,7 @@ export function FreeCreditsView({ rewards, referrals }: { rewards: Rewards | nul
       {earning ? <Earning rewards={earning} live={live} /> : null}
       {earning || invites ? <RedeemCode /> : null}
       <footer className="pt-1 text-xs text-muted-foreground">
-        {t(copy.footer)}{" "}
+        {copy.footer()}{" "}
         <a className="text-dc-link hover:underline" href={REFERRAL_TERMS_URL} target="_blank" rel="noreferrer">{t(copy.terms)}</a>
       </footer>
     </main>
@@ -230,7 +230,7 @@ function RedeemCode() {
         />
         <Button type="submit" variant="grey" disabled={!code.trim() || redeem.isPending}>{t(copy.code.button)}</Button>
       </form>
-      {redeem.data ? <p role="status" className="text-dc-green-text">{redeem.data.waiting ? t("That worked. We'll add your {count} credits soon.", { count: number(redeem.data.credits) }) : t("{count} credits added to your balance.", { count: number(redeem.data.credits) })}</p> : null}
+      {redeem.data ? <p role="status" className="text-dc-green-text">{redeem.data.waiting ? t("That worked. We'll add your {count} credits soon.", { count: number(redeem.data.credits) }) : `${t("{count} credits added to your balance.", { count: number(redeem.data.credits) })} ${t("They last {value1} days.", { value1: FREE_CREDIT_DAYS })}`}</p> : null}
       {redeem.error ? <p role="alert" className="text-dc-red-text">{t(refused ?? copy.code.failed)}</p> : null}
     </Way>
   );

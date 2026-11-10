@@ -1,4 +1,5 @@
 /** The referral program's words (docs/referrals.md), for the web app, /camel invite and the reward notices. */
+import { FREE_CREDIT_DAYS } from "./rewards.ts";
 export const REFERRAL_CREDITS = 100;
 export const REFERRAL_COPY = {
   closed: "Invites aren't open yet.",
@@ -20,15 +21,15 @@ export const REFERRAL_COPY = {
   existing: "You already have a camelBot account, so this invite can't add credits. Invites are for new accounts.",
   open: "Open camelBot", signIn: "Sign in with Discord",
   welcome: {
-    granted: (name: string, credits = REFERRAL_CREDITS) => `Welcome! ${name}'s invite added ${credits} credits to your balance.`,
+    granted: (name: string, credits = REFERRAL_CREDITS) => `Welcome! ${name}'s invite added ${credits} credits to your balance. They last ${FREE_CREDIT_DAYS} days.`,
     deferred: (name: string, credits = REFERRAL_CREDITS) => `Welcome! Your ${credits} credits from ${name}'s invite arrive next month.`,
     waiting: (name: string, credits = REFERRAL_CREDITS) => `Welcome! Your ${credits} credits from ${name}'s invite arrive next month.`,
   },
   description: `Invite friends: you both get ${REFERRAL_CREDITS} credits when they sign up`,
   discordIneligible: "Publish a bot first, then `/camel invite` gives you a link to invite friends.",
   discord: (url: string, _waiting: number, month: number) => `**Invite friends to camelBot**\nYour link: ${url}\nA friend who makes a new camelBot account with it gets ${REFERRAL_CREDITS} credits, and so do you. Up to 10 friends a month.\nEarned this month: ${month} of 10`,
-  reward: (friend: string, n: number, credits: number) => `**${friend} signed up with your link** — ${credits} credits added to your balance (${n}/10 this month).`,
-  tenth: (friend: string, date: string, credits: number) => `**${friend} signed up with your link** — ${credits} credits added. That's 10 this month, the most a month earns: friends who join with your link until ${date} still get their ${REFERRAL_CREDITS} credits, but you won't earn for them.`,
+  reward: (friend: string, n: number, credits: number) => `**${friend} signed up with your link** — ${credits} credits added to your balance (${n}/10 this month). They last ${FREE_CREDIT_DAYS} days.`,
+  tenth: (friend: string, date: string, credits: number) => `**${friend} signed up with your link** — ${credits} credits added. They last ${FREE_CREDIT_DAYS} days. That's 10 this month, the most a month earns: friends who join with your link until ${date} still get their ${REFERRAL_CREDITS} credits, but you won't earn for them.`,
   late: " (from last month)",
   /** After the words for a free day used up, in camelBot's DMs: /camel invite is Discord's. */
   dayUsed: `Or invite a friend with \`/camel invite\` and you both get ${REFERRAL_CREDITS} credits.`,
