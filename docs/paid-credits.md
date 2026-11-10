@@ -196,6 +196,10 @@ src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made
   (they name the bot by its id: camelRun refuses a key used again with other words, so a rename must not change
   them). The 30 days run from that start, or from when the spend's answer is recorded if later: a spend that got no
   answer and is asked again days later pays for 30 days from then. On frees its place in the plan.
+- **camel-builder** (`set_made_with`, an approved tool, src/api/builder.ts): the same for the bot's owner. Its card
+  shows the price `list_bots` gave (`madeWith.price`) and sends it as `expect`, so a changed price charges nothing and
+  needs a new card. Off is refused for a bot on Camel's app with no look (`needsLook`): its servers show camelBot's own
+  About me, line and all. A typed yes counts only in the card's direction (src/shared/card-answers.ts).
 - **Renewal**: a round every 5 minutes on the `credits:made-with` lease renews each switched-off bot 30 minutes before
   its period ends: nothing while the plan covers it (or has a free place, which it takes), else the next 30 days from
   the end of this one. Too few, and it's switched back on and its Settings say so. Only clicks and these renewals

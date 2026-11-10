@@ -199,3 +199,15 @@ describe("a finished run of steps in one line", () => {
 it("gives each call's words for the step it is on", () => {
   expect(stepWords(tool("bot__check", {}, "running"))).toMatchObject({ doing: "Testing your bot", done: "Tested your bot" });
 });
+
+
+it("names the made-with change from its result, with waiting, busy and failure words", () => {
+  const result = JSON.stringify({ bot: { id: "b0000000000000001", name: "mochi" } });
+  const args = { bot: "b0000000000000001", shown: false, credits: 100 };
+  expect(stepLabel(tool("bot__set_made_with", args, "done", result))).toBe("Took “Made with camelAI” off mochi");
+  expect(stepLabel(tool("bot__set_made_with", { ...args, shown: true }, "done", result))).toBe("Put “Made with camelAI” back on mochi");
+  expect(stepLabel(tool("bot__set_made_with", args, "running"))).toBe("Taking it off…");
+  expect(stepLabel(tool("bot__set_made_with", args, "error"))).toBe("Didn't take it off");
+  expect(stepLabel(tool("bot__set_made_with", args, "input_required"))).toBe("Waiting for you to take “Made with camelAI” off");
+  expect(stepLabel(tool("bot__set_made_with", { ...args, shown: true }, "input_required"))).toBe("Waiting for you to put “Made with camelAI” back");
+});

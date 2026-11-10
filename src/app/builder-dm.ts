@@ -35,9 +35,9 @@ import { createHash, randomBytes } from "node:crypto";
 import type pg from "pg";
 import { endUserCredit, type AgentInput } from "@camelai/run";
 import type { Snowflake } from "../types.ts";
-import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
+import { BUILDER, ButtonStyle, ComponentType, DiscordApiError, MAX_APPS_PER_OWNER, MAX_IMAGE_BYTES, MADE_WITH_LINE, PROFILE_LIMITS, checkFiles, checkYourDms, containsToken, dmReplyTo, dmsClosed, escapeMarkdown, imageType, isDmsClosed, MessageFlags, openDm, ResponseType, snowflakeTime, type BotDirectory, type BuilderVia, type DiscordRest, type DmChat, type RawAttachment, type RawInteraction, type RawMessage, type RawUser, type BotProfileView, type ServerStatus } from "../discord/index.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, dailyBuilderLimit, helloForm, led, resumeId, type Builder } from "../api/builder.ts";
-import { buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, buyRow, premiumRefused, withStoreLink, type PaidCredits } from "./credit-skus.ts";
 import { typedApproval } from "../shared/card-answers.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { attachedBlock } from "../shared/attached.ts";
@@ -155,12 +155,26 @@ const APPROVALS: Record<string, { verb: string; yes: string | ((name: string, ve
   delete_bot: { verb: "Delete", yes: name => `Delete ${name}`, no: "Keep it", danger: true },
   uninstall: { verb: "Remove", yes: "Remove it", no: "Keep it", danger: true },
   add_all_channels: { verb: "Add", yes: "Add to every channel", no: "Not now" },
+  set_made_with: { verb: "Take “Made with camelAI” off", yes: "Take it off", no: "Not now" },
   enable_server_members: { verb: "Turn on Server Members for", yes: "Turn it on", no: "Not now" },
   remove_app: { verb: "Remove the Discord app", yes: "Remove it", no: "Keep it", danger: true },
   // Its card's words are lookCard's.
   set_bot_profile: { verb: "Change the look of", yes: "Change it", no: "Not now" },
   set_app_pictures: { verb: "Change", yes: "Change it", no: "Not now" },
 };
+/** set_made_with's card, from its arguments: which way the line goes, and the charge the person approves (`credits`). */
+export function madeWithCard(args: { shown?: unknown; credits?: unknown }, name?: string) {
+  const on = args.shown === true;
+  const whose = name ? `@${name}` : "this bot";
+  return {
+    title: on ? `**Put “Made with camelAI” back on ${whose}?**` : `**Take “Made with camelAI” off ${whose}?**`,
+    detail: on ? `Its About me ends with “${MADE_WITH_LINE}” again. Credits already spent on it aren't refunded.`
+      : args.credits === 0 ? "This is free right now, with camelBot Plus or time you already paid for."
+      : `This takes ${MADE_WITH_OFF_CREDITS} credits now, then ${MADE_WITH_OFF_CREDITS} every ${MADE_WITH_OFF_DAYS} days while you have them. If they run out, the line comes back.`,
+    yes: on ? "Put it back" : "Take it off",
+  };
+}
+
 /** The most a look's picture or banner can be (PROFILE_LIMITS.imageBytes, MAX_IMAGE_BYTES). */
 const LOOK_BYTES = Math.max(PROFILE_LIMITS.imageBytes, MAX_IMAGE_BYTES);
 
@@ -304,6 +318,7 @@ export function builderToolStatus(name: string, args: unknown, botName?: string)
     case "versions": case "read_version_file": return "🗂 looking at versions";
     case "label_version": return "🏷 labelling a version";
     case "update_bot": case "switch_app": case "enable_message_content": case "enable_server_members": case "update_app_profile": return "⚙️ changing settings";
+    case "set_made_with": return given.shown === true ? `🏷 putting “Made with camelAI” back${bot ? ` on${bot}` : ""}` : `🏷 taking “Made with camelAI” off${bot}`;
     case "set_bot_profile": return `🖼 ${given.clear === true ? "removing" : "changing"}${bot ? `${bot}'s` : " its"} look`;
     case "set_app_pictures": {
       const { what, removes } = pictureWords(given);
@@ -932,11 +947,11 @@ export class BuilderDm {
     const hello = !!approval && helloForm(approval);
     // One about a bot they don't have is declined instead (camel-builder looks again), and the words go to it.
     if (!approval || (!hello && await this.options.builder.declineUnknownBot(user.id, approval))) return false;
-    const args = (approval.detail.arguments ?? {}) as { bot?: unknown };
+    const args = (approval.detail.arguments ?? {}) as { bot?: unknown; shown?: unknown };
     const name = typeof args.bot === "string"
       ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, user.id])).rows[0]?.name as string | undefined
       : undefined;
-    if (!typedApproval(text, hello ? "post_hello" : String(approval.detail.tool ?? ""), name ? [name] : [])) return false;
+    if (!typedApproval(text, hello ? "post_hello" : String(approval.detail.tool ?? ""), name ? [name] : [], args)) return false;
     const by = user.global_name || user.username;
     const outcome = hello ? "✅ Post it" : `✅ Approved by ${by}`;
     const card = await this.cardOf(user.id, approval.id);
@@ -1101,7 +1116,7 @@ export class BuilderDm {
     if (input.kind === "approval") {
       const tool = toolName(String(input.detail.tool ?? ""));
       const known = APPROVALS[tool];
-      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown; label?: unknown };
+      const args = (input.detail.arguments ?? {}) as { bot?: unknown; app?: unknown; version?: unknown; summary?: unknown; channel?: unknown; label?: unknown; shown?: unknown; credits?: unknown };
       const name = typeof args.bot === "string"
         ? (await this.options.db.query("select d.name from app_bots b join discord_bots d using (bot) where b.bot = $1 and b.owner = $2", [args.bot, owner])).rows[0]?.name as string | undefined
         : undefined;
@@ -1118,12 +1133,14 @@ export class BuilderDm {
       // set_app_pictures: whose look (the bot's, else its app's), and what of it.
       const pictures = tool === "set_app_pictures" ? pictureWords(args as { avatar?: unknown; banner?: unknown }) : null;
       const whose = name ? `@${name}` : app ? (app.bot ? `@${app.bot}` : app.name) : "this bot";
+      const madeWith = tool === "set_made_with" ? madeWithCard(args, name) : null;
       const lines = [
-        look ? look.title
+        madeWith ? madeWith.title : look ? look.title
           : tool === "remove_app" ? `**${known!.verb} ${app ? app.name : "this app"} from camel bots?**`
           : tool === "add_all_channels" ? `**Add ${name ? `@${name}` : "this bot"} to every channel of a server?**`
           : pictures ? `**${pictures.removes ? "Remove" : "Change"} ${whose}'s ${pictures.what} in Discord?**`
           : known ? `**${known.verb} ${name ? `@${name}` : "this bot"}${tool === "rollback_bot" && args.version ? ` to version ${args.version}` : ""}?**` : `**Allow ${tool || "this"} to run?**`,
+        ...(madeWith ? [`-# ${madeWith.detail}`] : []),
         ...(look?.lines ?? []),
         ...(pictures ? [`-# Everyone sees the change on Discord, in every server ${whose} is in.`] : []),
         ...(tool === "publish_bot" && typeof args.version === "number" ? [`-# Version ${args.version} again`] : []),
@@ -1138,7 +1155,7 @@ export class BuilderDm {
       return {
         content: lines.join("\n"),
         components: [row([
-          button(look?.yes ?? (pictures?.removes ? "Remove it" : typeof known?.yes === "function" ? known.yes(name ?? "this bot", typeof args.version === "number" ? args.version : undefined) : known?.yes ?? "Allow"), known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
+          button(madeWith?.yes ?? look?.yes ?? (pictures?.removes ? "Remove it" : typeof known?.yes === "function" ? known.yes(name ?? "this bot", typeof args.version === "number" ? args.version : undefined) : known?.yes ?? "Allow"), known?.danger ? ButtonStyle.danger : ButtonStyle.success, { customId: `cb:a:${id}:y` }),
           button(look?.no ?? (pictures?.removes ? "Keep it" : known?.no ?? "Not now"), ButtonStyle.secondary, { customId: `cb:a:${id}:n` }),
         ])],
         // For its status line once it's approved (callStatus).

@@ -213,6 +213,22 @@ export function approvalWords(tool: string, args: Record<string, unknown>, bot: 
         failed: translateText("Didn't add it"),
       };
     }
+    case "set_made_with": {
+      const on = args.shown === true;
+      return {
+        title: on ? translateText("Put “Made with camelAI” back on {value1}?", { value1: name }) : translateText("Take “Made with camelAI” off {value1}?", { value1: name }),
+        detail: on ? translateText("Its About me ends with “Made with camelAI · bots.camelai.com” again. Credits already spent on it aren't refunded.")
+          : args.credits === 0 ? translateText("This is free right now, with camelBot Plus or time you already paid for.")
+          : translateText("This takes 100 credits now, then 100 every 30 days while you have them. If they run out, the line comes back."),
+        confirm: on ? translateText("Put it back") : translateText("Take it off"),
+        tone: "blurple",
+        cancel: translateText("Not now"),
+        busy: on ? translateText("Putting it back…") : translateText("Taking it off…"),
+        done: on ? translateText("You put “Made with camelAI” back on {value1}", { value1: name }) : translateText("You took “Made with camelAI” off {value1}", { value1: name }),
+        declined: on ? translateText("Left {value1} without “Made with camelAI”", { value1: name }) : translateText("Kept “Made with camelAI” on {value1}", { value1: name }),
+        failed: on ? translateText("Didn't put it back") : translateText("Didn't take it off"),
+      };
+    }
     case "enable_server_members": {
       // The app by its name: the result's, once it ran.
       const app = (result?.app as { name?: unknown } | undefined)?.name;

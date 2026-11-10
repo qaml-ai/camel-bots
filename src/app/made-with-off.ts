@@ -282,6 +282,12 @@ export class MadeWithOff {
 
   /** A bot's line as its Settings show it. Reads its owner's wallet (at most VIEW_WALLET_MS; else what was last read). */
   async view(owner: string, bot: string): Promise<MadeWithView> {
+    return (await this.views(owner, [bot])).get(bot)!;
+  }
+
+  /** Several bots' views, sharing one bounded wallet read and the count of plan places. */
+  async views(owner: string, bots: readonly string[]): Promise<Map<string, MadeWithView>> {
+    if (!bots.length) return new Map();
     let plan: boolean;
     try {
       plan = (await Promise.race([
@@ -292,8 +298,12 @@ export class MadeWithOff {
       console.error(JSON.stringify({ type: "made_with_wallet_failed", owner, error: (error as Error).message }));
       plan = (await this.#db.query<{ plan: boolean }>("select plan from made_with_owners where owner = $1", [owner])).rows[0]?.plan === true;
     }
-    const row = await this.#row(bot);
-    return { ...viewOf(plan, row, plan ? await this.#placesTaken(this.#db, owner) : 0), storeUrl: this.#store };
+    const { rows } = await this.#db.query<OffRow & { bot: string }>(`
+      select bot, off, paid_through, short_at, plan_at, coalesce(renewing_from > now() - make_interval(secs => $2), false) as spending
+      from made_with_off where bot = any($1)`, [bots, SPEND_UNDER_WAY_MS / 1000]);
+    const byBot = new Map(rows.map(row => [row.bot, row]));
+    const taken = plan ? await this.#placesTaken(this.#db, owner) : 0;
+    return new Map(bots.map(bot => [bot, { ...viewOf(plan, byBot.get(bot) ?? null, taken), storeUrl: this.#store }]));
   }
 
   /**

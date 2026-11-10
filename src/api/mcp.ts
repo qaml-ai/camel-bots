@@ -8,7 +8,7 @@ import { resumeId } from "../app/builder-dm.ts";
 import { REFUSAL_MESSAGE, providerRefusal } from "../app/refusal.ts";
 import { MAX_MESSAGE, TURN_LIMIT_REPLY, builderDayUsed, choiceForm, led, type Builder } from "./builder.ts";
 import { creditRefused, creditStopped, refusedAtStart } from "../app/credits.ts";
-import { storeUrl, type PaidCredits } from "../app/credit-skus.ts";
+import { MADE_WITH_OFF_CREDITS, MADE_WITH_OFF_DAYS, storeUrl, type PaidCredits } from "../app/credit-skus.ts";
 import { maskSecrets, secretsHiddenNotice } from "../shared/secrets.ts";
 import { ownWords, releaseTeamMessages, type TeamMessage } from "./team-messages.ts";
 import type { Bots } from "./bots.ts";
@@ -347,8 +347,15 @@ export function createMcp(config: McpConfig): (request: Request) => Promise<Resp
       const bot = typeof detail.arguments?.bot === "string" ? (await bots.list(owner.id)).find(entry => entry.id === detail.arguments.bot) : undefined;
       const named = bot ? `@${bot.name}` : "a bot";
       if (tool === "publish_bot") return { kind: "approval", action: "publish", bot: bot?.name ?? null, message: `camel-builder asks to publish ${named}. If the person wants it live, call publish_bot.` };
+      const page = `That is confirmed on the bot's page: ${bot ? `${origin}/bots/${bot.id}` : origin}.`;
+      // set_made_with: which way, and the charge its card shows (src/api/builder.ts).
+      if (tool === "set_made_with") {
+        const on = detail.arguments?.shown === true;
+        const charge = on ? "" : detail.arguments?.credits === 0 ? ", free right now" : `, for ${MADE_WITH_OFF_CREDITS} credits now and ${MADE_WITH_OFF_CREDITS} every ${MADE_WITH_OFF_DAYS} days`;
+        return { kind: "approval", action: on ? "put back Made with camelAI" : "take off Made with camelAI", bot: bot?.name ?? null, message: `camel-builder asks to ${on ? "put “Made with camelAI” back on" : "take “Made with camelAI” off"} ${named}${charge}. ${page}` };
+      }
       const verb = ({ rollback_bot: "roll back", delete_bot: "delete", uninstall: "remove from a channel", add_all_channels: "add to every channel of a server" } as Record<string, string>)[tool] ?? tool;
-      return { kind: "approval", action: verb, bot: bot?.name ?? null, message: `camel-builder asks to ${verb} ${named}. That is confirmed on the bot's page: ${bot ? `${origin}/bots/${bot.id}` : origin}.` };
+      return { kind: "approval", action: verb, bot: bot?.name ?? null, message: `camel-builder asks to ${verb} ${named}. ${page}` };
     }
     if (input.kind === "question") {
       const questions = (detail.questions ?? []) as Array<{ question: string; options?: Array<{ label: string }>; allowOther?: boolean }>;

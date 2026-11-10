@@ -95,9 +95,10 @@ export const builderInstructions = (web: boolean, twitch = true, templates = tru
  */
 export const MADE_WITH_FIXED = `"${MADE_WITH_LINE}" (always)`;
 if (!BUILDER_INSTRUCTIONS.includes(MADE_WITH_FIXED)) throw new Error("docs/builder.md no longer says the made-with line is always there");
-export const MADE_WITH_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
-/** A prompt's or guide's text, saying how the made-with line comes off while paid credits are on. */
-export const withMadeWithSwitch = (text: string, on: boolean) => on ? text.replaceAll(MADE_WITH_FIXED, `"${MADE_WITH_LINE}" ${MADE_WITH_SWITCH}`) : text;
+export const MADE_WITH_SWITCH = `(its owner can take it off a bot: call set_made_with when they ask, with list_bots' madeWith.price; its card shows the charge and is their approval. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and the line comes back when they run out; camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots. The switch "Show 'Made with camelAI'" under the About me in the bot's Settings on the website does the same at once, with no confirm step)`;
+export const MADE_WITH_WORKER_SWITCH = `(its owner can take it off a bot: the switch "Show 'Made with camelAI'" near the About me in the bot's Settings on the website. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough, and camelBot Plus makes it free on up to ${MADE_WITH_PLAN_BOTS} of their bots)`;
+/** A prompt's or guide's text: only the person's builder can offer the approved tool. */
+export const withMadeWithSwitch = (text: string, on: boolean, audience: "builder" | "worker") => on ? text.replaceAll(MADE_WITH_FIXED, `"${MADE_WITH_LINE}" ${audience === "builder" ? MADE_WITH_SWITCH : MADE_WITH_WORKER_SWITCH}`) : text;
 /** BUILDER_WEB as a switch: on (the default) unless `off`; an error for anything else. */
 export function builderWeb(value: string | undefined): boolean {
   if (!value || value === "on") return true;
@@ -539,7 +540,7 @@ type BuilderDefinition = DefinitionInput & { humanInput: { expiresInSeconds: num
  * The tools a person approves before each call, in the chat's approval card (camelRun asks them, and calls again with
  * their approval in the identity token): what can't be undone.
  */
-const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "update_templates", "undo_template_update", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
+const APPROVED_TOOLS = ["publish_bot", "rollback_bot", "update_templates", "undo_template_update", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "set_made_with", "remove_app", "set_bot_profile", "set_app_pictures"] as const;
 /**
  * draw_picture: what it draws (a JPEG: a picture at medium quality, about 200 KB and 1.3¢; a banner at low, as Discord
  * shows one at about 600×240, where medium comes within 50 KB of a look's 700 KB; low comes out smaller, and camelRun
@@ -904,7 +905,7 @@ export class Builder {
       description: "Builds and looks after a person's camel-bots Discord bots, all in one conversation",
       // Paid credits on: what it says of free AI and credits follows (creditsNote), so it never promises free AI it can't give;
       // and a bot's made-with line can be taken off (withMadeWithSwitch).
-      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
+      systemPrompt: [withMadeWithSwitch(this.config.prompt === "lean" ? leanBuilderInstructions(templates) : builderInstructions(web, this.config.twitch === true, templates), this.config.madeWithOff === true, "builder"), ...(this.config.paidCredits ? [`\n${creditsNote(this.config.paidCredits.applicationId, this.freeAmounts(), this.config.referrals === true, this.config.creators === true)}\n`] : [])].join(""),
       // The open bot's draft is a volume mounted at /bot, which it works on with the runtime's file tools.
       fileTools: true,
       // It asks the person (which bot?) with ask_user; its tools may ask too. A new message closes what is asked. It
@@ -925,7 +926,7 @@ export class Builder {
         audience: builderAudience(await this.tenantId(), this.config.publicUrl),
         // The person approves these before each call: camelRun shows them the real call, then calls again with their
         // approval (a remote server's own needsApproval is not enough for camelRun).
-        approval: { tools: Object.fromEntries(APPROVED_TOOLS.filter(name => templates || (name !== "update_templates" && name !== "undo_template_update")).map(name => [name, "always" as const])) },
+        approval: { tools: Object.fromEntries(APPROVED_TOOLS.filter(name => (templates || (name !== "update_templates" && name !== "undo_template_update")) && (name !== "set_made_with" || this.config.madeWithOff === true)).map(name => [name, "always" as const])) },
       }],
       // A new revision reaches the live builders at once. The key is this environment's (definitionKey) and the body
       // names only this app's tools, so an upsert never points another environment's builders here.
@@ -2954,6 +2955,45 @@ export class Builder {
     const { bots, db } = this.config;
     const bot = schema.String({ description: "Which bot: its name (with or without @) or its id" });
     const botId = schema.String({ description: "The bot's id (list_bots), like b1f2e3d4c5b6a7980" });
+    const madeWithPriceChanged = (price: number) => new Error(`Taking the line off now costs ${price} credits. Nothing was charged or changed. Call set_made_with again with credits: ${price} so the person gets a new approval card.`);
+    const madeWithTools: Record<string, Tool> = this.config.madeWithOff === true ? {
+      set_made_with: tool({
+        description: `Take “Made with camelAI” off one of the person's own bots, or put it back. Pass the bot's id (list_bots), never its name, and credits from list_bots' madeWith.price when shown is false. The person approves it in a card showing the charge: call it when they ask rather than sending them to the website; don't call it again after a decline. It costs ${MADE_WITH_OFF_CREDITS} credits every ${MADE_WITH_OFF_DAYS} days, renewed from their credits while there are enough; when they run out the line comes back. Free on up to ${MADE_WITH_PLAN_BOTS} bots with camelBot Plus. Putting it back refunds nothing.`,
+        input: schema.Object({
+          bot: botId,
+          shown: schema.Boolean({ description: "True puts the line back; false takes it off" }),
+          credits: schema.Optional(schema.Union([schema.Literal(0), schema.Literal(MADE_WITH_OFF_CREDITS)], { description: "Required when shown is false: madeWith.price from list_bots. Ignored when shown is true" })),
+        }),
+        needsApproval: true,
+        execute: async (args, context) => {
+          const caller = await this.approvedCaller(context.identity);
+          await this.notFromManager(context.identity, "change its Made with camelAI line");
+          return this.once(context, caller, "set_made_with", async () => {
+            const found = await this.botById(caller.owner, args.bot);
+            await this.ownerOnly(caller.owner, found, "change its Made with camelAI line, since taking it off uses the owner's credits");
+            if (!args.shown) {
+              if (args.credits === undefined) throw new Error("Pass credits from list_bots' madeWith.price so the approval card shows the charge");
+              const listed = await bots.get(caller.owner, found.id);
+              if (!listed.app && !await bots.profiles.get(found.id)) throw new Error(`${found.name} has no look of its own yet: its servers show camelBot's About me, which keeps the line. Give it a look first (set_bot_profile), then call set_made_with again.`);
+              // A newly discovered Plus plan can make setMadeWith free at once. Check the card's price first;
+              // setMadeWith's expect still checks it under the payment lock if it changes after this read.
+              const view = (await bots.madeWithViews(caller.owner, [found.id])).get(found.id)!;
+              if (args.credits !== view.price) throw madeWithPriceChanged(view.price);
+            }
+            try { await bots.setMadeWith(caller.owner, found.id, args.shown, args.shown ? undefined : args.credits); }
+            catch (error) {
+              if (error instanceof ApiError && error.code === "price_changed") {
+                const view = (await bots.madeWithViews(caller.owner, [found.id])).get(found.id)!;
+                throw madeWithPriceChanged(view.price);
+              }
+              throw error;
+            }
+            return { bot: found, shown: args.shown };
+            // The line as it is now, for the model to say (paid until, the plan); a failed read doesn't fail what was done.
+          }, async kept => ({ bot: kept.bot, madeWith: await bots.madeWithViews(caller.owner, [kept.bot.id]).then(views => views.get(kept.bot.id)).catch(() => undefined) }));
+        },
+      }),
+    } : {};
     // BUILDER_TEMPLATES: the catalog as it is when the tools are made (templates/catalog/*.json, without the ones marked
     // "offered": false), in use_template's description, which stays whole however long the conversation (a summary never
     // takes tool definitions).
@@ -3050,19 +3090,27 @@ export class Builder {
         },
       }),
       list_bots: tool({
-        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot. Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
+        description: `The person's bots, the latest changed first (${MAX_BOTS} at most): each one's id and name (its @name), emoji, status, released version, whether the saved code changed since, its own Discord app, its channels, its secrets' names (ctx.secrets), and whether it is the one open at /bot.${this.config.madeWithOff === true ? " Owned bots include madeWith (shown, why, until, price, plan); needsLook means give it a look with set_bot_profile before taking the line off." : ""} Then the bots deleted in the last 2 days (deleted): who deleted each and when`,
         input: schema.Object({}),
         execute: async (_args, context) => {
           const { owner, agent } = await this.caller(context.identity);
           const [listed, open, deleted] = await Promise.all([bots.list(owner), this.mounted(owner, agent), this.deleted(owner)]);
-          // A collaborator sees no secrets' names (src/api/sharing.ts).
-          const secrets = await bots.secretNames(listed.slice(0, MAX_BOTS).filter(entry => entry.sharing?.role !== "collaborator").map(entry => entry.id));
+          // A collaborator sees neither secrets' names nor the owner's made-with prices (src/api/sharing.ts).
+          const owned = listed.slice(0, MAX_BOTS).filter(entry => entry.sharing?.role !== "collaborator");
+          const [secrets, madeWith, needsLook] = await Promise.all([
+            bots.secretNames(owned.map(entry => entry.id)),
+            this.config.madeWithOff === true ? bots.madeWithViews(owner, owned.map(entry => entry.id)).catch(() => null) : null,
+            // A bot on Camel's app without a look: its servers show camelBot's About me, line and all (set_made_with).
+            this.config.madeWithOff === true ? db.query<{ bot: string }>("select bot from bot_profiles where bot = any($1)", [owned.filter(entry => !entry.app).map(entry => entry.id)])
+              .then(({ rows }) => { const looks = new Set(rows.map(row => row.bot)); return new Set(owned.filter(entry => !entry.app && !looks.has(entry.id)).map(entry => entry.id)); }).catch(() => null) : null,
+          ]);
           return {
             bots: listed.slice(0, MAX_BOTS).map(entry => ({
               id: entry.id, name: entry.name, emoji: entry.avatarEmoji, status: entry.status, releasedVersion: entry.releasedVersion, draftChanged: entry.draftChanged,
               app: entry.app && { id: entry.app.id, name: entry.app.name, status: entry.app.status, messages: entry.app.messages, ...(entry.app.problem ? { problem: entry.app.problem } : {}) },
               channels: entry.bindings.slice(0, MAX_CHANNELS).map(channelOf), ...(entry.bindings.length > MAX_CHANNELS ? { moreChannels: entry.bindings.length - MAX_CHANNELS } : {}),
               ...notAddedOf(entry),
+              ...(madeWith?.has(entry.id) ? { madeWith: { ...madeWith.get(entry.id), ...(needsLook?.has(entry.id) ? { needsLook: true } : {}) } } : {}),
               ...(secrets.has(entry.id) ? { secrets: secrets.get(entry.id) } : {}),
               open: typeof open === "object" && entry.id === open.id,
               // A shared bot (src/api/sharing.ts): its manager agent writes its code (open_bot says how to send it a change).
@@ -3111,7 +3159,7 @@ export class Builder {
           const actor = await this.actor(context.identity);
           const worker = actor.bot;
           await this.sdkRead(actor);
-          return { content: [{ type: "text", text: withMadeWithSwitch(readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder", templates), this.config.madeWithOff === true) }] };
+          return { content: [{ type: "text", text: withMadeWithSwitch(readGuide(args.topic.trim().toLowerCase(), worker ? "worker" : "builder", templates), this.config.madeWithOff === true, worker ? "worker" : "builder") }] };
         },
       }),
       ...useTemplate,
@@ -3518,7 +3566,7 @@ export class Builder {
         execute: async (args, context) => this.drawPicture(await this.caller(context.identity), args, context),
       }),
       set_bot_profile: tool({
-        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}${this.config.madeWithOff ? ", unless its owner took it off in the bot's Settings" : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
+        description: `Give a bot on the camel app its own look in its Discord servers: \`displayName\`, \`bio\` (it fits ${ABOUT_ME_MAX.camelApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.bioTest ? ` (in 1 in 5 servers, a test, "${BIO_TEST_LINE}" instead)` : ""}${this.config.madeWithOff ? ", unless its owner took it off (set_made_with)" : ""}: never write that line; too long, shorten it and show the person), and a picture (\`avatar\`) and \`banner\` from files: a PNG, JPEG or GIF under /workspace (the person's attachments, or one you drew with draw_picture) or /bot, 700 KB at most; "none" removes one; \`clear\` removes the whole profile. All camel bots in a server share one look there: a server shows the look of the first bot added there with a profile (no other choice); \`servers\` says who each server shows and whether Discord took it (it applies within seconds; list_installs shows it later). The person approves it in a card that shows this call; don't call it again after a decline. Takes the bot's id (list_bots). Under its own app, set_app_pictures, update_app_profile and update_bot change its look instead.`,
         input: schema.Object({
           bot: botId,
           displayName: schema.Optional(schema.String({ description: "Its name in its servers (32 characters at most; not a well-known bot's or Discord's own); \"\" for its own name" })),
@@ -3787,8 +3835,9 @@ export class Builder {
           }, async kept => kept);
         },
       }),
+      ...madeWithTools,
       update_app_profile: tool({
-        description: `Change what Discord shows for a bot's own Discord app (or \`app\`'s): its About me (\`description\`: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.madeWithOff ? ", unless its owner took it off in the bot's Settings" : ""}: never write that line; too long, shorten it and show the person) and its presence: \`status\` (online, idle, dnd, invisible), \`activity\` (its text, 128 at most, empty to clear), \`activityType\` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and \`url\` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot; its picture and banner: set_app_pictures.`,
+        description: `Change what Discord shows for a bot's own Discord app (or \`app\`'s): its About me (\`description\`: it fits ${ABOUT_ME_MAX.ownApp} characters, plus "${MADE_WITH_LINE}", which Camel adds at the end of every bot's About me${this.config.madeWithOff ? ", unless its owner took it off (set_made_with)" : ""}: never write that line; too long, shorten it and show the person) and its presence: \`status\` (online, idle, dnd, invisible), \`activity\` (its text, 128 at most, empty to clear), \`activityType\` (custom: a custom status, the default; playing, streaming, listening, watching, competing) and \`url\` (streaming only, and needed for it: https; Discord shows the stream only for twitch.tv and youtube.com). Its name: update_bot; its picture and banner: set_app_pictures.`,
         input: schema.Object({
           bot: schema.Optional(bot),
           app: schema.Optional(schema.String({ description: "The app's id (list_apps)" })),

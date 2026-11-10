@@ -158,6 +158,13 @@ export const STEPS: Record<string, Step> = {
   request_client_secret: asks("Asking for a client secret", "Asking for a client secret", "Got the client secret", "Didn't get a client secret"),
   switch_app: same("Switching its Discord app", "Switched its Discord app"),
   enable_message_content: same("Turning on Message Content", "Turned on Message Content"),
+  set_made_with: (args, part) => {
+    const result = (part.result?.data ?? safeJson(part.result?.text)) as { bot?: { name?: string } } | undefined;
+    const name = result?.bot?.name ?? botOf(args) ?? translateText("the bot");
+    return args.shown === true
+      ? asks(translateText("Waiting for you to put “Made with camelAI” back"), translateText("Putting it back…"), translateText("Put “Made with camelAI” back on {value1}", { value1: name }), translateText("Didn't put it back"))
+      : asks(translateText("Waiting for you to take “Made with camelAI” off"), translateText("Taking it off…"), translateText("Took “Made with camelAI” off {value1}", { value1: name }), translateText("Didn't take it off"));
+  },
   enable_server_members: asks("Waiting for you to turn on Server Members", "Turning on Server Members", "Turned on Server Members", "Didn't turn on Server Members"),
   update_app_profile: same("Changing its profile", "Changed its profile"),
   set_app_pictures: (args) => {
