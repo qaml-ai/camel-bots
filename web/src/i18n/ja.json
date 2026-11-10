@@ -3116,7 +3116,7 @@
   "{name}'s link is on": "{name}のリンクは有効です",
   "{name}'s link is off": "{name}のリンクは無効です",
   "Link replaced. The old one doesn't work anymore.": "リンクを置き換えました。古いリンクはもう使えません。",
-  "give {name} per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "各サーバーがそれぞれのデータを保存できるように、{name}にサーバーごとのストレージを用意してください。誰でも追加に使えるリンクがほしいです。",
+  "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "各サーバーがそれぞれのデータを保存できるように、サーバーごとのストレージを用意してください。誰でも追加に使えるリンクがほしいです。",
   "Anyone can add {name}": "誰でも{name}を追加できます",
   "Once {name} is live, you can get a link anyone can post.": "{name}が稼働したら、誰でも投稿できるリンクを取得できます。",
   "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.": "Discordやほかのボットと同じ名前です。誰でも投稿できるリンクを取得するには、{name}の名前を変えてください。",

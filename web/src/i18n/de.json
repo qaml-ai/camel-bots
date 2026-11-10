@@ -3116,7 +3116,7 @@
   "{name}'s link is on": "Der Link von {name} ist eingeschaltet",
   "{name}'s link is off": "Der Link von {name} ist ausgeschaltet",
   "Link replaced. The old one doesn't work anymore.": "Link ersetzt. Der alte funktioniert nicht mehr.",
-  "give {name} per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "gib {name} Speicher pro Server, damit jeder Server seine eigenen Daten behält. Ich möchte einen Link, über den jeder den Bot hinzufügen kann.",
+  "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "gib ihm Speicher pro Server, damit jeder Server seine eigenen Daten behält. Ich möchte einen Link, über den jeder den Bot hinzufügen kann.",
   "Anyone can add {name}": "Jeder kann {name} hinzufügen",
   "Once {name} is live, you can get a link anyone can post.": "Sobald {name} live ist, kannst du einen Link bekommen, den jeder posten kann.",
   "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.": "Sein Name ist der von Discord oder einem anderen Bot. Benenne {name} um, um einen Link zu bekommen, den jeder posten kann.",
