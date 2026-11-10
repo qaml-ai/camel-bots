@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Auth } from "../src/api/auth.ts";
 import { Bots } from "../src/api/bots.ts";
 import { PageRoutes } from "../src/api/page-routes.ts";
@@ -67,6 +67,108 @@ test("page lists share the user-name lookup map across dynamic titles", async ()
   assert.equal(listed.length, 2);
   assert.deepEqual(listed.map(page => page.title), ["@Ana", "@Ana"]);
   assert.equal(lookups, 1);
+});
+
+/** The page routes over a bot whose page calls answer `next.outcome`: its owner's preview, where `as` narrows the rights. */
+function answeringRoutes() {
+  const manifest = { ui: {
+    data: { closed: { access: "member", input: { type: "object" } }, people: { access: "member", input: { type: "object" } } },
+    methods: { gate: { access: "member", input: { type: "object" } } },
+  } } as any;
+  const next: { outcome: unknown } = { outcome: null };
+  const events: any[] = [];
+  const bots = {
+    setPageAuthorizer() {}, owned: async () => {}, worked: async () => {},
+    pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages: [], config: {}, guild: { id: "100000000000000001", name: "Test" } }),
+    pageRevision: async () => ({ generation: 0, savedHash: null }),
+    runPage: async (_bot: string, _user: string, _build: unknown, event: any) => { events.push(event); return next.outcome; },
+    pageMember: async () => null,
+  };
+  const routes = new PageRoutes(bots as any, {} as any);
+  const session = { id: "raw-session", user: { id: "300000000000000001", name: "Owner", avatarUrl: null } };
+  let calls = 0;
+  const scope = (as?: "admin" | "member") => ({ guild: null, preview: true, version: 1, ...(as ? { as } : {}) });
+  /** What a pressed button gets: the thrown error's status, code and message. */
+  const press = async (as?: "admin" | "member") => {
+    try { await routes.call(session, "bot", { ...scope(as), id: `refusal-call-${++calls}`, method: "gate", args: {} }); }
+    catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      return { status: error.status, code: error.code, message: error.message };
+    }
+    return null;
+  };
+  /** What one data fetch gets. */
+  const fetch = async (as?: "admin" | "member", name = "closed", args: Record<string, unknown> = {}) =>
+    (await routes.data(session, "bot", { ...scope(as), fetches: [{ name, args }] }))[0];
+  return { next, events, press, fetch };
+}
+/** Every line the server logs while `work` runs. */
+async function logged(t: TestContext, work: () => Promise<void>) {
+  const lines: string[] = [];
+  const spies = (["log", "info", "warn", "error", "debug"] as const).map(level => t.mock.method(console, level, (...said: unknown[]) => { lines.push(said.map(String).join(" ")); }));
+  try { await work(); }
+  finally { for (const spy of spies) spy.mock.restore(); }
+  return lines;
+}
+const GENERAL = "Couldn't load this. Try again";
+
+test("a refusal (call.refuse) reaches the owner, an admin and a member as the bot's words: 400 refused, for a method and for a data fetch", async () => {
+  const { next, press, fetch } = answeringRoutes();
+  const words = "You need Ban Members";
+  next.outcome = { ok: false, reason: "refused", error: words, wallMs: 1, logs: [] };
+  for (const as of [undefined, "admin", "member"] as const) {
+    assert.deepEqual(await press(as), { status: 400, code: "refused", message: words }, `a method, as ${as ?? "owner"}`);
+    assert.deepEqual(await fetch(as), { ok: false, error: { status: 400, code: "refused", message: words } }, `a data fetch, as ${as ?? "owner"}`);
+  }
+});
+
+test("a crash beside it is still the owner's alone: a member and an admin get the general line, whatever the bot's text says", async () => {
+  const { next, press, fetch } = answeringRoutes();
+  for (const text of ["SECRET-ROW-17 is not a row\n    at run (bot.js:3:9)", "refused\nYou need Ban Members", "call.refuse: You need Ban Members"]) {
+    next.outcome = { ok: false, reason: "code", error: text, wallMs: 1, logs: [] };
+    assert.deepEqual(await press(), { status: 400, code: "code", message: text });
+    assert.deepEqual(await fetch(), { ok: false, error: { status: 400, code: "code", message: text } });
+    for (const as of ["admin", "member"] as const) {
+      assert.deepEqual(await press(as), { status: 400, code: "code", message: GENERAL }, `a method, as ${as}`);
+      assert.deepEqual(await fetch(as), { ok: false, error: { status: 400, code: "code", message: GENERAL } }, `a data fetch, as ${as}`);
+    }
+  }
+});
+
+test("the words are cleaned once more where they leave, and refused without words is a failure like any other", async () => {
+  const { next, press, fetch } = answeringRoutes();
+  // Not what a host answers (it cleans first): the route does not count on that.
+  const override = String.fromCodePoint(0x202e), bell = String.fromCodePoint(7);
+  next.outcome = { ok: false, reason: "refused", error: `  ${override}Not${bell}\nyet ${"x".repeat(400)}`, wallMs: 1, logs: [] };
+  const expected = `Not yet ${"x".repeat(191)}…`;
+  assert.equal([...expected].length, 200);
+  assert.deepEqual(await press("member"), { status: 400, code: "refused", message: expected });
+  assert.deepEqual(await fetch("member"), { ok: false, error: { status: 400, code: "refused", message: expected } });
+  for (const error of [undefined, "", ` \n${override} `, 7, { words: "You need Ban Members" }]) {
+    next.outcome = { ok: false, reason: "refused", error, wallMs: 1, logs: [] };
+    assert.deepEqual(await press("member"), { status: 400, code: "code", message: GENERAL }, JSON.stringify(error));
+    assert.deepEqual(await fetch("member"), { ok: false, error: { status: 400, code: "code", message: GENERAL } }, JSON.stringify(error));
+  }
+});
+
+test("no log line holds a refusal's words or a list's search text: the page call's line says who, what and how it ended", async t => {
+  const { next, events, press, fetch } = answeringRoutes();
+  const words = "Only the host can add notes", q = "zebra-search-9921";
+  const lines = await logged(t, async () => {
+    next.outcome = { ok: false, reason: "refused", error: words, wallMs: 1, logs: [] };
+    assert.equal((await press("member"))?.message, words);
+    assert.equal((await fetch("member", "people", { q, page: 2, limit: 25 }) as any).error.message, words);
+    next.outcome = { ok: true, result: { rows: [], total: 0 }, wallMs: 1, logs: [] };
+    assert.deepEqual(await fetch("member", "people", { q, page: 2, limit: 25, role: "mods" }), { ok: true, value: { rows: [], total: 0 } });
+  });
+  // The search text went to the handler as it was sent.
+  assert.deepEqual(events.at(-1).args, { q, page: 2, limit: 25, role: "mods" });
+  const calls = lines.flatMap(line => { try { return [JSON.parse(line)]; } catch { return []; } }).filter(line => line.type === "page_call");
+  assert.deepEqual(calls.map(line => [line.method, line.rights, line.outcome]), [["gate", "member", "refused"], ["people", "member", "refused"], ["people", "member", "ok"]]);
+  for (const line of lines) {
+    assert.ok(!line.includes(words) && !line.includes("Only the host"), line);
+    assert.ok(!line.includes(q) && !line.includes("mods"), line);
+  }
 });
 
 test("server bot list hides pages whose only content is pruned", async () => {

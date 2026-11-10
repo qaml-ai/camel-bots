@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import { refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
@@ -188,9 +189,17 @@ export class PageRoutes {
     }
     console.info(JSON.stringify({ type: "page_call", bot, method: name, rights: event.call.rights, durationMs: Date.now() - start,
       bytes: Buffer.byteLength(JSON.stringify(outcome.result ?? null)), outcome: outcome.ok ? "ok" : outcome.reason }));
-    if (!outcome.ok) throw new ApiError(outcome.reason === "outcome_unknown" || outcome.reason === "version_changed" ? 409 : outcome.reason === "page_forbidden" ? 403 : outcome.reason === "page_unavailable" ? 503 : outcome.reason === "page_calls_queued" ? 429 : 400, outcome.reason ?? "page_failed",
-      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
-      outcome.reason === "page_unavailable" ? 5 : outcome.reason === "page_calls_queued" ? 1 : undefined);
+    if (!outcome.ok) {
+      // The bot's own no (call.refuse) is words for whoever pressed, so every viewer gets them: cleaned by the host
+      // that ran the call, and here again, since this is where they leave. Any other failure's text is the owner's.
+      const words = outcome.reason === "refused" ? refusalWords(outcome.error) : null;
+      if (words !== null) throw new ApiError(400, "refused", words);
+      // "refused" is only ever said with words: without them it is a failure like any other.
+      const reason = outcome.reason === "refused" ? "code" : outcome.reason;
+      throw new ApiError(reason === "outcome_unknown" || reason === "version_changed" ? 409 : reason === "page_forbidden" ? 403 : reason === "page_unavailable" ? 503 : reason === "page_calls_queued" ? 429 : 400, reason ?? "page_failed",
+        event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
+        reason === "page_unavailable" ? 5 : reason === "page_calls_queued" ? 1 : undefined);
+    }
     return op === "data" ? formatPageUsers(loaded.pages, name, outcome.result ?? null, names, id => this.bots.pageMember(event, loaded.build.manifest, id)) : outcome.result ?? null;
   }
 
