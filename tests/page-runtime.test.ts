@@ -510,6 +510,7 @@ test("whatever the sandbox answers, a refusal is cleaned words on a page call an
   assert.deepEqual([crash.reason, crash.error], ["code", `${failure.message}\n${failure.stack}`]);
   assert.equal((await answer({ ok: true, handled: true, result: 1, refused: "You need Ban Members" })).ok, true);
   // Only a page call can be refused: any other event with the mark is a failure of the bot's code, as it was.
-  const message = await answer({ ok: false, refused: "You need Ban Members", error: { message: "boom", stack: "" } }, { kind: "message", bot: "pages", at: Date.now() } as unknown as BotEvent);
-  assert.deepEqual([message.ok, message.reason, message.error], [false, "code", "boom"]);
+  const alarm = { bot: "pages", at: 0, kind: "schedule", name: "daily", guild: null, channel: null, user: null, scheduledAt: 0, firedAt: 0 } as unknown as BotEvent;
+  const other = await answer({ ok: false, refused: "You need Ban Members", error: { message: "boom", stack: "" } }, alarm);
+  assert.deepEqual([other.ok, other.reason, other.error], [false, "code", "boom"]);
 });
