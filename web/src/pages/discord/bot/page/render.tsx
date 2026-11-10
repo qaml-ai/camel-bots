@@ -4,7 +4,7 @@ import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { ActionButton, FormBlock } from "./actions";
+import { ActionButton, BTN, FormBlock } from "./actions";
 import { ChartView } from "./chart";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
@@ -60,18 +60,82 @@ const carded = (place: Place, block: ReactNode) => (place === "page" ? <div clas
 const padded = (place: Place, node: PageNode, block: ReactNode) => (place === "card" && FLUSH.has(node.t) ? <div className="dash-card-body">{block}</div> : block);
 const Skel = ({ width, height, className }: { width: number | string; height: number; className?: string }) => <span className={cn("dash-skel", className)} style={{ width, height }} />;
 
-/** Quiet blocks in the shape of what is coming. */
+/**
+ * A chart by itself on the page is a card with the chart's name as its heading. The heading stays whatever is inside:
+ * the chart, nothing yet, an error or the loading shape. What is inside draws as "in a card", so never a second card.
+ */
+function ChartCard({ label, children }: { label?: string; children: ReactNode }) {
+  const place = useContext(PlaceContext);
+  if (place !== "page") return <>{children}</>;
+  return <div className="dash-card">
+    {label ? <div className="dash-card-head"><h3 className="dash-card-title">{label}</h3></div> : null}
+    <PlaceContext.Provider value="card">{children}</PlaceContext.Provider>
+  </div>;
+}
+
+/** What a node's props say before its data is in: the words written into the page and the settings. */
+function usePropsSoFar(node: PageNode): Record<string, unknown> {
+  return resolveProps(node, { data: NO_DATA, config: usePageHost().config, row: undefined });
+}
+
+const LOADING_WIDTHS = [152, 128, 144] as const;
+
+/**
+ * A table that is loading: its heading strip and one-line rows where the page has room, each with a shape at the
+ * right for every number column. On a phone, the rows a table of one or two columns has there (a number over its
+ * column's name), or for a wider one a line for each column. As many rows as the table's `limit`, five at most.
+ */
+function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
+  const place = useContext(PlaceContext);
+  const props = usePropsSoFar(node);
+  const columns = columnsOf(props.columns);
+  const numbered = props.numbered === true;
+  const fold = columns.length > 2 || Boolean(node.row);
+  const ends = columns.filter(column => column.align === "end");
+  const rows = Math.min(5, limitOf(props.limit));
+  const rank = numbered ? <Skel width={12} height={14} className="dash-skel-rank" /> : null;
+  return carded(place, <div className={cn("dash-table-loading", fold && "is-fold")} aria-busy="true">
+    {words}
+    <div className="dash-skel-head">
+      {numbered ? <Skel width={12} height={10} className="dash-skel-rank" /> : null}
+      <Skel width={48} height={10} />
+      <span className="dash-skel-ends">{ends.map(column => <span key={column.key} className="dash-skel-end"><Skel width={40} height={10} /></span>)}</span>
+    </div>
+    {Array.from({ length: rows }, (_, index) => <div key={index} className="dash-skel-row">
+      <div className="dash-skel-line">
+        {rank}
+        <Skel width={LOADING_WIDTHS[index % 3]!} height={14} />
+        <span className="dash-skel-ends">{ends.map(column => <span key={column.key} className="dash-skel-end"><Skel width={40} height={14} /><Skel width={32} height={10} /></span>)}</span>
+      </div>
+      {fold ? [...(numbered ? ["#"] : []), ...columns.map(column => column.key)].map(key => <div key={key} className="dash-skel-cell"><Skel width={56} height={10} /><Skel width={72} height={14} /></div>) : null}
+    </div>)}
+  </div>);
+}
+
+/** Quiet blocks in the shape of what is coming, so nothing on the page moves when it comes. */
 function Loading({ node }: { node: PageNode }) {
   const { t } = usePageHost();
   const place = useContext(PlaceContext);
+  const props = usePropsSoFar(node);
   const words = <p className="sr-only">{t("Loading…")}</p>;
   switch (node.t) {
-    case "Stat": return <div className="dash-stat is-loading" aria-busy="true"><Skel width={72} height={14} /><Skel width={56} height={24} />{words}</div>;
-    case "Table": case "List": return carded(place, <div className="dash-list" aria-busy="true">
+    case "Stat": {
+      // A tile with a small line under its number is taller. One read from data counts as there until it says otherwise.
+      const hint = node.p?.hint;
+      const small = hint !== undefined && ("data" in hint || "row" in hint || Boolean(asText(props.hint)));
+      return <div className="dash-stat is-loading" aria-busy="true"><Skel width={72} height={14} /><Skel width={56} height={24} />{small ? <Skel width={64} height={10} /> : null}{words}</div>;
+    }
+    case "Table": return <TableLoading node={node} words={words} />;
+    case "List": return carded(place, <div className="dash-list" aria-busy="true">
       {words}
-      {[152, 128, 144].map(width => <div key={width} className="dash-item is-loading"><Skel width={width} height={14} className="my-[3px]" /><Skel width={80} height={10} /></div>)}
+      {LOADING_WIDTHS.map(width => <div key={width} className="dash-item is-loading"><Skel width={width} height={14} className="my-[3px]" /><Skel width={80} height={10} /></div>)}
     </div>);
-    case "Chart": return carded(place, <div className="dash-chart" aria-busy="true">{words}<Skel width="100%" height={168} /></div>);
+    case "Chart": return <ChartCard label={asText(props.label)}><div className="dash-chart" aria-busy="true">
+      {words}
+      <Skel width="100%" height={168} />
+      {/* More than one thing drawn: the line of names under the chart. */}
+      {Array.isArray(props.y) && props.y.length > 1 ? <Skel width={120} height={10} className="dash-skel-legend" /> : null}
+    </div></ChartCard>;
     case "Text": return <div aria-busy="true">{words}<Skel width={160} height={14} className="my-[3px]" /></div>;
     case "Button": return <div aria-busy="true">{words}<Skel width={96} height={32} /></div>;
     default: return padded(place, node, <div aria-busy="true">{words}<Skel width="100%" height={40} /></div>);
@@ -84,15 +148,22 @@ function DataError({ node, error, retry }: { node: PageNode; error: { status: nu
   const place = useContext(PlaceContext);
   const text = errorHeadline(error, t);
   const detail = host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
-  const again = isVersionChanged(error) && host.reload ? <Button type="button" size="sm" variant="grey" className="dash-btn" onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
-    : error.status === 403 ? null : <Button type="button" size="sm" variant="grey" className="dash-btn" onClick={retry}>{t("Retry")}</Button>;
+  // Sized by where it sits, like every dashboard button: 36px on a page or in a card, 32px in a row.
+  const size = place === "row" ? "sm" : "default";
+  const again = isVersionChanged(error) && host.reload ? <Button type="button" size={size} variant="grey" className={BTN} onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
+    : error.status === 403 ? null : <Button type="button" size={size} variant="grey" className={BTN} onClick={retry}>{t("Retry")}</Button>;
+  const label = asText(usePropsSoFar(node).label);
   // In place of a table, list or chart: the block's own space, as an empty one would have. Anything else: one line.
-  if (place !== "row" && (node.t === "Table" || node.t === "List" || node.t === "Chart")) return carded(place, <div role="alert" className="dash-empty is-error">
-    <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
-    <p className="dash-empty-title">{text}</p>
-    {detail ? <p className="dash-empty-note">{detail}</p> : null}
-    {again}
-  </div>);
+  if (place !== "row" && (node.t === "Table" || node.t === "List" || node.t === "Chart")) {
+    const block = <div role="alert" className={cn("dash-empty is-error", node.t === "Chart" && "is-chart")}>
+      <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
+      <p className="dash-empty-title">{text}</p>
+      {detail ? <p className="dash-empty-note">{detail}</p> : null}
+      {again}
+    </div>;
+    // A chart keeps its card and its heading, so two failed blocks never look the same.
+    return node.t === "Chart" ? <ChartCard label={label}>{block}</ChartCard> : carded(place, block);
+  }
   return padded(place, node, <div role="alert" className="dash-notice">
     <CircleAlert aria-hidden="true" />
     <div className="dash-notice-text">
@@ -132,8 +203,10 @@ function Blocks({ nodes, scope, across }: { nodes: readonly PageNode[]; scope: S
     if (node.t !== "Stat") { out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
     let end = i;
     while (nodes[end]?.t === "Stat") end++;
-    const n = tilesAcross(end - i, across);
-    out.push(<div key={i} className={cn("dash-stats", n > 2 && `dash-stats-${n}`)}>{nodes.slice(i, end).map((stat, k) => <NodeView key={k} node={stat} scope={scope} />)}</div>);
+    const count = end - i, n = tilesAcross(count, across);
+    // One or two tiles would each stretch across half the page, so they keep the width of three across. A section
+    // that asks for two across and holds one or two tiles means the same thing: it has no third to give room to.
+    out.push(<div key={i} className={cn("dash-stats", n > 2 && `dash-stats-${n}`, n === 2 && count <= 2 && "dash-stats-few")}>{nodes.slice(i, end).map((stat, k) => <NodeView key={k} node={stat} scope={scope} />)}</div>);
     i = end - 1;
   }
   return <>{out}</>;
@@ -209,11 +282,12 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
       return <p className={cn("whitespace-pre-wrap break-words", SIZE[pick(props.size, ["sm", "md", "lg"]) ?? "md"], TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"])}>{text}</p>;
     }
     case "Stat": {
-      const hint = asText(props.hint);
+      const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
+      // Each line is cut with "…" when the tile is too narrow for it. Pointing at it shows the whole of it.
       return <div className="dash-stat">
-        <div className="dash-stat-label">{asText(props.label) ?? ""}</div>
-        <div className="dash-stat-value">{formatPageValue(props.value, format, locale)}</div>
-        {hint ? <div className="dash-stat-hint">{hint}</div> : null}
+        <div className="dash-stat-label" title={label || undefined}>{label}</div>
+        <div className="dash-stat-value" title={value}>{value}</div>
+        {hint ? <div className="dash-stat-hint" title={hint}>{hint}</div> : null}
       </div>;
     }
     case "Table": return <TableBlock node={node} props={props} />;
@@ -226,22 +300,21 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     }
     case "Chart": {
       const rows = rowsOf(props.of);
-      if (!rows.length) return <Empty text={asText(props.empty)} />;
       const y = typeof props.y === "string" ? props.y : Array.isArray(props.y) ? props.y.filter((key): key is string => typeof key === "string") : [];
       const label = asText(props.label);
-      const chart = <ChartView rows={rows} kind={props.kind === "line" ? "line" : "bar"} x={typeof props.x === "string" ? props.x : ""} y={y} label={label} format={format} locale={locale} fallbackLabel={t("Chart")} />;
-      // By itself on the page, a chart's name is its card's heading.
-      return place === "page" ? <div className="dash-card">
-        {label ? <div className="dash-card-head"><h3 className="dash-card-title">{label}</h3></div> : null}
-        {chart}
-      </div> : chart;
+      // By itself on the page, a chart's name is its card's heading, with points to draw or without.
+      return <ChartCard label={label}>
+        {rows.length
+          ? <ChartView rows={rows} kind={props.kind === "line" ? "line" : "bar"} x={typeof props.x === "string" ? props.x : ""} y={y} label={label} format={format} locale={locale} fallbackLabel={t("Chart")} />
+          : <Empty text={asText(props.empty)} chart />}
+      </ChartCard>;
     }
     case "Form": return <FormBlock node={node} at={at} props={props} place={place} />;
     case "Field": return null; // Only inside a Form (FormBlock draws it).
     case "Button": {
       if (typeof props.action !== "string") return null;
       return <ActionButton method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
-        confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} />;
+        confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} />;
     }
     case "Tabs": return <TabsBlock tabs={kidsOf(node).filter(child => child.t === "Tab")} scope={scope} at={at} />;
     case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
@@ -253,12 +326,13 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   }
 }
 
-function Empty({ text }: { text?: string }) {
+/** `chart`: in place of a chart, so as tall as one. */
+function Empty({ text, chart }: { text?: string; chart?: boolean }) {
   const { t } = usePageHost();
   const place = useContext(PlaceContext);
   const words = text || t("Nothing here yet");
   if (place === "row") return <p className="dash-sub">{words}</p>;
-  return carded(place, <div className="dash-empty">
+  return carded(place, <div className={cn("dash-empty", chart && "is-chart")}>
     <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>
     <p className="dash-empty-title">{words}</p>
   </div>);

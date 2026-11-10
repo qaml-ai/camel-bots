@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Check, ChevronDown, LogOut, Pencil, Shield } from "lucide-react";
 import { Dialog, DropdownMenu } from "radix-ui";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 import { UnsavedBarRoom } from "./unsaved-bar";
@@ -59,13 +60,47 @@ function Picture({ name, url, letters = 1, className }: { name: string; url?: st
 }
 const ServerIcon = ({ server }: { server: FrameServer }) => <Picture name={server.name} url={server.iconUrl} letters={2} className="dash-server-icon" />;
 
+/** What a tip says: a line, a smaller grey one under it, and the side it opens on (under, unless said). */
+type TipText = { main: string; sub?: string; side?: "top" | "right" };
+/** The look of the app's own tips (the rail's). A long name wraps inside 320px. */
+const TIP = "flex max-w-[min(320px,calc(100vw-16px))] flex-col rounded-md border border-input bg-popover px-3 py-[7px] text-left text-sm font-semibold break-words text-dc-strong shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
+/** Whether a name is cut short with "…" where it sits. */
+const isCut = (element: Element | null) => !!element && element.scrollWidth > element.clientWidth;
+
+/**
+ * The app's own tip, in place of the browser's. `text` is asked as the pointer or the keyboard arrives, with the
+ * element the tip is on, so a name shows in full only while it is cut short. Nothing to say: no tip.
+ */
+function Tip({ text, children }: { text: (on: HTMLElement) => TipText | null; children: ReactElement }) {
+  const [tip, setTip] = useState<TipText | null>(null);
+  const has = useRef(false);
+  const ask = (on: HTMLElement) => { const next = text(on); has.current = next !== null; setTip(next); };
+  // The tip opens from a pointer's move and from focus. Stopping those here keeps it shut when there is nothing to
+  // say, and after a click that leaves focus behind (it is for the keyboard). Like the app's other plain tips, it
+  // closes as the pointer leaves, so it never sits over the next control.
+  return <Tooltip disableHoverableContent>
+    <TooltipTrigger asChild onPointerEnter={event => ask(event.currentTarget)} onPointerMove={event => { if (!has.current) event.preventDefault(); }}
+      onFocus={event => { ask(event.currentTarget); if (!has.current || !event.target.matches(":focus-visible")) event.preventDefault(); }}>
+      {children}
+    </TooltipTrigger>
+    <TooltipContent side={tip?.side ?? "bottom"} sideOffset={6} collisionPadding={8} arrow={false} className={TIP}>
+      {tip?.main}{tip?.sub ? <span className="text-xs font-normal text-muted-foreground">{tip.sub}</span> : null}
+    </TooltipContent>
+  </Tooltip>;
+}
+
 type Group = { key: string; heading: string | null; pages: readonly FramePage[] };
 
 /**
  * The frame fills its parent and the page scrolls inside it, so give it a box with a height. From 900px of its own
  * width it is the side list; under that, the top bar and the row of tabs.
  */
-export function DashboardFrame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, className, children }: DashboardFrameProps) {
+export function DashboardFrame(props: DashboardFrameProps) {
+  // Its own, so the tips work wherever the frame is put. They wait as long as the app's.
+  return <TooltipProvider delayDuration={300}><Frame {...props} /></TooltipProvider>;
+}
+
+function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, className, children }: DashboardFrameProps) {
   const { t } = useI18n();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -107,13 +142,24 @@ export function DashboardFrame({ bot, pages, page, onPage, servers = [], server 
     ].filter(group => group.pages.length)
     : [{ key: "all", heading: null, pages }];
   const made = (extra: string) => <a className={cn("dash-made dash-focus", extra)} href={MADE_WITH_URL} target="_blank" rel="noreferrer">{t("Made with camelAI")}</a>;
+  // A page's tip: its whole name while that is cut short, and "Admins only" where the shield stands for those words
+  // (the side list has the heading). index.css says which side it opens on: beside a list row, under a tab.
+  const pageTip = (item: FramePage, button: HTMLElement): TipText | null => {
+    const side = getComputedStyle(button).getPropertyValue("--dash-tip-side").trim() === "right" ? "right" : undefined;
+    const admins = button.querySelector(".dash-nav-shield")?.getClientRects().length ? t("Admins only") : undefined;
+    if (isCut(button.querySelector(".dash-nav-title"))) return { main: item.title, sub: admins, side };
+    return admins ? { main: admins, side } : null;
+  };
 
   return <div ref={setRoot} className={cn("dash-frame", className)}>
     <div className="dash-app">
       <div className="dash-top">
         <div className="dash-bot">
           <Picture name={bot.name} url={bot.avatarUrl} />
-          <div className="dash-bot-id"><span className="dash-bot-name">{bot.name}</span><span className="dash-app-tag">{t("APP")}</span></div>
+          <div className="dash-bot-id">
+            <Tip text={name => isCut(name) ? { main: bot.name } : null}><span className="dash-bot-name">{bot.name}</span></Tip>
+            <span className="dash-app-tag">{t("APP")}</span>
+          </div>
           {onEdit ? <button type="button" className="dash-edit dash-focus" onClick={onEdit}><Pencil aria-hidden="true" />{t("Edit")}</button> : null}
         </div>
         <ServerControl servers={servers} server={server} onServer={onServer} />
@@ -126,12 +172,13 @@ export function DashboardFrame({ bot, pages, page, onPage, servers = [], server 
           {groups.map((group, index) => <div key={group.key} className="dash-nav-group">
             {index > 0 ? <div className="dash-nav-sep" aria-hidden="true" /> : null}
             {group.heading ? <h2 className="dash-nav-heading">{group.heading}</h2> : null}
-            {group.pages.map(item => <button key={item.id} type="button" className="dash-nav-item dash-focus-in" aria-current={item.id === page ? "page" : undefined}
-              title={item.access === "guildAdmin" ? t("Admins only") : undefined} onClick={() => onPage(item.id)}>
-              {item.access === "guildAdmin" ? <Shield className="dash-nav-shield" role="img" aria-label={t("Admins only")} /> : null}
-              <span className="dash-nav-title">{item.title}</span>
-              {item.unpublished ? <span className="dash-pill">{t("Not live yet")}</span> : null}
-            </button>)}
+            {group.pages.map(item => <Tip key={item.id} text={button => pageTip(item, button)}>
+              <button type="button" className="dash-nav-item dash-focus-in" aria-current={item.id === page ? "page" : undefined} onClick={() => onPage(item.id)}>
+                {item.access === "guildAdmin" ? <Shield className="dash-nav-shield" role="img" aria-label={t("Admins only")} /> : null}
+                <span className="dash-nav-title">{item.title}</span>
+                {item.unpublished ? <span className="dash-pill">{t("Not live yet")}</span> : null}
+              </button>
+            </Tip>)}
           </div>)}
           {tabsEnd ? <div className="dash-nav-end">{tabsEnd}</div> : null}
         </div>
@@ -143,7 +190,12 @@ export function DashboardFrame({ bot, pages, page, onPage, servers = [], server 
           <div className="dash-viewer-name">{viewer.name}</div>
           {viewer.role ? <div className="dash-viewer-role">{viewer.role}</div> : null}
         </div>
-        {onSignOut ? <button type="button" className="dash-icon-btn dash-focus" aria-label={t("Sign out")} title={t("Sign out")} onClick={onSignOut}><LogOut aria-hidden="true" /></button> : null}
+        {/* The tip is on a wrapper, not the button, so a screen reader does not hear "Sign out" twice. */}
+        {onSignOut ? <Tip text={() => ({ main: t("Sign out"), side: "top" })}>
+          <span className="inline-flex flex-none rounded-md">
+            <button type="button" className="dash-icon-btn dash-focus" aria-label={t("Sign out")} onClick={onSignOut}><LogOut aria-hidden="true" /></button>
+          </span>
+        </Tip> : null}
       </div> : null}
       <div className="dash-main">
         <div className="dash-content">
@@ -163,21 +215,35 @@ export function DashboardFrame({ bot, pages, page, onPage, servers = [], server 
 function ServerControl({ servers, server, onServer }: { servers: readonly FrameServer[]; server: string | null; onServer?: (id: string) => void }) {
   const { t } = useI18n();
   const current = servers.find(item => item.id === server) ?? (servers.length === 1 ? servers[0] : undefined);
+  const pick = useRef<HTMLButtonElement>(null);
+  const [align, setAlign] = useState<"start" | "end">("start");
+  // The server's whole name while it is cut short.
+  const whole = (on: HTMLElement): TipText | null => current && isCut(on.querySelector(".dash-server-name")) ? { main: current.name } : null;
   if (servers.length < 2 || !onServer) {
     if (!current) return null;
     return <div className="dash-server" role="group" aria-label={t("Server")}>
-      <div className="dash-server-static"><ServerIcon server={current} /><span className="dash-server-name">{current.name}</span></div>
+      <Tip text={whole}><div className="dash-server-static"><ServerIcon server={current} /><span className="dash-server-name">{current.name}</span></div></Tip>
     </div>;
   }
+  // The menu shares an edge with its button: the right one where the button sits in the right half of the frame (the
+  // top bar), the left one in the side list. A menu wider than its button then never hangs off both of its edges.
+  const place = (open: boolean) => {
+    const button = pick.current, frame = button?.closest(".dash-frame");
+    if (!open || !button || !frame) return;
+    const at = button.getBoundingClientRect(), box = frame.getBoundingClientRect();
+    setAlign(at.left + at.width / 2 > box.left + box.width / 2 ? "end" : "start");
+  };
   return <div className="dash-server" role="group" aria-label={t("Server")}>
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger className="dash-server-pick dash-focus-in">
-        {current ? <ServerIcon server={current} /> : null}
-        <span className="dash-server-name">{current ? current.name : t("Choose a server")}</span>
-        <ChevronDown className="dash-server-chevron" aria-hidden="true" />
-      </DropdownMenu.Trigger>
+    <DropdownMenu.Root onOpenChange={place}>
+      <Tip text={whole}>
+        <DropdownMenu.Trigger ref={pick} className="dash-server-pick dash-focus-in">
+          {current ? <ServerIcon server={current} /> : null}
+          <span className="dash-server-name">{current ? current.name : t("Choose a server")}</span>
+          <ChevronDown className="dash-server-chevron" aria-hidden="true" />
+        </DropdownMenu.Trigger>
+      </Tip>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="dash-menu" align="start" sideOffset={4} collisionPadding={8}>
+        <DropdownMenu.Content className="dash-menu" align={align} sideOffset={4} collisionPadding={8}>
           <DropdownMenu.RadioGroup value={current?.id ?? ""} onValueChange={onServer}>
             {servers.map(item => <DropdownMenu.RadioItem key={item.id} value={item.id} className="dash-menu-item">
               <ServerIcon server={item} />
@@ -210,8 +276,8 @@ function ViewerMenu({ viewer, botName, container, onEdit, onSignOut }: { viewer:
           </div>
         </div>
         <div className="dash-sheet-list">
-          {onEdit ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onEdit)}><Pencil aria-hidden="true" />{t("Edit {name}", { name: botName })}</button> : null}
-          {onSignOut ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onSignOut)}><LogOut aria-hidden="true" />{t("Sign out")}</button> : null}
+          {onEdit ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onEdit)}><Pencil aria-hidden="true" /><span className="min-w-0 truncate">{t("Edit {name}", { name: botName })}</span></button> : null}
+          {onSignOut ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onSignOut)}><LogOut aria-hidden="true" /><span className="min-w-0 truncate">{t("Sign out")}</span></button> : null}
         </div>
       </Dialog.Content>
     </Dialog.Portal>
