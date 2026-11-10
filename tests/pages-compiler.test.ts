@@ -99,6 +99,39 @@ const withoutHash = (tree: PageTree) => {
   return rest;
 };
 const snapshot = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/pages/${name}.json`, import.meta.url), "utf8")) as unknown;
+const fixtureText = (file: string) => readFileSync(new URL(`./fixtures/pages/${file}`, import.meta.url), "utf8");
+/** A tree as a fixture file holds it: no hash, two spaces, one newline at the end. Comparing text compares the bytes. */
+const bytesOf = (tree: PageTree) => `${JSON.stringify(withoutHash(tree), null, 2)}\n`;
+/** A kit 2 page from tests/fixtures/pages/kit2: `<name>.tsx.txt` is the source of `ui/<name>.tsx`, `<name>.json` its tree. */
+const kit2 = (name: string, context: PageContext = {}) => compiled(fixtureText(`kit2/${name}.tsx.txt`), context, `ui/${name}.tsx`);
+const sameBytes = (name: string) => assert.equal(bytesOf(kit2(name).tree), fixtureText(`kit2/${name}.json`), `kit2/${name}`);
+
+/**
+ * Rule 1.2 as a check: a tree holds only what a tab opened last week can read. A node has `t`, `p`, `c` and `row` and
+ * nothing else; a value is `lit`, `config`, `data` with `path`, or `row`; a prop may also be `args`. Returns what breaks it.
+ */
+function unknownShapes(tree: PageTree): string[] {
+  const found: string[] = [];
+  const value = (item: unknown, where: string) => {
+    const keys = item && typeof item === "object" && !Array.isArray(item) ? Object.keys(item).sort().join(",") : "(not an object)";
+    if (keys !== "lit" && keys !== "config" && keys !== "data,path" && keys !== "row") found.push(`${where}: a value with ${keys}`);
+  };
+  const walk = (node: PageNode, where: string) => {
+    for (const key of Object.keys(node)) if (!["t", "p", "c", "row"].includes(key)) found.push(`${where}: a node key "${key}"`);
+    for (const [name, prop] of Object.entries(node.p ?? {})) {
+      if (prop && typeof prop === "object" && "args" in prop) {
+        if (Object.keys(prop).length !== 1) found.push(`${where}.${name}: args with more beside it`);
+        for (const [argument, item] of Object.entries(prop.args)) value(item, `${where}.${name}.${argument}`);
+      } else value(prop, `${where}.${name}`);
+    }
+    (node.c ?? []).forEach((child, index) => "t" in child ? walk(child, `${where}/${child.t}[${index}]`) : value(child, `${where}[${index}]`));
+    if (node.row) walk(node.row, `${where}/row:${node.row.t}`);
+  };
+  walk(tree.root, tree.root.t);
+  for (const [index, fetch] of tree.data.entries()) for (const [argument, item] of Object.entries(fetch.args)) value(item, `data[${index}].${argument}`);
+  return found;
+}
+const onlyKnownShapes = (tree: PageTree) => assert.deepEqual(unknownShapes(tree), []);
 
 const childrenOf = (node: PageNode) => node.c as PageNode[];
 
@@ -364,4 +397,69 @@ test("JSX text keeps its newlines and drops the indentation around them", () => 
   assert.deepEqual(text.c, [{ lit: "Hello\nworld" }]);
   // A comment in an expression is no child at all.
   assert.deepEqual(childrenOf(childrenOf(compiled(page(`<Section>{/* a note */}<Text>a</Text></Section>`)).tree.root)[0]!)[0]!.c, [{ lit: "a" }]);
+});
+
+// Kit 2 (docs/design/pages.md, "Kit 2"). The rule: the tree stays v 1 and only gains part names and optional props an
+// old tab skips, so a page that uses nothing new compiles to the bytes it always did.
+
+test("a page that uses nothing new compiles to the same bytes: no kit, no order", () => {
+  assert.equal(bytesOf(compiled(LEADERBOARD, CONTEXT).tree), fixtureText("leaderboard.json"));
+  assert.equal(bytesOf(compiled(TICKETS, CONTEXT).tree), fixtureText("tickets.json"));
+  for (const source of [LEADERBOARD, TICKETS]) {
+    const tree = compiled(source, CONTEXT).tree;
+    assert.equal(tree.v, 1);
+    assert.equal("kit" in tree, false);
+    assert.equal("order" in tree, false);
+    onlyKnownShapes(tree);
+  }
+});
+
+test("the shape check itself: it names a node key or a value an old tab can't read", () => {
+  const tree = compiled(page(`<Text>a</Text>`)).tree;
+  onlyKnownShapes(tree);
+  const text = childrenOf(tree.root)[0]!;
+  assert.deepEqual(unknownShapes({ ...tree, root: { ...tree.root, c: [{ ...text, window: true } as unknown as PageNode] } }), [`Page/Text[0]: a node key "window"`]);
+  assert.deepEqual(unknownShapes({ ...tree, root: { ...tree.root, c: [{ t: "Text", p: { tone: { when: 1 } as never } }] } }), ["Page/Text[0].tone: a value with when"]);
+});
+
+test("when: a part shows only while a value from data, config or the row is something", () => {
+  const result = kit2("when");
+  assert.equal(result.tree.v, 1);
+  assert.equal(result.tree.kit, 2);
+  sameBytes("when");
+  onlyKnownShapes(result.tree);
+  const section = childrenOf(result.tree.root)[0]!;
+  assert.deepEqual(section.p!.when, { data: 0, path: ["raid"] });
+  assert.deepEqual(childrenOf(result.tree.root)[1]!.p!.when, { config: "showQueue" });
+  const cases: Array<[string, RegExp]> = [
+    [`<Text when="yes">a</Text>`, /^when needs a value from data, config or the row: when=\{bot\.data\("name"\)\.field\} or when=\{row\.field\}\. To always show the part, leave when out\.$/],
+    [`<Text when={true}>a</Text>`, /when needs a value from data, config or the row/],
+    [`<Text when>a</Text>`, /when needs a value from data, config or the row/],
+    [`<Text when={1}>a</Text>`, /when needs a value from data, config or the row/],
+    [`<Text when={bot.data("a").n > 0}>a</Text>`, /expressions can't compute/],
+    [`<Tabs><Tab title="T" when={bot.data("a").on}><Text>a</Text></Tab></Tabs>`, /a Tab takes no when: tabs always show\. Put when on the parts inside the Tab\./],
+    [`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`, /when on a Field works only inside a Button's window/],
+    [`<Text when={config.on} when={config.off}>a</Text>`, /Text's when is written twice/],
+  ];
+  for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
+  assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when: a page always shows\. Put when on the parts inside\./);
+  // Tabs itself may come and go; a part's other props are told as before.
+  assert.equal(compiled(page(`<Tabs when={config.on}><Tab title="T"><Text>a</Text></Tab></Tabs>`)).tree.kit, 2);
+  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint; not "colour"/);
+});
+
+test("order: a Page's place among the bot's pages, a whole number from 0 to 999", () => {
+  const result = kit2("order");
+  sameBytes("order");
+  onlyKnownShapes(result.tree);
+  assert.equal(result.tree.order, 20);
+  assert.equal(result.tree.kit, 2);
+  assert.deepEqual(result.tree.root.p!.order, { lit: 20 });
+  assert.equal(compiled(page(`<Text>a</Text>`, `title="Test" order={0}`)).tree.order, 0);
+  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1.5}`)).message, "order is a whole number from 0 to 999, written as order={10}; not 1.5");
+  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order="10"`)).message, "order is a whole number from 0 to 999, written as order={10}; not \"10\"");
+  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1000}`)).message, "order is a whole number from 0 to 999, written as order={10}; not 1000");
+  for (const written of [`order={-1}`, `order`]) {
+    assert.match(problem(page(`<Text>a</Text>`, `title="Test" ${written}`)).message, /order is a whole number from 0 to 999, written as order=\{10\}/, written);
+  }
 });

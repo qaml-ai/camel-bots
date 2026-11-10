@@ -16,7 +16,7 @@
  */
 import ts from "typescript";
 import {
-  PAGE_LIMITS, PAGE_TREE_VERSION, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
+  PAGE_KIT, PAGE_LIMITS, PAGE_TREE_VERSION, type PageAccess, type PageDataFetch, type PageFormat, type PageLiteral, type PageNode,
   type PagePath, type PageProp, type PageRefresh, type PageTree, type PageValue,
 } from "./tree.ts";
 
@@ -56,7 +56,13 @@ type Component = (typeof COMPONENTS)[number];
 const isComponent = (name: string): name is Component => (COMPONENTS as readonly string[]).includes(name);
 
 type Check = (value: PageLiteral) => string | null;
-interface PropRule { form: "value" | "data" | "method" | "literal" | "args"; required?: boolean; check?: Check }
+interface PropRule {
+  form: "value" | "data" | "method" | "literal" | "args";
+  required?: boolean;
+  check?: Check;
+  /** A kit 2 prop: an old tab ignores it, and the tree that holds one says `kit: 2`. */
+  kit?: true;
+}
 /** What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template. */
 type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table";
 
@@ -84,6 +90,9 @@ const numberOf = (what: string, min?: number, max?: number): Check => value => {
 };
 const integerOf = (what: string, min: number, max: number): Check => value =>
   typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? null : `${what} is a whole number from ${min} to ${max}; not ${show(value)}`;
+/** A page's place among the bot's pages: low first. Written as a number, so `order="10"` is refused. */
+const ORDER: Check = value =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 999 ? null : `order is a whole number from 0 to 999, written as order={10}; not ${show(value)}`;
 
 const COLUMNS: Check = value => {
   if (!Array.isArray(value) || !value.length) return "columns is a list like [{ key: \"points\", label: \"Points\" }]";
@@ -137,7 +146,10 @@ const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
 const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : `it is true or false; not ${show(value)}` };
 
 const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
-  Page: { children: "content", props: { title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE } },
+  Page: {
+    children: "content",
+    props: { title: { form: "value", required: true }, access: ACCESS_RULE, refresh: REFRESH_RULE, order: { form: "literal", check: ORDER, kit: true } },
+  },
   Section: {
     children: "content",
     props: { title: { form: "value" }, description: { form: "value" }, columns: { form: "literal", check: value => value === 1 || value === 2 || value === 3 ? null : `columns is 1, 2 or 3; not ${show(value)}` } },
@@ -234,6 +246,13 @@ const TYPE_ARGUMENTS = "type arguments (<any>) aren't allowed: a page has no typ
 const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
 const RESERVED_KEY = (name: string) => `a key can't be "${name}": name a field of the data's output instead`;
 const RESERVED_FIELD = (name: string) => `"${name}" isn't a field a page can read: name a field of the data's output instead`;
+/** `when` shows a part only while its value is something: it reads data, config or the row, never fixed words. */
+const WHEN_VALUE = "when needs a value from data, config or the row: when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out.";
+/** The parts that always show, and what to do instead of a `when` on them. */
+const NO_WHEN: Partial<Record<Component, string>> = {
+  Page: "<Page> takes no when: a page always shows. Put when on the parts inside.",
+  Tab: "a Tab takes no when: tabs always show. Put when on the parts inside the Tab.",
+};
 const TOO_COMPLEX = "this page is too complex to compile (its nesting is too deep): split it into more pages (ui/<id>.tsx), with Sections at the top";
 
 interface RowScope {
@@ -341,6 +360,8 @@ class Compiler {
   private readonly methods: string[] = [];
   private readonly configKeys: string[] = [];
   private readonly warnings: PageWarning[] = [];
+  /** The page uses something kit 2 added, so its tree says `kit: 2`. A page that uses nothing new compiles as before. */
+  private usesKit = false;
 
   constructor(file: ts.SourceFile, context: PageContext, path: string) {
     this.file = file;
@@ -368,8 +389,11 @@ class Compiler {
     if (!title || "args" in title) this.fail(0, "Page's title is a value: text, config.KEY or bot.data(\"name\")");
     const access = this.literalProp(page, "access") ?? "owner";
     const refresh = this.literalProp(page, "refresh") ?? "live";
+    const order = this.literalProp(page, "order");
+    // `kit` and `order` are there only when the page uses them: a page that uses nothing new is the bytes it was.
     const tree: PageTree = {
-      v: PAGE_TREE_VERSION, id, title, access: access as PageAccess, refresh: refresh as PageRefresh,
+      v: PAGE_TREE_VERSION, ...(this.usesKit ? { kit: PAGE_KIT } : {}), id, title, ...(typeof order === "number" ? { order } : {}),
+      access: access as PageAccess, refresh: refresh as PageRefresh,
       data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
     };
     this.checkLimits(tree, page);
@@ -473,11 +497,13 @@ class Compiler {
       if (ts.isJsxSpreadAttribute(attribute)) this.fail(attribute, `spread props aren't allowed; write each prop out, as ${name} takes them`);
       const propName = ts.isIdentifier(attribute.name) ? attribute.name.text : this.fail(attribute.name, "a prop's name is a plain name");
       const spec = rule.props[propName];
-      if (!spec) this.fail(attribute, this.unknownProp(name, propName));
+      if (!spec && propName !== "when") this.fail(attribute, this.unknownProp(name, propName));
       if (given.has(propName)) this.fail(attribute, `${name}'s ${propName} is written twice`);
       given.add(propName);
       at.set(propName, attribute);
-      props[propName] = this.readProp(name, propName, spec, attribute, rows);
+      // `when` goes on any part but the ones that always show, so it is read here and not in each part's rules.
+      props[propName] = spec ? this.readProp(name, propName, spec, attribute, rows) : this.readWhen(name, parent, attribute, rows);
+      if (!spec || spec.kit) this.usesKit = true;
     }
     for (const [propName, spec] of Object.entries(rule.props)) {
       if (spec.required && !given.has(propName)) this.fail(opening, `<${name}> needs ${propName}=${requiredForm(spec)}`);
@@ -491,6 +517,21 @@ class Compiler {
     if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
     if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
     return node;
+  }
+
+  /** `when={value}`: the part shows only while the value is something. Fixed words would show it always or never. */
+  private readWhen(component: Component, parent: Component | undefined, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageValue {
+    const refused = NO_WHEN[component];
+    if (refused) this.fail(attribute, refused);
+    if (component === "Field" && parent === "Form") {
+      this.fail(attribute, "when on a Field works only inside a Button's window; a Form shows every Field. Take when out, or put the Field in a Button.");
+    }
+    const initializer = attribute.initializer;
+    if (!initializer || !ts.isJsxExpression(initializer) || !initializer.expression) this.fail(attribute, WHEN_VALUE);
+    if (ts.isSpreadElement(initializer.expression)) this.fail(initializer.expression, NO_SPREAD);
+    const value = this.value(initializer.expression, rows);
+    if ("lit" in value) this.fail(attribute, WHEN_VALUE);
+    return value;
   }
 
   private readProp(component: Component, name: string, spec: PropRule, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageProp {
