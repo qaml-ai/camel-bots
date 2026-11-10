@@ -181,10 +181,10 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
 }
 
 /** Stop their appeals (harassment): later ones are refused. */
-export async function stopAppeals(ctx: Ctx, core: ModCore, guild: string, by: Actor, user: string): Promise<Result> {
+export async function stopAppeals(ctx: Ctx, core: ModCore, guild: string, by: Actor, member: string): Promise<Result> {
   const stop = await notStaff(ctx, core, guild, by.id);
   if (stop) return stop;
-  if (!isId(user)) return refuse("nothing", "");
-  await ctx.sql.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", guild, user, Date.now());
+  if (!isId(member)) return refuse("nothing", "");
+  await ctx.sql.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", guild, member, Date.now());
   return { ok: true, text: "Their appeals will be refused from now on." };
 }

@@ -160,7 +160,7 @@ const fits = (n: number | undefined, most = Infinity) => n === undefined || (Num
  * `flag`: the case whose card it was asked from, when it is this member's: their name and picture go on the new case,
  * and an Unsure one counts as a right call.
  */
-export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor: Actor, user: string, what: StaffAction, flag = 0): Promise<Result<{ case: number }>> {
+export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, what: StaffAction, flag = 0): Promise<Result<{ case: number }>> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   const settings = await core.settings(guild);
@@ -168,10 +168,10 @@ export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor:
   const needs = PERMISSIONS[what.action];
   if (!Array.isArray(needs)) return refuse("nothing", "");
   if (!(await mayDo(ctx, server, actor.id, needs[0]))) return refuse("permission", needs[1] ? REPLY.noPermission(needs[1], needs[2]) : "");
-  if (!isId(user) || !fits(what.ms, MAX_TIMEOUT) || !fits(what.deleteSeconds, 604_800) || !fits(what.banFor)) return refuse("nothing", "");
+  if (!isId(member) || !fits(what.ms, MAX_TIMEOUT) || !fits(what.deleteSeconds, 604_800) || !fits(what.banFor)) return refuse("nothing", "");
   const found = flag ? await getCase(ctx, guild, flag) : null;
-  const c = found?.user_id === user ? found : null;
-  const target = { id: user, name: c?.user_name || "That member", ...(c?.user_avatar ? { avatar: c.user_avatar } : {}) };
+  const c = found?.user_id === member ? found : null;
+  const target = { id: member, name: c?.user_name || "That member", ...(c?.user_avatar ? { avatar: c.user_avatar } : {}) };
   const result = await staffAct(ctx, core, server, settings, actor, target, { ...what, reason: formText(what.reason, 300) });
   // On an Unsure card, acting on the member counts as a right call.
   if (c?.kind === "unsure" && (await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) {

@@ -257,27 +257,27 @@ export async function historyCard(ctx: Ctx, server: Server, settings: ModSetting
  * a strike of this member's that still counts, as History's list offers no other: anything else is refused without
  * words (History, drawn again, shows what is true).
  */
-export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor: Actor, user: string, caseId: number): Promise<Result<{ left: number }>> {
+export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, caseId: number): Promise<Result<{ left: number }>> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const c = await getCase(ctx, guild, caseId);
-  if (!c || c.user_id !== user || c.cleared || c.strikes <= 0) return refuse(c ? "nothing" : "gone", "");
+  if (!c || c.user_id !== member || c.cleared || c.strikes <= 0) return refuse(c ? "nothing" : "gone", "");
   await ctx.sql.exec("update moderation_cases set cleared = 1 where guild_id = ? and case_id = ?", guild, caseId);
-  await newCase(ctx, guild, { user_id: user, user_name: c.user_name, kind: "unstrike", by_id: actor.id, by_name: actor.name, reason: `#${caseId}`, status: "right" });
-  const left = await activeStrikes(ctx, guild, user, settings.strikesLast);
-  if (settings.dm) await core.queue.add(guild, "dm", [{ user, message: DM.strikeRemoved((await serverFacts(ctx, server)).name, left), at: Date.now() }], "dm");
+  await newCase(ctx, guild, { user_id: member, user_name: c.user_name, kind: "unstrike", by_id: actor.id, by_name: actor.name, reason: `#${caseId}`, status: "right" });
+  const left = await activeStrikes(ctx, guild, member, settings.strikesLast);
+  if (settings.dm) await core.queue.add(guild, "dm", [{ user: member, message: DM.strikeRemoved((await serverFacts(ctx, server)).name, left), at: Date.now() }], "dm");
   return { ok: true, text: "", left };
 }
 
 /** Add a note to a member's record (History's form): only staff see notes. An empty one is refused without words. */
-export async function addNote(ctx: Ctx, core: ModCore, guild: string, actor: Actor, user: string, note: string): Promise<Result> {
+export async function addNote(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, note: string): Promise<Result> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   const text = note.trim();
-  if (!text || !isId(user)) return refuse("nothing", "");
-  await newCase(ctx, guild, { user_id: user, kind: "note", by_id: actor.id, by_name: actor.name, reason: fitText(text, 500), status: "right" });
+  if (!text || !isId(member)) return refuse("nothing", "");
+  await newCase(ctx, guild, { user_id: member, kind: "note", by_id: actor.id, by_name: actor.name, reason: fitText(text, 500), status: "right" });
   return { ok: true, text: REPLY.noted };
 }
 
