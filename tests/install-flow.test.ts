@@ -363,7 +363,10 @@ test("Add to Discord in one screen, and /camel add and remove", { skip, timeout:
   const publicLink = (await call(ana, "PUT", `/api/bots/${echo.id}/public-link`)).body;
   assert.equal(publicLink.on, true);
   const code = new URL(publicLink.url).pathname.split("/").at(-1)!;
-  const add = await fetch(`${base}/b/${code}/add`, { redirect: "manual" });
+  // A bare add link goes to the public page first; its Add button carries the page's short-lived token.
+  assert.equal((await fetch(`${base}/b/${code}/add`, { redirect: "manual" })).headers.get("location"), `/b/${code}`);
+  const publicBot = await (await fetch(`${base}/api/public-bots/${code}`)).json() as { addUrl: string };
+  const add = await fetch(new URL(publicBot.addUrl, base), { redirect: "manual" });
   const publicState = new URL(add.headers.get("location")!).searchParams.get("state")!;
   installer = USERS.bo;
   install = { guild: OTHER_GUILD };
