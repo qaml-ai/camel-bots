@@ -84,7 +84,7 @@ function problem(source: string, context: PageContext = {}, path = "ui/index.tsx
 
 /** A page with every `@camel/ui` name imported, so a case writes only the component it is about. */
 const page = (body: string, attributes = `title="Test"`) =>
-  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, bot, config } from "@camel/ui";
+  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, bot, config } from "@camel/ui";
 
 export default (
   <Page ${attributes}>
@@ -462,4 +462,103 @@ test("order: a Page's place among the bot's pages, a whole number from 0 to 999"
   for (const written of [`order={-1}`, `order`]) {
     assert.match(problem(page(`<Text>a</Text>`, `title="Test" ${written}`)).message, /order is a whole number from 0 to 999, written as order=\{10\}/, written);
   }
+});
+
+/** One part written inside a List's row, as the tree's JSON: what the spec's one-line trees are compared with. */
+const inRow = (part: string) => {
+  const tree = compiled(page(`<List of={bot.data("rows")}>{(row) => (<Section>${part}</Section>)}</List>`)).tree;
+  onlyKnownShapes(tree);
+  assert.equal(tree.kit, 2, part);
+  return JSON.stringify(childrenOf(childrenOf(tree.root)[0]!.row!)[0]);
+};
+
+test("Person, Tag and DiscordLink compile to the trees the design gives, byte for byte", () => {
+  for (const name of ["person", "person-time", "tag", "discord-link", "discord-link-name", "text-quote", "columns"]) {
+    const result = kit2(name);
+    sameBytes(name);
+    onlyKnownShapes(result.tree);
+    assert.equal(result.tree.v, 1, name);
+    assert.equal(result.tree.kit, 2, name);
+    assert.deepEqual(result.warnings, [], name);
+  }
+  assert.equal(inRow(`<Person name={row.name} avatar={row.avatar} detail={row.user_id} />`),
+    `{"t":"Person","p":{"name":{"row":["name"]},"avatar":{"row":["avatar"]},"detail":{"row":["user_id"]}}}`);
+  assert.equal(inRow(`<Tag text={row.status} tone={row.tone} />`), `{"t":"Tag","p":{"text":{"row":["status"]},"tone":{"row":["tone"]}}}`);
+  assert.equal(inRow(`<DiscordLink channel={row.channel_id} message={row.message_id} label="Open the message" />`),
+    `{"t":"DiscordLink","p":{"channel":{"row":["channel_id"]},"message":{"row":["message_id"]},"label":{"lit":"Open the message"}}}`);
+  // The three small props: a time beside a Person's name, a Text that is someone's words, a link drawn as a mention.
+  assert.equal(inRow(`<Person name={row.name} avatar={row.avatar} time={row.at} />`),
+    `{"t":"Person","p":{"name":{"row":["name"]},"avatar":{"row":["avatar"]},"time":{"row":["at"]}}}`);
+  assert.equal(inRow(`<Text quote>{row.text}</Text>`), `{"t":"Text","p":{"quote":{"lit":true}},"c":[{"row":["text"]}]}`);
+  assert.equal(inRow(`<DiscordLink channel={row.channel_id} name={row.channel_name} />`),
+    `{"t":"DiscordLink","p":{"channel":{"row":["channel_id"]},"name":{"row":["channel_name"]}}}`);
+  assert.equal(inRow(`<DiscordLink channel={row.channel_id} name="alerts" />`), `{"t":"DiscordLink","p":{"channel":{"row":["channel_id"]},"name":{"lit":"alerts"}}}`);
+  // One tree that uses all three is still only shapes an old tab reads.
+  onlyKnownShapes(compiled(page(`<List of={bot.data("rows")}>{(row) => (
+    <Section><Person name={row.name} time={row.at} /><Text quote>{row.text}</Text><DiscordLink user={row.user_id} name={row.name} /></Section>)}</List>`)).tree);
+  // A page that writes none of them is the bytes it was (the same page, with and without the quote).
+  const plain = compiled(page(`<Text>a</Text>`)).tree;
+  assert.equal("kit" in plain, false);
+  assert.equal(compiled(page(`<Text quote>a</Text>`)).tree.kit, 2);
+});
+
+test("Person, Tag and DiscordLink: what each needs, and what to write when it is missing", () => {
+  const cases: Array<[string, RegExp]> = [
+    [`<Person avatar={config.a} />`, /^<Person> needs name=a value \(text, config\.KEY, bot\.data\("name"\) or the row\)$/],
+    [`<Person name="Ada"><Text>a</Text></Person>`, /<Person> holds no components; it is a leaf/],
+    [`<Person name="Ada" time="now" />`, /^time needs a date from data or the row\. Write time=\{row\.at\}\.$/],
+    [`<Person name="Ada" time={1700000000000} />`, /^time needs a date from data or the row\. Write time=\{row\.at\}\.$/],
+    [`<Tag tone="warning" />`, /^<Tag> needs text=a value/],
+    [`<Tag text="New" tone="pink" />`, /^tone is one of "default", "muted", "success", "warning", "danger"; not "pink"$/],
+    [`<Tag text="New" tone={"loud"} />`, /^tone is one of "default", "muted", "success", "warning", "danger"; not "loud"$/],
+    [`<Tag text="New">a</Tag>`, /text belongs inside <Text>…<\/Text>; <Tag> holds components/],
+    [`<DiscordLink channel={config.c} />`, /^a DiscordLink needs a label or a name: label="Open the message", or name=\{row\.channel_name\} for a #mention$/],
+    [`<DiscordLink channel={config.c} label="Open" name="general" />`, /^a DiscordLink has a label or a name, not both; keep name for a #mention or @mention, or label for a plain link$/],
+    [`<DiscordLink channel={config.c} user={config.u} label="Open" />`, /^a DiscordLink goes to a channel or to a user, not both; write two DiscordLinks$/],
+    [`<DiscordLink message={config.m} label="Open" />`, /^a DiscordLink's message needs its channel: add channel=\{row\.channel_id\}$/],
+    [`<DiscordLink label="Open" />`, /^a DiscordLink needs channel=\{…\} \(and message=\{…\} for one message\) or user=\{…\}$/],
+    [`<DiscordLink channel={config.c} label={config.words} />`, /^a DiscordLink's label is fixed words, in quotes: label="Open the message"\. For a name from data or the row, write name=\{row\.channel_name\}\.$/],
+    [`<DiscordLink channel={config.c} name={5} />`, /^name is text, in quotes; not 5$/],
+    [`<Text quote format="relative">a</Text>`, /^quote is for someone's words\. It takes no format\. Take format out\.$/],
+    [`<Text quote={true}>a</Text>`, /^quote takes no value\. Write <Text quote>\.$/],
+    [`<Text quote="yes">a</Text>`, /^quote takes no value\. Write <Text quote>\.$/],
+  ];
+  for (const [body, expected] of cases) assert.match(problem(page(body)).message, expected, body);
+  // A Person's time is a date from data, config or the row; the row is the usual one.
+  assert.deepEqual(childrenOf(compiled(page(`<Person name="Ada" time={bot.data("a").at} />`)).tree.root)[0]!.p!.time, { data: 0, path: ["at"] });
+  assert.deepEqual(childrenOf(compiled(page(`<Person name="Ada" time={config.since} />`)).tree.root)[0]!.p!.time, { config: "since" });
+});
+
+test("a page holds ids, never a web address: href, url, to and link are refused on any part", () => {
+  const message = "a page can't hold a web address; use <DiscordLink> with ids: <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />";
+  assert.equal(problem(page(`<Text href="https://example.com">a</Text>`)).message, message);
+  assert.equal(problem(page(`<DiscordLink url="https://discord.com/channels/1/2" label="Open" />`)).message, message);
+  assert.equal(problem(page(`<Button action={bot.method("m")} label="Go" to="/somewhere" />`)).message, message);
+  assert.equal(problem(page(`<Person name="Ada" link={config.site} />`)).message, message);
+});
+
+test("a Table column can be a person, a tag or a link into Discord: one kind a column", () => {
+  const table = (columns: string, context: PageContext = {}) => compilePage("ui/index.tsx", page(`<Table of={bot.data("cases")} columns={${columns}} />`), context);
+  const refused = (columns: string, context: PageContext = {}) => {
+    const result = table(columns, context);
+    if (result.ok) throw new Error(`compiled, and it should not have: ${columns}`);
+    return result.problems[0]!.message;
+  };
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "avatar", tag: "tone" }]`), "a column is one kind: avatar, tag or channel; not two. Make a second column.");
+  assert.equal(refused(`[{ key: "name", label: "Member", tag: "tone", channel: "channel_id" }]`), "a column is one kind: avatar, tag or channel; not two. Make a second column.");
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "avatar", format: "user" }]`), "a column with avatar, tag or channel has no format; take format out");
+  assert.equal(refused(`[{ key: "where", label: "Where", message: "message_id" }]`), "a column's message needs its channel: { key, label, channel: \"channel_id\", message: \"message_id\" }");
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: true }]`), "a column's avatar is a field's name, in quotes, like \"avatar\"; not true");
+  assert.equal(refused(`[{ key: "status", label: "Status", tag: "" }]`), "a column's tag is a field's name, in quotes, like \"tone\"; not \"\"");
+  assert.equal(refused(`[{ key: "name", label: "Member", href: "url" }]`), "a column is { key, label, format?, align?, avatar?, tag?, channel?, message? }; not \"href\"");
+  assert.equal(refused(`["name"]`), "each column is { key, label, format?, align?, avatar?, tag?, channel?, message? }");
+  // The new keys name fields of the row, so a declared output checks them as it checks `key`.
+  const context: PageContext = { data: { cases: { output: { type: "array", items: { type: "object", properties: { name: {}, avatar: {}, status: {}, tone: {} } } } } } };
+  const good = table(`[{ key: "name", label: "Member", avatar: "avatar" }, { key: "status", label: "Status", tag: "tone", align: "end" }]`, context);
+  assert.equal(good.ok && good.tree.kit, 2);
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "picture" }]`, context),
+    "\"picture\" isn't a field of bot.data(\"cases\") (fields: name, avatar, status, tone); add it to the data's output or use one of those");
+  // Columns that use none of the new keys are the tree they were.
+  const old = table(`[{ key: "name", label: "Member" }, { key: "status", label: "Status", format: "number", align: "end" }]`, context);
+  assert.equal(old.ok && "kit" in old.tree, false);
 });

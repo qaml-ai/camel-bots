@@ -51,17 +51,25 @@ export type PageCompileResult =
   | { ok: false; problems: PageProblem[]; warnings: PageWarning[] };
 
 const COMPONENTS = ["Page", "Section", "Text", "Stat", "Table", "List", "Chart", "Form", "Field", "Button", "Tabs", "Tab",
-  "Image", "Settings"] as const;
+  "Image", "Settings", "Person", "Tag", "DiscordLink"] as const;
 type Component = (typeof COMPONENTS)[number];
 const isComponent = (name: string): name is Component => (COMPONENTS as readonly string[]).includes(name);
 
 type Check = (value: PageLiteral) => string | null;
 interface PropRule {
-  form: "value" | "data" | "method" | "literal" | "args";
+  /** `bare` is a prop written with no value (`<Text quote>`): it is `{ lit: true }` in the tree. */
+  form: "value" | "data" | "method" | "literal" | "args" | "bare";
   required?: boolean;
+  /** Checks a literal. On a `value` it runs only when the value is fixed words or a fixed number. */
   check?: Check;
   /** A kit 2 prop: an old tab ignores it, and the tree that holds one says `kit: 2`. */
   kit?: true;
+  /** A `bare` prop as it is written, for the message when it is given a value: `<Text quote>`. */
+  write?: string;
+  /** A `value` that must come from data, config or the row: what to say when it is fixed words. */
+  notFixed?: string;
+  /** A `literal` that is fixed words: what to say when it is written as a value from data or the row. */
+  fixed?: string;
 }
 /** What a component's children are: components, Text's text and values, a Form's Fields, a Tabs' Tabs, a template. */
 type Children = "content" | "text" | "fields" | "tabs" | "none" | "list" | "table";
@@ -94,16 +102,28 @@ const integerOf = (what: string, min: number, max: number): Check => value =>
 const ORDER: Check = value =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 999 ? null : `order is a whole number from 0 to 999, written as order={10}; not ${show(value)}`;
 
+/** A column's kit 2 keys. Each names another field of the row; beside each, an example of one for the messages. */
+const COLUMN_FIELDS = { avatar: "avatar", tag: "tone", channel: "channel_id", message: "message_id" } as const;
+const COLUMN_KINDS = ["avatar", "tag", "channel"] as const;
+const COLUMN_SHAPE = "{ key, label, format?, align?, avatar?, tag?, channel?, message? }";
+const isFieldName = (value: PageLiteral | undefined): value is string => typeof value === "string" && !!value && value.split(".").every(part => part);
+
 const COLUMNS: Check = value => {
   if (!Array.isArray(value) || !value.length) return "columns is a list like [{ key: \"points\", label: \"Points\" }]";
   for (const entry of value) {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return "each column is { key, label, format?, align? }";
-    const extra = Object.keys(entry).find(key => !["key", "label", "format", "align"].includes(key));
-    if (extra) return `a column is { key, label, format?, align? }; not "${extra}"`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return `each column is ${COLUMN_SHAPE}`;
+    const extra = Object.keys(entry).find(key => !["key", "label", "format", "align"].includes(key) && !Object.hasOwn(COLUMN_FIELDS, key));
+    if (extra) return `a column is ${COLUMN_SHAPE}; not "${extra}"`;
     const column = entry as Record<string, PageLiteral>;
     if (typeof column.key !== "string" || !column.key) return "a column's key is a field's name, in quotes";
     if (!column.key.split(".").every(part => part)) return "a column's key is a field's name, like \"points\" or \"user.id\"";
     if (typeof column.label !== "string") return "a column's label is text, in quotes";
+    for (const [name, example] of Object.entries(COLUMN_FIELDS)) {
+      if (column[name] !== undefined && !isFieldName(column[name])) return `a column's ${name} is a field's name, in quotes, like "${example}"; not ${show(column[name])}`;
+    }
+    if (COLUMN_KINDS.filter(kind => column[kind] !== undefined).length > 1) return "a column is one kind: avatar, tag or channel; not two. Make a second column.";
+    if (column.format !== undefined && COLUMN_KINDS.some(kind => column[kind] !== undefined)) return "a column with avatar, tag or channel has no format; take format out";
+    if (column.message !== undefined && column.channel === undefined) return "a column's message needs its channel: { key, label, channel: \"channel_id\", message: \"message_id\" }";
     if (column.format !== undefined && (typeof column.format !== "string" || !(FORMATS as readonly string[]).includes(column.format))) {
       return `a column's format is one of ${list(FORMATS)}; not ${show(column.format)}`;
     }
@@ -156,7 +176,10 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
   },
   Text: {
     children: "text",
-    props: { tone: { form: "literal", check: oneOf("tone", TONES) }, size: { form: "literal", check: oneOf("size", SIZES) }, format: FORMAT_RULE },
+    props: {
+      tone: { form: "literal", check: oneOf("tone", TONES) }, size: { form: "literal", check: oneOf("size", SIZES) }, format: FORMAT_RULE,
+      quote: { form: "bare", write: "<Text quote>", kit: true },
+    },
   },
   Stat: {
     children: "none",
@@ -230,7 +253,36 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     children: "none",
     props: { fields: { form: "literal", check: FIELD_LIST } },
   },
+  Person: {
+    children: "none",
+    props: {
+      name: { form: "value", required: true },
+      avatar: { form: "value" },
+      detail: { form: "value" },
+      time: { form: "value", notFixed: "time needs a date from data or the row. Write time={row.at}." },
+    },
+  },
+  Tag: {
+    children: "none",
+    props: { text: { form: "value", required: true }, tone: { form: "value", check: oneOf("tone", TONES) } },
+  },
+  DiscordLink: {
+    children: "none",
+    props: {
+      channel: { form: "value" },
+      message: { form: "value" },
+      user: { form: "value" },
+      label: { form: "literal", check: textOf("label"), fixed: "a DiscordLink's label is fixed words, in quotes: label=\"Open the message\". For a name from data or the row, write name={row.channel_name}." },
+      name: { form: "value", check: textOf("name") },
+    },
+  },
 };
+
+/** The parts kit 2 added: an old tab draws nothing for one, and the tree that holds one says `kit: 2`. */
+const KIT_PARTS: ReadonlySet<Component> = new Set<Component>(["Person", "Tag", "DiscordLink"]);
+/** A page holds ids, never an address: these are the props a builder reaches for first. */
+const ADDRESS_PROPS = ["href", "url", "to", "link"];
+const NO_ADDRESS = "a page can't hold a web address; use <DiscordLink> with ids: <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />";
 
 const IMPORT_ONLY = "pages import only from \"@camel/ui\"; put what else it needs in bot.ts (or a data handler)";
 const TOP_LEVEL = "a page's top level is imports from \"@camel/ui\" and export default (<Page>…</Page>); move anything else into bot.ts";
@@ -473,6 +525,7 @@ class Compiler {
   private unknownProp(component: Component, name: string): string {
     if (name === "style" || name === "className") return `<${component}> takes no ${name}: pages have no styling of their own (use tone, size, format, and Section's columns)`;
     if (name === "dangerouslySetInnerHTML") return `<${component}> takes no dangerouslySetInnerHTML: a page shows plain text only (a Text's children)`;
+    if (ADDRESS_PROPS.includes(name)) return NO_ADDRESS;
     const props = Object.keys(RULES[component].props);
     return props.length ? `<${component}> takes ${props.join(", ")}; not "${name}"` : `<${component}> takes no props; not "${name}"`;
   }
@@ -489,6 +542,7 @@ class Compiler {
     if (name === "Tab" && parent !== "Tabs") this.fail(opening, "Tab is only allowed inside Tabs");
     if (parent === "Tabs" && name !== "Tab") this.fail(opening, `Tabs holds only Tab; <${name}> goes inside a <Tab>`);
     if (parent === "Form" && name !== "Field") this.fail(opening, `Form holds only Field; <${name}> goes next to the Form`);
+    if (KIT_PARTS.has(name)) this.usesKit = true;
     const rule = RULES[name];
     const props: Record<string, PageProp> = {};
     const at = new Map<string, ts.Node>();
@@ -508,6 +562,8 @@ class Compiler {
     for (const [propName, spec] of Object.entries(rule.props)) {
       if (spec.required && !given.has(propName)) this.fail(opening, `<${name}> needs ${propName}=${requiredForm(spec)}`);
     }
+    if (name === "Text" && given.has("quote") && given.has("format")) this.fail(at.get("format")!, "quote is for someone's words. It takes no format. Take format out.");
+    if (name === "DiscordLink") this.checkDiscordLink(opening, given);
     const node: PageNode = { t: name, p: props };
     const of = this.dataRefOf(props.of);
     const rowSchema = of ? this.rowSchema(of) : undefined;
@@ -517,6 +573,19 @@ class Compiler {
     if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
     if (name === "List" && !node.row) this.fail(opening, "<List> needs a (row) => <…> template as its child");
     return node;
+  }
+
+  /** A DiscordLink goes to one place and has one kind of words: a plain `label`, or a `name` drawn as a mention. */
+  private checkDiscordLink(opening: ts.JsxOpeningLikeElement, given: ReadonlySet<string>): void {
+    if (given.has("label") && given.has("name")) {
+      this.fail(opening, "a DiscordLink has a label or a name, not both; keep name for a #mention or @mention, or label for a plain link");
+    }
+    if (!given.has("label") && !given.has("name")) {
+      this.fail(opening, "a DiscordLink needs a label or a name: label=\"Open the message\", or name={row.channel_name} for a #mention");
+    }
+    if (given.has("channel") && given.has("user")) this.fail(opening, "a DiscordLink goes to a channel or to a user, not both; write two DiscordLinks");
+    if (given.has("message") && !given.has("channel")) this.fail(opening, "a DiscordLink's message needs its channel: add channel={row.channel_id}");
+    if (!given.has("channel") && !given.has("user")) this.fail(opening, "a DiscordLink needs channel={…} (and message={…} for one message) or user={…}");
   }
 
   /** `when={value}`: the part shows only while the value is something. Fixed words would show it always or never. */
@@ -536,6 +605,11 @@ class Compiler {
 
   private readProp(component: Component, name: string, spec: PropRule, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageProp {
     const initializer = attribute.initializer;
+    if (spec.form === "bare") {
+      // Written with no value, and only so: `quote={false}` would be a prop that does nothing.
+      if (initializer) this.fail(attribute, `${name} takes no value. Write ${spec.write}.`);
+      return { lit: true };
+    }
     if (!initializer) {
       // A bare prop is `true`: <Table numbered />.
       if (spec.form !== "literal") this.fail(attribute, `<${component}>'s ${name} needs a value: ${requiredForm(spec)}`);
@@ -547,6 +621,7 @@ class Compiler {
       if (spec.form === "data" || spec.form === "method" || spec.form === "args") {
         this.fail(initializer, `<${component}>'s ${name} is ${requiredForm(spec)}, not text in quotes`);
       }
+      if (spec.notFixed) this.fail(initializer, spec.notFixed);
       const check = spec.check?.(initializer.text);
       if (check) this.fail(initializer, check);
       return { lit: initializer.text };
@@ -558,8 +633,15 @@ class Compiler {
     if (!expression) this.fail(initializer, `<${component}>'s ${name} needs a value: ${requiredForm(spec)}`);
     if (ts.isSpreadElement(expression)) this.fail(expression, NO_SPREAD);
     switch (spec.form) {
-      case "value":
-        return this.value(expression, rows);
+      case "value": {
+        const value = this.value(expression, rows);
+        if ("lit" in value) {
+          if (spec.notFixed) this.fail(expression, spec.notFixed);
+          const check = spec.check?.(value.lit);
+          if (check) this.fail(expression, check);
+        }
+        return value;
+      }
       case "data": {
         const value = this.value(expression, rows);
         if (!("data" in value)) this.fail(expression, `<${component}>'s ${name} is a data result: bot.data("name"); not ${show(expression.getText(this.file))}`);
@@ -571,7 +653,7 @@ class Compiler {
         return { args: this.args(expression, rows) };
       case "literal": {
         const literal = this.literal(expression);
-        if (literal === undefined) this.fail(expression, `<${component}>'s ${name} is a literal (text, a number, true, false, null, a list or an object); not an expression`);
+        if (literal === undefined) this.fail(expression, spec.fixed ?? `<${component}>'s ${name} is a literal (text, a number, true, false, null, a list or an object); not an expression`);
         const check = spec.check?.(literal);
         if (check) this.fail(expression, check);
         return { lit: literal };
@@ -900,14 +982,18 @@ class Compiler {
   }
 
   private checkTableKeys(props: Record<string, PageProp>, columns: ts.Node, row: PageSchema | undefined): void {
-    if (!row) return;
     const prop = props.columns;
     if (!prop || "args" in prop || !("lit" in prop) || !Array.isArray(prop.lit)) return;
     for (const entry of prop.lit) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-      const key = (entry as Record<string, PageLiteral>).key;
-      if (typeof key !== "string") continue;
-      this.reportMissing(row, key.split("."), this.dataNameOf(props.of), columns);
+      const column = entry as Record<string, PageLiteral>;
+      // A column's key, and the kit 2 keys beside it (avatar, tag, channel, message), each name a field of the row.
+      for (const name of ["key", ...Object.keys(COLUMN_FIELDS)]) {
+        const field = column[name];
+        if (typeof field !== "string") continue;
+        if (name !== "key") this.usesKit = true;
+        if (row) this.reportMissing(row, field.split("."), this.dataNameOf(props.of), columns);
+      }
     }
   }
 
