@@ -2,7 +2,8 @@
 // (tests/templates-pages.test.ts, tests/templates-pages-copy.test.ts). It is in no catalog and never offered: its
 // sources are text here, since nothing under tests/ is JSX. `pagedBot` is a bot that has it; `pagedTemplates` is a
 // small templates/ folder (the real lib/core, pagedemo, and a module without a page) for the code that reads one.
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// `onRelease19` is a bot made before module pages: release 19's lib/core (tests/fixtures/templates-v19).
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assembleTemplate, botTs, TEMPLATES, type CatalogEntry } from "../src/templates/assemble.ts";
@@ -135,6 +136,24 @@ export const PAGED_CATALOG: CatalogEntry[] = [
   { id: "pagedemo", title: "Page demo", summary: "Notes staff keep, on a page.", needs: [], kind: "module", order: 90, offered: false },
   { id: "plain", title: "Plain", summary: "Says hello.", needs: [], kind: "module", order: 10, offered: false },
 ];
+
+const RELEASE_19 = new URL("./fixtures/templates-v19/", import.meta.url);
+
+/**
+ * lib/core as templates release 19 had it, the last before module pages: every file of it, by a bot's path
+ * (tests/templates-pages-copy.test.ts holds them to the hashes templates/released.json records for that release).
+ */
+export function release19Core(): Record<string, string> {
+  return Object.fromEntries(readdirSync(RELEASE_19, { recursive: true, encoding: "utf8" }).filter(path => path.endsWith(".txt")).sort()
+    .map(path => [path.slice(0, -4), readFileSync(new URL(path, RELEASE_19), "utf8")]));
+}
+
+/** These bot files with release 19's lib/core in place of today's: a bot made before module pages. */
+export function onRelease19(files: Readonly<Record<string, string>>): Record<string, string> {
+  const old = { ...Object.fromEntries(Object.entries(files).filter(([path]) => !path.startsWith("lib/core/"))), ...release19Core() };
+  if (old["NOTES.md"]) old["NOTES.md"] = old["NOTES.md"].replace(/lib\/core is version \d+ /, "lib/core is version 3 ");
+  return old;
+}
 
 /** The files a module's own tests swap in: `module` for lib/pagedemo/index.ts, `page` for ui/pagedemo.tsx (null: none). */
 export interface PagedEdit { module?: string; page?: string | null; probes?: Record<string, string> }
