@@ -1,0 +1,215 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * A bot's dashboard at full size, for its owner (/bots/$botId/dashboard), against the mock's example pages: what is
+ * live in one of its servers, and with `preview=true` the unpublished draft under its bar, looked at as the owner, an
+ * admin or a member. The frame around the page (the list of pages, the server menu) is page/frame.tsx.
+ */
+
+const open = (page: Page, extra = "", bot = "bot_mochi", mock = "seeded") => page.goto(`/bots/${bot}/dashboard?mock=${mock}&fast${extra}`);
+/** A page in the frame's list. */
+const inList = (page: Page, title: string) => page.getByRole("navigation").getByRole("button", { name: title });
+const COZY_CORNER = "900000000000000001";
+const DICE_GOBLINS = "900000000000000002";
+/** A choice of the role setting in the open page's Settings form: each server has its own roles. */
+const role = (page: Page, name: string) => page.getByRole("listbox", { name: "Choices for Roles to ping", exact: true }).getByRole("option", { name });
+
+test("the leaderboard: stats, table and chart; bot text is text; Manage has the button and the settings", { tag: "@smoke" }, async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("heading", { name: "Leaderboard" }).first()).toBeVisible();
+  await expect(page.getByText("Players", { exact: true })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  // A name that looks like HTML shows as written, and creates no element.
+  await expect(page.getByRole("cell", { name: "@<b>sneaky</b>" })).toBeVisible();
+  expect(await page.locator("td b").count()).toBe(0);
+  await expect(page.getByRole("img", { name: "Points per day" })).toBeVisible();
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await expect(page.getByRole("button", { name: "Reset this week" })).toBeVisible();
+  await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible(); // <Settings/>: the shipped settings form
+  // What is live has no preview bar, and is only ever looked at as the owner.
+  await expect(page.getByText("Preview of mochi's dashboard")).toHaveCount(0);
+  await expect(page.getByText("Test data. Only you see this.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^View as/ })).toHaveCount(0);
+});
+
+test("a danger button confirms first, then calls the method and the table refetches", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await page.getByRole("button", { name: "Reset this week" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Clear every score in this server?");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("tab", { name: "This week" }).click();
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible(); // cancelled: nothing changed
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await page.getByRole("button", { name: "Reset this week" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Reset this week" }).click();
+  await page.getByRole("tab", { name: "This week" }).click();
+  await expect(page.getByText("No points yet")).toBeVisible();
+});
+
+test("the tickets page: a form with a confirm, and the list refetches without the closed ticket", async ({ page }) => {
+  await open(page, "&page=tickets");
+  await expect(page.getByRole("heading", { name: "Tickets", exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Ban appeal")).toBeVisible();
+  await expect(page.getByText("Role <i>missing</i> after verifying")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close", exact: true })).toHaveCount(3);
+  await page.getByLabel("Reason").first().fill("Sorted out");
+  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Close", exact: true })).toHaveCount(2);
+  await expect(page.getByText("Can't see the #rules channel")).toHaveCount(0);
+});
+
+test("the list of pages opens each, and the address keeps the open one", async ({ page }) => {
+  await open(page);
+  await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
+  await inList(page, "Tickets").click();
+  await expect(page).toHaveURL(/[?&]page=tickets/);
+  await expect(page.getByText("Ban appeal")).toBeVisible();
+  await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("cell", { name: "@mika" })).toHaveCount(0);
+  // A page the bot doesn't have: its first one.
+  await open(page, "&page=nope");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
+});
+
+test("the server is in the address: each server's page has that server's settings", async ({ page }) => {
+  await open(page, `&server=${COZY_CORNER}`, "bot_mochi", "looks");
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await expect(role(page, "@Mods")).toBeVisible();
+  await expect(role(page, "@Game Master")).toHaveCount(0);
+  await open(page, `&server=${DICE_GOBLINS}`, "bot_mochi", "looks");
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await expect(role(page, "@Game Master")).toBeVisible();
+  await expect(role(page, "@Mods")).toHaveCount(0);
+  // No server, or one the bot isn't in: its first one.
+  for (const server of ["", "&server=900000000000000009"]) {
+    await open(page, server, "bot_mochi", "looks");
+    await page.getByRole("tab", { name: "Manage" }).click();
+    await expect(role(page, "@Game Master")).toBeVisible();
+  }
+});
+
+test("the frame's server menu changes the server, and the address follows", async ({ page }) => {
+  await open(page, "", "bot_mochi", "looks");
+  await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
+  const menu = page.getByRole("group", { name: "Server", exact: true }).getByRole("button");
+  // The frame's stand-in (before the real frame lands) has no server menu to click.
+  test.skip((await menu.count()) === 0, "this frame has no server menu");
+  await menu.click();
+  await page.getByRole("menuitemradio", { name: "Cozy Corner" }).click();
+  await expect(page).toHaveURL(new RegExp(`[?&]server=${COZY_CORNER}`));
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await expect(role(page, "@Mods")).toBeVisible();
+  await expect(role(page, "@Game Master")).toHaveCount(0);
+});
+
+test("preview=true: the draft with its test data, under a bar that says so", async ({ page }) => {
+  await open(page, "&preview=true");
+  await expect(page.getByRole("heading", { level: 1, name: "Preview of mochi's dashboard" })).toBeVisible();
+  await expect(page.getByText("Test data. Only you see this.")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "@rowan" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "@mika" })).toHaveCount(0);
+  // The draft's own page is in the list.
+  await expect(inList(page, "Game night")).toBeVisible();
+  // Nothing new to publish: no chip, and no Publish.
+  await expect(page.getByText("Unpublished changes")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Publish/ })).toHaveCount(0);
+  // A page's Settings form is the test server's.
+  await page.getByRole("tab", { name: "Manage" }).click();
+  await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Back to chat" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("combobox", { name: "Message camel-builder" })).toHaveValue("@mochi ");
+});
+
+test("a draft with changes: the bar says so, and Publish puts them live", async ({ page }) => {
+  await open(page, "&preview=true&mockDraft=changed");
+  await expect(page.getByRole("heading", { level: 1, name: "Preview of mochi's dashboard" })).toContainText("Unpublished changes");
+  const publish = page.getByRole("button", { name: /^Publish/ });
+  await publish.click();
+  await expect(page.getByText("mochi is updated in Discord")).toBeVisible();
+  await expect(publish).toHaveCount(0);
+  await expect(page.getByText("Unpublished changes")).toHaveCount(0);
+});
+
+test("View as: a member sees only the members' pages, an admin the admins' too, and Back to you returns", async ({ page }) => {
+  await open(page, "&preview=true&page=tickets");
+  await expect(page.getByRole("heading", { name: "Tickets", exact: true }).first()).toBeVisible();
+  await page.getByRole("button", { name: "View as You", exact: true }).click();
+  await expect(page.getByRole("menuitemradio")).toContainText(["You, the owner", "Alex, a server admin", "Sam, a member"]);
+  await expect(page.getByRole("menuitemradio", { name: "You, the owner" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("menuitemradio", { name: "Sam, a member" }).click();
+  const bar = page.getByRole("status").filter({ hasText: "Viewing as" });
+  await expect(bar).toHaveText(/Viewing as Sam, a member\. Admin pages are hidden\./);
+  await expect(page.getByRole("button", { name: "View as Sam", exact: true })).toBeVisible();
+  // The admins' pages are gone from the list, and the open one gives way to the first a member has.
+  await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
+  await expect(inList(page, "Tickets")).toHaveCount(0);
+  await expect(inList(page, "Game night")).toHaveCount(0);
+  await expect(page.getByRole("cell", { name: "@rowan" })).toBeVisible();
+  await bar.getByRole("button", { name: "Back to you" }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
+  await expect(inList(page, "Game night")).toBeVisible();
+
+  await page.getByRole("button", { name: "View as You", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Alex, a server admin" }).click();
+  await expect(bar).toHaveText(/Viewing as Alex, a server admin\. Pages only you see are hidden\./);
+  await expect(inList(page, "Tickets")).toHaveAttribute("aria-current", "page");
+  await expect(inList(page, "Game night")).toBeVisible();
+});
+
+test("a failing data shows an inline error to retry, with what the bot said for its owner", async ({ page }) => {
+  await open(page, "&pagesFail=top");
+  const alert = page.getByRole("alert").filter({ hasText: "Couldn't load this" });
+  await expect(alert).toContainText("Couldn't load this. Try again");
+  await expect(alert).toContainText("Cannot read properties of undefined");
+  await expect(alert).toContainText("Run run_mock_7f3a");
+  // The rest of the page still loaded: the stats and the chart did not wait for the table.
+  await expect(page.getByText("Players", { exact: true })).toBeVisible();
+  await expect(alert.getByRole("button", { name: "Retry" })).toBeVisible();
+});
+
+test("a bot without a page of its own shows the Settings page made for it, live and as a draft", async ({ page }) => {
+  await open(page, "", "bot_quizzy");
+  await expect(page.getByRole("heading", { name: "Settings", exact: true }).first()).toBeVisible();
+  await expect(inList(page, "Settings")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByText("This released bot has no configurable settings for this server.")).toBeVisible();
+  // Never published and in no server: nothing is live, and its draft is its test server's.
+  await open(page, "", "bot_penny");
+  await expect(page.getByText("Add this bot to a server to see its page there.")).toBeVisible();
+  await open(page, "&preview=true", "bot_penny");
+  await expect(page.getByRole("heading", { level: 1, name: "Preview of penny's dashboard" })).toBeVisible();
+  await expect(page.getByText("This draft has no configurable settings for this server.")).toBeVisible();
+  await expect(page.getByText("Unpublished changes")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Publish/ })).toHaveCount(0);
+});
+
+test("dark mode and keyboard: the controls reach focus and take Enter", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await open(page, "&preview=true");
+  await page.getByRole("tab", { name: "Manage" }).focus();
+  await page.keyboard.press("Enter");
+  const reset = page.getByRole("button", { name: "Reset this week" });
+  await reset.focus();
+  await expect(reset).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  // "View as" opens from the keyboard, and Enter picks.
+  const viewAs = page.getByRole("button", { name: "View as You", exact: true });
+  await viewAs.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: "You, the owner" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  // The menu moves its focus a moment after the key, so Enter waits for it.
+  await expect(page.getByRole("menuitemradio", { name: "Alex, a server admin" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "View as Alex", exact: true })).toBeVisible();
+});
