@@ -52,6 +52,12 @@ export const failNextAnswers = (count: number) => {
   failing = count;
 };
 
+/** Sends that never start, as when the app could not be reached, to try what the sender says then (`?mockSend=fail`, or tests). */
+let failingSends = 0;
+export const failNextSends = (count: number) => {
+  failingSends = count;
+};
+
 /** Token requests a call waits on (`/connect/<id>`): answering one goes on with its call. */
 const tokenWaits = new Map<string, () => void>();
 export const tokenWaiting = (id: string) => tokenWaits.has(id);
@@ -625,6 +631,11 @@ export function mockUserBuilder(state: MockState, actions: MockActions): Builder
     },
     async send(text, options) {
       if (!text.trim()) throw new Error("Send some text");
+      // A send that never started is thrown, as the chat's own send throws it (api/builder-chat.ts).
+      if (failingSends > 0) {
+        failingSends--;
+        throw new TypeError("Failed to fetch");
+      }
       const id = `u${Date.now()}${Math.random().toString(36).slice(2, 5)}`;
       const at = Date.now();
       const viewing = options?.data?.viewing;

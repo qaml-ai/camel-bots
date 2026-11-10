@@ -3251,7 +3251,6 @@
   "Add a page": "पेज जोड़ें",
   "Tell camel-builder what you want on it.": "camel-builder को बताएँ कि आप उस पर क्या चाहते हैं।",
   "Add pages to {bot}'s dashboard": "{bot} के डैशबोर्ड में पेज जोड़ें",
-  "Pages your members and admins open on the web. Pick one to start.": "ऐसे पेज जिन्हें आपके सदस्य और एडमिन वेब पर खोलते हैं। शुरू करने के लिए एक चुनें।",
   "Suggest some pages": "कुछ पेज सुझाएँ",
   "Suggest three pages for {bot}'s dashboard.": "{bot} के डैशबोर्ड के लिए तीन पेज सुझाएँ।",
   "Add a page to {bot}'s dashboard that ": "{bot} के डैशबोर्ड में एक ऐसा पेज जोड़ें जो ",
@@ -3276,7 +3275,6 @@
   "{file}. {message}": "{file}। {message}",
   "{page}.": "{page}।",
   "1 thing to fix on this dashboard.": "इस डैशबोर्ड पर 1 चीज़ ठीक करनी है।",
-  "Add a page to {bot}'s dashboard. {idea}": "{bot} के डैशबोर्ड में एक पेज जोड़ें। {idea}",
   "Add pages": "पेज जोड़ें",
   "Can't show the dashboard yet.": "डैशबोर्ड अभी नहीं दिखाया जा सकता।",
   "Changed since you looked": "आपके पिछली बार देखने के बाद बदला है",
@@ -3300,5 +3298,7 @@
   "Couldn't load this. Try again.": "यह लोड नहीं हो सका। फिर कोशिश करें।",
   "Couldn't do that. Try again.": "यह नहीं हो सका। फिर कोशिश करें।",
   "isn't live yet. Publish it so people can use it in Discord.": "अभी live नहीं है। Discord में लोगों के इस्तेमाल के लिए इसे प्रकाशित करें।",
-  "Save or reset your changes first.": "पहले अपने बदलाव सहेजें या रीसेट करें।"
+  "Save or reset your changes first.": "पहले अपने बदलाव सहेजें या रीसेट करें।",
+  "{bot}'s dashboard": "{bot} का डैशबोर्ड",
+  "The dashboard can't be shown. Find what is wrong and fix it.": "डैशबोर्ड नहीं दिखाया जा सकता। पता करें कि क्या गलत है और उसे ठीक करें।"
 }

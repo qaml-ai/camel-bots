@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The preview window's Dashboard side, each state at 1440 and 390, into SHOTS_DIR as chat-dashboard-<state>-<width>.png:
- * the channel side, the draft's pages, things to fix (closed and open), a draft that can't be shown (and its details),
+ * the channel side, the draft's pages, things to fix (closed and open), a draft that can't be shown,
  * a new bot's start card, a change not looked at yet, and "Add a page" in camel-builder's box. Run with
  * `SHOTS=1 npx playwright test e2e/discord-chat-dashboard-screenshots.spec.ts`.
  */
@@ -11,7 +11,8 @@ const DIR = process.env.SHOTS_DIR ?? "/private/tmp/claude-501/bots-web-shots";
 test.skip(!process.env.SHOTS, "set SHOTS=1 to take screenshots");
 
 const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
-const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
+/** The preview window, which is named for the side it shows. */
+const panel = (page: Page, bot: string) => page.getByRole("region", { name: new RegExp(`^${bot}'s (test channel|dashboard)$`) });
 const sides = (page: Page, bot: string) => panel(page, bot).getByRole("navigation", { name: "Preview" });
 const channelSide = (page: Page, bot: string) => sides(page, bot).getByRole("button", { name: `try-${bot}` });
 const dashboardSide = (page: Page, bot: string) => sides(page, bot).getByRole("button", { name: /^Dashboard/ });
@@ -59,9 +60,6 @@ for (const width of [1440, 390]) {
     await open("mochi", "&pagesDraft=broken");
     await expect(mochi.getByRole("heading", { name: "Can't show the dashboard yet." })).toBeVisible();
     await shot("06-broken");
-    await mochi.getByRole("button", { name: "Details", exact: true }).click();
-    await expect(mochi.getByText("Fix the draft before opening its preview")).toBeVisible();
-    await shot("07-broken-open");
 
     // A bot with no page of its own: the start card.
     await open("penny");

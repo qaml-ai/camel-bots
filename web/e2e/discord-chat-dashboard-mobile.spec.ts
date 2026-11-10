@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * The preview window's Dashboard side on a phone: the window is over the chat, its two sides are bigger to tap, and a
@@ -6,9 +6,21 @@ import { expect, test, type Page } from "@playwright/test";
  */
 
 const box = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
-const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
+/** The preview window, which is named for the side it shows. */
+const panel = (page: Page, bot: string) => page.getByRole("region", { name: new RegExp(`^${bot}'s (test channel|dashboard)$`) });
 const sides = (page: Page, bot: string) => panel(page, bot).getByRole("navigation", { name: "Preview" });
-const noSideScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+/**
+ * Nothing scrolls sideways: not the page and, as the phone's preview window lies over the page and never widens it,
+ * nothing in the window (`inside`) either. A dashboard's row of pages and its tabs are the two meant to.
+ */
+const noSideScroll = async (page: Page, inside?: Locator) => {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  if (!inside) return;
+  expect(await inside.evaluate(root => [root, ...root.querySelectorAll("*")]
+    .filter(node => node === root || node.matches(".dash-main") || /auto|scroll/.test(getComputedStyle(node).overflowX))
+    .filter(node => !node.closest(".dash-pages-row, .dash-tabs-list") && node.scrollWidth > node.clientWidth + 1)
+    .map(node => `${node.tagName.toLowerCase()}.${node.getAttribute("class") ?? ""}`))).toEqual([]);
+};
 
 test("phone: the preview window's two sides, the dashboard's things to fix, and back to the chat to ask", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&pagesDraft=gaps");
@@ -28,7 +40,7 @@ test("phone: the preview window's two sides, the dashboard's things to fix, and 
     expect((await side.locator(":scope > span").boundingBox())!.height).toBe(32);
   }
   await expect(channel).toHaveAttribute("aria-current", "page");
-  await noSideScroll(page);
+  await noSideScroll(page, mochi);
 
   await dashboard.tap();
   await expect(dashboard).toHaveAttribute("aria-current", "page");
@@ -52,12 +64,16 @@ test("phone: the preview window's two sides, the dashboard's things to fix, and 
   const lineBox = (await line.boundingBox())!, askBox = (await ask.boundingBox())!;
   expect(askBox.y).toBeGreaterThanOrEqual(lineBox.y + lineBox.height);
   expect(askBox.x + askBox.width).toBeLessThanOrEqual(390);
-  // The sentence itself is whole: never cut short.
-  expect(await line.getByText("3 things to fix on this dashboard.").evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis")).toBe(true);
-  await noSideScroll(page);
+  // The sentence itself is whole, on its one line: neither cut short nor wrapped.
+  expect(await line.getByText("3 things to fix on this dashboard.").evaluate(el => {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    return el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis" && words.getClientRects().length === 1;
+  })).toBe(true);
+  await noSideScroll(page, mochi);
   await line.tap();
   await expect(fix.getByRole("listitem")).toHaveCount(3);
-  await noSideScroll(page);
+  await noSideScroll(page, mochi);
 
   // "Add a page" starts the message in camel-builder's box, so the chat comes back.
   await mochi.getByRole("button", { name: "Add a page" }).tap();
@@ -89,7 +105,7 @@ test("phone: a new bot's start card fits, and so does a dashboard that can't be 
     const button = (await card.getByRole("button", { name }).boundingBox())!;
     expect(button.x + button.width).toBeLessThanOrEqual(390);
   }
-  await noSideScroll(page);
+  await noSideScroll(page, penny);
 
   // A draft with a problem.
   await page.goto("/?mock=seeded&fast&pagesDraft=broken");
@@ -100,7 +116,7 @@ test("phone: a new bot's start card fits, and so does a dashboard that can't be 
   const mochi = panel(page, "mochi");
   await sides(page, "mochi").getByRole("button", { name: /^Dashboard/ }).tap();
   await expect(mochi.getByRole("heading", { name: "Can't show the dashboard yet." })).toBeVisible();
-  await mochi.getByRole("button", { name: "Details", exact: true }).tap();
-  await expect(mochi.getByText("Fix the draft before opening its preview")).toBeVisible();
-  await noSideScroll(page);
+  // The check has no words for this problem, so there are no details to open: the card's own words stand.
+  await expect(mochi.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
+  await noSideScroll(page, mochi);
 });

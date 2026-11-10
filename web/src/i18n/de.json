@@ -3251,7 +3251,6 @@
   "Add a page": "Seite hinzufügen",
   "Tell camel-builder what you want on it.": "Sag camel-builder, was darauf stehen soll.",
   "Add pages to {bot}'s dashboard": "Seiten zum Dashboard von {bot} hinzufügen",
-  "Pages your members and admins open on the web. Pick one to start.": "Seiten, die deine Mitglieder und Admins im Web öffnen. Wähle eine für den Anfang.",
   "Suggest some pages": "Seiten vorschlagen",
   "Suggest three pages for {bot}'s dashboard.": "Schlag drei Seiten für das Dashboard von {bot} vor.",
   "Add a page to {bot}'s dashboard that ": "Füge dem Dashboard von {bot} eine Seite hinzu, die ",
@@ -3276,7 +3275,6 @@
   "{file}. {message}": "{file}. {message}",
   "{page}.": "{page}.",
   "1 thing to fix on this dashboard.": "Auf diesem Dashboard gibt es 1 Sache zu beheben.",
-  "Add a page to {bot}'s dashboard. {idea}": "Füge dem Dashboard von {bot} eine Seite hinzu. {idea}",
   "Add pages": "Seiten hinzufügen",
   "Can't show the dashboard yet.": "Das Dashboard kann noch nicht angezeigt werden.",
   "Changed since you looked": "Geändert, seit du zuletzt nachgesehen hast",
@@ -3300,5 +3298,7 @@
   "Couldn't load this. Try again.": "Das konnte nicht geladen werden. Versuch es erneut.",
   "Couldn't do that. Try again.": "Das hat nicht geklappt. Versuch es erneut.",
   "isn't live yet. Publish it so people can use it in Discord.": "ist noch nicht live. Veröffentliche es, damit andere es auf Discord verwenden können.",
-  "Save or reset your changes first.": "Speichere deine Änderungen zuerst oder setze sie zurück."
+  "Save or reset your changes first.": "Speichere deine Änderungen zuerst oder setze sie zurück.",
+  "{bot}'s dashboard": "Dashboard von {bot}",
+  "The dashboard can't be shown. Find what is wrong and fix it.": "Das Dashboard kann nicht angezeigt werden. Finde heraus, was nicht stimmt, und behebe es."
 }

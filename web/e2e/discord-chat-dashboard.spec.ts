@@ -6,7 +6,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  */
 
 const message = (page: Page) => page.getByRole("combobox", { name: "Message camel-builder" });
-const panel = (page: Page, bot: string) => page.getByRole("region", { name: `${bot}'s test channel` });
+/** The preview window, which is named for the side it shows. */
+const panel = (page: Page, bot: string) => page.getByRole("region", { name: new RegExp(`^${bot}'s (test channel|dashboard)$`) });
 const sides = (page: Page, bot: string) => panel(page, bot).getByRole("navigation", { name: "Preview" });
 const channelSide = (page: Page, bot: string) => sides(page, bot).getByRole("button", { name: `try-${bot}` });
 const dashboardSide = (page: Page, bot: string) => sides(page, bot).getByRole("button", { name: /^Dashboard/ });
@@ -28,7 +29,7 @@ const open = async (page: Page, bot: string, mode = "") => {
   await expect(panel(page, bot)).toBeVisible();
 };
 
-test("the preview window has two sides, and remembers the one picked for each bot", async ({ page }) => {
+test("the preview window has two sides, and remembers the one picked for each bot", { tag: "@smoke" }, async ({ page }) => {
   await open(page, "mochi");
   const mochi = panel(page, "mochi");
   // It opens on the channel, as before.
@@ -129,12 +130,12 @@ test("a window exactly 900px wide: the preview stands beside the chat, without a
     const first = [...manage.parentElement!.children].find(part => part.getClientRects().length > 0)!;
     return Math.abs(middle(manage) - middle(first));
   });
-  expect(await level()).toBeLessThan(4);
+  await expect.poll(level).toBeLessThan(4);
   await dashboardSide(page, "mochi").click();
   await mochi.getByRole("button", { name: "View as you, the owner", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "You, as a server admin" }).click();
   await expect(mochi.getByRole("status").filter({ hasText: "Viewing as" })).toBeVisible();
-  expect(await level()).toBeLessThan(4);
+  await expect.poll(level).toBeLessThan(4);
 });
 
 test("Add a page starts the message to camel-builder, for the person to finish", async ({ page }) => {
@@ -169,9 +170,7 @@ test("a bot with no pages of its own gets the start card, and its two buttons", 
   await dashboardSide(page, "penny").click();
   const card = panel(page, "penny").getByRole("region", { name: "Add pages" });
   await expect(card.getByRole("heading", { name: "Add pages to penny's dashboard" })).toBeVisible();
-  // No ideas to pick from here, so the card doesn't say to pick one.
   await expect(card).toContainText("Pages your members and admins open on the web.");
-  await expect(card).not.toContainText("Pick one to start.");
   await expect(card.getByRole("button")).toHaveText(["Suggest some pages", "Something else"]);
   // Nothing to fix on a dashboard nobody wrote.
   await expect(toFix(page, "penny")).toHaveCount(0);
@@ -204,9 +203,12 @@ test("things to fix: one closed line above the page, its details, and a button t
   await expect(line).toHaveAttribute("aria-expanded", "false");
   await expect(fix.locator("ul")).toBeHidden();
   // The line is above the page, one row tall.
-  const lineBox = (await fix.boundingBox())!, note = (await panel(page, "mochi").getByText("Test data. Only you see this.").boundingBox())!;
-  expect(lineBox.height).toBe(44);
-  expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(note.y);
+  const note = panel(page, "mochi").getByText("Test data. Only you see this.");
+  await expect.poll(async () => (await fix.boundingBox())!.height).toBe(44);
+  await expect.poll(async () => {
+    const lineBox = (await fix.boundingBox())!;
+    return lineBox.y + lineBox.height - (await note.boundingBox())!.y;
+  }).toBeLessThanOrEqual(0);
 
   await line.click();
   await expect(line).toHaveAttribute("aria-expanded", "true");
@@ -220,6 +222,22 @@ test("things to fix: one closed line above the page, its details, and a button t
   await expect(sent).toContainText(`@mochi Fix these on mochi's dashboard: ${WARNING}`);
 });
 
+test("a message that could not be sent is said by the button that sent it, and the next press sends it", async ({ page }) => {
+  // The first send never starts (as when the person's language could not be saved first: api/builder-chat.ts).
+  await open(page, "mochi", "&mockSend=fail");
+  await dashboardSide(page, "mochi").click();
+  const fix = toFix(page, "mochi");
+  const ask = fix.getByRole("button", { name: "Ask camel-builder to fix" });
+  await ask.click();
+  await expect(fix.getByRole("alert")).toHaveText("We couldn't reach camel bots. Check your connection and try again.");
+  await expect(mine(page, "Fix these on mochi's dashboard:")).toHaveCount(0);
+  // The button is on again, and the next press sends it.
+  await expect(ask).toBeEnabled();
+  await ask.click();
+  await expect(mine(page, "Fix these on mochi's dashboard:")).toHaveCount(1);
+  await expect(fix.getByRole("alert")).toHaveCount(0);
+});
+
 test("things to fix name what a page shows that the bot keeps no track of", async ({ page }) => {
   await open(page, "mochi", "&pagesDraft=gaps");
   await dashboardSide(page, "mochi").click();
@@ -227,10 +245,15 @@ test("things to fix name what a page shows that the bot keeps no track of", asyn
   const line = fix.getByRole("button", { name: /things to fix on this dashboard\./ });
   await expect(line).toContainText("3 things to fix on this dashboard.");
   // The sentence is never cut, at a wide window or a narrow one: the button goes under it when the two don't fit.
-  const whole = () => line.getByText("3 things to fix on this dashboard.").evaluate(el => el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis");
-  expect(await whole()).toBe(true);
+  // Whole means on its one line too: words that wrapped would pass the first two checks whatever was cut.
+  const whole = () => line.getByText("3 things to fix on this dashboard.").evaluate(el => {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    return el.scrollWidth <= el.clientWidth && getComputedStyle(el).textOverflow !== "ellipsis" && words.getClientRects().length === 1;
+  });
+  await expect.poll(whole).toBe(true);
   await page.setViewportSize({ width: 1100, height: 900 });
-  expect(await whole()).toBe(true);
+  await expect.poll(whole).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await line.click();
   await expect(fix.getByRole("listitem")).toHaveText([
@@ -391,19 +414,15 @@ test("a draft with a problem: the dashboard can't be shown, and camel-builder is
   // The window's two sides still work.
   await expect(channelSide(page, "mochi")).toBeVisible();
 
-  // The problem itself is under "Details".
-  const details = mochi.getByRole("button", { name: "Details", exact: true });
-  await expect(details).toHaveAttribute("aria-expanded", "false");
-  const problem = mochi.locator(`[id="${await details.getAttribute("aria-controls")}"]`);
-  await expect(problem).toBeHidden();
-  await details.click();
-  await expect(details).toHaveAttribute("aria-expanded", "true");
-  await expect(problem).toHaveText("Fix the draft before opening its preview");
+  // The check has no words for this problem (it reads the saved code), so there are no details to open: the card's
+  // own words stand, and the server's sentence is not shown.
+  await expect(mochi.getByRole("button", { name: "Details", exact: true })).toHaveCount(0);
+  await expect(mochi).not.toContainText("Fix the draft before opening its preview");
 
   await mochi.getByRole("button", { name: "Ask camel-builder to fix" }).click();
-  const sent = mine(page, "The dashboard can't be shown. Fix this:");
+  const sent = mine(page, "The dashboard can't be shown.");
   await expect(sent).toHaveCount(1);
-  await expect(sent).toContainText("@mochi The dashboard can't be shown. Fix this: Fix the draft before opening its preview");
+  await expect(sent).toContainText("@mochi The dashboard can't be shown. Find what is wrong and fix it.");
 });
 
 test("a white dot on Dashboard says a page changed since you looked, and goes once you look", async ({ page }) => {

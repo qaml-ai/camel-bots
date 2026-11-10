@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PageError } from "@/api/pages";
 import {
   type Fix, type Translate, addPageStart, brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, fixWords,
-  hasPageFile, ideaAsk, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
+  hasPageFile, keepSeen, keepSide, pageChanges, seenOf, sideOf, startsEmpty, suggestAsk,
 } from "./dashboard-side";
 
 const t: Translate = (source, values = {}) => source.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name] ?? ""));
@@ -93,9 +93,12 @@ describe("what the Dashboard side shows", () => {
     const check = { ok: false, problems: [{ file: "ui/index.tsx", line: 12, message: "Unexpected token" }, { file: "bot.ts", message: "No default export" }, { message: "Too big" }] };
     expect(dashboardShows({ working: false, check, pages: { data: undefined, error: refused }, view: none, files: undefined }, t))
       .toEqual({ kind: "broken", details: ["ui/index.tsx, line 12. Unexpected token", "bot.ts. No default export", "Too big"] });
-    // The check reads the saved code, which can be fine while the draft is not: the preview's own words then.
+    // The check reads the saved code, which can be fine while the draft is not: no details then, and the card's own
+    // words stand. The server's sentence is never shown.
     expect(dashboardShows({ working: false, check: { ok: true, problems: [] }, pages: { data: pages, error: null }, view: { error: refused }, files: undefined }, t))
-      .toEqual({ kind: "broken", details: ["Fix the draft before opening its preview"] });
+      .toEqual({ kind: "broken", details: [] });
+    expect(dashboardShows({ working: false, check: undefined, pages: { data: undefined, error: refused }, view: none, files: undefined }, t))
+      .toEqual({ kind: "broken", details: [] });
   });
 
   it("never goes by the check alone, which is about the saved code", () => {
@@ -231,7 +234,27 @@ describe("what the buttons say to camel-builder", () => {
       .toBe('@mochi Fix these on mochi\'s dashboard:\nLeaderboard. The "Natural 20s" column is empty. mochi doesn\'t keep track of it yet.\nui/shop.tsx:3: A warning\nui/shop.tsx:8: A second\nui/gone.tsx: old');
     expect(brokenAsk("mochi", ["bot.ts, line 3. Unexpected token"], t)).toBe("@mochi The dashboard can't be shown. Fix this:\nbot.ts, line 3. Unexpected token");
     expect(suggestAsk("penny", t)).toBe("@penny Suggest three pages for penny's dashboard.");
-    expect(ideaAsk("penny", "Show who invited the most people.", t)).toBe("@penny Add a page to penny's dashboard. Show who invited the most people.");
+    // Nothing reported: camel-builder is asked to find it.
+    expect(brokenAsk("mochi", [], t)).toBe("@mochi The dashboard can't be shown. Find what is wrong and fix it.");
     expect(addPageStart("penny", t)).toBe("Add a page to penny's dashboard that ");
+  });
+
+  it("keeps a message short enough to send: 20 lines at most, each cut at 300 characters", () => {
+    const long = "x".repeat(400);
+    const sent = brokenAsk("mochi", Array.from({ length: 30 }, (_, at) => `${at} ${long}`), t);
+    const lines = sent.split("\n");
+    expect(lines).toHaveLength(20);
+    expect(lines[0]).toBe("@mochi The dashboard can't be shown. Fix this:");
+    for (const line of lines.slice(1)) {
+      expect(line.length).toBe(300);
+      expect(line.endsWith("…")).toBe(true);
+    }
+    expect(sent.length).toBeLessThan(8000);
+    const notes: Fix[] = Array.from({ length: 30 }, (_, at) => ({ kind: "note", page: null, text: `${at} ${long}` }));
+    expect(fixAsk("mochi", notes, t).split("\n")).toHaveLength(20);
+    // One reported problem that runs over several lines counts as its lines.
+    expect(brokenAsk("mochi", [Array.from({ length: 40 }, (_, at) => `line ${at}`).join("\n")], t).split("\n")).toHaveLength(20);
+    // A character that takes two units is never cut in half.
+    expect(brokenAsk("mochi", ["a".repeat(298) + "😀😀"], t).split("\n")[1]).toBe("a".repeat(298) + "…");
   });
 });

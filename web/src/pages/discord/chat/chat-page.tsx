@@ -221,11 +221,12 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
     }
   };
   // A message the preview window sends for the person ("Ask camel-builder to fix"): it starts with the bot's mention,
-  // and the button that sent it says so when it could not go.
+  // and keys pasted into what it quotes are hidden as in a message from the box. Its buttons are off until the chat is
+  // connected. A send that could not start is said by the button that sent it; a refused message shows in the chat.
   const ask = async (text: string) => {
-    if (!chat) throw new Error(translateText("camel-builder is still connecting. Send it again in a moment."));
+    if (!chat) return;
     sent.current++;
-    await chat.send(text, { data: { viewing: panel?.id } });
+    await chat.send(maskSecrets(text, { discordTokens: false }).text, { data: { viewing: panel?.id } });
   };
   // "Open Leaderboard" under a reply: the preview window, on its Dashboard side, on that page.
   const onOpenPage = useCallback((bot: string, page: string) => openDashboard(bot, page, newest, list), [newest, list]);

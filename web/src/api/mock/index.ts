@@ -21,7 +21,7 @@ import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type Con
 import { appInServer, mockApps, mockInstallApp } from "./apps";
 import { mockSetMadeWith, mockPurchaseArrives } from "./made-with";
 import { CREDIT_OFFERS } from "@shared/paywall";
-import { answerTokenRequest, failNextAnswers, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
+import { answerTokenRequest, failNextAnswers, failNextSends, mockBuilderState, mockUserBuilder, tokenWaiting, waitInDm } from "./user-builder";
 import { COMMANDS, MODALS, runInteraction, type RunContext } from "./commands";
 import { mockHelp, mockMe, mockMeResponse } from "./help";
 import { mockOps, onTeam } from "./ops";
@@ -148,6 +148,8 @@ const botsBack = () => {
  */
 const failing = /^fail(\d*)$/.exec(new URLSearchParams(window.location.search).get("mockAnswer") ?? "");
 if (failing) failNextAnswers(Number(failing[1] || 1));
+/** `?mockSend=fail` (this page load): the next message to camel-builder never starts, as when the app can't be reached. */
+if (new URLSearchParams(window.location.search).get("mockSend") === "fail") failNextSends(1);
 /**
  * `?mockChannels=gone|limited|empty` (this page load): a server's channels don't load the first time, because the app
  * was kicked from it (it shows Install again) or Discord rate limited it, or the server has no text channels.

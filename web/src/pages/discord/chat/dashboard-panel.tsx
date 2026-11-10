@@ -21,7 +21,7 @@ import { usePageSource } from "../bot/page/use-page";
 import { hiddenFrom, ViewingAsBar, viewAsPerson } from "../bot/page/view-as";
 import { takeDashboardAsk, useDashboardAsk, useTrying } from "./chat-store";
 import {
-  brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, ideaAsk, keepSeen, keepSide, onlyGenerated,
+  brokenAsk, changedPages, dashboardShows, emptyColumns, fieldLabel, fixAsk, fixCount, fixLines, fixList, keepSeen, keepSide, onlyGenerated,
   pageChanges, seenOf, sideOf, suggestAsk, type Fix, type PageChange, type Shows, type Side,
 } from "./dashboard-side";
 import type { PageButton } from "./turn-pages";
@@ -34,7 +34,10 @@ import type { PageButton } from "./turn-pages";
 
 /** camel-builder, as the preview window talks to it. */
 export interface Builder {
-  /** Sends it a message as the person. Rejects when the message could not be sent. */
+  /**
+   * Sends it a message as the person. Rejects when the send could not start (the person's language is saved first,
+   * and that failed). A message the server refuses does not reject: it shows in the chat, with its own buttons.
+   */
   send: (text: string) => Promise<void>;
   /** It can't take a message now: still connecting, or in the middle of a turn. */
   busy: boolean;
@@ -130,13 +133,13 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
   const settled = !!list.data && !list.isPlaceholderData;
   const pages = list.data;
   const shown = pages?.find((page) => page.id === picked)?.id ?? pages?.[0]?.id ?? null;
-  // Pages are read on the Dashboard side alone: the open one, and the others (for what they have to fix) once
-  // camel-builder rests.
+  // Pages are read on the Dashboard side alone: the open one and, in the owner's own view, the others (for what they
+  // have to fix) once camel-builder rests. Looked at as an admin or a member, another page is read when it is opened.
   const views = useQueries({
     queries: (pages ?? []).map((page) => ({
       queryKey: keys.page(bot.id, page.id, scope.guild, scope.preview, scope.as),
       queryFn: () => api.botPage(bot.id, page.id, scope),
-      enabled: open && settled && (page.id === shown || !working),
+      enabled: open && settled && (page.id === shown || (as === "owner" && !working)),
       ...QUIET,
     })),
   });
@@ -186,7 +189,7 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
 
   // A bot with only the Settings page it was given: its files say whether it has a page of its own yet.
   const lone = onlyGenerated(pages);
-  const files = useQuery({ queryKey: [...keys.bot(bot.id), "files"], queryFn: () => api.files(bot.id), enabled: open && lone, refetchOnWindowFocus: false });
+  const files = useQuery({ queryKey: keys.files(bot.id), queryFn: () => api.files(bot.id), enabled: open && lone, refetchOnWindowFocus: false });
 
   const shows: Shows = dashboardShows({
     working,
@@ -311,9 +314,10 @@ export function FullSize({ bot, page, as }: { bot: string; page: string | null; 
 }
 
 /**
- * A button that sends camel-builder a message for the person: one at a time, and it says so when it could not. On
- * phones a sent message gives the window's place to the chat, so it is held back while a Settings block on the page
- * has unsaved changes, like every press that would take the page away (bot/page/unsaved-guard.tsx).
+ * A button that sends camel-builder a message for the person: one at a time, and it says so when the send could not
+ * start (`Builder.send`; a message the server refuses is the chat's to show). On phones a sent message gives the
+ * window's place to the chat, so it is held back while a Settings block on the page has unsaved changes, like every
+ * press that would take the page away (bot/page/unsaved-guard.tsx).
  */
 function useAsk(builder: Builder, onSent: () => void) {
   const leave = useUnsavedLeave();
@@ -377,7 +381,10 @@ function Surface({ bot, scope, page, title, view, reload, onFound }: {
     ...missing.map((path): Fix => ({ kind: "field", page: title, label: fieldLabel(view.tree, path) })),
     ...emptyColumns(view.tree, answers).map((label): Fix => ({ kind: "column", page: title, label })),
   ], [missing, answers, view.tree, title]);
-  useEffect(() => onFound(page, view.version, fixes), [onFound, page, view.version, fixes]);
+  // The things to fix belong to the owner's own view: looking as someone else reports none.
+  useEffect(() => {
+    if (isOwner) onFound(page, view.version, fixes);
+  }, [onFound, isOwner, page, view.version, fixes]);
   return <PageView host={host} />;
 }
 
@@ -468,10 +475,10 @@ function Broken({ bot, details, builder, onSent }: { bot: Bot; details: readonly
 }
 
 /**
- * A bot whose dashboard has no page of its own yet: what pages are, and a way to start one. `ideas`: pages that would
- * suit this bot, one button each. With none, camel-builder is asked to suggest some.
+ * A bot whose dashboard has no page of its own yet: what pages are, and a way to start one. Nothing knows what would
+ * suit a bot, so camel-builder is asked to suggest some.
  */
-export function StartCard({ bot, ideas, builder, onElse, onSent }: { bot: Bot; ideas: readonly string[]; builder: Builder; onElse: () => void; onSent: () => void }) {
+function StartCard({ bot, builder, onElse, onSent }: { bot: Bot; builder: Builder; onElse: () => void; onSent: () => void }) {
   const { t } = useI18n();
   const ask = useAsk(builder, onSent);
   // The button's own padding with a picture is even; here the picture's side is the tighter one.
@@ -482,20 +489,12 @@ export function StartCard({ bot, ideas, builder, onElse, onSent }: { bot: Bot; i
         <CamelAvatar className="size-5 flex-none" />
         {t("Add pages to {bot}'s dashboard", { bot: bot.name })}
       </h2>
-      <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">{ideas.length ? t("Pages your members and admins open on the web. Pick one to start.") : t("Pages your members and admins open on the web.")}</p>
+      <p className="mt-1 text-[13px] leading-[18px] text-muted-foreground">{t("Pages your members and admins open on the web.")}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        {ideas.map((idea) => (
-          <Button key={idea} type="button" variant="grey" className={button} disabled={ask.off} onClick={() => void ask.send(ideaAsk(bot.name, idea, t))}>
-            <Plus aria-hidden />
-            {idea}
-          </Button>
-        ))}
-        {ideas.length ? null : (
-          <Button type="button" variant="grey" className={button} disabled={ask.off} onClick={() => void ask.send(suggestAsk(bot.name, t))}>
-            <Lightbulb aria-hidden />
-            {t("Suggest some pages")}
-          </Button>
-        )}
+        <Button type="button" variant="grey" className={button} disabled={ask.off} onClick={() => void ask.send(suggestAsk(bot.name, t))}>
+          <Lightbulb aria-hidden />
+          {t("Suggest some pages")}
+        </Button>
         <Button type="button" variant="grey" className={button} onClick={onElse}>
           <Pencil aria-hidden />
           {t("Something else")}
@@ -505,9 +504,6 @@ export function StartCard({ bot, ideas, builder, onElse, onSent }: { bot: Bot; i
     </section>
   );
 }
-
-/** Page ideas for the start card. None yet: nothing knows what would suit a bot, so the card asks camel-builder. */
-const NO_IDEAS: readonly string[] = [];
 
 /**
  * The Dashboard side under the window's top row. `onAddPage` starts a message to camel-builder for the person to
@@ -554,7 +550,7 @@ export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { b
         >
           <div className="grid gap-6">
             {/* The start card is the builder's own, so it shows in their own view only. */}
-            {shows.start && as === "owner" ? <StartCard bot={bot} ideas={NO_IDEAS} builder={builder} onElse={addPage} onSent={onSent} /> : null}
+            {shows.start && as === "owner" ? <StartCard bot={bot} builder={builder} onElse={addPage} onSent={onSent} /> : null}
             {/* A new bot with no setting either has the card alone: an empty Settings page under it would ask a second time. */}
             {dash.startAlone ? null
               : !dash.settled ? <PageLoading />
@@ -583,9 +579,10 @@ function BotPages({ bot, pages, working, onOpen }: { bot: string; pages: readonl
   return (
     <>
       {titled.slice(0, MOST_BUTTONS).map(({ page, title }) => (
-        <Button key={`${bot}:${page}`} type="button" variant="grey" size="sm" className="has-[>svg]:pr-3 has-[>svg]:pl-2.5 [&_svg]:text-dc-subtle" onClick={() => onOpen(bot, page)}>
+        // A long title never makes the chat scroll sideways: the button shrinks and its words are cut, whole in `title`.
+        <Button key={`${bot}:${page}`} type="button" variant="grey" size="sm" title={title} className="max-w-full min-w-0 shrink has-[>svg]:pr-3 has-[>svg]:pl-2.5 [&_svg]:text-dc-subtle" onClick={() => onOpen(bot, page)}>
           <LayoutDashboard aria-hidden />
-          {t("Open {page}", { page: title })}
+          <span className="min-w-0 truncate">{t("Open {page}", { page: title })}</span>
         </Button>
       ))}
     </>

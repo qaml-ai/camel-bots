@@ -136,7 +136,8 @@ export function problemLines(check: Pick<CheckResult, "problems">, t: Translate)
 /**
  * What the Dashboard side shows. The preview answers 400 while the draft has a problem: that is "can't show". The
  * check gives the problem's words when it has them, but it reads the saved code, which can be fine while the draft is
- * not (and the other way round), so it never decides. While camel-builder is working a draft is often broken for a
+ * not (and the other way round), so it never decides. Without the check's words there are no details and the card's
+ * own words stand: the server's sentence is never shown. While camel-builder is working a draft is often broken for a
  * moment: the last pages that loaded stay up (or the loading state), and "can't show" waits until it is done.
  */
 export function dashboardShows(input: {
@@ -148,10 +149,7 @@ export function dashboardShows(input: {
 }, t: Translate): Shows {
   const { working, check, pages, view, files } = input;
   const refused = [pages.error, view.error].find((error) => error?.status === 400) ?? null;
-  if (refused && !working) {
-    const said = check && !check.ok ? problemLines(check, t) : [];
-    return { kind: "broken", details: said.length ? said : refused.message ? [refused.message] : [] };
-  }
+  if (refused && !working) return { kind: "broken", details: check && !check.ok ? problemLines(check, t) : [] };
   if (pages.data) return { kind: "pages", start: startsEmpty(files, pages.data) };
   if (pages.error && !refused) return { kind: "failed" };
   return { kind: "loading" };
@@ -298,8 +296,17 @@ export function fixCount(count: number, t: Translate): string {
   return count === 1 ? t("1 thing to fix on this dashboard.") : t("{count} things to fix on this dashboard.", { count });
 }
 
-/** What the app sends to camel-builder for a bot: said to it by name, as the person would. */
-const toBuilder = (bot: string, lines: readonly string[]) => `@${bot} ${lines.join("\n")}`;
+/** The most a message the app writes for the person holds, so it always fits what the server takes (8,000 characters). */
+const MOST_LINES = 20, MOST_LINE = 300;
+const cut = (line: string) => {
+  if (line.length <= MOST_LINE) return line;
+  const kept = line.slice(0, MOST_LINE - 1);
+  // Never half of a character that takes two units.
+  return `${/[\uD800-\uDBFF]$/.test(kept) ? kept.slice(0, -1) : kept}…`;
+};
+
+/** What the app sends to camel-builder for a bot: said to it by name, as the person would. At most 20 lines, each cut at 300 characters. */
+const toBuilder = (bot: string, lines: readonly string[]) => `@${bot} ${lines.flatMap((line) => line.split("\n")).slice(0, MOST_LINES).map(cut).join("\n")}`;
 
 /** "Ask camel-builder to fix", on the things to fix: the list, one a line. Every checker's warning goes as it was written. */
 export function fixAsk(bot: string, fixes: readonly Fix[], t: Translate): string {
@@ -310,16 +317,14 @@ export function fixAsk(bot: string, fixes: readonly Fix[], t: Translate): string
   })]);
 }
 
-/** "Ask camel-builder to fix", when the dashboard can't be shown: the problem, as it was reported. */
+/** "Ask camel-builder to fix", when the dashboard can't be shown: the problem, as it was reported, or that there is one to find. */
 export function brokenAsk(bot: string, details: readonly string[], t: Translate): string {
+  if (!details.length) return toBuilder(bot, [t("The dashboard can't be shown. Find what is wrong and fix it.")]);
   return toBuilder(bot, [t("The dashboard can't be shown. Fix this:"), ...details]);
 }
 
 /** "Suggest some pages". */
 export const suggestAsk = (bot: string, t: Translate): string => toBuilder(bot, [t("Suggest three pages for {bot}'s dashboard.", { bot })]);
-
-/** A page idea's chip. An idea is a whole sentence of its own ("Show who invited the most people"), so it follows. */
-export const ideaAsk = (bot: string, idea: string, t: Translate): string => toBuilder(bot, [t("Add a page to {bot}'s dashboard. {idea}", { bot, idea })]);
 
 /** What "Add a page" and "Something else" start the message box with, for the person to finish (so it ends in a space). */
 export const addPageStart = (bot: string, t: Translate): string => t("Add a page to {bot}'s dashboard that ", { bot });

@@ -3251,7 +3251,6 @@
   "Add a page": "ページを追加",
   "Tell camel-builder what you want on it.": "載せたい内容をcamel-builderに伝えてください。",
   "Add pages to {bot}'s dashboard": "{bot}のダッシュボードにページを追加しましょう",
-  "Pages your members and admins open on the web. Pick one to start.": "メンバーや管理者がウェブで開くページです。まずは1つ選んでください。",
   "Suggest some pages": "ページを提案してもらう",
   "Suggest three pages for {bot}'s dashboard.": "{bot}のダッシュボードに合うページを3つ提案してください。",
   "Add a page to {bot}'s dashboard that ": "{bot}のダッシュボードに次のページを追加してください： ",
@@ -3276,7 +3275,6 @@
   "{file}. {message}": "{file}。{message}",
   "{page}.": "{page}。",
   "1 thing to fix on this dashboard.": "このダッシュボードには修正が必要な点が1件あります。",
-  "Add a page to {bot}'s dashboard. {idea}": "{bot}のダッシュボードにページを追加してください。{idea}",
   "Add pages": "ページを追加",
   "Can't show the dashboard yet.": "ダッシュボードはまだ表示できません。",
   "Changed since you looked": "前回見たときから変更があります",
@@ -3300,5 +3298,7 @@
   "Couldn't load this. Try again.": "読み込めませんでした。もう一度お試しください。",
   "Couldn't do that. Try again.": "実行できませんでした。もう一度お試しください。",
   "isn't live yet. Publish it so people can use it in Discord.": "まだ公開されていません。公開するとDiscordで使えるようになります。",
-  "Save or reset your changes first.": "先に変更を保存するかリセットしてください。"
+  "Save or reset your changes first.": "先に変更を保存するかリセットしてください。",
+  "{bot}'s dashboard": "{bot}のダッシュボード",
+  "The dashboard can't be shown. Find what is wrong and fix it.": "ダッシュボードを表示できません。問題を見つけて修正してください。"
 }

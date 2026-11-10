@@ -3251,7 +3251,6 @@
   "Add a page": "Add a page",
   "Tell camel-builder what you want on it.": "Tell camel-builder what you want on it.",
   "Add pages to {bot}'s dashboard": "Add pages to {bot}'s dashboard",
-  "Pages your members and admins open on the web. Pick one to start.": "Pages your members and admins open on the web. Pick one to start.",
   "Suggest some pages": "Suggest some pages",
   "Suggest three pages for {bot}'s dashboard.": "Suggest three pages for {bot}'s dashboard.",
   "Add a page to {bot}'s dashboard that ": "Add a page to {bot}'s dashboard that ",
@@ -3276,7 +3275,6 @@
   "{file}. {message}": "{file}. {message}",
   "{page}.": "{page}.",
   "1 thing to fix on this dashboard.": "1 thing to fix on this dashboard.",
-  "Add a page to {bot}'s dashboard. {idea}": "Add a page to {bot}'s dashboard. {idea}",
   "Add pages": "Add pages",
   "Can't show the dashboard yet.": "Can't show the dashboard yet.",
   "Changed since you looked": "Changed since you looked",
@@ -3300,5 +3298,7 @@
   "Couldn't load this. Try again.": "Couldn't load this. Try again.",
   "Couldn't do that. Try again.": "Couldn't do that. Try again.",
   "isn't live yet. Publish it so people can use it in Discord.": "isn't live yet. Publish it so people can use it in Discord.",
-  "Save or reset your changes first.": "Save or reset your changes first."
+  "Save or reset your changes first.": "Save or reset your changes first.",
+  "{bot}'s dashboard": "{bot}'s dashboard",
+  "The dashboard can't be shown. Find what is wrong and fix it.": "The dashboard can't be shown. Find what is wrong and fix it."
 }

@@ -224,16 +224,18 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
 
   return (
     <section
-      aria-label={translateMessage("{value1}'s test channel", { value1: bot.name })}
+      // Named for the side it shows.
+      aria-label={dash.side === "dashboard" ? t("{bot}'s dashboard", { bot: bot.name }) : translateMessage("{value1}'s test channel", { value1: bot.name })}
       className={cn("flex min-h-0 min-w-0 flex-col bg-[#0c0c0e]", className)}
-      // Files dropped on the channel go with the next message.
+      // Files dropped on the channel go with the next message. On the Dashboard side the drop is only stopped (so the
+      // browser does not open the file): the channel's message box is not there to show it.
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
       onDrop={(event) => {
         if (!event.dataTransfer.files.length) return;
         event.preventDefault();
-        staged.add([...event.dataTransfer.files]);
+        if (dash.side !== "dashboard") staged.add([...event.dataTransfer.files]);
       }}
     ><UnsavedGuarded guard={guard}>
       <div className="flex min-h-[52px] flex-none flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2">

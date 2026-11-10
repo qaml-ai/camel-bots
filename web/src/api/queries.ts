@@ -18,6 +18,7 @@ export const keys = {
   bots: ["bots"] as const,
   bot: (id: string) => ["bots", id] as const,
   check: (id: string) => ["bots", id, "check"] as const,
+  files: (id: string) => ["bots", id, "files"] as const,
   reach: (id: string) => ["bots", id, "reach"] as const,
   nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
   hello: (id: string) => ["bots", id, "hello"] as const,
