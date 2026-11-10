@@ -55,6 +55,9 @@ test("an existing secret's requested policy is shown and only saved by its owner
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=settings&secret=STRIPE_KEY&hosts=api.stripe.com&inBody=true");
   await page.getByLabel("Value", { exact: true }).fill("private-test-key");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  // The form closes when the save is done. The mock writes `secretHosts` to sessionStorage just before that, so
+  // leaving the page earlier loses the save (the mock's 30 ms delay then fires in a page that is already gone).
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
   await page.goto("/bots/bot_mochi?fast&tab=settings&secret=STRIPE_KEY&hosts=api.example.com&inBody=false");
   const hosts = page.getByRole("textbox", { name: "Hosts (comma-separated)" });
   const body = page.getByRole("checkbox", { name: "Allow in request body" });

@@ -263,6 +263,14 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/secret-hosts.spec.ts, "an existing secret's requested policy is shown and only saved by its owner"
+  (found on main, 2026-11-10: 8 of 20 runs failed at `--repeat-each=20 --workers=4`, always with `Cannot read
+  properties of undefined (reading 'STRIPE_KEY')` at the first `stored()` check): the test pressed Save and went
+  straight to `page.goto`. The mock's `setBotSecret` writes `secretHosts` to sessionStorage only after its latency
+  (30 ms with `?fast`), so when the page unloaded first the save was lost and the bot had no `secretHosts`. The
+  test now waits for the form to close, which the page does after the mock has written. No other test in the file
+  leaves the page before a save has finished; each waits for its result first. The same 20 repetitions pass 100 of 100.
+
 - tests/webhooks.test.ts, "hooks are scoped, rotate, …" (run 41932222908, 2026-11-04): webhook rate limits count
   per calendar minute of the database's clock, and the test's 31 requests (30 allowed, then a 429) crossed into the
   next minute, so the count started again and the 31st got a 202. Both burst tests now start with at least 10
