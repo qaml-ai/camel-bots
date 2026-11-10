@@ -662,3 +662,18 @@ test("camel-builder prefers the explicit app language, then uses Discord locale 
   assert.equal(boAgent.language, undefined);
   assert.ok(patches(boAgent.id).length > 0 && patches(boAgent.id).every(entry => !("language" in entry.body)));
 });
+
+
+test("paid credits add set_made_with to the builder's approval policy and instructions only while enabled", async () => {
+  for (const madeWithOff of [true, false]) {
+    const builder = new Builder({
+      db: null as never, auth: null as never, bots: null as never, credits: null as never,
+      publicUrl: `${publicUrl}/made-with-${madeWithOff}`, madeWithOff,
+      camelRun: { url: camelRun.url, apiKey: camelRun.apiKey, fetch: camelRun.fetch },
+    });
+    await builder.definitionId();
+    const definition = camelRun.definitions.get(definitionKey(`${publicUrl}/made-with-${madeWithOff}`))!.fields;
+    assert.equal(definition.mcpServers[0].approval.tools.set_made_with, madeWithOff ? "always" : undefined);
+    assert.equal(definition.systemPrompt.includes("call set_made_with when they ask"), madeWithOff);
+  }
+});

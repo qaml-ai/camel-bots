@@ -67,7 +67,7 @@ it("asks plainly for any other tool that waits for an approval", () => {
 it("shows a call's arguments only for a tool it has no words for", () => {
   // Every tool with its own words: never the box of ids.
   const args = { bot: "b1", version: 1, guild: "g", channel: "c", app: "1300", displayName: "Mochi", avatar: "/workspace/picture.png" };
-  for (const tool of ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "remove_app", "set_bot_profile", "set_app_pictures"]) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
+  for (const tool of ["publish_bot", "rollback_bot", "delete_bot", "uninstall", "add_all_channels", "enable_server_members", "set_made_with", "remove_app", "set_bot_profile", "set_app_pictures"]) expect(approvalWords(`bot__${tool}`, args, mochi).generic, tool).toBeUndefined();
   expect(approvalWords("bot__switch_app", { bot: "b1", app: "1300" }, mochi).generic).toBe(true);
 });
 
@@ -188,4 +188,24 @@ it("says where a live bot answers by its own places, not the servers other peopl
   // In other people's servers only: how many, two channels in one of them counting once.
   expect(detail([theirs("a", "a1"), theirs("a", "a2"), theirs("b", "b1")])).toBe("mochi in 2 other servers switches to its saved changes.");
   expect(detail([theirs("a", "a1")])).toBe("mochi in 1 other server switches to its saved changes.");
+});
+
+it("words the paid, free and restored made-with cards from the approved arguments", () => {
+  const off = {
+    title: "Take “Made with camelAI” off mochi?",
+    detail: "This takes 100 credits now, then 100 every 30 days while you have them. If they run out, the line comes back.",
+    confirm: "Take it off", tone: "blurple", cancel: "Not now", busy: "Taking it off…",
+    done: "You took “Made with camelAI” off mochi", declined: "Kept “Made with camelAI” on mochi", failed: "Didn't take it off",
+  };
+  expect(approvalWords("bot__set_made_with", { bot: "b1", shown: false, credits: 100 }, mochi)).toEqual(off);
+  expect(approvalWords("bot__set_made_with", { bot: "b1", shown: false, credits: 0 }, mochi)).toEqual({
+    ...off, detail: "This is free right now, with camelBot Plus or time you already paid for.",
+  });
+  expect(approvalWords("bot__set_made_with", { bot: "b1", shown: true, credits: 100 }, mochi)).toEqual({
+    title: "Put “Made with camelAI” back on mochi?",
+    detail: "Its About me ends with “Made with camelAI · bots.camelai.com” again. Credits already spent on it aren't refunded.",
+    confirm: "Put it back", tone: "blurple", cancel: "Not now", busy: "Putting it back…",
+    done: "You put “Made with camelAI” back on mochi", declined: "Left mochi without “Made with camelAI”", failed: "Didn't put it back",
+  });
+  expect(approvalWords("bot__set_made_with", { shown: false, credits: 100 }, null, { bot: { id: "b1", name: "mochi" }, madeWith: { price: 0 } })).toEqual(off);
 });

@@ -871,11 +871,18 @@ export class Bots {
   /**
    * A bot as the web app gets one (GET /api/bots/{id}, and what a change answers with): with `madeWith`, its "Made
    * with camelAI" line, while paid credits are on (src/app/made-with-off.ts). It reads the owner's wallet, so only these
-   * answers have it, not the list nor camel-builder's tools.
+   * answers have it; camel-builder's list asks for madeWithViews separately.
    */
   async withMadeWith<T extends { id: string }>(user: string, bot: T): Promise<T & { madeWith?: MadeWithView }> {
     if (!this.deps.madeWith) return bot;
     return { ...bot, madeWith: await this.deps.madeWith.view(user, bot.id) };
+  }
+
+  /** Made-with views for the caller's own bots; list_bots omits them if the read fails. */
+  async madeWithViews(user: string, bots: readonly string[]): Promise<Map<string, Omit<MadeWithView, "storeUrl">>> {
+    if (!this.deps.madeWith) return new Map();
+    const views = await this.deps.madeWith.views(user, bots);
+    return new Map([...views].map(([id, { storeUrl: _store, ...view }]) => [id, view]));
   }
 
   /**

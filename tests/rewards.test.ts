@@ -35,9 +35,11 @@ beforeEach(async () => {
   await db.query("truncate reward_codes, reward_touches, credit_rewards_cursor, credit_rewards, bot_events, app_guilds, discord_guilds, app_bots, bot_versions, users, ops_events cascade");
   takeLimitHits();
 });
+// Signed up as long before START as the id says, not at the real clock: once that passed START, owners looked like they
+// signed up after their use, which makes a touch.
 async function owner() {
   const id = snowflake();
-  await db.query("insert into users(id,name) values($1,$1)", [id]);
+  await db.query("insert into users(id,name,created_at) values($1,$1,$2)", [id, new Date(START.getTime() - 100 * DAY)]);
   return id;
 }
 async function bot(owner: string) {

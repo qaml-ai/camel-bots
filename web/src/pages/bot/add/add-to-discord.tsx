@@ -1,7 +1,7 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type Channel, type Guild } from "@/api";
 import { errorText, keys, storeBot, useApp, useAppGuilds, useChannels, useGuilds, useNextSteps } from "@/api/queries";
@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ALL_CHANNELS, allChannelsWarning } from "@/lib/binding";
 import { WAIT_MS } from "@/lib/bot-problem";
 import { lastPlace, rememberPlace, suggestChannel } from "@/lib/last-place";
+import { cn } from "@/lib/utils";
 import { usePending } from "../use-publish";
 import { appJoined } from "./app-joined";
 import { ChannelChoice, ChannelPicker, GuildIcon, GuildPicker, NoServer } from "./pickers";
@@ -111,6 +112,18 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     document.addEventListener("visibilitychange", back);
     return () => document.removeEventListener("visibilitychange", back);
   }, [watching, ownGuilds.refetch]);
+  // Asked for a few minutes with no join: it stops asking, so the wait says Check again instead of spinning on.
+  const [stopped, setStopped] = useState(false);
+  useEffect(() => {
+    setStopped(false);
+    if (!watching || !since) return;
+    const timer = setTimeout(() => setStopped(true), since + WAIT_MS - Date.now());
+    return () => clearTimeout(timer);
+  }, [watching, since]);
+  const checkAgain = () => {
+    setSince(Date.now());
+    void ownGuilds.refetch();
+  };
   // The servers it was in as this opened, once Discord has said (what a cache knew could be old). A server it's in
   // already never counts as just joined.
   const before = useRef<Set<string> | null>(null);
@@ -197,8 +210,13 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
   const canGoElsewhere = !bot.app || !!bot.app.oneScreenInstall;
   const install = useMutation({
     mutationFn: async (target: Guild) => (own.data ? api.appInstallUrl(own.data, target.id) : api.installUrl(bot.id, target.id)),
-    // The shared app's install comes back here through its redirect; an own app's opens beside this, which watches for it.
-    onSuccess: (url) => (bot.app ? window.open(url, "_blank", "noopener") : window.location.assign(url)),
+    // The shared app's install comes back here through its redirect; an own app's opens beside this, which watches for it
+    // from now (not from when this opened).
+    onSuccess: (url) => {
+      if (!bot.app) return window.location.assign(url);
+      window.open(url, "_blank", "noopener");
+      setSince(Date.now());
+    },
     onError: (error) => toast.error(errorText(error)),
   });
   const confirm = useMutation({
@@ -311,12 +329,16 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
                     {bot.app ? translateMessage("Add {value1} to {value2}", { value1: appName, value2: guild.name }) : translateMessage("Install in {value1}", { value1: guild.name })}
                   </Button>
                   {bot.app && install.isSuccess ? (
-                    <p aria-live="polite" className="mt-2 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /><T source={"Waiting for"} /> {appName}  <T source={"to join…"} /></p>
+                    <JoinWait className="mt-2" stopped={stopped} checking={ownGuilds.isFetching} onCheck={checkAgain}>
+                      <T source={"Waiting for"} /> {appName}  <T source={"to join…"} />
+                    </JoinWait>
                   ) : null}
                 </div>
               ) : null}
               {invited && !guild && !noServers ? (
-                <p aria-live="polite" className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /><T source={"Waiting for"} /> {appName}  <T source={"to join a server…"} /></p>
+                <JoinWait stopped={stopped} checking={ownGuilds.isFetching} onCheck={checkAgain}>
+                  <T source={"Waiting for"} /> {appName}  <T source={"to join a server…"} />
+                </JoinWait>
               ) : null}
               {guild?.botInstalled ? (
                 <div className="space-y-1.5">
@@ -370,6 +392,28 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Waiting for its app to join (`children`), or, once that stopped being asked, Check again. */
+function JoinWait({ stopped, checking, onCheck, className, children }: { stopped: boolean; checking: boolean; onCheck: () => void; className?: string; children: ReactNode }) {
+  return (
+    <p aria-live="polite" className={cn("flex items-center justify-center gap-1.5 text-xs text-muted-foreground", className)}>
+      {stopped ? (
+        <>
+          <T source={"Approved it in Discord?"} />
+          <Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs" onClick={onCheck} disabled={checking}>
+            {checking ? <Loader2 className="size-3 animate-spin" /> : null}
+            <T source={"Check again"} />
+          </Button>
+        </>
+      ) : (
+        <>
+          <Loader2 className="size-3 animate-spin" />
+          {children}
+        </>
+      )}
+    </p>
   );
 }
 
