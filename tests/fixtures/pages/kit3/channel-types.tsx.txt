@@ -1,0 +1,9 @@
+import { Page, Field, Form, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Text channels" access="guildAdmin">
+    <Form action={bot.method("save")}>
+      <Field name="channel" label="Channel" type="channel" channelTypes={["text", "announcement", "voice", "stage", "forum", "media", "category"]} />
+    </Form>
+  </Page>
+);

@@ -1,0 +1,10 @@
+import { Page, List, Progress, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Progress" access="guildAdmin">
+    <Progress value={bot.data("stats").points} max={bot.data("stats").goal} label="Next level"
+      hint={config.hint} tone={bot.data("stats").tone} format="number" />
+    <Progress value={12} />
+    <List of={bot.data("levels")}>{(row) => <Progress value={row.points} max={row.goal} label={row.name} tone="success" />}</List>
+  </Page>
+);

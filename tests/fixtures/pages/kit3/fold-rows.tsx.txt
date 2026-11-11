@@ -1,0 +1,9 @@
+import { Page, List, Message, Section, Text, Window, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Frequently asked questions" access="guildAdmin">
+    <List of={bot.data("faq")} empty="No questions yet">{(row) => <Section title={row.question} fold><Text>{row.answer}</Text></Section>}</List>
+    <List of={bot.data("topics")} opens="topic">{(row) => <Text>{row.name}</Text>}</List>
+    <Window id="topic" title="Topic">{(row) => <Section title={row.name} fold><Message of={bot.data("answer", { id: row.id })} /></Section>}</Window>
+  </Page>
+);

@@ -1,0 +1,92 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "pickers",
+  "title": {
+    "lit": "Pickers"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "channel",
+    "role"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Pickers"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "channel"
+              },
+              "label": {
+                "lit": "Channel"
+              },
+              "type": {
+                "lit": "channel"
+              },
+              "default": {
+                "config": "channel"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "role"
+              },
+              "label": {
+                "lit": "Role"
+              },
+              "type": {
+                "lit": "role"
+              },
+              "default": {
+                "config": "role"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "member"
+              },
+              "label": {
+                "lit": "Member"
+              },
+              "type": {
+                "lit": "member"
+              },
+              "default": {
+                "lit": "100000000000000001"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

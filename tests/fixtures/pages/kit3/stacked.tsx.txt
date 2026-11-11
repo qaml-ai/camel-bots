@@ -1,0 +1,7 @@
+import { Page, Chart, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Activity" access="guildAdmin">
+    <Chart of={bot.data("activity")} kind="bar" stacked x="day" y={["messages", "reactions", "voice", "invites"]} label="Points by source" />
+  </Page>
+);

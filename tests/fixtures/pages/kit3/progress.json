@@ -1,0 +1,109 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "progress",
+  "title": {
+    "lit": "Progress"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "stats",
+      "args": {}
+    },
+    {
+      "name": "levels",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [
+    "hint"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Progress"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Progress",
+        "p": {
+          "value": {
+            "data": 0,
+            "path": [
+              "points"
+            ]
+          },
+          "max": {
+            "data": 0,
+            "path": [
+              "goal"
+            ]
+          },
+          "label": {
+            "lit": "Next level"
+          },
+          "hint": {
+            "config": "hint"
+          },
+          "tone": {
+            "data": 0,
+            "path": [
+              "tone"
+            ]
+          },
+          "format": {
+            "lit": "number"
+          }
+        }
+      },
+      {
+        "t": "Progress",
+        "p": {
+          "value": {
+            "lit": 12
+          }
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          }
+        },
+        "row": {
+          "t": "Progress",
+          "p": {
+            "value": {
+              "row": [
+                "points"
+              ]
+            },
+            "max": {
+              "row": [
+                "goal"
+              ]
+            },
+            "label": {
+              "row": [
+                "name"
+              ]
+            },
+            "tone": {
+              "lit": "success"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "channel-types",
+  "title": {
+    "lit": "Text channels"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Text channels"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "channel"
+              },
+              "label": {
+                "lit": "Channel"
+              },
+              "type": {
+                "lit": "channel"
+              },
+              "channelTypes": {
+                "lit": [
+                  "text",
+                  "announcement",
+                  "voice",
+                  "stage",
+                  "forum",
+                  "media",
+                  "category"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

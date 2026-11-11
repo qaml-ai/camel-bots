@@ -1,0 +1,134 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "list-columns",
+  "title": {
+    "lit": "Shop"
+  },
+  "access": "member",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "items",
+      "args": {
+        "kind": {
+          "lit": "all"
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 25
+        }
+      }
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Shop"
+      },
+      "access": {
+        "lit": "member"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": [
+              "rows"
+            ]
+          },
+          "columns": {
+            "lit": 3
+          },
+          "paged": {
+            "lit": true
+          },
+          "search": {
+            "lit": "Find an item"
+          },
+          "opens": {
+            "lit": "item"
+          },
+          "filters": {
+            "lit": [
+              {
+                "name": "kind",
+                "label": "Kind",
+                "choices": [
+                  {
+                    "label": "All",
+                    "value": "all"
+                  },
+                  {
+                    "label": "Roles",
+                    "value": "role"
+                  }
+                ]
+              }
+            ]
+          },
+          "limit": {
+            "lit": 25
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {
+            "title": {
+              "row": [
+                "name"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "description"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "item"
+          },
+          "title": {
+            "lit": "Item"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {
+            "title": {
+              "lit": true
+            }
+          },
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

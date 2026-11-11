@@ -1,0 +1,7 @@
+import { Page, Table, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Level progress" access="guildAdmin">
+    <Table of={bot.data("levels")} columns={[{ key: "name", label: "Member" }, { key: "points", label: "Progress", progress: "level.goal" }]} />
+  </Page>
+);

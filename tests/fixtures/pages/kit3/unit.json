@@ -1,0 +1,107 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "unit",
+  "title": {
+    "lit": "Points"
+  },
+  "access": "member",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "summary",
+      "args": {}
+    },
+    {
+      "name": "leaders",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Points"
+      },
+      "access": {
+        "lit": "member"
+      }
+    },
+    "c": [
+      {
+        "t": "Stat",
+        "p": {
+          "label": {
+            "lit": "Your balance"
+          },
+          "value": {
+            "data": 0,
+            "path": [
+              "points"
+            ]
+          },
+          "format": {
+            "lit": "number"
+          },
+          "unit": {
+            "lit": "coins"
+          }
+        }
+      },
+      {
+        "t": "Progress",
+        "p": {
+          "label": {
+            "lit": "Next reward"
+          },
+          "value": {
+            "data": 0,
+            "path": [
+              "points"
+            ]
+          },
+          "max": {
+            "data": 0,
+            "path": [
+              "goal"
+            ]
+          },
+          "unit": {
+            "lit": "coins"
+          }
+        }
+      },
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Member"
+              },
+              {
+                "key": "points",
+                "label": "Balance",
+                "format": "number",
+                "unit": "coins"
+              },
+              {
+                "key": "earned",
+                "label": "Next reward",
+                "progress": "goal",
+                "unit": "coins"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}
