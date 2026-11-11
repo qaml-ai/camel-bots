@@ -2277,8 +2277,9 @@
   .dash-donut-total { max-width: 100%; overflow: hidden; color: var(--dc-strong); font-size: 24px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
   .dash-donut-what { margin-top: 2px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
   /* One grid, its rows' cells lined up by subgrid; the space between them is padding, so it is the same wherever a
-     subgrid's gap is or isn't taken from its parent. */
-  .dash-donut-legend { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-content: center; gap: 0; width: 100%; max-width: 360px; min-width: 0; }
+     subgrid's gap is or isn't taken from its parent. The first column is `auto`: a row's own 8px padding is added to
+     it, which a 10px column would not hold (the dot then sat on its name). */
+  .dash-donut-legend { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-content: center; gap: 0; width: 100%; max-width: 360px; min-width: 0; }
   .dash-donut.is-wide .dash-donut-legend { flex: 1 1 auto; max-width: 400px; }
   .dash-donut-key { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; gap: 0; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 6px; }
   .dash-donut-key > .dash-donut-name { padding-left: 10px; }
@@ -2520,7 +2521,9 @@
   .dash-stat-top { align-items: flex-start; }
   .dash-stat-top > .dash-icon { margin-top: 1px; }
   .dash-stat-label { display: -webkit-box; overflow: hidden; white-space: normal; line-height: 18px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .dash-stat-unit { display: inline-block; margin-left: 0; }
+  /* The number and its unit side by side, on their baseline; a unit with no room goes under, as tight as its words. */
+  .dash-stat-value { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.22em; }
+  .dash-stat-unit { margin-left: 0; line-height: 20px; }
   @container dash (min-width: 720px) and (max-width: 799.98px) {
     .dash-stats.dash-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dash-stats.dash-stats-4 > :last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
