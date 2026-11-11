@@ -276,7 +276,7 @@ test("the page's fixed labels are the cards' own: each it shares with a card is 
 /** The page's parts that show a field (by their `when`). */
 const showing = (tree: PageTree, type: string, field: string) => [...nodes(tree.root)].filter(node => node.t === type && JSON.stringify(node.p?.when ?? null).includes(`"${field}"`));
 
-test("the look rulings' sizes and tones: the foot line at the lead line's 14px", options, async () => {
+test("the look rulings' sizes and tones: the foot line at the lead line's 14px, the member's head without the id again, the now line in it, the report line muted", options, async () => {
   const { page } = await compiled();
   const [foot] = showing(page, "Text", "help_line");
   assert.ok(foot, "the foot line");
@@ -492,7 +492,7 @@ test("a name with bidi controls (U+202E turns what follows around) goes into eac
   const open = await read(rig, "cases", { view: "open", limit: 25 });
   const lines = [...open.rows.flatMap(words), ...words(await read(rig, "case", { case: 1 })), ...(await read(rig, "cases", { view: "all", limit: 50 })).rows.flatMap(words)];
   assert.ok(lines.includes("2 times in 30 days"), lines.join(" | "));
-  assert.ok(lines.some(line => line.endsWith("evilx gets a DM that says sorry.")) && lines.includes("Strike from @evilx"), lines.join(" | "));
+  assert.ok(lines.some(line => line.endsWith("evilx gets a DM that says sorry.")) && lines.includes("Strike from evilx"), lines.join(" | "));
   assert.deepEqual(lines.filter(line => BIDI.test(line)), []);
 });
 
@@ -597,10 +597,10 @@ test("Appeals: those waiting, oldest appeal first, each with its case's words, t
   };
   const answer = await read(rig, "cases", { view: "appeals", limit: 25 });
   assert.deepEqual(answer, { total: 3, rows: [
-    { ...head(16, "Bo"), headline: "Banned by @Ada", appeal: "I posted a link once", what: "Banned", can_answer: true, can_accept: true,
+    { ...head(16, "Bo"), headline: "Banned by Ada", appeal: "I posted a link once", what: "Banned", can_answer: true, can_accept: true,
       accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.",
       keep_line: "Bo sees it when they press Check my appeal." },
-    { ...head(15, "Cy"), headline: "Timed out by @Ada", appeal: "I was quiet", what: "Timed out", can_answer: true, can_accept: true,
+    { ...head(15, "Cy"), headline: "Timed out by Ada", appeal: "I was quiet", what: "Timed out", can_answer: true, can_accept: true,
       accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." },
     { ...head(2, "Bo"), headline: "Removed by the bot", appeal: "That word was a name", what: "Removed", rule: "No blocked words", can_answer: true, can_accept: true,
       accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." },
@@ -630,25 +630,27 @@ test("Accept on a ban's appeal is its own flag: a manager without Ban Members or
 test("History: every case of the server, newest first, each with its headline, what happened (the action alone, in the board's words), by whom, and a tag for undone, appealed and kept; a name missing from a case is the member's newest, else Member", options, async () => {
   const { rig } = await board();
   const words: Array<[id: number, name: string, headline: string, what: string, by: string, tag?: [string, string]]> = [
-    [17, "Fay", "Banned by @Ada", "Banned for 1 week", "by @Ada"],
-    [16, "Bo", "Banned by @Ada", "Banned", "by @Ada", ["Appealed", "warning"]],
-    [15, "Cy", "Timed out by @Ada", "Timed out for 1 hour", "by @Ada", ["Appealed", "warning"]],
+    [17, "Fay", "Banned by Ada", "Banned for 1 week", "by Ada"],
+    [16, "Bo", "Banned by Ada", "Banned", "by Ada", ["Appealed", "warning"]],
+    [15, "Cy", "Timed out by Ada", "Timed out for 1 hour", "by Ada", ["Appealed", "warning"]],
     [14, "Kim", "Removed by the bot", "Removed and timed out", "by the bot"],
     [13, "Sam", "Flagged by the bot", "Check on them", "by the bot"],
     [12, "Cy", "Flagged by the bot", "Unsure", "by the bot"],
     [11, "Bo", "Removed by the bot", "Removed and timed out", "by the bot"],
     [10, "Bo", "Removed by the bot", "Removed", "by the bot", ["Undone", "default"]],
-    [9, "Cy", "Note from @Ada", "Note", "by @Ada"],
+    [9, "Cy", "Note from Ada", "Note", "by Ada"],
     [8, "Fay", "Removed by the bot", "Removed", "by the bot", ["Kept", "default"]],
     [7, "Member", "Banned in Discord by a moderator", "Banned in Discord", "by a moderator"],
     [6, "Eli", "Kicked in Discord by a moderator", "Kicked in Discord", "by a moderator"],
-    [5, "Eli", "Strike removed by @Ada", "Strike removed", "by @Ada"],
+    [5, "Eli", "Strike removed by Ada", "Strike removed", "by Ada"],
     [4, "Eli", "Removed by the bot", "Removed", "by the bot"],
     [3, "Eli", "Removed by the bot", "Removed", "by the bot"],
     [2, "Bo", "Removed by the bot", "Removed", "by the bot", ["Appealed", "warning"]],
-    [1, "Cy", "Strike from @Ada", "Warned", "by @Ada"],
+    [1, "Cy", "Strike from Ada", "Warned", "by Ada"],
   ];
   const answer = await read(rig, "cases", { view: "all", limit: 50 });
+  // Look ruling 8: staff are named plainly, never "@Ada".
+  assert.deepEqual(answer.rows.filter((row: Answer) => /@/.test(`${row.headline} ${row.by}`)).map((row: Answer) => row.case_id), []);
   assert.deepEqual(answer, { total: 17, rows: words.map(([id, name, headline, what, by, tag]) => {
     const c = stored(rig, id);
     return { id, case_id: id, user_id: c.user_id, name, avatar: avatarOf(c.user_id, c.user_avatar), at: c.at, headline, case_line: `Case ${id}`, what, by, ...(tag ? { tag: tag[0], tone: tag[1] } : {}) };
@@ -661,21 +663,21 @@ test("a member's record: their cases newest first, each with what happened in th
   const row = (id: number, what: string, by: string, more: Answer = {}) => ({ id, case_id: id, at: stored(rig, id).at, what, by, case_line: `Case ${id}`, counts: false, ...more });
   const appealed = { tag: "Appealed", tone: "warning" };
   assert.deepEqual(await record(IDS.cy), { total: 4, rows: [
-    row(15, "Timed out for 1 hour", "by @Ada", { ...appealed, reason: "Too loud" }),
+    row(15, "Timed out for 1 hour", "by Ada", { ...appealed, reason: "Too loud" }),
     row(12, "Unsure", "by the bot", { rule: "Be respectful" }),
-    row(9, "Note", "by @Ada", { reason: "Watch the links" }),
-    row(1, "Warned", "by @Ada", { reason: "Spamming links", counts: true, unstrike_line: "Their next strike sets off nothing." }),
+    row(9, "Note", "by Ada", { reason: "Watch the links" }),
+    row(1, "Warned", "by Ada", { reason: "Spamming links", counts: true, unstrike_line: "Their next strike sets off nothing." }),
   ] });
   const after = `Their next strike becomes a 1${NBSP}day timeout.`;
   assert.deepEqual(await record(IDS.bo), { total: 4, rows: [
-    row(16, "Banned", "by @Ada", { ...appealed, reason: "Raiding" }),
+    row(16, "Banned", "by Ada", { ...appealed, reason: "Raiding" }),
     row(11, "Removed and timed out", "by the bot", { rule: "Be respectful", counts: true, unstrike_line: after }),
     row(10, "Removed", "by the bot", { tag: "Undone", tone: "default", rule: "No blocked words" }),
     row(2, "Removed", "by the bot", { ...appealed, rule: "No blocked words", counts: true, unstrike_line: after }),
   ] });
   assert.deepEqual(await record(ELI), { total: 4, rows: [
     row(6, "Kicked in Discord", "by a moderator"),
-    row(5, "Strike removed", "by @Ada", { reason: "From case 3." }),
+    row(5, "Strike removed", "by Ada", { reason: "From case 3." }),
     row(4, "Removed", "by the bot", { rule: "No blocked words", counts: true, unstrike_line: "Their next strike sets off nothing." }),
     row(3, "Removed", "by the bot", { rule: "No blocked words" }),
   ] });

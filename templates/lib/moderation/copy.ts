@@ -351,7 +351,8 @@ export const PAGE = {
   upper: (text: string) => text.replace(/^./, first => first.toUpperCase()),
   sentence: (words: string): string => `${PAGE.upper(words)}.`,
   bot: "the bot", moderator: "a moderator",
-  staffName: (name: string) => `@${name}`,
+  /** A staff member by their plain name: a page shows no mention, and an @ in plain text reads as one. */
+  staffName: (name: string) => name,
   by: (who: string) => `by ${who}`,
   withName: (words: string, who: string) => `${words} ${who}`,
   withLength: (words: string, length: string) => `${words} for ${length}`,
