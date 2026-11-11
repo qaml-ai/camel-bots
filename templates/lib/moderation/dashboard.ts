@@ -66,7 +66,9 @@ function unstrikeLine(steps: readonly Step[], strikes: number, removed: number):
 function caseWords(c: Case, length: string): { what: string; headline: string; by: string; case_line: string } {
   const who = c.by_name ? PAGE.staffName(bare(c.by_name)) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
   let what: string, headline: string;
-  if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [c.timed_out_until ? PAGE.removedTimedOut : PAGE.tag.removed, PAGE.removedByBot];
+  // A held Protect minors message, still up: what its card says, up for 10 minutes so staff can report it, then gone.
+  if (cardKind(c) === "minorsHeld" && messageUp(c)) [what, headline] = [c.timed_out_until ? PAGE.what.timeout! : PAGE.tag.urgent, c.status === "open" ? PAGE.heldByBot : PAGE.flaggedByBot];
+  else if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [c.timed_out_until ? PAGE.removedTimedOut : PAGE.tag.removed, PAGE.removedByBot];
   else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.tag.unsure : PAGE.tag.checkOn, PAGE.flaggedByBot];
   else {
     what = PAGE.what[c.kind] ?? PAGE.staffAction;

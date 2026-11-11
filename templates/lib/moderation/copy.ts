@@ -367,6 +367,8 @@ export const PAGE = {
   /** The bot's removal that timed them out too, as its card's title says it. */
   removedTimedOut: "Removed and timed out",
   removedByBot: "Removed by the bot", flaggedByBot: "Flagged by the bot",
+  /** A held Protect minors message's title while it is up, as its card says it. */
+  heldByBot: "Left up for 10 minutes, then deleted by the bot",
   staffAction: "A staff action", staffActionBy: "A staff action by",
   what: {
     warn: "Warned", note: "Note", timeout: "Timed out", untimeout: "Timeout lifted", kick: "Kicked", ban: "Banned", unban: "Unbanned",

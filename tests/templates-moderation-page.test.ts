@@ -613,6 +613,23 @@ test("an open flag's case window has its row's buttons and lines: Unsure Remove 
   } finally { rig.exec("update moderation_cases set status = 'open' where guild_id = ? and case_id = 12", GUILD); }
 });
 
+// Look ruling 12 (and security ruling 39): a held message is titled for what it is, as its card says.
+test("a held Protect minors case is headed \"Left up for 10 minutes, then deleted by the bot\" while its message is up, and \"Removed by the bot\" once it is deleted", options, async () => {
+  const rig = await rigWith(await assembleTemplate(["moderation"]).then(({ files }) => ({ ...files,
+    "lib/moderation/config.ts": files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", "export const MINORS_DELETE_AT_ONCE = false;") })));
+  opened.push(rig);
+  decideWith(rig, { minors: 0.97 });
+  ok(await message(rig, KIM_TEXT, { user: KIM }));
+  decideWith(rig, {});
+  const held = rig.query<{ case_id: number }>("select case_id from moderation_cases where guild_id = ? and user_id = ?", GUILD, KIM.id)[0]!.case_id;
+  const inHistory = async () => (await read(rig, "cases", { view: "all", limit: 50 })).rows.find((row: Answer) => row.case_id === held);
+  const up = await inHistory();
+  assert.deepEqual([up.headline, up.what], ["Left up for 10 minutes, then deleted by the bot", "Timed out"]);
+  ok(await rig.pageAs("owner", "method", "moderation_answer", { case: held, answer: "delete" }));
+  const gone = await inHistory();
+  assert.deepEqual([gone.headline, gone.what], ["Removed by the bot", "Removed and timed out"]);
+});
+
 test("Remove it on an Unsure flag: gives_strike is true and remove_line says the strike and its step (the window's Give a strike switch shows, on by default, and the read never hears it); in the gentle start no strike", options, async () => {
   const { rig } = await board();
   const { page } = await compiled();
