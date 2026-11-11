@@ -78,14 +78,17 @@ const call = async (cookie: string, method: string, path: string, json?: unknown
 };
 const agreements = async (name: string) =>
   (await db.query("select version, via, agreed_at from terms_agreements where user_id = $1 order by version", [USERS[name].id])).rows as Array<{ version: string; via: string; agreed_at: Date }>;
-/** The terms_agreed ops events (written after, never waited for), once there are `count`. */
-const events = async (count: number) => {
+/**
+ * One person's terms_agreed ops event, once it is there. These are written after the answer and never waited for, so
+ * an earlier test's can land after a later one's: wait for this person's own, never for a count.
+ */
+const eventOf = async (user: string) => {
   for (let tries = 0; tries < 250; tries++) {
-    const { rows } = await db.query("select subject, detail from ops_events where kind = 'terms_agreed' order by id");
-    if (rows.length >= count) return rows;
+    const { rows } = await db.query("select subject, detail from ops_events where kind = 'terms_agreed' and subject = $1 order by id", [user]);
+    if (rows.length) return rows.at(-1);
     await new Promise(resolve => setTimeout(resolve, 20));
   }
-  assert.fail(`${count} terms_agreed events weren't recorded`);
+  assert.fail(`${user}'s terms_agreed event wasn't recorded`);
 };
 
 test("the sign-in page's button: signing in with agree=<the current version> records it, via signin", async () => {
@@ -98,7 +101,7 @@ test("the sign-in page's button: signing in with agree=<the current version> rec
   const [row] = await agreements("ana");
   assert.deepEqual({ version: row.version, via: row.via }, { version: TERMS_VERSION, via: "signin" });
   assert.equal((await call(ana, "GET", "/api/me")).body.termsAgreed, true);
-  assert.deepEqual((await events(1))[0], { subject: USERS.ana.id, detail: { version: TERMS_VERSION, via: "signin" } });
+  assert.deepEqual(await eventOf(USERS.ana.id), { subject: USERS.ana.id, detail: { version: TERMS_VERSION, via: "signin" } });
 
   // Signing in from the button again, or in another way: the first agreement stays as it was.
   await signIn("ana", `?agree=${TERMS_VERSION}`);
@@ -156,7 +159,7 @@ test("the dialog: POST /api/me/terms records the current version via dialog, onc
   assert.equal(agreed.body.termsAgreed, true);
   const [row] = await agreements("eve");
   assert.deepEqual({ version: row.version, via: row.via }, { version: TERMS_VERSION, via: "dialog" });
-  assert.deepEqual((await events(2)).at(-1), { subject: USERS.eve.id, detail: { version: TERMS_VERSION, via: "dialog" } });
+  assert.deepEqual(await eventOf(USERS.eve.id), { subject: USERS.eve.id, detail: { version: TERMS_VERSION, via: "dialog" } });
 
   // Again (two tabs): the same answer, and the first agreement stays.
   const again = await call(eve, "POST", "/api/me/terms", { version: TERMS_VERSION });
@@ -239,7 +242,7 @@ test("the MCP consent page: the line under Allow only for someone who hasn't agr
   assert.ok(back.searchParams.get("code"));
   assert.equal(back.searchParams.has("terms_version"), false);
   assert.deepEqual((await agreements("fay")).map(({ version, via }) => ({ version, via })), [{ version: TERMS_VERSION, via: "mcp" }]);
-  assert.deepEqual((await events(3)).at(-1), { subject: USERS.fay.id, detail: { version: TERMS_VERSION, via: "mcp" } });
+  assert.deepEqual(await eventOf(USERS.fay.id), { subject: USERS.fay.id, detail: { version: TERMS_VERSION, via: "mcp" } });
   const later = await page(fay, query());
   assert.match(later, /Connect an application\?[\s\S]*Allow/);
   assert.doesNotMatch(later, /By allowing/);
