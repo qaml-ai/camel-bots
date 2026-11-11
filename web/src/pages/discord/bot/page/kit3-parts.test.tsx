@@ -14,6 +14,7 @@ import { chatTime, discordTimestamp, isOnlyEmoji, Markdown, relativeTime } from 
 import { parseMarkdown } from "./markdown";
 import { MentionsContext, mergeMentions } from "./mentions";
 import { defaultAvatarIndex } from "./cells";
+import { PageView } from "./render";
 import { html, lit, ready, testHost, treeOf } from "./test-host";
 
 /** Kit 3 as the page draws it (docs/design/pages.md, Kit 3): charts, folds, icons, messages, `unless`, cards and units. */
@@ -401,7 +402,7 @@ describe("round 2: a page's messages, avatars, times", () => {
   it("draws a 200-row List of full Messages fast: the first 40 messages in full, the rest folded until asked", () => {
     const rows = Array.from({ length: 200 }, (_, i) => ({ id: i, m: full(i) }));
     const started = performance.now();
-    const out = html({ tree: tree([node("List", { of: data(0) }, undefined, { row: node("Message", { of: row("m") }) })], 1), data: { 0: ready(rows) } });
+    const out = html({ tree: tree([node("List", { of: data(0), limit: lit(200) }, undefined, { row: node("Message", { of: row("m") }) })], 1), data: { 0: ready(rows) } });
     expect(performance.now() - started).toBeLessThan(4000);
     expect(out.match(/class="dash-dcm-folded"/g)).toHaveLength(160);
     expect(out.match(/>Show message</g)).toHaveLength(160);
@@ -413,6 +414,27 @@ describe("round 2: a page's messages, avatars, times", () => {
       data: { 0: ready(Array.from({ length: 45 }, (_, i) => ({ m: `row ${i}` }))), 1: ready({ m: "on top" }) } });
     expect(out).toContain("on top");
     expect(out.match(/class="dash-dcm-folded"/g)).toHaveLength(6);
+  });
+  it("draws a fold whose title comes from data and turns empty and back: a fold with words, a plain Section without", () => {
+    // Its part shows by data 1, so what the page asks for says whether the fold's inside was read.
+    const fold = node("Section", { title: data(0, "title"), fold: lit(true) }, [text("the answer inside", { when: data(1, "on") })]);
+    const draw = (title: string) => {
+      const asked: number[][] = [];
+      const out = renderToStaticMarkup(<PageView host={testHost({ tree: tree([fold]), data: { 0: ready({ title }), 1: ready({ on: true }) }, asked })} />);
+      return { out, read: asked.some(indexes => indexes.includes(1)) };
+    };
+    for (const title of ["Can I trade?", "", "Can I trade?", ""]) {
+      const { out, read } = draw(title);
+      if (title) {
+        expect(out).toContain('class="dash-fold-title">Can I trade?<');
+        expect(out).not.toContain("the answer inside");
+        expect(read).toBe(false);
+      } else {
+        expect(out).not.toContain("dash-fold");
+        expect(out).toContain("the answer inside");
+        expect(read).toBe(true);
+      }
+    }
   });
   it("gives a person with no picture Discord's default avatar, picked Discord's way from an id, else from the name", () => {
     expect(defaultAvatarIndex("anyone", "218340561972840448")).toBe(Number((218340561972840448n >> 22n) % 6n));

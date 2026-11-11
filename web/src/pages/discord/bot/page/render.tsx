@@ -594,7 +594,7 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
   const folds = isFold(node) && Boolean(title);
   const shown = new Set(useShown(folds ? [] : kids, scope?.row));
   // Kit 3: a fold (closed until opened; a List's row is a FAQ's question), and an icon before a title.
-  if (folds) return <Fold title={title} description={description} icon={node.p?.icon !== undefined ? props.icon : undefined} bare={place === "row"}
+  if (folds && title) return <Fold title={title} description={description} icon={node.p?.icon !== undefined ? props.icon : undefined} bare={place === "row"}
     body={() => (place === "row" ? <div className="dash-row"><RowFlow parts={kids} scope={scope} /></div> : <CardBlocks nodes={kids} scope={scope} />)} />;
   const icon = node.p?.icon !== undefined ? <PageIcon name={props.icon} className="dash-title-icon" /> : null;
   const heading = (className: string) => <h3 className={cn(className, icon && "has-icon")}>{icon}{title}</h3>;
