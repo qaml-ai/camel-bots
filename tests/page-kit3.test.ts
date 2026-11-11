@@ -50,7 +50,8 @@ function serving() {
     previewConfigTargets: async () => ({ channels: [{ id: "100000000000000002", name: "general", kind: "text" as const, category: null, everyoneCanView: true },
       { id: "100000000000000003", name: "staff", kind: "text" as const, category: null, everyoneCanView: false }], roles: [{ id: "100000000000000010", name: "Moderator", color: 0 }], members: previewPagePeople(session.user) }),
   };
-  const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: state.rights, guild: { id: G, name: "Test" } }),
+  // The release the rights were checked against: the same one the build is (a release changed mid-request answers 409).
+  const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: state.rights, guild: { id: G, name: "Test" }, version: 1 }),
     members: async (_session: unknown, _guild: string, bot: string) => { state.searches.push(bot); return { members: [] }; } };
   const api = createApi({ publicUrl: "https://example.test", bots, auth: { session: async () => session }, guildAccess: access } as any);
   const request = async (path: string, input?: object) => {
