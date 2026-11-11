@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, standingBans, unbans, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -138,8 +138,9 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (!c || !appeal) return refuse("gone", "That appeal is gone.");
   if (appeal.answer) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const note = formText(words, 500);
-  // Unbanning takes the answerer's own Ban Members, as the card's Ban does.
-  if (accept && c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Unbanning (a ban, or the ban a strike's step made) takes the answerer's own Ban Members, as the card's Ban does:
+  // asked first, so nothing is half done and the appeal isn't used up.
+  if (accept && unbans(c, await standingBans(ctx, guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   let done: Awaited<ReturnType<typeof undo>> = null;
   if (accept) {
     const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);

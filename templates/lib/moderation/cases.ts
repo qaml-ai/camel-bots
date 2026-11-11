@@ -60,7 +60,7 @@ export const refusedWords = (refused: Refusal, retry: string) => (refused.why ==
  * its case as it was (unbanning takes the presser's own Ban Members, as the card's Ban does).
  */
 export async function liftStepBan(ctx: Ctx, core: ModCore, server: Server, strike: Case, by: { id: string; name: string }, to: string): Promise<boolean | string> {
-  const ban = (JSON.parse(strike.notes || "{}") as CardNotes).ban;
+  const ban = stepBanOf(strike);
   if (!ban || !(await handle(ctx, server.guild, [ban], ["right"], to, by.id))) return false;
   const may = await mayDo(ctx, server, by.id, "ban");
   const refused = may ? await removeMember(ctx, server, "unban", { id: strike.user_id, name: strike.user_name }, auditReason("Undone", by.name, ban)) : null;
@@ -68,6 +68,20 @@ export async function liftStepBan(ctx: Ctx, core: ModCore, server: Server, strik
   await handle(ctx, server.guild, [ban], [to], "right", "");
   return REPLY.stillBanned(refused ? refusedWords(refused, `Use ${slash(core, "unban")} in a minute.`) : "Unbanning needs Ban Members.");
 }
+
+/** The case of the ban a strike's step made, kept on the strike (0: none). */
+const stepBanOf = (c: Pick<Case, "notes">) => (JSON.parse(c.notes || "{}") as Partial<CardNotes>).ban ?? 0;
+
+/** Of these cases' step bans, those that still stand (their case still a right call), in one read: what Undo or Accept would lift. */
+export async function standingBans(ctx: Ctx, guild: string, cases: readonly Pick<Case, "notes">[]): Promise<Set<number>> {
+  const ids = [...new Set(cases.map(stepBanOf).filter(id => id > 0))];
+  if (!ids.length) return new Set();
+  const rows = await ctx.sql.query<{ case_id: number }>("select case_id from moderation_cases where guild_id = ? and case_id in (select value from json_each(?)) and status = 'right'", guild, JSON.stringify(ids));
+  return new Set(rows.map(row => row.case_id));
+}
+
+/** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban still stands (`standing`, from standingBans). */
+export const unbans = (c: Pick<Case, "kind" | "notes">, standing: ReadonlySet<number>) => c.kind === "ban" || standing.has(stepBanOf(c));
 
 /** Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted. */
 export async function liftOwnTimeout(ctx: Ctx, core: ModCore, server: Server, c: Case, by: { id: string; name: string }): Promise<boolean> {
