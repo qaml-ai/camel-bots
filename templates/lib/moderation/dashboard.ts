@@ -148,7 +148,9 @@ function acceptLine(c: Case, name: string, gone: boolean, now: number, standing:
 function resultWords(fn: string, result: Result, permission: string): string {
   let text = result.text.replace(/ That member/g, " them");
   if (fn === "answerAppeal" && result.ok) text = text.replace(/ by <@!?\d+>/g, "");
-  const clean = text.trim() !== "" && !/<@|<#|<t:|card|button|\//i.test(text);
+  // The module's own sentences only: never Discord's or the host's words, which refusalOf keeps after "Discord refused
+  // to …" (act.ts) and which can hold an address or database text.
+  const clean = text.trim() !== "" && !/<@|<#|<t:|card|button|\//i.test(text) && !/Discord refused to /.test(text);
   if (result.ok) return clean ? text : PAGE.done;
   switch (result.why) {
     case "staff": return PAGE.refusal.staff;
