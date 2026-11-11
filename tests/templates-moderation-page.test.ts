@@ -273,6 +273,16 @@ test("the page's fixed labels are the cards' own: each it shares with a card is 
   assert.deepEqual([...new Set(labels)].sort(), [...Object.keys(ON_CARDS), ...PAGE_ONLY].sort(), "every label is a card's or the page's own");
 });
 
+/** The page's parts that show a field (by their `when`). */
+const showing = (tree: PageTree, type: string, field: string) => [...nodes(tree.root)].filter(node => node.t === type && JSON.stringify(node.p?.when ?? null).includes(`"${field}"`));
+
+test("the look rulings' sizes and tones: the foot line at the lead line's 14px", options, async () => {
+  const { page } = await compiled();
+  const [foot] = showing(page, "Text", "help_line");
+  assert.ok(foot, "the foot line");
+  assert.deepEqual([lit(foot.p?.size), lit(foot.p?.tone)], [undefined, "muted"], "look ruling 5");
+});
+
 test("pruned for a member there is no page; for a manager and for the owner every fetch and method stays, and each list that opens a Window finds it, with something after its head", options, async () => {
   const { checked, page } = await compiled();
   const access = accessOf(checked);

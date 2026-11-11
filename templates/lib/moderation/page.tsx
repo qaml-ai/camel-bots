@@ -139,7 +139,7 @@ export default (
       </Tab>
     </Tabs>
 
-    <Text size="sm" tone="muted" when={bot.data("moderation_overview").help_line}>{bot.data("moderation_overview").help_line}</Text>
+    <Text tone="muted" when={bot.data("moderation_overview").help_line}>{bot.data("moderation_overview").help_line}</Text>
 
     <Window id="member" title="Member">
       {(row) => (
