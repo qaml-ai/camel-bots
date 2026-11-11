@@ -7,7 +7,7 @@
 //   answerAppeal, stopAppeals, allowAppeals (appeals.ts) · endRaid, banRaiders (raid.ts)
 import type { Ctx } from "camel-bots";
 import { fitText } from "../core/index.ts";
-import { CARD } from "./copy.ts";
+import { CARD, REPLY } from "./copy.ts";
 import { slash } from "./cases.ts";
 import { mayPress } from "./exempt.ts";
 import type { ModCore } from "./settings.ts";
@@ -38,6 +38,16 @@ export const isId = (id: string) => /^\d{1,20}$/.test(id);
 export function formText(text: string, max: number): string {
   const words = text.trim();
   return [...words].length <= max ? words : fitText(words, max);
+}
+
+/**
+ * Taking something back (Undo, Accept, Remove strike, Allow appeals) is about the member the case is about: never the
+ * person's own case, and only below their highest role, as giving it was (mayActOn, Discord's own rule). Null: they may.
+ */
+export async function mayTakeBack(core: ModCore, guild: string, actor: string, member: string, verb: string): Promise<Refused | null> {
+  if (actor === member) return refuse("target", REPLY.ownCase);
+  const refused = await core.mayActOn(guild, actor, member, verb);
+  return refused ? refuse("target", refused) : null;
 }
 
 /** Every action's first check, as a card's button makes it: null when the person is staff here, else the refusal. */

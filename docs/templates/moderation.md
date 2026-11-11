@@ -1048,6 +1048,34 @@ purpose).
   28 days. 0 lifts a timeout."
 
 **Channel notes**: §5.3.
+
+### 5.14 Dashboard
+
+The bot's web page has a Moderation dashboard (a bot's `ui/moderation.tsx`, from `lib/moderation/page.tsx`; its reads
+and actions are in `dashboard.ts` and listed in the module README's Dashboard section). Four tiles (Needs a look,
+Removed today, Undone today, People with strikes) and four tabs:
+
+- **Needs a look**: the raid block while a raid runs, then the open flags of the last 30 days, urgent first, with the
+  card's own answers (Right call, Undo, Remove it, It's fine, I'm on it, It was a joke, Delete it).
+- **People**: members with strikes, or anyone with a record. A member's window has their record, Add a note, Allow
+  appeals, Warn, Time out, Kick and Ban.
+- **Appeals**: waiting appeals, with Accept, Keep it and Stop appeals. An appeal in a ticket is answered there.
+- **History**: every case, with search and filters. A case's window has the message, the rule, why, the appeal and
+  the answers.
+
+Rules stay in `/mod rules` and settings in `/settings`, and the foot line says so. Each button does what the same
+button or form on a card does, through the same plain functions; Allow appeals is the page's own (it takes Stop their
+appeals back).
+
+**Who sees what.** Everyone with Manage Server in the server can open it and read the flagged messages, appeals and
+notes. So can the bot's owner and its editors, in servers the bot reached without a public link. Each action also
+needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or lift a ban,
+Kick Members to kick, Timeout Members to warn, time out or lift a timeout. The member is never told about notes.
+
+**Refusals are the module's words.** When the bot says no (someone already handled it, a permission is missing, the
+member's role is too high), the page shows the module's own sentence in plain words (`PAGE` in `copy.ts`). It never
+shows Discord's or the host's error text, and never a mention, an id or a time tag.
+
 ---
 
 ## 6. Settings
@@ -1415,7 +1443,8 @@ server's AI check pauses until midnight UTC with its own pause card).
   module.
 - **Modmail and tickets**: the Tickets template; appeals have a seam to it.
 - **Automatic kicks and bans by the AI**: a server can add a ban step, but the bot never picks one by default.
-- **Web dashboards**: camel-bots has none; everything is in Discord.
+- **Changing rules and settings on the web**: the dashboard (§5.14) reads cases and acts on them; rules stay in
+  `/mod rules` and settings in `/settings`.
 - **Translating messages, nickname policing, impersonator detection**: small, later (impersonators: compare new names
   with staff names on join).
 

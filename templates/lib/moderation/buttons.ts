@@ -12,14 +12,14 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, serverFacts, standingBans, unbans, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, standingBans, timedOut, timeoutNow, unbans, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
 import { refusalWords, respond } from "./respond.ts";
 import { MAX_TIMEOUT, addNote, historyCard, removeStrike, staffAct, undoStaff, type StaffAction } from "./commands.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { formText, isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { formText, isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 /** A rule learning from staff: its line moved (bounded), and an example the second look reads ("Not like this"). */
 export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, move: number, example?: { text: string; by: string; byName: string }): Promise<boolean> {
@@ -36,16 +36,17 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * the bot's timeouts gone, the message put back, an apology queued, and (`learns`) the rule taught. Null when someone
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
-export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
-  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed.
-  const cases = options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c];
-  if (!(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
+export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string; timeout: TimeoutNow }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
+  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed. Only
+  // those still open on it: one put back alone, or whose appeal was kept or accepted, stays as it is (never posted twice).
+  const cases = (options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c]).filter(openOnCard);
+  if (!cases.length || !(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
   const done = { back: false, struck: false, lifted: false, unbanned: false, learned: false, lost: [] as string[] };
   for (const one of cases) {
     // Only what was true is said: a strike given, a timeout the bot set, a message put back, a ban its step made.
     done.struck ||= one.strikes > 0 && !one.cleared;
-    if (await liftOwnTimeout(ctx, core, server, one, by)) done.lifted = true;
+    if (await liftOwnTimeout(ctx, server, one, by, options.timeout)) done.lifted = true;
     const lifted = await liftStepBan(ctx, core, server, one, by, options.to ?? "undone");
     if (typeof lifted === "string") done.lost.push(lifted); else done.unbanned ||= lifted;
     const back = await putBack(ctx, one);
@@ -185,10 +186,16 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
-  const reach = alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id);
+  const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
   const standing = await standingBans(ctx, guild, reach);
   if (reach.some(one => unbans(one, standing)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
-  const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone });
+  // Then who it is about: never their own case, and only below them (as for every take-back).
+  const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
+  if (theirs) return theirs;
+  // Whether a timeout the bot set is still theirs is read first too: unread, nothing is done (none lifted blind).
+  const timeout = reach.some(timedOut) ? await timeoutNow(core, guild, c.user_id) : {};
+  if (!timeout) return refuse("discord", REPLY.noAnswer);
+  const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone, timeout });
   if (!done) return refuse("handled", already(c));
   await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(actor.id), Date.now(), done, done.learned));
   const text = [CARD.undoneBy("you", Date.now(), done, done.learned), ...done.lost, ...(c.kind === "remove" && !c.text ? [CARD.textGone] : [])].join("\n");

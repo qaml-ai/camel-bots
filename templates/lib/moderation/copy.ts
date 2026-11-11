@@ -1,6 +1,6 @@
 // Every text people read: members' notes and DMs, staff's cards and replies, setup and the rules panel. Plain words,
 // one idea a sentence. {…} parts are filled in by the functions. Change the words here (in any language).
-import { plural, timestamp } from "../core/index.ts";
+import { joinList, plural, timestamp } from "../core/index.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
 
@@ -128,6 +128,9 @@ export const APPEAL = {
 
 // ── Staff: cards ──
 
+/** Where an AI rule acts on its own, in plain words (cards before version 20 said "It acts from 90%."). */
+export const actsFrom = (line: number) => `It removes a message on its own when it's ${line}% sure.`;
+
 export const CARD = {
   removed: (rule: string) => `Removed · ${rule}`,
   removedTimedOut: (rule: string) => `Removed and timed out · ${rule}`,
@@ -143,7 +146,7 @@ export const CARD = {
   flagged: (n: number, undone: number) => `${n === 1 ? "Once" : `${n} times`} in 30 days${undone ? `, ${undone} undone` : ""}`,
   account: (made: number, joined: number | null) => `Made ${agoWords(Date.now() - made)}${joined ? ` · joined ${agoWords(Date.now() - joined)}` : ""}`,
   whyAi: (sure: number, before: number) => `The AI was ${sure}% sure${before ? `, after reading the ${before === 1 ? "message" : `${before} messages`} before it` : ""}.`,
-  whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. It acts from ${line}%.`,
+  whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. ${actsFrom(line)}`,
   whyScam: (site: string, brand?: string) => (brand ? `Found ${site}, which looks like ${brand} but isn't.` : `Found ${site} with a free-gift line.`),
   /** Why a built-in check caught it, from what it found: a word, a count, a site. */
   whyCode: (id: string, rule: string, found: string) => (found ? (({
@@ -222,6 +225,8 @@ export const REPLY = {
   stepRan: (n: number, length: string) => `That's ${plural(n, "strike")}, so they're timed out for ${length}.`,
   stillBanned: (why: string) => `They're still banned. ${why}`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
+  /** A read of their timeout that Discord didn't answer: refused before anything changes, as nothing is lifted blind. */
+  noAnswer: "Discord didn't answer. Try again in a minute.",
   wait: "Discord asked the bot to wait.",
   timedOut: (mention: string, length: string) => `Timed out ${mention} for ${length}.`,
   lifted: (mention: string) => `Lifted ${mention}'s timeout.`,
@@ -239,6 +244,7 @@ export const REPLY = {
   botRefused: (verb: string, name: string, permission: string) => `Discord won't let the bot ${verb} ${name}. Its role must be above theirs (Server Settings > Roles), and it needs ${permission}.`,
   noted: "Note added.",
   botStrikes: "Bots don't get strikes.",
+  ownCase: "You can't answer your own case.",
   serverOnly: "Moderation is per server. Use this in one.",
 };
 
@@ -256,7 +262,7 @@ export const RAID_TEXT = {
   },
   modeField: "Raid mode", modeOn: (until: number) => `On until ${timestamp(until, "t")}, 15 minutes after the last sign.`,
   ended: (by: string) => `Ended by ${by}.`, endedQuiet: "It ended by itself, 15 minutes after the last sign.",
-  notRaid: (by: string) => `${by} said it's not a raid. The holds and timeouts are lifted.`,
+  notRaid: (by: string) => `${by} said it's not a raid. The raid's holds and timeouts are lifted.`,
   doneField: "Done so far",
   done: (deleted: number, timedOut: number, held: number, banned: number, ban: number) =>
     [`${plural(deleted, "message")} deleted`, `${plural(timedOut, "account")} timed out for 1 day`, `${plural(held, "new account")} held until it ends`, ...(ban ? [`Banned ${banned} of ${ban}`] : [])].join(" · "),
@@ -314,13 +320,16 @@ export const STATUS = {
 export const PAGE = {
   tag: { removed: "Removed", unsure: "Unsure", urgent: "Urgent", checkOn: "Check on them", undone: "Undone", appealed: "Appealed", accepted: "Accepted", kept: "Kept" },
   textGone: CARD.textGone,
-  ai: (sure: number) => `The AI was ${sure}% sure it breaks this rule.`,
-  times: (name: string, n: number) => `${name} was flagged ${n} times in 30 days.`,
-  safety: "The message is still up. They weren't told or punished.",
+  /** A flag's small line, in the card's own words: "The AI was 94% sure · 3 times in 30 days" (the page joins the parts). */
+  ai: (sure: number) => CARD.whyAi(sure, 0).replace(/\.$/, ""),
+  times: (n: number) => CARD.flagged(n, 0),
+  /** A Check on them row's line: where it stands, then what each of its two buttons does. */
+  safety: "The message is still up. They weren't told or punished. I'm on it tells other staff you're handling it. It was a joke closes it.",
   held: DONE.minorsHeld,
   heldGone: "The bot deleted it after 10 minutes.",
   sameText: (n: number) => `${n} people sent this same message.`,
-  merged: (n: number, name: string, rules: string) => `Removed with ${plural(n, "more message")} from ${name}, for ${rules}.`,
+  /** The other removals on a row's card: only what the row doesn't say (`rules`: theirs, when one broke another rule). */
+  merged: (n: number, rules: string) => `Removed with ${plural(n, "more message")}${rules ? `, for ${rules}` : ""}.`,
   timedOutToo: "The bot timed them out too.",
   deleteLine: (name: string) => `It goes now, not in 10 minutes. ${name} stays timed out.`,
   files: (n: number) => n === 1 ? "It had 1 file." : `It had ${n} files.`,
@@ -329,9 +338,13 @@ export const PAGE = {
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
   raidDone: (done: string) => `${done}.`,
   banTitle: (n: number) => `Ban ${plural(n, "account")}?`,
+  /** Ban's window says who: up to five names, then how many more ("This bans J0, J1 and 32 more."). */
+  raidWho: (names: readonly string[], more: number) => names.length
+    ? `This bans ${joinList([...names, ...(more ? [`${more} more`] : [])])}.` : `This bans ${plural(more, "account")}.`,
   /** Ban's answer: the accounts its window counted, queued, and those caught since, left for the next press. */
   raidBanning: (n: number, since: number) => `Banning ${plural(n, "account")}.${since ? ` ${since} more joined since.` : ""}`,
-  justStrike: "Just a strike",
+  /** Next strike, when it sets off no step: what it does, in a reader's words. */
+  justStrike: "No timeout yet.",
   warn: (n: number, step: string) => `That will be strike ${n}.${step ? ` It sets off a ${step}.` : ""}`,
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
   toldOn: "The bot tells them by DM, with your reason. Your name isn't in it.",
@@ -346,18 +359,19 @@ export const PAGE = {
   upper: (text: string) => text.replace(/^./, first => first.toUpperCase()),
   sentence: (words: string): string => `${PAGE.upper(words)}.`,
   bot: "the bot", moderator: "a moderator",
-  staffName: (name: string) => `@${name}`,
+  /** A staff member by their plain name: a page shows no mention, and an @ in plain text reads as one. */
+  staffName: (name: string) => name,
   by: (who: string) => `by ${who}`,
   withName: (words: string, who: string) => `${words} ${who}`,
   withLength: (words: string, length: string) => `${words} for ${length}`,
-  removedFor: (rule: string) => `Removed for ${rule}`,
-  unsureAbout: (rule: string) => `Unsure about ${rule}`,
-  flaggedFor: (rule: string) => `Flagged for ${rule}`,
-  noteFrom: (who: string) => `Note from ${who}`,
+  /** The bot's removal that timed them out too, as its card's title says it. */
+  removedTimedOut: "Removed and timed out",
   removedByBot: "Removed by the bot", flaggedByBot: "Flagged by the bot",
+  /** A held Protect minors message's title while it is up, as its card says it. */
+  heldByBot: "Left up for 10 minutes, then deleted by the bot",
   staffAction: "A staff action", staffActionBy: "A staff action by",
   what: {
-    warn: "Warned", timeout: "Timed out", untimeout: "Timeout lifted", kick: "Kicked", ban: "Banned", unban: "Unbanned",
+    warn: "Warned", note: "Note", timeout: "Timed out", untimeout: "Timeout lifted", kick: "Kicked", ban: "Banned", unban: "Unbanned",
     purge: "Messages purged", unstrike: "Strike removed", allowappeals: "Appeals allowed again",
     "discord-ban": "Banned in Discord", "discord-kick": "Kicked in Discord",
     "discord-timeout": "Timed out in Discord", "discord-unban": "Unbanned in Discord",
@@ -382,9 +396,10 @@ export const PAGE = {
   undo: {
     message: "the message goes back up",
     strikes: (n: number) => n === 1 ? "the strike comes off" : `the ${n} strikes come off`,
-    timeout: "their timeout is lifted", ban: "their ban is lifted",
+    /** Undo and Accept lift a timeout the bot set only while it is the case's own (cases.ts timeoutStillOn). */
+    timeout: "their timeout is lifted, unless it was changed since", ban: "their ban is lifted",
   },
-  strikeOff: "The strike comes off.", timeoutLifted: "Their timeout is lifted.", banLifted: "Their ban is lifted.",
+  strikeOff: "The strike comes off.", timeoutLifted: "Their timeout is lifted, unless it was changed since.", banLifted: "Their ban is lifted.",
   /** A staff timeout's Undo and Accept lift it only while it is the case's own. */
   timeoutUnlessChanged: "Their timeout is lifted, unless it was changed since.", timeoutEnded: "Their timeout already ended, so nothing is lifted.",
   unbannedInvite: "They're unbanned. They need an invite to join again.",
@@ -405,7 +420,7 @@ export const PAGE = {
   accept: {
     ban: "The ban is lifted. They need an invite to join again. You can paste one in the note.",
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",
-    timeoutToo: "Their timeout is lifted too.", takenBack: "What was done is taken back.",
+    timeoutToo: "Their timeout is lifted too, unless it was changed since.", takenBack: "What was done is taken back.",
   },
   refusal: {
     staff: "Only staff can do this.",
@@ -431,4 +446,9 @@ export const PAGE = {
   raidOver: "That raid is over.",
   handled: "Someone already handled this.",
   done: "Done.",
+  /** After "Done.", each part of it that didn't go. */
+  notDone: {
+    timeout: "They couldn't be timed out.", kick: "They couldn't be kicked.", ban: "They couldn't be banned.",
+    unban: "Their ban couldn't be lifted.", delete: "A message couldn't be deleted.", back: "A message couldn't be put back.",
+  },
 };

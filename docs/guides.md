@@ -464,6 +464,12 @@ Other voice bots, the same way:
 - What no template does is a module of its own, last in `compose([...])`: `defineModule({ id: "custom", ... })` in
   bot.ts, or `lib/<custom>/index.ts`. Its customIds start `<id>:`, its tables `<id>_`, its commands sit in their own
   `group`; it answers only what is for it (`forOtherBot`, `mentionsBot`).
+- A module may come with a dashboard page, `ui/<module>.tsx`. Its data and actions are the module's (`ui` in
+  `lib/<module>/`), and the module's README, section "Dashboard", lists each one with its fields.
+- To change the dashboard, edit that page: delete a tab to hide it, reorder or rename parts, add a column from a field
+  the README lists. Never write a second page for the same job. Template updates keep an edited page as it is and still
+  update the module under it.
+- Never remove or loosen a check in a module's page handlers: each one decides who may see or do what in a server.
 - Handlers get `(event, ctx, core)`. `await core.settings(guild)` is the module's settings in a server, with defaults
   (one query an event); `core.post({ guild, channel, purpose }, message)` sends to a channel a server chose (never
   throws; refusals show in `/settings`); `core.timers.set({ guild, kind, key, when })` acts later (never

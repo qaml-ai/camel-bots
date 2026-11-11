@@ -193,7 +193,8 @@ export async function onRaidEnded(data: Events["raid:ended"], ctx: Ctx, core: Mo
   if (!row || row.state !== "on") return;
   await ctx.sql.exec("update moderation_raids set state = ?, by = ? where guild_id = ? and raid_id = ?", data.quiet ? "quiet" : "ended", data.quiet ? row.by : data.by, data.guild, row.raid_id);
   const held = JSON.parse(row.held) as string[];
-  if (held.length) await core.queue.add(data.guild, "timeout", held.map(user => ({ user, ms: 0, reason: "Raid mode ended" })), "moderation");
+  // `until`: the latest a hold of the raid's ends (renewed for an hour each time); a longer one staff set stays (runJob).
+  if (held.length) await core.queue.add(data.guild, "timeout", held.map(user => ({ user, ms: 0, reason: "Raid mode ended", until: Date.now() + RAID.holdMs })), "moderation");
   await core.timers.cancel({ guild: data.guild, kind: "raid:renew", key: String(row.raid_id) });
   await editCard(ctx, core, data.guild, row.raid_id);
 }
@@ -257,7 +258,8 @@ export async function endRaid(ctx: Ctx, core: ModCore, guild: string, by: Actor,
   if (not) {
     await ctx.sql.exec("update moderation_raids set state = 'not', by = ? where guild_id = ? and raid_id = ?", by.id, guild, id);
     const raiders = JSON.parse(row.raiders) as string[];
-    if (raiders.length) await core.queue.add(guild, "timeout", raiders.map(user => ({ user, ms: 0, reason: "Not a raid" })), "moderation");
+    // `until`: the latest the raid's own day-long timeout ends; a longer one staff set since stays (runJob).
+    if (raiders.length) await core.queue.add(guild, "timeout", raiders.map(user => ({ user, ms: 0, reason: "Not a raid", until: Date.now() + RAID.timeoutMs })), "moderation");
   }
   await editCard(ctx, core, guild, id);
   return { ok: true, text: not ? RAID_TEXT.notRaid("You") : RAID_TEXT.ended("you") };

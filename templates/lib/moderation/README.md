@@ -71,13 +71,18 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
 ## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
 
 `page.tsx` is a bot's `ui/moderation.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
-`manageServer`). From the top: four tiles (Needs a look, Removed today, Undone today, People with strikes), four tabs,
+`manageServer`). From the top: four tiles (Needs a look, Removed by the bot today, Undone today, People with strikes), four tabs,
 and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
 
 Who sees what: everyone with Manage Server in the server can open it and read the flagged messages, appeals and
 notes. So can the bot's owner and its editors, in servers the bot reached without a public link. Each action also
 needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or lift a ban,
 Kick Members to kick, Timeout Members to warn, time out or lift a timeout.
+
+Where an action reaches past that, by design: Warn needs Timeout Members alone, and when the strike reaches a kick or
+ban step the bot kicks or bans (the server's own steps). Warn also takes someone who isn't in the server: the strike
+is kept for when they come back. The raid's Ban asks no role order of each account (a raid's accounts are new and
+have no roles).
 
 - **Needs a look**: the raid block (only while a raid runs), then the open flags of the last 30 days (as long as a
   message's words are kept; older ones are History's), urgent first. **People**: members with strikes, or anyone with
@@ -88,7 +93,8 @@ Kick Members to kick, Timeout Members to warn, time out or lift a timeout.
 Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
 
 - `moderation_overview`: no args. `open removed undone people`, `help_line`, `raid` (`raid_id started_line done_line
-  accounts ban_title can_ban`, only while it runs). The tiles, foot line and raid block.
+  accounts ban_title ban_line can_ban`, only while it runs; `ban_line` names up to five of the accounts). The tiles,
+  foot line and raid block.
 - `moderation_cases`: `view` (open, appeals, all, member), `page` (1,000 at most), `limit`, `q`, `what`, `by`, `when`
   (all), `member` (member). `rows` (every field of every view, each `can_*` true only for staff and only when it
   applies) and `total`. Needs a look is `open`, Appeals `appeals`, History `all`, a member's record `member`. A removal
@@ -99,20 +105,25 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 - `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, and `can_warn
   can_timeout can_kick can_ban` (also the roles and the bot's) and `can_allow`. Member window.
 - `moderation_case`: `case`. The whole text, `rule`, `channel_*`, `stands_line`, `why_line`, `reason`, `report_line`,
-  the appeal and its answer, `undo_line`, `accept_line`, `keep_line`, and `can_right can_undo can_answer can_accept
-  can_stop`. Case window. Keep it shows on `can_answer` and Accept on `can_accept` (an appeal's row has both): the same,
-  but false when accepting would unban and the viewer lacks Ban Members, or lift a timeout and they lack Timeout
-  Members. `can_undo` is false on the same terms.
+  the appeal and its answer (or `ticket_id ticket_name` while it waits in a ticket), `undo_line`, `accept_line`,
+  `keep_line`, and `can_right can_undo can_answer can_accept can_stop`; for a flag still open, its row's `can_remove
+  can_fine can_onit can_joke can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
+  `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false when accepting would unban
+  and the viewer lacks Ban Members, or lift a timeout and they lack Timeout Members. `can_undo` is false on the same
+  terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike and
+  Allow appeals never show on the viewer's own case.
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
-Done answers `{ done }`, the words to show after the press:
+Taking something back (Undo, Accept, Remove strike, Allow appeals) is also refused on the person's own case and on a
+member at or above their highest role, as giving it is. Done answers `{ done }`, the words to show after the press;
+a part that didn't go is named after "Done.":
 
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
   member below the presser. The card's Right call, It's fine, Remove it (with or without the strike), I'm on it, It was
   a joke, Delete it.
 - `moderation_undo`: `case`. Staff; what would unban (a ban, or a strike whose step banned them) needs Ban Members, a
-  staff timeout Timeout Members (it is lifted only while it is still the case's). The card's Undo: on a removal card,
-  every removal on it.
+  staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
+  answer that read, nothing is done). The card's Undo: on a removal card, every removal on it still open.
 - `moderation_unstrike`: `case`. Staff. History's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets

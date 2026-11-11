@@ -191,8 +191,8 @@ test("S1, the page: Bo (Manage Server, no Ban Members) has no Undo or Accept on 
     };
     const row = async (who: "owner" | "manager", view: string) => (await read(who, "cases", { view, limit: 25 })).rows.find((found: { case_id: number }) => found.case_id === strike.case_id);
     const owner = await read("owner", "case", { case: strike.case_id });
-    assert.deepEqual([owner.can_undo, owner.can_accept], [true, true]);
-    assert.match(owner.undo_line, /their ban is lifted/);
+    // While the appeal waits, the case window has Accept and no Undo beside it (look ruling 11); the row keeps Undo.
+    assert.deepEqual([owner.can_undo, owner.can_accept], [false, true]);
     assert.match(owner.accept_line, /their ban is lifted/);
     assert.match((await row("owner", "open")).undo_line, /their ban is lifted/);
 
@@ -207,12 +207,14 @@ test("S1, the page: Bo (Manage Server, no Ban Members) has no Undo or Accept on 
     }
     assert.equal(caseRows(rig), before, "nothing changed, and the appeal still waits");
 
-    // Unbanned another way (/mod unban, or the ban's own card): Undo and Accept lift nothing more, so Bo has them.
+    // Unbanned another way (/mod unban, or the ban's own card): Undo and Accept lift nothing more, so Bo has Accept,
+    // and the row's Undo (the case window's waits for the appeal's answer, look ruling 11).
     rig.exec("update moderation_cases set status = 'undone' where guild_id = ? and case_id = ?", IDS.guildA, ban.case_id);
     const after = await read("owner", "case", { case: strike.case_id });
     assert.doesNotMatch(`${after.undo_line} ${after.accept_line}`, /ban/);
     const free = await read("manager", "case", { case: strike.case_id });
-    assert.deepEqual([free.can_undo, free.can_accept], [true, true]);
+    assert.deepEqual([free.can_undo, free.can_accept], [false, true]);
+    assert.equal((await row("manager", "open")).can_undo, true);
   } finally { rig.close(); }
 });
 

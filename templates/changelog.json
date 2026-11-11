@@ -390,11 +390,12 @@
         "lib/moderation/exempt.ts",
         "lib/moderation/index.ts",
         "lib/moderation/raid.ts",
+        "lib/moderation/respond.ts",
         "lib/moderation/staff.ts",
         "ui/moderation.tsx"
       ],
       "data": false,
-      "summary": "Moderation now has a dashboard on the bot's page, where server managers see what needs a look, who has strikes, appeals and every past case, and can answer flags, undo, warn, time out, kick, ban and answer appeals; on cards, an Unsure flag stays open when its Time out, Kick or Ban was refused, a raid already over says how it ended, a server's old owner no longer keeps moderation powers for a day, and lifting a ban or a timeout needs the permission to give one."
+      "summary": "Moderation now has a dashboard on the bot's page, where server managers see what needs a look and act on it, and a few card actions, such as lifting a ban or a timeout, now ask for the right permission first."
     },
     {
       "version": 21,

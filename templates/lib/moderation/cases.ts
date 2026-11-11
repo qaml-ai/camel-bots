@@ -9,7 +9,7 @@ import { COLORS, channelMention, fitText, isBusy, joinList, plural, userMention,
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
 import { CARD, INTRO, PINGS, REPLY, RESPONSES, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
-import { auditReason, orNull, removeMember, tell, timeoutMember, type Refusal } from "./act.ts";
+import { auditReason, removeMember, tell, timeoutMember, type Refusal } from "./act.ts";
 import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
 
@@ -44,6 +44,12 @@ export async function getCase(ctx: Ctx, guild: string, id: number): Promise<Case
 export async function cardCases(ctx: Ctx, guild: string, id: number): Promise<Case[]> {
   return ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and (case_id = ? or card_case = ?) order by case_id", guild, id, id);
 }
+
+/**
+ * Whether a case is still as its card shows it open, so Undo can take it back: not undone (put back alone, say), and
+ * its appeal neither kept nor accepted. Undo of a card leaves its other cases that aren't as they were.
+ */
+export const openOnCard = (c: Pick<Case, "status">) => c.status === "open" || c.status === "right";
 
 /** Mark a case handled, only while it's in one of `from` (one statement: a second press finds it handled). */
 export async function handle(ctx: Ctx, guild: string, ids: readonly number[], from: readonly string[], to: string, by: string): Promise<number> {
@@ -85,16 +91,34 @@ export async function standingBans(ctx: Ctx, guild: string, cases: readonly Pick
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban still stands (`standing`, from standingBans). */
 export const unbans = (c: Pick<Case, "kind" | "notes">, standing: ReadonlySet<number>) => c.kind === "ban" || standing.has(stepBanOf(c));
 
+/** A member's timeout as Discord has it now (`until`: none when they have none, or aren't in the server). */
+export type TimeoutNow = { until?: number };
+
+/**
+ * Their timeout now, read before anything that may lift one changes anything. Null when Discord didn't answer: the
+ * caller refuses (REPLY.noAnswer), so nothing is lifted blind. A wait throws, as orNull's does.
+ */
+export async function timeoutNow(core: ModCore, guild: string, user: string): Promise<TimeoutNow | null> {
+  try {
+    return { until: (await core.member(guild, user))?.timedOutUntil };
+  } catch (error) {
+    if (isBusy(error)) throw error;
+    return null;
+  }
+}
+
+/** Whether a case's timeout needs that read: it was set and isn't over. */
+export const timedOut = (c: Pick<Case, "timed_out_until">) => c.timed_out_until > Date.now();
+
 /** Whether the timeout set for a case is still on and still theirs: not over, and nobody changed it since (Discord keeps it to the second). */
-export async function timeoutStillOn(core: ModCore, server: Server, c: Case): Promise<boolean> {
-  if (c.timed_out_until <= Date.now()) return false;
-  const now = (await orNull(core.member(server.guild, c.user_id)))?.timedOutUntil;
-  return now === undefined || Math.abs(now - c.timed_out_until) < 60_000;
+export function timeoutStillOn(c: Case, now: TimeoutNow): boolean {
+  if (!timedOut(c)) return false;
+  return now.until === undefined || Math.abs(now.until - c.timed_out_until) < 60_000;
 }
 
 /** Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted. */
-export async function liftOwnTimeout(ctx: Ctx, core: ModCore, server: Server, c: Case, by: { id: string; name: string }): Promise<boolean> {
-  return (await timeoutStillOn(core, server, c)) && !(await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id)));
+export async function liftOwnTimeout(ctx: Ctx, server: Server, c: Case, by: { id: string; name: string }, now: TimeoutNow): Promise<boolean> {
+  return timeoutStillOn(c, now) && !(await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id)));
 }
 
 /** A case for something Discord then refused to do: gone, so History never lists what didn't happen. */

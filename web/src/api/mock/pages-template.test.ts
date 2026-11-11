@@ -1,0 +1,278 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { jsonValueProblem, type JsonSchema } from "@shared/bot-ui";
+import type { PageViewer } from "@shared/pages";
+import type { Api } from "../contract";
+import { ApiError } from "../types";
+import { TEMPLATE_DATA, TEMPLATE_METHODS, templateBook, templateCall, templateData, type ModBook, type TemplateMode } from "./pages-template";
+import { TEMPLATE_MODERATION_TREE } from "./pages-template-trees";
+
+// The moderation template's page in the mock (`?mockPages=template`): the tree is the compiled page, and every answer
+// fits the output its handler declares. Both fixtures are held to the module by tests/templates-moderation-page-mock.test.ts.
+const FIXTURES = fileURLToPath(new URL("../../../../tests/fixtures/pages/template/", import.meta.url));
+const fixture = (name: string) => readFileSync(`${FIXTURES}${name}`, "utf8");
+interface Handler { needs?: string[]; input?: JsonSchema; output?: JsonSchema }
+const UI = JSON.parse(fixture("moderation-ui.json")) as { data: Record<string, Handler>; methods: Record<string, Handler> };
+const NOW = Date.UTC(2026, 10, 11, 15, 0);
+const BUSY: TemplateMode = { empty: false, noBan: false };
+const short = (name: string) => name.replace(/^moderation_/, "");
+type Answer = Record<string, any>;
+
+/** A data handler's answer, after checking the args against its input and the answer against its output. */
+function read(book: ModBook, name: string, args: Record<string, unknown> = {}, viewer: PageViewer = "owner"): Answer {
+  const handler = UI.data[short(name)]!;
+  expect(jsonValueProblem(handler.input ?? { type: "object", properties: {} }, args), `${name} ${JSON.stringify(args)}: its input`).toBeNull();
+  const answer = templateData(book, name, args, viewer);
+  expect(jsonValueProblem(handler.output!, answer, Infinity), `${name} ${JSON.stringify(args)}: its output`).toBeNull();
+  return answer as Answer;
+}
+
+/** A method's answer, checked the same way. */
+function call(book: ModBook, name: string, args: Record<string, unknown>, viewer: PageViewer = "owner"): Answer {
+  const handler = UI.methods[short(name)]!;
+  expect(jsonValueProblem(handler.input ?? { type: "object", properties: {} }, args), `${name} ${JSON.stringify(args)}: its input`).toBeNull();
+  const answer = templateCall(book, name, args, viewer);
+  expect(jsonValueProblem(handler.output!, answer, Infinity), `${name} ${JSON.stringify(args)}: its output`).toBeNull();
+  expect((answer as { done: string }).done).not.toBe("");
+  return answer as Answer;
+}
+
+/** The words a method says no with (400 refused), and nothing changed. */
+function refusal(book: ModBook, name: string, args: Record<string, unknown>, viewer: PageViewer = "owner"): string {
+  const before = JSON.stringify([...book.cases, ...book.members.values()]);
+  let thrown: unknown;
+  try { templateCall(book, name, args, viewer); } catch (error) { thrown = error; }
+  expect(thrown).toBeInstanceOf(ApiError);
+  expect((thrown as ApiError).code).toBe("refused");
+  expect(JSON.stringify([...book.cases, ...book.members.values()])).toBe(before);
+  return (thrown as ApiError).message;
+}
+
+const memberNamed = (book: ModBook, name: string) => [...book.members.values()].find(member => member.name === name)!.user_id;
+const open = (book: ModBook, page = 1) => read(book, "moderation_cases", { view: "open", page, limit: 10 });
+
+describe("the moderation template's page in the mock", () => {
+  it("is the compiled page, byte for byte", () => {
+    expect(JSON.stringify(TEMPLATE_MODERATION_TREE)).toBe(JSON.stringify(JSON.parse(fixture("moderation.json"))));
+  });
+
+  it("answers each data and method the module has, and the page asks for those only", () => {
+    expect(TEMPLATE_DATA.map(short).sort()).toEqual(Object.keys(UI.data).sort());
+    expect(TEMPLATE_METHODS.map(short).sort()).toEqual(Object.keys(UI.methods).sort());
+    expect(TEMPLATE_MODERATION_TREE.data.every(fetch => (TEMPLATE_DATA as readonly string[]).includes(fetch.name))).toBe(true);
+    expect([...TEMPLATE_MODERATION_TREE.methods].sort()).toEqual([...TEMPLATE_METHODS].sort());
+  });
+
+  it("answers every list, row, member and case in its handlers' shapes: a busy server, a new one, and a viewer without Ban Members", () => {
+    let checked = 0;
+    for (const mode of [BUSY, { empty: true, noBan: false }, { empty: false, noBan: true }]) {
+      const book = templateBook(NOW, mode);
+      read(book, "moderation_overview");
+      for (const page of [1, 2, 3]) {
+        for (const view of ["open", "appeals"]) read(book, "moderation_cases", { view, page, limit: 10 });
+        for (const who of ["strikes", "all"]) read(book, "moderation_people", { who, page, limit: 10 });
+      }
+      for (const what of ["all", "warn", "timeout", "kick", "ban", "remove", "note"]) {
+        for (const by of ["all", "bot", "staff"]) for (const when of ["all", "today", "7d", "30d"]) read(book, "moderation_cases", { view: "all", what, by, when, page: 1, limit: 10 });
+      }
+      for (const q of ["mika", "1236", "nobody at all"]) {
+        read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q, page: 1, limit: 10 });
+        read(book, "moderation_people", { who: "all", q, page: 1, limit: 10 });
+      }
+      for (const member of book.members.keys()) {
+        read(book, "moderation_person", { member });
+        read(book, "moderation_cases", { view: "member", member, page: 1, limit: 10 });
+        checked++;
+      }
+      for (const c of book.cases) { read(book, "moderation_case", { case: c.case_id }); checked++; }
+    }
+    expect(checked).toBe(2 * (300 + 1240));
+  });
+
+  it("does what each method does, and answers { done }", () => {
+    const fresh = () => templateBook(NOW, BUSY);
+    let book = fresh();
+    expect(call(book, "moderation_answer", { case: 1240, answer: "right" })).toEqual({ done: "Thanks. The bot will keep doing this." });
+    expect(refusal(book, "moderation_answer", { case: 1240, answer: "right" })).toBe("Someone already handled this.");
+    call(book, "moderation_answer", { case: 1235, answer: "fine" });
+    call(book, "moderation_answer", { case: 1233, answer: "remove", strike: true });
+    call(book, "moderation_answer", { case: 1227, answer: "remove", strike: false });
+    expect(call(book, "moderation_answer", { case: 1232, answer: "delete" })).toEqual({ done: "Deleted." });
+    call(book, "moderation_answer", { case: 1237, answer: "onit" });
+    call(book, "moderation_answer", { case: 1231, answer: "joke" });
+    call(book, "moderation_undo", { case: 1238 });
+    expect(call(book, "moderation_undo", { case: 1239 })).toEqual({ done: "Undone. Their timeout is lifted." });
+    expect(refusal(book, "moderation_undo", { case: 1239 })).toBe("This is already undone.");
+    // Remove it on an Unsure flag is the rule's own removal: the flag a right call, and a removal of its own, open.
+    expect(book.cases.filter(c => c.user_id === memberNamed(book, "kato") && c.at === book.cases.find(one => one.case_id === 1233)!.at).map(c => [c.kind, c.status, c.strikes]))
+      .toEqual([["unsure", "right", 0], ["remove", "open", 1]]);
+    // kato's strike from that removal counts, and can be taken off.
+    const counted = read(book, "moderation_cases", { view: "member", member: memberNamed(book, "kato"), page: 1, limit: 10 }).rows.find((row: Answer) => row.counts);
+    expect(counted.unstrike_line).toMatch(/^Their next strike (becomes a .+ timeout|sets off nothing)\.$/);
+    expect(call(book, "moderation_unstrike", { case: counted.case_id })).toEqual({ done: "Done." });
+    expect(refusal(book, "moderation_unstrike", { case: counted.case_id })).toBe("That strike doesn't count any more.");
+    const plainMember = [...book.members.values()][40]!.user_id;
+    for (const what of ["warn", "timeout", "kick", "ban", "note"]) {
+      book = fresh();
+      const length = what === "timeout" ? { length: "1d" } : what === "ban" ? { length: "7d", delete: "day" } : {};
+      call(book, "moderation_act", { member: plainMember, what, reason: "Spamming invites in #general.", note: "Asked them to stop.", ...length });
+      expect(book.cases.at(-1)!.kind).toBe(what);
+    }
+    book = fresh();
+    expect(call(book, "moderation_appeal", { case: 1225, answer: "accept", note: "Thanks for explaining." })).toEqual({ done: "Accepted. Told them by DM." });
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
+    call(book, "moderation_appeal", { case: 1226, answer: "stop" });
+    call(book, "moderation_allow_appeals", { member: memberNamed(book, "tov") });
+    expect(refusal(book, "moderation_allow_appeals", { member: memberNamed(book, "tov") })).toBe("Their appeals aren't stopped.");
+    for (const what of ["end", "not"]) {
+      book = fresh();
+      call(book, "moderation_raid", { raid: "1", what });
+      expect(refusal(book, "moderation_raid", { raid: "1", what })).toBe("That raid is over.");
+    }
+    // Ban bans the accounts its window counted; those caught since wait for the next press.
+    book = fresh();
+    expect(call(book, "moderation_raid", { raid: "1", what: "ban", accounts: 30 })).toEqual({ done: "Banning 30 accounts. 7 more joined since." });
+    expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 7, ban_title: "Ban 7 accounts?", can_ban: true });
+    expect(call(book, "moderation_raid", { raid: "1", what: "ban", accounts: 7 })).toEqual({ done: "Banning 7 accounts." });
+    expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 0, can_ban: false, done_line: expect.stringMatching(/ · Banned 37 of 37\.$/) });
+    expect(refusal(book, "moderation_raid", { raid: "1", what: "ban", accounts: 1 })).toBe("They're already being banned.");
+    // One Undo takes back a card's removals together.
+    book = fresh();
+    call(book, "moderation_undo", { case: 1228 });
+    expect(refusal(book, "moderation_undo", { case: 1229 })).toBe("This is already undone.");
+  });
+
+  it("holds the open cases of the last 30 days in Needs a look, urgent first, then the check-ins, then the rest oldest first", () => {
+    const book = templateBook(NOW, BUSY);
+    expect(read(book, "moderation_overview").open).toBe(13);
+    const first = open(book), second = open(book, 2);
+    expect(first.total).toBe(13);
+    expect([...first.rows, ...second.rows].map((row: Answer) => [row.case_id, row.tag])).toEqual([
+      [1232, "Urgent"], [1238, "Urgent"], [1231, "Check on them"], [1237, "Check on them"], [1227, "Unsure"], [1228, "Removed"], [1229, "Removed"],
+      [1230, "Removed"], [1233, "Unsure"], [1234, "Removed"], [1235, "Unsure"], [1236, "Removed"], [1240, "Removed"],
+    ]);
+    // Removal cards nobody pressed, from before the 30 days: open, in History with no tag, and not in Needs a look.
+    for (const q of ["612", "645", "690"]) {
+      const [row] = read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q, page: 1, limit: 10 }).rows;
+      expect([row.case_id, row.tag, row.headline]).toEqual([Number(q), undefined, "Removed by the bot"]);
+      expect(read(book, "moderation_case", { case: Number(q) }).stands_line).toBe("Nobody has looked yet.");
+    }
+  });
+
+  it("says each row's lines in the module's words", () => {
+    const book = templateBook(NOW, BUSY);
+    const rows = new Map([...open(book).rows, ...open(book, 2).rows].map((row: Answer) => [row.case_id, row]));
+    expect(rows.get(1232)).toMatchObject({ note_line: "The message stays up for 10 minutes so staff can report it.", can_delete: true, can_undo: true, can_right: false,
+      delete_line: "It goes now, not in 10 minutes. tov stays timed out.", undo_line: "Their timeout is lifted. tov gets a DM that says sorry." });
+    expect(rows.get(1238)).toMatchObject({ can_right: true, can_undo: true, ai_line: "The AI was 97% sure it breaks this rule." });
+    expect(rows.get(1238)!.message_id).toBeUndefined();
+    expect(rows.get(1237)).toMatchObject({ note_line: "The message is still up. They weren't told or punished.", can_onit: true, can_joke: true, message_id: expect.any(String) });
+    expect(rows.get(1235)!.note_line).toBe("2 people sent this same message.");
+    expect(rows.get(1227)!.note_line).toBe("2 people sent this same message.");
+    expect(rows.get(1235)).toMatchObject({ can_remove: true, can_fine: true, gives_strike: true, remove_line: expect.stringMatching(/^With a strike, noor is at \d+ strikes?/) });
+    expect(rows.get(1234)).toMatchObject({ gone_line: "The text is no longer kept.", rule: "No risky files" });
+    expect(rows.get(1240)).toMatchObject({ note_line: "The bot timed them out too.", undo_line: "The message goes back up and their timeout is lifted. gift4u gets a DM that says sorry." });
+    // Two removals on one card: each row says so, and its Undo puts back the other too.
+    for (const id of [1228, 1229]) {
+      expect(rows.get(id)).toMatchObject({ note_line: "Removed with 1 more message from lumen, for No flooding.",
+        undo_line: "The message goes back up. This also puts back the other message removed with it. lumen gets a DM that says sorry." });
+    }
+    // A staff timeout's Undo lifts it only while it is the case's own.
+    expect(read(book, "moderation_case", { case: 1239 })).toMatchObject({ can_undo: true, undo_line: "Their timeout is lifted, unless it was changed since." });
+    for (const row of rows.values()) expect(Object.values(row)).not.toContain(null);
+    expect(read(book, "moderation_overview").help_line).toBe("Change the rules with /mochi mod rules and everything else with /mochi settings, in Discord.");
+    const urgent = read(book, "moderation_case", { case: 1238 });
+    expect(urgent.report_line).toMatch(/^If it's real, report their account to Discord: .* The message is gone, so give Discord their user ID \(\d+\) and what it said\. How to report: dis\.gd\/report\.$/);
+    expect(read(book, "moderation_case", { case: 1236 })).toMatchObject({ files_line: "It had 1 file.", why_line: "It breaks the rule Be respectful. The AI was 93% sure, after reading the 2 messages before it." });
+  });
+
+  it("has a raid on, whose Ban window counts its accounts, and no raid field once it ends", () => {
+    const book = templateBook(NOW, BUSY);
+    expect(read(book, "moderation_overview").raid).toEqual({
+      raid_id: "1", accounts: 37, ban_title: "Ban 37 accounts?", can_ban: true,
+      started_line: "Started 4 minutes ago. 37 new accounts joined in a minute (usually 2).",
+      done_line: "12 messages deleted · 9 accounts timed out for 1 day · 4 new accounts held until it ends.",
+    });
+    call(book, "moderation_raid", { raid: "1", what: "end" });
+    expect(Object.keys(read(book, "moderation_overview"))).toEqual(["open", "removed", "undone", "people", "help_line"]);
+  });
+
+  it("answers its appeals, one of them in a ticket", () => {
+    const book = templateBook(NOW, BUSY);
+    const rows = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
+    expect(rows.map(row => [row.case_id, row.what, row.can_answer, row.can_accept])).toEqual([[1226, "Banned", true, true], [1225, "Removed", true, true], [1224, "Timed out", false, false]]);
+    expect(rows[0]).toMatchObject({ accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. dax is told by DM.", keep_line: "dax is told by DM." });
+    expect(rows[2]).toMatchObject({ ticket_id: expect.any(String), ticket_name: "ticket-0412" });
+    expect(rows[2]!.accept_line).toBeUndefined();
+    expect(refusal(book, "moderation_appeal", { case: 1224, answer: "accept" })).toBe("This appeal is in a ticket. Answer it there.");
+  });
+
+  it("keeps the bot's role in mind: mika's record has no Kick or Ban, and Discord says no to her timeout", () => {
+    const book = templateBook(NOW, BUSY), mika = memberNamed(book, "mika");
+    expect(read(book, "moderation_person", { member: mika })).toMatchObject({ can_warn: true, can_timeout: true, can_kick: false, can_ban: false, now_line: expect.stringMatching(/^Timed out for \d+ more (minutes|hours?|day)\.$/) });
+    expect(refusal(book, "moderation_act", { member: mika, what: "timeout", length: "1h", reason: "Rude in #general." }))
+      .toBe("Discord won't let the bot time out mika. Its role must be above theirs (Server Settings > Roles), and it needs Timeout Members.");
+  });
+
+  it("shows an admin without Ban Members no Ban anywhere, and turns their ban's Accept away", () => {
+    const book = templateBook(NOW, { empty: false, noBan: true });
+    for (const member of book.members.keys()) expect(read(book, "moderation_person", { member }).can_ban).toBe(false);
+    expect(read(book, "moderation_overview").raid.can_ban).toBe(false);
+    const [dax] = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
+    expect([dax!.can_answer, dax!.can_accept]).toEqual([true, false]);
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: false });
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("You need Ban Members in this server to do that.");
+    expect(refusal(book, "moderation_raid", { raid: "1", what: "ban" })).toBe("You need Ban Members in this server to do that.");
+  });
+
+  it("is a new server's: nothing to look at, and the foot line", () => {
+    const book = templateBook(NOW, { empty: true, noBan: false });
+    expect(read(book, "moderation_overview")).toEqual({ open: 0, removed: 0, undone: 0, people: 0, help_line: "Change the rules with /mochi mod rules and everything else with /mochi settings, in Discord." });
+    expect(open(book)).toEqual({ rows: [], total: 0 });
+    expect(read(book, "moderation_people", { who: "strikes", page: 1, limit: 10 })).toEqual({ rows: [], total: 0 });
+  });
+
+  it("turns away a plain member as the server does: 403, never the bot's words", () => {
+    const book = templateBook(NOW, BUSY);
+    expect(() => templateData(book, "moderation_overview", {}, "member")).toThrow(expect.objectContaining({ status: 403 }));
+    expect(() => templateCall(book, "moderation_raid", { raid: "1", what: "end" }, "member")).toThrow(expect.objectContaining({ status: 403 }));
+  });
+});
+
+describe("?mockPages=template", () => {
+  let api: Api;
+  afterEach(() => vi.unstubAllGlobals());
+  async function load(search: string) {
+    vi.resetModules();
+    const stored = new Map<string, string>();
+    const storage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); }, removeItem: (k: string) => { stored.delete(k); } };
+    vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search }, sessionStorage: storage, localStorage: storage });
+    vi.stubGlobal("sessionStorage", storage);
+    ({ mockApi: api } = await import("./index"));
+  }
+  const live = { guild: "900000000000000002", preview: false };
+
+  it("puts the template's page on bot_mochi, answered by its handlers", async () => {
+    await load("?mock=seeded&fast&mockPages=template");
+    const pages = await api.botPages("bot_mochi", live);
+    expect(pages.find(page => page.id === "moderation")).toEqual({ id: "moderation", title: "Moderation", access: "guildAdmin", sourceHash: TEMPLATE_MODERATION_TREE.sourceHash });
+    const view = await api.botPage("bot_mochi", "moderation", live);
+    expect(view.tree.sourceHash).toBe(TEMPLATE_MODERATION_TREE.sourceHash);
+    // This build draws kit 2, so the page has no line asking an old tab to reload.
+    expect(JSON.stringify(view.tree)).not.toContain("Reload this tab");
+    const [overview, people] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "moderation_overview", args: {} }, { name: "moderation_people", args: { who: "strikes", page: 1, limit: 10 } }] });
+    expect(overview).toMatchObject({ ok: true, value: { open: 13, help_line: expect.stringContaining("/mochi mod rules") } });
+    expect(people).toMatchObject({ ok: true });
+    expect(await api.botPageCall("bot_mochi", { ...live, version: 1, id: "tmpl-call-1", method: "moderation_answer", args: { case: 1240, answer: "right" } })).toEqual({ ok: true, result: { done: "Thanks. The bot will keep doing this." } });
+  });
+
+  it("is a new server's with mockMod=empty, and a viewer without Ban Members with mockMod=noban", async () => {
+    await load("?mock=seeded&fast&mockPages=template&mockMod=empty");
+    const [empty] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "moderation_overview", args: {} }] });
+    expect(empty).toMatchObject({ ok: true, value: { open: 0, people: 0 } });
+    await load("?mock=seeded&fast&mockPages=template&mockMod=noban");
+    const [busy] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "moderation_overview", args: {} }] });
+    expect(busy).toMatchObject({ ok: true, value: { raid: { can_ban: false } } });
+  });
+});

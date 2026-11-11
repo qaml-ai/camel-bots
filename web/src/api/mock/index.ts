@@ -1004,7 +1004,7 @@ export const mockApi: Api = {
       const at = publicPages(scope.code, scope);
       return mockPages.page(at.bot, page, scope, at.viewer, true);
     }
-    return mockPages.page(id, page, scope, pageViewer(id, scope));
+    return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();

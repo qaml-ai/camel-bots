@@ -807,7 +807,7 @@ test("endRaid, it's not a raid: it takes Timeout Members (a helper without it is
     rig.refusals.set(`edit:${cardId}`, "Unknown Message");
     const not = await plain(rig, "endRaid", { raid: raidId, not: true });
     rig.refusals.delete(`edit:${cardId}`);
-    assert.deepEqual(not.answer, { ok: true, text: "You said it's not a raid. The holds and timeouts are lifted." });
+    assert.deepEqual(not.answer, { ok: true, text: "You said it's not a raid. The raid's holds and timeouts are lifted." });
     assert.equal(raidRow(rig).state, "not");
     const lifts = jobs(rig, "timeout").map(job => JSON.parse(job.data) as { user: string; ms: number; reason: string });
     assert.ok(lifts.length >= 3);
@@ -832,7 +832,7 @@ test("endRaid on a raid that is already over answers with the line its card show
   };
   const over: Array<[state: string, line: string, end: (rig: TemplateRig, raid: number) => Promise<Run>]> = [
     ["ended", "Ended by <@300000000000000001>.", async (rig, raid) => (await plain(rig, "endRaid", { raid })).run],
-    ["not", "<@300000000000000001> said it's not a raid. The holds and timeouts are lifted.", async (rig, raid) => (await plain(rig, "endRaid", { raid, not: true })).run],
+    ["not", "<@300000000000000001> said it's not a raid. The raid's holds and timeouts are lifted.", async (rig, raid) => (await plain(rig, "endRaid", { raid, not: true })).run],
     ["quiet", "It ended by itself, 15 minutes after the last sign.", runsOut],
   ];
   for (const [state, line, end] of over) {

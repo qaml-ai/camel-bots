@@ -7,6 +7,8 @@
 import { describe, test } from "node:test";
 import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import assert from "node:assert/strict";
+import { Permissions } from "../src/discord/api.ts";
+import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
   A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith as originalRigWith, rowValue, send, setRow, skip, snowflake,
@@ -384,6 +386,48 @@ for (const [who, label] of [["staff", "staff without Manage Server (Dee: kick, b
 
 // ── B.6 An editor who isn't in the server ──
 
+// Security round two, ruling 33: Discord leaves a timed-out member View Channel and Read Message History alone, and
+// the host's memberPermissions (src/discord/manage.ts) now says so, so the page's gate and the cards' checks see it.
+test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Members by role) is refused every method at the page's door and every staff button on a card, lifting his own timeout too; his permissions come back when it ends; the owner is unaffected", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), troll = newAccount(300, "Troll"), MODS = "100000000000000011";
+    const roles = [
+      { id: GUILD_A, permissions: String(Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.READ_MESSAGE_HISTORY) },
+      { id: MODS, permissions: String(Permissions.MANAGE_GUILD | Permissions.BAN_MEMBERS | Permissions.KICK_MEMBERS | Permissions.MODERATE_MEMBERS) },
+    ];
+    // What the host answers for Mo, by the host's own function.
+    const hostSays = (timedOutUntil?: number) => memberPermissions({ id: GUILD_A, owner: IDS.ada }, roles, { id: mo.id, roles: [MODS], ...(timedOutUntil ? { timedOutUntil } : {}) }, null);
+    const key = `${GUILD_A}:${mo.id}`, asMo = (op: Op, short: string, args: Args = {}) => rig.page(op, name(short), args, { user: mo, rights: "manager" });
+    rig.inServer.set(key, hostSays());
+    rig.roles.set(mo.id, new Set([MODS]));
+    decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+    ok(await message(rig, "you're so dumb nobody wants you here", { user: troll }));
+    const removal = cases(rig, troll.id)[0]!;
+    decideWith(rig, {});
+    assert.equal(answered(await asMo("data", "person", { member: troll.id })).can_ban, true, "before: Mo may ban");
+
+    ok(await rig.command("mod timeout", { member: mo.id, duration: "1d", reason: "cool off" }));
+    const timeout = cases(rig, mo.id).at(-1)!.case_id;
+    rig.inServer.set(key, hostSays(Date.now() + 86_400_000));
+    assert.deepEqual(rig.inServer.get(key), ["view", "history"]);
+    const before = stateOf(rig);
+    for (const [short, args] of [["act", { member: troll.id, what: "ban" }], ["act", { member: troll.id, what: "warn", reason: "x" }], ["undo", { case: removal.case_id }],
+      ["undo", { case: timeout }], ["raid", { raid: "1", what: "end" }]] as Array<[string, Args]>) gated(await asMo("method", short, args), WORDS.manage);
+    const person = answered(await asMo("data", "person", { member: troll.id }));
+    assert.deepEqual([person.can_warn, person.can_timeout, person.can_kick, person.can_ban], [false, false, false, false], "the member window offers nothing");
+    const card = await rig.click(`moderation:ban:${troll.id}:${removal.case_id}`, { messageId: removal.card_id, channel: ALERTS, user: mo, modal: "moderation-ban", fields: { reason: "spam" } });
+    assert.match(replyText(card), /^Only staff can use these buttons\./);
+    assert.deepEqual(calls(card, "ban"), []);
+    assert.equal(stateOf(rig), before, "nothing done");
+
+    rig.inServer.set(key, hostSays(Date.now() - 1000));
+    assert.ok(rig.inServer.get(key)!.includes("ban"), "a timeout that ended takes nothing");
+    ok(await rig.pageAs("owner", "method", name("act"), { member: troll.id, what: "ban" }));
+    assert.deepEqual(cases(rig, troll.id).map(c => c.kind), ["remove", "ban"], "the owner bans");
+  } finally { rig.close(); }
+});
+
 test("an editor of the bot who isn't in the server (Eve: camel says owner, Discord says she isn't a member): reads every part with no action offered, and every method is refused because only people in the server can use it, before any SQL", options, async () => {
   const w = await world();
   const { rig } = w;
@@ -603,6 +647,17 @@ test("data arguments a page could never send: camel's schema turns some away, th
       // Security round one, ruling 16: a member id is 15 to 21 digits (a shorter one made the host's read throw).
       ["person", { member: "123" }], ["person", { member: "1".repeat(14) }], ["cases", { view: "member", member: "12345" }],
     ] as Array<[string, Args]>) said(await as("data", short, args), WORDS.reload);
+    // Security round two, ruling 28: 20 digits past 2^64 is no Discord id. Discord answers one with a 400, which the
+    // host throws (as here): the handler refuses it first, and asks Discord nothing.
+    for (const big of ["99999999999999999999", "18446744073709551616"]) {
+      rig.refusals.set(`fetchMember:${big}`, "Discord refused it: 400 (50035) Invalid Form Body");
+      for (const [short, args] of [["person", { member: big }], ["cases", { view: "member", member: big }]] as Array<[string, Args]>) {
+        const run = await as("data", short, args);
+        said(run, WORDS.reload);
+        assert.deepEqual(touches(run, [big]), [], `${short}: Discord was asked about ${big}`);
+      }
+    }
+    assert.equal(typeof answered(await as("data", "person", { member: "18446744073709551615" })).strikes, "number", "the biggest id there is");
     assert.deepEqual(answered(await as("data", "cases", { view: "all", page: 1_000 })), { rows: [], total: 150 }, "the last page there can be");
     for (const id of [9999, Number.MAX_SAFE_INTEGER]) said(await as("data", "case", { case: id }), WORDS.caseGone);
 
@@ -661,6 +716,9 @@ test("method arguments a page could never send: camel's schema turns some away, 
       ["act", { member: first, what: "ban", length: "1h" }], ["act", { member: first, what: "ban", length: "28d" }],
       ["allow_appeals", { member: "abc" }], ["allow_appeals", { member: "-1" }], ["allow_appeals", { member: "" }],
       ["act", { member: "123", what: "kick" }], ["act", { member: "1".repeat(14), what: "note", note: "x" }], ["allow_appeals", { member: "12345" }],
+      // Security round two, ruling 28: past 2^64, no Discord id (the host would throw Discord's 400 for it).
+      ["act", { member: "99999999999999999999", what: "kick" }], ["act", { member: "18446744073709551616", what: "warn", reason: "x" }],
+      ["act", { member: "99999999999999999999", what: "note", note: "x" }], ["allow_appeals", { member: "18446744073709551616" }],
       ["raid", { raid: "abc", what: "end" }], ["raid", { raid: "1.0", what: "ban" }], ["raid", { raid: "", what: "not" }], ["raid", { raid: "-1", what: "end" }], ["raid", { raid: "0x1", what: "end" }],
     ] as Array<[string, Args]>) said(await as("method", short, args), WORDS.reload);
     assert.equal(stateOf(rig), before, "nothing was kept");

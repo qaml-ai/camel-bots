@@ -17,7 +17,7 @@ import {
   sizeProblems, templateFiles, templateModule, TEMPLATES, templatesCoreVersion, templateSource, UI_EXPORT, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog } from "../src/templates/changelog.ts";
-import { planTemplate, templateAnswer } from "../src/templates/draft.ts";
+import { DASHBOARD_NEXT, planTemplate, templateAnswer } from "../src/templates/draft.ts";
 import { fileHash, recordCopies } from "../src/templates/record.ts";
 import { latestOf, readReleased, releasedMatch } from "../src/templates/released.ts";
 import { currentUi, readReleasedUi, uiProblems, type ReleasedHandler, type ReleasedUi } from "../src/templates/released-ui.ts";
@@ -212,10 +212,12 @@ test("use_template writes the page, names it, and gives the ui line for a bot.ts
   const answer = await templateAnswer(made, { written: Object.keys(made.writes), changed: [] }, from.dir);
   assert.deepEqual(answer.pages?.files, ["ui/pagedemo.tsx"]);
   assert.equal(answer.botTs, "bot.ts composes pagedemo");
+  assert.ok(answer.next.endsWith(` and save. ${DASHBOARD_NEXT}`), answer.next);
 
   // A page that changed under the write was not written: it is a conflict, and not named as a page the bot now has.
   const raced = await templateAnswer(made, { written: Object.keys(made.writes).filter(path => path !== "ui/pagedemo.tsx"), changed: ["ui/pagedemo.tsx"] }, from.dir);
   assert.equal("pages" in raced, false);
+  assert.ok(!raced.next.includes(DASHBOARD_NEXT), "no dashboard to look at when its page wasn't written");
   assert.deepEqual(raced.conflicts?.files, ["ui/pagedemo.tsx"]);
 
   // A module without a page: the plan and the answer say nothing of pages or ui.

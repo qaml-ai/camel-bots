@@ -11,12 +11,12 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, standingBans, timeoutStillOn, unbans, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, standingBans, timedOut, timeoutNow, timeoutStillOn, unbans, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { formText, isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { formText, isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; ticketChannel?: string; answer?: "accepted" | "kept"; note?: string; unbanned?: boolean }
 
@@ -152,14 +152,20 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (accept && unbans(c, await standingBans(ctx, guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
-  const lift = accept && c.kind === "timeout" && (await timeoutStillOn(core, server, c));
+  // Then who it is about: never their own case, and only below them (as giving it was).
+  const theirs = accept ? await mayTakeBack(core, guild, by.id, c.user_id, "accept appeals of") : null;
+  if (theirs) return theirs;
+  // Whether its timeout is still theirs is read before anything changes: unread, the appeal waits (none lifted blind).
+  const now = accept && c.kind !== "ban" && c.kind !== "kick" && timedOut(c) ? await timeoutNow(core, guild, c.user_id) : {};
+  if (!now) return refuse("discord", REPLY.noAnswer);
+  const lift = accept && c.kind === "timeout" && timeoutStillOn(c, now);
   let done: Awaited<ReturnType<typeof undo>> = null;
   if (accept) {
     const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);
     const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : lift ? await timeoutMember(ctx, guild, who, 0, reason) : null;
     // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again.
     if (refused && refused.why !== "gone") return refuse("discord", refusedWords(refused, "Press Accept again in a minute."));
-    if (c.kind !== "ban" && c.kind !== "kick") done = await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted" });
+    if (c.kind !== "ban" && c.kind !== "kick") done = await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted", timeout: now });
     else await handle(ctx, guild, [c.case_id], ["open", "right"], "accepted", by.id);
   } else await handle(ctx, guild, [c.case_id], ["open", "right"], "kept", by.id);
   const answered: Appeal = { ...appeal, answer: accept ? "accepted" : "kept", note, ...(done?.unbanned ? { unbanned: true } : {}) };
@@ -213,6 +219,8 @@ export async function allowAppeals(ctx: Ctx, core: ModCore, guild: string, actor
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   if (!isId(member)) return refuse("nothing", "");
+  const theirs = await mayTakeBack(core, guild, actor.id, member, "allow appeals of");
+  if (theirs) return theirs;
   const { changes } = await ctx.sql.exec("update moderation_members set no_appeals = 0 where guild_id = ? and user_id = ? and no_appeals = 1", guild, member);
   if (!changes) return refuse("nothing", "");
   const [named] = await ctx.sql.query<{ user_name: string }>(

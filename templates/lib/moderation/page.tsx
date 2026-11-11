@@ -4,7 +4,7 @@ export default (
   <Page title="Moderation" access="guildAdmin" refresh="live" order={10}>
     <Section>
       <Stat label="Needs a look" value={bot.data("moderation_overview").open} format="number" />
-      <Stat label="Removed today" value={bot.data("moderation_overview").removed} format="number" />
+      <Stat label="Removed by the bot today" value={bot.data("moderation_overview").removed} format="number" />
       <Stat label="Undone today" value={bot.data("moderation_overview").undone} format="number" />
       <Stat label="People with strikes" value={bot.data("moderation_overview").people} format="number" />
     </Section>
@@ -22,6 +22,7 @@ export default (
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban", accounts: bot.data("moderation_overview").raid.accounts }}
             when={bot.data("moderation_overview").raid.can_ban} confirm="Their messages from the last day are deleted too.">
             <Text title>{bot.data("moderation_overview").raid.ban_title}</Text>
+            <Text>{bot.data("moderation_overview").raid.ban_line}</Text>
           </Button>
         </Section>
         <Text tone="muted">What the bot removed, and what it wasn't sure about. Say if it got each one right.</Text>
@@ -76,7 +77,7 @@ export default (
             { key: "strikes", label: "Strikes", format: "number" },
             { key: "next", label: "Next strike" },
             { key: "last_at", label: "Last case", format: "relative" },
-            { key: "cases", label: "Cases", format: "number" },
+            { key: "cases", label: "Times on record", format: "number" },
           ]}
           empty="No one has strikes right now." />
       </Tab>
@@ -139,12 +140,12 @@ export default (
       </Tab>
     </Tabs>
 
-    <Text size="sm" tone="muted" when={bot.data("moderation_overview").help_line}>{bot.data("moderation_overview").help_line}</Text>
+    <Text tone="muted" when={bot.data("moderation_overview").help_line}>{bot.data("moderation_overview").help_line}</Text>
 
     <Window id="member" title="Member">
       {(row) => (
         <Section>
-          <Person name={row.name} avatar={row.avatar} detail={row.username} />
+          <Person name={row.name} avatar={row.avatar} />
           <Text when={bot.data("moderation_person", { member: row.user_id }).now_line}>{bot.data("moderation_person", { member: row.user_id }).now_line}</Text>
           <Section title="Account made" fact>
             <Text format="date">{bot.data("moderation_person", { member: row.user_id }).account_at}</Text>
@@ -170,6 +171,7 @@ export default (
                 <Section>
                   <Text>{row.what}</Text>
                   <Tag text={row.tag} tone={row.tone} when={row.tag} />
+                  <Text size="sm" tone="muted" when={row.rule}>{row.rule}</Text>
                   <Text tone="muted" when={row.reason}>{row.reason}</Text>
                   <Text size="sm" tone="muted">{row.by}</Text>
                   <Text size="sm" tone="muted">{row.case_line}</Text>
@@ -254,7 +256,7 @@ export default (
               <Text>{bot.data("moderation_case", { case: row.case_id }).reason}</Text>
             </Section>
           </Section>
-          <Text when={bot.data("moderation_case", { case: row.case_id }).report_line}>{bot.data("moderation_case", { case: row.case_id }).report_line}</Text>
+          <Text tone="muted" when={bot.data("moderation_case", { case: row.case_id }).report_line}>{bot.data("moderation_case", { case: row.case_id }).report_line}</Text>
           <Section title="Appeal" when={bot.data("moderation_case", { case: row.case_id }).appeal_what}>
             <Section title="What happened?">
               <Text quote>{bot.data("moderation_case", { case: row.case_id }).appeal_what}</Text>
@@ -262,6 +264,9 @@ export default (
             <Section title="Why should staff change it?">
               <Text quote>{bot.data("moderation_case", { case: row.case_id }).appeal_why}</Text>
             </Section>
+            <Text size="sm" tone="muted" when={bot.data("moderation_case", { case: row.case_id }).ticket_id}>Answer it in the ticket</Text>
+            <DiscordLink channel={bot.data("moderation_case", { case: row.case_id }).ticket_id} name={bot.data("moderation_case", { case: row.case_id }).ticket_name}
+              when={bot.data("moderation_case", { case: row.case_id }).ticket_id} />
             <Text size="sm" tone="muted" when={bot.data("moderation_case", { case: row.case_id }).answer_line}>{bot.data("moderation_case", { case: row.case_id }).answer_line}</Text>
           </Section>
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "stop" }} label="Stop appeals"
@@ -270,11 +275,28 @@ export default (
           </Button>
           <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "right" }} label="Right call"
             when={bot.data("moderation_case", { case: row.case_id }).can_right} />
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "remove" }} label="Remove it" tone="danger"
+            when={bot.data("moderation_case", { case: row.case_id }).can_remove} confirm="The message is deleted.">
+            <Text title>Remove this message?</Text>
+            <Text>{bot.data("moderation_case", { case: row.case_id }).remove_line}</Text>
+            <Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
+          </Button>
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "delete" }} label="Delete it" tone="danger"
+            when={bot.data("moderation_case", { case: row.case_id }).can_delete} confirm="The message is deleted.">
+            <Text title>Delete this message?</Text>
+            <Text>{bot.data("moderation_case", { case: row.case_id }).delete_line}</Text>
+          </Button>
           <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={bot.data("moderation_case", { case: row.case_id }).can_undo}
             confirm="This takes back what was done.">
             <Text title>Undo this?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).undo_line}</Text>
           </Button>
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "fine" }} label="It's fine"
+            when={bot.data("moderation_case", { case: row.case_id }).can_fine} />
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "onit" }} label="I'm on it"
+            when={bot.data("moderation_case", { case: row.case_id }).can_onit} />
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "joke" }} label="It was a joke"
+            when={bot.data("moderation_case", { case: row.case_id }).can_joke} />
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "accept" }} label="Accept"
             when={bot.data("moderation_case", { case: row.case_id }).can_accept} confirm="Their appeal is marked accepted.">
             <Text title>Accept this appeal?</Text>
