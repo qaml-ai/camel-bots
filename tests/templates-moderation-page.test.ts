@@ -391,6 +391,26 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
   } finally { rig.refusals.delete("listChannels"); }
 });
 
+test("Needs a look holds the open cases of the last 30 days: a removal and an urgent flag 29 days old are in it, its count and the tile; the same two 31 days old are History's alone", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now();
+  const flag = (id: number, days: number, kind: "remove" | "urgent") => insertCase(rig, {
+    case_id: id, user_id: IDS.bo, user_name: "Bo", kind, rule_id: kind === "urgent" ? "threats" : "words", strikes: 1, status: "open", channel_id: A,
+    message_id: `21000000000000010${id}`, text: BO_TEXT, at: now - days * DAY,
+    notes: JSON.stringify(kind === "urgent" ? { kind: "urgent", embed: { title: "Urgent · No threats or doxxing", fields: [] } } : { kind: "removal", embed: { title: "Removed · No blocked words", fields: [] } }),
+  });
+  flag(1, 31, "urgent");
+  flag(2, 31, "remove");
+  flag(3, 29, "remove");
+  flag(4, 29, "urgent");
+  const open = await read(rig, "cases", { view: "open", limit: 25 });
+  assert.deepEqual([open.total, open.rows.map((row: Answer) => row.case_id)], [2, [4, 3]], "the 29-day-old ones, urgent first");
+  assert.equal((await read(rig, "overview")).open, 2, "the tile");
+  assert.deepEqual((await read(rig, "cases", { view: "all", limit: 50 })).rows.map((row: Answer) => row.case_id), [4, 3, 2, 1], "History has all four");
+  assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
+});
+
 test("the can_* flags follow the card's kind: removal and urgent Right call and Undo, Unsure Remove it and It's fine and no Undo, safety I'm on it and It was a joke, held Protect minors Delete it and Undo, a staff ban Undo, a case with no card nothing", options, async () => {
   const { rig } = await board();
   const open = await read(rig, "cases", { view: "open", limit: 25 });

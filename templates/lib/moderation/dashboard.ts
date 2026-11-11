@@ -16,6 +16,8 @@ import { isId, type Result } from "./staff.ts";
 import type { ModCore, ModSettings, SETTINGS } from "./settings.ts";
 
 const MINUTE = 60_000, DAY = 86_400_000;
+/** Needs a look holds the open cases of the last 30 days, as long as the module keeps a message's words; older ones are History's. */
+const LOOK_MS = CASE_TEXT_DAYS * DAY;
 const needs = ["manageServer"] as const;
 const cut = fitText;
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
@@ -274,11 +276,11 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const since = await midnight(core, guild, now);
   // Keep the open condition identical here and in the open list and its count.
   const [row] = await ctx.sql.query<{ open: number; removed: number; undone: number; people: number }>(
-    `select coalesce(sum(status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety')), 0) as open,
+    `select coalesce(sum(status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety') and at > ?), 0) as open,
        coalesce(sum(by_id = '' and at >= ? and kind in ('remove','urgent')), 0) as removed,
        coalesce(sum(by_id = '' and at >= ? and status = 'undone'), 0) as undone,
        (select count(*) from (select user_id from moderation_cases where guild_id = ? and strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? group by user_id)) as people
-     from moderation_cases where guild_id = ?`, since, since, guild, now - settings.strikesLast, guild);
+     from moderation_cases where guild_id = ?`, now - LOOK_MS, since, since, guild, now - settings.strikesLast, guild);
   const raid = await latestRaid(ctx, guild);
   let active;
   if (raid?.state === "on") {
@@ -303,6 +305,7 @@ async function caseFilters(args: Args, who: PageCaller, core: ModCore, now: numb
   const q = search(args, who), member = textArg(args.member, who);
   if (member.length > 20) who.refuse(PAGE.reload);
   const values: Array<string | number | null> = [who.guild.id];
+  if (view === "open") values.push(now - LOOK_MS);
   if (view === "member") values.push(memberArg(member, who));
   if (view === "all") {
     const kinds = { warn: ["warn"], timeout: ["timeout", "discord-timeout"], kick: ["kick", "discord-kick"], ban: ["ban", "discord-ban"], remove: ["remove", "urgent"], note: ["note"] };
@@ -409,10 +412,10 @@ async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   let found: Case[], count: { n: number } | undefined;
   if (query.view === "open") {
     found = await ctx.sql.query<Case>(
-      `select * from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety')
+      `select * from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety') and at > ?
        order by case kind when 'urgent' then 0 when 'safety' then 1 else 2 end, case_id asc limit ? offset ?`, ...query.values, limit, offset);
     [count] = await ctx.sql.query<{ n: number }>(
-      "select count(*) as n from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety')", ...query.values);
+      "select count(*) as n from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety') and at > ?", ...query.values);
   } else if (query.view === "appeals") {
     found = await ctx.sql.query<Case>(
       `select * from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null

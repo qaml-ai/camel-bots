@@ -1,6 +1,6 @@
 // Moderation's dashboard at scale: 10,000 cases over 2,000 members in guild A, and 300 in guild B under the same case
 // and member ids, written straight into the bot's database in a few big inserts. Texts are 500 characters, many of
-// them all `"` and `\` (two characters of JSON each) or emoji, and the oldest open cases and appeals, the newest
+// them all `"` and `\` (two characters of JSON each) or emoji, and the first open cases and their appeals, the newest
 // History page and member 0's Record are built from the longest rows the page can get. Every list pages,
 // filters and searches with totals that match counts of our own; every answer stays under camel's 64,000 characters at
 // a list's largest page and at a limit of 200 (held to that page); every read is timed, the slowest of each handler
@@ -17,7 +17,7 @@ const options = { skip, timeout: 600_000 };
 const A = IDS.guildA, B = IDS.guildB;
 const MINUTE = 60_000;
 const MEMBERS = 2_000, CASES = 10_000, IN_B = 300;
-/** The oldest cases: open Protect minors flags with appeals, on members 0 to 9, each part of their rows as long as it gets. */
+/** Cases 1 to 60: open Protect minors flags with appeals, on members 0 to 9, each part of their rows as long as it gets, 29½ days old (Needs a look keeps 30 days, so they lead it). */
 const WORST = 60;
 /** The newest cases: warns and notes on member 0 by a moderator with the longest name, their reasons all `"` and `\`. */
 const NEWEST = 50;
@@ -76,12 +76,13 @@ const LENGTHS = [10 * MINUTE, HOUR, DAY, 7 * DAY];
 let SEEDED = 0;
 
 /**
- * How long ago guild A's case i (1 the oldest) was. No case sits within 90 minutes of a whole number of days back, so
- * the 7- and 30-day windows (History's, the strikes') hold the same cases however long the run takes; the newest 100
- * are from the last 80 minutes, so "today" has some at any hour but the first.
+ * How long ago guild A's case i was: the worst block 29½ days, the rest from under 60 days back to now. No case sits
+ * within 90 minutes of a whole number of days back, so the 7- and 30-day windows (History's, the strikes', Needs a
+ * look's) hold the same cases however long the run takes; the newest 100 are from the last 80 minutes, so "today" has
+ * some at any hour but the first.
  */
 function ageOf(i: number): number {
-  if (i <= WORST) return 61 * DAY - i * MINUTE;
+  if (i <= WORST) return 29 * DAY + 12 * HOUR - i * MINUTE;
   const rank = CASES - i;
   if (rank < 100) return (10 + rank * 0.7) * MINUTE;
   return Math.floor((rank * 60) / CASES) * DAY + (90 + ((rank * 7_919) % 1_260)) * MINUTE;
@@ -255,7 +256,10 @@ async function pages(rig: TemplateRig, label: string, handler: string, args: Rec
 
 // ── What we count ourselves ──
 
-const OPEN = "status = 'open' and by_id = '' and kind in ('remove', 'unsure', 'urgent', 'safety')";
+const OPEN_EVER = "status = 'open' and by_id = '' and kind in ('remove', 'unsure', 'urgent', 'safety')";
+/** Needs a look: the open cases of the last 30 days (bind `lookSince()`). */
+const OPEN = `${OPEN_EVER} and at > ?`;
+const lookSince = () => Date.now() - 30 * DAY;
 /** Each view's rows and order, in our own words. */
 const VIEWS = {
   open: { where: OPEN, order: "kind <> 'urgent', kind <> 'safety', case_id" },
@@ -343,7 +347,8 @@ test("the overview counts all 10,000 cases: open as the open list's total, remov
   await today(async () => {
     const since = midnight(Date.now());
     const overview = await read(rig, "overview");
-    assert.equal(overview.open, countOf(rig, A, OPEN));
+    assert.equal(overview.open, countOf(rig, A, OPEN, lookSince()));
+    assert.ok(overview.open < countOf(rig, A, OPEN_EVER), "open cases older than 30 days aren't counted");
     assert.equal(overview.removed, countOf(rig, A, "by_id = '' and kind in ('remove', 'urgent') and at >= ?", since));
     assert.equal(overview.undone, countOf(rig, A, "by_id = '' and status = 'undone' and at >= ?", since));
     assert.equal(overview.people, peopleIn(rig, A).filter(person => person.strikes > 0).length);
@@ -353,12 +358,14 @@ test("the overview counts all 10,000 cases: open as the open list's total, remov
   });
 });
 
-test("Needs a look pages through every open case at its largest page, Urgent first, then Check on them, then the oldest; each page has the whole total, and past the last nothing", options, async () => {
+test("Needs a look pages through every open case of the last 30 days at its largest page, Urgent first, then Check on them, then the oldest; each page has the whole total, and past the last nothing; older open cases are left out", options, async () => {
   const rig = await rigAtScale();
-  const expected = caseIds(rig, A, VIEWS.open.where, [], VIEWS.open.order);
-  assert.ok(expected.length > 20 * MOST.open, `${expected.length} open cases`);
+  const expected = caseIds(rig, A, VIEWS.open.where, [lookSince()], VIEWS.open.order);
+  assert.ok(expected.length > 10 * MOST.open, `${expected.length} open cases`);
+  const older = countOf(rig, A, `${OPEN_EVER} and at <= ?`, lookSince());
+  assert.ok(older > 10 * MOST.open, `${older} open cases older than 30 days, left out`);
   const rows = await pages(rig, "open", "cases", { view: "open" }, MOST.open, expected, true);
-  assert.deepEqual(rows.slice(0, WORST).map(row => row.tag), Array(WORST).fill("Urgent"), "the oldest urgent flags lead");
+  assert.deepEqual(rows.slice(0, WORST).map(row => row.tag), Array(WORST).fill("Urgent"), "the worst block's urgent flags lead");
 });
 
 test("Appeals pages through every waiting appeal at its largest page, the oldest appeal first", options, async () => {
@@ -467,7 +474,7 @@ test("guild B's 300 cases never show in guild A's answers, and guild A's 10,000 
   const shared = memberId(5);
   // Guild B, read by Flo (Manage Server there): each list is B's own, counted and ordered as B's rows alone are.
   const inB = (view: keyof typeof VIEWS, params: Array<string | number> = []) => caseIds(rig, B, VIEWS[view].where, params, VIEWS[view].order);
-  await pages(rig, "B open", "cases", { view: "open" }, MOST.open, inB("open"), true, "otherServer");
+  await pages(rig, "B open", "cases", { view: "open" }, MOST.open, inB("open", [lookSince()]), true, "otherServer");
   await pages(rig, "B appeals", "cases", { view: "appeals" }, MOST.appeals, inB("appeals"), true, "otherServer");
   await pages(rig, "B all", "cases", { view: "all" }, MOST.all, inB("all"), true, "otherServer");
   await pages(rig, "B all q", "cases", { view: "all", q: "alpha" }, MOST.all, [], true, "otherServer");
@@ -476,7 +483,7 @@ test("guild B's 300 cases never show in guild A's answers, and guild A's 10,000 
   assert.deepEqual(shown(await pages(rig, "B people all", "people", { who: "all" }, MOST.people, peopleB.map(person => person.id), true, "otherServer")), peopleB);
   await pages(rig, "B people", "people", { who: "strikes" }, MOST.people, peopleB.filter(person => person.strikes > 0).map(person => person.id), true, "otherServer");
   const overviewB = await read(rig, "overview", {}, "otherServer");
-  assert.equal(overviewB.open, countOf(rig, B, OPEN));
+  assert.equal(overviewB.open, countOf(rig, B, OPEN, lookSince()));
   assert.equal(overviewB.raid, undefined, "guild A's raid is guild A's");
   assert.equal((await read(rig, "person", { member: shared }, "otherServer")).strikes, peopleB.find(person => person.id === shared)!.strikes);
   assert.match((await read(rig, "case", { case: 5 }, "otherServer")).text, /^GUILD-B 5 /);
@@ -501,7 +508,7 @@ test("guild B's 300 cases never show in guild A's answers, and guild A's 10,000 
 test("every read answers in under 5 s with no statement past the database's 1 s, and the slowest read of each handler is printed", options, async () => {
   const rig = await rigAtScale();
   for (const n of [0, 1, 2, 9, 50, 97, 1_234, 1_999]) await read(rig, "person", { member: memberId(n) });
-  // The newest case of each kind, the oldest (the worst block) and the longest.
+  // The newest case of each kind, the worst block's first and the longest.
   const newest = rig.query<{ id: number }>("select max(case_id) as id from moderation_cases where guild_id = ? group by kind", A).map(row => row.id);
   for (const id of [1, LONG, ...newest]) await read(rig, "case", { case: id });
   await read(rig, "overview");

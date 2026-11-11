@@ -74,8 +74,9 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
 `manageServer`). From the top: four tiles (Needs a look, Removed today, Undone today, People with strikes), four tabs,
 and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
 
-- **Needs a look**: the raid block (only while a raid runs), then the open flags, urgent first. **People**: members
-  with strikes, or anyone with a record. **Appeals**: waiting appeals. **History**: every case, with filters.
+- **Needs a look**: the raid block (only while a raid runs), then the open flags of the last 30 days (as long as a
+  message's words are kept; older ones are History's), urgent first. **People**: members with strikes, or anyone with
+  a record. **Appeals**: waiting appeals. **History**: every case, with filters.
 - **Member** window (a click on a person): dates, strikes, their record, Add a note, and Allow appeals, Warn, Time out,
   Kick, Ban. **Case** window (a click on a case or appeal): the message, rule, why, appeal, and the answers.
 
