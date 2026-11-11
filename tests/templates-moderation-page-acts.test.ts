@@ -1215,6 +1215,10 @@ test("An appeal in a ticket (its channel kept): its row has no buttons and names
     assert.equal(row.ticket_name, `ticket ${ticket}`, "a thread isn't in the server's channel list");
     assert.deepEqual([row.accept_line, row.keep_line], [undefined, undefined]);
     for (const answer of ["accept", "keep"]) refused(await method(rig, "appeal", { case: caseId, answer }), "This appeal is in a ticket. Answer it there.");
+    // Look ruling 11: Undo waits beside Accept only for an appeal the page answers; one in a ticket keeps it.
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: caseId });
+    ok(window);
+    assert.deepEqual([(window.outcome.result as { can_undo: boolean; can_accept: boolean }).can_undo, (window.outcome.result as { can_accept: boolean }).can_accept], [true, false]);
     assert.equal(statusOf(rig, caseId), "right");
     assert.equal(ticketRow(rig, ticket).status, "open");
   } finally { rig.close(); }

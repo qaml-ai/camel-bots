@@ -523,7 +523,7 @@ test("the case window's appeal and the note in its answer line come without cont
   assert.equal(Object.values(detail).filter(value => typeof value === "string" && CONTROL.test(value)).length, 0);
 });
 
-test("the can_* flags follow the card's kind: removal and urgent Right call and Undo, Unsure Remove it and It's fine and no Undo, safety I'm on it and It was a joke, held Protect minors Delete it and Undo, a staff ban Undo, a case with no card nothing", options, async () => {
+test("the can_* flags follow the card's kind: removal and urgent Right call and Undo, Unsure Remove it and It's fine and no Undo, safety I'm on it and It was a joke, held Protect minors Delete it and Undo, a staff ban Undo (none beside Accept while an appeal waits), a case with no card nothing", options, async () => {
   const { rig } = await board();
   const open = await read(rig, "cases", { view: "open", limit: 25 });
   for (const row of open.rows as Answer[]) assert.deepEqual(FLAGS.filter(flag => !(flag in row)), [], `case ${row.case_id}: every flag is there`);
@@ -535,8 +535,8 @@ test("the can_* flags follow the card's kind: removal and urgent Right call and 
   const windows: Array<[number, string[]]> = [];
   for (const id of [11, 12, 13, 14, 15, 16, 17, 9, 6, 5]) windows.push([id, trueOf(await read(rig, "case", { case: id }), CASE_FLAGS)]);
   assert.deepEqual(windows, [
-    [11, ["can_right", "can_undo"]], [12, ["can_remove", "can_fine"]], [13, ["can_onit", "can_joke"]], [14, ["can_right", "can_undo"]], [15, ["can_undo", "can_answer", "can_accept", "can_stop"]],
-    [16, ["can_undo", "can_answer", "can_accept", "can_stop"]], [17, ["can_undo"]], [9, []], [6, []], [5, []],
+    [11, ["can_right", "can_undo"]], [12, ["can_remove", "can_fine"]], [13, ["can_onit", "can_joke"]], [14, ["can_right", "can_undo"]], [15, ["can_answer", "can_accept", "can_stop"]],
+    [16, ["can_answer", "can_accept", "can_stop"]], [17, ["can_undo"]], [9, []], [6, []], [5, []],
   ]);
 
   const second = await heldBoard();
@@ -772,11 +772,11 @@ test("the case window, field by field: the message and its rule, where it was, w
   assert.deepEqual([(await detail(12)).message_id, (await detail(13)).message_id], [messages.cy, messages.sam]);
 
   assert.deepEqual(await detail(16), { has_message: false, reason: "Raiding", stands_line: "It still stands.", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
-    ...none, can_undo: true, undo_line: UNBAN, can_answer: true, can_accept: true, can_stop: true,
+    ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.", keep_line: "Bo sees it when they press Check my appeal." });
   assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN });
   assert.deepEqual(await detail(15), { has_message: false, reason: "Too loud", stands_line: "It still stands.", appeal_what: "I was quiet", appeal_why: "Please",
-    ...none, can_undo: true, undo_line: TIMEOUT_UNDO, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
+    ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
   // An older removal Ada marked a right call, now appealed: its text is gone, why is the bot's reason.
   assert.deepEqual(await detail(2), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A), stands_line: "You said it was the right call.",
     why_line: "It has a word that isn't allowed here.", appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,

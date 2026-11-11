@@ -620,10 +620,11 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const can_right = removal && c.status === "open" && await view.staff();
   const undoable = ((removal || kind === "minorsHeld") && c.status === "open") || (kind === "staff" && c.status === "right");
   const reach = await undoReach(ctx, guild, [c], now);
-  // Never on one's own case (a take-back: buttons.ts undoCase, mayTakeBack).
-  const mine = c.user_id === who.user.id;
-  const can_undo = undoable && !mine && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
-  const can_answer = Boolean(appeal && !appeal.answer && !inTicket(appeal)) && await view.staff();
+  // Never on one's own case (a take-back: buttons.ts undoCase, mayTakeBack), nor beside Accept while an appeal the page
+  // can answer waits: Accept is the undo there, and tells them (one in a ticket keeps Undo).
+  const mine = c.user_id === who.user.id, waits = Boolean(appeal && !appeal.answer && !inTicket(appeal));
+  const can_undo = undoable && !mine && !waits && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
+  const can_answer = waits && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
     can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
