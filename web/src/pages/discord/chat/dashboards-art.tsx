@@ -21,7 +21,7 @@ import "./dashboards-art.css";
  * One clock drives it: every move is a Web Animation on the document's timeline, all started at the same moment, and
  * the number that counts up reads the same clock. It plays once and holds its last frame, which is what the page draws
  * without any animation: with reduced motion that is all there is. `freezeAt` (mock mode's `&artT=`) holds it at that
- * time, for screenshots of the frames.
+ * time, for screenshots of the frames. Its root says where it is in `data-art`: playing, done, frozen or still.
  */
 
 const COUNT_MS = ART_TIMES.land - ART_TIMES.count;
@@ -97,8 +97,6 @@ function movesOf(grey: string, green: string): Move[] {
     { select: '[data-cue="stat"] .dash-tag', at: T.land, ms: 340, ease: "ease-out", frames: [{ transform: "none" }, { transform: "scale(1.12)", offset: 0.35 }, { transform: "none" }] },
   ];
 }
-
-export type ArtState = "playing" | "done" | "frozen" | "still";
 
 export function DashboardsArt({ me, freezeAt, className }: { me: Me; freezeAt?: number; className?: string }) {
   const { t, locale } = useI18n();

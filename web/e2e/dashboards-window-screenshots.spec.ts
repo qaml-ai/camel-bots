@@ -9,7 +9,8 @@ import { ART_END } from "../src/pages/discord/chat/dashboards-art-times";
  * - dash-window-frames-<width>-<ms>.png: the window's frames about every 150 ms, held with `&artT=`, at 1440 and 390,
  *   and all of them on one sheet (dash-window-frames-<width>-sheet.png);
  * - dash-window-still-<width>.png: with reduced motion, the last frame and nothing moving;
- * - dash-window-detail-<width>.png: the window alone at twice the pixels, to check its edges and small words.
+ * - dash-window-detail-<width>.png: the window alone at twice the pixels, to check its edges and small words, and with
+ *   the keyboard's focus on the × and on Show me (-focus-close, -focus-button).
  * Run with `SHOTS=1 npx playwright test e2e/dashboards-window-screenshots.spec.ts --project screenshots`.
  */
 
@@ -103,6 +104,13 @@ for (const size of [SIZES[1], SIZES[2]]) {
     const { context, page, dialog } = await opened(browser, size, address("en"), { scale: 2 });
     await expect(page.locator(".dart")).toHaveAttribute("data-art", "done");
     await dialog.screenshot({ path: `${DIR}/dash-window-detail-${size.width}.png` });
+    // The keyboard: the window holds the focus as it opens, then Tab reaches the × and Show me, each with its ring.
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+    await dialog.screenshot({ path: `${DIR}/dash-window-detail-${size.width}-focus-close.png` });
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Show me" })).toBeFocused();
+    await dialog.screenshot({ path: `${DIR}/dash-window-detail-${size.width}-focus-button.png` });
     await context.close();
   });
 }
