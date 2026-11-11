@@ -217,14 +217,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 172 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 174 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 76, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 172);
+  assert.deepEqual(parts, { Text: 77, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 174);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -239,7 +239,7 @@ test("the compiled page: 172 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 172, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 174, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {

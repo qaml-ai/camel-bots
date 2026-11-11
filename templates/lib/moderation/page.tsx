@@ -263,6 +263,9 @@ export default (
             <Section title="Why should staff change it?">
               <Text quote>{bot.data("moderation_case", { case: row.case_id }).appeal_why}</Text>
             </Section>
+            <Text size="sm" tone="muted" when={bot.data("moderation_case", { case: row.case_id }).ticket_id}>Answer it in the ticket</Text>
+            <DiscordLink channel={bot.data("moderation_case", { case: row.case_id }).ticket_id} name={bot.data("moderation_case", { case: row.case_id }).ticket_name}
+              when={bot.data("moderation_case", { case: row.case_id }).ticket_id} />
             <Text size="sm" tone="muted" when={bot.data("moderation_case", { case: row.case_id }).answer_line}>{bot.data("moderation_case", { case: row.case_id }).answer_line}</Text>
           </Section>
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "stop" }} label="Stop appeals"

@@ -1218,7 +1218,10 @@ test("An appeal in a ticket (its channel kept): its row has no buttons and names
     // Look ruling 11: Undo waits beside Accept only for an appeal the page answers; one in a ticket keeps it.
     const window = await rig.pageAs("owner", "data", "moderation_case", { case: caseId });
     ok(window);
-    assert.deepEqual([(window.outcome.result as { can_undo: boolean; can_accept: boolean }).can_undo, (window.outcome.result as { can_accept: boolean }).can_accept], [true, false]);
+    const detail = window.outcome.result as Record<string, unknown>;
+    assert.deepEqual([detail.can_undo, detail.can_accept], [true, false]);
+    // Look ruling 14: the case window says where to answer it, as its row does.
+    assert.deepEqual([detail.ticket_id, detail.ticket_name], [row.ticket_id, row.ticket_name]);
     assert.equal(statusOf(rig, caseId), "right");
     assert.equal(ticketRow(rig, ticket).status, "open");
   } finally { rig.close(); }

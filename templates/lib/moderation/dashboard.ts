@@ -648,9 +648,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     if (why) row.why_line = why;
   }
   if ((c.by_id || c.kind === "note") && c.reason) row.reason = reasonOf(c);
+  const channel = channelsOf(ctx, guild);
   if (c.channel_id) {
     row.channel_id = c.channel_id;
-    row.channel_name = await channelsOf(ctx, guild)(c.channel_id);
+    row.channel_name = await channel(c.channel_id);
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
   }
   if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent", c.user_id);
@@ -659,6 +660,8 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     row.appeal_what = cleanText(appeal.what);
     if (cleanText(appeal.why)) row.appeal_why = cleanText(appeal.why);
     if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, cleanText(appeal.note ?? ""));
+    // In a ticket, as its Appeals row says: answered there.
+    else if (inTicket(appeal)) Object.assign(row, { ticket_id: appeal.ticketChannel!, ticket_name: await channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) });
     if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.standing, reach.back([c])));
   }
   if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c));
@@ -784,7 +787,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line") }, ["strikes", ...Object.keys(personFlags)]) },
     case: { needs, run: caseDetail, input: caseInput,
       empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false },
-      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line undo_line accept_line keep_line remove_line delete_line") }, Object.keys(caseFlags)) },
+      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line") }, Object.keys(caseFlags)) },
   },
   methods: {
     answer: method(object({ case: caseId, answer: oneOf("right", "fine", "remove", "onit", "joke", "delete"), strike: boolean }, ["case", "answer"]), answer),
