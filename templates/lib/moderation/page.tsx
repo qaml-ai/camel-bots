@@ -22,6 +22,7 @@ export default (
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban", accounts: bot.data("moderation_overview").raid.accounts }}
             when={bot.data("moderation_overview").raid.can_ban} confirm="Their messages from the last day are deleted too.">
             <Text title>{bot.data("moderation_overview").raid.ban_title}</Text>
+            <Text>{bot.data("moderation_overview").raid.ban_line}</Text>
           </Button>
         </Section>
         <Text tone="muted">What the bot removed, and what it wasn't sure about. Say if it got each one right.</Text>

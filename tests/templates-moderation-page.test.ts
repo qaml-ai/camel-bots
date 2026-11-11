@@ -217,14 +217,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 174 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 175 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 77, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 174);
+  assert.deepEqual(parts, { Text: 78, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 175);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -239,7 +239,7 @@ test("the compiled page: 174 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 174, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 175, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {
@@ -366,12 +366,19 @@ test("the overview in a raid: every raid field; Ban 3 accounts? for three spam a
   const overview = await read(rig, "overview");
   assert.deepEqual(Object.keys(overview).sort(), ["help_line", "open", "people", "raid", "removed", "undone"]);
   assert.match(overview.raid.started_line, started);
-  assert.deepEqual({ ...overview.raid, started_line: "" }, { raid_id: String(raid), started_line: "", done_line: done, accounts: 3, ban_title: "Ban 3 accounts?", can_ban: true });
+  assert.deepEqual({ ...overview.raid, started_line: "", ban_line: "" }, { raid_id: String(raid), started_line: "", done_line: done, accounts: 3, ban_title: "Ban 3 accounts?", ban_line: "", can_ban: true });
+  // Look ruling 17: Ban's window says who, by the names the accounts posted under.
+  assert.match(overview.raid.ban_line, /^This bans J\d+, J\d+ and J\d+\.$/);
 
   try {
     rig.exec(`update moderation_raids set raiders = ? ${where}`, JSON.stringify(raiders.slice(0, 1 + n("ban"))), GUILD, raid);
     const one = (await read(rig, "overview")).raid;
     assert.deepEqual([one.accounts, one.ban_title, one.can_ban], [1, "Ban 1 account?", true]);
+    assert.match(one.ban_line, /^This bans J\d+\.$/);
+    // Up to five names, then how many more: four caught with no name the module saw.
+    const unnamed = Array.from({ length: 4 }, (_, i) => `30000000000000090${i}`);
+    rig.exec(`update moderation_raids set raiders = ? ${where}`, JSON.stringify([...raiders, ...unnamed]), GUILD, raid);
+    assert.match((await read(rig, "overview")).raid.ban_line, /^This bans J\d+, J\d+, J\d+ and 4 more\.$/);
     rig.exec(`update moderation_raids set state = 'ended' ${where}`, GUILD, raid);
     assert.equal("raid" in await read(rig, "overview"), false, "an ended raid");
   } finally {

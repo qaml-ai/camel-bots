@@ -1,6 +1,6 @@
 // Every text people read: members' notes and DMs, staff's cards and replies, setup and the rules panel. Plain words,
 // one idea a sentence. {…} parts are filled in by the functions. Change the words here (in any language).
-import { plural, timestamp } from "../core/index.ts";
+import { joinList, plural, timestamp } from "../core/index.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, WEEK = 7 * DAY;
 
@@ -335,6 +335,9 @@ export const PAGE = {
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
   raidDone: (done: string) => `${done}.`,
   banTitle: (n: number) => `Ban ${plural(n, "account")}?`,
+  /** Ban's window says who: up to five names, then how many more ("This bans J0, J1 and 32 more."). */
+  raidWho: (names: readonly string[], more: number) => names.length
+    ? `This bans ${joinList([...names, ...(more ? [`${more} more`] : [])])}.` : `This bans ${plural(more, "account")}.`,
   /** Ban's answer: the accounts its window counted, queued, and those caught since, left for the next press. */
   raidBanning: (n: number, since: number) => `Banning ${plural(n, "account")}.${since ? ` ${since} more joined since.` : ""}`,
   justStrike: "Just a strike",

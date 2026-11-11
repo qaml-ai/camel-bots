@@ -367,6 +367,20 @@ function pageWords(who: PageCaller, fn: string, result: Result, permission = "Ba
   return { done: words };
 }
 
+/**
+ * Who the raid's Ban takes: up to five of its accounts by the names they posted under (the first caught first), then how
+ * many more. Raiders pick their own names, so each is cleaned and cut as any row's text.
+ */
+async function banLine(ctx: Ctx, guild: string, left: readonly string[]): Promise<string> {
+  const first = JSON.stringify(left.slice(0, 5));
+  const found = left.length ? await ctx.sql.query<{ user_id: string; user_name: string }>(
+    `select user_id, max(user_name) as user_name from (select user_id, user_name from moderation_messages where guild_id = ? and user_id in (select value from json_each(?)) and user_name != ''
+       union all select user_id, user_name from moderation_cases where guild_id = ? and user_id in (select value from json_each(?)) and user_name != '') group by user_id`, guild, first, guild, first) : [];
+  const names = new Map(found.map(row => [row.user_id, cut(bare(cleanText(row.user_name)).trim(), 32)]));
+  const named = left.slice(0, 5).map(id => names.get(id) ?? "").filter(Boolean);
+  return cut(PAGE.raidWho(named, left.length - named.length), 500);
+}
+
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild);
   const since = await midnight(core, guild, now);
@@ -381,12 +395,12 @@ async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   let active;
   if (raid?.state === "on") {
     const counts = JSON.parse(raid.counts) as { deleted: number; timedOut: number; held: number; banned: number; ban: number };
-    const accounts = (JSON.parse(raid.raiders) as string[]).length - counts.ban;
+    const left = (JSON.parse(raid.raiders) as string[]).slice(counts.ban || 0), accounts = left.length;
     active = {
       raid_id: String(raid.raid_id), accounts,
       started_line: PAGE.raidStarted(agoWords(now - raid.started_at), raid.signs.split("\n").filter(Boolean).join(" ")),
       done_line: PAGE.raidDone(RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)),
-      ban_title: PAGE.banTitle(accounts), can_ban: accounts > 0 && await viewer(who).may("ban"),
+      ban_title: PAGE.banTitle(accounts), ban_line: await banLine(ctx, guild, left), can_ban: accounts > 0 && await viewer(who).may("ban"),
     };
   }
   return { ...(row ?? { open: 0, removed: 0, undone: 0, people: 0 }), help_line: PAGE.help(`/${core.command("rules", "mod")}`, settingsCommand(ctx)), ...(active ? { raid: active } : {}) };
@@ -775,7 +789,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {
     overview: { needs, run: overview, empty: { open: 0, removed: 0, undone: 0, people: 0 },
       output: object({ ...fields(integer, "open removed undone people"), help_line: string,
-        raid: object({ ...fields(string, "raid_id started_line done_line ban_title"), accounts: integer, can_ban: boolean }),
+        raid: object({ ...fields(string, "raid_id started_line done_line ban_title ban_line"), accounts: integer, can_ban: boolean }),
       }, ["open", "removed", "undone", "people"]) },
     cases: { needs, run: cases, empty: emptyList, output: listOutput(caseRow),
       input: object({ ...paging, view: oneOf("open", "appeals", "all", "member"), what: oneOf("all", "warn", "timeout", "kick", "ban", "remove", "note"),
