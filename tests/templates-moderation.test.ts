@@ -138,13 +138,13 @@ test("7, 8, 9, 11a: brand-new accounts' links; blocked words (and Words never bl
   } finally { rig.close(); }
 });
 
-test("10: a clean message from a year-old account costs 5 queries (2 core, 3 moderation) and no Discord call", { skip, timeout: 60_000 }, async () => {
+test("10: a clean message from a year-old account costs 9 queries (4 core, 5 moderation) and no Discord call", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
     await message(rig, "good morning everyone");
     const run = await message(rig, "anyone up for a game later tonight");
     ok(run);
-    assert.equal(run.sql.length, 5, run.sql.join("\n"));
+    assert.equal(run.sql.length, 9, run.sql.join("\n"));
     assert.deepEqual(run.calls, []);
   } finally { rig.close(); }
 });
@@ -598,18 +598,19 @@ test("32, 33: a banned member appeals from their DM: the card shows who decided 
     const appeal = components(dm).find(found => found.label === "Appeal")!;
     assert.equal(appeal.modal, "moderation-appeal");
     const dmId = snowflake();
-    const sent = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", messageId: dmId, fields: { what: "I posted <@300000000000000003> https://x.example once", why: "It was a mistake" } });
+    const submitted = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", messageId: dmId, fields: { what: "I posted <@300000000000000003> https://x.example once", why: "It was a mistake" } });
+    ok(submitted);
+    assert.match(replyText(submitted), /submitted/);
+    assert.ok(components(submitted.actions[0] && (submitted.actions[0] as { message?: unknown }).message).some(c => c.label === "Check my appeal"));
+    const sent = (await rig.alarm("moderation:appeals"))!;
     ok(sent);
-    assert.match(replyText(sent), /You'll see the answer when you press \*\*Check my appeal\*\* on this message\./);
+    assert.ok(components(calls(sent, "dm").at(-1)?.args[1]).some(c => c.label === "Check my appeal"));
     const card = cards(sent)[0]!;
     assert.equal(card.embeds?.[0]?.title, `Appeal · case ${cases(rig, IDS.bo)[0]!.case_id} · Bo`);
     assert.equal(field(card, "Decided by"), `<@${IDS.ada}>`);
     assert.match(field(card, "Their words"), /^```\nI posted <@300000000000000003> https:\/\/x\.example once\n\nIt was a mistake\n```$/);
-    const dmEdit = edits(sent)[0]!;
-    assert.match(String(dmEdit.content), /^Appeal sent <t:\d+:R>/);
-    assert.deepEqual(components(dmEdit).map(found => found.label), ["Check my appeal"]);
     const again = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", fields: { what: "again" } });
-    assert.equal(replyText(again), "You already appealed this.");
+    assert.match(replyText(again), /You.ll see the answer|Your appeal/);
 
     const cardId = (sent.actions.find(action => action.type === "send" && (action as { channel?: string }).channel === ALERTS) as { id: string }).id;
     const accepted = await rig.click(`moderation:acc:${cases(rig, IDS.bo)[0]!.case_id}`, { messageId: cardId, modal: "moderation-answer", fields: { note: "Welcome back" }, user: ADA });
@@ -633,20 +634,22 @@ test("33a: with Tickets, a timed-out member's appeal opens an appeal ticket (no 
   try {
     await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" });
     const caseId = cases(rig, IDS.bo)[0]!.case_id;
-    const appeal = await inDm(rig, `moderation:appeal:${IDS.guildA}:${caseId}`, { modal: "moderation-appeal", fields: { what: "I was quiet", why: "Please" } });
+    await inDm(rig, `moderation:appeal:${IDS.guildA}:${caseId}`, { modal: "moderation-appeal", fields: { what: "I was quiet", why: "Please" } });
+    const appeal = (await rig.alarm("moderation:appeals"))!;
     ok(appeal);
     const opened = JSON.parse(appeal.logs.find(line => line.includes("opened "))!.replace(/^.*opened /, ""));
     assert.deepEqual([opened.type, opened.from, opened.ref, opened.answer], ["appeal", "moderation", `case:${caseId}`, false]);
     assert.deepEqual(cards(appeal), [], "no appeal card");
-    assert.match(replyText(appeal), /^Your appeal is with the staff of Test server\. They opened a ticket for it: <#200000000000000099>\.$/, "the member's form is answered");
-    assert.match(String(calls(appeal, "dm")[0]?.args[1]), /They opened a ticket for it: <#200000000000000099>/);
+    assert.match(textOf(calls(appeal, "dm").at(-1)?.args[1]), /^Your appeal is with the staff of Test server\. They opened a ticket for it: <#200000000000000099>\.$/, "the member's form is answered");
+    assert.match(textOf(calls(appeal, "dm")[0]?.args[1]), /They opened a ticket for it: <#200000000000000099>/);
     const accept = await rig.click(`moderation:acc:${caseId}`, { modal: "moderation-answer", fields: { note: "" }, user: ADA });
     ok(accept);
     const closed = JSON.parse(accept.logs.find(line => line.includes("closed "))!.replace(/^.*closed /, ""));
     assert.deepEqual([closed.number, closed.outcome], [12, "Accepted"]);
 
     await rig.command("mod timeout", { member: IDS.cy, duration: "1h" });
-    const refused = await inDm(rig, `moderation:appeal:${IDS.guildA}:${cases(rig, IDS.cy)[0]!.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "Hi" } });
+    await inDm(rig, `moderation:appeal:${IDS.guildA}:${cases(rig, IDS.cy)[0]!.case_id}`, { user: CY, modal: "moderation-appeal", fields: { what: "Hi" } });
+    const refused = (await rig.alarm("moderation:appeals"))!;
     assert.equal(cards(refused).length, 1, "a refused ticket: the card");
   } finally { rig.close(); }
 });

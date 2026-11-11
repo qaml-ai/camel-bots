@@ -924,7 +924,7 @@ test("35. positions in code and in Discord: an unedited server gets the code's c
     // Server B edits Staff's description in Discord.
     const list = await rig.command("apply positions", {}, { user: ada, guild: IDS.guildB });
     ok(await rig.click("applications:pos-edit:staff", { messageId: rig.lastMessageId(list), guild: IDS.guildB, user: ada, modal: "applications-position", fields: { description: "Our own words." } }));
-    rig.exec("update applications_positions set give_roles = ? where guild_id = ?", JSON.stringify([IDS.roleC]), IDS.guildB);
+    rig.execIn(IDS.guildB, "update applications_positions set give_roles = ? where guild_id = ?", JSON.stringify([IDS.roleC]), IDS.guildB);
     await rig.update(await withPositions(source => source.replace(`{ id: "q8", kind: "long", text: "Anything else you'd like us to know?", optional: true },`,
       `{ id: "q8", kind: "long", text: "Anything else you'd like us to know?", optional: true },\n      { id: "q9", kind: "short", text: "Your favourite emoji?" },`)));
     const a = await rig.click("applications:pos", { messageId: rig.lastMessageId(list), values: ["staff"], user: ada });

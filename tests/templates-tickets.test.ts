@@ -73,7 +73,7 @@ const madeIn = (run: Run) => {
   return (note as { id: string }).id;
 };
 type Row = Record<string, string | number>;
-const ticket = (rig: TemplateRig, n = 1, guild: string = IDS.guildA) => rig.query<Row>("select * from tickets_tickets where guild_id = ? and number = ?", guild, n)[0]!;
+const ticket = (rig: TemplateRig, n = 1, guild: string = IDS.guildA) => rig.queryIn<Row>(guild, "select * from tickets_tickets where guild_id = ? and number = ?", guild, n)[0]!;
 const ids = (message: unknown) => components(message).map(component => component.customId);
 
 /** Ada posts the panel in #general: the panel's message id and the setup card's. */

@@ -7,7 +7,7 @@ import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { BotHost, DecisionItem } from "../src/types.ts";
 import { BUNDLE_BUDGET, bundleSize, checkBot, checkBotClean, components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
-  A, ADA, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, DAY, jobs, message, MODERATOR, newAccount,
+  A, ADA, ALERTS, alarms, all, B, BO, C, calls, cards, cases, CY, decideWith, deletedIds, edits, field, fireTimers, HOUR, DAY, jobs, message, MODERATOR, newAccount,
   notes, ok, pastStrike, pool, replyText, rigWith, rowValue, send, setMod, setRow, setStaff, skip, snowflake, type Sent, LOG,
 } from "./templates-moderation-rig.ts";
 
@@ -544,23 +544,23 @@ test("S3: the batch keeps a refusal to its channel, acts on at most 24 hits an e
 test("S4: when the bot's AI budget is used, every server it is in gets the pause card and the problem, once a day, and the card goes with the pause", { skip, timeout: 60_000 }, async () => {
   const rig = await rigWith();
   try {
-    setMod(rig, {}, IDS.guildB);
-    setRow(rig, IDS.guildB, "ended_gentle", Date.now());
+    await rig.command("help", {}, { guild: IDS.guildB });
+    rig.execIn(IDS.guildB, "insert into core_settings (guild, module, value) values (?, 'moderation', ?) on conflict (guild, module) do update set value = excluded.value", IDS.guildB, JSON.stringify({ alertChannel: ALERTS }));
+    rig.execIn(IDS.guildB, "insert into moderation_server (guild_id, key, value) values (?, 'ended_gentle', ?)", IDS.guildB, JSON.stringify(Date.now()));
     rig.decide = (async () => { throw new Error("This bot has used today's AI budget ($5); it resets at midnight UTC"); }) as BotHost["decide"];
     const a = await message(rig, "this is a normal message in A");
     assert.deepEqual(cards(a).map(card => card.embeds?.[0]?.title), ["The AI check is paused"]);
     const b = await message(rig, "this is a normal message in B", { guild: IDS.guildB, channel: IDS.otherGeneral });
     const sent = calls(b, "send").map(call => (call.args[1] as Sent).embeds?.[0]?.title);
     assert.deepEqual(sent, ["The AI check is paused"]);
-    assert.deepEqual(rig.query("select guild, purpose from core_problems order by guild"), [{ guild: IDS.guildA, purpose: "ai-budget" }, { guild: IDS.guildB, purpose: "ai-budget" }]);
+    assert.deepEqual([IDS.guildA, IDS.guildB].flatMap(guild => rig.queryIn(guild, "select guild, purpose from core_problems order by guild")), [{ guild: IDS.guildA, purpose: "ai-budget" }, { guild: IDS.guildB, purpose: "ai-budget" }]);
     const again = await message(rig, "and another one in B for good measure", { guild: IDS.guildB, channel: IDS.otherGeneral });
     assert.deepEqual(calls(again, "send"), [], "once a day");
     // Midnight passes: the pause is over, and B's problem goes.
-    setRow(rig, "", "ai_budget_until", Date.now() - 1);
-    setRow(rig, "", "ai_paused_until", Date.now() - 1);
+    rig.execIn(null, "update kv set value = ? where key = 'moderation:ai-pause'", JSON.stringify({ ai_budget_until: Date.now() - 1, ai_paused_until: Date.now() - 1 }));
     decideWith(rig, {});
     await message(rig, "good morning to everyone in B", { guild: IDS.guildB, channel: IDS.otherGeneral });
-    assert.deepEqual(rig.query("select guild from core_problems where guild = ?", IDS.guildB), []);
+    assert.deepEqual(rig.queryIn(IDS.guildB, "select guild from core_problems where guild = ?", IDS.guildB), []);
   } finally { rig.close(); }
 });
 

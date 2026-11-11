@@ -87,7 +87,7 @@ test("a preview's daily limit written with cents ($2.50) rests the character, li
     rig.refusals.set("agent.send", "camel-builder's own daily limit ($2.50, separate from your bots' AI budget), which pays for AI in previews, is used up. It resets in 3 hours.");
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     assert.deepEqual(replies(first), [REST_LINE()], "not 'I can't think straight'");
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
   } finally { rig.close(); }
 });
 

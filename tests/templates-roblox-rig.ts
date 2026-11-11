@@ -266,27 +266,27 @@ export const held = (rig: TemplateRig, user: string): string[] => [...(rig.roles
 
 /** The module's settings for a server: the ones given, changed; the rest as they were (or their defaults). */
 export const setRoblox = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) => {
-  const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'roblox'", guild);
+  const [row] = rig.queryIn<{ value: string }>(guild, "select value from core_settings where guild = ? and module = 'roblox'", guild);
   const merged = { ...(row ? JSON.parse(row.value) as Record<string, unknown> : {}), ...values };
-  rig.exec("insert into core_settings (guild, module, value) values (?, 'roblox', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(merged));
+  rig.execIn(guild, "insert into core_settings (guild, module, value) values (?, 'roblox', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(merged));
 };
 /** core's own settings: the staff roles and the time zone. */
 export const setCore = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
-  rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
+  rig.execIn(guild, "insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
 /** A bind, as setup's Roles page keeps it. */
 export const bind = (rig: TemplateRig, values: { kind?: "rank" | "group" | "guest" | "linked"; group_id?: number; group_name?: string; min_rank?: number; max_rank?: number; role_id: string }, guild: string = IDS.guildA) =>
-  rig.exec(`insert into roblox_binds (guild_id, id, kind, group_id, group_name, min_rank, max_rank, role_id, made, by, at)
+  rig.execIn(guild, `insert into roblox_binds (guild_id, id, kind, group_id, group_name, min_rank, max_rank, role_id, made, by, at)
     values (?, (select coalesce(max(id), 0) + 1 from roblox_binds where guild_id = ?), ?, ?, ?, ?, ?, ?, 0, 'test', ?)`,
   guild, guild, values.kind ?? "rank", values.group_id ?? GROUP, values.group_name ?? "Ace Military", values.min_rank ?? 0, values.max_rank ?? values.min_rank ?? 0, values.role_id, Date.now());
 /** The server's row about someone. */
 export const person = (rig: TemplateRig, user: string, guild: string = IDS.guildA) =>
-  rig.query<Record<string, string | number | null>>("select * from roblox_people where guild_id = ? and user_id = ?", guild, user)[0];
+  rig.queryIn<Record<string, string | number | null>>(guild, "select * from roblox_people where guild_id = ? and user_id = ?", guild, user)[0];
 /** A server's setup row. */
 export const server = (rig: TemplateRig, guild: string = IDS.guildA) =>
-  rig.query<Record<string, string | number>>("select * from roblox_servers where guild_id = ?", guild)[0];
+  rig.queryIn<Record<string, string | number>>(guild, "select * from roblox_servers where guild_id = ?", guild)[0];
 /** The problems core keeps for the module (what /settings shows). */
 export const problems = (rig: TemplateRig, guild: string = IDS.guildA) =>
-  rig.query<{ purpose: string; detail: string }>("select purpose, detail from core_problems where guild = ? and module = 'roblox' order by purpose", guild);
+  rig.queryIn<{ purpose: string; detail: string }>(guild, "select purpose, detail from core_problems where guild = ? and module = 'roblox' order by purpose", guild);
 /** The queued checks: their user ids (from the job's data). */
 export const queued = (rig: TemplateRig) =>
   rig.query<{ data: string }>("select data from core_queue where module = 'roblox' and kind = 'check' order by id").map(row => JSON.parse(row.data) as { user: string });

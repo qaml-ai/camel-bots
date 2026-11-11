@@ -230,6 +230,7 @@ async function customHelpdesk(): Promise<Record<string, string>> {
 /** A unit converter as the converter prompt asks, written plainly (no template fits it). */
 const CONVERTER_BOT = `import type { Bot, Manifest } from "camel-bots";
 export const manifest = {
+  storage: "server",
   commands: [{ name: "convert", description: "Convert a unit", options: [
     { name: "amount", description: "How much", type: "number", required: true },
     { name: "from", description: "km, mi, kg, lb, c or f", type: "string", required: true },

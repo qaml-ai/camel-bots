@@ -39,6 +39,8 @@ async function v1(modules: string[] = []) {
     if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
     files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
+  // A historical bot must use the historical composer signature and module types.
+  files["bot.ts"] = files["bot.ts"]!.replace(', { storage: "server" }', '');
   return files;
 }
 

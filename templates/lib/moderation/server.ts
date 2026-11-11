@@ -42,10 +42,17 @@ export async function readServer(ctx: Ctx, guild: string): Promise<Server> {
     try { value = JSON.parse(row.value) as Json; } catch { /* a bad row reads as none */ }
     (row.guild_id === "" ? bot : rows).set(row.key, value);
   }
+  // Only the bot-wide AI pause crosses server boundaries; moderation records stay local.
+  const pause = ctx.shared.sql === ctx.sql ? null : await ctx.shared.kv.get<Record<string, Json>>("moderation:ai-pause");
+  if (pause) for (const [key, value] of Object.entries(pause)) bot.set(key, value);
   return { guild, rows: guild ? rows : bot, bot, rules: rulesOf(guild ? rows : new Map()) };
 }
 
 export async function saveRow(ctx: Ctx, guild: string, key: string, value: unknown): Promise<void> {
+  if (ctx.shared.sql !== ctx.sql && !guild && ["ai_paused_until", "ai_budget_until", "ai_failures"].includes(key)) {
+    const pause = await ctx.shared.kv.get<Record<string, Json>>("moderation:ai-pause") ?? {};
+    await ctx.shared.kv.set("moderation:ai-pause", { ...pause, [key]: value as Json });
+  }
   await ctx.sql.exec(
     "insert into moderation_server (guild_id, key, value) values (?, ?, ?) on conflict (guild_id, key) do update set value = excluded.value",
     guild, key, JSON.stringify(value));

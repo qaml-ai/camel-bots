@@ -163,25 +163,28 @@ function caseIn(guild: string, i: number): Seeded {
 /** Rows into a table in one statement: a JSON list, read back with json_each. */
 function insertRows(rig: TemplateRig, table: string, rows: Seeded[]) {
   const columns = Object.keys(rows[0]!);
-  rig.exec(`insert into ${table} (${columns.join(", ")}) select ${columns.map(column => `json_extract(value, '$.${column}')`).join(", ")} from json_each(?)`, JSON.stringify(rows));
+  rig.execIn(String(rows[0]!.guild_id), `insert into ${table} (${columns.join(", ")}) select ${columns.map(column => `json_extract(value, '$.${column}')`).join(", ")} from json_each(?)`, JSON.stringify(rows));
 }
 
 type Timed = { sql: string; ms: number };
 let timing: Timed[] | null = null;
 /** Times each statement the bot's code runs, at the database (run.sql keeps the statements, not their times). */
 function timeStatements(rig: TemplateRig) {
-  const db = (rig as unknown as { db: Record<"query" | "exec", (sql: string, params: unknown[]) => unknown> }).db;
-  for (const method of ["query", "exec"] as const) {
-    const real = db[method].bind(db);
-    db[method] = (sql, params) => {
-      const started = performance.now();
-      try { return real(sql, params); } finally { timing?.push({ sql, ms: performance.now() - started }); }
-    };
+  for (const guild of [A, B]) {
+    const db = (rig as unknown as { store(guild: string): Record<"query" | "exec", (sql: string, params: unknown[]) => unknown> }).store(guild);
+    for (const method of ["query", "exec"] as const) {
+      const real = db[method].bind(db);
+      db[method] = (sql, params) => {
+        const started = performance.now();
+        try { return real(sql, params); } finally { timing?.push({ sql, ms: performance.now() - started }); }
+      };
+    }
   }
 }
 
 async function seed(): Promise<TemplateRig> {
   const rig = await rigWith();
+  await rig.command("mod history", {}, { guild: B });
   SEEDED = Date.now();
   const started = performance.now();
   for (const [guild, count] of [[A, CASES], [B, IN_B]] as const) {
@@ -194,8 +197,8 @@ async function seed(): Promise<TemplateRig> {
     { guild_id: A, raid_id: 1, started_at: SEEDED - 3 * DAY, last_sign_at: SEEDED - 3 * DAY, ends_at: SEEDED - 3 * DAY + HOUR, signs: "", counts: JSON.stringify({ deleted: 1, timedOut: 0, held: 0, banned: 0, ban: 0 }), raiders: "[]", state: "off" },
     { guild_id: A, raid_id: 2, started_at: SEEDED - 4 * MINUTE, last_sign_at: SEEDED - MINUTE, ends_at: SEEDED + HOUR, signs: "12 joins in a minute\nThe same message from 30 accounts", counts: JSON.stringify({ deleted: 40, timedOut: 12, held: 3, banned: 0, ban: 0 }), raiders: JSON.stringify(raiders), state: "on" },
   ]);
-  const [size] = rig.query<{ bytes: number }>("select sum(length(text) + length(reason) + length(appeal) + length(notes)) as bytes from moderation_cases");
-  console.log(`seed: ${CASES + IN_B} cases (${Math.round(size!.bytes / 1024)} K characters of text, reasons, appeals and notes) in ${Math.round(performance.now() - started)} ms`);
+  const bytes = [A, B].reduce((total, guild) => total + rig.queryIn<{ bytes: number }>(guild, "select sum(length(text) + length(reason) + length(appeal) + length(notes)) as bytes from moderation_cases")[0]!.bytes, 0);
+  console.log(`seed: ${CASES + IN_B} cases (${Math.round(bytes / 1024)} K characters of text, reasons, appeals and notes) in ${Math.round(performance.now() - started)} ms`);
   timeStatements(rig);
   return rig;
 }
@@ -293,10 +296,10 @@ const VIEWS = {
   member: { where: "user_id = ?", order: "case_id desc" },
 };
 function caseIds(rig: TemplateRig, guild: string, where: string, params: Array<string | number>, order: string): number[] {
-  return rig.query<{ case_id: number }>(`select case_id from moderation_cases where guild_id = ? and (${where}) order by ${order}`, guild, ...params).map(row => row.case_id);
+  return rig.queryIn<{ case_id: number }>(guild, `select case_id from moderation_cases where guild_id = ? and (${where}) order by ${order}`, guild, ...params).map(row => row.case_id);
 }
 const countOf = (rig: TemplateRig, guild: string, where: string, ...params: Array<string | number>) =>
-  rig.query<{ n: number }>(`select count(*) as n from moderation_cases where guild_id = ? and (${where})`, guild, ...params)[0]!.n;
+  rig.queryIn<{ n: number }>(guild, `select count(*) as n from moderation_cases where guild_id = ? and (${where})`, guild, ...params)[0]!.n;
 
 /** The server's midnight: UTC, as nobody picked a time zone. */
 const midnight = (now: number) => now - (now % DAY);
@@ -331,7 +334,7 @@ type Person = { id: string; strikes: number; last_at: number; cases: number; nam
 /** People as the list shows them, worked out here from every case: most strikes that still count, then the latest case. */
 function peopleIn(rig: TemplateRig, guild: string, now = Date.now()): Person[] {
   const found = new Map<string, Person & { named: number }>();
-  for (const c of rig.query<{ case_id: number; user_id: string; user_name: string; strikes: number; cleared: number; status: string; at: number }>(
+  for (const c of rig.queryIn<{ case_id: number; user_id: string; user_name: string; strikes: number; cleared: number; status: string; at: number }>(guild,
     "select case_id, user_id, user_name, strikes, cleared, status, at from moderation_cases where guild_id = ?", guild)) {
     if (!c.user_id) continue;
     const person = found.get(c.user_id) ?? { id: c.user_id, strikes: 0, last_at: 0, cases: 0, name: "Member", named: 0 };
@@ -352,12 +355,13 @@ test("the seed: 10,000 cases over 2,000 members in guild A and 300 in guild B un
   const rig = await rigAtScale();
   const [a] = rig.query("select count(*) as cases, count(distinct user_id) as members, count(distinct kind) as kinds, count(distinct status) as statuses, max(case_id) as last from moderation_cases where guild_id = ?", A);
   assert.deepEqual({ ...a }, { cases: CASES, members: MEMBERS, kinds: 18, statuses: 7, last: CASES });
-  const [b] = rig.query("select count(*) as cases, count(distinct user_id) as members from moderation_cases where guild_id = ?", B);
+  const [b] = rig.queryIn(B, "select count(*) as cases, count(distinct user_id) as members from moderation_cases where guild_id = ?", B);
   assert.deepEqual({ ...b }, { cases: IN_B, members: IN_B });
-  const [shared] = rig.query<{ cases: number; members: number }>(
-    `select (select count(*) from moderation_cases b where b.guild_id = ? and b.case_id in (select case_id from moderation_cases where guild_id = ?)) as cases,
-       (select count(distinct user_id) from moderation_cases b where b.guild_id = ? and b.user_id in (select user_id from moderation_cases where guild_id = ?)) as members`, B, A, B, A);
-  assert.deepEqual({ ...shared }, { cases: IN_B, members: IN_B }, "every case number and member of guild B is guild A's too");
+  const aIds = new Set(rig.query<{ case_id: number }>("select case_id from moderation_cases").map(row => row.case_id));
+  const aPeople = new Set(rig.query<{ user_id: string }>("select user_id from moderation_cases").map(row => row.user_id));
+  const otherRows = rig.queryIn<{ case_id: number; user_id: string }>(B, "select case_id, user_id from moderation_cases");
+  assert.equal(otherRows.filter(row => aIds.has(row.case_id)).length, IN_B, "case ids overlap across physical stores");
+  assert.equal(new Set(otherRows.filter(row => aPeople.has(row.user_id)).map(row => row.user_id)).size, IN_B, "member ids overlap across physical stores");
   const now = Date.now();
   assert.ok(countOf(rig, A, "length(text) = 500") > 1_500);
   assert.ok(countOf(rig, A, "length(text) = 500 and instr(text, '\"\\\"\\') > 0") > 500, "texts of `\"` and `\\`");

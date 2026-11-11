@@ -271,20 +271,23 @@ test("12-13. Late: a daily post 3 hours late is skipped and noted (next one tomo
 /** Insert a scheduled daily post straight into the table, with its timer due now. */
 function insertPost(rig: TemplateRig, guild: string, id: number, channel: string, body: string) {
   const at = Date.now() - 1_000, rule = JSON.stringify({ kind: "daily", time: "09:00" });
-  rig.exec(
+  rig.execIn(guild,
     "insert into announce_posts (guild_id, id, channel_id, home_channel_id, author_id, body, rule, zone, next_at, state, created_at, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)",
     guild, id, channel, channel, IDS.ada, body, rule, NY, at, at, at,
   );
-  rig.exec("insert into core_timers (module, guild, kind, key, due, data, tries) values ('announce', ?, 'post', ?, ?, ?, 0)", guild, String(id), at, JSON.stringify({ at }));
+  rig.execIn(guild, "insert into core_timers (module, guild, kind, key, due, data, tries) values ('announce', ?, 'post', ?, ?, ?, 0)", guild, String(id), at, JSON.stringify({ at }));
 }
 
 test("14. Many at once: 20 posts due together in two servers are each sent exactly once, over a few alarm runs", { skip, timeout: 120_000 }, async () => {
   const rig = await start();
   try {
+    await rig.command("help", {}, { guild: IDS.guildB });
     for (let id = 1; id <= 20; id++) insertPost(rig, id % 2 ? IDS.guildA : IDS.guildB, id, id % 2 ? NEWS : IDS.otherGeneral, `Post ${id}`);
     const sent: string[] = [];
-    for (let run = 0; run < 5 && rig.query("select key from core_timers where module = 'announce' and due <= ?", Date.now()).length; run++) {
-      sent.push(...sends(await rig.schedule("core:timer")).map(found => textOf(found.message)));
+    for (const guild of [IDS.guildA, IDS.guildB]) {
+      for (let run = 0; run < 5 && rig.queryIn(guild, "select key from core_timers where module = 'announce' and due <= ?", Date.now()).length; run++) {
+        sent.push(...sends(await rig.schedule("core:timer", guild)).map(found => textOf(found.message)));
+      }
     }
     assert.equal(sent.length, 20);
     assert.equal(new Set(sent).size, 20, "each once");

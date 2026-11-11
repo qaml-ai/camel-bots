@@ -5,7 +5,7 @@
 // appeal card. A kicked or banned member sees the answer with Check my appeal on their DM. Moderators are never named
 // to the member. Answering an appeal and stopping a member's appeals are plain functions (answerAppeal, stopAppeals:
 // see staff.ts), which take no Discord event.
-import { appealStatus, queueAppeal, receipt, takeAppeals } from "./appeal-inbox.ts";
+import { appealStatus, markAppealSubmitted, queueAppeal, receipt, takeAppeals } from "./appeal-inbox.ts";
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
 import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
@@ -33,7 +33,7 @@ async function saveAppeal(ctx: Ctx, c: Case, appeal: Appeal): Promise<void> {
 /** The member's Appeal form, submitted from their DM: checked, then a ticket or an appeal card. */
 export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
   if (core.storage === "server" && !event.guild) {
-    await ctx.reply(privately(await queueAppeal(ctx, guild, caseId, event)));
+    await ctx.reply({ ...privately(await queueAppeal(ctx, guild, caseId, event)), components: [checkRow(guild, caseId)] });
     return;
   }
   const settings = await core.settings(guild);
@@ -225,11 +225,11 @@ export async function receiveAppeals(ctx: Ctx, core: ModCore, guild: string): Pr
     const reply = (async (message: Parameters<Ctx["reply"]>[0]) => {
       const text = typeof message === "string" ? message : message.content;
       if (text) await appealStatus(ctx, guild, id, text);
-      if (typeof message === "string") return ctx.discord.dm(pending.user.id, message);
-      const { ephemeral: _ephemeral, ...dm } = message;
-      return ctx.discord.dm(pending.user.id, dm);
+      if (typeof message === "string") return ctx.discord.dm(pending.user.id, { content: message, components: [checkRow(guild, id)] });
+      return ctx.discord.dm(pending.user.id, { content: text ?? "", components: [checkRow(guild, id)] });
     }) as Ctx["reply"];
     const event = { guild, at: pending.at, user: pending.user, fields: pending.fields } as InteractionEvent;
     await submitAppeal(event, { ...ctx, reply }, core, guild, id);
+    if ((await getCase(ctx, guild, id))?.appeal) await markAppealSubmitted(ctx, guild, id);
   });
 }

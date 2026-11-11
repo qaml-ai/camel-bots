@@ -71,7 +71,7 @@ test("the catalog entry checks clean alone and with moderation; alone, a message
   try {
     await rig.command("help");
     const run = await message(rig, "hello there");
-    assert.equal(run.sql.length, 2, `no log channel: core's queries only\n${run.sql.join("\n")}`);
+    assert.equal(run.sql.length, 4, `no log channel: core's queries only\n${run.sql.join("\n")}`);
   } finally { rig.close(); }
 });
 

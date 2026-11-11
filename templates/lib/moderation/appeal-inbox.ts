@@ -3,7 +3,7 @@ import type { Ctx, InteractionEvent } from "camel-bots";
 import { APPEAL_DAYS } from "./config.ts";
 
 export const APPEAL_POLL = "moderation:appeals";
-export interface Receipt { user: string; expires: number; status?: string }
+export interface Receipt { user: string; expires: number; status?: string; submitted?: boolean }
 interface Pending { at: number; user: { id: string; name: string }; fields: Record<string, string> }
 const receiptKey = (guild: string, id: number) => `moderation:appeal:${guild}:${id}`;
 const pendingPrefix = (guild: string) => `moderation:appeal-pending:${guild}:`;
@@ -26,7 +26,7 @@ export async function receipt(ctx: Ctx, guild: string, id: number, user: string)
 export async function queueAppeal(ctx: Ctx, guild: string, id: number, event: InteractionEvent): Promise<string> {
   const found = await receipt(ctx, guild, id, event.user.id);
   if (!found) return "That isn't your case, or its appeal window has ended.";
-  if (found.status) return found.status;
+  if (found.submitted && found.status) return found.status;
   const key = `${pendingPrefix(guild)}${id}`;
   if (await ctx.shared.kv.get(key)) return "Your appeal is waiting for the server to receive it.";
   await ctx.shared.kv.set(key, { at: event.at, user: { id: event.user.id, name: event.user.name }, fields: {
@@ -50,4 +50,10 @@ export async function takeAppeals(ctx: Ctx, guild: string, accept: (id: number, 
   await ctx.shared.sql.exec("delete from kv where key like ? and json_extract(value, '$.expires') <= ?", `moderation:appeal:${guild}:%`, Date.now());
   if ((await ctx.shared.kv.get<number>(untilKey(guild)) ?? 0) > Date.now()) await ctx.schedule.at(APPEAL_POLL, 60_000);
   else await ctx.shared.kv.delete(untilKey(guild));
+}
+
+/** Only a stored appeal blocks another submission; a refusal can be retried after staff changes policy. */
+export async function markAppealSubmitted(ctx: Ctx, guild: string, id: number): Promise<void> {
+  const key = receiptKey(guild, id), found = await ctx.shared.kv.get<Receipt>(key);
+  if (found) await ctx.shared.kv.set(key, { ...found, submitted: true });
 }

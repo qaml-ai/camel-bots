@@ -81,7 +81,10 @@ function counting(ctx: Ctx, scope: Scope): Ctx {
     ...(wrap(ctx.sql as unknown as Record<string, unknown>) as unknown as Sql),
     transaction: <T>(fn: (sql: Sql) => Promise<T>) => { scope.calls += 2; return ctx.sql.transaction(() => fn(sql)); },
   });
-  return Object.freeze({ ...wrap(ctx as unknown as Record<string, unknown>, ["log", "secrets", "sql"]), log: ctx.log, secrets: ctx.secrets, sql }) as unknown as Ctx;
+  const counted = wrap(ctx as unknown as Record<string, unknown>, ["log", "secrets", "sql"]);
+  // Preserve the runtime's alias in legacy bots and global events: both names use the same database.
+  const shared = ctx.shared.sql === ctx.sql ? Object.freeze({ ...counted.shared as object, sql }) : counted.shared;
+  return Object.freeze({ ...counted, shared, log: ctx.log, secrets: ctx.secrets, sql }) as unknown as Ctx;
 }
 
 /** Milliseconds left before the event should stop working, with KEEP_MS kept to answer. */

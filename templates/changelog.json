@@ -411,12 +411,20 @@
         "lib/core/version.ts",
         "lib/helpdesk/agent.ts",
         "lib/helpdesk/store.ts",
+        "lib/moderation/README.md",
         "lib/moderation/appeal-inbox.ts",
         "lib/moderation/appeals.ts",
+        "lib/moderation/buttons.ts",
         "lib/moderation/cases.ts",
         "lib/moderation/commands.ts",
+        "lib/moderation/copy.ts",
+        "lib/moderation/dashboard.ts",
+        "lib/moderation/exempt.ts",
         "lib/moderation/index.ts",
+        "lib/moderation/raid.ts",
         "lib/moderation/respond.ts",
+        "lib/moderation/server.ts",
+        "lib/moderation/staff.ts",
         "lib/streams/deliver.ts",
         "lib/streams/index.ts",
         "lib/streams/live.ts",
@@ -424,10 +432,12 @@
         "lib/streams/pings.ts",
         "lib/streams/setup.ts",
         "lib/streams/store.ts",
-        "lib/streams/youtube.ts"
+        "lib/streams/youtube.ts",
+        "lib/trivia/README.md",
+        "ui/moderation.tsx"
       ],
       "data": false,
-      "summary": "New bots keep each server’s data separate while stream notifications and private appeals continue to work."
+      "summary": "New bots keep each server\u2019s data separate while stream notifications and private appeals continue to work."
     }
   ]
 }
