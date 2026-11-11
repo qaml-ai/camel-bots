@@ -62,7 +62,7 @@ import type { VoiceCalls } from "../app/voice.ts";
 import { HostError, addressedOnly, isSnowflake, userInstallUrl } from "../discord/index.ts";
 import { zip } from "./zip.ts";
 import { manifestTwitch, previewTwitchEvent, twitchLogin } from "../app/twitch.ts";
-import { compilePages } from "./pages.ts";
+import { compilePages, hasCustomPageForOthers } from "./pages.ts";
 import { previewPage, type PreviewUiInput } from "./preview-ui.ts";
 import { uiWarnings, type PageRights } from "../shared/bot-ui.ts";
 import type { PageTree } from "../shared/pages/tree.ts";
@@ -799,7 +799,7 @@ export class Bots {
         (select e.at from bot_events e where e.bot = b.bot and ${LAST_USED_SQL("e")} order by e.id desc limit 1) as last_activity,
         (select count(*)::int from bot_events e where e.bot = b.bot and e.id > (select after from day) and e.at > now() - interval '24 hours'
           and ${LAST_USED_SQL("e")}) as uses_24h,
-        v.manifest as released_manifest, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
+        v.manifest as released_manifest, v.pages as released_pages, v.source_hash, coalesce(b.saved_hash, $3) as draft_hash,
         a.application_id as app_id, a.name as app_name, a.avatar as app_avatar, a.bot_user_id as app_user, a.status as app_status,
         a.client_secret is not null as app_secret, a.status_detail as app_status_detail, a.gateway_state as app_gateway_state,
         a.gateway_detail as app_gateway_detail, a.gateway_since as app_gateway_since,
@@ -830,6 +830,8 @@ export class Bots {
       picture: row.app_id ? null : pictureUrl(row.bot, row.picture_hash),
       status: row.paused ? "paused" : row.version === null ? "draft" : row.last_ok === false ? "error" : "live",
       releasedVersion: row.version,
+      ...(row.app_id && row.version !== null && row.released_manifest?.storage !== "server"
+        && hasCustomPageForOthers(row.released_pages, row.released_manifest?.ui) ? { strangerPagesHidden: true } : {}),
       // Unreleased, or released from sources of unknown hash (scripts/release.ts), counts as changed.
       draftChanged: row.source_hash === null || row.source_hash !== row.draft_hash,
       lastActivityAt: row.last_activity ? iso(row.last_activity) : null, usesLast24h: row.uses_24h,

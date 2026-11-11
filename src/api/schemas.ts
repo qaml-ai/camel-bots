@@ -238,6 +238,7 @@ export const Bot = z.object({
   picture: z.string().nullable().describe("On the camel app: the picture uploaded for it (a path on this server), shown in place of its emoji; null: its emoji. Under its own app, its app's picture is its"),
   status: BotStatus.describe("draft: never released; paused: by its owner; error: its latest event failed; live otherwise"),
   releasedVersion: z.number().int().nullable(),
+  strangerPagesHidden: z.boolean().optional().describe("Its own app's released bot has one database and custom pages a server admin or member could see: those pages stay hidden in servers its owner and editors don't own"),
   draftChanged: z.boolean().describe("The draft differs from the released version (true when nothing is released)"),
   lastActivityAt: z.string().nullable().describe("ISO 8601: when it was last used: its latest event that was a use (an event's `used`)"),
   usesLast24h: z.number().int().describe("How many of its events in the last 24 hours were uses (an event's `used`)"),

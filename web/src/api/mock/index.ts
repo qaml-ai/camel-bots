@@ -497,6 +497,8 @@ function publicPages(code: string, scope: PageScope) {
   if (scope.preview || scope.as) throw new ApiError(400, "invalid_request", "Public dashboards show what is live only");
   return publicPagesAt(code, scope.guild);
 }
+/** A closed viewer sees the bot as one with only the generated Settings page (any bot but mochi, in mockPages). */
+const closedBot = (at: { bot: string; closed: boolean }) => (at.closed ? "bot_closed" : at.bot);
 const history = mockHistory(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
 /**
  * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
@@ -1005,7 +1007,7 @@ export const mockApi: Api = {
     await latency();
     if (scope.code) {
       const at = publicPages(scope.code, scope);
-      return mockPages.list(at.bot, at.viewer, false);
+      return mockPages.list(closedBot(at), at.viewer, false);
     }
     return mockPages.list(id, pageViewer(id, scope), scope.preview);
   },
@@ -1015,19 +1017,25 @@ export const mockApi: Api = {
     // the old tab's reload line.
     if (scope.code) {
       const at = publicPages(scope.code, scope);
-      return mockPages.page(at.bot, page, scope, at.viewer, true);
+      return mockPages.page(closedBot(at), page, scope, at.viewer, true);
     }
     return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();
-    if (request.code) return mockPages.data(request, publicPages(request.code, request).viewer);
+    if (request.code) {
+      const at = publicPages(request.code, request);
+      // As the server does: a closed viewer's data and calls are refused before anything runs.
+      if (at.closed) return request.fetches.map(() => ({ ok: false as const, error: { status: 403, code: "page_forbidden", message: "You no longer have access" } }));
+      return mockPages.data(request, at.viewer);
+    }
     return mockPages.data(request, pageViewer(id, request));
   },
   async botPageCall(id, request) {
     await latency();
     if (request.code) {
       const at = publicPages(request.code, request);
+      if (at.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
       return mockPages.call(at.bot, request, at.viewer);
     }
     return mockPages.call(id, request, pageViewer(id, request));

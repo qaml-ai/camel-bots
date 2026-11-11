@@ -365,6 +365,8 @@ test("public dashboards: shared servers, authorization, cached reads and fresh w
     t.mock.method(Date, "now", () => now);
     const f = fixture();
     f.state.guilds.push({ id: PUBLIC, name: "Public", permissions: "0" });
+    // G is the owner's own server (its owner_id), so a one-database member is admitted there.
+    await db.query("insert into app_guilds (app, guild, name, installed, owner_id) values ('500000000000000001', $1, 'G', true, $2) on conflict (app, guild) do update set owner_id = excluded.owner_id", [G, OWNER]);
     await db.query("update bot_versions set manifest = $2 where bot = $1 and version = 1", [BOT, JSON.stringify({ ...manifest, storage: "bot" })]);
     try {
       for (let i = 0; i < 30; i++) {

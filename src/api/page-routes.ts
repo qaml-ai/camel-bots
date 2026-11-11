@@ -95,15 +95,17 @@ export class PageRoutes {
       if (!current || (event.call.preview
         ? current.generation !== proof.generation || current.savedHash !== proof.savedHash
         : current.version !== proof.version)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
-      if (event.op !== "method") return;
+      if (event.call.preview && event.op !== "method") return;
       const session: Session = { id: proof.session, user: { ...event.call.user, avatarUrl: null } };
       // A preview is its owner's, also when they look at it as an admin or as its member: the check stays on the owner,
       // and the rights are the narrower ones the call was made with.
-      const rights = event.call.preview ? (await this.bots.worked(proof.viewAs?.owner ?? session.user.id, event.bot), proof.viewAs?.rights ?? "owner" as const)
-        : (await this.access.pageRights(session, event.bot, event.guild, async () => {
-          if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
-          return proof.guilds;
-        })).rights;
+      const actor = event.call.preview ? null : await this.access.pageRights(session, event.bot, event.guild, event.op === "data" ? async () => proof.guilds : async () => {
+        if (waitMs > 3_000) proof.guilds = (await this.access.pageGuildsFromHash(session)).filter(guild => guild.id === event.guild);
+        return proof.guilds;
+      });
+      // A closed viewer (a stranger's server, one database) runs nothing: no data and no methods.
+      if (actor?.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      const rights = actor?.rights ?? (await this.bots.worked(proof.viewAs?.owner ?? session.user.id, event.bot), proof.viewAs?.rights ?? "owner" as const);
       if (!mayAccess(rights === "manager" ? "guildAdmin" : rights, proof.access)) throw new ApiError(403, "page_forbidden", "You no longer have access");
       event.call.rights = rights;
     });
@@ -148,6 +150,7 @@ export class PageRoutes {
     this.guard.take(bot, session.user.id);
     const owner = await this.access.pageOwner(session, bot);
     const servers: Array<{ id: string; name: string; iconUrl: string | null; rights: "manager" | "member" }> = [];
+    let closed = 0;
     if (!owner) {
       const guilds = await this.snapshot(session, true);
       const installed = new Set((await this.access.installedGuilds(bot, guilds.map(guild => guild.id))).map(guild => guild.id));
@@ -156,15 +159,18 @@ export class PageRoutes {
       if (remaining > 0) this.guard.take(bot, session.user.id, remaining);
       const allowed = await this.access.memberPageRights(bot, candidates);
       const available = allowed.size ? await this.access.pageAvailability(bot) : null;
+      closed = allowed.hidden;
       for (const guild of candidates) {
-        const rights = allowed.get(guild.id);
-        if (!rights || !available?.[rights]) continue;
+        const actor = allowed.get(guild.id);
+        // A closed manager was listed only with server fields, and gets the generated Settings page.
+        if (!actor || (!actor.closed && !available?.[actor.rights])) continue;
+        const rights = actor.rights;
         servers.push({ id: guild.id, name: guild.name ?? guild.id,
           iconUrl: guild.icon ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=256` : null, rights });
       }
       servers.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     }
-    console.log(JSON.stringify({ type: "public_link", stage: "dashboard", bot, shared: servers.length }));
+    console.log(JSON.stringify({ type: "public_link", stage: "dashboard", bot, shared: servers.length, closed }));
     return { owner, botId: owner || servers.some(server => server.rights === "manager") ? bot : null, servers };
   }
 
@@ -180,7 +186,8 @@ export class PageRoutes {
     const me = { id: session.user.id, name: session.user.name };
     const viewer = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
-    return { build, rights, level, pages: viewerPages(build, level), viewer, guild: actor?.guild ?? build.guild };
+    const closed = actor?.closed ?? false;
+    return { build, rights, closed, level, pages: viewerPages(build, level, closed), viewer, guild: actor?.guild ?? build.guild };
   }
 
   async list(session: Session, bot: string, scope: Scope) {
@@ -229,13 +236,14 @@ export class PageRoutes {
   /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
   private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS)): Promise<{ value: unknown; mentions?: PageMentions }> {
     const loaded = await this.load(session, bot, scope);
+    if (loaded.closed) throw new ApiError(403, "page_forbidden", "You no longer have access");
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
     if (!spec || !mayAccess(loaded.level, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
     // Methods fetch fresh Discord rights immediately before dispatch, including dedupe retries.
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, op === "method");
-      if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       const level = current.rights === "manager" ? "guildAdmin" : current.rights;
       // What the viewer may see (and so send) follows the rights the call is made with.
       if (level !== loaded.level) loaded.pages = viewerPages(loaded.build, level);
@@ -395,12 +403,13 @@ export class PageRoutes {
 }
 
 /** The pages a viewer at `level` may see of a build, pruned for it (docs/design/pages.md §3, "Pruning"), in order. */
-function viewerPages(build: { pages?: PageTree[]; manifest: import("../types.ts").BotManifest }, level: "owner" | "guildAdmin" | "member"): PageTree[] {
-  const access = {
+/** `closed` (P8): only the generated Settings page, with no data or methods to reach. */
+function viewerPages(build: { pages?: PageTree[]; manifest: import("../types.ts").BotManifest }, level: "owner" | "guildAdmin" | "member", closed = false): PageTree[] {
+  const access = closed ? { data: {}, methods: {} } : {
     data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
     methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
   };
-  return sortPages(build.pages ?? compilePages({}, build.manifest).pages)
+  return sortPages(closed ? compilePages({}, build.manifest).pages : build.pages ?? compilePages({}, build.manifest).pages)
     .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
 }
 

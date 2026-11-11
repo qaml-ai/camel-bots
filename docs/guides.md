@@ -647,6 +647,7 @@ A new bot meant for more than one server: put `storage: "server"` in the manifes
 What a page reads from `ctx.shared` shows to members of every server the bot is in, the same as in its commands.
 Create tables in `manifest.migrations` (SQL strings, oldest first), not in handlers: each server's database gets them before its next event. The shared database's tables go in `sharedMigrations`; events with no server see only those. To change a table add a migration; never edit a released one.
 Never add `storage: "server"` to a bot that already has data, or to a template bot: its data would stay behind in the shared database. `preview_data` takes `server` to read one server's database.
+On its own app, a bot with one database shows only its Settings in servers its owner or editors don't own; per-server storage is what keeps its pages there, so give a new public bot `storage: "server"` from the start.
 
 ## Pages
 <!-- index: pages: before a bot's web page: tables, forms, charts, row windows -->

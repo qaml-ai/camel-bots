@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { PageTree } from "../shared/pages/tree.ts";
 import { BotConfig, configGuild, configGuilds, configGuildsAmong, installedBots, liveConfigDeclaration, type ConfigActor } from "../app/bot-config.ts";
 import type { Db } from "../db.ts";
-import type { BotConfigView, ConfigPatch, ConfigSchema } from "../shared/bot-config.ts";
+import { isServerField, type BotConfigView, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import type { Auth, Session } from "./auth.ts";
 import type { Bots, ConfigChannel, ConfigRole, ConfigMember } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
@@ -10,6 +10,7 @@ import { managesGuild, type ListedGuild } from "./signup-context.ts";
 import { botAccess } from "./sharing.ts";
 import { recordChange } from "./bot-changes.ts";
 import { hasPageAt, releasedPageAvailability } from "./pages.ts";
+import { strangerOwnerSql } from "../discord/stranger-guilds.ts";
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
@@ -27,13 +28,29 @@ const GUILD_ID = /^\d{15,21}$/;
 /** Seconds to wait before asking again when Discord could not say what the person manages. */
 const RETRY_AFTER_S = 5;
 
-/** Page rights after checking installation: blocked links refuse everyone in link-added servers. */
-function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | undefined, perServer: boolean, blocked: boolean): "owner" | "manager" | "member" | "none" {
-  if (owner && !other) return "owner";
-  if (other && blocked) return "none";
-  if (!member) return "none";
-  if (managesGuild(member)) return "manager";
-  return other && !perServer ? "none" : "member";
+type PageRights = { rights: "owner" | "manager" | "member" | "none"; closed: boolean };
+const hasServerFields = (config: ConfigSchema | null) => Object.values(config ?? {}).some(isServerField);
+/**
+ * Extra columns of the page-rights reads, each a scalar subselect so the reads keep their shape: whether the bot's own
+ * app's row for the server names neither its owner nor an editor as owner_id (a missing row or null fails closed; Camel's
+ * app is never a stranger's), and the released config. `bot` and `guild` are SQL expressions, never user input.
+ */
+const strangerSql = (bot: string, guild: string) => `coalesce((select d.app is not null and ${strangerOwnerSql("b.bot", "b.owner", "a.owner_id")}
+  from app_bots b join discord_bots d on d.bot = b.bot left join app_guilds a on a.app = d.app and a.guild = ${guild}
+  where b.bot = ${bot}), false) as stranger`;
+const PER_SERVER_SQL = `coalesce((select v.manifest->>'storage' = 'server' from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1), false) as per_server`;
+const releasedConfigSql = (bot: string) => `(select v.manifest->'config' from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = ${bot}) as config`;
+
+/**
+ * Page rights after checking installation: blocked links refuse everyone in link-added servers. On one database, a
+ * manager in a stranger's own-app server (not a link-added one: those keep P7b's rule) is `closed`: generated Settings only.
+ */
+function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | undefined, perServer: boolean, blocked: boolean, stranger: boolean): PageRights {
+  if (owner && !other) return { rights: "owner", closed: false };
+  if (other && blocked) return { rights: "none", closed: false };
+  if (!member) return { rights: "none", closed: false };
+  if (managesGuild(member)) return { rights: "manager", closed: stranger && !other && !perServer };
+  return { rights: (other || stranger) && !perServer ? "none" : "member", closed: false };
 }
 
 /** What channel and role settings need of Bots: the listings (as the bot's app sees them) and the save-time check. */
@@ -146,19 +163,30 @@ export class GuildAccess {
     return releasedPageAvailability(this.db, bot, release?.version ?? null);
   }
 
-  /** A non-owner's page rights for candidates already intersected with `installedGuilds`, from one public-server read. */
-  async memberPageRights(bot: string, guilds: ListedGuild[]): Promise<Map<string, "manager" | "member">> {
+  /** A non-owner's page rights for candidates already intersected with `installedGuilds`, from two reads (also for absent bots). */
+  async memberPageRights(bot: string, guilds: ListedGuild[]): Promise<Map<string, { rights: "manager" | "member"; closed: boolean }> & { hidden: number }> {
+    // P7b's read, as it was: the link-added servers among the candidates, with the release's storage and the link's block.
     const { rows } = await this.db.query<{ guild: string; per_server: boolean; blocked: boolean }>(`
       select guild, coalesce((select v.manifest->>'storage' = 'server'
         from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1), false) as per_server,
         exists(select 1 from bot_public_links where bot = $1 and blocked_at is not null) as blocked
       from bot_public_servers where bot = $1 and guild = any($2)`, [bot, guilds.map(guild => guild.id)]);
     const others = new Map(rows.map(row => [row.guild, row]));
-    const allowed = new Map<string, "manager" | "member">();
+    // P8's: for every candidate whether its owner is the bot's owner or an editor, with the release's storage and config.
+    const { rows: owned } = await this.db.query<{ guild: string; per_server: boolean; stranger: boolean; config: ConfigSchema | null }>(`
+      select g.guild, ${PER_SERVER_SQL}, ${strangerSql("$1", "g.guild")}, ${releasedConfigSql("$1")}
+      from unnest($2::text[]) g(guild)`, [bot, guilds.map(guild => guild.id)]);
+    const byGuild = new Map(owned.map(row => [row.guild, row]));
+    const allowed = Object.assign(new Map<string, { rights: "manager" | "member"; closed: boolean }>(), { hidden: 0 });
     for (const guild of guilds) {
+      const row = byGuild.get(guild.id);
+      if (!row) continue;
       const other = others.get(guild.id);
-      const rights = pageRightsFor(false, !!other, guild, other?.per_server ?? false, other?.blocked ?? false);
-      if (rights === "manager" || rights === "member") allowed.set(guild.id, rights);
+      // Closed for this viewer, members included: a stranger's server of a one-database bot (the dashboard log's `closed`).
+      if (row.stranger && !other && !row.per_server) allowed.hidden++;
+      const { rights, closed } = pageRightsFor(false, !!other, guild, other?.per_server ?? row.per_server, other?.blocked ?? false, row.stranger);
+      if (closed && !hasServerFields(row.config)) continue;
+      if (rights === "manager" || rights === "member") allowed.set(guild.id, { rights, closed });
     }
     return allowed;
   }
@@ -167,10 +195,11 @@ export class GuildAccess {
   async pageRights(session: Session, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     // Membership, the block and released storage/version are read fresh, even when the bot or installation is absent.
-    const { rows: [row] } = await this.db.query<{ owner: string | null; other: boolean; per_server: boolean; blocked: boolean; version: number | null }>(`
+    const { rows: [row] } = await this.db.query<{ owner: string | null; other: boolean; per_server: boolean; blocked: boolean; version: number | null; stranger: boolean; config: ConfigSchema | null }>(`
       select o.owner, r.version, exists(select 1 from bot_public_servers where bot = $1 and guild = $2) as other,
         coalesce(v.manifest->>'storage' = 'server', false) as per_server,
-        exists(select 1 from bot_public_links where bot = $1 and blocked_at is not null) as blocked
+        exists(select 1 from bot_public_links where bot = $1 and blocked_at is not null) as blocked,
+        ${strangerSql("$1", "$2")}, ${releasedConfigSql("$1")}
       from (select 1) x left join app_bots o on o.bot = $1
       left join bot_releases r on r.bot = $1 left join bot_versions v on v.bot = r.bot and v.version = r.version`, [bot, guild]);
     const owner = row?.owner === session.user.id || !!(row?.owner && await this.pageOwner(session, bot));
@@ -184,9 +213,9 @@ export class GuildAccess {
     }
     const other = row.other;
     if (owner && other) guilds = await (snapshot ? snapshot() : this.memberGuilds(session));
-    const rights = pageRightsFor(owner, other, guilds?.find(entry => entry.id === guild), row.per_server, row.blocked);
-    if (rights === "none") throw new ApiError(403, "page_forbidden", "You no longer have access");
-    return { rights, guild: choice, version: row.version };
+    const { rights, closed } = pageRightsFor(owner, other, guilds?.find(entry => entry.id === guild), row.per_server, row.blocked, row.stranger);
+    if (rights === "none" || (closed && !hasServerFields(row.config))) throw new ApiError(403, "page_forbidden", "You no longer have access");
+    return { rights, guild: choice, version: row.version, closed };
   }
 
   /** Rights while the bot is installed there. Owners and editors bypass Discord only in owner servers. */
@@ -242,18 +271,25 @@ export class GuildAccess {
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
     const visible = managing ? installed : owned;
     if (!managing && !visible.length) throw new ApiError(403, "not_a_manager", "You can't open this in that server.");
-    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null; ui: import("../shared/bot-ui.ts").BotUi | null }>(`
-      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages, v.manifest->'ui' as ui
+    const { rows } = await this.db.query<{ bot: string; name: string; avatar_emoji: string | null; config: ConfigSchema | null; pages: PageTree[] | null; ui: import("../shared/bot-ui.ts").BotUi | null; stranger: boolean; per_server: boolean; collaborator: boolean }>(`
+      select o.bot, d.name, o.avatar_emoji, v.manifest->'config' as config, v.pages, v.manifest->'ui' as ui,
+        ${strangerSql("o.bot", "$2")}, coalesce(v.manifest->>'storage' = 'server', false) as per_server,
+        exists(select 1 from bot_collaborators c where c.bot = o.bot and c.person = $3) as collaborator
       from app_bots o join discord_bots d on d.bot = o.bot
       left join bot_releases r on r.bot = o.bot left join bot_versions v on v.bot = r.bot and v.version = r.version
-      where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot)]);
+      where o.bot = any($1) order by d.name, o.bot`, [visible.map(entry => entry.bot), guild, session.user.id]);
     return {
       guild: { id: guild, name: installed[0]?.guildName ?? managing?.name ?? guild },
-      bots: rows.map(row => ({
-        id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
-        rights: owned.some(entry => entry.bot === row.bot) ? "owner" : "manager",
-        hasPage: !others.get(row.bot) && hasPageAt(row.pages, row.ui, row.config, owned.some(entry => entry.bot === row.bot) ? "owner" : "guildAdmin"),
-      })),
+      bots: rows.map(row => {
+        const owner = owned.some(entry => entry.bot === row.bot);
+        // Closed (a stranger's server, one database): only the generated Settings page, which needs server fields.
+        const closed = !owner && !row.collaborator && !others.has(row.bot) && row.stranger && !row.per_server;
+        return {
+          id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
+          rights: owner ? "owner" as const : "manager" as const,
+          hasPage: closed ? hasServerFields(row.config) : !others.get(row.bot) && hasPageAt(row.pages, row.ui, row.config, owner ? "owner" : "guildAdmin"),
+        };
+      }),
     };
   }
 
