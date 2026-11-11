@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, rigWith, send, skip, snowflake,
+  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith, rowValue, send, setRow, skip, snowflake,
   type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -295,16 +295,63 @@ test("someone camel calls the bot's owner, in the server with Manage Server and 
   } finally { w.rig.close(); }
 });
 
-// The page's flags go by Discord's permission read and say no; the plain functions' mayDo (exempt.ts) also lets
-// through whoever its kept owner row (cases.ts serverFacts, kept a day) names, so the four bans go through.
-test("the bot's owner when Discord says they lack Ban Members (Ada, Manage Server only): reads the page and is told they need Ban Members for every ban", {
-  ...options, todo: "mayDo (templates/lib/moderation/exempt.ts:34) passes the server's owner from serverFacts' row kept a day (cases.ts:101) whatever memberPermissions says: the page shows no ban, and act ban, the raid ban, Undo of a staff ban and Accept of a ban's appeal all go through",
-}, async () => {
+// The server changed owner from Bo to Ada: Discord says so (getServer, and every permission for Ada), and the bot's
+// row of the server's facts (cases.ts serverFacts, kept a day) still names Bo. The plain functions' mayDo (exempt.ts)
+// goes by Discord's permission read alone, as the page's flags do.
+function ownerChanged(w: World) {
+  w.rig.inServer.set(`${GUILD_A}:${IDS.bo}`, ["manageServer"]);
+  setRow(w.rig, GUILD_A, "owner", { ...(rowValue(w.rig, GUILD_A, "owner") ?? { name: "Test server" }), owner: IDS.bo, at: Date.now() });
+}
+const cardOf = (w: World, id: number) => w.rig.query<{ card_id: string }>("select card_id from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, id)[0]!.card_id;
+const appealCardOf = (w: World, id: number) => (JSON.parse(w.rig.query<{ notes: string }>("select notes from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, id)[0]!.notes) as { appealCard: string }).appealCard;
+const raidCardOf = (w: World) => w.rig.query<{ card_id: string }>("select card_id from moderation_raids where guild_id = ? and raid_id = ?", GUILD_A, w.raidId)[0]!.card_id;
+/** Each card press that bans or unbans, by someone: Ban on a removal card (its form), Undo on a staff ban, Accept on a ban's appeal, the raid card's Ban and its Ban them. */
+const cardBans = (w: World, user: Person): Array<[string, () => Promise<Run>]> => [
+  ["Ban on Hal's removal card", () => w.rig.click(`moderation:ban:${w.hal.id}:${w.removal}`, { messageId: cardOf(w, w.removal), channel: ALERTS, user, modal: "moderation-ban", fields: { reason: "spam", delete: "86400", length: "0" } })],
+  ["Undo on Kim's ban card", () => w.rig.click(`moderation:undo:${w.kimBan}`, { messageId: cardOf(w, w.kimBan), channel: ALERTS, user })],
+  ["Accept on Jo's appeal card", () => w.rig.click(`moderation:acc:${w.joBan}`, { messageId: appealCardOf(w, w.joBan), channel: ALERTS, user, modal: "moderation-answer", fields: { note: "" } })],
+  ["Ban on the raid card", () => w.rig.click(`moderation:raid:ban:${w.raidId}`, { messageId: raidCardOf(w), channel: ALERTS, user })],
+  ["Ban them on the raid card", () => w.rig.click(`moderation:raid:banyes:${w.raidId}`, { messageId: raidCardOf(w), channel: ALERTS, user })],
+];
+
+test("after the server changes owner, the old owner (Bo, Manage Server only, still named in the bot's kept row) can't ban, unban, accept a ban's appeal or ban the raid's accounts from a card or from the page", options, async () => {
   const w = await seeded();
+  const { rig } = w;
   try {
-    w.rig.inServer.set(`${GUILD_A}:${IDS.ada}`, ["manageServer"]);
-    await readsButCannotBan(w, caller(w.rig, "owner"));
-  } finally { w.rig.close(); }
+    ownerChanged(w);
+    assert.equal(rowValue(rig, GUILD_A, "owner").owner, IDS.bo, "the kept row names the old owner");
+    const before = stateOf(rig);
+    for (const [what, press] of cardBans(w, { id: IDS.bo, name: "Bo" })) {
+      const run = await press();
+      assert.match(replyText(run), /^You need Discord's Ban Members permission to (un)?ban from a card\.$/, what);
+      assert.deepEqual([calls(run, "ban"), calls(run, "unban")], [[], []], what);
+    }
+    assert.equal(stateOf(rig), before, "nothing was kept");
+    await readsButCannotBan(w, caller(rig, "manager"));
+    assert.equal(rowValue(rig, GUILD_A, "owner").owner, IDS.bo, "the kept row still names Bo");
+  } finally { rig.close(); }
+});
+
+test("after the server changes owner, the owner now (Ada, whom Discord gives every permission) bans and unbans from a card and from the page while the bot's kept row names someone else", options, async () => {
+  const w = await seeded();
+  const { rig } = w;
+  try {
+    ownerChanged(w);
+    const [ban, undo] = cardBans(w, { id: IDS.ada, name: "Ada" });
+    const banned = await ban![1]();
+    assert.deepEqual(calls(banned, "ban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.hal.id]], "Ban on the card");
+    const unbanned = await undo![1]();
+    assert.deepEqual(calls(unbanned, "unban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.kim.id]], "Undo on the ban's card");
+    const as = caller(rig, "owner");
+    assert.equal(answered(await as("data", "person", { member: w.ivy.id })).can_ban, true);
+    const fromPage = await as("method", "act", { member: w.ivy.id, what: "ban" });
+    answered(fromPage);
+    assert.deepEqual(calls(fromPage, "ban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.ivy.id]], "Ban on the page");
+    const accepted = await as("method", "appeal", { case: w.joBan, answer: "accept" });
+    answered(accepted);
+    assert.deepEqual(calls(accepted, "unban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.jo.id]], "Accept on the page");
+    assert.equal(rowValue(rig, GUILD_A, "owner").owner, IDS.bo, "the kept row still names Bo");
+  } finally { rig.close(); }
 });
 
 // ── B.4, B.5 Staff without Manage Server, and a plain member ──
