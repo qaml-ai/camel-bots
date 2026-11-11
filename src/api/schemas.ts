@@ -28,6 +28,7 @@ export const ApiErrorBody = z.object({
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
     addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
     profile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).optional(),
+    field: z.string().optional().describe("field_invalid: the name of the page Field whose value was refused"),
   }),
 }).meta({ id: "Error" });
 
