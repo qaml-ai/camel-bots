@@ -356,6 +356,7 @@ test("files in previews: uploads attached to a message (a voice message too), th
 
 const LOOKER = `
   import type { Bot } from "camel-bots";
+  export const manifest = { storage: "server" };
   export default {
     async message(event, ctx) {
       const images = (event.message.attachments ?? []).filter(file => file.contentType?.startsWith("image/"));
@@ -772,7 +773,7 @@ test("Chat in DMs in previews: a click on a dm: true button the preview showed i
 
 const DATA = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = { storage: "server", commands: [{ name: "add", description: "Add" }] } satisfies Manifest;
+  export const manifest = { commands: [{ name: "add", description: "Add" }] } satisfies Manifest;
   export default {
     async command(event, ctx) {
       await ctx.sql.exec("create table if not exists notes (id integer primary key, text text not null)");
@@ -849,6 +850,8 @@ test("a click or reaction on a message the bot sent to a thread happens in that 
 
 test("the test data, read: its tables and rows, a SELECT, and nothing changed by reading", async () => {
   const bot = (await call("POST", "/api/bots", { name: "noter", description: "Notes" })).body as { id: string; name: string };
+  // A bot made before the new default retains its original one-database preview behavior.
+  await db.query("update app_bots set server_storage_required = false where bot = $1", [bot.id]);
   const session = (await call("POST", "/api/builder/session")).body as { agentId: string };
   const builder: Identity = { subject: ANA.id, context: { builder: "user" }, agent: session.agentId };
   const tool = async (name: string, args: Record<string, unknown>) => {
@@ -879,13 +882,12 @@ test("the test data, read: its tables and rows, a SELECT, and nothing changed by
   assert.deepEqual((await tool("preview_data", { bot: "noter" })).tables.map((table: { name: string }) => table.name), ["kv", "notes"]);
   // Someone else's bot is not theirs to read.
   assert.equal((await fetch(`${node.url}/api/bots/${bot.id}/preview/data`)).status, 401);
-  // One database: there is no server's or shared database to pick, said so; and nothing was reset.
+  // A legacy bot still rejects selecting a separate database.
   const one = /This bot has one database \(its manifest has no storage: "server"\): leave out server and shared/;
   assert.match(await tool("preview_data", { bot: "noter", server: "100000000000000000" }), one);
   assert.match(await tool("preview_data", { bot: "noter", shared: true }), one);
   assert.match(await tool("reset_test_data", { bot: "noter", server: "100000000000000000" }), one);
   assert.deepEqual((await tool("preview_data", { bot: "noter", sql: "select count(*) as n from notes" })).rows, [[2]]);
-  assert.deepEqual(Object.keys(await tool("preview_data", { bot: "noter" })), ["bot", "tables"]);
 });
 
 const PER_SERVER = `
@@ -926,23 +928,25 @@ test("the test data of a bot with per-server storage: one server's database or t
     const ran = await tool("preview", { bot: "perserver", kind: "command", command: "add" });
     assert.equal(ran.outcome.ok, true, JSON.stringify(ran.outcome));
   }
-  // The shared database (server left out, or shared: true) names the servers that have one.
-  const shared = await tool("preview_data", { bot: "perserver" });
+  // The explicit shared database names the servers that have one.
+  const shared = await tool("preview_data", { bot: "perserver", shared: true });
   assert.deepEqual([rows(shared.tables), shared.servers], [[["totals", 2]], [server]]);
   assert.deepEqual(await tool("preview_data", { bot: "perserver", shared: true }), shared);
   assert.deepEqual((await tool("preview_data", { bot: "perserver", shared: true, sql: "select distinct guild from totals" })).rows, [[server]]);
   // The server's own.
   assert.deepEqual(rows((await tool("preview_data", { bot: "perserver", server })).tables), [["notes", 2]]);
   assert.deepEqual((await tool("preview_data", { bot: "perserver", server, sql: "select count(*) as n from notes" })).rows, [[2]]);
-  assert.match(await tool("preview_data", { bot: "perserver", sql: "select count(*) from notes" }), /no such table: notes/);
+  assert.deepEqual((await tool("preview_data", { bot: "perserver", sql: "select count(*) from notes" })).rows, [[2]]);
   // A server without test data: nothing to list, a query says why, and no database is made for it.
   assert.deepEqual(await tool("preview_data", { bot: "perserver", server: other }), { bot: { id: bot.id, name: "perserver" }, tables: [], servers: [server] });
   assert.match(await tool("preview_data", { bot: "perserver", server: other, sql: "select 1" }), /Server 100000000000000009 has no test data yet: preview an event there first/);
   assert.match(await tool("preview_data", { bot: "perserver", server, shared: true }), /server or shared, not both/);
   assert.match(await tool("preview_data", { bot: "perserver", server: "general" }), /server: a server's id/);
   assert.deepEqual(await tool("reset_test_data", { bot: "perserver", server: other }), { bot: { id: bot.id, name: "perserver" }, server: other, reset: false });
-  // The web's reads are the shared database's, shaped as ever.
-  assert.deepEqual(Object.keys((await call("GET", `/api/bots/${bot.id}/preview/data`)).body), ["tables"]);
+  // The web defaults to the current test server and keeps its table response shape.
+  const webData = (await call("GET", `/api/bots/${bot.id}/preview/data`)).body;
+  assert.deepEqual(Object.keys(webData), ["tables"]);
+  assert.deepEqual(rows(webData.tables), [["notes", 2]]);
 
   // One server's data reset: its database starts again from the migrations; the shared one stays.
   assert.deepEqual(await tool("reset_test_data", { bot: "perserver", server }), { bot: { id: bot.id, name: "perserver" }, server, reset: true });
@@ -950,7 +954,7 @@ test("the test data of a bot with per-server storage: one server's database or t
   assert.deepEqual(rows((await tool("preview_data", { bot: "perserver", shared: true })).tables), [["totals", 2]]);
   assert.equal((await tool("preview", { bot: "perserver", kind: "command", command: "add" })).outcome.ok, true);
   assert.deepEqual((await tool("preview_data", { bot: "perserver", server, sql: "select count(*) as n from notes" })).rows, [[1]]);
-  assert.deepEqual((await tool("preview_data", { bot: "perserver", sql: "select count(*) as n from totals" })).rows, [[3]]);
+  assert.deepEqual((await tool("preview_data", { bot: "perserver", shared: true, sql: "select count(*) as n from totals" })).rows, [[3]]);
   // A full reset empties them all.
   await tool("reset_test_data", { bot: "perserver" });
   assert.deepEqual(await tool("preview_data", { bot: "perserver" }), { bot: { id: bot.id, name: "perserver" }, tables: [] });

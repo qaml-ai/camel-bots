@@ -1,6 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { assembleTemplate, addModules, botTs } from "../src/templates/assemble.ts";
+import { assembleTemplate, addModules, botTs, readCatalog } from "../src/templates/assemble.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { builds } from "../src/runtime/build.ts";
 import { TemplateRig, IDS, lastMessage, textOf } from "./template-harness.ts";
@@ -9,6 +9,11 @@ const pool = new V8Exec({ prespawn: 0 });
 after(async () => { pool.close(); await builds.close(); });
 
 test("new template starts select server storage; adding modules preserves a legacy bot's mode", async () => {
+  for (const entry of readCatalog()) {
+    const assembled = await assembleTemplate([entry.id]);
+    assert.deepEqual(assembled.problems, [], entry.id);
+    assert.match(assembled.files["bot.ts"]!, /storage: "server"/, entry.id);
+  }
   const made = await assembleTemplate(["counting"]);
   assert.match(made.files["bot.ts"]!, /storage: "server"/);
   const legacy = { ...made.files, "bot.ts": botTs(made.modules, false, "bot") };
@@ -123,4 +128,17 @@ test("DM appeals authenticate their owner and reach only the case's server", { t
   assert.equal((await rig.alarm("moderation:appeals", IDS.guildA))?.outcome.ok, true);
   const stored = rig.queryIn<{ appeal: string }>(IDS.guildA, "select appeal from moderation_cases where case_id = ?", row.case_id)[0]!;
   assert.match(stored.appeal, /My side/);
+});
+
+test("a character's exhausted daily AI allowance rests it across separate server databases", { timeout: 120_000 }, async t => {
+  const rig = await TemplateRig.start(["character"], pool);
+  t.after(() => rig.close());
+  const first = await rig.message("mochi, hello", { guild: IDS.guildA, mentionsBot: true });
+  assert.equal(first.agentSends.length, 1);
+  const stopped = await rig.agent({ error: { code: "budget", limit: "day", message: "credit unavailable" } });
+  assert.equal(stopped.outcome.ok, true, stopped.outcome.error);
+  const second = await rig.message("mochi, hello", { guild: IDS.guildB, mentionsBot: true });
+  assert.equal(second.outcome.ok, true, second.outcome.error);
+  assert.equal(second.agentSends.length, 0);
+  assert.match(textOf(lastMessage(second)), /resting/);
 });

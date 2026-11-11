@@ -101,6 +101,9 @@ async function seedBoard() {
     { case_id: 10, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "words", status: "undone", handled_by: IDS.ada, channel_id: A, message_id: "210000000000000004", notes: card("removal", "Undone · Removed · No blocked words"), at: now },
   ];
   for (const fields of past) insertCase(rig, fields);
+  rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
+  // Existing cases have receipts created when their original member DM was sent.
+  for (const fields of past) rig.execIn(null, "insert into kv (key, value) values (?, ?)", `moderation:appeal:${GUILD}:${fields.case_id}`, JSON.stringify({ user: fields.user_id, expires: now + 30 * DAY }));
 
   decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
   const bo = snowflake();

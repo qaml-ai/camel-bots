@@ -241,6 +241,9 @@ test("nice. the AI's pause for the day covers a server whose state is made later
     ok(await rig.command("faq notes", {}, { guild: IDS.guildB }));
     const reply = await rig.command("faq notes", {}, { guild: IDS.guildB });
     assert.equal(reply.outcome.ok, true);
+    const panel = await rig.command("settings", {}, { guild: IDS.guildB });
+    const shown = await rig.click("core:s:go", { guild: IDS.guildB, messageId: rig.lastMessageId(panel), values: ["helpdesk"] });
+    assert.match(text(shown.actions.filter(a => a.type === "reply" || a.type === "edit").at(-1)), /AI.*(?:paused|used)|(?:paused|used).*AI/i);
     assert.equal(rig.queryIn(null, "select value from kv where key = 'helpdesk:ai-off'")[0]!.value, JSON.stringify(today()));
   } finally { rig.close(); }
 });

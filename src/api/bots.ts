@@ -2433,15 +2433,18 @@ export class Bots {
    * The bot's test data: its tables (columns, how many rows) without `sql`; with it, what a read-only statement
    * (SELECT or WITH) finds, run on its owner in an event that is rolled back, so nothing it does is kept.
    * `where` (camel-builder's preview_data) picks a database of a bot with per-server storage: one server's
-   * (`server`), else the shared one, whose table list then names the servers that have test data (`servers`).
+   * (`server`), or explicitly the shared one. Otherwise use the current test server when it has data.
    */
   async previewData(user: string, bot: string, sql?: string, where?: { server?: string; shared?: boolean; draft?: Draft }): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }>; servers?: string[] } | PreviewQueryResult> {
     const { previewGeneration } = await this.worked(user, bot);
     const root = previewStore(bot, previewGeneration);
     if (where?.server !== undefined && where.shared) throw badRequest("server or shared, not both");
-    const servers = where ? await this.previewServers(root) : [];
+    const servers = await this.previewServers(root);
     if (where?.shared && !servers.length) await this.serverStorage(bot, where.draft);
-    const store = where?.server === undefined ? root : await this.previewServerStore(bot, root, where.server, servers, where);
+    const copied = !where?.server && !where?.shared && servers.length ? await this.deps.copies?.read(user, bot).catch(() => null) : null;
+    const current = copied?.copy?.guild ?? PREVIEW_GUILD;
+    const store = where?.server !== undefined ? await this.previewServerStore(bot, root, where.server, servers, where)
+      : !where?.shared && servers.includes(current) ? `${root}--g${current}` : root;
     // A server with no test data yet has no database: say so, without making one.
     if (store === null) {
       if (sql !== undefined) throw badRequest(`Server ${where!.server} has no test data yet: preview an event there first`);
@@ -2459,7 +2462,7 @@ export class Bots {
     const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_camel\\_%' escape '\\' order by m.name, p.cid`);
     const tables = new Map<string, Array<{ name: string; type: string }>>();
     for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
-    const listed = store === root && servers.length ? { servers } : {};
+    const listed = where && store === root && servers.length ? { servers } : {};
     if (!tables.size) return { tables: [], ...listed };
     const counts = await query([...tables.keys()].map(name => `select '${name.replace(/'/g, "''")}' as tbl, count(*) as n from "${name.replace(/"/g, '""')}"`).join(" union all "));
     const rows = new Map(counts.rows.map(([table, count]) => [String(table), Number(count)]));

@@ -275,7 +275,7 @@ test("walks hold in raids and never put roles ahead of another module or server'
     export default defineModule({ id: "probe", title: "Probe", async command(e,c,k) {},
       async message(e,c,k) { if(e.message.content === "raid") { await k.raid.start(${JSON.stringify(A)}, {by:"probe",reason:"test",force:true}); await k.queue.add(e.guild,"timeout",[{}],"moderation"); } },
       async job(j,c,k) { k.log("MODERATION RAN"); } });`);
-  const rig = await TemplateRig.start({ ...files, "bot.ts": botTs(["core", "leveling", "probe"], false, "bot") }, pool);
+  const rig = await TemplateRig.start({ ...files, "bot.ts": botTs(["leveling", "probe"], false, "bot") }, pool);
   try {
     await rig.command("help"); seed(rig, 5000);
     await rig.command("level-reward", { level: 1, role: IDS.roleA });
@@ -798,7 +798,7 @@ test("Recheck over 350 members who need no changes finishes under the Discord ac
 });
 
 test("two walks in one alarm both progress under the shared action cap without failures", { skip }, async () => {
-  const rig = await TemplateRig.start({ ...(await assembleTemplate(["leveling"])).files, "bot.ts": botTs(["core", "leveling"], false, "bot") }, pool);
+  const rig = await TemplateRig.start({ ...(await assembleTemplate(["leveling"])).files, "bot.ts": botTs(["leveling"], false, "bot") }, pool);
   try {
     await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 1, IDS.roleB, "Silver", B);
     seed(rig, 350); seed(rig, 350, 5, 2000, 600000000000000000n, B);
@@ -1094,7 +1094,7 @@ test("heal timers hitting the shared Discord action cap rearm without failures",
     rig.refuseRoles.clear();
     rig.exec("update core_timers set due = 0");
     const first = (await rig.alarm())!; ok(first);
-    assert.ok(first.calls.length > 200, "the alarm reaches the cap");
+    assert.ok(first.calls.length >= 200, "the alarm reaches the cap");
     assert.equal(count(rig, "core_failures"), 0);
     assert.equal(count(rig, "core_timers", "where tries != 0"), 0);
     for (let i = 0; i < 10 && count(rig, "core_timers"); i++) {

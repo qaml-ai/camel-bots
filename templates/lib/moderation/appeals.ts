@@ -53,7 +53,7 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
             : c.at < Date.now() - APPEAL_DAYS * 86_400_000 ? APPEAL.tooOld
               : blocked[0]?.n ? APPEAL.blocked(name) : null;
   if (refusal || !c) return void (await ctx.reply(privately(refusal ?? APPEAL.undone)));
-  const appeal: Appeal = { what: fitText(event.fields?.what ?? "", 1000), why: fitText(event.fields?.why ?? "", 500), at: Date.now(), dm: event.message?.id ?? "", gone: goneKinds.includes(c.kind) };
+  const appeal: Appeal = { what: fitText(event.fields?.what ?? "", 1000), why: fitText(event.fields?.why ?? "", 500), at: event.at ?? Date.now(), dm: event.message?.id ?? "", gone: goneKinds.includes(c.kind) };
   await saveAppeal(ctx, c, appeal);
   if (!appeal.gone && APPEALS_AS_TICKETS) {
     const ticket = await deliverAppeal(ctx, core, c, appeal, event.user.name, name);
@@ -229,7 +229,7 @@ export async function receiveAppeals(ctx: Ctx, core: ModCore, guild: string): Pr
       const { ephemeral: _ephemeral, ...dm } = message;
       return ctx.discord.dm(pending.user.id, dm);
     }) as Ctx["reply"];
-    const event = { guild, user: pending.user, fields: pending.fields } as InteractionEvent;
+    const event = { guild, at: pending.at, user: pending.user, fields: pending.fields } as InteractionEvent;
     await submitAppeal(event, { ...ctx, reply }, core, guild, id);
   });
 }

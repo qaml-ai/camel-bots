@@ -101,8 +101,8 @@ export default {
   const checked = JSON.parse((await tool("check", { bot: "asker" })).text);
   assert.deepEqual(checked.problems, []);
   assert.equal(checked.warnings.length, 2, checked.warnings.join("\n"));
-  assert.match(checked.warnings[0], /^bot\.ts:3: The `message` handler answers without checking `event\.message\.mentionsBot`/);
-  assert.match(checked.warnings[1], /^bot\.ts:4: Table asked needs a PRIMARY KEY/);
+  assert.match(checked.warnings[0], /^bot\.ts:4: The `message` handler answers without checking `event\.message\.mentionsBot`/);
+  assert.match(checked.warnings[1], /^bot\.ts:5: Table asked needs a PRIMARY KEY/);
   const saved = await tool("save", {});
   assert.equal(saved.error, false, saved.text);
   assert.match(saved.text, /mentionsBot/);
@@ -139,7 +139,8 @@ test("preview_ui compiles the open draft, prunes each persona and only reads pre
   const made = await tool("create_bot", { description: "A web dashboard", name: "pageprobe" });
   assert.equal(made.error, false, made.text);
   const id = JSON.parse(made.text).bot.id;
-  await writeDraft(id, `export default { async message(event, ctx) {
+  await writeDraft(id, `export const manifest = { storage: "server" };
+  export default { async message(event, ctx) {
     await ctx.sql.exec("create table if not exists notes (id integer primary key, guild text, value text)");
     await ctx.sql.exec("insert into notes(guild, value) values (?, ?)", event.guild, "preview row");
   } };

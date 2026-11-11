@@ -397,6 +397,7 @@
       "files": [
         "lib/character/README.md",
         "lib/character/cards.ts",
+        "lib/character/converse.ts",
         "lib/character/copy.ts",
         "lib/core/README.md",
         "lib/core/compose.ts",
@@ -408,6 +409,8 @@
         "lib/core/scope.ts",
         "lib/core/settings.ts",
         "lib/core/version.ts",
+        "lib/helpdesk/agent.ts",
+        "lib/helpdesk/store.ts",
         "lib/moderation/appeal-inbox.ts",
         "lib/moderation/appeals.ts",
         "lib/moderation/cases.ts",

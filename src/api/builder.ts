@@ -3297,13 +3297,14 @@ export class Builder {
           bot,
           sql: schema.Optional(schema.String({ description: "One SELECT (or WITH … SELECT) statement" })),
           server: schema.Optional(schema.String({ description: "With storage: \"server\", the id of the server whose database to read; the shared database's answer lists them (servers)." })),
-          shared: schema.Optional(schema.Boolean({ description: "With storage: \"server\", true reads the shared database, as leaving out server does." })),
+          shared: schema.Optional(schema.Boolean({ description: "With storage: \"server\", true reads the shared database; without a selector, read the current test server." })),
         }),
         execute: async (args, context) => {
           const actor = await this.actor(context.identity);
           const found = await this.actorBot(actor, args.bot);
           await this.requireOwnServer(found.id, args.server);
           const picked = args.server !== undefined || args.shared === true;
+          if (!picked) await this.requireOwnTestServer(actor.owner, found.id);
           const data = await bots.previewData(actor.owner, found.id, args.sql, { ...(args.server !== undefined ? { server: args.server } : {}), ...(args.shared ? { shared: true } : {}), ...(picked ? { draft: await this.drafts.read(found.id) } : {}) });
           if ("servers" in data && data.servers) {
             const { rows: others } = await db.query(`select guild from unnest($2::text[]) as servers(guild)
