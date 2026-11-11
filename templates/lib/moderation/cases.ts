@@ -83,11 +83,16 @@ export async function standingBans(ctx: Ctx, guild: string, cases: readonly Pick
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban still stands (`standing`, from standingBans). */
 export const unbans = (c: Pick<Case, "kind" | "notes">, standing: ReadonlySet<number>) => c.kind === "ban" || standing.has(stepBanOf(c));
 
-/** Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted. */
-export async function liftOwnTimeout(ctx: Ctx, core: ModCore, server: Server, c: Case, by: { id: string; name: string }): Promise<boolean> {
+/** Whether the timeout set for a case is still on and still theirs: not over, and nobody changed it since (Discord keeps it to the second). */
+export async function timeoutStillOn(core: ModCore, server: Server, c: Case): Promise<boolean> {
   if (c.timed_out_until <= Date.now()) return false;
   const now = (await orNull(core.member(server.guild, c.user_id)))?.timedOutUntil;
-  return (now === undefined || Math.abs(now - c.timed_out_until) < 60_000) && !(await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id)));
+  return now === undefined || Math.abs(now - c.timed_out_until) < 60_000;
+}
+
+/** Lift a timeout the bot set for a case, unless staff changed it since (then it's theirs to keep). True when lifted. */
+export async function liftOwnTimeout(ctx: Ctx, core: ModCore, server: Server, c: Case, by: { id: string; name: string }): Promise<boolean> {
+  return (await timeoutStillOn(core, server, c)) && !(await timeoutMember(ctx, server.guild, { id: c.user_id, name: c.user_name }, 0, auditReason("Undone", by.name, c.case_id)));
 }
 
 /** A case for something Discord then refused to do: gone, so History never lists what didn't happen. */

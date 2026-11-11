@@ -712,6 +712,7 @@ async function refusals(): Promise<Refusal[]> {
     ok(await appealFrom(rig, ban, nia));
     ok(await rig.command("mod timeout", { member: pia.id, duration: "1h", reason: "loud" }));
     const timeout = lastCase(rig, pia.id);
+    ok(await appealFrom(rig, timeout, pia));
     ok(await rig.command("mod warn", { member: pia.id, reason: "be kind" }));
     const warn = lastCase(rig, pia.id);
     ok(await rig.command("mod warn", { member: ola.id, reason: "rude" }));
@@ -742,6 +743,9 @@ async function refusals(): Promise<Refusal[]> {
     rig.refusals.set("unban", BUSY);
     await no("undo", "discord", "Discord asked the bot to wait. Press Undo again in a minute.", call("undo", { case: ban }), false);
     rig.refusals.delete("unban");
+    // Lifting a timeout takes Timeout Members, as setting one does (security round one, ruling 3).
+    await no("undo", "permission", "You need Timeout Members in this server to do that.", call("undo", { case: timeout }, "manager"));
+    await no("appeal", "permission", "You need Timeout Members in this server to do that.", call("appeal", { case: timeout, answer: "accept" }, "manager"));
     await done(call("undo", { case: timeout }));
     await no("undo", "alreadyUndone", "This is already undone.", call("undo", { case: timeout }));
 
@@ -808,6 +812,7 @@ async function refusals(): Promise<Refusal[]> {
     decideWith(rig, {});
     await no("raid", "raidOver", "That raid is over.", call("raid", { raid: String(raid + 1), what: "end" }));
     await no("raid", "permission", "You need Ban Members in this server to do that.", call("raid", { raid: String(raid), what: "ban" }, "manager"));
+    await no("raid", "permission", "You need Timeout Members in this server to do that.", call("raid", { raid: String(raid), what: "not" }, "manager"));
     await done(call("raid", { raid: String(raid), what: "ban" }));
     await no("raid", "handled", "They're already being banned.", call("raid", { raid: String(raid), what: "ban" }));
     await done(call("raid", { raid: String(raid), what: "end" }));

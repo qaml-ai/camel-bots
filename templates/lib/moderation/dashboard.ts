@@ -86,6 +86,9 @@ function stands(c: Case, who: string, safety: boolean): string {
   }
 }
 
+/** What Undo or Accept does to a staff timeout: lifts it while it is the case's own (undoStaff, answerAppeal). */
+const staffTimeout = (c: Case, now: number) => c.timed_out_until > now ? PAGE.timeoutUnlessChanged : PAGE.timeoutEnded;
+
 /** Whether Undo puts a removed message back (buttons.ts putBack). */
 const goesBack = (c: Case, now: number) => c.kind === "remove" && c.text !== "" && c.rule_id !== "minors" && c.at >= now - CASE_TEXT_DAYS * DAY;
 
@@ -105,7 +108,7 @@ function undoLine(c: Case, name: string, rule: Rule | undefined, settings: ModSe
   const notes = notesOf(c);
   if (notes.kind === "staff") {
     if (c.kind === "ban") return PAGE.unbannedInvite;
-    if (c.kind === "timeout") return PAGE.timeoutLifted;
+    if (c.kind === "timeout") return staffTimeout(c, now);
     if (c.kind === "warn") return [PAGE.strikeOff, c.timed_out_until > now ? PAGE.timeoutLifted : "", lifts ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   }
   const parts = undoParts(c, now, lifts, reach);
@@ -133,7 +136,7 @@ function acceptLine(c: Case, name: string, gone: boolean, now: number, standing:
   let line = "";
   if (c.kind === "ban") line = PAGE.accept.ban;
   else if (c.kind === "kick") line = PAGE.accept.kick;
-  else if (c.kind === "timeout") line = PAGE.timeoutLifted;
+  else if (c.kind === "timeout") line = staffTimeout(c, now);
   else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > now ? PAGE.accept.timeoutToo : "", unbans(c, standing) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   else if (!c.by_id) {
     const parts = undoParts(c, now, unbans(c, standing));
@@ -149,7 +152,8 @@ function resultWords(fn: string, result: Result, permission: string): string {
   if (result.ok) return clean ? text : PAGE.done;
   switch (result.why) {
     case "staff": return PAGE.refusal.staff;
-    case "permission": return PAGE.refusal.permission(permission);
+    // The plain function's words name the permission it asked for (Ban Members to unban, Timeout Members to lift a timeout).
+    case "permission": return PAGE.refusal.permission(/\b(?:Ban|Kick|Timeout) Members\b/.exec(result.text)?.[0] ?? permission);
     case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
     case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning : PAGE.handled;
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
@@ -269,9 +273,12 @@ function statusTag(c: Case): Row {
   return c.status === "kept" ? { tag: PAGE.tag.kept, tone: "default" } : {};
 }
 
-/** Whether Accept shows: as Keep it does (`can_answer`), but not when accepting unbans and the viewer lacks Ban Members. answerAppeal checks again. */
+/**
+ * Whether Accept shows: as Keep it does (`can_answer`), but not when accepting unbans and the viewer lacks Ban Members,
+ * or lifts a timeout and they lack Timeout Members. answerAppeal checks again.
+ */
 async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, standing: ReadonlySet<number>): Promise<boolean> {
-  return can_answer && (!unbans(c, standing) || await view.may("ban"));
+  return can_answer && (!unbans(c, standing) || await view.may("ban")) && (c.kind !== "timeout" || await view.may("timeout"));
 }
 
 function appealLines(c: Case, name: string, appeal: Appeal, now: number, standing: ReadonlySet<number>) {
@@ -548,7 +555,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const can_right = removal && c.status === "open" && await view.staff();
   const undoable = ((removal || kind === "minorsHeld") && c.status === "open") || (kind === "staff" && c.status === "right");
   const reach = await undoReach(ctx, guild, [c]);
-  const can_undo = undoable && await view.staff() && (!reach.lifts(c) || await view.may("ban"));
+  const can_undo = undoable && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
   const can_answer = Boolean(appeal && !appeal.answer && !inTicket(appeal)) && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: await mayAccept(c, can_answer, view, reach.standing),

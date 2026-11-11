@@ -9,7 +9,7 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, ALERTS, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount, ok,
-  pastStrike, replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake, type Person, type Sent,
+  pastStrike, replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake, TIMED_OUT, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
 
 // ── The tool: the plain functions, reachable from an event with no press ──
@@ -367,6 +367,40 @@ test("undoCase on something the bot removed: only staff, only this server's; the
     pastStrike(rig, IDS.cy, 2, 900);
     assert.deepEqual((await plain(rig, "undoCase", { case: 900 })).answer, { ok: false, why: "nothing", text: "" });
     assert.equal(statusOf(rig, 900), "open");
+  } finally { rig.close(); }
+});
+
+// Security round one, ruling 3: lifting a timeout takes Timeout Members, as setting one does, and only the case's own
+// timeout is lifted (one changed since, by staff above them, stays).
+test("undoCase and answerAppeal on a staff timeout: Timeout Members is asked first; the timeout is lifted only while it is still the case's, and the member is told only what was done", { skip, timeout: 120_000 }, async () => {
+  const rig = await rigWith(await filesWithTool());
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" }));
+    ok(await rig.command("mod timeout", { member: IDS.cy, duration: "1h", reason: "loud" }));
+    const [bo, cy] = [IDS.bo, IDS.cy].map(user => cases(rig, user).find(c => c.kind === "timeout")!.case_id) as [number, number];
+    ok(await inDm(rig, `moderation:appeal:${IDS.guildA}:${cy}`, { user: CY, modal: "moderation-appeal", fields: { what: "I was quiet", why: "" } }));
+    const helper = helperIn(rig);
+    const NO_LIFT = { ok: false, why: "permission", text: "You need Discord's Timeout Members permission to lift a timeout from a card." };
+    const undo = await plain(rig, "undoCase", { case: bo }, helper);
+    assert.deepEqual(undo.answer, NO_LIFT);
+    const accept = await plain(rig, "answerAppeal", { case: cy, accept: true }, helper);
+    assert.deepEqual(accept.answer, NO_LIFT);
+    assert.deepEqual([...calls(undo.run, "timeout"), ...calls(accept.run, "timeout"), ...calls(accept.run, "dm")], []);
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy)], ["right", "right"]);
+    assert.equal(JSON.parse(rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", IDS.guildA, cy)[0]!.appeal).answer, undefined, "the appeal still waits");
+
+    // Someone above them made both timeouts a week long since: Undo and Accept leave them as they are.
+    for (const user of [IDS.bo, IDS.cy]) TIMED_OUT.set(user, Date.now() + 7 * DAY);
+    const kept = await plain(rig, "undoCase", { case: bo });
+    assert.deepEqual([kept.answer.ok, kept.answer.text], [true, "Undone. Their timeout changed since, so it stays."]);
+    const answered = await plain(rig, "answerAppeal", { case: cy, accept: true });
+    assert.equal(answered.answer.ok, true);
+    assert.deepEqual([...calls(kept.run, "timeout"), ...calls(answered.run, "timeout")], [], "no timeout lifted");
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy)], ["undone", "accepted"]);
+    const told = calls(answered.run, "dm").map(call => JSON.stringify(call.args[1])).join("\n");
+    assert.match(told, /accepted your appeal\./);
+    assert.doesNotMatch(told, /timeout is lifted/, "they aren't told it's lifted");
   } finally { rig.close(); }
 });
 
@@ -756,9 +790,12 @@ test("banRaiders and endRaid: only staff, only this server's raid; Ban takes the
   } finally { rig.close(); }
 });
 
-test("endRaid, it's not a raid: the holds and the raiders' timeouts are lifted; a raid card that is gone stops nothing", { skip, timeout: 120_000 }, async () => {
+test("endRaid, it's not a raid: it takes Timeout Members (a helper without it is refused and the raid stays on); the holds and the raiders' timeouts are lifted; a raid card that is gone stops nothing", { skip, timeout: 120_000 }, async () => {
   const { rig, raidId } = await raidByJoins(await filesWithTool());
   try {
+    const refused = await plain(rig, "endRaid", { raid: raidId, not: true }, helperIn(rig));
+    assert.deepEqual(refused.answer, { ok: false, why: "permission", text: "You need Discord's Timeout Members permission to lift timeouts from a card." });
+    assert.deepEqual([raidRow(rig).state, jobs(rig, "timeout")], ["on", []]);
     const cardId = raidRow(rig).card_id;
     assert.ok(cardId);
     rig.refusals.set(`edit:${cardId}`, "Unknown Message");

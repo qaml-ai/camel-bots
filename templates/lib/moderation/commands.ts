@@ -12,7 +12,7 @@ import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, unbans, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, timeoutStillOn, unbans, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
@@ -179,10 +179,14 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   // Unbanning (a ban, or the ban a strike's step made) takes the presser's own Ban Members, as the card's Ban does:
   // asked first, so nothing is half done.
   if (unbans(c, await standingBans(ctx, server.guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Lifting a timeout takes Timeout Members, as setting one does.
+  if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   if (!(await handle(ctx, server.guild, [c.case_id], ["right"], "undone", by.id))) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const who = { id: c.user_id, name: c.user_name };
   const reason = auditReason("Undone", by.name, c.case_id);
-  const refused = c.kind === "timeout" ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
+  // Only the case's own timeout is lifted: one changed since (by staff above them, say) is theirs to keep.
+  const lift = c.kind === "timeout" && (await timeoutStillOn(core, server, c));
+  const refused = lift ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
   // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again.
   if (refused && refused.why !== "gone") {
     await handle(ctx, server.guild, [c.case_id], ["undone"], "right", "");
@@ -193,7 +197,8 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   const lifted = await liftStepBan(ctx, core, server, c, by, "undone");
   const timeout = c.kind === "warn" && (await liftOwnTimeout(ctx, core, server, c, by));
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
-  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : "Their timeout is lifted."}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
+  const timedOut = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
+  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timedOut}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */

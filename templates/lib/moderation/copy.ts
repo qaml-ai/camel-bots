@@ -221,6 +221,7 @@ export const REPLY = {
   warned: (mention: string, n: number) => `Gave ${mention} a strike. They have ${n} now.`,
   stepRan: (n: number, length: string) => `That's ${plural(n, "strike")}, so they're timed out for ${length}.`,
   stillBanned: (why: string) => `They're still banned. ${why}`,
+  timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
   wait: "Discord asked the bot to wait.",
   timedOut: (mention: string, length: string) => `Timed out ${mention} for ${length}.`,
   lifted: (mention: string) => `Lifted ${mention}'s timeout.`,
@@ -381,6 +382,8 @@ export const PAGE = {
     timeout: "their timeout is lifted", ban: "their ban is lifted",
   },
   strikeOff: "The strike comes off.", timeoutLifted: "Their timeout is lifted.", banLifted: "Their ban is lifted.",
+  /** A staff timeout's Undo and Accept lift it only while it is the case's own. */
+  timeoutUnlessChanged: "Their timeout is lifted, unless it was changed since.", timeoutEnded: "Their timeout already ended, so nothing is lifted.",
   unbannedInvite: "They're unbanned. They need an invite to join again.",
   alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,
   alsoUndone: (n: number) => `This also undoes ${n === 1 ? "the other removal" : `the other ${n} removals`} made with it.`,
