@@ -57,8 +57,17 @@ export interface PageProblem {
 export type PageWarning = PageProblem;
 
 export type PageCompileResult =
-  | { ok: true; tree: PageTree; warnings: PageWarning[]; shownUsers: PageDataPath[]; sentValues: PageSentPath[]; methodFields: PageMethodField[]; methodArgs: PageMethodArg[] }
+  | { ok: true; tree: PageTree; warnings: PageWarning[]; shownUsers: PageDataPath[]; sentValues: PageSentPath[]; openerSends: PageOpenerSends[]; methodFields: PageMethodField[]; methodArgs: PageMethodArg[] }
   | { ok: false; problems: PageProblem[]; warnings: PageWarning[] };
+
+/** At most this many problems in one check, then the `more_problems` line. Across pages (`compilePages`) too. */
+export const MAX_PAGE_PROBLEMS = 20;
+/**
+ * Refusals one check may make, repeats of a reported problem included. Past it the check stops with the
+ * `more_problems` line, so no page can make one problem cost work without end.
+ */
+export const PAGE_REFUSAL_BUDGET = 200;
+export const MORE_PROBLEMS = "There are more problems. Fix these first.";
 
 /** A method's field declaration, with its source for checks across all of the bot's pages. Not stored in the tree. */
 export interface PageMethodField {
@@ -118,15 +127,89 @@ export function shownPageUserPaths(tree: PageTree): PageDataPath[] {
   return shown;
 }
 
-/** One refusal for a rewrite on this or another page. An explicit array index also meets an each-row `*`. */
-export function checkPageUserPaths(shown: readonly PageDataPath[], sent: readonly PageSentPath[],
-  fail: (sent: PageSentPath, message: string) => void, otherFile?: string): void {
-  for (const value of sent) {
-    if (!shown.some(user => user.name === value.name && user.path.length >= value.path.length
-      && value.path.every((key, index) => key === user.path[index]
-        || (key === "*" && typeof user.path[index] === "number")
-        || (typeof key === "number" && user.path[index] === "*")))) continue;
-    fail(value, `${value.value} is shown with format="user"${otherFile ? ` on ${otherFile}` : ""}, so the page gets "@name" in it, not the id, and this would send the name. Return the name in its own field and show that, or show the person with <Person name={row.name} avatar={row.avatar} />.`);
+/** A field shown with format="user", and its file when that is another page (the refusal names it). */
+export interface PageShownPath extends PageDataPath { file?: string }
+/** A Window's send of its row (`row.user_id` in a Button's args or in a fetch's), with where it is written. */
+export interface PageRowSent { path: PagePath; value: string; source: PageSentPath["source"] }
+/** A list that opens a Window, by the rows it reads (once per Window and rows), with what that Window sends of its row. */
+export interface PageOpenerSends extends PageDataPath { sent: readonly PageRowSent[] }
+/** What a page sends: its own values, and each Window's sends for the rows of every list that opens it. */
+export interface PageSends { sentValues: readonly PageSentPath[]; openerSends: readonly PageOpenerSends[] }
+
+/** Shown paths of one data name as a trie. `first` is the first shown path through the node, for the refusal's file. */
+interface ShownNode { readonly kids: Map<string | number, ShownNode>; readonly indexed: ShownNode[]; readonly first: number }
+
+/** The nodes a path reaches. A key meets itself, an explicit index meets an each-row `*`, and `*` meets any index. */
+function reach(from: readonly ShownNode[], path: PagePath): ShownNode[] {
+  let nodes = from;
+  for (const key of path) {
+    const next = new Set<ShownNode>();
+    for (const node of nodes) {
+      const same = node.kids.get(key);
+      if (same) next.add(same);
+      if (typeof key === "number") {
+        const each = node.kids.get("*");
+        if (each) next.add(each);
+      } else if (key === "*") for (const indexed of node.indexed) next.add(indexed);
+    }
+    if (!next.size) return [];
+    nodes = [...next];
+  }
+  return [...nodes];
+}
+
+/**
+ * One refusal per place that sends a field shown with format="user" on this or another page: the page gets "@name"
+ * there, not the id. A Window's sends are checked against the rows of each list that opens it without listing every
+ * pair, so the work follows the sizes of the page's lists, not their product.
+ */
+export function checkPageUserPaths(shown: readonly PageShownPath[], sends: PageSends, fail: (sent: PageSentPath, message: string) => void): void {
+  if (!shown.length) return;
+  const roots = new Map<string, ShownNode>();
+  shown.forEach((user, first) => {
+    let node: ShownNode = roots.get(user.name) ?? { kids: new Map(), indexed: [], first };
+    roots.set(user.name, node);
+    for (const key of user.path) {
+      let next: ShownNode | undefined = node.kids.get(key);
+      if (!next) {
+        next = { kids: new Map(), indexed: [], first };
+        node.kids.set(key, next);
+        if (typeof key === "number") node.indexed.push(next);
+      }
+      node = next;
+    }
+  });
+  // A place is refused once: the later sends written there are not checked.
+  const refused = new Set<number>();
+  const refuse = (sent: PageSentPath, reached: readonly ShownNode[]) => {
+    refused.add(sent.source.start);
+    let first = reached[0]!.first;
+    for (const node of reached) first = Math.min(first, node.first);
+    const file = shown[first]!.file;
+    fail(sent, `${sent.value} is shown with format="user"${file ? ` on ${file}` : ""}, so the page gets "@name" in it, not the id, and this would send the name. Return the name in its own field and show that, or show the person with <Person name={row.name} avatar={row.avatar} />.`);
+  };
+  for (const sent of sends.sentValues) {
+    const root = roots.get(sent.name);
+    if (!root || refused.has(sent.source.start)) continue;
+    const reached = reach([root], sent.path);
+    if (reached.length) refuse(sent, reached);
+  }
+  // Each Window's sends are walked once from each part of the trie its openers' rows reach. A send that a part
+  // reached before already refuses its place, so only the new parts are walked.
+  const walked = new Map<readonly PageRowSent[], Set<ShownNode>>();
+  for (const opener of sends.openerSends) {
+    const root = roots.get(opener.name);
+    if (!root) continue;
+    let seen = walked.get(opener.sent);
+    if (!seen) walked.set(opener.sent, seen = new Set());
+    const fresh = reach([root], [...opener.path, "*"]).filter(node => !seen.has(node));
+    if (!fresh.length) continue;
+    for (const node of fresh) seen.add(node);
+    for (const sent of opener.sent) {
+      if (refused.has(sent.source.start)) continue;
+      const reached = reach(fresh, sent.path);
+      if (reached.length) refuse({ name: opener.name, path: [...opener.path, "*", ...sent.path], value: sent.value, source: sent.source }, reached);
+    }
   }
 }
 
@@ -583,6 +666,11 @@ interface WindowScope {
   titles: PageNode[];
 }
 
+/** A field a Window reads, and each read of it (indexes into `WindowScope.reads`); `missing` once it is refused. */
+interface ReadGroup { path: PagePath; reads: number[]; missing?: { missing: string; fields: string[] } }
+/** A Window as checked against the lists that open them: the rows and schemas done, and its sends. */
+interface WindowRead { groups: ReadGroup[]; rows: Set<string>; schemas: Set<PageSchema>; sent: PageRowSent[] }
+
 interface RowScope {
   /** The template's parameter (usually `row`). */
   param: string;
@@ -598,20 +686,21 @@ interface RowScope {
 interface DataRef { index: number; path: PagePath }
 
 class PageFailure {
+  /** Where it was found. Its part and prop are worked out only for a problem not reported yet (`recordProblem`). */
+  readonly at: ts.Node | number;
   readonly start: number;
   readonly code: string;
   readonly message: string;
-  readonly part: string;
-  readonly prop?: string;
-  constructor(start: number, code: string, message: string, part: string, prop?: string) {
-    this.start = start; this.code = code; this.message = message; this.part = part; this.prop = prop;
+  constructor(at: ts.Node | number, start: number, code: string, message: string) {
+    this.at = at; this.start = start; this.code = code; this.message = message;
   }
 }
 
 /** A refused import already explains this use. A full report stops the walk, not the process. */
 class SkippedElement {}
 class ProblemLimit {}
-const MAX_PROBLEMS = 20;
+/** Fields an `unchecked_output` warning names at most. */
+const UNCHECKED_FIELDS = 5;
 
 /** JSX text as written, without the indentation of the lines around it; newlines are kept (Text keeps them). */
 function cleanText(raw: string): string {
@@ -738,8 +827,19 @@ class Compiler {
   private readonly methods: string[] = [];
   private readonly configKeys: string[] = [];
   private readonly warnings: PageWarning[] = [];
-  private readonly unchecked: Array<{ name: string; field: string; at: ts.Node; warningIndex: number }> = [];
+  /** Data read with no declared output, in the order first read: one warning each, naming its first fields. */
+  private readonly unchecked = new Map<string, { at: ts.Node; fields: Set<string>; warningIndex: number }>();
   private readonly warnedMemberRowData = new Set<string>();
+  /** Every refusal so far, repeats included, and the places (start and code) already reported. */
+  private refusals = 0;
+  private readonly reported = new Set<string>();
+  /** Parts read so far, to stop at the node limit while reading rather than after the whole source. */
+  private parts = 0;
+  /** `manifest.config`, and where each config key is in `configKeys` (checked, since a refused part shortens it). */
+  private readonly declaredConfig: ReadonlySet<string> | undefined;
+  private readonly configIndexes = new Map<string, number>();
+  /** Values sent outside Windows, by data name, path and place: each once. */
+  private readonly sentKeys = new Set<string>();
   /** The highest kit used. A page that uses nothing new compiles as before. */
   private usesKit = 1;
   /** Where each part was written, for a problem found only once the parts around it are read. */
@@ -754,23 +854,19 @@ class Compiler {
     this.file = file;
     this.context = context;
     this.path = path;
+    this.declaredConfig = context.config ? new Set(context.config) : undefined;
   }
 
   readonly sentValues: PageSentPath[] = [];
+  readonly openerSends: PageOpenerSends[] = [];
   readonly methodFields: PageMethodField[] = [];
   readonly methodArgs: PageMethodArg[] = [];
   shownUsers: PageDataPath[] = [];
 
   get treeWarnings(): PageWarning[] {
-    const items = new Map<string, { at: ts.Node; fields: Set<string>; warningIndex: number }>();
-    for (const read of this.unchecked) {
-      let item = items.get(read.name);
-      if (!item) { item = { at: read.at, fields: new Set(), warningIndex: read.warningIndex }; items.set(read.name, item); }
-      if (read.field && item.fields.size < 5) item.fields.add(read.field);
-    }
     const warnings = [...this.warnings];
     let inserted = 0;
-    for (const [name, { at, fields, warningIndex }] of items) {
+    for (const [name, { at, fields, warningIndex }] of this.unchecked) {
       const names = [...fields].map(show).join(", ");
       const subject = fields.size === 1 ? `${names} isn't checked` : fields.size ? `${names} aren't checked` : "Its fields aren't checked";
       warnings.splice(warningIndex + inserted++, 0, { path: this.path, ...position(this.file, at.getStart(this.file)), code: "unchecked_output", ...problemPart(this.file, at),
@@ -788,15 +884,24 @@ class Compiler {
     }
   }
 
+  /**
+   * A problem is reported once per place (start and code), and only a new one costs the walk to its part. Every
+   * refusal counts toward PAGE_REFUSAL_BUDGET, repeats too: past it, or past MAX_PAGE_PROBLEMS, the check stops.
+   */
   recordProblem(error: PageFailure): void {
-    const at = position(this.file, error.start);
-    if (this.problems.some(problem => problem.code === error.code && problem.line === at.line && problem.column === at.column)) return;
-    if (this.problems.length === MAX_PROBLEMS) {
-      this.problems.push({ path: this.path, ...position(this.file, error.start), code: "more_problems", part: "Page", message: "There are more problems. Fix these first." });
-      throw new ProblemLimit();
-    }
-    this.problems.push({ path: this.path, ...position(this.file, error.start), code: error.code, part: error.part,
-      ...(error.prop ? { prop: error.prop } : {}), message: error.message });
+    if (++this.refusals > PAGE_REFUSAL_BUDGET) this.stop(error.start);
+    const start = Math.max(0, Math.min(error.start, this.file.text.length));
+    const key = `${start}\u0000${error.code}`;
+    if (this.reported.has(key)) return;
+    if (this.problems.length >= MAX_PAGE_PROBLEMS) this.stop(start);
+    this.reported.add(key);
+    const { part, prop } = problemPart(this.file, error.at);
+    this.problems.push({ path: this.path, ...position(this.file, start), code: error.code, part, ...(prop ? { prop } : {}), message: error.message });
+  }
+
+  private stop(start: number): never {
+    this.problems.push({ path: this.path, ...position(this.file, start), code: "more_problems", part: "Page", message: MORE_PROBLEMS });
+    throw new ProblemLimit();
   }
 
   compile(): PageTree | undefined {
@@ -833,7 +938,7 @@ class Compiler {
       data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
     };
     this.shownUsers = shownPageUserPaths(tree);
-    checkPageUserPaths(this.shownUsers, this.sentValues, (sent, message) => this.attempt(() => this.fail(sent.source.start, "user_name_sent", message)));
+    checkPageUserPaths(this.shownUsers, this, (sent, message) => this.attempt(() => this.fail(sent.source.start, "user_name_sent", message)));
     this.attempt(() => this.checkLimits(tree, page));
     return tree;
   }
@@ -890,8 +995,7 @@ class Compiler {
   }
 
   private fail(node: ts.Node | number, code: string, message: string): never {
-    const at = problemPart(this.file, node);
-    throw new PageFailure(typeof node === "number" ? node : node.getStart(this.file), code, message, at.part, at.prop);
+    throw new PageFailure(node, typeof node === "number" ? node : node.getStart(this.file), code, message);
   }
 
   private warn(node: ts.Node, code: string, message: string): void {
@@ -977,6 +1081,12 @@ class Compiler {
   }
 
   private readElementBody(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number, method?: string): PageNode {
+    // Past the node limit the page is refused, and the rest of it is not read: the checks after the walk grow with it.
+    if (++this.parts > PAGE_LIMITS.nodes) {
+      const nodes = componentsIn(this.file);
+      this.recordProblem(new PageFailure(0, 0, "nodes_limit", `the page has ${nodes} components (at most ${PAGE_LIMITS.nodes}). Split it into more pages (ui/<id>.tsx). For example, move a Section to ui/details.tsx.`));
+      throw new ProblemLimit();
+    }
     const fetchStart = this.data.length;
     const opening = ts.isJsxElement(element) ? element.openingElement : element;
     if (depth >= PAGE_LIMITS.depth) this.fail(opening, "component_depth", `the page nests more than ${PAGE_LIMITS.depth} components deep. Put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
@@ -1181,6 +1291,7 @@ class Compiler {
    */
   private checkWindows(): void {
     const ids = [...this.windows.keys()];
+    const read = new Map<WindowScope, WindowRead>();
     for (const opener of this.openers) {
       if (this.refusedWindows.has(opener.id)) continue;
       this.attempt(() => {
@@ -1193,15 +1304,33 @@ class Compiler {
             : `opens="${opener.id}" names no Window: this page has none. Write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`);
         }
         found.opened = true;
-        for (const read of found.scope.reads) {
-          if (opener.of) this.noteUnchecked(opener.of.index, [...opener.of.path, "*", ...read.path], read.node);
-          const problem = missingField(opener.schema, read.path);
-          if (!problem) continue;
-          const fields = problem.fields.length ? problem.fields.join(", ") : "none";
-          this.attempt(() => this.fail(read.node, "window_field", `the Window "${opener.id}" reads ${read.param}.${read.path.join(".")}, and the rows of bot.data("${opener.data}"), which opens it, have no "${problem.missing}" (fields ${fields}). Add it to that data's rows, or fetch it in the Window with bot.data. For example, return a name field and show <Text>{row.name}</Text>.`));
+        let window = read.get(found.scope);
+        if (!window) read.set(found.scope, window = this.windowRead(found.scope));
+        // Lists of the same rows note and send the same, and rows of one schema miss the same fields: each is done once,
+        // and a field the Window reads is checked once per schema, never again once it is refused.
+        const rows = opener.of ? JSON.stringify([this.meta[opener.of.index]!.name, opener.of.path]) : undefined;
+        if (opener.of && rows !== undefined && !window.rows.has(rows)) {
+          window.rows.add(rows);
+          for (const group of window.groups) {
+            if (!this.noteUnchecked(opener.of.index, [...opener.of.path, "*", ...group.path], found.scope.reads[group.reads[0]!]!.node)) break;
+          }
+          if (window.sent.length) this.openerSends.push({ name: this.meta[opener.of.index]!.name, path: opener.of.path, sent: window.sent });
         }
-        if (opener.of) for (const sent of found.scope.sent) {
-          this.recordDataSend(opener.of.index, [...opener.of.path, "*", ...sent.path], sent.node, this.rowValue(sent.path));
+        if (!opener.schema || window.schemas.has(opener.schema)) return;
+        window.schemas.add(opener.schema);
+        const missing: Array<{ index: number; group: ReadGroup }> = [];
+        for (const group of window.groups) {
+          if (group.missing) continue;
+          const problem = missingField(opener.schema, group.path);
+          if (!problem) continue;
+          group.missing = problem;
+          for (const index of group.reads) missing.push({ index, group });
+        }
+        missing.sort((a, b) => a.index - b.index);
+        for (const { index, group } of missing) {
+          const { param, path, node } = found.scope.reads[index]!;
+          const { missing: field, fields } = group.missing!;
+          this.attempt(() => this.fail(node, "window_field", `the Window "${opener.id}" reads ${param}.${path.join(".")}, and the rows of bot.data("${opener.data}"), which opens it, have no "${field}" (fields ${fields.length ? fields.join(", ") : "none"}). Add it to that data's rows, or fetch it in the Window with bot.data. For example, return a name field and show <Text>{row.name}</Text>.`));
         }
       });
     }
@@ -1210,13 +1339,39 @@ class Compiler {
     }
   }
 
+  /** A Window's reads grouped by field (in the order first read), and its sends, each once by path and place. */
+  private windowRead(scope: WindowScope): WindowRead {
+    const groups = new Map<string, ReadGroup>();
+    scope.reads.forEach(({ path }, index) => {
+      const key = JSON.stringify(path);
+      let group = groups.get(key);
+      if (!group) groups.set(key, group = { path, reads: [] });
+      group.reads.push(index);
+    });
+    const sent: PageRowSent[] = [];
+    const places = new Set<string>();
+    for (const { path, node } of scope.sent) {
+      const start = node.getStart(this.file);
+      const key = JSON.stringify([start, path]);
+      if (places.has(key)) continue;
+      places.add(key);
+      sent.push({ path, value: this.rowValue(path), source: { path: this.path, ...position(this.file, start), start } });
+    }
+    return { groups: [...groups.values()], rows: new Set(), schemas: new Set(), sent };
+  }
+
   private rowValue(path: PagePath): string {
     return `row${path.map(key => typeof key === "number" ? `[${key}]` : `.${key}`).join("")}`;
   }
 
   private recordDataSend(index: number, path: PagePath, node: ts.Node, value: string): void {
     const start = node.getStart(this.file);
-    this.sentValues.push({ name: this.meta[index]!.name, path, value, source: { path: this.path, ...position(this.file, start), start } });
+    const name = this.meta[index]!.name;
+    // A failed part's sends are taken back from the list but stay here: no later part sends from its place.
+    const key = JSON.stringify([name, start, path]);
+    if (this.sentKeys.has(key)) return;
+    this.sentKeys.add(key);
+    this.sentValues.push({ name, path, value, source: { path: this.path, ...position(this.file, start), start } });
   }
 
   private recordSend(value: PageValue, node: ts.Node, rows: readonly RowScope[]): void {
@@ -1854,10 +2009,15 @@ class Compiler {
   }
 
   private configKey(key: string, node: ts.Node): string {
-    if (this.context.config && !this.context.config.includes(key)) {
+    if (this.context.config && !this.declaredConfig!.has(key)) {
       this.fail(node, "unknown_config", `config.${key} isn't in manifest.config (have ${this.context.config.length ? this.context.config.join(", ") : "none"}). Add it to the manifest or use one of those. For example, declare welcomeChannel and read config.welcomeChannel.`);
     }
-    if (!this.configKeys.includes(key)) this.configKeys.push(key);
+    // A refused part takes its keys back from the list, so an index is good only while the list still has the key there.
+    const index = this.configIndexes.get(key);
+    if (index === undefined || this.configKeys[index] !== key) {
+      this.configIndexes.set(key, this.configKeys.length);
+      this.configKeys.push(key);
+    }
     return key;
   }
 
@@ -1942,9 +2102,20 @@ class Compiler {
     return schemaOf(at.items);
   }
 
-  private noteUnchecked(index: number, path: PagePath, at: ts.Node): void {
+  /**
+   * A read of declared data with no output: its warning is placed and pointed at its first read and names the first
+   * five fields read. False when a further read would add nothing to it.
+   */
+  private noteUnchecked(index: number, path: PagePath, at: ts.Node): boolean {
     const meta = this.meta[index]!;
-    if (this.context.data && Object.hasOwn(this.context.data, meta.name) && !meta.output) this.unchecked.push({ name: meta.name, field: path.join("."), at, warningIndex: this.warnings.length });
+    if (!this.context.data || !Object.hasOwn(this.context.data, meta.name) || meta.output) return false;
+    let item = this.unchecked.get(meta.name);
+    if (!item) this.unchecked.set(meta.name, item = { at, fields: new Set(), warningIndex: this.warnings.length });
+    if (item.fields.size < UNCHECKED_FIELDS) {
+      const field = path.join(".");
+      if (field) item.fields.add(field);
+    }
+    return item.fields.size < UNCHECKED_FIELDS;
   }
 
   private checkDataPath(index: number, path: PagePath, node: ts.Node): void {
@@ -2009,9 +2180,8 @@ class Compiler {
     return prop && !("args" in prop) && "data" in prop ? this.meta[prop.data]!.name : "";
   }
 
+  /** The node limit is checked while the page is read (`readElementBody`): a tree has no part the walk did not read. */
   private checkLimits(tree: PageTree, root: PageNode): void {
-    const nodes = countNodes(root);
-    if (nodes > PAGE_LIMITS.nodes) this.fail(0, "nodes_limit", `the page has ${nodes} components (at most ${PAGE_LIMITS.nodes}). Split it into more pages (ui/<id>.tsx). For example, move a Section to ui/details.tsx.`);
     const depth = depthOf(root);
     if (depth > PAGE_LIMITS.depth) this.fail(0, "component_depth", `the page nests ${depth} components deep (at most ${PAGE_LIMITS.depth}). Put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
     const bytes = new TextEncoder().encode(JSON.stringify(tree)).length;
@@ -2050,10 +2220,15 @@ function readsData(node: PageNode): boolean {
   return values.some(value => "data" in value);
 }
 
-function countNodes(node: PageNode): number {
-  let count = 1;
-  for (const child of node.c ?? []) if ("t" in child) count += countNodes(child);
-  if (node.row) count += countNodes(node.row);
+/** The components written in a page's source. A page with no other problem has exactly these in its tree. */
+function componentsIn(file: ts.SourceFile): number {
+  let count = 0;
+  const stack: ts.Node[] = [file];
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node)) count++;
+    ts.forEachChild(node, child => { stack.push(child); });
+  }
   return count;
 }
 
@@ -2065,7 +2240,9 @@ function depthOf(node: PageNode): number {
 }
 
 /**
- * Compile one page: `ui/<id>.tsx`'s source to its tree, or up to 20 independent problems and a final overflow marker. `context` is what `bot.ts`
+ * Compile one page: `ui/<id>.tsx`'s source to its tree, or up to 20 independent problems and a final overflow marker. The
+ * work is bounded by the source: a check makes at most PAGE_REFUSAL_BUDGET refusals and reads at most PAGE_LIMITS.nodes
+ * parts. `context` is what `bot.ts`
  * declares (the config keys and the described `ui` export); without it, names and fields can only be checked for
  * shape, not against the bot.
  */
@@ -2095,7 +2272,7 @@ export function compilePage(path: string, source: string, context: PageContext =
   try {
     const tree = compiler.compile();
     if (compiler.problems.length || !tree) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
-    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, methodFields: compiler.methodFields, methodArgs: compiler.methodArgs };
+    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, openerSends: compiler.openerSends, methodFields: compiler.methodFields, methodArgs: compiler.methodArgs };
   } catch (error) {
     if (error instanceof ProblemLimit) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
     if (error instanceof RangeError) return { ok: false, problems: [{ path, line: 1, column: 1, code: "page_complexity", part: "Page", message: TOO_COMPLEX }], warnings: compiler.treeWarnings };

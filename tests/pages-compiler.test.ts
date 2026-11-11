@@ -1929,6 +1929,110 @@ test("a page reports 20 problems and one final marker only when there are more",
   }
 });
 
+/** A compile's problem codes and how long it took. */
+function timedCodes(source: string, context: PageContext = {}): { codes: string[]; ms: number } {
+  const start = performance.now();
+  const result = compilePage("ui/index.tsx", source, context);
+  const ms = performance.now() - start;
+  return { codes: result.ok ? [] : result.problems.map(item => item.code), ms };
+}
+const count = (codes: readonly string[], code: string) => codes.filter(item => item === code).length;
+const range = (length: number) => Array.from({ length }, (_, index) => index);
+const rowsOf = (fields: readonly string[]) => ({ type: "array", items: { type: "object", properties: Object.fromEntries(fields.map(field => [field, {}])) } });
+
+test("a crafted page can't hold the check: repeats count, and each read and send is checked once (security B2, finding 1)", () => {
+  const userColumn = (of = 'bot.data("a")', key = "uid") => `<Table of={${of}} columns={[{ key: "${key}", label: "U", format: "user" }]} />`;
+  const opener = (of = 'bot.data("a")', id = "w") => `<Table of={${of}} columns={[{ key: "name", label: "N" }]} opens="${id}" />`;
+  const button = (args: string) => `<Button action={bot.method("m")} label="Go" args={{ ${args} }} />`;
+  const window = (inside: string, id = "w") => `<Window id="${id}" title="W">{(row) => <Section>${inside}</Section>}</Window>`;
+  const cases: Array<{ name: string; source: string; context?: PageContext; check: (codes: string[]) => void }> = [
+    {
+      // The review's page: 700 Lists open one Window whose Button sends a shown user field 700 times. It took 35 s.
+      name: "review", source: page(`${range(700).map(() => '<List of={bot.data("a")} opens="w">{(r) => <Text>x</Text>}</List>').join("\n")}
+${userColumn()}\n${window(button(range(700).map(index => `a${index}: row.uid`).join(", ")))}`),
+      check: codes => assert.deepEqual(codes, ["nodes_limit"]),
+    },
+    {
+      // The same under the node limit: Tables open the Window. The send is one place, refused once.
+      name: "review under the node limit", source: page(`${range(590).map(() => opener()).join("\n")}\n${userColumn()}
+${window(button(range(700).map(index => `a${index}: row.uid`).join(", ")))}`),
+      check: codes => assert.equal(count(codes, "user_name_sent"), 1),
+    },
+    {
+      // Openers with rows of their own, each shown as a user on another field; 1,300 sends that match none, then one that does.
+      name: "many openers", source: page(`${range(240).map(index => opener(`bot.data("a").p${index}`)).join("\n")}
+${range(240).map(index => userColumn(`bot.data("a").p${index}`)).join("\n")}
+${window(`${button(range(1300).map(index => `v${index}: row.v${index}`).join(", "))}${button("uid: row.uid")}`)}`),
+      check: codes => assert.equal(count(codes, "user_name_sent"), 1),
+    },
+    {
+      // Eight Windows, 40 openers each; each Window's last opener has its rows' uid shown, so each Window's one send of it is refused.
+      name: "many Windows", source: page(`${range(8).map(id => range(40).map(index => opener(`bot.data("a").w${id}r${index}`, `w${id}`)).join("\n")).join("\n")}
+${range(8).map(id => userColumn(`bot.data("a").w${id}r39`)).join("\n")}
+${range(8).map(id => window(`${button(range(150).map(index => `s${index}: row.s${index}`).join(", "))}${button("uid: row.uid")}`, `w${id}`)).join("\n")}`),
+      check: codes => assert.equal(count(codes, "user_name_sent"), 8),
+    },
+    {
+      // Bad props and reads a 2,000-field output lacks, on every part the node limit allows.
+      name: "many bad props", source: page(range(590).map(index => index % 2 ? "<Text bad={1}>a</Text>" : '<Text>{bot.data("a").zz}</Text>').join("\n")),
+      context: { data: { a: { output: { type: "object", properties: Object.fromEntries(range(2000).map(index => [`f${index}`, {}])) } } } },
+      check: codes => { assert.equal(codes.length, 21); assert.equal(codes.at(-1), "more_problems"); },
+    },
+    {
+      // The review's window_field shape: 19 reads the rows lack, for each of 580 openers, with a 1,000-field schema.
+      name: "deep repeats", source: page(`${range(580).map(() => opener()).join("\n")}\n<Window id="w" title="W">{(row) => <Text>${range(19).map(index => `{row.m${index}}`).join("")}</Text>}</Window>`),
+      context: { data: { a: { output: rowsOf(["name", ...range(999).map(index => `f${index}`)]) } } },
+      check: codes => assert.equal(count(codes, "window_field"), 19),
+    },
+    {
+      // 3,000 missing reads for 400 openers: the first opener fills the report.
+      name: "deeper repeats", source: page(`${range(400).map(() => opener()).join("\n")}\n<Window id="w" title="W">{(row) => <Text>${range(3000).map(index => `{row.m${index}}`).join("")}</Text>}</Window>`),
+      context: { data: { a: { output: rowsOf(["name"]) } } },
+      check: codes => assert.deepEqual(codes, [...range(20).map(() => "window_field"), "more_problems"]),
+    },
+    {
+      // 400 openers with schemas of their own, and 2,000 reads every one of them has.
+      name: "many schemas", source: page(`${range(400).map(index => opener(`bot.data("a").p${index}`)).join("\n")}\n<Window id="w" title="W">{(row) => <Text>${range(2000).map(index => `{row.l[${index}]}`).join("")}</Text>}</Window>`),
+      context: { data: { a: { output: { type: "object", properties: Object.fromEntries(range(400).map(index => [`p${index}`, rowsOf(["name", "l"])])) } } } },
+      check: codes => assert.equal(count(codes, "window_field"), 0),
+    },
+    {
+      // 1,500 data values sent outside a Window against 300 shown users, then one of them.
+      name: "many sends", source: page(`${range(300).map(index => `<Stat label="U" value={bot.data("a").u${index}} format="user" />`).join("\n")}
+${button(range(1500).map(index => `a${index}: bot.data("a").x${index}`).join(", "))}${button('u: bot.data("a").u7')}`),
+      check: codes => assert.equal(count(codes, "user_name_sent"), 1),
+    },
+  ];
+  for (const { name, source, context, check } of cases) {
+    assert.ok(source.length <= PAGE_LIMITS.sourceBytes, `${name}: ${source.length} bytes`);
+    const { codes, ms } = timedCodes(source, context);
+    check(codes);
+    assert.ok(ms < 1000, `${name} took ${Math.round(ms)} ms`);
+  }
+});
+
+test("an ordinary page still reports every problem at once, across openers, Windows and sends", () => {
+  const found = problems(page(`<Table of={bot.data("people")} columns={[{ key: "user_id", label: "Member", format: "user" }]} />
+<List of={bot.data("people")} opens="member">{(row) => <Text>{row.name}</Text>}</List>
+<List of={bot.data("staff")} opens="member">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="member" title="Member">{(row) => <Section><Text>{row.nick}</Text><Text>{row.rank}</Text>
+<Button action={bot.method("kick")} label="Kick" args={{ member: row.user_id }} />
+<Button action={bot.method("ban")} label="Ban" args={{ member: row.user_id, again: row.user_id }} />
+</Section>}</Window>
+<Text unknown>Words</Text>`), { data: { people: { output: rowsOf(["name", "user_id", "nick"]) }, staff: { output: rowsOf(["name", "user_id", "rank"]) } } });
+  assert.deepEqual(found.map(({ code, line }) => [code, line]), [
+    ["unknown_prop", 12], ["window_field", 8], ["window_field", 8], ["user_name_sent", 9], ["user_name_sent", 10],
+  ]);
+  assert.match(found[1]!.message, /reads row\.rank, and the rows of bot\.data\("people"\)/);
+  assert.match(found[2]!.message, /reads row\.nick, and the rows of bot\.data\("staff"\)/);
+});
+
+test("a page over the node limit stops there and counts every component written", () => {
+  const found = problems(page(`<Text unknown>Words</Text>${"<Text>a</Text>".repeat(PAGE_LIMITS.nodes + 50)}<Text unknown>Words</Text>`));
+  assert.deepEqual(found.map(item => item.code), ["unknown_prop", "nodes_limit"]);
+  assert.match(found[1]!.message, /^the page has 653 components \(at most 600\)/);
+});
+
 test("round 2 names suggest working parts at both the import and the use site", () => {
   const names: Record<string, string> = {
     Grid: 'columns={2}', Card: 'columns={3}', Alert: 'tone="warning"', Callout: 'tone="warning"', Notice: 'tone="warning"',
