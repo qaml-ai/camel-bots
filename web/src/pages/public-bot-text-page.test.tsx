@@ -54,7 +54,7 @@ it("shows the ready-made Privacy Policy from the facts, with our own policy's ad
   const html = renderToStaticMarkup(<PublicBotTextPage code="demo" kind="privacy" />);
   expect(html).toContain('<a href="/b/demo/privacy" class="ab-doc-tab ab-focus" aria-current="page">Privacy</a>');
   expect(html).toContain("<h2>What mochi sees</h2>");
-  expect(html).toContain("It can read older messages in channels it works in.");
+  expect(html).toContain("It can read past messages in the channels it works in.");
   expect(html).not.toContain("It can receive DMs you send it.");
   expect(html).toContain("Each server&#x27;s data is kept apart.");
   expect(html).toContain("If you add mochi to a server, its maker");

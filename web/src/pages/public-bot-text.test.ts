@@ -102,7 +102,7 @@ describe("an owner's text", () => {
     expect(kept.at(-1)).toBe(lines.slice(PUBLIC_TEXT_BREAKS).join(" "));
     // A list's lines count too.
     const items = ownerBlocks(Array.from({ length: PUBLIC_TEXT_BREAKS + 50 }, () => "- x").join("\n"));
-    expect(items).toEqual([{ kind: "list", items: [...Array.from({ length: PUBLIC_TEXT_BREAKS }, () => "x"), Array.from({ length: 51 }, () => "x").join(" - ")] }]);
+    expect(items).toEqual([{ kind: "list", items: [...Array.from({ length: PUBLIC_TEXT_BREAKS }, () => "x"), Array.from({ length: 50 }, () => "x").join(" - ")] }]);
   });
 });
 
