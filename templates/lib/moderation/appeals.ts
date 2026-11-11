@@ -138,15 +138,14 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (!c || !appeal) return refuse("gone", "That appeal is gone.");
   if (appeal.answer) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const note = formText(words, 500);
-  if (accept) {
-    const theirs = await mayTakeBack(core, guild, by.id, c.user_id, "accept appeals of");
-    if (theirs) return theirs;
-  }
   // Unbanning (a ban, or the ban a strike's step made) takes the answerer's own Ban Members, as the card's Ban does:
   // asked first, so nothing is half done and the appeal isn't used up.
   if (accept && unbans(c, await standingBans(ctx, guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
+  // Then who it is about: never their own case, and only below them (as giving it was).
+  const theirs = accept ? await mayTakeBack(core, guild, by.id, c.user_id, "accept appeals of") : null;
+  if (theirs) return theirs;
   // Whether its timeout is still theirs is read before anything changes: unread, the appeal waits (none lifted blind).
   const now = accept && c.kind !== "ban" && c.kind !== "kick" && timedOut(c) ? await timeoutNow(core, guild, c.user_id) : {};
   if (!now) return refuse("discord", REPLY.noAnswer);

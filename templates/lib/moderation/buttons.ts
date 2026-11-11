@@ -183,14 +183,15 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   const c = await getCase(ctx, guild, caseId);
   if (!c) return refuse("gone", GONE);
   const kind = kindOf(c);
-  if (kind !== "staff" && kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
-  const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
-  if (theirs) return theirs;
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
+  if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
   const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
   const standing = await standingBans(ctx, guild, reach);
   if (reach.some(one => unbans(one, standing)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Then who it is about: never their own case, and only below them (as for every take-back).
+  const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
+  if (theirs) return theirs;
   // Whether a timeout the bot set is still theirs is read first too: unread, nothing is done (none lifted blind).
   const timeout = reach.some(timedOut) ? await timeoutNow(core, guild, c.user_id) : {};
   if (!timeout) return refuse("discord", REPLY.noAnswer);

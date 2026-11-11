@@ -182,6 +182,9 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   if (unbans(c, await standingBans(ctx, server.guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   // Lifting a timeout takes Timeout Members, as setting one does.
   if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
+  // Then who it is about: never their own case, and only below them (as giving it was).
+  const theirs = await mayTakeBack(core, server.guild, by.id, c.user_id, "undo cases of");
+  if (theirs) return theirs;
   // Whether its timeout (a staff timeout, or a warn's step) is still theirs is read before anything changes: unread, no.
   const now = (c.kind === "timeout" || c.kind === "warn") && timedOut(c) ? await timeoutNow(core, server.guild, c.user_id) : {};
   if (!now) return refuse("discord", REPLY.noAnswer);
