@@ -15,7 +15,8 @@ import { DateField, DateTimeField, DurationField } from "./field-date";
 import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
-import { textParts } from "./message";
+import { Spoiler } from "./markdown-view";
+import { isHidden, textParts } from "./message";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -651,7 +652,9 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       const format = typeof p.format === "string" ? p.format as PageFormat : undefined;
       const tone = p.tone === "success" || p.tone === "warning" || p.tone === "danger" ? p.tone : undefined;
       // Each value in a box of its own direction, so it cannot reorder the page's words around it.
-      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{textParts(kid.c, here, format, locale)}</p>;
+      const words = textParts(kid.c, here, format, locale);
+      // Kit 3: `<Text spoiler>` keeps its words hidden until pressed here too.
+      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{isHidden(kid) ? <Spoiler>{words}</Spoiler> : words}</p>;
     })}
     {people.filter(shows).map((kid, index) => {
       const state = partState(kid, states);

@@ -145,3 +145,47 @@ describe("blocks", () => {
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
+
+describe("a bot's data can't hold the page (security review B, finding 1)", () => {
+  /** Shapes that made the old regexes backtrack for minutes, and others of the kind, at 6,000 characters and at ten times that. */
+  const worst: Array<[string, (n: number) => string]> = [
+    ["a heading's trailing spaces", n => `# a${" ".repeat(n - 4)}x`],
+    ["backticks", n => "`".repeat(n)],
+    ["backtick runs of every length", n => Array.from({ length: Math.floor(Math.sqrt(2 * n)) }, (_, i) => `${"`".repeat(i + 1)}a`).join("")],
+    ["open then closed brackets", n => `${"[".repeat(n / 2)}${"]".repeat(n / 2)}`],
+    ["links that never close", n => "[a](".repeat(n / 4)],
+    ["code fences of newlines", n => `\`\`\`a${"\n".repeat(n)}`],
+    ["stars and spaces", n => `*a${" ".repeat(n)}b`],
+    ["star pairs", n => "*a **".repeat(n / 5)],
+    ["underscores", n => "_a ".repeat(n / 3)],
+    ["angle brackets", n => "<https://a".repeat(n / 10)],
+    ["pipes", n => "|".repeat(n)],
+    ["quote marks", n => "> ".repeat(n / 2)],
+    ["list marks", n => "- ".repeat(n / 2)],
+  ];
+  for (const [what, make] of worst) {
+    it(`reads ${what} in well under 50 ms at 6,000 characters, and fast at ten times that`, () => {
+      parseMarkdown(make(600));
+      let started = performance.now();
+      parseMarkdown(make(6000));
+      expect(performance.now() - started).toBeLessThan(50);
+      started = performance.now();
+      parseMarkdown(make(60_000));
+      expect(performance.now() - started).toBeLessThan(250);
+    });
+  }
+  it("reads no more than 6,000 characters of one string", () => {
+    const words = parseInline("a".repeat(20_000));
+    expect(words).toEqual([t("a".repeat(6000))]);
+  });
+  it("still reads code spans, links and headings the same", () => {
+    expect(parseInline("``a`b`` and `c`")).toEqual([{ k: "code", v: "a`b" }, t(" and "), { k: "code", v: "c" }]);
+    expect(parseInline("[a [b] c](https://x.example/(y))")).toEqual([{ k: "link", url: "https://x.example/(y)", c: [t("a [b] c")] }]);
+    expect(parseInline("[a](https://x.example \"Title\")")).toEqual([{ k: "link", url: "https://x.example", c: [t("a")] }]);
+    expect(parseInline("[a](https://x.example")).toEqual([t("[a]("), { k: "link", url: "https://x.example", c: [t("https://x.example")] }]);
+    expect(parseMarkdown("## Title ##   ")).toEqual([{ k: "h", level: 2, c: [t("Title")] }]);
+    expect(parseMarkdown("# C#")).toEqual([{ k: "h", level: 1, c: [t("C")] }]);
+    // An empty code block is no block (as in Discord); its backticks then read as inline code around the line breaks.
+    expect(parseMarkdown("```\n\n```")).toEqual([p({ k: "code", v: "\n\n" })]);
+  });
+});

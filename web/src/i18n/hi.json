@@ -1898,6 +1898,7 @@
   "{value1}, fixing it…": "{value1}, ठीक कर रहे हैं…",
   "Today at {value1}": "आज {value1} बजे",
   "Yesterday at {value1}": "कल {value1} बजे",
+  "Tomorrow at {value1}": "अगले दिन {value1} बजे",
   "the call dropped ({value1})": "कॉल कट गई ({value1})",
   "Listening failed ({value1}).": "सुनने में विफलता ({value1})।",
   "Couldn't hand {value1} to its worker": "{value1} को उसके worker तक नहीं पहुँचा सके",

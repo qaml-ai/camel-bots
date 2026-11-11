@@ -55,11 +55,8 @@ const R = {
   time: sticky(String.raw`<t:(-?\d{1,13})(?::([tTdDfFR]))?>`),
   autolink: sticky(String.raw`<(https?:\/\/[^\s>]+)>`),
   url: sticky(String.raw`https?:\/\/[^\s<]+[^<.,:;"')\]\s]`),
-  // simple-markdown's link: [words](address "title"), the address in <> or not.
-  link: sticky(String.raw`\[((?:\[[^\]]*\]|[^\[\]]|\](?=[^\[]*\]))*)\]\(\s*<?((?:\([^)]*\)|[^\s\\]|\\.)*?)>?(?:\s+['"][\s\S]*?['"])?\s*\)`),
   everyone: sticky("@everyone"),
   here: sticky("@here"),
-  code: sticky(String.raw`(\`+)([\s\S]*?[^\`])\1(?!\`)`),
   spoiler: sticky(String.raw`\|\|([\s\S]+?)\|\|`),
   strong: sticky(String.raw`\*\*((?:\\[\s\S]|[^\\])+?)\*\*(?!\*)`),
   emStar: sticky(String.raw`\*(?=\S)((?:\*\*|\\[\s\S]|\s+(?:\\[\s\S]|[^\s*\\]|\*\*)|[^\s*\\])+?)\*(?!\*)`),
@@ -83,12 +80,80 @@ const timeOf = (seconds: string): number | null => {
 /** Where an inline rule can start: everything else is words. */
 const STARTS = new Set(["\\", "<", "h", "[", "@", "`", "|", "*", "_", "~"]);
 
+/*
+ * Code spans, links and headings are found by scanning, not by a regex tried again at each place: those regexes
+ * backtrack, and a bot's data (6000 backticks, 3000 "[" then 3000 "]") could hold a stranger's tab for minutes.
+ * Every scan here is bounded, so a message of any shape is read in about linear time (markdown.test.ts times them).
+ */
+
+/** The most a masked link's words and its address may run to before the `[` is read as words. */
+const LINK_WORDS = 512, LINK_ADDRESS = 2048;
+
+/** Where the next run of exactly `length` backticks starts, from `from`; -1 if there is none. */
+function backtickRun(text: string, from: number, length: number): number {
+  for (let at = text.indexOf("`", from); at !== -1; at = text.indexOf("`", at)) {
+    let end = at;
+    while (text[end] === "`") end++;
+    if (end - at === length) return at;
+    at = end;
+  }
+  return -1;
+}
+
+const isSpace = (char: string | undefined) => char === " " || char === "\t" || char === "\n" || char === "\r";
+
+/**
+ * A masked link at `at` (a "["): its words, its address and where it ends, as simple-markdown reads
+ * `[words](address "title")`, the address in `<>` or not, brackets and parentheses balanced inside. null when it isn't
+ * one within the bounds above.
+ */
+function maskedLink(text: string, at: number): { words: string; url: string; end: number } | null {
+  let depth = 0, close = -1;
+  for (let i = at, last = Math.min(text.length, at + 1 + LINK_WORDS); i < last; i++) {
+    const char = text[i];
+    if (char === "\\") { i++; continue; }
+    if (char === "[") depth++;
+    else if (char === "]" && --depth === 0) { close = i; break; }
+  }
+  if (close === -1 || text[close + 1] !== "(") return null;
+  let i = close + 2;
+  while (isSpace(text[i])) i++;
+  const angle = text[i] === "<";
+  if (angle) i++;
+  const start = i;
+  let parens = 0;
+  for (const last = Math.min(text.length, start + LINK_ADDRESS); i < last; i++) {
+    const char = text[i];
+    if (char === "\\") { i++; continue; }
+    if (angle ? char === ">" : isSpace(char)) break;
+    if (char === "(") parens++;
+    else if (char === ")") { if (parens === 0) break; parens--; }
+  }
+  const url = text.slice(start, i);
+  if (angle) { if (text[i] !== ">") return null; i++; }
+  while (isSpace(text[i])) i++;
+  // An optional title in quotes, which Discord doesn't show.
+  const quote = text[i];
+  if (quote === "\"" || quote === "'") {
+    const end = text.indexOf(quote, i + 1);
+    if (end === -1 || end - i > LINK_ADDRESS) return null;
+    i = end + 1;
+    while (isSpace(text[i])) i++;
+  }
+  if (text[i] !== ")") return null;
+  return { words: text.slice(at + 1, close), url, end: i + 1 };
+}
+
 /**
  * One line's (or a paragraph's) marks: bold, italics, underline, strike, spoilers, code, links, mentions, emoji and
- * times. `inLink`: inside a masked link's words, which hold no link of their own.
+ * times. `inLink`: inside a masked link's words, which hold no link of their own. Past MAX_SOURCE characters, the rest
+ * is not read.
  */
-export function parseInline(text: string, inLink = false, depth = 0): MdInline[] {
+export function parseInline(source: string, inLink = false, depth = 0): MdInline[] {
+  const text = source.length > MAX_SOURCE ? source.slice(0, MAX_SOURCE) : source;
   const out: MdInline[] = [];
+  /** Backtick runs with no closing run of their length after them: a later one of that length has none either. */
+  const unclosed = new Set<number>();
   let words = "";
   const push = (node: MdInline) => {
     if (words) { out.push({ k: "text", v: words }); words = ""; }
@@ -114,19 +179,35 @@ export function parseInline(text: string, inLink = false, depth = 0): MdInline[]
       if (!inLink && (m = match(R.autolink, text, at))) { push({ k: "link", url: m[1]!, c: [{ k: "text", v: m[1]! }] }); at += m[0].length; continue; }
     }
     if (char === "h" && !inLink && (m = match(R.url, text, at))) { push({ k: "link", url: m[0], c: [{ k: "text", v: m[0] }] }); at += m[0].length; continue; }
-    if (char === "[" && !inLink && (m = match(R.link, text, at)) && isWebAddress(m[2]!) && m[1]!.trim()) {
-      push({ k: "link", url: m[2]!, c: depth >= MAX_DEPTH ? [{ k: "text", v: m[1]! }] : parseInline(m[1]!, true, depth + 1) });
-      at += m[0].length;
-      continue;
+    if (char === "[" && !inLink) {
+      const link = maskedLink(text, at);
+      if (link && isWebAddress(link.url) && link.words.trim()) {
+        push({ k: "link", url: link.url, c: depth >= MAX_DEPTH ? [{ k: "text", v: link.words }] : parseInline(link.words, true, depth + 1) });
+        at = link.end;
+        continue;
+      }
     }
     if (char === "@") {
       if ((m = match(R.everyone, text, at))) { push({ k: "everyone" }); at += m[0].length; continue; }
       if ((m = match(R.here, text, at))) { push({ k: "here" }); at += m[0].length; continue; }
     }
-    if (char === "`" && (m = match(R.code, text, at))) {
+    if (char === "`") {
+      let run = 1;
+      while (text[at + run] === "`") run++;
+      const close = unclosed.has(run) ? -1 : backtickRun(text, at + run, run);
+      if (close === -1) {
+        // The whole run is words, so no backtick in it is tried again.
+        unclosed.add(run);
+        words += text.slice(at, at + run);
+        at += run;
+        continue;
+      }
       // One space just inside the backticks is padding (`` `` ` `` `` shows a backtick), as simple-markdown has it.
-      push({ k: "code", v: m[2]!.replace(/^ (?= *`)|(` *) $/g, "$1") });
-      at += m[0].length;
+      let code = text.slice(at + run, close);
+      if (code.startsWith(" ") && code.trimStart().startsWith("`")) code = code.slice(1);
+      if (code.endsWith(" ") && code.trimEnd().endsWith("`")) code = code.slice(0, -1);
+      push({ k: "code", v: code });
+      at = close + run;
       continue;
     }
     if (char === "|" && (m = match(R.spoiler, text, at))) { push({ k: "spoiler", c: inner(m[1]!) }); at += m[0].length; continue; }
@@ -147,28 +228,53 @@ export function parseInline(text: string, inLink = false, depth = 0): MdInline[]
   return out;
 }
 
-const FENCE = sticky(String.raw`\`\`\`(?:([a-z0-9_+\-.#]+?)\n)?\n*([^\n][\s\S]*?)\n*\`\`\``, "i");
+/** A code block's language: its first line, when that is one word of these letters. */
+const LANG = /^[a-z0-9_+\-.#]{1,32}$/i;
 
-/** The source in pieces: code blocks (anywhere, as in Discord), and the words between them. */
+/**
+ * The source in pieces: code blocks (anywhere, as in Discord), and the words between them. A block runs from "```" to
+ * the next "```"; its first line is its language when it is one word, and the line breaks just inside it are dropped.
+ */
 function fences(text: string): Array<{ code: false; v: string } | { code: true; lang: string; v: string }> {
   const out: Array<{ code: false; v: string } | { code: true; lang: string; v: string }> = [];
   let from = 0;
   for (let at = text.indexOf("```"); at !== -1; at = text.indexOf("```", at + 1)) {
     if (at < from || (at > 0 && text[at - 1] === "\\")) continue;
-    const m = match(FENCE, text, at);
-    if (!m) continue;
+    const close = text.indexOf("```", at + 3);
+    if (close === -1) break;
+    let inside = text.slice(at + 3, close);
+    let lang = "";
+    const line = inside.indexOf("\n");
+    if (line > 0 && LANG.test(inside.slice(0, line))) { lang = inside.slice(0, line); inside = inside.slice(line + 1); }
+    let start = 0, end = inside.length;
+    while (inside[start] === "\n") start++;
+    while (end > start && inside[end - 1] === "\n") end--;
+    // An empty block is words, as in Discord.
+    if (start === end) continue;
     out.push({ code: false, v: text.slice(from, at) });
-    out.push({ code: true, lang: m[1] ?? "", v: m[2]! });
-    from = at + m[0].length;
+    out.push({ code: true, lang, v: inside.slice(start, end) });
+    from = close + 3;
     at = from - 1;
   }
   out.push({ code: false, v: text.slice(from) });
   return out;
 }
 
+/** A heading line ("# Title", "## Title ##"): its level and words, found by scanning rather than a backtracking regex. */
+function headingOf(line: string): { level: 1 | 2 | 3; words: string } | null {
+  const lead = /^ *(#{1,3})[ \t]+/.exec(line);
+  if (!lead) return null;
+  let words = line.slice(lead[0].length).trimEnd();
+  if (!words || words.startsWith("#")) return null;
+  // Closing #s, as `## Title ##`, are not part of it.
+  let end = words.length;
+  while (end > 0 && words[end - 1] === "#") end--;
+  words = words.slice(0, end).trimEnd() || words;
+  return { level: lead[1]!.length as 1 | 2 | 3, words };
+}
+
 const QUOTE_ALL = /^ *>>> ([\s\S]*)$/;
 const QUOTE_LINE = /^ *>(?!>>) (.*)$/;
-const HEADING = /^ *(#{1,3})[ \t]+(?!#)(.+?)[ \t]*#*[ \t]*$/;
 const SUB = /^ *-#[ \t]+(.+)$/;
 const ITEM = /^( *)([*-]|\d{1,9}\.)[ \t]+(\S.*)$/;
 
@@ -222,7 +328,8 @@ function blocksOf(text: string, inQuote: boolean, out: MdBlock[]) {
       out.push({ k: "quote", c: quote });
       continue;
     }
-    if ((m = HEADING.exec(line))) { flush(); out.push({ k: "h", level: m[1]!.length as 1 | 2 | 3, c: parseInline(m[2]!) }); continue; }
+    const heading = headingOf(line);
+    if (heading) { flush(); out.push({ k: "h", level: heading.level, c: parseInline(heading.words) }); continue; }
     if ((m = SUB.exec(line))) { flush(); out.push({ k: "sub", c: parseInline(m[1]!) }); continue; }
     if (ITEM.test(line)) {
       flush();

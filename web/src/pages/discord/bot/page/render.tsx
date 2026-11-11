@@ -9,14 +9,15 @@ import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
 import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
-import { formatPageValue, imageUrl, keyPath, plain } from "./format";
+import { formatPageValue, imageUrl, keyPath, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
+import { Chevron, endButtons, FactsContext, Flow, isFact, isHidden, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
 import { ProgressCell, ProgressLoading, ProgressView, textOf, unitOf, withUnit } from "./progress";
 import { useRoom } from "./room";
 import { isCondition, useShown } from "./shown";
 /* ---- Kit 3: charts, fold, icons, message */
 import { DiscordMessage, messageShape } from "./discord-message";
+import { Spoiler } from "./markdown-view";
 import { DonutView } from "./donut";
 import { Fold } from "./fold";
 import { PageIcon, pageIconOf } from "./icons";
@@ -116,6 +117,8 @@ function ReloadLine() {
 
 /** A tile's line in full, while it is cut short. */
 const whole = (main: string) => (line: HTMLElement) => isCut(line) ? { main } : null;
+/** The same for words on up to two lines: cut at the end of the second. */
+const wholeTall = (main: string) => (line: HTMLElement) => (isCut(line) || line.scrollHeight > line.clientHeight + 1 ? { main } : null);
 
 function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
   const host = usePageHost();
@@ -325,6 +328,16 @@ const litOf = (prop: PageProp | undefined): unknown => (prop && "lit" in prop ? 
 /** `<Section title fold>`: a fact never folds. */
 const isFold = (node: PageNode) => node.t === "Section" && litOf(node.p?.fold) === true && node.p?.title !== undefined && node.p?.fact === undefined;
 const isMessageNode = (node: PageNode) => (node.t as string) === "Message";
+/**
+ * How far a Text's wrapped lines hang when it starts with a list's mark ("1. ", "2) ", "- ", "• "): the mark's width,
+ * in em of the words' size, so its next lines start under its words as a list's do. undefined for any other Text.
+ */
+function hangOf(text: string): string | undefined {
+  const mark = /^(\d{1,3}[.)]|[-•*–]) +/.exec(text);
+  if (!mark) return undefined;
+  const widths: Record<string, number> = { ".": 0.28, ")": 0.32, " ": 0.27, "-": 0.42, "•": 0.42, "*": 0.45, "–": 0.55 };
+  return `${[...mark[0]].reduce((sum, char) => sum + (widths[char] ?? 0.62), 0).toFixed(2)}em`;
+}
 /** A Message by itself on the page sits in a card, as a message sits in its channel. */
 const messageCard = (place: Place, block: ReactNode) => (place === "page" ? <div className="dash-card dash-dcm-card">{block}</div> : block);
 /**
@@ -607,7 +620,9 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   // Kit 3: a bot's message, drawn as Discord draws it.
   if (isMessageNode(node)) {
     const shape = messageShape(props.of);
-    return shape ? messageCard(place, <DiscordMessage shape={shape} />) : <Empty />;
+    // Its `time`: when it is or was sent. A value that isn't a time is now, as with none.
+    const sent = node.p?.time !== undefined ? pageDate(props.time)?.getTime() ?? null : null;
+    return shape ? messageCard(place, <DiscordMessage shape={shape} at={sent} />) : <Empty />;
   }
   switch (node.t) {
     case "Page": {
@@ -621,28 +636,32 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Section": return <SectionBlock node={node} props={props} scope={scope} />;
     case "Text": {
       const tone = TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"];
+      const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+      // Kit 3: words hidden until pressed (`<Text spoiler>`), as Discord's ||spoiler||, with or without `quote`.
+      const veil = (words: ReactNode) => (isHidden(node) ? <Spoiler>{words}</Spoiler> : words);
       // Someone's words: the quote's bar, the words whole outside a row, in their own direction (spec 9.2).
-      if (node.p?.quote !== undefined) {
-        const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
-        return text ? <blockquote dir="auto" className={cn("dash-quote is-whole", tone)}>{text}</blockquote> : null;
-      }
+      if (node.p?.quote !== undefined) return text ? <blockquote dir="auto" className={cn("dash-quote is-whole", tone)}>{veil(text)}</blockquote> : null;
+      // Kit 3: a line that starts with a list's mark ("1. ", "- ") hangs its wrapped lines under its words.
+      const hang = hangOf(text);
       // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
-      return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone)}>{textParts(node.c, at, format, locale)}</p>;
+      return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone, hang && "dash-hang")}
+        style={hang ? { "--hang": hang } as CSSProperties : undefined}>{veil(textParts(node.c, at, format, locale))}</p>;
     }
     case "Stat": {
       const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
       // Kit 3: the words after the number ("2,500 coins"), when there is a number.
       const unit = asText(props.unit)?.trim() && value && value !== "—" ? asText(props.unit)!.trim() : undefined;
-      // The label and the small line are cut with "…" when the tile is too narrow for them; pointing at one then shows
-      // the whole of it, in the app's own tip. The value is never cut: it gets smaller to fit (down to 20px), then
-      // wraps between words (index.css, `--chars`).
+      // The label wraps to two lines (the tiles of a row keep their numbers on one line, index.css), and past two it
+      // and the small line are cut with "…"; pointing at one then shows the whole of it, in the app's own tip. The
+      // number is never cut: it gets smaller to fit only when it alone doesn't (`--chars`); a unit that doesn't fit
+      // beside it goes under it.
       return <div className="dash-stat">
         <div className={cn("dash-stat-top", pageIconOf(props.icon) && "has-icon")}>
           <PageIcon name={props.icon} />
-          <Tip text={whole(label)}><div className="dash-stat-label">{label}</div></Tip>
+          <Tip text={wholeTall(label)}><div className="dash-stat-label">{label}</div></Tip>
         </div>
-        <div className="dash-stat-value" style={{ "--chars": [...value].length + (unit ? [...unit].length * 0.6 + 0.4 : 0) } as CSSProperties}>
-          {value}{unit ? <span className="dash-stat-unit">{unit}</span> : null}
+        <div className="dash-stat-value" style={{ "--chars": [...value].length } as CSSProperties}>
+          <span className="dash-stat-num">{value}</span>{unit ? <> <span className="dash-stat-unit">{unit}</span></> : null}
         </div>
         {hint ? <Tip text={whole(hint)}><div className="dash-stat-hint">{hint}</div></Tip> : null}
       </div>;

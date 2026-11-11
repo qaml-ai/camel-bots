@@ -16,11 +16,28 @@ import { Tip } from "./tip";
 
 const DAY = 86_400_000;
 
+const clocks = new Map<string, Intl.DateTimeFormat>();
+/**
+ * A clock in the viewer's language as Discord writes it: "8:49 PM" where the day has twelve hours, "00:09" where it
+ * has twenty-four (the hour with two digits, as Discord's French and Japanese do).
+ */
+export function clockOf(locale: string, seconds = false): Intl.DateTimeFormat {
+  const key = `${locale}:${seconds}`;
+  let clock = clocks.get(key);
+  if (!clock) {
+    const probe = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
+    const twelve = probe.hour12 ?? (probe.hourCycle === "h12" || probe.hourCycle === "h11");
+    clock = new Intl.DateTimeFormat(locale, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
+    clocks.set(key, clock);
+  }
+  return clock;
+}
+
 /** A time as Discord writes `<t:unix:style>`, in the viewer's own language and time zone. */
 export function discordTimestamp(at: number, style: MdTimeStyle, locale: string, now = Date.now()): string {
   const date = new Date(at);
   const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options).format(date);
-  const time = (seconds: boolean) => format({ hour: "numeric", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
+  const time = (seconds: boolean) => clockOf(locale, seconds).format(date);
   switch (style) {
     case "t": return time(false);
     case "T": return time(true);
@@ -41,13 +58,17 @@ export function relativeTime(at: number, now: number, locale: string): string {
   return rtf.format(Math.round(diff / 1000 / (365.25 * 86400)), "year");
 }
 
-/** A message's time as Discord's chat says it: "Today at 3:04 PM", "Yesterday at …", else the date and time. */
+/**
+ * A message's time as Discord's chat says it: "Today at 3:04 PM", "Yesterday at …", "Tomorrow at …" (a message to be
+ * sent), else the date and time ("11/14/2026 8:49 PM").
+ */
 export function chatTime(at: number, now: number, locale: string, t: PageHost["t"]): string {
-  const time = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(at);
+  const time = clockOf(locale).format(at);
   const start = (ms: number) => { const day = new Date(ms); day.setHours(0, 0, 0, 0); return day.getTime(); };
   const days = Math.round((start(now) - start(at)) / DAY);
   if (days === 0) return t("Today at {value1}", { value1: time });
   if (days === 1) return t("Yesterday at {value1}", { value1: time });
+  if (days === -1) return t("Tomorrow at {value1}", { value1: time });
   return `${new Intl.DateTimeFormat(locale, { year: "numeric", month: "2-digit", day: "2-digit" }).format(at)} ${time}`;
 }
 
@@ -87,13 +108,16 @@ export function isOnlyEmoji(blocks: readonly MdBlock[]): boolean {
   return count > 0 && count <= 30;
 }
 
-/** `||words||`: hidden until pressed, then shown for good, as in Discord. A screen reader hears "Spoiler" until then. */
-function Spoiler({ children }: { children: ReactNode }) {
+/**
+ * `||words||`, and a page's `<Text spoiler>`: hidden until pressed (or Enter or Space), then shown for good in this
+ * view, as in Discord. A screen reader hears "Spoiler" until then, and the words after.
+ */
+export function Spoiler({ children }: { children: ReactNode }) {
   const { t } = usePageHost();
   const [shown, setShown] = useState(false);
   if (shown) return <span className="dash-dcm-spoiler is-shown">{children}</span>;
   const show = () => setShown(true);
-  const key = (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); show(); } };
+  const key = (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); show(); } };
   return <span role="button" tabIndex={0} aria-label={t("Spoiler")} className="dash-dcm-spoiler dash-focus" onClick={event => { event.stopPropagation(); show(); }} onKeyDown={key}>
     <span aria-hidden="true" className="dash-dcm-spoiler-in">{children}</span>
   </span>;
@@ -103,8 +127,8 @@ function Spoiler({ children }: { children: ReactNode }) {
 export const colorOf = (value: unknown): string | null =>
   typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffffff ? `#${value.toString(16).padStart(6, "0")}` : null;
 
-/** A name the server sent, without an "@" it may already have. */
-const bare = (name: string) => name.replace(/^@/, "");
+/** A name the server sent, without an "@" it may already have; null when it isn't words. */
+const bare = (name: unknown) => (typeof name === "string" && name ? name.replace(/^@/, "") : null);
 
 /**
  * A mention, as Discord's pill: a person or a role by the server's name for it, a channel by its name or Discord's "No
@@ -115,14 +139,15 @@ function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "cha
   const mentions = useMentions();
   switch (node.k) {
     case "user": {
-      const name = mentions.users?.[node.id];
-      return <span className="dash-dcm-mention">@<bdi>{name ? bare(name) : t("unknown-user")}</bdi></span>;
+      const name = bare(mentions.users?.[node.id]);
+      return <span className="dash-dcm-mention">@<bdi>{name ?? t("unknown-user")}</bdi></span>;
     }
     case "role": {
       const role = mentions.roles?.[node.id];
-      if (!role) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
+      const name = bare(role?.name);
+      if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
       const color = colorOf(role.color);
-      return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{bare(role.name)}</bdi></span>;
+      return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
     }
     case "channel": {
       const name = mentions.channels?.[node.id];

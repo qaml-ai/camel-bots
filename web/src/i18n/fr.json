@@ -1898,6 +1898,7 @@
   "{value1}, fixing it…": "{value1}, correction en cours…",
   "Today at {value1}": "Aujourd’hui à {value1}",
   "Yesterday at {value1}": "Hier à {value1}",
+  "Tomorrow at {value1}": "Demain à {value1}",
   "the call dropped ({value1})": "l’appel a été interrompu ({value1})",
   "Listening failed ({value1}).": "Échec de l’écoute ({value1}).",
   "Couldn't hand {value1} to its worker": "Impossible de transmettre {value1} à son worker",

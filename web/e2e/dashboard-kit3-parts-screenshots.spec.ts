@@ -46,11 +46,20 @@ for (const width of [1920, 1440, 1100, 390]) {
     await part(page.locator(".dash-card").filter({ hasText: "Running giveaways" }), "giveaways");
     await part(page.locator(".dash-fold").filter({ hasText: "Server rules" }), "fold-rules");
     await part(page.locator(".dash-card").filter({ hasText: "Questions people ask" }), "faq");
-    // Pointing at a slice: its number and share in the middle.
+    await part(page.locator(".dash-fold").filter({ hasText: "Moderation log" }), "log");
+    // `<Text quote spoiler>`: hidden, then the first pressed.
+    const flagged = page.locator(".dash-card").filter({ hasText: "Flagged for review" });
+    await part(flagged, "flagged");
+    await flagged.getByRole("button", { name: "Spoiler" }).first().click();
+    await part(flagged, "flagged-shown");
+    // Pointing at the legend's second line lights its slice, dims the others, and puts its number in the middle.
     await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
-    await page.getByRole("img", { name: "Members by role" }).scrollIntoViewIfNeeded();
-    await page.locator(".dash-donut-slice").first().hover({ force: true });
+    const donut = page.locator(".dash-card").filter({ has: page.getByRole("img", { name: "Members by role" }) });
+    await donut.evaluate(card => card.scrollIntoView({ block: "center" }));
+    await donut.locator(".dash-donut-key").nth(1).hover();
+    await expect(donut.locator(".dash-donut")).toHaveClass(/is-lit/);
     await shot(page, `k3-04-donut-hover-${width}`);
+    await part(donut, "donut-hover");
 
     // The Welcome page: messages as Discord draws them.
     await page.goto(dashboard("kit3-welcome"));
@@ -123,7 +132,9 @@ for (const width of [1440, 1100, 390]) {
     await pages.getByRole("button", { name: /Server/ }).click();
     await expect(mochi.getByRole("img", { name: "Members by role" })).toBeVisible();
     await shot(page, `k3-11-window-server-${width}`);
-    await mochi.getByRole("img", { name: "Messages by channel" }).scrollIntoViewIfNeeded();
+    // Scrolled inside the window to the charts under the tiles.
+    await mochi.getByRole("img", { name: "Messages by channel" }).evaluate(chart => chart.scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(200);
     await shot(page, `k3-12-window-charts-${width}`);
     await mochi.getByRole("button", { name: "Server rules", exact: true }).click();
     await mochi.getByRole("button", { name: "How do I join a game night?", exact: true }).click();

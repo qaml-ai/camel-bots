@@ -1980,6 +1980,7 @@
   "{value1}, fixing it…": "{value1}, fixing it…",
   "Today at {value1}": "Today at {value1}",
   "Yesterday at {value1}": "Yesterday at {value1}",
+  "Tomorrow at {value1}": "Tomorrow at {value1}",
   "the call dropped ({value1})": "the call dropped ({value1})",
   "Listening failed ({value1}).": "Listening failed ({value1}).",
   "Couldn't hand {value1} to its worker": "Couldn't hand {value1} to its worker",
