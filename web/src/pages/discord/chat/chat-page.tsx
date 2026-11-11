@@ -30,6 +30,15 @@ import { draftChanges } from "./turn-pages";
 import { useBuilderState, useUserChat } from "./use-user-chat";
 
 import {T, useI18n} from "@/i18n";
+import { lazy, Suspense } from "react"; // TEMP(dash-ann-art)
+
+// TEMP(dash-ann-art): in mock mode, ?dashWindow=1 opens the dashboards window over the chat until its wiring lands.
+const TempDashboardsWindow = import.meta.env.VITE_API === "mock" ? lazy(() => import("./dashboards-window")) : null; // TEMP(dash-ann-art)
+function TempDashWindow({ me }: { me: Me }) { // TEMP(dash-ann-art)
+  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).get("dashWindow") === "1"); // TEMP(dash-ann-art)
+  if (!TempDashboardsWindow || !new URLSearchParams(window.location.search).has("dashWindow")) return null; // TEMP(dash-ann-art)
+  return <Suspense fallback={null}><TempDashboardsWindow open={open} me={me} onTry={() => setOpen(false)} onDismiss={() => setOpen(false)} /></Suspense>; // TEMP(dash-ann-art)
+} // TEMP(dash-ann-art)
 
 /** Keeps a scrolled log at its newest message while the person is there (or just sent one), as content grows. */
 function useStickToBottom(force: unknown) {
@@ -357,6 +366,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
           className={cn("flex-[1.15_1_0] border-l max-[900px]:hidden", ui.trying && "max-[900px]:fixed max-[900px]:inset-0 max-[900px]:z-50 max-[900px]:flex max-[900px]:border-l-0")}
         />
       ) : null}
+      <TempDashWindow me={me} /> {/* TEMP(dash-ann-art) */}
     </div>
   );
 }

@@ -1,0 +1,108 @@
+import { mkdir, readFile } from "node:fs/promises";
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { ART_END } from "../src/pages/discord/chat/dashboards-art-times";
+
+/**
+ * The dashboards window over the builder chat (chat/dashboards-window.tsx), into SHOTS_DIR, named so the set reads in
+ * order (the app is dark only):
+ * - dash-window-<nn>-<width>-<lang>.png: 1920, 1440 and 390 wide, in English, French and Japanese, the art at its last frame;
+ * - dash-window-frames-<width>-<ms>.png: the window's frames about every 150 ms, held with `&artT=`, at 1440 and 390,
+ *   and all of them on one sheet (dash-window-frames-<width>-sheet.png);
+ * - dash-window-still-<width>.png: with reduced motion, the last frame and nothing moving;
+ * - dash-window-detail-<width>.png: the window alone at twice the pixels, to check its edges and small words.
+ * Run with `SHOTS=1 npx playwright test e2e/dashboards-window-screenshots.spec.ts --project screenshots`.
+ */
+
+const DIR = process.env.SHOTS_DIR ?? "/private/tmp/claude-501/dash-ann-art/shots";
+test.skip(!process.env.SHOTS, "set SHOTS=1 to take screenshots");
+
+const SIZES = [{ width: 1920, height: 1080 }, { width: 1440, height: 900 }, { width: 390, height: 844 }] as const;
+/** `DASH_LANGS=de,es` takes those instead, to look at the other languages. */
+const LANGS = process.env.DASH_LANGS ? process.env.DASH_LANGS.split(",") : ["en", "fr", "ja"];
+/** The chat with the window over it: `dashWindow=1` until its wiring lands, `mockAnnouncement` after. */
+const address = (lang: string, extra = "") => `/?mock=seeded&fast&mockAnnouncement=dashboards&dashWindow=1&lang=${lang}${extra}`;
+
+/** Each look in a fresh browser context, so a window shown once is shown again. */
+async function opened(browser: Browser, size: { width: number; height: number }, path: string, options: { reducedMotion?: "reduce"; scale?: number } = {}) {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: size, deviceScaleFactor: options.scale ?? 1, colorScheme: "dark", reducedMotion: options.reducedMotion ?? "no-preference" });
+  const page = await context.newPage();
+  await page.goto(path);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible({ timeout: 20_000 });
+  await page.evaluate(() => document.fonts.ready);
+  // The window's own entrance (its fade and zoom, or the sheet's slide) is over.
+  await page.waitForFunction(() => {
+    const element = document.querySelector('[role="dialog"]');
+    return !!element && element.getAnimations().every((animation) => animation.playState !== "running");
+  });
+  return { context, page, dialog };
+}
+
+/** The window fits the screen, and nothing runs off the page sideways. */
+async function fits(page: Page) {
+  const box = (await page.getByRole("dialog").boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 0.5);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 0.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+}
+
+test.beforeAll(async () => { await mkdir(DIR, { recursive: true }); });
+
+SIZES.forEach((size, s) => LANGS.forEach((lang, l) => {
+  const n = String(s * LANGS.length + l + 1).padStart(2, "0");
+  test(`the window at ${size.width}, ${lang}`, async ({ browser }) => {
+    test.setTimeout(60_000);
+    const { context, page, dialog } = await opened(browser, size, address(lang));
+    await expect(page.locator(".dart")).toHaveAttribute("data-art", "done");
+    if (lang === "en") {
+      await expect(page.getByRole("dialog", { name: "Your bots can have dashboards now" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Close" })).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Show me" })).toBeVisible();
+    }
+    await fits(page);
+    await page.screenshot({ path: `${DIR}/dash-window-${n}-${size.width}-${lang}.png` });
+    await context.close();
+  });
+}));
+
+for (const size of [SIZES[1], SIZES[2]]) {
+  test(`the art's frames at ${size.width}`, async ({ browser }) => {
+    test.setTimeout(180_000);
+    const times = [...Array.from({ length: Math.floor(ART_END / 150) + 1 }, (_, k) => k * 150), ...(ART_END % 150 ? [ART_END] : [])];
+    const files: string[] = [];
+    for (const time of times) {
+      const { context, page, dialog } = await opened(browser, size, address("en", `&artT=${time}`));
+      await expect(page.locator(".dart")).toHaveAttribute("data-art", "frozen");
+      const file = `${DIR}/dash-window-frames-${size.width}-${String(time).padStart(4, "0")}.png`;
+      await dialog.screenshot({ path: file });
+      files.push(file);
+      await context.close();
+    }
+    // All of them on one sheet, in order, to read the motion at a glance.
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const sheet = await context.newPage();
+    const across = size.width < 600 ? 6 : 4;
+    const images = await Promise.all(files.map(async (file) => `data:image/png;base64,${(await readFile(file)).toString("base64")}`));
+    await sheet.setContent(`<body style="margin:0;padding:12px;background:#000;color:#9ca3af;font:12px system-ui"><div style="display:grid;grid-template-columns:repeat(${across},1fr);gap:12px">${
+      images.map((src, k) => `<figure style="margin:0"><img src="${src}" style="display:block;width:100%"><figcaption style="padding-top:4px">${times[k]} ms</figcaption></figure>`).join("")}</div></body>`);
+    await sheet.screenshot({ path: `${DIR}/dash-window-frames-${size.width}-sheet.png`, fullPage: true });
+    await context.close();
+  });
+
+  test(`reduced motion at ${size.width}: the last frame, still`, async ({ browser }) => {
+    const { context, page } = await opened(browser, size, address("en"), { reducedMotion: "reduce" });
+    await expect(page.locator(".dart")).toHaveAttribute("data-art", "still");
+    expect(await page.locator(".dart").evaluate((art) => art.getAnimations({ subtree: true }).length)).toBe(0);
+    await page.screenshot({ path: `${DIR}/dash-window-still-${size.width}.png` });
+    await context.close();
+  });
+
+  test(`the window alone at twice the pixels, ${size.width}`, async ({ browser }) => {
+    const { context, page, dialog } = await opened(browser, size, address("en"), { scale: 2 });
+    await expect(page.locator(".dart")).toHaveAttribute("data-art", "done");
+    await dialog.screenshot({ path: `${DIR}/dash-window-detail-${size.width}.png` });
+    await context.close();
+  });
+}
