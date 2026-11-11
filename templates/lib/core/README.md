@@ -123,7 +123,7 @@ ui: {
   Any other read is asked from Discord. So a page whose reads need `["manageServer"]` opens without asking Discord,
   and each press asks once.
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
-  next). A handler with any `needs` takes `roles: true` or `moderation: true` in the module's own manifest. In the
+  next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't. A handler with any `needs` takes `roles: true` or `moderation: true` in the module's own manifest. In the
   builder's preview there is no Discord to ask: the owner and a manager pass, a member passes only `needs: []`.
 - **Data only reads.** It runs no migration and can't write, send or change settings. While the module's tables aren't
   there (a bot that has had no event since the module was added), the page gets `empty` and `run` isn't called: give

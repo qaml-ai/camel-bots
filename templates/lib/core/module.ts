@@ -201,8 +201,9 @@ export interface PageCaller {
   /**
    * Whether this person holds every one of these Discord permissions in this server right now (none given: whether
    * they are in the server). Discord is asked once per call, the first time permissions are needed, and nothing is
-   * kept for the next call. In the preview it follows who the builder is viewing as (the owner and a manager can,
-   * a member can't), since the test server isn't on Discord.
+   * kept for the next call. In a read (data), someone camel calls a manager holds Manage Server without asking (camel
+   * read it in the same request); anything more is asked. In the preview it follows who the builder is viewing as
+   * (the owner and a manager can, a member can't), since the test server isn't on Discord.
    */
   can(...permissions: CommandPermission[]): Promise<boolean>;
   /**

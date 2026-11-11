@@ -97,6 +97,7 @@ const deletedIn = (effects: Effects) => [...named(effects, "deleteMessage").map(
 function wordProblems(words: string): string[] {
   if (!words.trim()) return ["no words"];
   const problems: string[] = [];
+  if (/Discord refused|ECONNRESET|\(\d{5}\)|\b\d{3} \(/.test(words)) problems.push("Discord's or the host's own words");
   if (/<@|<#|<t:/.test(words)) problems.push("a mention, channel or time tag");
   if (/\d{15,}/.test(words)) problems.push("a bare id");
   if (/\b(cards?|buttons?)\b/i.test(words)) problems.push("a card or button");
@@ -823,6 +824,9 @@ async function refusals(): Promise<Refusal[]> {
     await no("undo", "permission", "You need Ban Members in this server to do that.", call("undo", { case: ban }, "manager"));
     rig.refusals.set("unban", BUSY);
     await no("undo", "discord", "Discord asked the bot to wait. Press Undo again in a minute.", call("undo", { case: ban }), false);
+    // An error the module doesn't know: the host's own words never reach the page (security round one, ruling 15).
+    rig.refusals.set("unban", "bridge closed before the call returned (ECONNRESET 10.0.3.7:4100)");
+    await no("undo", "discord", "Discord said no. Try again in a minute.", call("undo", { case: ban }), false);
     rig.refusals.delete("unban");
     // Lifting a timeout takes Timeout Members, as setting one does (security round one, ruling 3).
     await no("undo", "permission", "You need Timeout Members in this server to do that.", call("undo", { case: timeout }, "manager"));
@@ -863,6 +867,9 @@ async function refusals(): Promise<Refusal[]> {
     setRow(rig, "", "removals", { [String(Math.floor(Date.now() / 60_000))]: 20 });
     await no("act", "limit", "camel lets a bot ban 20 people in 10 minutes. Try again in a few minutes, or time them out now.", call("act", { member: quinn.id, what: "ban" }));
     rig.exec("delete from moderation_server where guild_id = '' and key = 'removals'");
+    // Nor do Discord's own (the host passes on its status and code).
+    rig.refusals.set("ban", "Discord refused it: 403 (50001) Missing Access");
+    await no("act", "discord", "Discord said no. Try again in a minute.", call("act", { member: quinn.id, what: "ban" }), false);
     rig.refusals.set("ban", BOT_BELOW);
     await no("act", "discord", "Discord won't let the bot ban them. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.", call("act", { member: quinn.id, what: "ban" }), false);
     rig.refusals.delete("ban");
