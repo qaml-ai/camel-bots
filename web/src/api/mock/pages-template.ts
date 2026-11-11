@@ -223,7 +223,8 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
   // Kit 2 gave some members a kick or a ban with cases after it. As the server would have it, with every member in the
   // server joined before their oldest case (Discord's joined_at is the latest join, so nobody here ever left and came
   // back): whoever's newest case is a kick or a ban is out of the server (still banned, or unbanned and not back), and
-  // an earlier one was an hour's staff timeout, as kit 2's timeouts are. A staff timeout still running is on them.
+  // an earlier one was an hour's staff timeout, as kit 2's timeouts are. Discord keeps one timeout a member, the one set
+  // last, while it runs.
   for (const member of book.members.values()) {
     const own = book.cases.filter(c => c.user_id === member.user_id).sort((a, b) => a.at - b.at || a.case_id - b.case_id);
     for (const c of own) {
@@ -233,7 +234,8 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
     }
     if (member.joined_at === null || !own.length) continue;
     member.joined_at = Math.min(member.joined_at, own[0]!.at - DAY);
-    for (const c of own) if (c.kind === "timeout" && c.by_id && c.status === "right" && c.timed_out_until > now) member.timedOutUntil = Math.max(member.timedOutUntil, c.timed_out_until);
+    const set = own.filter(c => c.timed_out_until > c.at && c.status !== "undone" && c.status !== "accepted").at(-1);
+    member.timedOutUntil = set && set.timed_out_until > now ? set.timed_out_until : 0;
   }
   // The raid: kit 2's 37 accounts, new, joined in the last few minutes.
   if (kit.raid) {
