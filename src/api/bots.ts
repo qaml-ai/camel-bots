@@ -1398,14 +1398,14 @@ export class Bots {
       if (!known && current?.app && camelLookingName(current.name)
         && (await this.deps.db.query('select 1 where exists (select 1 from bot_public_links where bot = $1 and "on") or exists (select 1 from bot_public_servers where bot = $1)', [bot])).rowCount) {
         // Its link is on: back on Camel's app, a camel-looking name would be its page's (S4; T1).
-        throw new ApiError(409, "name_reserved", `${OWN_APP_PUBLIC_NAME_RESERVED} Rename your bot in Settings first: that renames your Discord app too.`);
+        throw new ApiError(409, "name_reserved", `${OWN_APP_PUBLIC_NAME_RESERVED} Rename your bot in Settings first. That renames your Discord app too.`);
       }
       if (known) {
         const gone = (await this.apps().get(user, current!.app!))?.status === "deleted";
         // "Remove app…" is the button on the bot's page while its app is deleted on Discord (web: problems.tsx).
         throw new ApiError(409, "known_name", gone
           ? `Your Discord app was deleted. Click Remove app on your bot's page to move it back to Camel's app. ${current!.name} is ${known.is}, so your bot gets a new one, which you can change in Settings.`
-          : `${current!.name} is ${known.is}, so Camel's app can't use it. Rename your bot in Settings first: that renames your Discord app too.`);
+          : `${current!.name} is ${known.is}, so Camel's app can't use it. Rename your bot in Settings first. That renames your Discord app too.`);
       }
     }
     try { await moveBot(this.deps.admin, bot, app); }
