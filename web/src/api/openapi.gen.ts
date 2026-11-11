@@ -962,7 +962,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick */
+        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name */
         post: operations["postApiBotsBy_idPagesCall"];
         delete?: never;
         options?: never;
@@ -2079,6 +2079,8 @@ export interface components {
                     handle: string;
                     url: string;
                 };
+                /** @description field_invalid: the name of the page Field whose value was refused */
+                field?: string;
             };
         };
         Me: {
@@ -5593,7 +5595,7 @@ export interface operations {
     getApiServersBy_guildIdBotsBy_botIdMembers: {
         parameters: {
             query?: {
-                /** @description Name to find. Required. 1 to 100 characters. */
+                /** @description Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters. */
                 q?: string;
             };
             header?: never;
