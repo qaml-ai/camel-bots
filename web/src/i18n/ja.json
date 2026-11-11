@@ -420,7 +420,6 @@
   "Optional": "任意",
   "Or": "または",
   "or reply to one of its messages": "またはそのメッセージに返信します",
-  "or say “": "または“",
   "Or use one you connected before:": "または以前に接続したものを使用：",
   "Otherwise we'll answer in your camel-builder chat, and you can always find us in the": "それ以外の場合、camel-builderのチャットで返信します。いつでもこちらから確認できます：",
   "Our Terms and Privacy Policy": "利用規約とプライバシーポリシー",
@@ -649,7 +648,6 @@
   "We suggested one. Change it if you like.": "候補を提案しました。必要なら変更してください。",
   "We'll reply to": "返信先：",
   "Webhooks": "Webhook",
-  "Welcome to #": "ようこそ #",
   "went into": "移動先：",
   "What changes": "変更点",
   "What changes between Camel's app and your own Discord app.": "Camelのアプリと自分のDiscordアプリの違い。",
@@ -2216,7 +2214,7 @@
   "1 credit": "1クレジット",
   "{count} credits": "{count}クレジット",
   "AI today: {spent} credits": "本日のAI：{spent}クレジット",
-  "AI today: {spent} of {limit} credits": "本日のAI：{limit}クレジット中{spent}クレジット",
+  "AI today: {spent} of {limit} credits": "本日のAI：{spent}/{limit}クレジット",
   "Enter a valid email address": "有効なメールアドレスを入力してください",
   "My bot isn't working": "ボットが動きません",
   "camel-builder got stuck": "camel-builderが停止しました",
@@ -3554,5 +3552,7 @@
   "Sign in to see {name}'s pages for your server.": "ログインすると、あなたのサーバーでの{name}のページを見られます。",
   "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "{user}としてログインしています。別のDiscordアカウントがある場合は、ログアウトしてそちらで試してください。",
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "見えるのは、あなたのDiscordの名前と画像、メールアドレス、参加しているサーバーだけです。あなたのメッセージを読んだり、あなたとして投稿したりはできません。",
-  "Sign in again": "もう一度ログイン"
+  "Sign in again": "もう一度ログイン",
+  "Welcome to #{channel}!": "#{channel}へようこそ！",
+  "Try {command} or say “{name}”.": "{command} を試すか、「{name}」と話しかけてみてください。"
 }

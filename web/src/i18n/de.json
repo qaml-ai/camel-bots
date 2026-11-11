@@ -420,7 +420,6 @@
   "Optional": "Optional",
   "Or": "Oder",
   "or reply to one of its messages": "oder auf eine seiner Nachrichten antworten",
-  "or say “": "oder sage “",
   "Or use one you connected before:": "Oder verwende eine App, die du bereits verbunden hast:",
   "Otherwise we'll answer in your camel-builder chat, and you can always find us in the": "Andernfalls antworten wir in deinem camel-builder-Chat. Du findest uns jederzeit auch im",
   "Our Terms and Privacy Policy": "Unsere Nutzungsbedingungen und Datenschutzrichtlinie",
@@ -649,7 +648,6 @@
   "We suggested one. Change it if you like.": "Wir haben einen vorgeschlagen. Ändere ihn nach Wunsch.",
   "We'll reply to": "Wir antworten an",
   "Webhooks": "Webhooks",
-  "Welcome to #": "Willkommen in #",
   "went into": "ging in",
   "What changes": "Was sich ändert",
   "What changes between Camel's app and your own Discord app.": "Was sich zwischen der Camel-App und deiner eigenen Discord-App ändert.",
@@ -3554,5 +3552,7 @@
   "Sign in to see {name}'s pages for your server.": "Melde dich an, um die Seiten von {name} für deinen Server zu sehen.",
   "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "Du bist als {user} angemeldet. Wenn du ein anderes Discord-Konto hast, melde dich ab und versuch es damit.",
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "Wir sehen deinen Discord-Namen, dein Bild, deine E-Mail-Adresse und in welchen Servern du bist. Wir können deine Nachrichten nicht lesen und nicht in deinem Namen posten.",
-  "Sign in again": "Erneut anmelden"
+  "Sign in again": "Erneut anmelden",
+  "Welcome to #{channel}!": "Willkommen in #{channel}!",
+  "Try {command} or say “{name}”.": "Probiere {command} aus oder sag „{name}“."
 }

@@ -502,7 +502,6 @@
   "Optional": "Optional",
   "Or": "Or",
   "or reply to one of its messages": "or reply to one of its messages",
-  "or say “": "or say “",
   "Or use one you connected before:": "Or use one you connected before:",
   "Otherwise we'll answer in your camel-builder chat, and you can always find us in the": "Otherwise we'll answer in your camel-builder chat, and you can always find us in the",
   "Our Terms and Privacy Policy": "Our Terms and Privacy Policy",
@@ -731,7 +730,6 @@
   "We suggested one. Change it if you like.": "We suggested one. Change it if you like.",
   "We'll reply to": "We'll reply to",
   "Webhooks": "Webhooks",
-  "Welcome to #": "Welcome to #",
   "went into": "went into",
   "What changes": "What changes",
   "What changes between Camel's app and your own Discord app.": "What changes between Camel's app and your own Discord app.",
@@ -3554,5 +3552,7 @@
   "Sign in to see {name}'s pages for your server.": "Sign in to see {name}'s pages for your server.",
   "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "You're signed in as {user}. If you have another Discord account, sign out and try that one.",
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.",
-  "Sign in again": "Sign in again"
+  "Sign in again": "Sign in again",
+  "Welcome to #{channel}!": "Welcome to #{channel}!",
+  "Try {command} or say “{name}”.": "Try {command} or say “{name}”."
 }
