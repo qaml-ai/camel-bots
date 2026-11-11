@@ -909,6 +909,10 @@
   .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-num { text-align: right; white-space: nowrap; font-size: 16px; line-height: 20px; }
   .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-num::after { content: attr(data-label); display: block; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; text-transform: lowercase; }
   .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-table-go { width: 32px; padding-left: 0; }
+  /* Unfolded, its heading row is 36px (the boards' People), and its loading stand-in's with it, so nothing moves as the
+     rows come; other tables keep theirs. */
+  .dash-table.is-people th { padding-block: 10px; }
+  .dash-table-loading.is-people .dash-skel-head { height: 36px; }
   /* A person's 32px picture keeps a row that is a table's line 48px: its cell is 7px above and below (the boards'). */
   .dash-table:not(.dash-table-fold, .is-people) td.dash-person-cell,
   .dash-table:is(.dash-table-fold, .is-people):is(.is-wide:where([data-room~="840"] *), :not(.is-wide):where([data-room~="560"] *)) td.dash-person-cell { padding-block: 7px; }
@@ -1363,18 +1367,19 @@
   /* The confirm window, over the dimmed page, to the measure of Discord's own: one surface 400px wide with 24px
      around its words inside its 1px edge (so each button is 171px wide), a cross at its top right, and under the
      words two buttons of one width that fill the row, the one that acts on the right. It opens outside the page, so
-     its phone rules go by the screen's width. */
+     its phone rules go by the screen's width. It is centred by its margins, not moved by half its size: a window of an
+     odd height then still lies on whole pixels, so its edge and its lines stay one pixel sharp. */
   .dash-modal {
     position: fixed;
-    top: 50%;
-    left: 50%;
+    inset: 0;
     z-index: 50;
     width: calc(100% - 32px);
     max-width: 400px;
+    height: fit-content;
     max-height: calc(100% - 32px);
+    margin: auto;
     padding: 24px;
     overflow: hidden auto;
-    translate: -50% -50%;
     border: 1px solid var(--dc-window-border);
     border-radius: 12px;
     outline: none;
@@ -1384,20 +1389,22 @@
   /* The title keeps clear of the cross. */
   /* A title can hold a name (kit 2): two lines at most, then "…". The whole title stays the window's spoken name. */
   .dash-modal-title { display: -webkit-box; padding-right: 28px; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; }
+  /* A last line of one word takes another with it (the boards' `.m-win-text`). */
+  .dash-modal-text { margin-top: 8px; color: var(--muted-foreground); font-size: 16px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
   /* Two equal buttons. When the action's words need more than half the line, nothing shrinks: the two stack at full
      width, the action on top (wrap-reverse; Cancel stays first for the keyboard). */
   .dash-modal-foot { display: flex; flex-wrap: wrap-reverse; gap: 8px; margin-top: 24px; }
-  /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A long
-     name wraps, and both buttons grow with it. While the action's call runs it shows the dots over its own fill, and
-     nothing in the window takes a press. */
+  /* Cancel is dark grey with a lighter edge. The one that acts is blurple, or red when it can't be taken back. A button
+     is never narrower than its words (`fit-content`: as wide as them, the whole line at most), so a name too long for
+     half the line stacks the two as the foot says; only one longer than the whole line wraps. While the action's call
+     runs it shows the dots over its own fill, and nothing in the window takes a press. */
   .dash-modal-btn {
     position: relative;
     display: inline-flex;
     flex: 1 1 calc(50% - 4px);
     align-items: center;
     justify-content: center;
-    min-width: min(100%, max-content);
+    min-width: fit-content;
     min-height: 40px;
     padding: 9px 16px;
     border: 1px solid var(--secondary);
@@ -1478,6 +1485,9 @@
   .dash-tag:is(.is-success, .is-warning)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--warning); vertical-align: 0; }
   .dash-tag.is-success::before { background: var(--success); }
   .dash-tag.is-danger { background: var(--destructive); color: var(--brand-foreground); }
+  /* A Tag on a line of its own (a page's part, a section's, a tab's, a window's, a row Section's) hugs its words like
+     every other tag: none of the stacked parents it can sit in stretches it to its 160px. */
+  :is(.dash-page, .dash-stack, .dash-cols, .dash-card-body, .dash-tab-panel, .dash-row, .dash-win-stack, .dash-win-section-body, .dash-window-body) > .dash-tag { align-self: flex-start; justify-self: start; }
 
   /* A link into Discord. With a name it is Discord's own mention; with words, a plain link with the "opens outside"
      mark. With no server to go to, the same words in grey, not a link. */
@@ -1736,13 +1746,19 @@
      (its card's, or a row window's on a computer, where the window is 600px); from there in a column at the right,
      12px from the words and centred on them (the boards' record, `.m-case`). Every such row, on every page. */
   .dash-item.is-opens.has-end:not(.dash-msg) { flex-direction: column; align-items: stretch; row-gap: 8px; }
+  /* With the Buttons in their column, a Tag follows the first line's words, 8px after them (the boards' record): pinned
+     to the end of the words' cell it would float in the middle of the row. Under that it stays at the right end. */
   .dash-item.has-end:where([data-room~="560"] *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
   .dash-item.has-end:where([data-room~="560"] *) > * { align-self: center; }
   .dash-row-end:where([data-room~="560"] *) { flex-wrap: nowrap; justify-content: flex-end; }
+  .dash-item.has-end:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
+  .dash-item.has-end:where([data-room~="560"] *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
   @media (min-width: 560px) {
     .dash-item.has-end:where(.dash-window-body *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
     .dash-item.has-end:where(.dash-window-body *) > * { align-self: center; }
     .dash-row-end:where(.dash-window-body *) { flex-wrap: nowrap; justify-content: flex-end; }
+    .dash-item.has-end:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
+    .dash-item.has-end:where(.dash-window-body *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
   }
 
   /* The " · " line: small parts that follow each other. The dot is drawn in the 16px before each part and the line
@@ -1797,6 +1813,12 @@
   .dash-item.dash-msg:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto; column-gap: 16px; }
   .dash-item.dash-msg.is-go:where([data-room~="560"] *) { grid-template-columns: 40px minmax(0, 1fr) auto 16px; }
   .dash-msg-pic > .dash-avatar:where([data-room~="560"] *) { --size: 40px; }
+  /* A person with nothing under the name (a row of only a name and its time, a case's person with no message): the
+     name level with the picture's middle, as Discord's member list and the boards' bare person (`.m-msg.is-bare`). The
+     picture takes the first row only and the row's parts centre in it. A quote, any line or Buttons under the name keep
+     it at the top. */
+  .dash-msg:not(:has(> .dash-msg-body > :not(.dash-msg-head, .dash-meta:empty), > .dash-msg-acts:not(:empty))) { align-items: center; }
+  .dash-msg:not(:has(> .dash-msg-body > :not(.dash-msg-head, .dash-meta:empty), > .dash-msg-acts:not(:empty))) > .dash-msg-pic { grid-row: 1; }
 
   /* The wide shape. The list is one grid and every row takes its columns (subgrid), so a column is as wide as the
      widest in the list; without subgrid each row sizes its own. The grid has an empty track at each edge, so a row
@@ -1842,7 +1864,11 @@
 
   /* A tag in a cell or a column is cut with "…" when it is wider than its room. */
   :is(.dash-msg-tag, .dash-row-tags, td.dash-tag-col) .dash-tag { max-width: 100%; }
-  .dash-table td.dash-tag-col, .dash-table th.dash-tag-col { width: 120px; max-width: 120px; }
+  /* A table's tag column gives its tag 120px: 152px with the cell's 16px sides. */
+  .dash-table td.dash-tag-col, .dash-table th.dash-tag-col { width: 152px; max-width: 152px; }
+  /* Folded, the column is a line like the others: its tag at the right end, beside its column's name, 160px at most. */
+  .dash-table-fold td.dash-tag-col:not(:where([data-room~="560"] *)), .dash-table-fold.is-wide td.dash-tag-col:not(:where([data-room~="840"] *)) { width: auto; max-width: none; }
+  .dash-table-fold td.dash-tag-col:not(:where([data-room~="560"] *)) .dash-tag, .dash-table-fold.is-wide td.dash-tag-col:not(:where([data-room~="840"] *)) .dash-tag { max-width: min(100%, 160px); }
   /* A hovered first or last row follows the card's corners. */
   .dash-list { overflow: clip; }
   .dash-card > .dash-list:first-child > .dash-item:first-child, .dash-card > .dash-listbox:first-child > .dash-list:first-child > .dash-item:first-child { border-radius: 7px 7px 0 0; }
@@ -1863,6 +1889,9 @@
   .dash-fact-label { overflow: hidden; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
   .dash-fact-value { margin: 4px 0 0; color: var(--foreground); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; user-select: text; }
   .dash-fact-value > .dash-notice { margin-top: 2px; }
+  /* A tag's cap here is a fixed 160px: a fact measures its value before a cap in % could count, so with one it kept
+     room for the uncut words after the cut tag. */
+  .dash-fact-value > .dash-tag { max-width: 160px; }
 
   /* Discord's info box (`Section tone`, spec 7.6): a faint fill and an edge in the tone's colour, a bare icon at the
      top left, the title beside it, the lines under it, the buttons on their own line under those. */
@@ -1892,19 +1921,20 @@
 
   /* A row's window (window.tsx): 600px, 85% of the screen at most, a head that stays while the body scrolls (a line
      under it once the body has scrolled), the footer's buttons packed right on one line. Tiles in it on the popover
-     colour; titled sections a small heading over their parts. Never a card in a card. */
+     colour; titled sections a small heading over their parts. Never a card in a card. Centred by its margins, as the
+     confirm window is, so its edge and lines stay sharp at any height. */
   .dash-window {
     position: fixed;
-    top: 50%;
-    left: 50%;
+    inset: 0;
     z-index: 50;
     display: flex;
     flex-direction: column;
     width: calc(100% - 32px);
     max-width: 600px;
+    height: fit-content;
     max-height: 85dvh;
+    margin: auto;
     overflow: hidden;
-    translate: -50% -50%;
     border: 1px solid var(--dc-window-border);
     border-radius: 12px;
     outline: none;
@@ -1919,10 +1949,14 @@
   .dash-window-who { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .dash-window-name { display: -webkit-box; overflow: hidden; color: var(--dc-strong); font-size: 20px; line-height: 24px; font-weight: 600; overflow-wrap: anywhere; unicode-bidi: isolate; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .dash-window-sub .dash-meta { font-size: 14px; line-height: 20px; }
+  /* Under a title the small line sits flush (the boards' `.m-win-sub`); under a person's name it keeps the 4px. */
+  .dash-window-name + .dash-window-sub { margin-top: -4px; }
   .dash-window-sub.is-person { padding-left: 52px; }
   .dash-window-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 20px; min-height: 0; padding: 0 24px 24px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--secondary) transparent; }
   .dash-window-body .dash-stat { background: var(--popover); }
-  .dash-window-body .dash-stat-value { font-size: 20px; line-height: 28px; letter-spacing: 0; }
+  /* A tile's value in a window wraps rather than being cut: it is what the window is opened to read. The two tiles of
+     a row grow together. Page tiles keep their one line. */
+  .dash-window-body .dash-stat-value { font-size: 20px; line-height: 28px; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; }
   .dash-window-body > :is(.dash-list, .dash-table-wrap, .dash-listbox) { border-top: 1px solid var(--border); }
   .dash-window-body .dash-list > .dash-item, .dash-window-body .dash-table td, .dash-window-body .dash-table th { padding-inline: 0; }
   .dash-window-body .dash-list > .dash-item.dash-msg { padding-inline: 0; }
@@ -1936,8 +1970,13 @@
   .dash-win-section-body .dash-win-section { margin-top: 0; gap: 4px; }
   .dash-win-section-body .dash-win-section-head { min-height: 0; }
   .dash-win-section-body .dash-win-section-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+  /* The first question sits 20px under its section's small heading, 24px on a phone (the boards' Appeal). */
+  .dash-win-section-body > .dash-win-section:first-child { margin-top: 4px; }
   .dash-win-section-body > .dash-list, .dash-win-section-body > .dash-listbox > .dash-list { border-top: 0; }
   .dash-window-refused { padding-top: 4px; }
+  /* Facts one across (a `<Section columns={1}>` of them, "Why the bot acted") right after a row of facts go on with
+     it: 12px under it, the facts' own row gap, as the boards draw them in one group. */
+  :is(.dash-window-body, .dash-win-stack) > .dash-facts + .dash-win-stack:has(> .dash-facts:first-child) { margin-top: -8px; }
   /* A line under a message in a window (the case's), 20px above and below it, before the part after it. */
   .dash-window-body > :is(.dash-msg.is-block, .dash-win-stack:has(> .dash-msg.is-block)) + :not(.sr-only) { padding-top: 20px; border-top: 1px solid var(--border); }
   .dash-window-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--border); background: var(--card); }
@@ -1959,7 +1998,7 @@
   /* A phone: the whole screen, the app's phone header with the back arrow at the top, no cross, the footer above the
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */
   @media (max-width: 559.98px) {
-    .dash-window { top: 0; left: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; translate: none; border: 0; border-radius: 0; }
+    .dash-window { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; }
     .dash-window-x { display: none; }
     .dash-window-head { padding: 16px 16px 15px; }
     .dash-window-body { padding: 0 16px 20px; }
@@ -1970,6 +2009,7 @@
     /* A message in it: a 32px picture, 12px from the words. */
     .dash-window .dash-msg.is-block { grid-template-columns: 32px minmax(0, 1fr); column-gap: 12px; }
     .dash-window .dash-msg.is-block > .dash-msg-pic > .dash-avatar { --size: 32px; }
+    .dash-win-section-body > .dash-win-section:first-child { margin-top: 8px; }
   }
 
   /* A drop-down is blurple-edged while its list is open, as a field being typed in is. With a problem it keeps the
