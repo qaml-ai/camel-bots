@@ -3,7 +3,7 @@ import { useI18n as useMessageTranslation } from "@/i18n";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { AlertTriangle, ArrowLeft, Check, ChevronDown, Headphones, Lock, MoreHorizontal, Pencil, Pin, Plug } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, ApiError, type Bot, type CommandModal, type Me, type PreviewPlace } from "@/api";
 import { errorText, keys, useBuilderBudget, useCamelBot, useCheck, usePreviewSchedules, usePreviewServer, useServerProfile } from "@/api/queries";
@@ -45,6 +45,12 @@ import { ServerCopyDialog } from "./server-copy-dialog";
 import {T, useI18n} from "@/i18n";
 
 const menu = "min-w-[240px] border-input p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
+
+/** A sentence with the command drawn as code where it says `{command}`: no markup in the translations, the code goes in here. */
+function withCommand(sentence: string, command: ReactNode) {
+  const [before = "", after = ""] = sentence.split("{command}");
+  return <>{before}{command}{after}</>;
+}
 
 /** "[🎲 mochi ▾]": the bots, and "Keep testing mochi here", which pins the panel to it. */
 function Picker({ bot, bots, pinned, onShow, onPin }: { bot: Bot; bots: readonly Bot[]; pinned: boolean; onShow: (id: string) => void; onPin: (id: string | null) => void }) {
@@ -373,13 +379,15 @@ export function TestPanel({ bot, bots, me, pinned, builder, onShow, onPin, onBui
           <div className="flex min-h-full flex-col justify-end pb-4">
             <div className="px-4 pt-4 pb-2">
               <BotPicture {...faceOf(bot)} className="size-14 text-[56px]" />
-              <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong"><T source={"Welcome to #"} />{channel}!</h2>
+              {/* One sentence each, so every language puts the channel, the command and its own quotes where they go. */}
+              <h2 className="mt-2 mb-1 text-[22px] font-bold text-dc-strong">{t("Welcome to #{channel}!", { channel })}</h2>
               <p className="max-w-[640px] text-muted-foreground">
                  <T source={"Only you see this."} />{welcomeCopyLine(server.data) ? ` ${welcomeCopyLine(server.data)}` : ""}{" "}
                 {commands.length ? (
-                  <>
-                     <T source={"Try"} /> <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>  <T source={"or say “"} />{address}”.
-                  </>
+                  withCommand(
+                    t("Try {command} or say “{name}”.", { name: address }),
+                    <code className="rounded-[4px] border border-input bg-dc-embed px-1.5 py-px font-mono text-[13px] whitespace-nowrap text-dc-strong">{commandText(bot, commandPath(commands[0]))}</code>,
+                  )
                 ) : (
                   translateMessage("Say “{value1}”, or try a command once camel-builder makes one.", { value1: address })
                 )}

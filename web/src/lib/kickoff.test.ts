@@ -1,3 +1,4 @@
+import { pendingKickoff } from "./kickoff";
 import { describe, expect, it, vi } from "vitest";
 import type { BuilderSnapshot } from "@/api";
 import { KICKOFF_KEY, KICKOFF_SENDING_KEY, KICKOFF_WAIT_MS, kickoff, kickoffWaitsUntil, MAX_ASK, MAX_MESSAGE } from "./kickoff";
@@ -144,4 +145,20 @@ describe("kickoff", () => {
     expect(await kickoff(other, b1, broken)).toBe("none");
     expect(other.send).not.toHaveBeenCalled();
   });
+});
+
+it("a kickoff for any listed bot keeps the announcement out until sent or forgotten", () => {
+  const items = new Map<string, string>();
+  const storage = { getItem: (key: string) => items.get(key) ?? null };
+  const bots = [{ id: "one" }, { id: "two" }];
+  expect(pendingKickoff(bots, storage)).toBe(false);
+  items.set(KICKOFF_KEY("other"), "Unlisted");
+  expect(pendingKickoff(bots, storage)).toBe(false);
+  items.set(KICKOFF_KEY("two"), "");
+  expect(pendingKickoff(bots, storage)).toBe(true);
+  items.delete(KICKOFF_KEY("two"));
+  items.set(KICKOFF_SENDING_KEY("one"), "1");
+  expect(pendingKickoff(bots, storage)).toBe(true);
+  expect(pendingKickoff(bots, null)).toBe(false);
+  expect(pendingKickoff(bots, { getItem() { throw new Error("blocked"); } })).toBe(false);
 });

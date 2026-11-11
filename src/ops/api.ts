@@ -173,6 +173,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     const query = url.searchParams;
     try {
       switch (command) {
+        case "announcements": return json({ rows: await Q.announcements(db, config.team ?? [], query.get("team") === "true") });
         case "creators": return json(await creatorsReport(db, config.team ?? []));
         case "rewards": {
           const days = Number(query.get("days") ?? 30);
