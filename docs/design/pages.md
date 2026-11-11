@@ -770,6 +770,7 @@ per page because the compiler named one problem at a time.
 | `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
 | `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
 | `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: a line; bars side by side. |
+| `Chart` | `names` | Words for each `y` field in the legend and tips: `names={{ warns: "Warnings" }}`. Not on a donut. Old tab: the field names. |
 | `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |
 | `Stat`, `Progress`, titled `Section` | `icon` | One of `PAGE_ICONS` (lucide names in `src/shared/pages/tree.ts`), never a URL. Old tab: no icon. |
 | `Stat`, `Progress`, Table column | `unit` | Words after the value: "2,500 coins". Old tab: the value alone. |
@@ -820,6 +821,13 @@ the save tool's own check is not told which bot it is. Read them with:
 select detail->>'code' as code, detail->>'part' as part, count(*) from ops_events
 where kind = 'page_refused' and at >= now() - interval '14 days' group by 1, 2 order by count(*) desc;
 ```
+
+### Tables on phones
+
+A Table on a phone, or in a narrow window, stays a table and scrolls sideways, with its first column pinned so each
+row can still be read (the founder's call, 2026-11-11; it was a stack of labelled cards, and ten rows came to 5,400
+pixels). This is how every Table looks, kit 1 and 2 ones too: nothing changes in what a Table accepts or sends. Row
+windows, the actions column, the pager, search and filters work as before.
 
 ### Tabs from before kits
 
