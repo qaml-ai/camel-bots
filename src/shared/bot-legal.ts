@@ -6,7 +6,8 @@ export const PUBLIC_TEXT_MAX = 20_000;
 // The day these ready-made words ship. Bump this whenever their wording changes.
 export const LEGAL_TEXT_DATE = "2026-11-10T00:00:00.000Z";
 export const legalTextUpdatedAt = (releasedAt: string) => new Date(Math.max(Date.parse(releasedAt), Date.parse(LEGAL_TEXT_DATE))).toISOString().slice(0, 10);
-const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
+let graphemes: Intl.Segmenter | undefined;
+const capGrapheme = (text: string) => Array.from(text).slice(0, 16).join("").replace(/\u200d$/u, "");
 
 /** Plain text in both the app and its noscript copy. Count code points, as Postgres length() does. */
 export function normalizePublicText(text: string): string {
@@ -19,11 +20,24 @@ export function normalizePublicText(text: string): string {
     .replace(/(\p{M}{3})\p{M}+/gu, "$1").normalize("NFC")
     .replace(/(\p{M}{3})\p{M}+/gu, "$1");
   // A grapheme cannot wrap, even with overflow-wrap:anywhere. Keep emoji sequences, not unbounded chains.
-  let cleaned = "";
-  for (const { segment } of graphemes.segment(normalized)) {
-    cleaned += Array.from(segment).slice(0, 16).join("").replace(/\u200d$/u, "");
+  const segmenter = graphemes ??= new Intl.Segmenter("en", { granularity: "grapheme" });
+  let cleaned = "", tail = "";
+  for (const { segment } of segmenter.segment(normalized)) {
+    // A cut can leave a virama or Prepend letter that joins the next piece. Keep the last cluster back.
+    let joined = tail + capGrapheme(segment);
+    // At most 32 code points; every changed pass removes at least one, so this loop is bounded.
+    for (let remaining = 32; remaining > 0; remaining--) {
+      const pieces = Array.from(segmenter.segment(joined), ({ segment }) => capGrapheme(segment));
+      const next = pieces.join("");
+      if (next === joined) {
+        tail = pieces.pop() ?? "";
+        cleaned += pieces.join("");
+        break;
+      }
+      joined = next;
+    }
   }
-  return cleaned;
+  return cleaned + tail;
 }
 export const publicTextChars = (text: string) => Array.from(text).length;
 

@@ -17,6 +17,9 @@
 /** Why a name is kept: a popular bot's, Discord's own, or camel's own. */
 export type KnownKind = "bot" | "discord" | "camel";
 
+/** Copy for an own-app public page's name_reserved reason; Camel's-app link refusals keep their existing words. */
+export const OWN_APP_PUBLIC_NAME_RESERVED = "Pick a name that doesn't look like camelBot's, Discord's or another bot's.";
+
 /**
  * About the 100 most popular Discord bots by server count, as each is called. "Bot" is written only when it is part of
  * the name (Carl-bot, GiveawayBot): "carl" alone is fine, while "midjourney" is Midjourney's.

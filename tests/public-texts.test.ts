@@ -145,13 +145,37 @@ test("public texts normalize Unicode and whitespace without treating markup or a
   assert.doesNotMatch(cleaned, /\p{M}{4}/u);
 });
 
-test("text cleanup caps every grapheme at 16 code points and keeps emoji sequences whole", () => {
+test("text cleanup creates its segmenter on first use and reuses it", async () => {
+  const OriginalSegmenter = Intl.Segmenter;
+  let created = 0;
+  Intl.Segmenter = class extends OriginalSegmenter {
+    constructor(...args: ConstructorParameters<typeof Intl.Segmenter>) {
+      super(...args);
+      created++;
+    }
+  };
+  try {
+    const { normalizePublicText: clean } = await import(new URL("../src/shared/bot-legal.ts?lazy-segmenter", import.meta.url).href);
+    assert.equal(created, 0, "importing legal text must not create a segmenter");
+    assert.equal(clean("👩🏽‍💻"), "👩🏽‍💻");
+    assert.equal(created, 1);
+    assert.equal(clean("plain text"), "plain text");
+    assert.equal(created, 1);
+  } finally {
+    Intl.Segmenter = OriginalSegmenter;
+  }
+});
+
+test("text cleanup caps every grapheme at 16 code points and keeps emoji sequences whole", t => {
   const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
   for (const text of [
     "😀‍".repeat(2000) + "😀", "👍" + "🏽".repeat(4000), "ᄀ" + "ᅡ".repeat(4000),
     "가" + "ᆨ".repeat(4000), "ｶ" + "ﾞ".repeat(4000), "©‍".repeat(2000) + "©", "🇺".repeat(4000),
+    ("क्".repeat(8) + "क").repeat(1176), ("ൎ".repeat(16) + "x").repeat(1176),
   ]) {
-    const cleaned = normalizePublicText(text);
+    const start = performance.now(), cleaned = normalizePublicText(text), elapsed = performance.now() - start;
+    t.diagnostic(`${text.length} units starting with ${text.slice(0, 8)} cleaned in ${elapsed.toFixed(2)} ms`);
+    assert.ok(elapsed < 500, `cleaning took ${elapsed.toFixed(2)} ms`);
     assert.ok(cleaned.length > 0);
     for (const { segment } of graphemes.segment(cleaned)) assert.ok(publicTextChars(segment) <= 16);
     assert.equal(normalizePublicText(cleaned), cleaned, "truncation leaves no dangling joiner");
@@ -159,7 +183,10 @@ test("text cleanup caps every grapheme at 16 code points and keeps emoji sequenc
   }
   assert.equal(publicTextChars(normalizePublicText("👍" + "🏽".repeat(15))), 16);
   assert.equal(normalizePublicText("👍" + "🏽".repeat(16)), "👍" + "🏽".repeat(15));
-  for (const emoji of ["❤️‍🔥", "🏳️‍🌈", "👩🏽‍💻", "🧑‍🦰", "👨‍⚕️", "🏳️‍⚧️", "🐻‍❄️", "🧑🏻‍❤️‍💋‍🧑🏼"]) {
+  for (const emoji of [
+    "❤️‍🔥", "🏳️‍🌈", "👩🏽‍💻", "🧑‍🦰", "👨‍⚕️", "🏳️‍⚧️", "🐻‍❄️", "🧑🏻‍❤️‍💋‍🧑🏼",
+    "👨‍👩‍👧‍👦", "👨🏽‍👩🏽‍👧🏽‍👦🏽", "🫱🏻‍🫲🏿", "🇺🇸🇯🇵🇫🇷", "1️⃣", "क्ष",
+  ]) {
     assert.equal(normalizePublicText(emoji), emoji);
   }
 });
@@ -306,16 +333,19 @@ test("legacy off own-app codes are refused and replaced once on read, keeping an
   }
 });
 
-test("off paths recover old-node history only while the code is on Camel's app", async () => {
-  for (const own of [false, true]) for (const off of ["owner", "team", "breaker"]) {
+test("off paths repair old-node history and keep enabled own-app codes", async () => {
+  for (const own of [false, true]) for (const everPublic of [false, true]) for (const off of ["owner", "team", "breaker"]) {
     const { db, directory, links } = await fixture();
     const url = (await links.turnOn(BOT, OWNER)).url!;
     if (own) await directory.setApp(BOT, APP);
-    await db.query("update bot_public_links set ever_public = false where bot = $1", [BOT]);
+    // Old nodes can leave either value when they turn on a Camel link or attach an app.
+    await db.query("update bot_public_links set ever_public = $2 where bot = $1", [BOT, everPublic]);
     if (off === "breaker") await breakLink(directory);
     else await links.turnOff(BOT, off === "team" ? "team" : OWNER, false, off === "team");
     const row = (await db.query('select "on", ever_public from bot_public_links where bot = $1', [BOT])).rows[0];
     assert.deepEqual(row, { on: false, ever_public: !own });
+    assert.equal(links.url((await db.query("select code from bot_public_links where bot = $1", [BOT])).rows[0].code), url);
+    assert.deepEqual((await db.query("select id from bot_changes where bot = $1 and kind = 'public_link_code'", [BOT])).rows, []);
     if (off === "team") await links.unblock(BOT);
     if (own) assert.equal((await links.view(BOT)).page!.url, url);
   }
@@ -758,14 +788,24 @@ test("team blocks, rollback and release/name checks protect own-app pages; unblo
   for (const path of [`/api/public-bots/${code}/terms`, `/b/${code}/add`]) assert.equal((await api(request(path)))?.status, 404);
   assert.equal((await call(`/api/bots/${BOT}/public-texts/terms`, "PUT", { text: "no" }, OWNER)).status, 404);
   links.options.mode = "on";
-  for (const name of ["discord", "camelBot", "MEE6 Bot", "camelbot", "mee6-bot", "camelbot-support", "camelai-official", "camelbots-team", "camelbuilder-helper", "Cámel AI official", "ＣａｍｅｌＢｏｔ-support", "camel\u200dbuilder-helper", "camelb0t", "came1ai", "came1bot-support", "carnelbot", "official-camelbot", "dyn0", "rnee6", "carnel-ai", "the-camelai", "pr0bot", "midj0urney"]) {
+  for (const name of [
+    "discord", "camelBot", "MEE6 Bot", "camelbot", "mee6-bot", "camelbot-support", "camelai-official", "camelbots-team",
+    "camelbuilder-helper", "Cámel AI official", "ＣａｍｅｌＢｏｔ-support", "camel\u200dbuilder-helper", "camelb0t", "came1ai",
+    "came1bot-support", "carnelbot", "official-camelbot", "dyn0", "rnee6", "carnel-ai", "the-camelai", "pr0bot", "midj0urney",
+    "camel-bot", "camel-ai", "rnidjourney", "midjoumey", "rnidjourney-bot", "midjoumey-bot", "official_camel_ai",
+    "official.camel.bots", "the-camel-builder-helper",
+  ]) {
     await db.query("update discord_bots set name = $2 where bot = $1", [BOT, name]);
     assert.equal((await links.view(BOT)).page?.why, "name_reserved", name);
     await assert.rejects(links.page(code), { code: "link_off" });
     assert.equal((await call(`/api/public-bots/${code}/terms`)).status, 404);
     assert.equal((await api(request(`/b/${code}/add`)))?.status, 404);
   }
-  for (const name of ["mee6-premium", "camel", "camel-dice", "camel-support"]) {
+  for (const name of [
+    "mee6-premium", "camel", "camel-dice", "camel-support", "camel-bottle", "camel-botany", "camel-aid", "camel-air",
+    "camel-aim", "camel-aisle", "came-lair", "camelaiofficial", "midjourney-helper", "mee6-official", "corner-bot", "turnip",
+    "learn-bot", "camel-staff", "camel-official", "camel-team", "vvick", "clyno", "nnee6", "m1djourney", "d1scord",
+  ]) {
     await db.query("update discord_bots set name = $2 where bot = $1", [BOT, name]);
     assert.equal((await links.view(BOT)).page?.url, page.url, `${name} is not reserved`);
     assert.equal((await links.page(code)).name, name);

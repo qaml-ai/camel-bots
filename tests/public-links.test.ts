@@ -103,7 +103,9 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     await db.query("update discord_bots set app = $2 where bot = $1", [bot.id, APP]);
     assert.equal((await call("PUT", path)).body.error.code, "own_app");
     await db.query("update discord_bots set app = null, name = 'discord' where bot = $1", [bot.id]);
-    assert.equal((await call("PUT", path)).body.error.code, "name_reserved");
+    assert.deepEqual((await call("PUT", path)).body.error, {
+      code: "name_reserved", message: "Pick a name that isn't another bot's or Discord's first.",
+    });
     await db.query("update discord_bots set name = 'mochi' where bot = $1", [bot.id]);
     assert.equal((await call("GET", path, undefined, bo)).status, 404);
     await db.query("insert into bot_shares (bot) values ($1)", [bot.id]);
@@ -128,7 +130,11 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
   await t.test("own-app name checks leave existing Camel links and turn-on checks alone", async () => {
     const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
     try {
-      for (const name of ["midjourney", "camelbot", "mee6-bot", "camelbot-support", "camelai-official", "camelbuilder-helper", "camelb0t", "came1ai", "carnelbot", "official-camelbot", "dyn0", "rnee6", "camel-dice"]) {
+      for (const name of [
+        "midjourney", "camelbot", "mee6-bot", "camelbot-support", "camelai-official", "camelbuilder-helper", "camelb0t",
+        "came1ai", "carnelbot", "official-camelbot", "dyn0", "rnee6", "camel-dice", "camel-bot", "camel-ai", "rnidjourney",
+        "midjoumey", "midj0urney",
+      ]) {
         await db.query("update discord_bots set name = $2 where bot = $1", [bot.id, name]);
         assert.equal((await call("GET", `/api/public-bots/${code}`, undefined, "")).status, 200, name);
         assert.equal((await call("GET", `/api/public-bots/${code}/terms`, undefined, "")).status, 200, name);

@@ -5,7 +5,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
-import { knownName, nameKey } from "../shared/known-names.ts";
+import { KNOWN_NAMES, nameKey } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
@@ -26,10 +26,16 @@ export function reservedDisplayName(name: string | null): boolean {
   return PUBLIC_RESERVED_NAMES.has(nameKey(name)) || words.some(word => PUBLIC_RESERVED_NAMES.has(nameKey(word)));
 }
 export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Discord's first.";
+const ownAppNameKey = (name: string) => nameKey(name).replace(/0/g, "o").replace(/1/g, "l").replace(/rn/g, "m");
+const OWN_APP_KNOWN_NAMES = new Set(KNOWN_NAMES.map(known => ownAppNameKey(known.name)));
+const OWN_APP_CAMEL_WORDS = new Set(["camelbot", "camelbots", "camelai", "camelbuilder"].map(ownAppNameKey));
 function ownAppNameReserved(name: string): boolean {
-  // Both readings: with and without "rn" read as "m" (midj0urney is Midjourney's; rnee6 is MEE6's).
-  const digits = nameKey(name).replace(/0/g, "o").replace(/1/g, "l"), keys = [digits, digits.replace(/rn/g, "m")];
-  return !keys.includes("camel") && (!!knownName(name) || keys.some(key => !!knownName(key) || /camelai|camelbot|camelbuilder/.test(key)));
+  const key = ownAppNameKey(name);
+  if (key === "camel") return false;
+  // Compare both sides with the same mapping: Midjourney itself contains "rn".
+  if (OWN_APP_KNOWN_NAMES.has(key) || (key.endsWith("bot") && OWN_APP_KNOWN_NAMES.has(key.slice(0, -3)))) return true;
+  const words = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").split(/[^\p{L}\p{N}]+/gu).filter(Boolean).map(ownAppNameKey);
+  return words.some((word, index) => OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
 }
 export const LINK_OFF = "This link doesn't work anymore.";
 export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
@@ -211,7 +217,7 @@ export class PublicLinks {
       if (block) await sql.query(`insert into bot_public_links (bot, code, made_by, "on", blocked_at, blocked_by) values ($1, $2, $3, false, now(), $3)
         on conflict (bot) do nothing`, [bot, newCode(), user]);
       await sql.query(`update bot_public_links set "on" = false, changed_at = now(),
-        ever_public = ever_public or ("on" and (select app is null from discord_bots where bot = $1)),
+        ever_public = case when (select app is null from discord_bots where bot = $1) then ever_public or "on" else ever_public and not "on" end,
         blocked_at = case when $2 then now() else blocked_at end, blocked_by = case when $2 then $3 else blocked_by end where bot = $1`, [bot, block, user]);
       await sql.query("delete from bot_public_adds where code in (select code from bot_public_links where bot = $1)", [bot]);
       if (!remove && !block) return [] as string[];

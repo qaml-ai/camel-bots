@@ -604,7 +604,7 @@ export class PgBotDirectory implements BotDirectory {
           where moderation_breakers.until <= now()
         returning kind, count, max, guild, until, scope, link_off as "linkOff"`, [bot, trip.kind, trip.count, trip.max, trip.guild, cooloffMs, guild ?? ""]);
       const turnedOff = await sql.query(`update bot_public_links set "on" = false, changed_at = now(),
-        ever_public = ever_public or ("on" and (select app is null from discord_bots where bot = $1))
+        ever_public = case when (select app is null from discord_bots where bot = $1) then ever_public or "on" else ever_public and not "on" end
         where bot = $1 and "on" and $2 <> ''
         and (select count(*) from moderation_breakers where bot = $1 and scope <> '' and tripped_at > now() - interval '24 hours') >= 2
         returning bot`, [bot, guild ?? ""]);

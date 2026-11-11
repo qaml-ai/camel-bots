@@ -231,7 +231,9 @@ when a variation selector or skin-tone modifier follows the first emoji (❤️�
 U+2028/2029 become newlines; lines of blanks, including U+2800 and combining marks alone, count as empty.
 Blank lines collapse to one. Runs of combining marks are cut to three before and after NFC, so normalization cannot
 reorder a long hostile run. After NFC, each grapheme cluster is cut to 16 code points with `Intl.Segmenter`,
-dropping a trailing joiner if the cut leaves one. Emoji sequences fit; unbounded clusters cannot force a wide line.
+created on first use. Drop a trailing joiner if the cut leaves one, then re-segment the kept end with the next
+piece and cut again in a bounded loop: a virama or Prepend letter left at the cut must not undo the cap.
+Emoji sequences fit; unbounded clusters cannot force a wide line.
 Empty text also restores the ready-made one. Saving the same normalized text writes no text row
 and records no change. The cap is 20,000 Unicode code
 points per normalized text, as Postgres counts them. The request schema also refuses more than 40,000 UTF-16 code
@@ -276,16 +278,37 @@ its switch off and `ever_public=true` is a dead Camel link: `page()` refuses it 
 The owner's read replaces that code with 10 lowercase letters or digits, clears `ever_public`, resets `made_at`
 and `changed_at` together, keeps any team block, and records `public_link_code`. Repeated reads keep the new address.
 Attaching an app with the switch on keeps the code and clears `ever_public`. Turning on Camel's switch or detaching
-an app with the switch on sets `ever_public=true`. Turning off or tripping the breaker also sets it if the code was
-on and the bot had no app, covering old-node writes during deploy. Unblocking leaves it alone.
+an app with the switch on sets `ever_public=true`. New-node off paths (owner, team or breaker) also set it if the
+code was on and the bot had no app, and clear it if the code was on with an app, preserving that own-app address.
+Unblocking leaves it alone. Old-node writes during deploy or after a rollback are not covered.
 A code made for an own-app page stays through removing and reconnecting the app, including after a block and
 unblock, unless it becomes a live Camel link and is then turned off. Texts stay through either move. The unshipped
 public-text migration adds `ever_public` and backfills it from `"on" or changed_at > made_at`, except own-app rows
 whose switch is on start with `ever_public=false`. It changes no codes; the owner's next read handles dead ones.
-Own-app pages map 0 to o, 1 to l and rn to m after `nameKey` normalization. They refuse `knownName` matches on
-either name and names containing `camelai`, `camelbot` or `camelbuilder` anywhere, as well as the public reserved
-names. `camel` alone and `camel-dice` are allowed. Camel's-app links keep their existing name checks; the own-app
-checks do not disable existing Camel's-app links.
+
+After deploy, once old nodes stop, run this read-only check (expect 0 rows):
+
+```sql
+select l.bot from bot_public_links l join discord_bots d using (bot) where d.app is null and not l."on" and not l.ever_public and l.changed_at > l.made_at and l.changed_at >= (select applied_at from schema_migrations where name = '202611102104_public_texts.sql')
+```
+
+`schema_migrations` records full filenames in `name` and timestamps in `applied_at` (`src/db.ts`); no query changes
+are needed. An operator reviews any rows with `bot_changes` as the guide and sets `ever_public` only if the history
+shows `public_link_on` before the off. Do not update blindly: own-app codes blocked and then detached in the window
+can also match. Repeat this check after any rollback and redeploy. Include it as a post-deploy step in the PR text.
+
+Own-app pages map 0 to o, 1 to l and rn to m on both the name and every known name, with comparison sets built once.
+Whole-name `knownName` matches (including an optional `bot` suffix) use that mapping after `nameKey` normalization.
+For Camel's names, split the normalized name into words on non-letters/digits and map each word: refuse a word or
+two neighbouring mapped words joined equal to `camelbot`, `camelbots`, `camelai` or `camelbuilder`. The public
+reserved names still apply. `camel` alone, `camel-dice`, `camel-support`, `camel-bottle`, `camel-botany`, `camel-aid`,
+`camel-air` and `camelaiofficial` are allowed; `camel-bot`, `camel-ai`, `official-camelbot`, `carnelbot`, `rnidjourney`
+and `midjoumey` are refused. Other known names match only as a whole, so `mee6-premium` stays allowed. No other
+look-alike mappings or role-word rules apply. Camel's-app links keep their existing name checks; the own-app checks
+do not disable existing Camel's-app links.
+The own-app name refusal is "Pick a name that doesn't look like camelBot's, Discord's or another bot's."
+`OWN_APP_PUBLIC_NAME_RESERVED` in `src/shared/known-names.ts` exports that copy for W1. The current page response
+contains only `why: name_reserved`; W1 must display the shared sentence. Camel's-app refusal wording stays unchanged.
 `PUBLIC_LINKS=off` disables public pages, add flows and text writes; the owner's existing read/removal
 paths stay available for rollback, with `available=false` and `page=null`.
 
