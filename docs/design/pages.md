@@ -812,8 +812,9 @@ are answered with what to write instead. Every problem has a `code` and the `par
 refused check or save records them as an ops event, without the message, the source or any value. That count is how we
 learn what builders reach for next.
 
-The events are `ops_events` rows of kind `page_refused` (subject: the bot), kept 14 days, at most 60 a minute. Read
-them with:
+The events are `ops_events` rows of kind `page_refused` (subject: the bot), kept 14 days, at most 60 a minute. They
+are recorded by camel-builder's check and by a release; a save refused with no check before it is not counted, since
+the save tool's own check is not told which bot it is. Read them with:
 
 ```sql
 select detail->>'code' as code, detail->>'part' as part, count(*) from ops_events
