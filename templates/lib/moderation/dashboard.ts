@@ -603,7 +603,7 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
     warn_line: warnLine(steps, strikes), told_line: settings.dm ? PAGE.toldOn : PAGE.toldOff(settingsCommand(ctx)),
     ...(now_line ? { now_line } : {}),
     can_warn: await view.may("timeout") && await may("warn"),
-    can_timeout: Boolean(found) && await view.may("timeout") && await may("time out"),
+    can_timeout: Boolean(found) && await view.may("timeout") && await may("time out") && await botMay("time out"),
     can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay("kick"),
     can_ban: await view.may("ban") && await may("ban") && await botMay("ban"),
     can_allow: member !== who.user.id && await view.staff() && await stopped(ctx, guild, member),

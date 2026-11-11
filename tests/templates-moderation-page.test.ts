@@ -746,6 +746,12 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
     assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "Just a strike", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
     setMod(rig, { ...STEPS, dm: false });
     assert.equal((await read(rig, "person", { member: SAM.id })).told_line, "The bot doesn't tell them. Tell them by DM is off in /settings.");
+    // Look ruling 15: a member the bot's role isn't above has no Time out, as no Kick or Ban (Warn is the bot's own case).
+    rig.botRole = { id: "100000000000000099", name: "camel", position: 0 };
+    try {
+      const above = await read(rig, "person", { member: SAM.id });
+      assert.deepEqual([above.can_warn, above.can_timeout, above.can_kick, above.can_ban], [true, false, false, false]);
+    } finally { rig.botRole = undefined; }
   } finally {
     setMod(rig, STEPS);
     for (const key of away) rig.inServer.delete(key);
