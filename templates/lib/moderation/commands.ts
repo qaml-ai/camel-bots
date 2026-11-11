@@ -18,7 +18,7 @@ import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
 import { rulesCommand } from "./rules.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 export type Person = { id: string; name: string; avatar?: string };
 export interface StaffAction { action: "warn" | "timeout" | "kick" | "ban" | "unban"; reason: string; ms?: number; deleteSeconds?: number; banFor?: number }
@@ -275,6 +275,8 @@ export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor
   const server = await readServer(ctx, guild);
   const c = await getCase(ctx, guild, caseId);
   if (!c || c.user_id !== member || c.cleared || c.strikes <= 0) return refuse(c ? "nothing" : "gone", "");
+  const theirs = await mayTakeBack(core, guild, actor.id, member, "remove strikes of");
+  if (theirs) return theirs;
   await ctx.sql.exec("update moderation_cases set cleared = 1 where guild_id = ? and case_id = ?", guild, caseId);
   await newCase(ctx, guild, { user_id: member, user_name: c.user_name, kind: "unstrike", by_id: actor.id, by_name: actor.name, reason: `#${caseId}`, status: "right" });
   const left = await activeStrikes(ctx, guild, member, settings.strikesLast);

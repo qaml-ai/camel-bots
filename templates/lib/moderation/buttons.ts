@@ -19,7 +19,7 @@ import { mayDo } from "./exempt.ts";
 import { refusalWords, respond } from "./respond.ts";
 import { MAX_TIMEOUT, addNote, historyCard, removeStrike, staffAct, undoStaff, type StaffAction } from "./commands.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { formText, isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { formText, isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 /** A rule learning from staff: its line moved (bounded), and an example the second look reads ("Not like this"). */
 export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, move: number, example?: { text: string; by: string; byName: string }): Promise<boolean> {
@@ -183,8 +183,10 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   const c = await getCase(ctx, guild, caseId);
   if (!c) return refuse("gone", GONE);
   const kind = kindOf(c);
+  if (kind !== "staff" && kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
+  const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
+  if (theirs) return theirs;
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
-  if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
   const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
   const standing = await standingBans(ctx, guild, reach);

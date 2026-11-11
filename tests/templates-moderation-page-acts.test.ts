@@ -354,6 +354,71 @@ test("Remove it on a member promoted to the presser's role since the flag is ref
   } finally { rig.close(); }
 });
 
+// Security round two, ruling 34: taking something back asks who it is about, as giving it did.
+test("Undo, Accept, Remove strike and Allow appeals: never on one's own case, and only on a member below the presser's highest role, on the card and on the page; the owner's go through", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), ivy = newAccount(300, "Ivy");
+    for (const person of [mo, ivy]) rig.roles.set(person.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    decideWith(rig, {});
+    // Ada gives each of them a strike, and a timeout to Ivy; both appeal; Ada stops both their appeals after.
+    const given: Record<string, { warn: number; timeout?: number }> = {};
+    for (const person of [mo, ivy]) {
+      ok(await rig.command("mod warn", { member: person.id, reason: "be kind" }));
+      given[person.id] = { warn: lastCase(rig, person.id) };
+      ok(await appealFrom(rig, given[person.id]!.warn, person));
+    }
+    ok(await rig.command("mod timeout", { member: ivy.id, duration: "1h", reason: "loud" }));
+    given[ivy.id]!.timeout = lastCase(rig, ivy.id);
+    const asMo = (name: string, args: Record<string, unknown>) => rig.page("method", `moderation_${name}`, args, { user: mo, rights: "manager" });
+    const before = cases(rig);
+
+    const own = "You can't answer your own case.";
+    refused(await asMo("undo", { case: given[mo.id]!.warn }), own);
+    refused(await asMo("appeal", { case: given[mo.id]!.warn, answer: "accept" }), own);
+    refused(await asMo("unstrike", { case: given[mo.id]!.warn }), own);
+    assert.equal(replyText(await press(rig, `moderation:sundo:${given[mo.id]!.warn}`, cardOf(rig, given[mo.id]!.warn), { user: mo })), own);
+    assert.equal(replyText(await press(rig, `moderation:acc:${given[mo.id]!.warn}`, appealCardOf(rig, given[mo.id]!.warn), { user: mo, modal: "moderation-answer", fields: { note: "" } })), own);
+
+    const below = (verb: string) => `You can only ${verb} members whose highest role is below yours.`;
+    refused(await asMo("undo", { case: given[ivy.id]!.timeout }), below("undo cases of"));
+    refused(await asMo("undo", { case: given[ivy.id]!.warn }), below("undo cases of"));
+    refused(await asMo("appeal", { case: given[ivy.id]!.warn, answer: "accept" }), below("accept appeals of"));
+    refused(await asMo("unstrike", { case: given[ivy.id]!.warn }), below("remove strikes of"));
+    assert.equal(replyText(await press(rig, `moderation:sundo:${given[ivy.id]!.timeout}`, cardOf(rig, given[ivy.id]!.timeout!), { user: mo })), below("undo cases of"));
+    // History's Remove a strike select draws History again, whatever was removed: the strike still counts.
+    const history = await rig.command("mod history", { member: ivy.id }, { user: mo, permissions: ["timeout"] });
+    ok(history);
+    ok(await rig.click(`moderation:unstrike:${ivy.id}`, { user: mo, messageId: rig.lastMessageId(history), values: [String(given[ivy.id]!.warn)] }));
+    assert.deepEqual(cases(rig), before, "nothing taken back, no case kept");
+    assert.deepEqual(rig.query("select case_id from moderation_cases where guild_id = ? and cleared = 1", GUILD), [], "no strike removed");
+    assert.deepEqual([appealOf(rig, given[mo.id]!.warn)?.answer, appealOf(rig, given[ivy.id]!.warn)?.answer], [undefined, undefined], "both appeals still wait");
+
+    for (const person of [mo, ivy]) ok(await method(rig, "appeal", { case: given[person.id]!.warn, answer: "stop" }));
+    refused(await asMo("allow_appeals", { member: mo.id }), own);
+    refused(await asMo("allow_appeals", { member: ivy.id }), below("allow appeals of"));
+    assert.deepEqual([noAppeals(rig, mo.id), noAppeals(rig, ivy.id)], [1, 1]);
+
+    // The page hides what it would refuse on one's own case: no Undo, no Accept, no Remove strike, no Allow appeals.
+    const window = await rig.page("data", "moderation_case", { case: given[mo.id]!.warn }, { user: mo, rights: "manager" });
+    ok(window);
+    assert.deepEqual([(window.outcome.result as Record<string, unknown>).can_undo, (window.outcome.result as Record<string, unknown>).can_accept], [false, false]);
+    const record = await rig.page("data", "moderation_cases", { view: "member", member: mo.id }, { user: mo, rights: "manager" });
+    ok(record);
+    assert.ok((record.outcome.result as { rows: Array<{ counts: boolean }> }).rows.every(row => row.counts === false));
+    const person = await rig.page("data", "moderation_person", { member: mo.id }, { user: mo, rights: "manager" });
+    ok(person);
+    assert.equal((person.outcome.result as { can_allow: boolean }).can_allow, false);
+
+    // The owner may take back each.
+    ok(await method(rig, "allow_appeals", { member: ivy.id }));
+    ok(await method(rig, "unstrike", { case: given[ivy.id]!.warn }));
+    ok(await method(rig, "undo", { case: given[ivy.id]!.timeout }));
+    assert.deepEqual([statusOf(rig, given[ivy.id]!.timeout!), noAppeals(rig, ivy.id)], ["undone", 0]);
+  } finally { rig.close(); }
+});
+
 // Security round one, ruling 2: Undo on one row of a card undoes every removal on that card, so each row says so.
 test("A flood and a scam link merged on one card: each row says the other is on it, each Undo line says the other message goes back too, and the page's Undo of one row undoes both", options, async () => {
   const rig = await rigWith();

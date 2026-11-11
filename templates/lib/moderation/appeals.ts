@@ -15,7 +15,7 @@ import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { formText, isId, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { formText, isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 interface Appeal { what: string; why: string; at: number; dm: string; gone: boolean; ticket?: number; ticketChannel?: string; answer?: "accepted" | "kept"; note?: string; unbanned?: boolean }
 
@@ -138,6 +138,10 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (!c || !appeal) return refuse("gone", "That appeal is gone.");
   if (appeal.answer) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const note = formText(words, 500);
+  if (accept) {
+    const theirs = await mayTakeBack(core, guild, by.id, c.user_id, "accept appeals of");
+    if (theirs) return theirs;
+  }
   // Unbanning (a ban, or the ban a strike's step made) takes the answerer's own Ban Members, as the card's Ban does:
   // asked first, so nothing is half done and the appeal isn't used up.
   if (accept && unbans(c, await standingBans(ctx, guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
@@ -201,6 +205,8 @@ export async function allowAppeals(ctx: Ctx, core: ModCore, guild: string, actor
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   if (!isId(member)) return refuse("nothing", "");
+  const theirs = await mayTakeBack(core, guild, actor.id, member, "allow appeals of");
+  if (theirs) return theirs;
   const { changes } = await ctx.sql.exec("update moderation_members set no_appeals = 0 where guild_id = ? and user_id = ? and no_appeals = 1", guild, member);
   if (!changes) return refuse("nothing", "");
   const [named] = await ctx.sql.query<{ user_name: string }>(

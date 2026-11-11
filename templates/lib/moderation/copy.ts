@@ -241,6 +241,7 @@ export const REPLY = {
   botRefused: (verb: string, name: string, permission: string) => `Discord won't let the bot ${verb} ${name}. Its role must be above theirs (Server Settings > Roles), and it needs ${permission}.`,
   noted: "Note added.",
   botStrikes: "Bots don't get strikes.",
+  ownCase: "You can't answer your own case.",
   serverOnly: "Moderation is per server. Use this in one.",
 };
 

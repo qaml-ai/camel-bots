@@ -183,7 +183,8 @@ function resultWords(fn: string, result: Result, permission: string): string {
     case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
     case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning : PAGE.handled;
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
-    case "target": return fn === "actOnMember" || fn === "removeFlagged" ? clean ? text : PAGE.refusal.target : PAGE.reload;
+    // The roles' own sentence (mayActOn), or a take-back on the person's own case.
+    case "target": return clean ? text : PAGE.refusal.target;
     case "bot": return fn === "actOnMember" ? clean ? text : PAGE.refusal.bot : PAGE.reload;
     case "limit": return clean ? text : PAGE.refusal.limit;
     case "discord": return clean ? text : PAGE.refusal.discord;
@@ -447,7 +448,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
       ...(c.text ? { text: cut(cleanText(c.text), 500) } : { gone_line: PAGE.textGone }), rule: ruleName(server, c),
       channel_id: c.channel_id, channel_name: await view.channel(c.channel_id),
       can_right: staff && (kind === "removal" || kind === "urgent"),
-      can_undo: staff && MERGED_UNDO.includes(kind ?? "") && (!reach.lifts(c) || await view.viewer.may("ban")),
+      can_undo: staff && c.user_id !== who.user.id && MERGED_UNDO.includes(kind ?? "") && (!reach.lifts(c) || await view.viewer.may("ban")),
       can_remove: staff && kind === "unsure", can_fine: staff && kind === "unsure",
       can_onit: staff && kind === "safety", can_joke: staff && kind === "safety", can_delete: staff && kind === "minorsHeld" && !deleted,
     };
@@ -477,7 +478,7 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
     rows.push({
       ...identity(c, view), headline: caseWords(c, ruleName(view.server, c), fieldOf(c, "Length")).headline,
       case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: PAGE.short[c.kind] ?? PAGE.tag.removed,
-      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: await mayAccept(c, can_answer, view.viewer, standing),
+      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, standing),
       ...(can_answer ? appealLines(c, name, appeal, view.now, standing, swept([c])) : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
     });
@@ -492,7 +493,7 @@ async function recordRows(cases: Case[], view: View): Promise<Row[]> {
   const steps = parseSteps(settings.steps).steps;
   return cases.map(c => {
     const rule = ruleName(view.server, c), words = caseWords(c, rule, fieldOf(c, "Length"));
-    const reason = c.by_id || c.kind === "note" ? reasonOf(c) : rule, counted = staff && counts(c, settings, now);
+    const reason = c.by_id || c.kind === "note" ? reasonOf(c) : rule, counted = staff && c.user_id !== who.user.id && counts(c, settings, now);
     return { id: c.case_id, case_id: c.case_id, at: c.at, what: words.what, by: words.by, case_line: words.case_line,
       ...statusTag(c), ...(reason ? { reason: cut(cleanText(reason), 500) } : {}), counts: counted,
       ...(counted ? { unstrike_line: unstrikeLine(steps, active, c.strikes) } : {}) };
@@ -593,7 +594,7 @@ async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
     can_timeout: Boolean(found) && await view.may("timeout") && await may("time out"),
     can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay("kick"),
     can_ban: await view.may("ban") && await may("ban") && await botMay("ban"),
-    can_allow: await view.staff() && await stopped(ctx, guild, member),
+    can_allow: member !== who.user.id && await view.staff() && await stopped(ctx, guild, member),
   };
 }
 
@@ -607,10 +608,12 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const can_right = removal && c.status === "open" && await view.staff();
   const undoable = ((removal || kind === "minorsHeld") && c.status === "open") || (kind === "staff" && c.status === "right");
   const reach = await undoReach(ctx, guild, [c], now);
-  const can_undo = undoable && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
+  // Never on one's own case (a take-back: buttons.ts undoCase, mayTakeBack).
+  const mine = c.user_id === who.user.id;
+  const can_undo = undoable && !mine && await view.staff() && (!reach.lifts(c) || await view.may("ban")) && (kind !== "staff" || c.kind !== "timeout" || await view.may("timeout"));
   const can_answer = Boolean(appeal && !appeal.answer && !inTicket(appeal)) && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
-  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: await mayAccept(c, can_answer, view, reach.standing),
+  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
     can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
     stands_line: stands(c, handled, kind === "safety") };
   if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : { gone_line: PAGE.textGone });
