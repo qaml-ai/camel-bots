@@ -1024,7 +1024,7 @@ purpose).
 - `moderation-kick` "Kick this member": text "They can join again with an invite."; "Reason (they'll see it)".
 - `moderation-ban` "Ban this member": "Reason (they'll see it)"; radio "Delete their messages from" (Don't delete, The
   last hour, The last day (default), The last 7 days); radio "How long" (Forever (default), 1 day, 7 days, 30 days).
-- `moderation-note` "Add a note": "Note" (paragraph, required, 500), description "Only staff see notes."
+- `moderation-note` "Add a note": "Note" (paragraph, required, 500), description "They aren't told about notes." (the page's Add a note says the same)
 - `moderation-rule` "A rule": "Name" (short, optional, 40, placeholder "No politics"), "What it means" (paragraph,
   optional, 300, placeholder "No arguing about politics or elections. News links are fine in #news."), select "What
   happens" (the responses, Delete it and give a strike by default). For a new rule, Name and What it means are checked

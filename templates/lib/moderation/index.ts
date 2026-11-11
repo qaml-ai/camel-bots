@@ -36,7 +36,7 @@ const MODALS: Record<string, Modal> = {
     { id: "delete", type: "radio", label: "Delete their messages from", options: [["Don't delete", 0], ["The last hour", 3600], ["The last day", 86_400], ["The last 7 days", 604_800]].map(([label, s]) => ({ label: String(label), value: String(s), ...(s === 86_400 ? { default: true } : {}) })) },
     { id: "length", type: "radio", label: "How long", options: [["Forever", 0], ["1 day", 1], ["7 days", 7], ["30 days", 30]].map(([label, days]) => ({ label: String(label), value: String(Number(days) * 86_400_000), ...(days === 0 ? { default: true } : {}) })) },
   ] },
-  "moderation-note": { title: "Add a note", fields: [{ id: "note", label: "Note", description: "Only staff see notes.", style: "paragraph", max: 500 }] },
+  "moderation-note": { title: "Add a note", fields: [{ id: "note", label: "Note", description: "They aren't told about notes.", style: "paragraph", max: 500 }] },
   "moderation-rule": { title: "A rule", fields: [
     { id: "name", label: "Name", style: "short", required: false, max: 40, placeholder: "No politics" },
     { id: "meaning", label: "What it means", style: "paragraph", required: false, max: 300, placeholder: "No arguing about politics or elections. News links are fine in #news." },
