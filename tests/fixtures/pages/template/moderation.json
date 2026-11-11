@@ -128,7 +128,7 @@
     "moderation_allow_appeals"
   ],
   "configKeys": [],
-  "sourceHash": "9fccccad8a5bb5e6",
+  "sourceHash": "f6baecfbc491e366",
   "root": {
     "t": "Page",
     "p": {
@@ -348,6 +348,13 @@
                           },
                           "what": {
                             "lit": "ban"
+                          },
+                          "accounts": {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "accounts"
+                            ]
                           }
                         }
                       },
@@ -1771,7 +1778,7 @@
                       "lit": "Add a note"
                     },
                     "confirm": {
-                      "lit": "Only staff see notes."
+                      "lit": "They aren't told about notes."
                     }
                   },
                   "c": [

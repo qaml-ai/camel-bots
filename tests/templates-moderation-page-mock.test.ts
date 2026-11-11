@@ -100,6 +100,10 @@ const SAMPLES: Record<string, unknown[][]> = {
   "PAGE.withStrikes": [[1, "noor", 2, " and gets a 10 minute timeout"], [2, "kato", 3, ""]],
   "PAGE.thenTimeout": [["1 hour timeout"]],
   "PAGE.keepLine": [["dax", false], ["dax", true]],
+  "PAGE.merged": [[1, "lumen", "No flooding"], [2, "mika", "No scam links and No flooding"]],
+  "PAGE.raidBanning": [[37, 0], [30, 7], [1, 1]],
+  "PAGE.alsoBack": [[1, 1], [2, 2], [1, 3]],
+  "PAGE.alsoUndone": [[1], [2]],
   "PAGE.refusal.permission": [["Ban Members"]],
 };
 

@@ -109,7 +109,8 @@
         "type": "object",
         "properties": {
           "page": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 1000
           },
           "limit": {
             "type": "integer"
@@ -396,7 +397,8 @@
         "type": "object",
         "properties": {
           "page": {
-            "type": "integer"
+            "type": "integer",
+            "maximum": 1000
           },
           "limit": {
             "type": "integer"
@@ -750,6 +752,10 @@
               "not",
               "ban"
             ]
+          },
+          "accounts": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "required": [

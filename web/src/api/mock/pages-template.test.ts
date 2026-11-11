@@ -125,11 +125,22 @@ describe("the moderation template's page in the mock", () => {
     call(book, "moderation_appeal", { case: 1226, answer: "stop" });
     call(book, "moderation_allow_appeals", { member: memberNamed(book, "tov") });
     expect(refusal(book, "moderation_allow_appeals", { member: memberNamed(book, "tov") })).toBe("Their appeals aren't stopped.");
-    for (const what of ["end", "not", "ban"]) {
+    for (const what of ["end", "not"]) {
       book = fresh();
       call(book, "moderation_raid", { raid: "1", what });
-      expect(refusal(book, "moderation_raid", { raid: "1", what })).toBe(what === "ban" ? "They're already being banned." : "That raid is over.");
+      expect(refusal(book, "moderation_raid", { raid: "1", what })).toBe("That raid is over.");
     }
+    // Ban bans the accounts its window counted; those caught since wait for the next press.
+    book = fresh();
+    expect(call(book, "moderation_raid", { raid: "1", what: "ban", accounts: 30 })).toEqual({ done: "Banning 30 accounts. 7 more joined since." });
+    expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 7, ban_title: "Ban 7 accounts?", can_ban: true });
+    expect(call(book, "moderation_raid", { raid: "1", what: "ban", accounts: 7 })).toEqual({ done: "Banning 7 accounts." });
+    expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 0, can_ban: false, done_line: expect.stringMatching(/ · Banned 37 of 37\.$/) });
+    expect(refusal(book, "moderation_raid", { raid: "1", what: "ban", accounts: 1 })).toBe("They're already being banned.");
+    // One Undo takes back a card's removals together.
+    book = fresh();
+    call(book, "moderation_undo", { case: 1228 });
+    expect(refusal(book, "moderation_undo", { case: 1229 })).toBe("This is already undone.");
   });
 
   it("holds the open cases of the last 30 days in Needs a look, urgent first, then the check-ins, then the rest oldest first", () => {
@@ -162,6 +173,13 @@ describe("the moderation template's page in the mock", () => {
     expect(rows.get(1235)).toMatchObject({ can_remove: true, can_fine: true, gives_strike: true, remove_line: expect.stringMatching(/^With a strike, noor is at \d+ strikes?/) });
     expect(rows.get(1234)).toMatchObject({ gone_line: "The text is no longer kept.", rule: "No risky files" });
     expect(rows.get(1240)).toMatchObject({ note_line: "The bot timed them out too.", undo_line: "The message goes back up and their timeout is lifted. gift4u gets a DM that says sorry." });
+    // Two removals on one card: each row says so, and its Undo puts back the other too.
+    for (const id of [1228, 1229]) {
+      expect(rows.get(id)).toMatchObject({ note_line: "Removed with 1 more message from lumen, for No flooding.",
+        undo_line: "The message goes back up. This also puts back the other message removed with it. lumen gets a DM that says sorry." });
+    }
+    // A staff timeout's Undo lifts it only while it is the case's own.
+    expect(read(book, "moderation_case", { case: 1239 })).toMatchObject({ can_undo: true, undo_line: "Their timeout is lifted, unless it was changed since." });
     for (const row of rows.values()) expect(Object.values(row)).not.toContain(null);
     expect(read(book, "moderation_overview").help_line).toBe("Change the rules with /mochi mod rules and everything else with /mochi settings, in Discord.");
     const urgent = read(book, "moderation_case", { case: 1238 });
