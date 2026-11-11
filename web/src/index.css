@@ -981,8 +981,9 @@
     color: var(--dc-subtle);
   }
   .dash-empty-icon svg { width: 20px; height: 20px; }
-  .dash-empty-title { max-width: 100%; color: var(--dc-strong); font-weight: 500; overflow-wrap: anywhere; }
-  .dash-empty-note { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+  /* Their lines balanced, so a wrapped one never leaves a word alone on its last line ("here."). */
+  .dash-empty-title { max-width: 100%; color: var(--dc-strong); font-weight: 500; overflow-wrap: anywhere; text-wrap: balance; }
+  .dash-empty-note { max-width: 100%; margin-top: 4px; color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
   .dash-empty > .dash-btn { margin-top: 14px; }
   /* In place of a chart: as tall as the chart would be, so its card is the same size with points or without. The
      padding leaves room for an error's sentence, a 40px button on a phone and the owner's closed "Details". */
