@@ -1,5 +1,5 @@
 import type { BotManifest } from "../types.ts";
-import { checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
+import { MAX_PAGE_PROBLEMS, MORE_PROBLEMS, PAGE_REFUSAL_BUDGET, checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
 import { isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 import type { BotUi } from "../shared/bot-ui.ts";
 import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
@@ -18,11 +18,15 @@ export function hasPageAt(pages: PageTree[] | null, ui: BotUi | null | undefined
 /** The page a bot with no `ui/` files gets: its settings, for its servers' admins. */
 const GENERATED_PAGE = 'import { Page, Settings } from "@camel/ui"; export default (<Page title="Settings" access="guildAdmin"><Settings /></Page>);';
 
+type PagesProblem = { file: string; line: number; message: string; code: string; part: string; prop?: string };
+/** Thrown to end the checks across pages once they have said all they will. */
+class Full {}
+
 /** Compile against the loaded backend declaration, identically for checks, previews and releases. */
 export function compilePages(files: Record<string, string>, manifest: BotManifest) {
   const pages: PageTree[] = [];
   const compiled: Array<{ path: string; result: Extract<PageCompileResult, { ok: true }> }> = [];
-  const problems: { file: string; line: number; message: string; code: string; part: string; prop?: string }[] = [];
+  const problems: PagesProblem[] = [];
   const warnings: string[] = [];
   const entries = Object.entries(files).filter(([path]) => path.startsWith("ui/")).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length > PAGE_LIMITS.pages) {
@@ -41,11 +45,35 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     if (result.ok) { pages.push(result.tree); compiled.push({ path, result }); }
     else problems.push(...result.problems.map(({ path, line, message, code, part, prop }) => ({ file: path, line, message, code, part, ...(prop ? { prop } : {}) })));
   }
-  for (const sending of compiled) for (const showing of compiled) {
-    if (sending === showing) continue;
-    checkPageUserPaths(showing.result.shownUsers, sending.result.sentValues, (sent, message) => {
-      problems.push({ file: sent.source.path, line: sent.source.line, code: "user_name_sent", part: "Page", message });
-    }, showing.path);
+  // The checks across pages are bounded as one page's are: each refusal counts toward PAGE_REFUSAL_BUDGET, and past it
+  // or past MAX_PAGE_PROBLEMS of their own they stop with the line that says there are more.
+  let refusals = 0;
+  let added = 0;
+  const refuse = (problem: PagesProblem) => {
+    if (++refusals > PAGE_REFUSAL_BUDGET || added >= MAX_PAGE_PROBLEMS) {
+      problems.push({ file: problem.file, line: problem.line, code: "more_problems", part: "Page", message: MORE_PROBLEMS });
+      throw new Full();
+    }
+    added++;
+    problems.push(problem);
+  };
+  try {
+    checkAcross(compiled, refuse);
+  } catch (error) {
+    if (!(error instanceof Full)) throw error;
+  }
+  return { pages: sortPages(pages), problems, warnings };
+}
+
+/** What one page means to another: a field another page shows as a name, and a method's Fields and args on every page. */
+function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<PageCompileResult, { ok: true }> }>, refuse: (problem: PagesProblem) => void): void {
+  // Each page's sends against every other page's shown fields at once: a place is refused once, naming the first
+  // page (in path order) that shows what it sends.
+  for (const sending of compiled) {
+    const shown = compiled.flatMap(showing => showing === sending ? [] : showing.result.shownUsers.map(user => ({ ...user, file: showing.path })));
+    checkPageUserPaths(shown, sending.result, (sent, message) => {
+      refuse({ file: sent.source.path, line: sent.source.line, code: "user_name_sent", part: "Page", message });
+    });
   }
   // The server checks a method's picker, date and duration Fields (and any Field with multiple) against every page
   // that asks for them (src/api/page-fields.ts). Such a field must mean the same thing in Forms, Button windows and
@@ -65,19 +93,18 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
       prop: first.type !== field.type ? "type" : "multiple",
       message: `The field "${field.name}" for bot.method("${field.method}") disagrees between ${first.source.path} and ${field.source.path}. ${first.source.path} uses ${declaration(first)} and ${field.source.path} uses ${declaration(field)}. Use the same type and multiple everywhere. For example, write <Field name="${field.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} /> in both places.`,
     };
-    problems.push(problem);
+    refuse(problem);
   }
   // An `args` name the server would check as one of the method's checked Fields: a row's channel id sent as an arg
   // would be refused once that channel is gone. Name them apart.
   for (const { result } of compiled) for (const arg of result.methodArgs) {
     const field = fields.get(JSON.stringify([arg.method, arg.name]));
     if (!field || !checked(field)) continue;
-    problems.push({
+    refuse({
       file: arg.source.path, line: arg.source.line, code: "field_arg_clash", part: arg.part, prop: "args",
       message: `bot.method("${arg.method}") gets "${arg.name}" from args here and from a ${field.type} Field in ${field.source.path}. The server checks that Field's value, so give the arg its own name. For example, write args={{ current_${arg.name}: row.${arg.name} }}.`,
     });
   }
-  return { pages: sortPages(pages), problems, warnings };
 }
 
 /** Order first (index defaults to 0), then path. Copy the list so stored versions stay untouched. */
