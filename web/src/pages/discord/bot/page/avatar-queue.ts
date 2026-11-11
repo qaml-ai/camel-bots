@@ -5,7 +5,10 @@ import { useEffect, useState, useSyncExternalStore, type RefObject } from "react
  * images at once and one server sixteen, and a list of fifty people would ask for all of them together. So pictures
  * wait in a queue of our own: three in flight at most, and only for the ones on screen (`loading="lazy"` is not enough,
  * it starts them all). A "slow down" (429) or a busy proxy (503) is not a failure: the letter shows and the picture
- * is asked for again a second later. Each address loads once for the tab; every row that shows it shares the answer.
+ * is asked for again a second later. A 503 can also be a load balancer's during an outage, so after five of them a
+ * picture keeps its letter for the tab (security round two, item 2); a 429 is only ever our own proxy's, and is asked
+ * again for as long as the picture is on screen. Each address loads once for the tab; every row that shows it shares
+ * the answer.
  */
 
 export type AvatarState = { status: "waiting" } | { status: "shown"; url: string } | { status: "letter" };
@@ -23,9 +26,14 @@ interface Entry {
   due: boolean;
   /** Waiting out a "slow down". */
   cooling: boolean;
+  /** How many times it was answered "busy" (503). */
+  busy: number;
   listeners: Set<() => void>;
 }
 
+
+/** The most times a picture is asked for that is answered "busy" (503): then it keeps its letter. */
+export const MOST_BUSY = 5;
 
 /** The only types the proxy sends (it sniffs the bytes). Anything else, SVG above all, is never made into a blob address. */
 const RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
@@ -48,7 +56,7 @@ export class AvatarQueue {
 
   private entry(src: string): Entry {
     let entry = this.entries.get(src);
-    if (!entry) this.entries.set(src, entry = { state: WAITING, wanted: 0, queued: false, due: true, cooling: false, listeners: new Set() });
+    if (!entry) this.entries.set(src, entry = { state: WAITING, wanted: 0, queued: false, due: true, cooling: false, busy: 0, listeners: new Set() });
     return entry;
   }
 
@@ -102,8 +110,9 @@ export class AvatarQueue {
       const answer = await this.load(src);
       if (answer.status === 429 || answer.status === 503) {
         // Not an error (a 503 is the proxy being busy, and says retry-after 1 like a 429): the letter for now, and its
-        // turn again in a second, if it is still on screen then.
+        // turn again in a second, if it is still on screen then. The fifth 503 is the last: the letter stays.
         this.set(entry, LETTER);
+        if (answer.status === 503 && ++entry.busy >= MOST_BUSY) { entry.due = false; return; }
         entry.cooling = true;
         this.later(() => { entry.cooling = false; if (entry.wanted > 0) this.enqueue(src, entry); }, 1000);
         return;

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AvatarQueue, type AvatarAnswer } from "./avatar-queue";
+import { AvatarQueue, MOST_BUSY, type AvatarAnswer } from "./avatar-queue";
 
 describe("the avatar queue: busy proxy and picture types", () => {
   beforeEach(() => vi.useFakeTimers());
@@ -35,6 +35,36 @@ describe("the avatar queue: busy proxy and picture types", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(load).toHaveBeenCalledTimes(2);
     }
+  });
+
+  it("asks at most five times when each answer is a 503, then keeps the letter, even when wanted again (security round two, item 2)", async () => {
+    const busy = { status: 503 };
+    const { queue, load } = setup(busy, busy, busy, busy, busy, picture("image/png"));
+    queue.want("x");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(load).toHaveBeenCalledTimes(MOST_BUSY);
+    expect(MOST_BUSY).toBe(5);
+    expect(queue.state("x")).toEqual({ status: "letter" });
+    // Off screen and back: still the letter, and no sixth ask.
+    queue.want("x")();
+    queue.want("x");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(load).toHaveBeenCalledTimes(5);
+    expect(queue.state("x")).toEqual({ status: "letter" });
+  });
+
+  it("ends in the picture when the fifth ask is the one that loads, and never stops asking after a 429", async () => {
+    const busy = { status: 503 }, slow = { status: 429 };
+    const four = setup(busy, busy, busy, busy, picture("image/png"));
+    four.queue.want("x");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(four.load).toHaveBeenCalledTimes(5);
+    expect(four.queue.state("x")).toEqual({ status: "shown", url: "blob:made" });
+    const many = setup(slow, slow, slow, slow, slow, slow, slow, picture("image/png"));
+    many.queue.want("x");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(many.load).toHaveBeenCalledTimes(8);
+    expect(many.queue.state("x")).toEqual({ status: "shown", url: "blob:made" });
   });
 
   it("does not ask again for a 503 once the row is gone", async () => {
