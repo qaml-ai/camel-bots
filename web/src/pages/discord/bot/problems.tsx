@@ -221,7 +221,9 @@ export function RemoveApp({ bot, appId, app, onRemoved, label = "Remove app…",
     onSuccess: async () => {
       client.setQueryData<DiscordApp[]>(keys.apps, (list) => list?.filter((candidate) => candidate.id !== appId));
       onRemoved();
-      await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true })]);
+      // Its page too (publicLinkKey): off its own app, it has the page only Camel's app link gives, and Settings' switch.
+      await Promise.all([client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }), client.invalidateQueries({ queryKey: keys.bots, exact: true }),
+        client.invalidateQueries({ queryKey: keys.publicLink(bot.id) })]);
       // A name from its app that's a well-known bot's gives way to another on Camel's app, where it's the command: say so.
       const now = client.getQueryData<Bot>(keys.bot(bot.id))?.name ?? bot.name;
       const known = now === bot.name ? null : knownNameRefusal(bot.name);

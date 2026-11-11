@@ -1,0 +1,101 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "discord-link",
+  "title": {
+    "lit": "Reports"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "reports",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [
+    "rulesChannel"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Reports"
+      }
+    },
+    "c": [
+      {
+        "t": "DiscordLink",
+        "p": {
+          "channel": {
+            "config": "rulesChannel"
+          },
+          "label": {
+            "lit": "Read the rules"
+          }
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "No reports"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "summary"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "DiscordLink",
+              "p": {
+                "channel": {
+                  "row": [
+                    "channel_id"
+                  ]
+                },
+                "message": {
+                  "row": [
+                    "message_id"
+                  ]
+                },
+                "label": {
+                  "lit": "Open the message"
+                }
+              }
+            },
+            {
+              "t": "DiscordLink",
+              "p": {
+                "user": {
+                  "row": [
+                    "user_id"
+                  ]
+                },
+                "label": {
+                  "lit": "Open their profile"
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

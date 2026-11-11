@@ -1,5 +1,5 @@
 import { Link, linkOptions, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { ArrowLeft, Bell, ChevronRight, Coins, ExternalLink, Languages, LifeBuoy, LogOut, Server, UserRound, X } from "lucide-react";
+import { Bell, ChevronRight, Coins, ExternalLink, Languages, LifeBuoy, LogOut, Server, UserRound, X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import type { Me } from "@/api";
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { CreditsPage } from "@/pages/credits";
 import { focusSignInNext } from "@/pages/discord/signed-out";
 import { AccountSection, LanguageSection, NotificationsSection } from "./sections";
+import { PhoneHeader } from "./phone-header";
 import { ServersSection } from "./servers-section";
 
 export const SETTINGS_SECTIONS = ["account", "credits", "servers", "notifications", "language"] as const;
@@ -267,18 +268,6 @@ function Legal({ className }: { className?: string }) {
         {t("Terms")}
       </a>
     </div>
-  );
-}
-
-/** A phone's top bar: a back arrow and the screen's name, as Discord mobile's settings have. */
-function PhoneHeader({ title, back, onBack, className }: { title: string; back: string; onBack: () => void; className?: string }) {
-  return (
-    <header className={cn("sticky top-0 z-10 flex h-12 w-full flex-none items-center gap-2 border-b bg-background px-2", className)}>
-      <button type="button" onClick={onBack} aria-label={back} className="grid size-10 place-items-center rounded-full text-dc-text hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
-        <ArrowLeft aria-hidden className="size-5" />
-      </button>
-      <h1 className="truncate text-base font-semibold text-dc-strong">{title}</h1>
-    </header>
   );
 }
 

@@ -1,0 +1,15 @@
+import { Page, Section, List, Text, Person, bot } from "@camel/ui";
+
+export default (
+  <Page title="Flagged">
+    <List of={bot.data("flagged")} empty="Nothing flagged">
+      {(row) => (
+        <Section>
+          <Person name={row.name} avatar={row.avatar} time={row.at} />
+          <Text quote>{row.text}</Text>
+          <Text size="sm" tone="muted">{row.rule}</Text>
+        </Section>
+      )}
+    </List>
+  </Page>
+);

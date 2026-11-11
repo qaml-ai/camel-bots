@@ -1,0 +1,148 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "field-when",
+  "title": {
+    "lit": "Flagged"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "flagged",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "answer"
+  ],
+  "configKeys": [
+    "keepNotes"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Flagged"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "Nothing flagged"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "text"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "remove"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Remove it"
+                },
+                "confirm": {
+                  "lit": "The message is deleted."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "row": [
+                        "remove_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "strike"
+                    },
+                    "label": {
+                      "lit": "Give a strike"
+                    },
+                    "type": {
+                      "lit": "boolean"
+                    },
+                    "default": {
+                      "lit": true
+                    },
+                    "when": {
+                      "row": [
+                        "gives_strike"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "note"
+                    },
+                    "label": {
+                      "lit": "Note for the log"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "multiline": {
+                      "lit": true
+                    },
+                    "max": {
+                      "lit": 500
+                    },
+                    "when": {
+                      "config": "keepNotes"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

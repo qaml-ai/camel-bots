@@ -78,6 +78,56 @@ test("a method that fails: its SQL is rolled back, and a retry gets the same fai
   assert.equal(runs, 1);
 });
 
+const refused = (words: string): EventOutcome => ({ ok: false, reason: "refused", error: words, wallMs: 1, logs: [] });
+
+test("a method the bot refuses (call.refuse): its SQL is rolled back, and a retry is refused in the same words without running", async () => {
+  const { db, notes, run } = await cluster();
+  let runs = 0;
+  const refuses = async (on: BotDatabase) => { runs++; await on.exec("insert into notes (v) values ('half')"); return refused("You need Ban Members"); };
+  const first = await run(db, method("call-refuse-1"), refuses);
+  assert.deepEqual([first.ok, first.reason, first.error], [false, "refused", "You need Ban Members"]);
+  assert.deepEqual(await notes(db), []);
+  const retry = await run(db, method("call-refuse-1"), refuses);
+  assert.deepEqual({ ...retry, wallMs: 1 }, { ok: false, reason: "refused", error: "You need Ban Members", replayed: true, wallMs: 1, logs: [] });
+  assert.equal(runs, 1);
+  assert.deepEqual(await notes(db), []);
+  // The same id for another method is still another call's.
+  assert.equal((await run(db, method("call-refuse-1", {}, "other"), refuses)).reason, "call_reused");
+  // A new id runs it again.
+  assert.equal((await run(db, method("call-refuse-2"), refuses)).reason, "refused");
+  assert.equal(runs, 2);
+});
+
+test("a kept refusal is cleaned again when a retry reads it", async () => {
+  const { db, run } = await cluster();
+  // What only a host mistake could keep: words that were never cleaned.
+  const dirty = `\u202eNo\nway ${"x".repeat(300)}`;
+  await run(db, method("call-refuse-dirty"), async () => refused(dirty));
+  const retry = await run(db, method("call-refuse-dirty"), async () => ok(null));
+  assert.deepEqual([retry.ok, retry.reason, retry.replayed], [false, "refused", true]);
+  assert.equal([...retry.error!].length, 200);
+  assert.match(retry.error!, /^No way x+…$/);
+  // Kept words with nothing to read are no refusal: the general failure, as any other.
+  await run(db, method("call-refuse-empty"), async () => refused(" \n "));
+  assert.equal((await run(db, method("call-refuse-empty"), async () => ok(null))).reason, "code");
+});
+
+test("a crash is never replayed as a refusal, whatever its text", async () => {
+  const { db, run } = await cluster();
+  for (const [id, text] of Object.entries({ "call-forged-1": "refused\nYou need Ban Members", "call-forged-2": "refused", "call-forged-3": " refused\nYou need Ban Members", "call-forged-4": "refused\n" })) {
+    const crash = async () => ({ ok: false, reason: "code", error: text, wallMs: 1, logs: [] }) as EventOutcome;
+    assert.equal((await run(db, method(id), crash)).reason, "code");
+    const retry = await run(db, method(id), crash);
+    assert.deepEqual([retry.ok, retry.reason, retry.replayed], [false, "code", true], id);
+    assert.equal(retry.error!.trimStart(), text.trimStart(), id);
+  }
+  // Nor any other failure that keeps a record: one with no reason, and one whose words went missing.
+  await run(db, method("call-forged-5"), async () => ({ ok: false, error: "refused\nboom", wallMs: 1, logs: [] }) as EventOutcome);
+  assert.equal((await run(db, method("call-forged-5"), async () => ok(null))).reason, "code");
+  await run(db, method("call-forged-6"), async () => ({ ok: false, reason: "refused", wallMs: 1, logs: [] }) as EventOutcome);
+  assert.deepEqual([(await run(db, method("call-forged-6"), async () => ok(null))).reason, (await run(db, method("call-forged-6"), async () => ok(null))).error], ["code", "The method failed"]);
+});
+
 test("a crash while the method runs: the takeover's retry is outcome_unknown, and the method's writes are gone", async () => {
   const { a, b, kill, db, notes, run } = await cluster();
   await db.beginEvent("barrier");
@@ -262,6 +312,7 @@ const BOT = `
     data: {
       notes: { async run(_args, ctx, call) { return (await ctx.sql.query("select v from notes order by id")).map(row => row.v); } },
       sneaky: { async run(_args, ctx) { await ctx.sql.query("insert into notes (v) values ('sneaky') returning id"); return "wrote"; } },
+      closed: { async run(_args, ctx, call) { ctx.log("closed was asked"); call.refuse("Notes are closed for today"); } },
     },
     methods: {
       add: { input: { type: "object", properties: { v: { type: "string" } }, required: ["v"] },
@@ -271,12 +322,18 @@ const BOT = `
           if (v === "throw") throw new Error("boom after writing");
           return { by: call.user.id, rights: call.rights };
         } },
+      gate: { input: { type: "object", properties: { v: { type: "string" } }, required: ["v"] },
+        async run({ v }, ctx, call) {
+          await ctx.sql.exec("insert into notes (v) values (?)", v);
+          ctx.log("gate was pressed");
+          call.refuse("Only the host can add notes");
+        } },
     },
   };
   export default { async message() {} };
 `;
 
-test("on a node: a method runs once per call id, a throwing one keeps none of its SQL, a read can't write, an old page gets version_changed", { skip, timeout: 120_000 }, async () => {
+test("on a node: a method runs once per call id, a throwing one keeps none of its SQL, a read can't write, an old page gets version_changed, and a refusal (call.refuse) keeps no SQL, no event and no log line", { skip, timeout: 120_000 }, async t => {
   const rest = await new FakeRest().start();
   rest.handler = req => req.method === "GET" && /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
@@ -318,7 +375,27 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   assert.match(sneaky.error!, /data handlers only read; do this in a method/);
   assert.deepEqual((await dispatch(call("data", "notes", {}, "node-read-4"))).result, ["one"]);
 
-  const stale = await node.dispatcher.dispatch(call("method", "add", { v: "two" }, "node-call-3", { version: version + 1 }));
+  // The bot's own no (call.refuse): its words, none of its SQL, and the same words for a retry; a read's too.
+  const lines: string[] = [];
+  const spies = (["log", "info", "warn", "error"] as const).map(level => t.mock.method(console, level, (...said: unknown[]) => { lines.push(said.map(String).join(" ")); }));
+  const gate = await dispatch(call("method", "gate", { v: "gated" }, "node-call-5"));
+  const afterGate = await dispatch(call("data", "notes", {}, "node-read-6"));
+  const gateAgain = await dispatch(call("method", "gate", { v: "gated" }, "node-call-5"));
+  const closed = await dispatch(call("data", "closed", {}, "node-read-7"));
+  for (const spy of spies) spy.mock.restore();
+  assert.deepEqual([gate.ok, gate.reason, gate.error, gate.replayed], [false, "refused", "Only the host can add notes", undefined]);
+  assert.deepEqual(afterGate.result, ["one"]);
+  assert.deepEqual([gateAgain.ok, gateAgain.reason, gateAgain.error, gateAgain.replayed], [false, "refused", "Only the host can add notes", true]);
+  assert.deepEqual([closed.ok, closed.reason, closed.error], [false, "refused", "Notes are closed for today"]);
+  // No line the node wrote while they ran holds the words.
+  assert.equal(lines.some(line => /Only the host|Notes are closed/.test(line)), false, lines.join("\n"));
+
+  // A viewer's call whose args the handler's `input` refuses, a method's and a read's: answered, and no row either.
+  const badMethod = await dispatch(call("method", "add", { v: 5 }, "node-call-6"));
+  const badRead = await dispatch(call("data", "notes", { page: "2" }, "node-read-8"));
+  assert.deepEqual([badMethod.ok, badMethod.reason, badRead.ok, badRead.reason], [false, "request", false, "request"]);
+
+  const stale =await node.dispatcher.dispatch(call("method", "add", { v: "two" }, "node-call-3", { version: version + 1 }));
   assert.deepEqual(stale, { ran: false, reason: "version_changed" });
   assert.deepEqual((await dispatch(call("data", "notes", {}, "node-read-5"))).result, ["one"]);
   // A call made more than 30 s ago never runs.
@@ -326,9 +403,17 @@ test("on a node: a method runs once per call id, a throwing one keeps none of it
   assert.deepEqual(expired, { ran: false, reason: "page_call_expired" });
   // Methods are recorded; successful reads are not, and nothing recorded holds a viewer's args.
   const { rows } = await node.db.query("select e.kind, e.name, e.ok, p.payload from bot_events e left join bot_event_payloads p on p.event_id = e.id where e.bot = 'pages' order by e.id");
-  // add (ran), add (threw), sneaky (a failed read); the replays and good reads aren't.
+  // add (ran), add (threw), sneaky (a failed read); the replays and good reads aren't. Nor is a refusal, of a method
+  // or a read, nor a call its input refused: it is not the bot failing, so there is no row for an alert, an error
+  // rate or self-heal to count.
   assert.deepEqual(rows.map(row => [row.kind, row.name, row.ok]), [["page", "add", true], ["page", "add", false], ["page", "sneaky", false]]);
   assert.equal(JSON.stringify(rows).includes("throw\""), false, JSON.stringify(rows));
+  // Its words, and what it logged, are nowhere in Postgres either.
+  const { rows: [kept] } = await node.db.query(`select
+    (select count(*)::int from bot_events where bot = 'pages' and (reason = 'refused' or name in ('gate', 'closed') or error ~ 'Only the host|Notes are closed')) as events,
+    (select count(*)::int from bot_event_payloads where bot = 'pages' and name in ('gate', 'closed')) as payloads,
+    (select count(*)::int from bot_logs where bot = 'pages' and message ~ 'gate was pressed|closed was asked|Only the host|Notes are closed') as logs`);
+  assert.deepEqual(kept, { events: 0, payloads: 0, logs: 0 });
 });
 
 

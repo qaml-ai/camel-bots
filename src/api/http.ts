@@ -39,13 +39,14 @@ export const errorResponse = (error: ApiError) => json(
 );
 
 /** A request's JSON body, checked against `schema`; a bad one is a 400 naming the first problem. */
-export async function body<S extends z.ZodType>(request: Request, schema: S): Promise<z.infer<S>> {
+export async function body<S extends z.ZodType>(request: Request, schema: S,
+  invalid?: (issue: z.ZodIssue, value: unknown) => ApiError | undefined): Promise<z.infer<S>> {
   let value: unknown;
   try { value = await request.json(); } catch { throw badRequest("The body must be JSON"); }
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    throw badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
+    throw invalid?.(issue, value) ?? badRequest(`${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`);
   }
   return parsed.data;
 }
@@ -85,7 +86,8 @@ export function matcher<C>(routes: Route<C>[]) {
       if (!match) continue;
       if (route.method !== method) { allowed.push(route.method); continue; }
       const params: Params = {};
-      names.forEach((name, index) => { params[name] = decodeURIComponent(match[index + 1]); });
+      try { names.forEach((name, index) => { params[name] = decodeURIComponent(match[index + 1]); }); }
+      catch { return null; }
       return { route, params };
     }
     return allowed.length ? { allowed } : null;

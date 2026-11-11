@@ -1,0 +1,13 @@
+import { Page, Section, List, Person, bot } from "@camel/ui";
+
+export default (
+  <Page title="Latest">
+    <List of={bot.data("latest")} empty="Nothing yet">
+      {(row) => (
+        <Section>
+          <Person name={row.name} avatar={row.avatar} time={row.at} />
+        </Section>
+      )}
+    </List>
+  </Page>
+);

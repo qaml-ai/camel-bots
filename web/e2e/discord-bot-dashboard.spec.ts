@@ -21,17 +21,37 @@ const tabOf = async (page: Page, mock: string) => {
   await page.getByRole("tab", { name: "Dashboard", exact: true }).click();
   return page.getByRole("region", { name: "Dashboard", exact: true });
 };
-/** Counts each shake of the unsaved bar's box (a Web Animations call), from before the page loads. */
-const countShakes = (page: Page) => page.addInitScript(() => {
+/**
+ * Watches the unsaved bar from before the page loads: counts each shake of its box (a Web Animations call), and each
+ * time the bar says its line ("Save or reset your changes first.", put in anew for each press held back) notes whether
+ * its box was red as it said it. The red lasts 1.4s from the last press, and a busy machine can spend that between a
+ * press and the test's next look, so the test reads this note, which stays.
+ */
+const watchBar = (page: Page) => page.addInitScript(() => {
   const real = Element.prototype.animate;
-  const seen = window as unknown as { shakes: number };
+  const seen = window as unknown as { shakes: number; asks: boolean[] };
   seen.shakes = 0;
+  seen.asks = [];
   Element.prototype.animate = function (this: Element, ...given: Parameters<Element["animate"]>) {
     if (this.classList.contains("dash-save-box")) seen.shakes++;
     return real.apply(this, given);
   };
+  // Called right after the line goes in, in the same task, so before anything the bar's timer does.
+  new MutationObserver(records => {
+    for (const node of records.flatMap(record => [...record.addedNodes])) {
+      const box = node instanceof Element && node.matches(".dash-save > [role=alert]") ? node.parentElement?.querySelector(".dash-save-box") : null;
+      if (!box) continue;
+      const probe = box.appendChild(document.createElement("i"));
+      probe.style.backgroundColor = "var(--destructive)";
+      const want = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      seen.asks.push(getComputedStyle(box).backgroundColor === want);
+    }
+  }).observe(document, { childList: true, subtree: true });
 });
 const shakes = (page: Page) => page.evaluate(() => (window as unknown as { shakes: number }).shakes);
+/** Each time the bar said its line so far, whether its box was red then (watchBar). */
+const asks = (page: Page) => page.evaluate(() => (window as unknown as { asks: boolean[] }).asks);
 /** Opens the role setting's list in the open page's Settings: the list opens from its field. */
 const openRoles = (page: Page) => page.getByRole("combobox", { name: "Roles to ping", exact: true }).click();
 /** A choice in that list: each server has its own roles. A role is drawn as Discord draws one, without the "@". */
@@ -65,7 +85,7 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   // While Settings save, their fields are off, and none of them fades: not the switch, not a select.
   const pale = () => page.locator("fieldset.dash-settings-set").evaluate((set: HTMLFieldSetElement) => {
     set.disabled = true;
-    const fields = [...set.querySelectorAll(".dash-switch, .dash-input")];
+    const fields = [...set.querySelectorAll(".dash-switch, .dash-input, .dash-select")];
     const seen = { fields: fields.length, selects: set.querySelectorAll("button.dash-select:disabled").length, pale: fields.filter(field => getComputedStyle(field).opacity !== "1").length };
     set.disabled = false;
     return seen;
@@ -415,7 +435,7 @@ test("a narrow page: a Settings field the keyboard brings into view stops above 
 });
 
 test("unsaved settings hold a press back: nothing moves, the bar turns red and says what to do, and after Reset it all works", async ({ page }) => {
-  await countShakes(page);
+  await watchBar(page);
   await open(page, "", "bot_mochi", "looks");
   const manage = page.getByRole("tab", { name: "Manage" });
   await manage.click();
@@ -436,12 +456,12 @@ test("unsaved settings hold a press back: nothing moves, the bar turns red and s
   await expect(said).toHaveCount(0);
   expect(await red()).toBe(false);
 
-  // Another page: the press does not happen. The page, its tab and the change stay, and the bar asks for attention.
+  // Another page: the press does not happen. The page, its tab and the change stay, and the bar asks for attention:
+  // it says what to do, red as it says it, and shakes.
   await inList(page, "Tickets").click();
-  await expect(box).toHaveAttribute("data-asked", "");
-  expect(await red()).toBe(true);
-  expect(await shakes(page)).toBe(1);
   await expect(said).toHaveCount(1);
+  expect(await asks(page)).toEqual([true]);
+  expect(await shakes(page)).toBe(1);
   await expect(inList(page, "Leaderboard")).toHaveAttribute("aria-current", "page");
   await expect(page).not.toHaveURL(/[?&]page=tickets/);
   await expect(manage).toHaveAttribute("aria-selected", "true");
@@ -453,11 +473,12 @@ test("unsaved settings hold a press back: nothing moves, the bar turns red and s
   // Every other press that would take the changed Settings away is held back the same way, and the line is said anew:
   // another tab of the page, another server, and Edit (the way to the chat).
   const heldBack = async (press: () => Promise<void>) => {
+    const before = await asks(page);
     await said.evaluate(line => line.setAttribute("data-heard", ""));
     await press();
     await expect(page.locator("[data-heard]")).toHaveCount(0);
     await expect(said).toHaveCount(1);
-    await expect(box).toHaveAttribute("data-asked", "");
+    expect(await asks(page)).toEqual([...before, true]);
     await expect(enabled).toBeChecked({ checked: !was });
   };
   await heldBack(() => page.getByRole("tab", { name: "This week" }).click());
@@ -484,16 +505,16 @@ test("unsaved settings hold a press back: nothing moves, the bar turns red and s
 test("unsaved settings on a phone, with reduced motion: the bar still turns red, and nothing is shaken", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await countShakes(page);
+  await watchBar(page);
   await open(page);
   await page.getByRole("tab", { name: "Manage" }).click();
   await page.getByRole("switch").first().click();
   const box = page.locator(".dash-save-box");
   await expect(box).toBeVisible();
   await page.getByRole("tab", { name: "This week" }).click();
-  await expect(box).toHaveAttribute("data-asked", "");
-  expect(await shakes(page)).toBe(0);
   await expect(page.getByRole("alert").filter({ hasText: "Save or reset your changes first." })).toHaveCount(1);
+  expect(await asks(page)).toEqual([true]);
+  expect(await shakes(page)).toBe(0);
   await expect(page.getByRole("tab", { name: "Manage" })).toHaveAttribute("aria-selected", "true");
 });
 

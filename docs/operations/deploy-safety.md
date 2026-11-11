@@ -16,8 +16,9 @@ SIGTERM. In the logs, an old and a new gateway task overlap for about 90 s on ev
 21:25:57Z, then old `draining` at 21:27:36Z).
 
 The drain, in order: stop taking work (`/healthz` and `/internal/events` answer 503, schedulers stop, and the apps'
-gateways close), hand the shared gateway session off, wait for gateway dispatches, release agent-turn and builder-DM
-leases, wait for running events, close the server, snapshot and release every bot, and leave the cluster.
+gateways close), hand the gateway sessions off and release their leases, wait for gateway dispatches, release
+agent-turn and builder-DM leases, wait for running events, close the server, snapshot and release every bot, and leave
+the cluster.
 
 The post-deploy gate waits for every predecessor task's essential container to exit before checking gateway messages
 since the rollout began. It requires zero dropped, pending and late messages; pending work is polled until it finishes
@@ -133,5 +134,7 @@ changes in two deploys: the new one beside the old, then the old one gone once n
 
 **More than one gateway task** (`DISCORD_SHARDS=leased`, [gateway-leases.md](gateway-leases.md)). Each gateway task runs
 a share of the connections under leases. A drain leaves the members, hands each connection off resumably, then releases
-its leases, and the other tasks resume them within about 2 s: late, never lost. A crashed task's connections are taken
-over once its heartbeat expires (30 s) and identify afresh, so only that gap is lost (finding 6, for its share only).
+its leases, and the other tasks resume them within about 2 s: late, never lost. It doesn't wait for the messages it is
+still handling before releasing (they finish on the draining task), so a slow bot can't hold its connections closed.
+A crashed task's connections are taken over once its heartbeat expires (30 s) and identify afresh, so only that gap is
+lost (finding 6, for its share only).

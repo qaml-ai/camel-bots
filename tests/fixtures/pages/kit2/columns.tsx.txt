@@ -1,0 +1,13 @@
+import { Page, Table, bot } from "@camel/ui";
+
+export default (
+  <Page title="Cases">
+    <Table of={bot.data("cases")} empty="No cases yet"
+      columns={[
+        { key: "name", label: "Member", avatar: "avatar" },
+        { key: "status", label: "Status", tag: "tone" },
+        { key: "channel_name", label: "Where", channel: "channel_id", message: "message_id" },
+        { key: "at", label: "When", format: "relative" },
+      ]} />
+  </Page>
+);

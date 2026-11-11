@@ -83,6 +83,7 @@ import { ContactEmails } from "../api/contact-email.ts";
 import { HELP_TO_DEFAULT, Help } from "../api/help.ts";
 import { publishAssets, serveWeb } from "./static.ts";
 import { invitePreview } from "./invite-preview.ts";
+import { publicTextPreview } from "./public-text-preview.ts";
 import { clip as clipError, flushDiscordRequests, flushLimitHits, opsEvent, routeOf } from "../ops/events.ts";
 import { opsHandler } from "../ops/api.ts";
 import type { BotFiles } from "../ops/bot-code.ts";
@@ -773,8 +774,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   if (config.web) {
     const staticDir = config.web.staticDir ?? new URL("../../dist/web", import.meta.url).pathname;
     // Any node but production's (a dev node behind a tunnel, a local run) shows the blue icons.
+    const inviteTags = invitePreview({ referrals, publicUrl: config.web.publicUrl });
     web = serveWeb(staticDir, { objects: config.objects, staging: new URL(config.web.publicUrl).origin !== PRODUCTION_URL,
-      preview: invitePreview({ referrals, publicUrl: config.web.publicUrl }) });
+      preview: async (request, path) => (publicLinks && await publicTextPreview(publicLinks)(request, path).catch(() => null)) ?? inviteTags(request, path) });
     // This build's code files beside earlier builds', for pages of either during and after a deploy.
     void publishAssets(staticDir, config.objects)
       .then(result => console.log(JSON.stringify({ type: "web_assets_published", ...result })))
@@ -877,7 +879,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}),
       previewTool: input => bots.previewTool(input),
     });
-    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on" });
+    publicLinks = new PublicLinks({ db, bots, publicUrl, voice, reportSecret: config.web!.sessionSecret, mode: config.publicLinks ?? "on", sharedPresence: config.sharedPresence });
     const channelBots: ChannelBots = {
       owned: user => bots.list(user),
       alreadyHere: (guild, user) => publicLinks!.alreadyHere(guild, user),
@@ -1454,19 +1456,26 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
       await leases?.leave().catch(error => console.error(JSON.stringify({ type: "gateway_leave_failed", error: (error as Error).message })));
       await sharedTick;
-      // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
+      // Resumable, so the next node to start the shared app's shards resumes them and misses nothing. Each lease goes as
+      // soon as its session is saved, for the other gateway nodes to take at their next tick; the messages still being
+      // handled here finish after (below). Waiting for them first kept a node's every connection closed for 32 s behind
+      // one own app's backlog (2026-11-10).
+      const release = (units: string[]) => leases?.release(units).catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       await Promise.all([
-        ...[...sharedGateways.values()].map(shared => shared.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message })))),
-        // Bring-your-own apps' too, each under its app and token, once the messages they are handling are dispatched.
+        ...[...sharedGateways].map(async ([unit, shared]) => {
+          await shared.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", unit, error: (error as Error).message })));
+          await release([unit]);
+        }),
+        // Bring-your-own apps' too, each under its app and token.
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
       sharedGateways.clear();
       // The next nodes gather the presence changes Discord sends them.
       sharedFeed?.stop();
-      // Every session saved: the other gateway nodes take the leases at their next tick and resume them.
+      // Every session saved: the apps' leases, and any other left.
       await leases?.releaseAll().catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       phase("gateways_released");
-      await Promise.allSettled([...handling, ...voice?.running ?? []]);
+      await Promise.allSettled([...handling, ...voice?.running ?? [], ...(appGateways ? [appGateways.settled()] : [])]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
       // The category graph's call too: its batch's write must land before the pool closes (a prompt already paid for).

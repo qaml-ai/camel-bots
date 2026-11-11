@@ -1,6 +1,8 @@
 import { isPageNode, prunePage, type PageNode, type PageTree, type PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
+import { isKit2Data, isKit2Method, KIT2_ACCESS, kit2Book, kit2Call, kit2Data, type Kit2Book } from "./pages-kit2";
+import { KIT2_TREES, MODERATION_TREE } from "./pages-kit2-trees";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 
 /**
@@ -16,16 +18,47 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  * number and a table column its data has nothing for.
  */
 
-const ITEM_ACCESS = { data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin" }, methods: { resetWeek: "guildAdmin", close: "guildAdmin" } } as const;
+const ITEM_ACCESS = {
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods },
+} as const;
+
+/**
+ * Kit 2's pages (pages-kit2.ts), on bot_mochi beside its own: `?mockPages=kit2` adds the moderation page of the kit's
+ * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
+ * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). Kept for the tab, so moving around the app
+ * keeps them.
+ */
+function kitPages(): "kit2" | "fixtures" | null {
+  const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
+  try {
+    if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
+    const kept = asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null;
+    return kept === "kit2" || kept === "fixtures" ? kept : null;
+  } catch {
+    return asked === "kit2" || asked === "fixtures" ? asked : null;
+  }
+}
 
 const MINUTE = 60_000;
 interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
+/** A member on the Follow-ups page: `order` puts the one with the latest note first. */
+interface FollowUp { id: string; name: string; order: number; note: string | null }
+/** A strike on the Follow-ups page. Its `id` repeats on purpose (a maker's slip): it is the member's id, not the strike's. */
+interface Strike { id: string; name: string; case: number }
 interface Book {
   scores: Array<{ user_id: string; points: number }>;
   tickets: Ticket[];
   /** Calls already answered, by id: a repeat gets the same answer and runs nothing. */
   calls: Map<string, PageCallResponse>;
   closedToday: number;
+  /** The Follow-ups page's members, and the one waiting. */
+  followUps: FollowUp[];
+  waiting: Array<{ id: string; name: string }>;
+  /** The Follow-ups page's strikes, newest first. */
+  strikes: Strike[];
+  /** Kit 2's pages' data. */
+  kit2: Kit2Book;
 }
 
 // `user_id` holds what the server sends for Text/Table `format="user"`: it has already swapped the id for @name.
@@ -40,9 +73,16 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   ],
   calls: new Map(),
   closedToday: 4,
+  followUps: ["Ada", "Bex", "Cal", "Dax", "Eli", "Fern", "Gus"].map((name, index) => ({ id: `m-${index + 1}`, name, order: 7 - index, note: null })),
+  waiting: [{ id: "w-1", name: "Hana" }],
+  strikes: [{ id: "u-7", name: "Jo", case: 41 }, { id: "u-7", name: "Lu", case: 40 }],
+  kit2: kit2Book(now),
 });
 const books = { live: fresh(false), preview: fresh(true) };
 const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
+
+/** What the server tells a tab from before kits on a page that needs one: an ordinary Text, as the compiler writes one. */
+const RELOAD_LINE: PageNode = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const SETTINGS_ONLY: PageTree = {
@@ -59,14 +99,61 @@ const GAME_NIGHT: PageTree = {
   root: { t: "Page", p: { title: { lit: "Game night" }, access: { lit: "owner" } }, c: [{ t: "Text", p: {}, c: [{ lit: "Pick a night, and mochi posts the sign-up in your server." }] }] },
 };
 
+/**
+ * A test page, not one of the fixtures (`?mockPages=fixtures&page=follow-ups`), for rows keyed by who they are and the
+ * focus after a window (e2e/discord-bot-page.spec.ts): members three to a page, each row with a form for a note, and a
+ * note puts its member first; a list of one whose window's Done takes its row out, which leaves it empty; and strikes
+ * whose rows repeat an id (a maker's slip), each with a Ban window, where "Add strike" puts one more with that id at the
+ * top. "Clear every strike from this list" asks in a confirm whose action's words are too long for half its line.
+ */
+const FOLLOW_UPS: PageTree = {
+  v: 1, kit: 2, id: "follow-ups", title: { lit: "Follow-ups" }, access: "guildAdmin", refresh: "live",
+  data: [{ name: "followups", args: { page: { lit: 1 }, limit: { lit: 3 } } }, { name: "followups_waiting", args: {} }, { name: "followups_strikes", args: {} }],
+  methods: ["followup_note", "followup_done", "followup_strike", "followup_ban", "followup_clear"], configKeys: [], sourceHash: "mock-follow-ups",
+  root: { t: "Page", p: { title: { lit: "Follow-ups" }, access: { lit: "guildAdmin" } }, c: [
+    { t: "Section", p: { title: { lit: "Members" } }, c: [
+      { t: "List", p: { of: { data: 0, path: ["rows"] }, paged: { lit: true }, limit: { lit: 3 }, empty: { lit: "Nobody yet" } }, row: { t: "Section", p: {}, c: [
+        { t: "Text", p: {}, c: [{ row: ["name"] }] },
+        { t: "Text", p: { size: { lit: "sm" }, tone: { lit: "muted" } }, c: [{ row: ["last_line"] }] },
+        { t: "Form", p: { action: { lit: "followup_note" }, args: { args: { id: { row: ["id"] } } }, submit: { lit: "Add" } }, c: [
+          { t: "Field", p: { name: { lit: "note" }, label: { lit: "Note" }, type: { lit: "text" } } },
+        ] },
+      ] } },
+    ] },
+    { t: "Section", p: { title: { lit: "Waiting" } }, c: [
+      { t: "List", p: { of: { data: 1, path: [] }, opens: { lit: "waiting" }, empty: { lit: "Nobody waiting" } }, row: { t: "Text", p: {}, c: [{ row: ["name"] }] } },
+    ] },
+    { t: "Section", p: { title: { lit: "Strikes" } }, c: [
+      { t: "Button", p: { action: { lit: "followup_strike" }, label: { lit: "Add strike" } } },
+      { t: "Button", p: { action: { lit: "followup_clear" }, label: { lit: "Clear every strike from this list" }, confirm: { lit: "Every strike on this list goes." } } },
+      { t: "List", p: { of: { data: 2, path: [] }, empty: { lit: "No strikes" } }, row: { t: "Section", p: {}, c: [
+        { t: "Text", p: {}, c: [{ row: ["name"] }, { lit: " · case " }, { row: ["case"] }] },
+        { t: "Button", p: { action: { lit: "followup_ban" }, label: { lit: "Ban" }, tone: { lit: "danger" }, confirm: { lit: "They can't join again." }, args: { args: { member: { row: ["id"] }, case: { row: ["case"] } } } }, c: [
+          { t: "Text", p: { title: { lit: true } }, c: [{ lit: "Ban " }, { row: ["name"] }, { lit: "?" }] },
+        ] },
+      ] } },
+    ] },
+    { t: "Window", p: { id: { lit: "waiting" }, title: { lit: "Waiting" } }, row: { t: "Section", p: {}, c: [
+      { t: "Text", p: { title: { lit: true } }, c: [{ row: ["name"] }] },
+      { t: "Button", p: { action: { lit: "followup_done" }, label: { lit: "Done" }, args: { args: { id: { row: ["id"] } } } } },
+    ] } },
+  ] },
+};
+
 /** The pages a bot has: its live ones, or (`preview`) its draft's. */
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
-  return [
+  const kit = kitPages();
+  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : [];
+  const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
     ...(preview ? [{ id: "game-night", title: "Game night", tree: GAME_NIGHT }] : []),
+    ...added.map(tree => ({ id: tree.id, title: "lit" in tree.title ? String(tree.title.lit) : tree.id, tree })),
   ];
+  // As the server sorts them (src/api/pages.ts): a given order low first, index counting as 0, then the rest by file.
+  const rank = (page: { id: string; tree: PageTree }) => page.tree.order ?? (page.id === "index" ? 0 : Infinity);
+  return added.length ? pages.map((page, at) => ({ page, at })).sort((a, b) => rank(a.page) - rank(b.page) || (rank(a.page) === Infinity ? a.page.id.localeCompare(b.page.id) : a.at - b.at)).map(({ page }) => page) : pages;
 }
 
 /**
@@ -111,8 +198,9 @@ function withGaps(page: PageTree): PageTree {
 /** A page as a scope has it: the draft's leaderboard is the changed one under `?pagesDraft=gaps`. */
 const treeIn = (tree: PageTree, preview: boolean): PageTree => (preview && tree === LEADERBOARD_TREE && draftIs("gaps") ? withGaps(tree) : tree);
 
-function dataOf(book: Book, name: string, args: Record<string, unknown>): unknown {
+function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer: PageViewer): unknown {
   if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
+  if (isKit2Data(name)) return kit2Data(book.kit2, name, args, viewer);
   switch (name) {
     case "week": {
       const players = book.scores.length;
@@ -125,8 +213,27 @@ function dataOf(book: Book, name: string, args: Record<string, unknown>): unknow
     }
     case "stats": return { open: book.tickets.length, closedToday: book.closedToday, medianCloseMs: 47 * MINUTE };
     case "openTickets": return book.tickets;
+    case "followups": {
+      const limit = typeof args.limit === "number" ? args.limit : 3, page = typeof args.page === "number" ? args.page : 1;
+      const rows = [...book.followUps].sort((a, b) => b.order - a.order)
+        .map(({ id, name, note }) => ({ id, name, last_line: note === null ? "No notes yet" : `Last note: ${note}` }));
+      return { rows: rows.slice((page - 1) * limit, page * limit), total: rows.length };
+    }
+    case "followups_waiting": return book.waiting;
+    case "followups_strikes": return book.strikes;
     default: throw new ApiError(404, "not_found", `No data named "${name}"`);
   }
+}
+
+/**
+ * For tests: every method call that reaches the mock, a repeated call id included (`window.mockCalls.pageCall`, as
+ * db.ts counts others). A repeat changes nothing here, so only this count shows that one went out.
+ */
+function countPageCall() {
+  const page = globalThis.window as unknown as { mockCalls?: Record<string, number> } | undefined;
+  if (!page) return;
+  const calls = (page.mockCalls ??= {});
+  calls.pageCall = (calls.pageCall ?? 0) + 1;
 }
 
 function checkVersion(scope: PageScope, version: number) {
@@ -139,12 +246,18 @@ export const mockPages = {
     return pagesOf(bot, preview).filter(({ tree }) => prunePage(tree, viewer, ITEM_ACCESS))
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
-  page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner"): BotPageView {
+  /**
+   * `knowsKits`: the tab says which kit it draws, as every page request of this build does (`kit=2`). One that does not
+   * is from before kits, and a page that needs a newer kit starts with the server's line asking it to reload
+   * (src/api/page-routes.ts, `RELOAD_LINE`).
+   */
+  page(bot: string, id: string, scope: PageScope, viewer: PageViewer = "owner", knowsKits = false): BotPageView {
     checkDraft(scope.preview);
     const found = pagesOf(bot, scope.preview).find(page => page.id === id);
     // As the server does: a page this person may not open answers as one that isn't there.
-    const tree = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
-    if (!found || !tree) throw new ApiError(404, "not_found", "That page isn't here anymore.");
+    const pruned = found ? prunePage(treeIn(found.tree, scope.preview), viewer, ITEM_ACCESS) : null;
+    if (!found || !pruned) throw new ApiError(404, "not_found", "That page isn't here anymore.");
+    const tree = !knowsKits && (pruned.kit ?? 1) > 1 ? { ...pruned, root: { ...pruned.root, c: [RELOAD_LINE, ...(pruned.root.c ?? [])] } } : pruned;
     return {
       tree: structuredClone(tree), version: versionOf(scope.preview), config: { weekStart: "mon" },
       // The checker's warning is about a page somebody wrote: the generated Settings page has none.
@@ -157,26 +270,31 @@ export const mockPages = {
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
-        if (viewer === "member" && !["top", "week"].includes(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
-        return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args)) };
+        if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
         // As the server does: what the bot's code said, and its run, go to the owner's own view. Anyone else (a server
         // admin, a member, the owner looking as one) gets the plain sentence.
+        // The bot's own no is its words for whoever asked (`refused`, src/api/page-routes.ts).
         if (viewer !== "owner") return { ok: false, error: { status: e.status, code: e.code, message: e.code === "handler_error" ? "Couldn't load this. Try again." : e.message } };
+        if (e.code === "refused") return { ok: false, error: { status: 400, code: "refused", message: e.message } };
         return { ok: false, error: { status: e.status, code: e.code, message: e.message, runId: "run_mock_7f3a" } };
       }
     });
   },
   call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
+    countPageCall();
     checkDraft(request.preview);
     checkVersion(request, request.version);
-    if (viewer === "member") throw new ApiError(403, "forbidden", "You no longer have access");
+    if (viewer === "member" && !isKit2Method(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
     if (done) return done;
     let result: unknown;
-    if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
+    // A kit 2 method that says no throws its words (400 refused) and keeps no answer: nothing changed.
+    if (isKit2Method(request.method)) result = kit2Call(book.kit2, request.method, request.args, viewer);
+    else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };
     } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "close") {
@@ -184,6 +302,26 @@ export const mockPages = {
       if (!book.tickets.some(ticket => ticket.id === request.args.id)) throw new ApiError(404, "not_found", `No open ticket ${request.args.id}`);
       book.tickets = book.tickets.filter(ticket => ticket.id !== request.args.id);
       book.closedToday += 1;
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_note") {
+      const member = book.followUps.find(one => one.id === request.args.id);
+      if (!member) throw new ApiError(404, "not_found", `No member ${String(request.args.id)}`);
+      member.note = typeof request.args.note === "string" && request.args.note ? request.args.note : "(empty)";
+      member.order = Math.max(...book.followUps.map(one => one.order)) + 1;
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_done") {
+      book.waiting = book.waiting.filter(one => one.id !== request.args.id);
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_strike") {
+      book.strikes = [{ id: "u-7", name: "Kit", case: Math.max(0, ...book.strikes.map(one => one.case)) + 1 }, ...book.strikes];
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_ban") {
+      // The strike the window was for, by its case: what the method got shows in which row leaves.
+      if (!book.strikes.some(one => one.case === request.args.case)) throw new ApiError(404, "not_found", `No case ${String(request.args.case)}`);
+      book.strikes = book.strikes.filter(one => one.case !== request.args.case);
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_clear") {
+      book.strikes = [];
       result = { ok: true };
     } else throw new ApiError(404, "not_found", `No method named "${request.method}"`);
     const answer: PageCallResponse = { ok: true, result };

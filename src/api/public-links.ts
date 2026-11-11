@@ -5,11 +5,14 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
-import { nameKey } from "../shared/known-names.ts";
+import { KNOWN_NAMES, nameKey, OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
+import { avatarUrl } from "./apps.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { opsEvent } from "../ops/events.ts";
+import { limitHit } from "../ops/limit-hits.ts";
+import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, publicTextChars, type PublicTextKind } from "../shared/bot-legal.ts";
 import { bindChannels } from "../discord/pg-directory.ts";
 import { ALL_CHANNELS } from "../discord/directory.ts";
 import { queueGuilds } from "../discord/server-profiles.ts";
@@ -24,18 +27,60 @@ export function reservedDisplayName(name: string | null): boolean {
   return PUBLIC_RESERVED_NAMES.has(nameKey(name)) || words.some(word => PUBLIC_RESERVED_NAMES.has(nameKey(word)));
 }
 export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Discord's first.";
+const ownAppNameKey = (name: string) => nameKey(name).replace(/0/g, "o").replace(/1/g, "l").replace(/rn/g, "m");
+const OWN_APP_KNOWN_NAMES = new Set(KNOWN_NAMES.map(known => ownAppNameKey(known.name)));
+const OWN_APP_CAMEL_WORDS = new Set(["camelbot", "camelbots", "camelai", "camelbuilder"].map(ownAppNameKey));
+/** A single word with one of these in it is ours too (camelaiofficial, camelbot2); camel-bottle and camel-aid aren't one word. */
+const OWN_APP_CAMEL_PARTS = ["camelbot", "camelai", "camelbuilder"].map(ownAppNameKey);
+/** A name that looks like ours: a word, two words joined, or one word containing camelbot, camelai or camelbuilder. */
+export function camelLookingName(name: string): boolean {
+  const words = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").split(/[^\p{L}\p{N}]+/gu).filter(Boolean).map(ownAppNameKey);
+  return words.some((word, index) => OWN_APP_CAMEL_PARTS.some(part => word.includes(part))
+    || OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
+}
+function ownAppNameReserved(name: string): boolean {
+  const key = ownAppNameKey(name);
+  if (key === "camel") return false;
+  // Compare both sides with the same mapping: Midjourney itself contains "rn".
+  if (OWN_APP_KNOWN_NAMES.has(key) || (key.endsWith("bot") && OWN_APP_KNOWN_NAMES.has(key.slice(0, -3)))) return true;
+  return camelLookingName(name);
+}
+/**
+ * Camel's app: a link that is off can't be turned on under a camel-looking name, so no new page like that appears.
+ * A link already on keeps working (live() doesn't ask).
+ */
+const camelLinkRefused = (row: Pick<LinkBot, "app" | "name">) => !row.app && camelLookingName(row.name);
 export const LINK_OFF = "This link doesn't work anymore.";
 export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
-export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number; available: boolean };
+export type PublicPage = { url: string | null; ownApp: boolean; portalUrl: string | null; why?: PublicLinkWhy;
+  terms: { url: string; edited: boolean; updatedAt: string } | null; privacy: { url: string; edited: boolean; updatedAt: string } | null };
+export type PublicLink = ({ on: boolean; url: string | null; canTurnOn: true } | { on: false; url: null; canTurnOn: false; why: PublicLinkWhy }) & { servers: number; available: boolean; page: PublicPage | null };
 type LinkBot = {
-  bot: string; owner: string; name: string; app: string | null; version: number | null;
-  manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null; blocked_at: Date | null;
+  bot: string; owner: string; name: string; app: string | null; version: number | null; dm_chat_carried: boolean;
+  manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null; ever_public: boolean | null; blocked_at: Date | null;
   avatar_emoji: string | null; avatar_color: string | null; picture_hash: string | null; display_name: string | null; bio: string | null;
+  released_at: Date | null; terms_edited: boolean; terms_updated_at: Date | null; privacy_edited: boolean; privacy_updated_at: Date | null;
+  /** Its own app's About me (what Settings edits for it), else the bot's description; null on Camel's app. */
+  app_about: string | null;
+  /** Its own app's bot user and avatar hash, as Discord last said: the picture Discord shows for it. */
+  app_user: string | null; app_avatar: string | null;
 };
-const SELECT = `select b.bot, b.owner, d.name, d.app, r.version, v.manifest, v.handlers, l.code, l."on", l.blocked_at,
-  b.avatar_emoji, b.avatar_color, b.picture_hash, p.display_name, p.bio from app_bots b join discord_bots d using (bot)
+const SELECT = `select b.bot, b.owner, d.name, d.app, d.dm_chat_carried, r.version, r.released_at, v.manifest, v.handlers, l.code, l."on", l.ever_public, l.blocked_at,
+  terms.body is not null as terms_edited, terms.updated_at as terms_updated_at, privacy.body is not null as privacy_edited, privacy.updated_at as privacy_updated_at,
+  b.avatar_emoji, b.avatar_color, b.picture_hash, p.display_name, p.bio,
+  case when d.app is null then null else coalesce(nullif(a.description, ''), d.description) end as app_about,
+  a.bot_user_id as app_user, a.avatar as app_avatar
+  from app_bots b join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
   left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
-  left join bot_public_links l on l.bot = b.bot left join bot_profiles p on p.bot = b.bot`;
+  left join bot_public_links l on l.bot = b.bot left join bot_profiles p on p.bot = b.bot
+  left join bot_public_texts terms on terms.bot = b.bot and terms.kind = 'terms'
+  left join bot_public_texts privacy on privacy.bot = b.bot and privacy.kind = 'privacy'`;
+const pageWhy = (row: LinkBot): PublicLinkWhy | null => row.blocked_at ? "team_blocked" : !row.version ? "not_live"
+  : (PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) || (!row.app && reservedDisplayName(row.display_name))
+    || (row.app && ownAppNameReserved(row.name))) ? "name_reserved"
+    : row.app ? null : whyNot(row);
+const deadOwnCode = (row: LinkBot) => !!row.app && row.ever_public === true && row.on === false;
+const pageOn = (row: LinkBot) => !deadOwnCode(row) && !pageWhy(row) && (!!row.app || row.on === true);
 const whyNot = (row: LinkBot): PublicLinkWhy | null => !row.version ? "not_live" : row.app ? "own_app"
   : row.manifest?.storage !== "server" ? "needs_server_storage" : (PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) || reservedDisplayName(row.display_name)) ? "name_reserved" : null;
 const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
@@ -46,9 +91,13 @@ const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
   name_reserved: PUBLIC_NAME_RESERVED,
 }[why]);
 const newCode = () => Array.from({ length: 10 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[randomInt(36)]).join("");
+export function publicTextTooLong(bot: string, user: string, chars: number): ApiError {
+  limitHit("public_text_chars", bot, user, PUBLIC_TEXT_MAX);
+  return new ApiError(400, "text_too_long", `Shorten it to 20,000 characters. It has ${chars.toLocaleString("en-US")}.`);
+}
 
 export class PublicLinks {
-  readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string; voice?: Pick<VoiceCalls, "leave"> };
+  readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string; voice?: Pick<VoiceCalls, "leave">; sharedPresence?: boolean };
   constructor(options: PublicLinks["options"]) { this.options = options; }
   get db() { return this.options.db; }
   check() {
@@ -61,17 +110,92 @@ export class PublicLinks {
     return row;
   }
   async live(code: string, sql: Pick<Sql, "query"> = this.db): Promise<LinkBot> {
+    if (!/^[a-z0-9]{1,32}$/.test(code)) throw new ApiError(404, "link_off", LINK_OFF);
     this.check();
     const { rows: [row] } = await sql.query<LinkBot>(`${SELECT} where l.code = $1 and l."on" and l.blocked_at is null`, [code]);
     if (!row || whyNot(row)) throw new ApiError(404, "link_off", LINK_OFF);
     return row;
   }
+  /** Own apps have a page, but never enter the shared app's live()/allowed()/bind() flow. */
+  async page(code: string): Promise<LinkBot> {
+    if (!/^[a-z0-9]{1,32}$/.test(code)) throw new ApiError(404, "link_off", LINK_OFF);
+    this.check();
+    const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where l.code = $1`, [code]);
+    if (!row || !pageOn(row)) throw new ApiError(404, "link_off", LINK_OFF);
+    return row;
+  }
   async view(bot: string): Promise<PublicLink> {
+    let row = await this.bot(bot);
+    if (row.app && this.options.mode !== "off" && (deadOwnCode(row) || (row.version && !row.code && !row.blocked_at))) {
+      const result = await this.locked(bot, async sql => {
+        let current = await this.bot(bot, sql);
+        let changed = false;
+        // A dead Camel code is never an own-app address, including after an old node attaches the app.
+        if (deadOwnCode(current)) for (;;) {
+          const code = newCode();
+          if (code === current.code) continue;
+          await sql.query("savepoint public_code");
+          try {
+            await sql.query('update bot_public_links set code = $2, ever_public = false, made_at = now(), changed_at = now() where bot = $1', [bot, code]);
+            await sql.query("release savepoint public_code");
+            changed = true;
+            break;
+          } catch (error) {
+            await sql.query("rollback to savepoint public_code");
+            if ((error as { code?: string }).code !== "23505" || (error as { constraint?: string }).constraint !== "bot_public_links_code_key") throw error;
+          }
+        }
+        if (changed) current = await this.bot(bot, sql);
+        // Retrying the GET keeps the own-app address and never turns the switch on.
+        while (current.app && current.version && !current.code && !current.blocked_at) {
+          await sql.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, $2, $3, false)
+            on conflict do nothing`, [bot, newCode(), current.owner]);
+          current = await this.bot(bot, sql);
+        }
+        return { row: current, changed };
+      });
+      row = result.row;
+      if (result.changed) await recordChange(this.db, bot, null, "public_link_code");
+    }
     // The team's block first: the owner sees it in Settings, not as an error after flipping the switch.
-    const row = await this.bot(bot), why = row.blocked_at ? "team_blocked" : whyNot(row);
+    const why = row.blocked_at ? "team_blocked" : whyNot(row) ?? (row.on !== true && camelLinkRefused(row) ? "name_reserved" : null);
     const { rows: [count] } = await this.db.query("select count(*)::int as n from bot_public_servers where bot = $1", [bot]);
-    return why ? { on: false, url: null, canTurnOn: false, why, servers: count.n, available: this.options.mode !== "off" }
-      : { on: row.on === true, url: row.on && row.code ? this.url(row.code) : null, canTurnOn: true, servers: count.n, available: this.options.mode !== "off" };
+    const available = this.options.mode !== "off", url = row.code ? this.url(row.code) : null;
+    const text = (kind: PublicTextKind) => ({ url: `${url}/${kind}`, edited: row[`${kind}_edited`],
+      updatedAt: row[`${kind}_updated_at`]?.toISOString().slice(0, 10) ?? legalTextUpdatedAt(row.released_at!.toISOString()) });
+    const portalUrl = row.app ? `https://discord.com/developers/applications/${row.app}/information` : null;
+    const refused = pageWhy(row);
+    const page: PublicPage | null = !available ? null : row.app && refused ? { url: null, ownApp: true, portalUrl, terms: null, privacy: null, why: refused }
+      : url && pageOn(row) ? { url, ownApp: !!row.app, portalUrl, terms: text("terms"), privacy: text("privacy") } : null;
+    return why ? { on: false, url: null, canTurnOn: false, why, servers: count.n, available, page }
+      : { on: row.on === true, url: row.on && row.code ? this.url(row.code) : null, canTurnOn: true, servers: count.n, available, page };
+  }
+  async publicText(code: string, kind: PublicTextKind) {
+    const row = await this.page(code), value = await this.publicBot(code, row);
+    const { rows: [saved] } = await this.db.query<{ body: string; updated_at: Date }>("select body, updated_at from bot_public_texts where bot = $1 and kind = $2", [row.bot, kind]);
+    const text = saved?.body ?? null;
+    return { ...value, kind, text,
+      ...(kind === "privacy" && text === null ? { facts: legalFacts(row.manifest, row.handlers, !!row.app, row.dm_chat_carried, this.options.sharedPresence) } : {}),
+      updatedAt: saved?.updated_at.toISOString().slice(0, 10) ?? legalTextUpdatedAt(row.released_at!.toISOString()) };
+  }
+  /** Authorization is owned() at the API; the lock serializes edits with the team's block. */
+  async setText(bot: string, user: string, kind: PublicTextKind, given: string | null): Promise<PublicLink> {
+    this.check();
+    const changed = await this.locked(bot, async sql => {
+      const row = await this.bot(bot, sql);
+      if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
+      if (given !== null && given.length > 2 * PUBLIC_TEXT_MAX) throw publicTextTooLong(bot, user, given.length);
+      const text = given === null ? "" : normalizePublicText(given), chars = publicTextChars(text);
+      if (chars > PUBLIC_TEXT_MAX) throw publicTextTooLong(bot, user, chars);
+      const { rows: [saved] } = await sql.query<{ body: string }>("select body from bot_public_texts where bot = $1 and kind = $2", [bot, kind]);
+      if ((saved?.body ?? "") === text) return null;
+      if (!text) await sql.query("delete from bot_public_texts where bot = $1 and kind = $2", [bot, kind]);
+      else await sql.query(`insert into bot_public_texts (bot, kind, body, updated_by) values ($1, $2, $3, $4)
+        on conflict (bot, kind) do update set body = excluded.body, updated_by = excluded.updated_by, updated_at = now()`, [bot, kind, text, user]);
+      return text ? { kind, chars } : { kind, reset: true };
+    });
+    if (changed) await recordChange(this.db, bot, user, "public_text", changed);
+    return this.view(bot);
   }
   /** Serialize code changes, removals and public binds, including the callback's second page. */
   private async locked<T>(bot: string, run: (sql: Sql) => Promise<T>): Promise<T> {
@@ -85,12 +209,15 @@ export class PublicLinks {
     await this.locked(bot, async sql => {
       const row = await this.bot(bot, sql), why = whyNot(row);
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
+      if (reset && row.app) throw new ApiError(409, "link_fixed", `${row.name}'s own app gives this link to Discord, so it can't change.`);
       if (why && !reset) throw refusal(why, row.name);
+      if (!reset && row.on !== true && camelLinkRefused(row)) throw new ApiError(409, "name_reserved", OWN_APP_PUBLIC_NAME_RESERVED);
       for (;;) {
         await sql.query("savepoint public_code");
         try {
-          await sql.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, $2, $3, not $4)
+          await sql.query(`insert into bot_public_links (bot, code, made_by, "on", ever_public) values ($1, $2, $3, not $4, not $4)
             on conflict (bot) do update set "on" = case when $4 then bot_public_links."on" else true end,
+              ever_public = bot_public_links.ever_public or not $4,
               code = case when $4 then excluded.code else bot_public_links.code end, changed_at = now()`, [bot, newCode(), user, reset]);
           await sql.query("release savepoint public_code");
           break;
@@ -111,6 +238,7 @@ export class PublicLinks {
       if (block) await sql.query(`insert into bot_public_links (bot, code, made_by, "on", blocked_at, blocked_by) values ($1, $2, $3, false, now(), $3)
         on conflict (bot) do nothing`, [bot, newCode(), user]);
       await sql.query(`update bot_public_links set "on" = false, changed_at = now(),
+        ever_public = case when (select app is null from discord_bots where bot = $1) then ever_public or "on" else ever_public and not "on" end,
         blocked_at = case when $2 then now() else blocked_at end, blocked_by = case when $2 then $3 else blocked_by end where bot = $1`, [bot, block, user]);
       await sql.query("delete from bot_public_adds where code in (select code from bot_public_links where bot = $1)", [bot]);
       if (!remove && !block) return [] as string[];
@@ -173,10 +301,14 @@ export class PublicLinks {
     this.syncLater(bot, guild);
   }
   async publicBot(code: string, live?: LinkBot) {
-    const row = live ?? await this.live(code);
-    return { code, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
-      picture: row.picture_hash ? `/b/${code}/picture` : null, about: row.bio ? ownAboutMe(row.bio) || null : null,
-      commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.name} ${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
+    const row = live ?? await this.page(code);
+    // On its own app, that app's About me: never the bio of Camel's-app server look, hidden there and not the owner's to edit.
+    const about = row.app ? row.app_about : row.bio;
+    return { code, ownApp: !!row.app, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
+      // On its own app, the app's Discord avatar (else the emoji): never the picture uploaded on Camel's app, hidden there.
+      picture: row.app ? (row.app_user ? avatarUrl(row.app_user, row.app_avatar) : null) : row.picture_hash ? `/b/${code}/picture` : null,
+      about: about ? ownAboutMe(about) || null : null,
+      commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.app ? "" : `${row.name} `}${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
       // Names, not words: the page says them in the reader's language.
       asks: declaredCapabilities(row.manifest),
     } };
@@ -253,12 +385,12 @@ export class PublicLinks {
       addedBy: r.added_by ? { name: r.added_by_name ?? "Someone" } : null, addedAt: r.added_at.toISOString(), people7d: r.people })),
       next: rows.length > 50 && last ? Buffer.from(JSON.stringify({ at: last.cursor_at, guild: last.guild })).toString("base64url") : null };
   }
-  async report(code: string, reason: string, detail: string | undefined, address: string) {
-    const row = await this.live(code);
+  async report(code: string, reason: string, detail: string | undefined, address: string, page: "about" | PublicTextKind = "about") {
+    const row = await this.page(code);
     if (!this.options.reportSecret) throw new Error("Public reports need the session signing secret");
     const key = createHmac("sha256", this.options.reportSecret).update("camel-bots:public-report:v1").digest();
     const reporter = createHmac("sha256", key).update(`${new Date().toISOString().slice(0, 10)}\0${address}`).digest("hex");
-    await this.db.query("insert into bot_public_reports (bot, reason, detail, reporter) values ($1, $2, $3, $4)", [row.bot, reason, detail ?? null, reporter]);
+    await this.db.query("insert into bot_public_reports (bot, reason, detail, reporter, page) values ($1, $2, $3, $4, $5)", [row.bot, reason, detail ?? null, reporter, page]);
   }
   async bindHere(bot: string, guild: string, channel: string, user: string) {
     this.check();
@@ -283,12 +415,16 @@ export class PublicLinks {
 
 /** Team-only rows. A bot filter also includes a bot whose link is off. */
 export async function publicLinksReport(db: Db, bot?: string | null) {
-  const { rows: links } = await db.query(`select b.bot, d.name, l.code, coalesce(l."on", false) as "on",
+  const { rows: links } = await db.query(`select b.bot, d.name, l.code, coalesce(l."on", false) as "on", d.app is not null as own_app, l.blocked_at,
+    length(terms.body) as terms_chars, terms.updated_at as terms_updated_at,
+    length(privacy.body) as privacy_chars, privacy.updated_at as privacy_updated_at,
     (select count(*)::int from bot_public_servers s where s.bot = b.bot) as servers,
     (select count(*)::int from bot_public_reports r where r.bot = b.bot) as reports
     from app_bots b join discord_bots d using (bot) left join bot_public_links l using (bot)
-    where ($1::text is null and l."on") or b.bot = $1 order by d.name`, [bot ?? null]);
+    left join bot_public_texts terms on terms.bot = b.bot and terms.kind = 'terms'
+    left join bot_public_texts privacy on privacy.bot = b.bot and privacy.kind = 'privacy'
+    where ($1::text is null and (l."on" or (d.app is not null and l.code is not null))) or b.bot = $1 order by d.name`, [bot ?? null]);
   const { rows: servers } = await db.query("select * from bot_public_servers where $1::text is null or bot = $1 order by added_at desc", [bot ?? null]);
-  const { rows: reports } = await db.query("select id, bot, reason, detail, at from bot_public_reports where $1::text is null or bot = $1 order by at desc", [bot ?? null]);
+  const { rows: reports } = await db.query("select id, bot, reason, detail, page, at from bot_public_reports where $1::text is null or bot = $1 order by at desc", [bot ?? null]);
   return { links, servers, reports };
 }

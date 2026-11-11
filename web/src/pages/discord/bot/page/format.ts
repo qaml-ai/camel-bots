@@ -93,3 +93,64 @@ export function imageUrl(src: unknown, objectHost?: string): string | null {
   if (!PAGE_IMAGE_HOSTS.includes(url.hostname) && url.hostname !== objectHost) return null;
   return `/api/pages/img?u=${encodeURIComponent(url.href)}`;
 }
+
+/** A Discord id from a bot's data: digits only, 17 to 20 of them, as text (a number that long has lost its last digits). */
+export const isDiscordId = (value: unknown): value is string => typeof value === "string" && /^\d{17,20}$/.test(value);
+
+/** Discord's three avatar paths (src/discord/api.ts `avatarUrl`): a user's, a server member's, Discord's default one. */
+const AVATAR_PATHS = [
+  /^\/avatars\/\d{17,20}\/(?:a_)?[0-9a-f]{32}\.(?:png|jpg|webp|gif)$/,
+  /^\/guilds\/\d{17,20}\/users\/\d{17,20}\/avatars\/(?:a_)?[0-9a-f]{32}\.(?:png|jpg|webp|gif)$/,
+  /^\/embed\/avatars\/\d\.png$/,
+];
+
+/**
+ * The URL a person's picture loads (docs/design/pages.md, Kit 2; spec 4.5): only Discord's own avatar addresses on
+ * cdn.discordapp.com, at 64px, and always through our image proxy, which checks again. null for anything else, and
+ * the person gets the first letter of their name instead. `media.discordapp.net` and the object store are fine for an
+ * Image, never for an avatar.
+ */
+export function avatarUrl(src: unknown): string | null {
+  if (typeof src !== "string") return null;
+  let url: URL;
+  try { url = new URL(src); } catch { return null; }
+  if (url.protocol !== "https:" || url.hostname !== "cdn.discordapp.com" || url.username || url.password || url.port) return null;
+  // The path as written: a ".." or an escape the URL parser would have folded away is refused, not tidied.
+  const written = /^https:\/\/cdn\.discordapp\.com(\/[^?#]*)/.exec(src)?.[1];
+  if (!written || written !== url.pathname || !AVATAR_PATHS.some(path => path.test(url.pathname))) return null;
+  return `/api/pages/img?u=${encodeURIComponent(`https://cdn.discordapp.com${url.pathname}?size=64`)}`;
+}
+
+/**
+ * Where a link into Discord goes (spec 4.4), made by us from ids: a channel, a message in it, or a person's profile.
+ * The server is the one the page is open in, never one from the bot's data. null (no link, plain words) when there is
+ * no server, or an id is not one. A message that is missing or empty links to its channel.
+ */
+export function discordUrl(to: { channel?: unknown; message?: unknown; user?: unknown }, guild: string | null): string | null {
+  if (!isDiscordId(guild)) return null;
+  if (to.channel !== undefined && to.channel !== null) {
+    if (!isDiscordId(to.channel)) return null;
+    if (to.message === undefined || to.message === null || to.message === "") return `https://discord.com/channels/${guild}/${to.channel}`;
+    return isDiscordId(to.message) ? `https://discord.com/channels/${guild}/${to.channel}/${to.message}` : null;
+  }
+  return isDiscordId(to.user) ? `https://discord.com/users/${to.user}` : null;
+}
+
+/** The first letter of a name, for a person with no picture. */
+export function initialOf(name: string): string {
+  const first = [...name.trim().replace(/^[@#]/, "")][0];
+  return first ? first.toLocaleUpperCase() : "?";
+}
+
+/** The colour behind that letter: one of the app's own, the same for a name every time. */
+export function tintOf(name: string): string {
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return `var(${["--brand", "--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"][hash % 6]})`;
+}
+
+/**
+ * Whether a `when` shows its part (docs/design/pages.md, Kit 2): false, 0, "", null, a missing field and an empty list
+ * are nothing; everything else is something.
+ */
+export const isSomething = (value: unknown): boolean => !(value === undefined || value === null || value === false || value === 0 || value === "" || (Array.isArray(value) && value.length === 0) || Number.isNaN(value));

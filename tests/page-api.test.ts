@@ -21,11 +21,16 @@ export const ui = {
   rows: { access: "member", async run(_, ctx) { return ctx.sql.query("select v from notes"); } },
   secret: { async run() { return "secret"; } },
   admin: { access: "guildAdmin", async run() { return "admin"; } },
-  sneaky: { async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('bad')"); } }
+  sneaky: { async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('bad')"); } },
+  people: { access: "member", input: { type: "object", properties: { q: { type: "string" }, page: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 100 }, role: { type: "string" } } },
+   async run(args) { return { rows: [{ member: "300000000000000002", asked: args }], ...(args.q ? {} : { total: 41 }) }; } },
+  closed: { access: "member", async run(_, ctx, call) { call.refuse("Only this server's staff can see this."); } }
  },
  methods: {
   add: { access: "guildAdmin", async run(_, ctx, call) { await ctx.sql.exec("create table if not exists notes(id integer primary key, v text)"); await ctx.sql.exec("insert into notes(v) values (?)", call.rights); return call; } },
-  join: { access: "member", async run(_, ctx) { return "joined"; } }
+  join: { access: "member", async run(_, ctx) { return "joined"; } },
+  gate: { access: "member", async run(_, ctx, call) { await ctx.sql.exec("insert into notes(v) values ('gate')"); call.refuse("You need Ban Members " + Math.random().toString(36).slice(2)); } },
+  boom: { access: "member", async run(_, ctx) { await ctx.sql.exec("insert into notes(v) values ('boom')"); throw new Error("crash-text-7731"); } }
  }
 }; export default { async message() {} };`;
 const page = `import { Page, Text, Button, Section, Settings, bot, config } from "@camel/ui";
@@ -45,11 +50,15 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Manager')", [U, M]);
   await node.db.query("insert into app_bots(bot,owner) values ('pages',$1)", [U]);
   await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ('test-session',$1,'fake',now() + interval '1 hour')", [M]);
-  let files = { "bot.ts": source, "ui/index.tsx": page };
+  let files = { "bot.ts": source, "ui/index.tsx": page,
+    "ui/cases.tsx": 'import { Page, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Cases</Text></Page>;' };
   const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher, rest: {}, drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
   const build = await bots.bundle("pages", files);
   assert.ok(build.ok);
-  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: build.pages });
+  // Simulate a release from before page ordering: cases was stored before index, by path.
+  const storedPages = [...build.pages].sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(storedPages.map(tree => tree.id), ["cases", "index"]);
+  const { version } = await node.versions.create("pages", build.script, build.manifest, { pages: storedPages });
   await node.release("pages", version);
   let who = U, member = true, manager = false, removeAt = Infinity, asks = 0, discordError = 0;
   const auth = { session: async () => ({ id: "test-session", user: { id: who, name: "Viewer" } }), accessToken: async () => "fake",
@@ -68,6 +77,8 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const scope = { guild: G, preview: false, version };
   for (const inServer of [false, true]) { member = inServer; assert.equal((await request(`?guild=${G}`)).status, 200); }
   member = true;
+  assert.deepEqual((await request(`?guild=${G}`)).value.map((tree: { id: string }) => tree.id), ["index", "cases"]);
+  assert.deepEqual((await node.versions.get("pages", version))!.pages!.map(tree => tree.id), ["cases", "index"], "serving does not reorder the stored version");
   const call = (id: string, method = "add", extra = {}) => request("/call", { ...scope, id, method, args: {}, ...extra });
   const read = (name: string, extra = {}) => request("/data", { ...scope, fetches: [{ name, args: {} }], ...extra });
   const first = await call("owner-add-1");
@@ -78,6 +89,39 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.match((await read("sneaky")).value[0].error.message, /data handlers only read/);
   assert.equal((await read("rows")).value[0].value.length, 1);
   assert.match((await read("big")).value[0].error.message, /at most 64000/);
+  // A numbered list: its search text, page, rows a page and filter are plain args of its fetch. They reach the
+  // handler as sent and its answer comes back whole: { rows, total }, or { rows } from a handler that does not count.
+  const Q = "zebra-search-5521", ROLE = "night-shift-88";
+  const list = async (args: object) => (await request("/data", { ...scope, fetches: [{ name: "people", args }] })).value[0];
+  /** Every line the node logs while `work` runs, and of those the page calls': which handler, as whom, how it ended. */
+  const logged = async (work: () => Promise<void>) => {
+    const lines: string[] = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map(level => t.mock.method(console, level, (...parts: unknown[]) => { lines.push(parts.map(String).join(" ")); }));
+    try { await work(); } finally { for (const spy of spies) spy.mock.restore(); }
+    return lines;
+  };
+  const pageCalls = (lines: string[]) => lines.filter(line => line.includes('"type":"page_call"')).map(line => JSON.parse(line)).map(line => [line.method, line.rights, line.outcome]);
+  const said = await logged(async () => {
+    const asked = { q: Q, page: 2, limit: 25, role: ROLE };
+    assert.deepEqual(await list(asked), { ok: true, value: { rows: [{ member: M, asked }] } });
+    assert.deepEqual(await list({ page: 1, limit: 10 }), { ok: true, value: { rows: [{ member: M, asked: { page: 1, limit: 10 } }], total: 41 } });
+    // What the handler's `input` does not take is refused before the handler runs. The owner is told which arg.
+    for (const [args, problem] of [[{ q: 7 }, "$.q: expected text"], [{ page: "2" }, "$.page: expected a finite integer"], [{ page: 1.5 }, "$.page: expected a finite integer"],
+      [{ page: 0 }, "$.page: use at least 1"], [{ limit: 500 }, "$.limit: use at most 100"], [{ q: Q, sort: ROLE }, "$.sort: no such field"]] as const) {
+      assert.deepEqual(await list(args), { ok: false, error: { status: 400, code: "request", message: `The data's args: ${problem}` } }, JSON.stringify(args));
+    }
+  });
+  // The whole way through a node, no log line holds the search text or the filter's value: the page call's line says
+  // which handler, as whom and how it ended. Nothing kept in Postgres holds them either.
+  assert.deepEqual(said.filter(line => line.includes(Q) || line.includes(ROLE)), []);
+  assert.deepEqual(pageCalls(said), [...Array.from({ length: 2 }, () => ["people", "owner", "ok"]), ...Array.from({ length: 6 }, () => ["people", "owner", "request"])]);
+  const { rows: [kept] } = await node.db.query(`select
+    (select count(*)::int from bot_events e where e::text ~ $1) as events,
+    (select count(*)::int from bot_event_payloads p where p::text ~ $1) as payloads,
+    (select count(*)::int from bot_logs l where l::text ~ $1) as logs`, [`${Q}|${ROLE}`]);
+  assert.deepEqual(kept, { events: 0, payloads: 0, logs: 0 });
+  // A crash's text is the owner's to read.
+  assert.match((await call("owner-boom-1", "boom")).value.error.message, /crash-text-7731/);
   assert.equal((await call("stale-call-1", "add", { version: version + 1 })).status, 409);
   who = M; manager = true;
   assert.equal((await call("manager-add-1")).value.result.rights, "manager");
@@ -91,6 +135,29 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await call("member-add-1")).status, 403);
   assert.equal((await call("member-join-1", "join")).status, 200);
   assert.equal((await read("secret")).value[0].error.status, 403);
+  // A member's list fetch is theirs to make. What `input` refuses is the general line for them: the reason is the owner's.
+  assert.deepEqual((await list({ q: Q, page: 3, limit: 25 })).value, { rows: [{ member: M, asked: { q: Q, page: 3, limit: 25 } }] });
+  assert.deepEqual(await list({ page: "2" }), { ok: false, error: { status: 400, code: "request", message: "Couldn't load this. Try again." } });
+  // The bot's own no (call.refuse) is words for whoever pressed: 400 refused with the bot's line for a member too,
+  // the same again for a retry of that call id, and inside the fetch's own answer for a data handler.
+  const NO = "You need Ban Members", SHUT = "Only this server's staff can see this.";
+  const refusals = await logged(async () => {
+    const first = await call("member-gate-1", "gate");
+    assert.equal(first.status, 400);
+    assert.equal(first.value.error.code, "refused");
+    assert.match(first.value.error.message, /^You need Ban Members [a-z0-9]+$/);
+    // A rerun chooses new words; only replaying the saved refusal gives this exact answer.
+    assert.deepEqual(await call("member-gate-1", "gate"), first);
+    assert.deepEqual((await read("closed")).value[0], { ok: false, error: { status: 400, code: "refused", message: SHUT } });
+  });
+  // No log line holds the words, and a refusal is no event: nothing for an alert, an error rate or self-heal to count.
+  assert.deepEqual(refusals.filter(line => line.includes(NO) || line.includes(SHUT)), []);
+  assert.deepEqual(pageCalls(refusals), [["gate", "member", "refused"], ["gate", "member", "refused"], ["closed", "member", "refused"]]);
+  const { rows: [quiet] } = await node.db.query("select count(*)::int as n from bot_events e where e.name in ('gate', 'closed') or e.reason = 'refused' or e::text ~ 'Ban Members|staff can see'");
+  assert.equal(quiet.n, 0);
+  // A crash beside it is still the general line for a member. Neither kept what its method wrote first.
+  assert.deepEqual(await call("member-boom-1", "boom"), { status: 400, value: { error: { code: "code", message: "Couldn't load this. Try again." } } });
+  assert.deepEqual((await read("rows")).value[0].value.map((row: { v: string }) => row.v).sort(), ["manager", "owner"]);
   member = false;
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = Infinity;
@@ -250,12 +317,33 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.ok(live.value.every((page: object) => !("generated" in page)));
   const mine = await request("?preview=true");
   assert.deepEqual(accessOf(mine.value), everyPage);
+  // The list comes sorted: ui/index.tsx first though "admins" is before it by path, then the rest by path.
+  for (const list of [live.value, mine.value]) assert.deepEqual(list.map((page: { id: string }) => page.id), ["index", "admins", "mine"]);
 
   // Without `as`, and as the owner, the preview is what it was.
   assert.deepEqual((await request("?preview=true&as=owner")).value, mine.value);
   const whole = await request("/index?preview=true");
   assert.deepEqual((await request("/index?preview=true&as=owner")).value, whole.value);
   for (const part of [/"mine"/, /"own"/, /"admin"/, /"manage"/, /Settings/]) assert.match(JSON.stringify(whole.value.tree), part);
+
+  // A tab says which kit it draws with `kit`. No page here needs one, so it changes nothing.
+  assert.deepEqual((await request("/index?preview=true&kit=2")).value, whole.value);
+  // The same pages marked as needing kit 2: a tab that asks without `kit` (one from before kits) is told to reload,
+  // first on the page, in the draft and in a server; a tab that says its kit gets the page as it is.
+  const pageBuild = bots.pageBuild.bind(bots);
+  (bots as any).pageBuild = async (...given: Parameters<typeof pageBuild>) => {
+    const built: any = await pageBuild(...given);
+    return { ...built, pages: built.pages?.map((tree: object) => ({ ...tree, kit: 2 })) };
+  };
+  const reloadLine = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
+  for (const where of ["preview=true", `guild=${G}`]) {
+    const old = (await request(`/index?${where}`)).value.tree, current = (await request(`/index?${where}&kit=2`)).value.tree;
+    assert.equal(current.kit, 2);
+    assert.doesNotMatch(JSON.stringify(current), /Reload this tab/);
+    assert.deepEqual(old.root.c, [reloadLine, ...current.root.c], where);
+    assert.deepEqual({ ...old, root: current.root }, current, "nothing else of the tree changes");
+  }
+  (bots as any).pageBuild = pageBuild;
 
   // As the admin: no owner-only page, and no owner-only part of a page.
   assert.deepEqual(accessOf((await request("?preview=true&as=admin")).value), { admins: "guildAdmin", index: "member" });
@@ -513,6 +601,35 @@ test("image proxy exact hosts, sniffing, bounds and no credential forwarding", a
   for (const res of [new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }), new Response(png, { headers: { "content-type": "text/html" } }), new Response(png, { headers: { "content-type": "image/png", "content-length": "6000000" } }), new Response(new Uint8Array(5 * 1024 * 1024 + 1), { headers: { "content-type": "image/png" } })]) {
     await assert.rejects(pageImage(req("https://cdn.discordapp.com/a"), undefined, (async () => res) as typeof fetch));
   }
+});
+
+test("image proxy: a Discord avatar's address may be kept for a day, any other image for five minutes", async () => {
+  const png = Buffer.from([137,80,78,71,13,10,26,10]);
+  const fetcher = (async () => new Response(png, { headers: { "content-type": "image/png" } })) as typeof fetch;
+  const kept = async (url: string) => (await pageImage(new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`), "images.example.test", fetcher)).headers.get("cache-control");
+  const hash = "1f0e3dad99908345f7439f8ffabdffc4";
+  // A person's avatar (still or moving), theirs in one server, and a default one: the three Discord gives a bot.
+  for (const url of [
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.png?size=64`,
+    `https://cdn.discordapp.com/avatars/${M}/a_${hash}.gif`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.webp?size=64`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.jpg`,
+    `https://cdn.discordapp.com/guilds/${G}/users/${M}/avatars/${hash}.png?size=64`,
+    "https://cdn.discordapp.com/embed/avatars/3.png",
+  ]) assert.equal(await kept(url), "private, max-age=86400", url);
+  // Another allowed host, another kind of picture, or a path that only looks like one: as before.
+  for (const url of [
+    `https://media.discordapp.net/avatars/${M}/${hash}.png`,
+    `https://images.example.test/avatars/${M}/${hash}.png`,
+    `https://cdn.discordapp.com/attachments/${G}/${M}/photo.png`,
+    `https://cdn.discordapp.com/icons/${G}/${hash}.png`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.avif`,
+    `https://cdn.discordapp.com/avatars/${M}/${hash}.png/more.png`,
+    `https://cdn.discordapp.com/x/avatars/${M}/${hash}.png`,
+    `https://cdn.discordapp.com/avatars/${M}/..%2f${hash}.png`,
+    `https://cdn.discordapp.com/avatars/${hash}.png`,
+    "https://cdn.discordapp.com/embed/avatars/3.gif",
+  ]) assert.equal(await kept(url), "private, max-age=300", url);
 });
 
 test("user formatting resolves table fields on the server, caps lookups and keeps missing ids", async () => {

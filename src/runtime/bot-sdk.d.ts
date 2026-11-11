@@ -1762,6 +1762,13 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     surface: "web" | "activity";
     instance: string | null;
     preview: boolean;
+    /**
+     * Say no, in words the person who pressed can read: `call.refuse("You need Ban Members")`. It stops the handler,
+     * undoes its database writes, and the page shows those words (plain text, cut at 200 characters). Works in a data
+     * handler too. A Discord action already taken can't be undone, so check first, act after. Anything else thrown is a crash.
+     * Never pass an error's message: it can hold addresses or database text, and the words reach every viewer.
+     */
+    refuse(text: string): never;
   }
   /** Closed JSON Schema subset for page arguments and results. */
   export type JsonSchema = { title?: string; description?: string; enum?: Json[] } & (
@@ -2090,24 +2097,43 @@ declare var console: {
 /** Page files are parsed, never executed. The page compiler's diagnostics define the allowed syntax. */
 declare module "@camel/ui" {
   export type Format = "number" | "percent" | "date" | "datetime" | "relative" | "duration" | "user";
+  export type Tone = "default" | "muted" | "success" | "warning" | "danger";
   export type Value = import("camel-bots").Json;
   export interface Element { readonly component: string }
   export type Content = Element | Element[];
-  export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; children?: Content }
-  export interface SectionProps { title?: Value; description?: Value; columns?: 1 | 2 | 3; children?: Content }
-  export interface TextProps { tone?: "default" | "muted" | "success" | "warning" | "danger"; size?: "sm" | "md" | "lg"; format?: Format; children?: Value | Value[] }
-  export interface StatProps { label: Value; value: Value; format?: Format; hint?: Value }
-  export interface Column { key: string; label: string; format?: Format; align?: "start" | "end" }
-  export interface TableProps { of: Value; columns: Column[]; numbered?: boolean; empty?: string; limit?: number; children?: (row: any) => Element }
-  export interface ListProps { of: Value; empty?: string; limit?: number; children: (row: any) => Element }
-  export interface ChartProps { of: Value; kind: "line" | "bar"; x: string; y: string | string[]; label?: string; format?: Format }
-  export interface FormProps { action: string; submit?: string; confirm?: string; args?: Record<string, Value>; children?: Content }
-  export interface FieldProps { name: string; label: string; type: "text" | "number" | "boolean" | "select"; default?: Value; choices?: Array<{ label: string; value: string | number }>; min?: number; max?: number; multiline?: boolean; required?: boolean }
-  export interface ButtonProps { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger" }
-  export interface TabsProps { children?: Content }
+  /** `when={value}` hides a part while the value is false, 0, empty or missing. It is for looks: the handler still checks. Every part takes it but Page, Tab and Window. */
+  export interface Shown { when?: Value }
+  /** `order={10}` sorts a bot's pages: low first, pages with no order after them. */
+  export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; children?: Content }
+  /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. */
+  export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3; tone?: "danger" | "warning"; fact?: true; children?: Content }
+  /** `quote` is for someone's words. `title` is the title of a Window or of a Button's window, written first in it. */
+  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format; quote?: true; title?: true; children?: Value | Value[] }
+  export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value }
+  /** `avatar`, `tag`, `channel` and `message` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord. One kind per column. */
+  export interface Column { key: string; label: string; format?: Format; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string }
+  /** A pick list over a Table or List. The handler gets the picked choice's value in `args` under `name`. It starts on the first choice. */
+  export interface Filter { name: string; label: string; choices: Array<{ label: string; value: string | number }> }
+  /** `paged` needs `of={bot.data("x").rows}`: the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. `search` is the box's grey hint: the handler gets `q`. `opens` is a Window's id. */
+  export interface TableProps extends Shown { of: Value; columns: Column[]; numbered?: boolean; empty?: string; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; children?: (row: any) => Element }
+  export interface ListProps extends Shown { of: Value; empty?: string; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; children: (row: any) => Element }
+  export interface ChartProps extends Shown { of: Value; kind: "line" | "bar"; x: string; y: string | string[]; label?: string; format?: Format }
+  export interface FormProps extends Shown { action: string; submit?: string; confirm?: string; args?: Record<string, Value>; children?: Content }
+  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select"; default?: Value; choices?: Array<{ label: string; value: string | number }>; min?: number; max?: number; multiline?: boolean; required?: boolean }
+  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. */
+  export interface ButtonProps extends Shown { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; children?: Content }
+  export interface TabsProps extends Shown { children?: Content }
   export interface TabProps { title: string; children?: Content }
-  export interface ImageProps { src: Value; alt: string; width?: number; height?: number }
-  export interface SettingsProps { fields?: string[] }
+  export interface ImageProps extends Shown { src: Value; alt: string; width?: number; height?: number }
+  export interface SettingsProps extends Shown { fields?: string[] }
+  /** A round picture, the name, and a small grey line (`detail`). `time` is a date from data or the row, shown beside the name. */
+  export interface PersonProps extends Shown { name: Value; avatar?: Value; detail?: Value; time?: Value }
+  /** A small label. The tone comes from the data handler: `{ status: "Open", tone: "warning" }`. */
+  export interface TagProps extends Shown { text: Value; tone?: Value }
+  /** A link into Discord from ids: `channel` (and `message`), or `user`. `label` is fixed words; `name` in its place draws a #mention or @mention. A page can't hold a web address. */
+  export interface DiscordLinkProps extends Shown { channel?: Value; message?: Value; user?: Value; label?: string; name?: Value }
+  /** One row's details, as a child of Page. A Table or List opens it with `opens="<id>"`. Only inside it may `bot.data` take the row: `bot.data("person", { user: row.user_id })`. */
+  export interface WindowProps { id: string; title: string; children: (row: any) => Element }
   export function Page(props: PageProps): Element;
   export function Section(props: SectionProps): Element;
   export function Text(props: TextProps): Element;
@@ -2122,6 +2148,10 @@ declare module "@camel/ui" {
   export function Tab(props: TabProps): Element;
   export function Image(props: ImageProps): Element;
   export function Settings(props: SettingsProps): Element;
+  export function Person(props: PersonProps): Element;
+  export function Tag(props: TagProps): Element;
+  export function DiscordLink(props: DiscordLinkProps): Element;
+  export function Window(props: WindowProps): Element;
   export const bot: { data(name: string, args?: Record<string, Value>): any; method(name: string): string };
   export const config: Record<string, Value>;
 }

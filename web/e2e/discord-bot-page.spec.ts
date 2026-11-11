@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { authorize, type MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's bot page: its header, the notices with their fixes, and Activity. */
@@ -949,4 +949,436 @@ test("a voice bot in every channel by the install whose code reads messages now:
   await page.getByRole("tab", { name: "Channels" }).click();
   await expect(page.getByRole("tabpanel")).toContainText("#tavern");
   await expect(page.getByRole("tabpanel")).not.toContainText("it reads no channel");
+});
+
+/** Kit 2 on the mock's moderation page (`?mockPages=kit2`): 1,240 cases, 300 people, a raid on, a ban the bot refuses. */
+const moderation = async (page: Page) => {
+  await page.goto("/bots/bot_mochi/dashboard?page=moderation&mock=seeded&fast&mockPages=kit2");
+  await expect(page.getByRole("heading", { name: "Moderation", level: 2 })).toBeVisible();
+};
+/** A dialog's own buttons, for keyboard checks. */
+const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+
+test("kit 2: a Ban with a reason and a pick is refused in place and keeps what was typed; a warning lands in the record", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "People" }).click();
+  const mika = page.getByRole("tabpanel", { name: "People" }).getByRole("button", { name: "mika", exact: true });
+  await mika.click();
+  const record = page.getByRole("dialog", { name: "Member" });
+  await expect(record).toBeVisible();
+  await expect(record.getByText("Timed out for 58 more minutes.")).toBeVisible();
+  await record.getByRole("button", { name: "Ban", exact: true }).click();
+  const ban = page.getByRole("alertdialog", { name: "Ban mika?" });
+  await expect(ban).toBeVisible();
+  await expect(ban.getByText("They can't join again until the ban ends or you undo it.")).toBeVisible();
+  // The first field has the focus; "How long" is a line of cells, "Delete their messages" a drop-down.
+  const reason = ban.getByRole("textbox", { name: "Reason" });
+  await expect(reason).toBeFocused();
+  await reason.fill("Third scam link this month");
+  // A cell is pressed by its words; the radio inside it is the keyboard's.
+  await ban.locator("label", { hasText: "7 days" }).click();
+  await expect(ban.getByRole("radio", { name: "7 days" })).toBeChecked();
+  await ban.getByRole("combobox", { name: "Delete their messages" }).click();
+  await page.getByRole("option", { name: "The last hour" }).click();
+  await ban.getByRole("button", { name: "Ban", exact: true }).click();
+  // The bot's own words, in red over the buttons. The window stays and the fields keep their values.
+  await expect(ban.getByRole("alert")).toContainText("Discord won't let the bot ban mika.");
+  await expect(reason).toHaveValue("Third scam link this month");
+  await expect(ban.getByRole("radio", { name: "7 days" })).toBeChecked();
+  await ban.getByRole("button", { name: "Cancel" }).click();
+  await expect(ban).toHaveCount(0);
+  await expect(record.getByRole("button", { name: "Ban", exact: true })).toBeFocused();
+
+  await record.getByRole("button", { name: "Warn", exact: true }).click();
+  const warn = page.getByRole("alertdialog", { name: "Warn mika?" });
+  await warn.getByRole("button", { name: "Warn", exact: true }).click();
+  await expect(warn.getByText("This field is required.")).toBeVisible();
+  await warn.getByRole("textbox", { name: "Reason" }).fill("Spamming invites in #general");
+  await warn.getByRole("button", { name: "Warn", exact: true }).click();
+  await expect(warn).toHaveCount(0);
+  // The window stays open and shows the new case in the record.
+  await expect(record.getByText("Spamming invites in #general")).toBeVisible();
+  await record.getByRole("button", { name: "Close window" }).click();
+  await expect(record).toHaveCount(0);
+  await expect(mika).toBeFocused();
+});
+
+test("kit 2: History searches, filters and pages, and No matches has a way back", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "History" }).click();
+  const history = page.getByRole("tabpanel", { name: "History" });
+  await expect(history.getByText("Showing 1–10 of 1,240")).toBeVisible();
+  await history.getByRole("button", { name: "Next" }).click();
+  await expect(history.getByText("Showing 11–20 of 1,240")).toBeVisible();
+  await history.getByRole("button", { name: "Page 3", exact: true }).click();
+  await expect(history.getByText("Showing 21–30 of 1,240")).toBeVisible();
+  await expect(history.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "page");
+  await history.getByRole("button", { name: "Back" }).click();
+  await expect(history.getByText("Showing 11–20 of 1,240")).toBeVisible();
+  // A search goes back to page one.
+  const search = history.getByRole("searchbox", { name: "Search by name, ID or case number" });
+  await search.fill("mika");
+  await expect(history.getByText("Showing 1–10 of 1,240")).toHaveCount(0);
+  await expect(history.getByRole("listitem").first()).toContainText("mika");
+  // A filter keeps the search and goes back to page one.
+  await history.getByRole("combobox", { name: "What happened" }).click();
+  await page.getByRole("option", { name: "Warned" }).click();
+  await expect(search).toHaveValue("mika");
+  await search.fill("zzzz nobody");
+  await expect(history.getByText("No matches.")).toBeVisible();
+  await history.getByRole("button", { name: "Show everything" }).click();
+  await expect(search).toHaveValue("");
+  await expect(history.getByText("Showing 1–10 of 1,240")).toBeVisible();
+});
+
+test("kit 2: keyboard only, a row's window, a confirm on top, and focus back each time", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const opener = appeals.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Accept" }) }).first().locator(".dash-open");
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const window = page.getByRole("dialog", { name: "Case" });
+  await expect(window).toBeVisible();
+  await expect(window).toBeFocused();
+  // Tab goes through the window and reaches its footer.
+  let reached = false;
+  for (let i = 0; i < 30 && !reached; i++) {
+    await page.keyboard.press("Tab");
+    reached = (await focusedText(page)) === "Accept";
+  }
+  expect(reached).toBe(true);
+  await page.keyboard.press("Enter");
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await expect(confirm).toBeVisible();
+  // Its first field has the focus.
+  await expect(confirm.getByRole("textbox", { name: "A note for them" })).toBeFocused();
+  // Escape closes the top window only, and focus goes back to the button that opened it.
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(window).toBeVisible();
+  // Radix gives the focus back a moment after the confirm has gone.
+  await expect.poll(() => focusedText(page)).toBe("Accept");
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+/**
+ * Counts the confirm windows that open from now on: one that opens and closes at once leaves no other trace. The
+ * dialog puts each one straight into the page's body.
+ */
+const countConfirms = (page: Page) => page.evaluate(() => {
+  const seen = window as unknown as { confirms: number };
+  seen.confirms = 0;
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) if (node instanceof Element && node.matches('[role="alertdialog"]')) seen.confirms++;
+  }).observe(document.body, { childList: true });
+});
+const confirmsOpened = (page: Page) => page.evaluate(() => (window as unknown as { confirms: number }).confirms);
+
+test("kit 2: Escape the moment a confirm opens over a row's window closes the confirm alone", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const opener = appeals.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Accept" }) }).first().locator(".dash-open");
+  await opener.click();
+  const record = page.getByRole("dialog", { name: "Case" });
+  const accept = record.getByRole("button", { name: "Accept", exact: true });
+  await accept.focus();
+  // A fast keyboard: the dialog makes a new window the top one only after the next paint, and this Escape comes first.
+  await countConfirms(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  expect(await confirmsOpened(page)).toBe(1);
+  await expect(record).toBeVisible();
+  await expect(accept).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(record).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test("a confirm on a page closes on Escape, the moment it opens too, and focus goes back to its button", async ({ page }) => {
+  await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&page=tickets");
+  const close = page.getByRole("button", { name: "Close ticket", exact: true }).first();
+  const confirm = page.getByRole("alertdialog", { name: "Close ticket" });
+  await close.focus();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(close).toBeFocused();
+  await countConfirms(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  expect(await confirmsOpened(page)).toBe(1);
+  await expect(close).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close ticket", exact: true })).toHaveCount(3);
+});
+
+/** Every method call that reached the mock, a repeated call id included (mock/pages.ts `countPageCall`). */
+const pageCalls = (page: Page) => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.pageCall ?? 0);
+/**
+ * Two presses in one go, the second before React has drawn anything of the first: whether the button said it was busy
+ * by then. It never has, so only a guard set at once (not React's state) can stop the second.
+ */
+const pressTwice = (button: Locator) => button.evaluate(el => {
+  (el as HTMLElement).click();
+  const busy = el.getAttribute("aria-busy");
+  (el as HTMLElement).click();
+  return busy;
+});
+/** A row of the open tab's list, while a window over it hides it from the accessibility tree. */
+const listRows = (page: Page) => page.locator(".dash-tab-panel .dash-list > li");
+
+test("kit 2: after an action a list on its second page stays there and shows the change", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "History" }).click();
+  const history = page.getByRole("tabpanel", { name: "History" });
+  await history.getByRole("button", { name: "Next" }).click();
+  await expect(history.getByText("Showing 11–20 of 1,240")).toBeVisible();
+  const row = history.getByRole("listitem").filter({ hasText: "Case 1230" });
+  await expect(row).toContainText("Message removed");
+  await expect(row).not.toContainText("Undone");
+  await row.locator(".dash-open").click();
+  const window = page.getByRole("dialog", { name: "Case" });
+  await expect(window.getByRole("heading", { name: "Removed by warden" })).toBeVisible();
+  await window.getByRole("button", { name: "Undo", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Undo this?" });
+  await confirm.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  // The window's own fetch ran again: the case says it was undone, and Undo has gone.
+  await expect(window.getByText("Undone by Rowan just now.")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
+  await window.getByRole("button", { name: "Close window" }).click();
+  await expect(window).toHaveCount(0);
+  // The list fetched its page again, the second, and the row there has changed.
+  await expect(history.getByText("Showing 11–20 of 1,240")).toBeVisible();
+  await expect(history.getByRole("button", { name: "Page 2", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(row).toContainText("Undone");
+});
+
+test("kit 2: a row's window stays open, with its head, when the row leaves its list", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  await expect(appeals.getByRole("listitem")).toHaveCount(3);
+  await appeals.getByRole("listitem").filter({ hasText: "Case 1226" }).locator(".dash-open").click();
+  const window = page.getByRole("dialog", { name: "Case" });
+  const head = window.getByRole("heading", { name: "Banned by Rowan" });
+  await expect(head).toBeVisible();
+  await window.getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await confirm.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  // Under the window the list has fetched again, without the answered appeal.
+  await expect(listRows(page)).toHaveCount(2);
+  await expect(listRows(page).filter({ hasText: "Case 1226" })).toHaveCount(0);
+  // The window is still the case's, with its head; its own data says the appeal is answered.
+  await expect(window).toBeVisible();
+  await expect(head).toBeVisible();
+  await expect(window.getByRole("button", { name: "Accept", exact: true })).toHaveCount(0);
+  await expect(window.getByText("Accepted by Rowan just now.").first()).toBeVisible();
+  await window.getByRole("button", { name: "Close window" }).click();
+  await expect(window).toHaveCount(0);
+  await expect(appeals.getByRole("listitem")).toHaveCount(2);
+});
+
+test("kit 2: a window whose row has left its list gives the focus to the list's first row, not to the row in its place", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const rows = appeals.getByRole("listitem");
+  await expect(rows).toHaveText([/Case 1226/, /Case 1225/, /Case 1224/]);
+  // The second row's window, from the keyboard. Accepting its appeal takes the row out of the list.
+  await rows.nth(1).locator(".dash-open").focus();
+  await page.keyboard.press("Enter");
+  const window = page.getByRole("dialog", { name: "Case" });
+  await expect(window).toBeVisible();
+  await window.getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await confirm.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(listRows(page)).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  // Case 1224 is in the second place now, but the focus is on the first row's name, with the keyboard's ring.
+  await expect(rows).toHaveText([/Case 1226/, /Case 1224/]);
+  const first = rows.first().locator(".dash-open");
+  await expect(first).toBeFocused();
+  expect(await first.evaluate(el => el.matches(":focus-visible"))).toBe(true);
+  // The same with the mouse, and then no ring.
+  await first.click();
+  await expect(window).toBeVisible();
+  await window.getByRole("button", { name: "Accept", exact: true }).click();
+  await confirm.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(listRows(page)).toHaveCount(1);
+  await window.getByRole("button", { name: "Close window" }).click();
+  await expect(window).toHaveCount(0);
+  await expect(rows).toHaveText([/Case 1224/]);
+  await expect(first).toBeFocused();
+  expect(await first.evaluate(el => el.matches(":focus-visible"))).toBe(false);
+});
+
+/**
+ * The mock's Follow-ups page (`?mockPages=fixtures`, mock/pages.ts): members three to a page, each row with a form for
+ * a note (a note puts its member first), and a list of one whose window's Done takes its row out.
+ */
+const followUps = async (page: Page) => {
+  await page.goto("/bots/bot_mochi/dashboard?page=follow-ups&mock=seeded&fast&mockPages=fixtures");
+  await expect(page.getByRole("heading", { name: "Follow-ups", level: 2 })).toBeVisible();
+  const members = page.getByRole("region", { name: "Members" });
+  const rows = members.getByRole("listitem");
+  const row = (name: string) => rows.filter({ has: page.getByText(name, { exact: true }) });
+  return { members, rows, row, note: (name: string) => row(name).getByRole("textbox", { name: "Note" }) };
+};
+
+test("kit 2: what is typed in a row's form stays with its row: another page's rows start fresh", async ({ page }) => {
+  const { members, rows, note } = await followUps(page);
+  await expect(rows).toHaveText([/Ada/, /Bex/, /Cal/]);
+  await note("Ada").fill("Asked about roles");
+  await members.getByRole("button", { name: "Next" }).click();
+  await expect(rows).toHaveText([/Dax/, /Eli/, /Fern/]);
+  // Page two's rows are other members: none of them has the words typed on page one.
+  for (const name of ["Dax", "Eli", "Fern"]) await expect(note(name)).toHaveValue("");
+  // Ada's row left the list with its page, so back on page one it is drawn again, fresh: the words went with it.
+  await members.getByRole("button", { name: "Back" }).click();
+  await expect(rows).toHaveText([/Ada/, /Bex/, /Cal/]);
+  await expect(note("Ada")).toHaveValue("");
+});
+
+test("kit 2: a list that reorders under a row's typed form keeps the words on their row", async ({ page }) => {
+  const { rows, row, note } = await followUps(page);
+  await expect(rows).toHaveText([/Ada/, /Bex/, /Cal/]);
+  await note("Ada").fill("Asked about roles");
+  await note("Cal").fill("Said hello");
+  await row("Cal").getByRole("button", { name: "Add", exact: true }).click();
+  // A note puts its member first: Cal goes up, Ada and Bex down one, and Ada's words go with her.
+  await expect(rows).toHaveText([/Cal/, /Ada/, /Bex/]);
+  await expect(row("Cal")).toContainText("Last note: Said hello");
+  await expect(note("Ada")).toHaveValue("Asked about roles");
+  await expect(note("Cal")).toHaveValue("");
+  await expect(note("Bex")).toHaveValue("");
+});
+
+test("kit 2: a Button's window keeps the row it opened from when a refetch puts a row with the same id in its place", async ({ page }) => {
+  await followUps(page);
+  // Two strikes whose rows repeat an id (a maker's slip: the member's id, not the strike's), each with a Ban window.
+  // Seen through CSS, not roles: a window over the page hides it from the accessibility tree.
+  const strikes = page.locator('section[aria-label="Strikes"]');
+  const rows = strikes.locator(".dash-list > li");
+  await expect(rows).toHaveText([/Jo · case 41/, /Lu · case 40/]);
+  await rows.filter({ hasText: "Jo · case 41" }).getByRole("button", { name: "Ban", exact: true }).click();
+  const ban = page.getByRole("alertdialog", { name: "Ban Jo?" });
+  await expect(ban).toBeVisible();
+  // While it is open another call ends, and the page fetches its data again: a strike with the same id comes in at the
+  // top, where Jo's row was. (The page's own "Add strike" is pressed from code, under the window.)
+  await strikes.locator("button", { hasText: "Add strike" }).evaluate(el => (el as HTMLElement).click());
+  await expect(rows).toHaveText([/Kit · case 42/, /Jo · case 41/, /Lu · case 40/]);
+  // The window still asks about Jo, and its press acts on Jo's strike: case 41 leaves, Kit's stays.
+  await expect(ban).toBeVisible();
+  await expect(page.getByRole("alertdialog", { name: "Ban Kit?" })).toHaveCount(0);
+  await ban.getByRole("button", { name: "Ban", exact: true }).click();
+  await expect(ban).toHaveCount(0);
+  await expect(rows).toHaveText([/Kit · case 42/, /Lu · case 40/]);
+});
+
+test("kit 2: a window whose row has left its list, empty now, gives the focus to the list's title", async ({ page }) => {
+  await followUps(page);
+  await page.getByRole("region", { name: "Waiting" }).getByRole("button", { name: "Hana", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const window = page.getByRole("dialog", { name: "Waiting" });
+  await expect(window.getByRole("heading", { name: "Hana" })).toBeVisible();
+  await window.getByRole("button", { name: "Done", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Nobody waiting")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  // The list's title has the focus, with the app's ring for the keyboard.
+  const title = page.getByRole("heading", { name: "Waiting", level: 3 });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS("outline-style", "solid");
+  await expect(title).toHaveCSS("outline-width", "2px");
+  // It is not a control: Tab goes on from it, and it is not a stop to come back to.
+  await page.keyboard.press("Tab");
+  await expect(title).not.toBeFocused();
+  await expect(title).not.toHaveAttribute("tabindex");
+});
+
+test("kit 2: a row's Button asks in its own window and does not open the row's", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const row = appeals.getByRole("listitem").filter({ hasText: "Case 1226" });
+  const window = page.getByRole("dialog", { name: "Case" });
+  await row.getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await expect(confirm).toBeVisible();
+  await expect(window).toHaveCount(0);
+  // Presses inside the confirm reach the row through React's portal, and still open nothing.
+  await confirm.getByRole("textbox", { name: "A note for them" }).click();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(window).toHaveCount(0);
+  // The rest of the row does open it.
+  await row.getByText("I was banned after sharing the trade link.").click();
+  await expect(window).toBeVisible();
+  await expect(window.getByRole("heading", { name: "Banned by Rowan" })).toBeVisible();
+});
+
+test("kit 2: two presses at once send one call, from a Button with no window and from a Button's window", async ({ page }) => {
+  await moderation(page);
+  const open = page.locator(".dash-stat").filter({ hasText: "Needs a look" }).locator(".dash-stat-value");
+  await expect(open).toHaveText("12");
+  // A Button with no window calls at once.
+  let before = await pageCalls(page);
+  expect(await pressTwice(page.getByRole("tabpanel", { name: "Needs a look" }).getByRole("button", { name: "Right call", exact: true }).first())).toBeNull();
+  await expect(open).toHaveText("11");
+  expect(await pageCalls(page)).toBe(before + 1);
+  // A Button's window calls from its action.
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  await expect(appeals.getByRole("listitem")).toHaveCount(3);
+  await appeals.getByRole("listitem").filter({ hasText: "Case 1226" }).getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  before = await pageCalls(page);
+  expect(await pressTwice(confirm.getByRole("button", { name: "Accept", exact: true }))).toBeNull();
+  await expect(confirm).toHaveCount(0);
+  await expect(appeals.getByRole("listitem")).toHaveCount(2);
+  expect(await pageCalls(page)).toBe(before + 1);
+});
+
+test("two presses at once on a Form send one call: its button opens one confirm, and the confirm's action calls once", async ({ page }) => {
+  await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&page=tickets");
+  const close = page.getByRole("button", { name: "Close ticket", exact: true });
+  await expect(close).toHaveCount(3);
+  const before = await pageCalls(page);
+  expect(await pressTwice(close.first())).toBeNull();
+  const confirm = page.getByRole("alertdialog", { name: "Close ticket" });
+  await expect(confirm).toHaveCount(1);
+  expect(await pageCalls(page)).toBe(before);
+  // The second press does nothing, and the confirm stays until the first one's call has ended: as it leaves the page,
+  // the call has reached the mock (which answers after a moment), not before.
+  const pressed = await confirm.getByRole("button", { name: "Close ticket", exact: true }).evaluate(el => new Promise(resolve => {
+    const box = el.closest('[role="alertdialog"]')!;
+    const calls = () => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.pageCall ?? 0;
+    const start = calls();
+    let busy: string | null = null;
+    const watch = new MutationObserver(() => {
+      if (box.isConnected) return;
+      watch.disconnect();
+      resolve({ busy, callsAsItCloses: calls() - start });
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    (el as HTMLElement).click();
+    busy = el.getAttribute("aria-busy");
+    (el as HTMLElement).click();
+  }));
+  expect(pressed).toEqual({ busy: null, callsAsItCloses: 1 });
+  await expect(confirm).toHaveCount(0);
+  await expect(close).toHaveCount(2);
+  expect(await pageCalls(page)).toBe(before + 1);
 });

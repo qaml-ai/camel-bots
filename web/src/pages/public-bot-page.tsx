@@ -1,9 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Flag, Link2Off, TriangleAlert } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { Check, ChevronDown, FileText, Flag, Link2Off, Shield, TriangleAlert } from "lucide-react";
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/api";
-import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicReportReason } from "@/api/types";
+import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicReportReason, type PublicTextKind } from "@/api/types";
 import { errorText } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
@@ -19,15 +20,17 @@ import { useI18n } from "@/i18n";
 /** How many commands show before "Show N more" (with one more, they all show: never "Show 1 more"). */
 const COMMANDS_SHOWN = 6;
 /** The calm card's one button, full width. */
-const gateCta = "mt-6 h-11 w-full";
+export const gateCta = "mt-6 h-11 w-full";
 /** Where a page with no bot to name sends people who want their own. */
-const MAKE_OFF = "/new?ref=public-link-off";
+export const MAKE_OFF = "/new?ref=public-link-off";
 
 /**
  * A bot's page anyone can open (`/b/<code>`, docs/design/public-add-link.md), as the approved About boards draw it: a
  * strip with the mark, the bot's card (banner in its colour, picture, name, what it does, Add to Discord), what it can
- * do, what it can do in a server, then quiet facts and Report beside them. No sign-in, and nothing about its maker.
- * A link that stopped working (turned off, replaced, or the team's block) and a page that didn't load are one calm card.
+ * do, what it can do in a server, then quiet facts and its links beside them (Terms of Service, Privacy Policy, Report).
+ * No sign-in, and nothing about its maker. A bot on its own Discord app (`ownApp`) is added and taken out as any app is,
+ * so its words for those differ. A link that stopped working (turned off, replaced, or the team's block) and a page that
+ * didn't load are one calm card.
  */
 export function PublicBotPage({ code }: { code: string }) {
   const { t } = useI18n();
@@ -92,7 +95,7 @@ export function PublicBotPage({ code }: { code: string }) {
 }
 
 /** One calm card a little above the middle: the link that stopped working, or the page that didn't load. */
-function Gate({ titleRef, icon, title, note, children }: { titleRef: Ref<HTMLHeadingElement>; icon: ReactNode; title: string; note: ReactNode; children: ReactNode }) {
+export function Gate({ titleRef, icon, title, note, children }: { titleRef: Ref<HTMLHeadingElement>; icon: ReactNode; title: string; note: ReactNode; children: ReactNode }) {
   return (
     <main className="ab-gate-wrap">
       <section className="ab-card ab-gate">
@@ -132,7 +135,7 @@ function Loading() {
  * A bot's own colour, when it's one: the banner and its pictures take it. Anything else is the brand's, as is a bot
  * with an uploaded picture (its emoji's colour is one nobody sees there).
  */
-const tintOf = (bot: PublicBot["bot"]) => {
+export const tintOf = (bot: PublicBot["bot"]) => {
   if (bot.picture) return null;
   const color = pictureColor(bot.avatarEmoji ?? "🤖", bot.avatarColor);
   return color && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
@@ -175,6 +178,8 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
     robloxRanks: t("Change Roblox ranks"), erlcCommands: t("Run ER:LC commands"),
   };
   const asked = bot.asks.map((name) => words[name]).filter((value): value is string => !!value);
+  // Camel's app asks which channels; its own app goes into every channel it can see, as Discord apps do.
+  const readsAndSends = data.ownApp ? t("Read and send messages in every channel it can see") : t("Read and send messages in the channels you pick");
   const about = aboutOf(bot.about);
   const [all, setAll] = useState(false);
   const shown = all || bot.commands.length <= COMMANDS_SHOWN + 1 ? bot.commands : bot.commands.slice(0, COMMANDS_SHOWN);
@@ -207,7 +212,12 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
             </Button>
             {/* Its maker's words, or ours in the quiet style: the two never look alike. */}
             {about ? <p className="ab-desc">{about}</p> : <p className="ab-desc ab-desc-none">{t("A Discord bot made with camelBots.")}</p>}
-            <p className="ab-quiet">{t("Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.", { name: bot.name })}</p>
+            {/* On Camel's app, Discord's screen names camelBot and asks for a channel; its own app is a Discord app like any other. */}
+            <p className="ab-quiet">
+              {data.ownApp
+                ? t("Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.", { name: bot.name })
+                : t("Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.", { name: bot.name })}
+            </p>
           </div>
         </section>
 
@@ -248,13 +258,13 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
                     <ChevronDown aria-hidden className="size-4" />
                   </summary>
                   <ul>
-                    <li className="ab-need"><Check aria-hidden className="size-4" />{t("Read and send messages in the channels you pick")}</li>
+                    <li className="ab-need"><Check aria-hidden className="size-4" />{readsAndSends}</li>
                     {asked.map((line) => <li key={line} className="ab-need"><Check aria-hidden className="size-4" />{line}</li>)}
                   </ul>
                 </details>
               ) : (
                 // Nothing beyond reading and sending: one line, nothing to open.
-                <p className="ab-card ab-fold-flat">{t("Read and send messages in the channels you pick")}</p>
+                <p className="ab-card ab-fold-flat">{readsAndSends}</p>
               )}
             </section>
           </div>
@@ -263,13 +273,23 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
             <section>
               <h2 className="ab-caps ab-h">{t("In your server")}</h2>
               <div className="ab-facts">
-                <p>{withCommand(t("It's free for your server. To take it out, use {command} in its channel."))}</p>
+                <p>
+                  {data.ownApp
+                    ? t("It's free for your server. To take it out, remove it in Server Settings, under Integrations, like any other app.")
+                    : withCommand(t("It's free for your server. To take it out, use {command} in its channel."))}
+                </p>
                 <p>{t("The person who made {name} can see the messages it reads there.", { name: bot.name })}</p>
               </div>
             </section>
             <section>
               <h2 className="ab-caps ab-h">{t("Links")}</h2>
               <ul className="ab-links">
+                <li>
+                  <Link to="/b/$code/terms" params={{ code: data.code }} className="ab-focus"><FileText aria-hidden />{t("Terms of Service")}</Link>
+                </li>
+                <li>
+                  <Link to="/b/$code/privacy" params={{ code: data.code }} className="ab-focus"><Shield aria-hidden />{t("Privacy Policy")}</Link>
+                </li>
                 <li>
                   <button type="button" onClick={onReport} className="ab-focus"><Flag aria-hidden />{t("Report this bot")}</button>
                 </li>
@@ -297,8 +317,11 @@ function withCommand(sentence: string) {
   );
 }
 
-/** Report: one reason, a few words if they like. Nothing about who sent it is kept. */
-function ReportDialog({ code, name, open, onClose }: { code: string; name: string; open: boolean; onClose: () => void }) {
+/**
+ * Report: one reason, a few words if they like. Nothing about who sent it is kept. `page`: the page it was sent from,
+ * when it isn't the About page (an owner's Terms or Privacy Policy, so the team reads the right text).
+ */
+export function ReportDialog({ code, name, page, open, onClose }: { code: string; name: string; page?: PublicTextKind; open: boolean; onClose: () => void }) {
   const { t } = useI18n();
   const [reason, setReason] = useState<PublicReportReason | null>(null);
   const [detail, setDetail] = useState("");
@@ -316,7 +339,7 @@ function ReportDialog({ code, name, open, onClose }: { code: string; name: strin
     onClose();
   };
   const send = useMutation({
-    mutationFn: () => api.reportPublicBot(code, { reason: reason!, ...(detail.trim() ? { detail: detail.trim() } : {}) }),
+    mutationFn: () => api.reportPublicBot(code, { reason: reason!, ...(detail.trim() ? { detail: detail.trim() } : {}), ...(page ? { page } : {}) }),
     onSuccess: () => {
       close();
       toast.success(t("Thanks. The camelBots team will look at it."));

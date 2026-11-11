@@ -7,6 +7,14 @@
 /** The tree version. A renderer handles a fixed set; a new version means a new renderer case, never a rewrite. */
 export const PAGE_TREE_VERSION = 1 as const;
 
+/**
+ * The kit this build knows (docs/design/pages.md, "Kit 2"). The version above stays 1: a tab left open never updates,
+ * so a newer kit only adds component names and optional props an older renderer can skip. The compiler writes
+ * `kit` on a tree only when the page uses something from that kit; a renderer that meets a higher number than its
+ * own asks for a reload of the tab.
+ */
+export const PAGE_KIT = 2;
+
 /** Transport bounds (docs/design/pages.md §2), not product caps. */
 export const PAGE_LIMITS = Object.freeze({
   /** One `ui/<id>.tsx` source. */
@@ -28,6 +36,19 @@ export const PAGE_LIMITS = Object.freeze({
   series: 4,
   /** One data result, JSON characters (P2's v8-exec result budget). */
   resultCharacters: 64_000,
+  /** Windows on one page. */
+  windows: 8,
+  /** Fields in one Button's confirm window. */
+  windowFields: 5,
+  /** A Table's or a List's filters, and the choices of one. */
+  filters: 4,
+  filterChoices: 25,
+  /** What a person may type in a search box. */
+  searchCharacters: 100,
+  /** The words of a handler's refusal (`call.refuse`). */
+  refusalCharacters: 200,
+  /** Rows on one page of a paged Table or List, when `limit` isn't written. */
+  pageRows: 25,
 });
 
 export type PageAccess = "owner" | "guildAdmin" | "member";
@@ -63,7 +84,9 @@ export interface PageDataFetch {
 }
 
 export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "List" | "Chart" | "Form" | "Field" |
-  "Button" | "Tabs" | "Tab" | "Image" | "Settings";
+  "Button" | "Tabs" | "Tab" | "Image" | "Settings" |
+  // Kit 2. A renderer from before it draws nothing for these.
+  "Person" | "Tag" | "DiscordLink" | "Window";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */
@@ -74,9 +97,9 @@ export interface PageNode {
    * the same way.
    */
   p?: Record<string, PageProp>;
-  /** Its children: components, or (inside Text) values rendered as text. */
+  /** Its children: components, or (inside Text) values rendered as text. A Button's are its confirm window's parts. */
   c?: Array<PageNode | PageValue>;
-  /** A List's or a Table's `(row) => <…>` template. */
+  /** A List's or a Table's `(row) => <…>` template, or a Window's content for the row that opened it. */
   row?: PageNode;
 }
 
@@ -97,6 +120,10 @@ export interface PageTree {
   /** Changes whenever the page's source does (not a cryptographic hash). */
   sourceHash: string;
   root: PageNode;
+  /** The kit the page needs (PAGE_KIT), written only when it uses something newer than the first kit. */
+  kit?: number;
+  /** `<Page order={10}>`: where the page sits in the bot's list, low first. Left out when not written. */
+  order?: number;
 }
 
 /** A component, as opposed to a value a Text renders. */
@@ -132,12 +159,17 @@ export function resolvePath(root: unknown, path: PagePath): unknown {
   return value;
 }
 
-/** A value, as the renderer shows it: a literal, a setting, a data result's field, or the row's. */
+/**
+ * A value, as the renderer shows it: a literal, a setting, a data result's field, or the row's. A shape this build
+ * does not know (a newer compiler's) is `undefined`, shown as "—" like any missing value: it never throws.
+ */
 export function resolveValue(value: PageValue, at: PageResolver): unknown {
+  if (value === null || typeof value !== "object") return undefined;
   if ("lit" in value) return value.lit;
   if ("config" in value) return at.config?.[value.config];
-  if ("data" in value) return at.data ? resolvePath(at.data[value.data], value.path) : undefined;
-  return resolvePath(at.row, value.row);
+  if ("data" in value) return at.data && Array.isArray(value.path) ? resolvePath(at.data[value.data], value.path) : undefined;
+  if ("row" in value && Array.isArray(value.row)) return resolvePath(at.row, value.row);
+  return undefined;
 }
 
 /** A prop: a value, or an args map whose values are resolved one by one. */

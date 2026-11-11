@@ -13,6 +13,7 @@ import { PAGE_LIMITS } from "../shared/bot-ui.ts";
 import { TurnExpired, type BotDatabase, type PageCallRecord } from "../storage/bot-database.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 import { AGENT_LIMITS, EVENT_FILES, EVENT_LIMITS, EventClock, loadScript, pageProblem, runEvent, type CodeExecutor } from "../runtime/index.ts";
+import { refusalWords } from "../runtime/run.ts";
 import { NotOwner, type BotStore } from "../storage/index.ts";
 import { storeGroup } from "../storage/store.ts";
 import { decisionLines, type Ai } from "./ai.ts";
@@ -339,7 +340,12 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
     if (known.args !== args) return answer({ ok: false, reason: "call_reused", error: "This call id was already used for another method or other args: use a new id for a new call" });
     if (known.state === "ok") return answer({ ok: true, result: JSON.parse(known.result ?? "null"), replayed: true });
     if (known.state === "done") return answer({ ok: true, result: null, replayed: true, reason: "result_not_kept", error: "This call finished, but its result was too big to keep for a retry: reload the page's data" });
-    if (known.state === "failed") return answer({ ok: false, reason: "code", error: known.result ?? "The method failed", replayed: true });
+    if (known.state === "failed") {
+      // The bot's own no (call.refuse) is answered again in the same words, cleaned again; any other failure as before.
+      const words = known.result?.startsWith(REFUSED) ? refusalWords(known.result.slice(REFUSED.length)) : null;
+      if (words !== null) return answer({ ok: false, reason: "refused", error: words, replayed: true });
+      return answer({ ok: false, reason: "code", error: known.result ?? "The method failed", replayed: true });
+    }
     return answer({ ok: false, reason: "outcome_unknown", error: "This call started but its result was not saved (it may still be running, or it was cut off): check the page's data before trying it again" });
   }
   const claimed: PageCallRecord = { id: event.call.id, args, state: "started", result: null };
@@ -362,11 +368,22 @@ export async function pageClaim(database: BotDatabase, version: Pick<BotVersion,
   return { claimed };
 }
 
+/**
+ * How a kept failure says it was the bot's own no (call.refuse): this line, then the cleaned words, which hold no line
+ * break. Any other failure's text is the bot's to shape, so one that begins like it is kept a space further in and a
+ * retry can never read a crash as a refusal.
+ */
+const REFUSED = "refused\n";
+const keptFailure = (outcome: EventOutcome) => {
+  const text = outcome.error ?? "The method failed";
+  return (outcome.reason === "refused" && outcome.error ? REFUSED + text : text.startsWith(REFUSED) ? ` ${text}` : text).slice(0, 2000);
+};
+
 /** Record a failure in its own turn; the caller must not hold an open event. */
 async function recordPageFailure(database: BotDatabase, claimed: PageCallRecord, outcome: EventOutcome): Promise<void> {
   try {
     await database.beginEvent("barrier");
-    await database.commitEvent({ page: { ...claimed, state: "failed", result: (outcome.error ?? "The method failed").slice(0, 2000) } });
+    await database.commitEvent({ page: { ...claimed, state: "failed", result: keptFailure(outcome) } });
   } catch (error) { console.error(JSON.stringify({ type: "page_call_record_failed", bot: database.bot, error: (error as Error).message })); }
 }
 
@@ -1078,7 +1095,11 @@ export class Dispatcher {
     await discord.finalize(outcome).catch(error => console.error(JSON.stringify({ type: "finalize_failed", bot: event.bot, error: (error as Error).message })));
     const acted = discord.acted || startedTurn || joinedVoice;
     // A page's reads come at page-load and refresh rates: only a failed one is recorded, as every method call is.
-    if (!pageRead(event) || !outcome.ok) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
+    // The bot's own no (call.refuse) is neither a failure nor work done: it leaves no row, so nothing that counts
+    // failures (alerts, error rates, self-heal) or successes can count it, and its words stay out of Postgres. Nor
+    // does a viewer's call that its `input` refused ("request"): a member sending bad args is not the bot failing.
+    const quiet = event.kind === "page" && (outcome.reason === "refused" || outcome.reason === "request");
+    if (!quiet && (!pageRead(event) || !outcome.ok)) await this.record(version, event, outcome, acted, worked).catch(error => console.error(JSON.stringify({ type: "event_record_failed", bot: event.bot, error: (error as Error).message })));
     // A person's DM it ran on: failed, or nothing posted (heard).
     if (!outcome.ok) await this.countDm(event, "failed", shared);
     else if (!acted) await this.countDm(event, "heard", shared);

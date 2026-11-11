@@ -1,0 +1,163 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "section-tone",
+  "title": {
+    "lit": "Safety"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "overview",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "raid"
+  ],
+  "configKeys": [
+    "alertsChannel"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Safety"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "tone": {
+            "lit": "danger"
+          },
+          "title": {
+            "lit": "Possible raid"
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "raid"
+            ]
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "raid",
+                  "started_line"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "raid",
+                  "done_line"
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Button",
+            "p": {
+              "action": {
+                "lit": "raid"
+              },
+              "args": {
+                "args": {
+                  "raid": {
+                    "data": 0,
+                    "path": [
+                      "raid",
+                      "raid_id"
+                    ]
+                  },
+                  "what": {
+                    "lit": "end"
+                  }
+                }
+              },
+              "label": {
+                "lit": "End raid mode"
+              }
+            }
+          },
+          {
+            "t": "Button",
+            "p": {
+              "action": {
+                "lit": "raid"
+              },
+              "args": {
+                "args": {
+                  "raid": {
+                    "data": 0,
+                    "path": [
+                      "raid",
+                      "raid_id"
+                    ]
+                  },
+                  "what": {
+                    "lit": "ban"
+                  }
+                }
+              },
+              "label": {
+                "lit": "Ban the spam accounts"
+              },
+              "tone": {
+                "lit": "danger"
+              },
+              "confirm": {
+                "lit": "Their messages from the last day are deleted too."
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "tone": {
+            "lit": "warning"
+          },
+          "title": {
+            "lit": "Slow mode is on"
+          },
+          "description": {
+            "lit": "New members wait ten minutes before they can post."
+          }
+        },
+        "c": [
+          {
+            "t": "DiscordLink",
+            "p": {
+              "channel": {
+                "config": "alertsChannel"
+              },
+              "name": {
+                "lit": "alerts"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

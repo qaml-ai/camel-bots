@@ -23,6 +23,8 @@ export const keys = {
   nextSteps: (id: string) => ["bots", id, "next-steps"] as const,
   hello: (id: string) => ["bots", id, "hello"] as const,
   serverProfile: (id: string) => ["bots", id, "profile"] as const,
+  /** Its public page and Camel's app switch (GET /api/bots/:id/public-link): Settings' row and the Dashboard tab's card. */
+  publicLink: (id: string) => ["bots", id, "public-link"] as const,
   config: (id: string, preview: boolean, guild: string | null = null) => ["bots", id, "config", preview, guild] as const,
   serverBots: (guildId: string) => ["servers", guildId, "bots"] as const,
   serverSettings: (guildId: string, botId: string) => ["servers", guildId, "bots", botId, "settings"] as const,
@@ -232,9 +234,11 @@ export function storeApp(client: QueryClient, app: DiscordApp) {
     const summary = { id: app.id, name: app.name, avatarUrl: app.avatarUrl, status: app.status };
     const bot = client.getQueryData<Bot>(keys.bot(app.botId));
     if (bot) storeBot(client, { ...bot, app: summary });
-    // Its bot's name follows the app's (a rename, a refresh, a new token): read it again.
+    // Its bot's name follows the app's (a rename, a refresh, a new token): read it again, and its page, whose name rule
+    // can turn it off or on.
     void client.invalidateQueries({ queryKey: keys.bot(app.botId), exact: true });
     void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+    void client.invalidateQueries({ queryKey: keys.publicLink(app.botId) });
   }
 }
 

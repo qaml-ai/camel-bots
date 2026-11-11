@@ -1,0 +1,112 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "tag",
+  "title": {
+    "lit": "Tickets"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "status",
+      "args": {}
+    },
+    {
+      "name": "tickets",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Tickets"
+      }
+    },
+    "c": [
+      {
+        "t": "Tag",
+        "p": {
+          "text": {
+            "data": 0,
+            "path": [
+              "words"
+            ]
+          },
+          "tone": {
+            "data": 0,
+            "path": [
+              "tone"
+            ]
+          }
+        }
+      },
+      {
+        "t": "Tag",
+        "p": {
+          "text": {
+            "lit": "Beta"
+          },
+          "tone": {
+            "lit": "warning"
+          }
+        }
+      },
+      {
+        "t": "Tag",
+        "p": {
+          "text": {
+            "lit": "Plain"
+          }
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          },
+          "empty": {
+            "lit": "No tickets"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "title"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Tag",
+              "p": {
+                "text": {
+                  "row": [
+                    "status"
+                  ]
+                },
+                "tone": {
+                  "row": [
+                    "tone"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -30,7 +30,7 @@ export function PageSurface({ bot, scope, view, reload }: { bot: Bot; scope: Pag
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
-  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload });
+  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name });
   return <PageView host={host} />;
 }
 

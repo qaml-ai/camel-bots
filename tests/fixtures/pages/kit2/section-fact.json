@@ -1,0 +1,194 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "section-fact",
+  "title": {
+    "lit": "Member"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "member",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Member"
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Joined"
+          },
+          "fact": {
+            "lit": true
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {
+              "format": {
+                "lit": "date"
+              }
+            },
+            "c": [
+              {
+                "data": 0,
+                "path": [
+                  "joined_at"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Status"
+          },
+          "fact": {
+            "lit": true
+          }
+        },
+        "c": [
+          {
+            "t": "Tag",
+            "p": {
+              "text": {
+                "data": 0,
+                "path": [
+                  "status"
+                ]
+              },
+              "tone": {
+                "data": 0,
+                "path": [
+                  "tone"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Last seen in"
+          },
+          "fact": {
+            "lit": true
+          },
+          "when": {
+            "data": 0,
+            "path": [
+              "channel_id"
+            ]
+          }
+        },
+        "c": [
+          {
+            "t": "DiscordLink",
+            "p": {
+              "channel": {
+                "data": 0,
+                "path": [
+                  "channel_id"
+                ]
+              },
+              "name": {
+                "data": 0,
+                "path": [
+                  "channel_name"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Invited by"
+          },
+          "fact": {
+            "lit": true
+          }
+        },
+        "c": [
+          {
+            "t": "Person",
+            "p": {
+              "name": {
+                "data": 0,
+                "path": [
+                  "inviter_name"
+                ]
+              },
+              "avatar": {
+                "data": 0,
+                "path": [
+                  "inviter_avatar"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "columns": {
+            "lit": 1
+          }
+        },
+        "c": [
+          {
+            "t": "Section",
+            "p": {
+              "title": {
+                "lit": "Note"
+              },
+              "fact": {
+                "lit": true
+              },
+              "when": {
+                "data": 0,
+                "path": [
+                  "note"
+                ]
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {},
+                "c": [
+                  {
+                    "data": 0,
+                    "path": [
+                      "note"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

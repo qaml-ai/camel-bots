@@ -1,5 +1,6 @@
 import { resolveConfig } from "../shared/bot-config.ts";
 import { PAGE_LIMITS, READ_ONLY_REFUSAL, accessAllows, jsonValueProblem, pageCallProblem, type PageHandlerSpec } from "../shared/bot-ui.ts";
+import { PAGE_LIMITS as PAGE_TREE_LIMITS } from "../shared/pages/tree.ts";
 import { readFileSync } from "node:fs";
 import { HANDLER_OF, HANDLERS, type AiImage, type BotEvent, type DecisionItem, type DecisionQuestion, type DecisionRequest, type DecisionState, type BotHost, type ExpressionImage, type BotVisibleEvent, type AudioInput, type BotVersion, type EventOutcome, type HandlerName, type ImageRequest, type Json, type OutgoingFile, type VoiceRecording, type OutgoingMessage, type PageEvent, type SqlRow, type SqlValue } from "../types.ts";
 import { HostError, snowflake } from "../discord/manage.ts";
@@ -69,7 +70,26 @@ function visible(event: BotEvent): BotVisibleEvent {
 const literal = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
 
 type Log = EventOutcome["logs"][number];
-type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown; tools?: unknown; ui?: unknown; result?: unknown } | { ok: false; error: { message: string; stack: string } };
+/** What the sandbox returned. `refused` is what a page call's `call.refuse` was given (prelude.js), not yet cleaned. */
+type Prelude = { ok: true; handled?: boolean; manifest?: unknown; handlers?: unknown; others?: unknown; tools?: unknown; ui?: unknown; result?: unknown } | { ok: false; error: { message: string; stack: string }; refused?: unknown };
+
+/**
+ * A bot's reason for refusing a page call (`call.refuse`) as the one line a person reads, or null when it has no words
+ * to show. Text only. Line breaks become spaces; control characters, Unicode's direction overrides and isolates, and
+ * halves of a broken pair are removed; then it is trimmed and cut to PAGE_LIMITS.refusalCharacters, "…" included.
+ * Text with nothing to read (empty, or only spaces and characters that draw nothing) is no words.
+ * The bot's code shares the sandbox with the prelude, so what comes back as a refusal is whatever the bot chose to
+ * send: this is the whole of what a refusal can carry out, here and again when a kept one is replayed
+ * (dispatcher.ts's pageClaim), and a bot can say this much by calling `call.refuse` anyway.
+ */
+export function refusalWords(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, " ").replace(/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, "").trim();
+  if (!/[^\s\p{Cf}]/u.test(text)) return null;
+  // Whole characters, so the cut never leaves half of one.
+  const line = [...text];
+  return line.length > PAGE_TREE_LIMITS.refusalCharacters ? `${line.slice(0, PAGE_TREE_LIMITS.refusalCharacters - 1).join("").trimEnd()}…` : text;
+}
 
 /**
  * Load a bot's script in a fresh v8-exec process and call one handler (or, with `handler` null, describe it: its
@@ -188,6 +208,12 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
       return outcome({ ok: true, result: result.result ?? null, ...cpu });
     }
     if (result.ok) return outcome({ ok: true, ...cpu });
+    // The bot's own "no" to a page call: a reason of its own, its cleaned words the error. Not a failure of its code.
+    if (event.kind === "page" && result.refused !== undefined) {
+      const words = refusalWords(result.refused);
+      if (words !== null) return outcome({ ok: false, reason: "refused", error: words, ...cpu });
+      return outcome({ ok: false, reason: "code", error: "call.refuse was given no words to show: give it a short line of plain text", ...cpu });
+    }
     return outcome({ ok: false, reason: "code", error: [result.error.message, result.error.stack].filter(Boolean).join("\n"), ...cpu });
   } catch (error) {
     const message = errorText(error);

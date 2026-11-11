@@ -1,0 +1,66 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "person-time",
+  "title": {
+    "lit": "Latest"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "latest",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Latest"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "Nothing yet"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Person",
+              "p": {
+                "name": {
+                  "row": [
+                    "name"
+                  ]
+                },
+                "avatar": {
+                  "row": [
+                    "avatar"
+                  ]
+                },
+                "time": {
+                  "row": [
+                    "at"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

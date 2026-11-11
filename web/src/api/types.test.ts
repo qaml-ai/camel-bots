@@ -1,8 +1,31 @@
 import { expect, it } from "vitest";
 import { botPageSummarySchema, viewedAs } from "./pages";
-import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, serverIdentitySchema, versionSchema } from "./types";
+import { activitySchema, ApiError, botSchema, checkSchema, emailCodeSentSchema, helpSentSchema, logSchema, previewRunSchema, publicBotSchema, publicBotTextSchema, publicLinkSchema, serverIdentitySchema, versionSchema } from "./types";
 
 // Payloads shaped as the server's openapi.json describes them.
+
+it("reads owner texts without facts and ready-made texts from older nodes", () => {
+  const text = { code: "demo", kind: "privacy", text: "Owner words", updatedAt: "2026-11-10T00:00:00Z",
+    bot: { name: "mochi", avatarEmoji: null, avatarColor: null, picture: null, about: null, commands: [], asks: [] } };
+  expect(publicBotTextSchema.parse(text).facts).toBeUndefined();
+  const facts = { storage: "server", sharedData: false, messages: "all", dms: false,
+    history: true, members: false, presence: false, listen: false, recordVoice: false };
+  expect(publicBotTextSchema.parse({ ...text, text: null, facts }).facts).toEqual(facts);
+  expect(publicBotTextSchema.parse({ ...text, text: null, facts: { ...facts, ownApp: false, reactions: true, edits: true, voice: true } }).facts)
+    .toMatchObject({ reactions: true, edits: true, voice: true });
+});
+
+it("reads public pages from older nodes without page metadata or ownApp", () => {
+  const oldLink = { on: false, url: null, available: true, canTurnOn: false, why: "own_app", servers: 0 };
+  expect(publicLinkSchema.parse(oldLink).page).toBeUndefined();
+  const oldBot = { code: "demo", addUrl: "/b/demo/add", bot: { name: "mochi", avatarEmoji: "🎲", avatarColor: null, picture: null, about: null, commands: [], asks: [] } };
+  expect(publicBotSchema.parse(oldBot).ownApp).toBeUndefined();
+  expect(publicBotSchema.parse({ ...oldBot, ownApp: true }).ownApp).toBe(true);
+  const page = { url: "https://bots.example/b/demo", ownApp: true, portalUrl: "https://discord.com/developers/applications/1/information",
+    terms: { url: "https://bots.example/b/demo/terms", edited: false, updatedAt: "2026-11-10T20:00:00Z" },
+    privacy: { url: "https://bots.example/b/demo/privacy", edited: true, updatedAt: "2026-11-10T21:00:00Z" } };
+  expect(publicLinkSchema.parse({ ...oldLink, page }).page).toEqual(page);
+});
 
 it("reads a bot: ISO times to ms, unnamed guilds and channels filled in", () => {
   const bot = botSchema.parse({

@@ -1,0 +1,312 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "window",
+  "title": {
+    "lit": "Members"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "people",
+      "args": {
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 25
+        }
+      }
+    },
+    {
+      "name": "flagged",
+      "args": {}
+    },
+    {
+      "name": "person",
+      "args": {
+        "user": {
+          "row": [
+            "user_id"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cases",
+      "args": {
+        "member": {
+          "row": [
+            "user_id"
+          ]
+        },
+        "page": {
+          "lit": 1
+        },
+        "limit": {
+          "lit": 10
+        }
+      }
+    }
+  ],
+  "methods": [
+    "act"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Members"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": [
+              "rows"
+            ]
+          },
+          "paged": {
+            "lit": true
+          },
+          "opens": {
+            "lit": "member"
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Member",
+                "avatar": "avatar"
+              },
+              {
+                "key": "strikes",
+                "label": "Strikes",
+                "format": "number",
+                "align": "end"
+              }
+            ]
+          },
+          "empty": {
+            "lit": "No members"
+          },
+          "limit": {
+            "lit": 25
+          }
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          },
+          "opens": {
+            "lit": "member"
+          },
+          "empty": {
+            "lit": "Nothing flagged"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Person",
+              "p": {
+                "name": {
+                  "row": [
+                    "name"
+                  ]
+                },
+                "avatar": {
+                  "row": [
+                    "avatar"
+                  ]
+                },
+                "time": {
+                  "row": [
+                    "at"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Text",
+              "p": {
+                "quote": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "text"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "member"
+          },
+          "title": {
+            "lit": "Member"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Person",
+              "p": {
+                "name": {
+                  "row": [
+                    "name"
+                  ]
+                },
+                "avatar": {
+                  "row": [
+                    "avatar"
+                  ]
+                },
+                "detail": {
+                  "row": [
+                    "user_id"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Stat",
+              "p": {
+                "label": {
+                  "lit": "Active strikes"
+                },
+                "value": {
+                  "data": 2,
+                  "path": [
+                    "strikes"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "List",
+              "p": {
+                "of": {
+                  "data": 3,
+                  "path": [
+                    "rows"
+                  ]
+                },
+                "paged": {
+                  "lit": true
+                },
+                "limit": {
+                  "lit": 10
+                },
+                "empty": {
+                  "lit": "No cases"
+                }
+              },
+              "row": {
+                "t": "Section",
+                "p": {},
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "row": [
+                          "what"
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "t": "Tag",
+                    "p": {
+                      "text": {
+                        "row": [
+                          "tag"
+                        ]
+                      },
+                      "tone": {
+                        "row": [
+                          "tone"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "act"
+                },
+                "args": {
+                  "args": {
+                    "user": {
+                      "row": [
+                        "user_id"
+                      ]
+                    },
+                    "what": {
+                      "lit": "warn"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Warn"
+                },
+                "confirm": {
+                  "lit": "They get a strike and a DM."
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "reason"
+                    },
+                    "label": {
+                      "lit": "Reason"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "required": {
+                      "lit": true
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

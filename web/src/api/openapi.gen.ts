@@ -1442,7 +1442,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The public add link and other-server count, for the owner or an editor. PUBLIC_LINKS=off returns 404 public_links_off */
+        /** The public page, Terms/Privacy links, Camel's app switch and other-server count, for the owner or an editor. Creates a fixed own-app code on first need; PUBLIC_LINKS=off returns available=false and page=null */
         get: operations["getApiBotsBy_idPubliclink"];
         /** Turn on the public add link (owner only). Needs a live bot on Camel's app, server storage and an unreserved name; otherwise 409 with the reason */
         put: operations["putApiBotsBy_idPubliclink"];
@@ -1463,9 +1463,27 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace the code (owner only). The old link stops working at once */
+        /** Replace the code (owner only). The old link stops working at once; own apps return 409 link_fixed */
         post: operations["postApiBotsBy_idPubliclinkCode"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/bots/{id}/public-texts/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save plain Terms or Privacy text (owner only). Empty restores the ready-made text; over 40,000 raw or 20,000 normalized characters returns 400 text_too_long */
+        put: operations["putApiBotsBy_idPublictextsBy_kind"];
+        post?: never;
+        /** Restore the ready-made Terms or Privacy (owner only) */
+        delete: operations["deleteApiBotsBy_idPublictextsBy_kind"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1498,7 +1516,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove the bot from this server and block public re-adds (owner or editor) */
+        /** Remove the bot from this server (owner or editor). On Camel's app, block public re-adds. On its own app, Remove only unbinds; the app stays in that server, answering mentions and commands, until a server admin kicks it */
         delete: operations["deleteApiBotsBy_idPublicserversBy_guild"];
         options?: never;
         head?: never;
@@ -1514,6 +1532,40 @@ export interface paths {
         };
         /** Public bot look, released commands and permissions. No account needed; 404 link_off for an ended link */
         get: operations["getApiPublicbotsBy_code"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Terms: owner text or null for the ready-made text, and date. No released facts */
+        get: operations["getApiPublicbotsBy_codeTerms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/privacy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Public Privacy: owner text or null for the ready-made text, date, and released facts only for ready-made text */
+        get: operations["getApiPublicbotsBy_codePrivacy"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4276,6 +4328,25 @@ export interface components {
             note?: string;
             days?: number;
         };
+        PublicPage: {
+            url: string | null;
+            ownApp: boolean;
+            portalUrl: string | null;
+            terms: {
+                url: string;
+                edited: boolean;
+                /** Format: date */
+                updatedAt: string;
+            } | null;
+            privacy: {
+                url: string;
+                edited: boolean;
+                /** Format: date */
+                updatedAt: string;
+            } | null;
+            /** @enum {string} */
+            why?: "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
+        };
         PublicLink: {
             on: boolean;
             url: string | null;
@@ -4283,6 +4354,7 @@ export interface components {
             canTurnOn: true;
             servers: number;
             available: boolean;
+            page: components["schemas"]["PublicPage"] | null;
         } | {
             /** @enum {boolean} */
             on: false;
@@ -4294,6 +4366,7 @@ export interface components {
             why: "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
             servers: number;
             available: boolean;
+            page: components["schemas"]["PublicPage"] | null;
         };
         PublicServer: {
             guildId: string;
@@ -4312,6 +4385,7 @@ export interface components {
         };
         PublicBot: {
             code: string;
+            ownApp: boolean;
             addUrl: string;
             bot: {
                 name: string;
@@ -4326,10 +4400,53 @@ export interface components {
                 asks: string[];
             };
         };
+        PublicBotText: {
+            code: string;
+            ownApp: boolean;
+            bot: {
+                name: string;
+                avatarEmoji: string | null;
+                avatarColor: string | null;
+                picture: string | null;
+                about: string | null;
+                commands: {
+                    name: string;
+                    description: string;
+                }[];
+                asks: string[];
+            };
+            /** @enum {string} */
+            kind: "terms" | "privacy";
+            text: string | null;
+            facts?: {
+                /** @enum {string} */
+                storage: "bot" | "server";
+                sharedData: boolean;
+                /** @enum {string} */
+                messages: "none" | "all" | "addressed";
+                dms: boolean;
+                history: boolean;
+                members: boolean;
+                presence: boolean;
+                listen: boolean;
+                recordVoice: boolean;
+                ownApp: boolean;
+                reactions: boolean;
+                edits: boolean;
+                voice: boolean;
+            };
+            /** Format: date */
+            updatedAt: string;
+        };
+        PutPublicText: {
+            text: string;
+        };
         PublicBotReport: {
             /** @enum {string} */
             reason: "spam" | "scam" | "harmful" | "impersonation" | "other";
             detail?: string;
+            /** @enum {string} */
+            page?: "about" | "terms" | "privacy";
         };
         PageDataInput: {
             guild: string | null;
@@ -6545,6 +6662,8 @@ export interface operations {
                 preview?: string;
                 /** @description With preview=true: owner (the default), admin or member, as on the list */
                 as?: string;
+                /** @description The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab */
+                kit?: string;
             };
             header?: never;
             path: {
@@ -7890,6 +8009,74 @@ export interface operations {
             };
         };
     };
+    putApiBotsBy_idPublictextsBy_kind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPublicText"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteApiBotsBy_idPublictextsBy_kind: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicLink"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getApiBotsBy_idPublicservers: {
         parameters: {
             query?: {
@@ -7974,6 +8161,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublicBot"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codeTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBotText"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codePrivacy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBotText"];
                 };
             };
             /** @description An error */

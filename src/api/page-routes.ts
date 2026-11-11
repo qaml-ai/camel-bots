@@ -3,13 +3,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
 import { limitHit } from "../ops/limit-hits.ts";
+import { refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
-import { mayAccess, prunePage, resolveValue, type PageTree } from "../shared/pages/tree.ts";
+import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
 import { previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
-import { compilePages, isGeneratedPage } from "./pages.ts";
+import { compilePages, isGeneratedPage, sortPages } from "./pages.ts";
 
 /**
  * Who the owner looks at a preview's pages as: themselves, themselves with only a server admin's rights, or the test
@@ -116,7 +117,7 @@ export class PageRoutes {
       data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
       methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
     };
-    const pages = (build.pages ?? compilePages({}, build.manifest).pages)
+    const pages = sortPages(build.pages ?? compilePages({}, build.manifest).pages)
       .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
     return { build, rights, level, pages, viewer, guild: actor?.guild ?? build.guild };
   }
@@ -139,7 +140,8 @@ export class PageRoutes {
     }));
   }
 
-  async tree(session: Session, bot: string, page: string, scope: Scope) {
+  /** `kit` is the tab's highest supported kit (pageKit); tabs from before kits use 1. */
+  async tree(session: Session, bot: string, page: string, scope: Scope, kit: number) {
     session = { ...session };
     this.guard.take(bot, session.user.id);
     const { pages, build, rights, viewer, guild } = await this.load(session, bot, scope);
@@ -155,7 +157,10 @@ export class PageRoutes {
     visit(tree.root); visit(tree.data);
     const event = pageEvent({ bot, op: "data", name: "user", args: {}, callId: randomUUID() }, { user: viewer, rights, guild, surface: "web", preview: scope.preview });
     const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id));
-    return { tree: { ...shown, configKeys: [...keys] }, version: build.version,
+    // A tab from before kits draws what it knows of a newer page and nothing for the rest, with no word about it. So it
+    // is told, first on the page, in a part every tab can draw. Only what is sent has the line: the kept tree does not.
+    const root = (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
+    return { tree: { ...shown, root, configKeys: [...keys] }, version: build.version,
       config: Object.fromEntries([...keys].map(key => [key, build.config[key]])),
       ...(scope.preview && "warnings" in build ? { warnings: build.warnings } : {}) };
   }
@@ -188,9 +193,17 @@ export class PageRoutes {
     }
     console.info(JSON.stringify({ type: "page_call", bot, method: name, rights: event.call.rights, durationMs: Date.now() - start,
       bytes: Buffer.byteLength(JSON.stringify(outcome.result ?? null)), outcome: outcome.ok ? "ok" : outcome.reason }));
-    if (!outcome.ok) throw new ApiError(outcome.reason === "outcome_unknown" || outcome.reason === "version_changed" ? 409 : outcome.reason === "page_forbidden" ? 403 : outcome.reason === "page_unavailable" ? 503 : outcome.reason === "page_calls_queued" ? 429 : 400, outcome.reason ?? "page_failed",
-      event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
-      outcome.reason === "page_unavailable" ? 5 : outcome.reason === "page_calls_queued" ? 1 : undefined);
+    if (!outcome.ok) {
+      // The bot's own no (call.refuse) is words for whoever pressed, so every viewer gets them: cleaned by the host
+      // that ran the call, and here again, since this is where they leave. Any other failure's text is the owner's.
+      const words = outcome.reason === "refused" ? refusalWords(outcome.error) : null;
+      if (words !== null) throw new ApiError(400, "refused", words);
+      // "refused" is only ever said with words: without them it is a failure like any other.
+      const reason = outcome.reason === "refused" ? "code" : outcome.reason;
+      throw new ApiError(reason === "outcome_unknown" || reason === "version_changed" ? 409 : reason === "page_forbidden" ? 403 : reason === "page_unavailable" ? 503 : reason === "page_calls_queued" ? 429 : 400, reason ?? "page_failed",
+        event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
+        reason === "page_unavailable" ? 5 : reason === "page_calls_queued" ? 1 : undefined);
+    }
     return op === "data" ? formatPageUsers(loaded.pages, name, outcome.result ?? null, names, id => this.bots.pageMember(event, loaded.build.manifest, id)) : outcome.result ?? null;
   }
 
@@ -214,6 +227,14 @@ export class PageRoutes {
     this.guard.take(bot, session.user.id);
     return { ok: true, result: await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id) };
   }
+}
+
+/** What a tab from before kits is told on a page that needs one: an ordinary Text, as the compiler writes one. */
+const RELOAD_LINE: PageNode = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
+/** The kit a tab draws. Missing, empty or invalid values mean a tab from before kits. */
+export function pageKit(request: Request): number {
+  const kit = Number(new URL(request.url).searchParams.get("kit"));
+  return Number.isInteger(kit) && kit >= 1 ? kit : 1;
 }
 
 export function pageScope(request: Request): Scope {

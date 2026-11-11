@@ -50,6 +50,16 @@ describe("a change in words", () => {
     expect(words("secret_set", {})).toBe("*Sam* saved a secret");
     expect(words("something_new")).toBe("*Sam* changed it");
   });
+  it("says its page's changes: a new address, and its Terms and Privacy Policy edited or ready-made again, never their words", () => {
+    expect(words("public_link_code", {}, { by: rowan })).toBe("*Rowan* replaced its link anyone can post");
+    // Camel gave an own app's page a fresh address (the old one was a Camel's-app link turned off).
+    expect(words("public_link_code", {}, { by: null, via: null })).toBe("*Camel* gave its page a new address");
+    expect(words("public_text", { kind: "terms", chars: 1200 }, { by: rowan })).toBe("*Rowan* edited its Terms of Service");
+    expect(words("public_text", { kind: "privacy", chars: 80 }, { by: rowan })).toBe("*Rowan* edited its Privacy Policy");
+    expect(words("public_text", { kind: "terms", reset: true }, { by: rowan })).toBe("*Rowan* went back to the ready-made Terms of Service");
+    expect(words("public_text", { kind: "privacy", reset: true }, { by: rowan })).toBe("*Rowan* went back to the ready-made Privacy Policy");
+    expect(words("public_text", {}, { by: rowan })).toBe("*Rowan* edited its Terms of Service or Privacy Policy");
+  });
   it("a person without a display name by their @username", () => {
     expect(words("paused", {}, { by: { ...sam, name: null } })).toBe("*@sam_rolls* paused it");
   });

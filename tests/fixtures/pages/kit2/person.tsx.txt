@@ -1,0 +1,14 @@
+import { Page, Section, List, Person, bot } from "@camel/ui";
+
+export default (
+  <Page title="People">
+    <Person name={bot.data("owner").name} avatar={bot.data("owner").avatar} detail="Owner" />
+    <List of={bot.data("people")} empty="No one yet">
+      {(row) => (
+        <Section>
+          <Person name={row.name} avatar={row.avatar} detail={row.user_id} />
+        </Section>
+      )}
+    </List>
+  </Page>
+);

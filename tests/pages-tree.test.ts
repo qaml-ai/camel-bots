@@ -4,8 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compilePage, type PageContext } from "../src/shared/pages/compile.ts";
 import {
-  mayAccess, PAGE_MISSING_TEXT, PAGE_TREE_VERSION, prunePage, resolvePath, resolveProp, resolveProps, resolveValue,
-  type PageNode, type PageTree, type PageValue,
+  mayAccess, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, PAGE_TREE_VERSION, prunePage, resolvePath, resolveProp, resolveProps, resolveValue,
+  type PageNode, type PageNodeType, type PageTree, type PageValue,
 } from "../src/shared/pages/tree.ts";
 
 const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
@@ -47,7 +47,7 @@ export default (
 
 const CONTEXT: PageContext = {
   config: ["weekStart"],
-  data: { week: { access: "member" }, top: { access: "member" }, stats: { access: "guildAdmin" } },
+  data: { week: { access: "member" }, top: { access: "member", input: { type: "object", properties: { limit: { type: "integer" } } } }, stats: { access: "guildAdmin" } },
   methods: { resetWeek: { access: "guildAdmin" }, close: { access: "guildAdmin" } },
 };
 
@@ -84,6 +84,84 @@ test("values resolve from settings, data results, and the row", () => {
   // A field that isn't there is undefined, which the renderer shows as "—".
   assert.equal(resolveValue({ data: 0, path: ["rank"] }, at), undefined);
   assert.equal(PAGE_MISSING_TEXT, "—");
+});
+
+test("the kit is 2 and the tree's version is still 1", () => {
+  assert.equal(PAGE_KIT, 2);
+  assert.equal(PAGE_TREE_VERSION, 1);
+  // A page that uses nothing from kit 2 says nothing about a kit or an order.
+  const page = tree(LEADERBOARD);
+  assert.equal("kit" in page, false);
+  assert.equal("order" in page, false);
+});
+
+test("kit 2's limits", () => {
+  assert.deepEqual(
+    {
+      windows: PAGE_LIMITS.windows, windowFields: PAGE_LIMITS.windowFields, filters: PAGE_LIMITS.filters, filterChoices: PAGE_LIMITS.filterChoices,
+      searchCharacters: PAGE_LIMITS.searchCharacters, refusalCharacters: PAGE_LIMITS.refusalCharacters, pageRows: PAGE_LIMITS.pageRows,
+    },
+    { windows: 8, windowFields: 5, filters: 4, filterChoices: 25, searchCharacters: 100, refusalCharacters: 200, pageRows: 25 },
+  );
+  // The ones from before are what they were.
+  assert.deepEqual(
+    { nodes: PAGE_LIMITS.nodes, depth: PAGE_LIMITS.depth, fetches: PAGE_LIMITS.fetches, pages: PAGE_LIMITS.pages, rows: PAGE_LIMITS.rows, rowsDefault: PAGE_LIMITS.rowsDefault },
+    { nodes: 600, depth: 24, fetches: 30, pages: 10, rows: 200, rowsDefault: 50 },
+  );
+});
+
+test("a value shape this build does not know is a missing value, not a throw", () => {
+  const at = { data: [{ a: 1 }], config: { k: "v" }, row: { name: "Alex" } };
+  for (const strange of [{ soon: ["a"] }, {}, { input: "q" }, { data: 0 }, { row: "name" }, { path: ["a"] }, null, "text", 3, undefined]) {
+    assert.equal(resolveValue(strange as unknown as PageValue, at), undefined, JSON.stringify(strange));
+  }
+  for (const strange of [{ soon: ["a"] }, {}, { input: "q" }, { data: 0 }, { row: "name" }]) {
+    assert.equal(resolveProp(strange as unknown as PageValue, at), undefined, JSON.stringify(strange));
+  }
+  // A node that carries one resolves its other props as before.
+  const strange: PageNode = { t: "Text", p: { tone: { lit: "muted" }, later: { soon: 1 } as unknown as PageValue } };
+  assert.deepEqual(resolveProps(strange, at), { tone: "muted", later: undefined });
+  // And an args map with one keeps its other arguments.
+  assert.deepEqual(resolveProp({ args: { id: { row: ["name"] }, later: { soon: 1 } as unknown as PageValue } }, at), { id: "Alex", later: undefined });
+});
+
+test("a tree can hold kit 2's parts, its kit and its order, and pruning keeps all three", () => {
+  const names: PageNodeType[] = ["Person", "Tag", "DiscordLink", "Window"];
+  const page: PageTree = {
+    v: 1, id: "people", title: { lit: "People" }, access: "member", refresh: "live",
+    data: [{ name: "people", args: {} }], methods: [], configKeys: [], sourceHash: "0",
+    root: {
+      t: "Page", p: { title: { lit: "People" } },
+      c: [
+        {
+          t: "List", p: { of: { data: 0, path: [] }, opens: { lit: "member" } },
+          row: {
+            t: "Section", c: [
+              { t: "Person", p: { name: { row: ["name"] }, avatar: { row: ["avatar"] } } },
+              { t: "Tag", p: { text: { row: ["status"] }, tone: { row: ["tone"] } } },
+              { t: "DiscordLink", p: { channel: { row: ["channel_id"] }, label: { lit: "Open the channel" } } },
+            ],
+          },
+        },
+        { t: "Window", p: { id: { lit: "member" }, title: { lit: "Member" } }, row: { t: "Section", c: [{ t: "Person", p: { name: { row: ["name"] } } }] } },
+      ],
+    },
+    kit: PAGE_KIT, order: 10,
+  };
+  const seen = new Set<string>();
+  const walk = (at: PageNode): void => {
+    seen.add(at.t);
+    for (const entry of at.c ?? []) if ("t" in entry) walk(entry);
+    if (at.row) walk(at.row);
+  };
+  walk(page.root);
+  for (const name of names) assert.ok(seen.has(name), name);
+  const member = prunePage(page, "member", { data: { people: "member" } })!;
+  assert.equal(member.kit, 2);
+  assert.equal(member.order, 10);
+  assert.deepEqual(member.root, page.root);
+  // The tree's keys come out in the order they went in, so what a tab gets is what was stored.
+  assert.deepEqual(Object.keys(member), Object.keys(page));
 });
 
 test("a resolved path only reads own fields", () => {
@@ -237,4 +315,41 @@ export default (<Page title="t" access="member"><Section /><Section><Stat label=
 test("a Text with a forbidden binding is removed as a whole, including its config and literal siblings", () => {
   const page = node(`<Text>Private {bot.data("secret")}{config.name}</Text>`);
   assert.equal(prunePage(page, "member", { data: { secret: "owner" } }), null);
+});
+
+/** A members' list whose rows open a Window with `inside` in it. */
+const windowed = (inside: string): PageTree => tree(`import { Page, Section, Text, List, Stat, Person, Window, bot } from "@camel/ui";
+export default (<Page title="t" access="member">
+<List of={bot.data("people")} opens="member">{(row) => <Text>{row.name}</Text>}</List>
+<Window id="member" title="Member">{(row) => (<Section>${inside}</Section>)}</Window>
+</Page>);`, {});
+const WINDOW_ACCESS = { data: { people: "member", person: "guildAdmin", cases: "guildAdmin" } } as const;
+
+test("a member gets no Window whose data is for admins; the list's opens is left, and opens nothing", () => {
+  const page = windowed(`<Stat label="Strikes" value={bot.data("person", { user: row.user_id }).strikes} />
+<List of={bot.data("cases", { member: row.user_id })}>{(item) => <Text>{item.reason}</Text>}</List>`);
+  assert.deepEqual(page.data.map(fetch => fetch.name), ["people", "person", "cases"]);
+  const admin = prunePage(page, "guildAdmin", WINDOW_ACCESS)!;
+  assert.deepEqual(children(admin).map(entry => entry.t), ["List", "Window"]);
+  assert.equal(admin.data.length, 3);
+  // Every part of the Window reads admin data, so nothing is left of its content, and the Window goes with it.
+  const member = prunePage(page, "member", WINDOW_ACCESS)!;
+  assert.deepEqual(children(member).map(entry => entry.t), ["List"]);
+  assert.deepEqual(member.data, [{ name: "people", args: {} }]);
+  assert.doesNotMatch(JSON.stringify(member), /Window|"person"|"cases"|user_id/);
+  // The list still says which Window its rows open. A renderer opens a row only when it finds that Window, so this is harmless.
+  assert.deepEqual(child(member).p!.opens, { lit: "member" });
+  assert.equal(member.kit, PAGE_KIT);
+});
+
+test("what a member keeps of a Window is the parts that read only its row", () => {
+  const page = windowed(`<Person name={row.name} /><Stat label="Strikes" value={bot.data("person", { user: row.user_id }).strikes} />`);
+  const member = prunePage(page, "member", WINDOW_ACCESS)!;
+  assert.deepEqual(children(member).map(entry => entry.t), ["List", "Window"]);
+  const kept = child(member, 1);
+  assert.deepEqual(kept.p, { id: { lit: "member" }, title: { lit: "Member" } });
+  // The Person shows what the row already has. The admins' fetch, and the Stat that read it, are gone.
+  assert.deepEqual(kept.row, { t: "Section", p: {}, c: [{ t: "Person", p: { name: { row: ["name"] } } }] });
+  assert.deepEqual(member.data, [{ name: "people", args: {} }]);
+  assert.doesNotMatch(JSON.stringify(member), /"person"|user_id|Strikes/);
 });
