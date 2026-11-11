@@ -320,7 +320,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
           const result = await call(name, input, { key: `other-${id}-${guild}-${name}`, approvedBy: { via: "api", from: USERS.ana.id } });
           assert.equal(result.error, true, `${name}: ${JSON.stringify(result)}`);
           assert.match(result.value, /someone else's server.*public link/);
-          if (name === "uninstall") assert.match(result.value, /Settings.*Let people use.*other servers.*stops that server adding it again/);
+          if (name === "uninstall") assert.match(result.value, /Share tab.*other servers.*stops that server adding it again/);
         }
       }
     }

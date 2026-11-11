@@ -8,9 +8,9 @@ import { expect, test } from "@playwright/test";
  * app, where Discord wants them.
  */
 
-test("Settings: turn on mochi's link after reading what it means, copy it, then turn it off", async ({ page }) => {
+test("Share: turn on mochi's link after reading what it means, copy it, then turn it off", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Share" }).click();
   const row = page.locator("#let-people-use");
   const toggle = row.getByRole("switch", { name: "Anyone can add mochi" });
   await expect(toggle).not.toBeChecked();
@@ -31,9 +31,9 @@ test("Settings: turn on mochi's link after reading what it means, copy it, then 
   await expect(row.getByRole("link", { name: "mochi's link" })).toHaveCount(0);
 });
 
-test("Settings: other servers are searchable and paged; Remove asks first; Replace link asks first", async ({ page }) => {
+test("Share: other servers are searchable and paged; Remove asks first; Replace link asks first", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&mockPublic=mochi&mockPublicServers=120");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Share" }).click();
   const row = page.locator("#let-people-use");
   await row.getByRole("button", { name: "In 120 other servers" }).click();
   const list = page.getByRole("dialog", { name: "Other servers" });
@@ -64,9 +64,9 @@ test("Settings: other servers are searchable and paged; Remove asks first; Repla
   await expect(off.getByRole("checkbox", { name: "Also take it out of those servers" })).not.toBeChecked();
 });
 
-test("Settings: a bot without per-server storage says so, and Ask camel-builder opens the chat", async ({ page }) => {
+test("Share: a bot without per-server storage says so, and Ask camel-builder opens the chat", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&mockPublicWhy=needs_server_storage");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Share" }).click();
   const row = page.locator("#let-people-use");
   await expect(row).toContainText("First, mochi needs to keep each server's data separate.");
   await expect(row.getByRole("switch")).toHaveCount(0);
@@ -126,7 +126,7 @@ test("The public page: with ten commands, Show 4 more brings the rest and moves 
   await expect(page.getByRole("button", { name: /^Show \d+ more$/ })).toHaveCount(0);
 });
 
-test("Dashboard tab: the link card shows the link while it is on, and the way to Settings while it is off", async ({ page }) => {
+test("Dashboard tab: the link card shows the link while it is on, and the way to Share while it is off", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard&mockPublic=mochi");
   const tab = page.getByRole("region", { name: "Dashboard", exact: true });
   // The rows wait for the card the first time: when they show, it is already above them, so nothing jumps.
@@ -140,8 +140,8 @@ test("Dashboard tab: the link card shows the link while it is on, and the way to
 
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard");
   await expect(tab.getByRole("heading", { name: "A page anyone can open" })).toBeVisible();
-  await expect(tab.getByText("in Settings to get a link you can post anywhere. Anyone who opens it can add mochi to their server.")).toBeVisible();
-  await tab.getByRole("button", { name: "Open Settings" }).click();
+  await expect(tab.getByText("on the Share tab to get a link you can post anywhere. Anyone who opens it can add mochi to their server.")).toBeVisible();
+  await tab.getByRole("button", { name: "Open Share" }).click();
   const row = page.locator("#let-people-use");
   await expect(row.getByRole("switch", { name: "Anyone can add mochi" })).toBeVisible();
   await row.getByRole("switch", { name: "Anyone can add mochi" }).click();
@@ -247,9 +247,9 @@ test("Dashboard tab: a page the team turned off says so, with no links", async (
 });
 
 
-test("Settings: disabled public links retain other-server removal", async ({ page }) => {
+test("Share: disabled public links retain other-server removal", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast&mockPublic=mochi&mockPublicServers=3&mockPublicAvailable=false");
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Share" }).click();
   const row = page.locator("#let-people-use");
   await expect(row.getByRole("switch")).toHaveCount(0);
   await expect(row.getByRole("link", { name: "mochi's link" })).toHaveCount(0);

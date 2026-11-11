@@ -195,7 +195,7 @@ const botSearch = z.object({
    * The tab it opens on (none: Activity), as the create flow's "its look didn't save" notice opens Settings. "page" is
    * the Dashboard tab's old name, which links made then still use.
    */
-  tab: z.enum(["activity", "versions", "dashboard", "page", "channels", "settings", "editors"]).optional().catch(undefined),
+  tab: z.enum(["activity", "versions", "dashboard", "page", "channels", "share", "settings", "editors"]).optional().catch(undefined),
   /**
    * Open the chat about it instead, with "@name <ask>" in the box for the person to finish (a hello's DM card: Ask
    * camel-builder, src/api/first-users.ts).

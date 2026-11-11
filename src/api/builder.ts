@@ -445,7 +445,7 @@ const channelOf = ({ camelInstalled: _, other: __, ...binding }: z.infer<typeof 
 const ownBindings = (listed: { bindings: z.infer<typeof S.Binding>[] }) => listed.bindings.filter(binding => !binding.other);
 const otherServersOf = (listed: { bindings: z.infer<typeof S.Binding>[] }) => {
   const count = new Set(listed.bindings.filter(binding => binding.other).map(binding => binding.guildId)).size;
-  return count ? { otherServers: `In ${count} other ${count === 1 ? "server" : "servers"} people added it to with its public link (you manage those in the bot's Settings on the website).` } : {};
+  return count ? { otherServers: `In ${count} other ${count === 1 ? "server" : "servers"} people added it to with its public link (you manage those on the bot's Share tab on the website).` } : {};
 };
 /**
  * The channels a bot's live code tried to use though it isn't added to them (Bots.list), with what to do: for list_bots,

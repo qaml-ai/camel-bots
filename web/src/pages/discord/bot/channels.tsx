@@ -32,7 +32,7 @@ export function useFirstCommand(bot: Bot): string | null {
 /**
  * Where it is: its channels (open one in Discord, or take it out of one), Add to a channel, and how people use it there.
  * The servers other people added it to with its public link are not rows (its owner can't open or leave a channel
- * there from here): one line under the rows counts them, with a link to Settings, which lists them.
+ * there from here): one line under the rows counts them, with a link to Share, which lists them.
  */
 export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
   const { t: translateMessage } = useMessageTranslation();
@@ -143,8 +143,8 @@ export function ChannelsPanel({ bot, onAdd }: { bot: Bot; onAdd: () => void }) {
                 : t("People added {name} to {count} other servers with your link.", { name: bot.name, count: whole(others, locale) })}
             </span>
             <Button asChild variant="grey" className={small}>
-              <Link to="/bots/$botId" params={{ botId: bot.id }} search={{ tab: "settings" }}>
-                {t("Show in Settings")}
+              <Link to="/bots/$botId" params={{ botId: bot.id }} search={{ tab: "share" }}>
+                {t("Open Share")}
               </Link>
             </Button>
           </li>

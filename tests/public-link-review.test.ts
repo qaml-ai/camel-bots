@@ -339,7 +339,7 @@ test("round 3: each other server has its own breaker and two trips turn the link
   assert.equal((await links.view("mochi")).on, false);
   assert.equal((await db.query("select blocked_at from bot_public_links")).rows[0].blocked_at, null);
   const { breakerNotice } = await import("../src/ops/owner-notices.ts");
-  assert.match(breakerNotice({ id: "mochi", name: "mochi" }, (await directory.breaker("mochi", ELSEWHERE))!, origin).text, /Its link anyone can post is off now. Turn it on again in Settings./);
+  assert.match(breakerNotice({ id: "mochi", name: "mochi" }, (await directory.breaker("mochi", ELSEWHERE))!, origin).text, /Its link anyone can post is off now. You can turn it on again on its Share tab./);
 });
 
 test("round 2: permission changes, removals, timeouts, nicknames and channel renames hit the other-server breaker", async () => {

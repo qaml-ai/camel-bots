@@ -51,7 +51,7 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
  * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
  *
- * First, the bot's page on the web (`PublicPageCard`). `onUse`: open Settings at "Let people use {name}".
+ * First, the bot's page on the web (`PublicPageCard`). `onUse`: open Share at "Let people use {name}".
  */
 export function PageTab({ bot, onUse }: { bot: Bot; onUse?: () => void }) {
   const { t } = useI18n();

@@ -289,7 +289,7 @@ test("Channels: a server someone else added it to with its link is no row, only 
   await expect(list.getByRole("link", { name: /Open in Discord/ })).toHaveCount(1);
   await expect(list.getByRole("button", { name: /^Remove from/ })).toHaveCount(1);
   const others = list.getByRole("listitem").filter({ hasText: "Someone added mochi to 1 other server with your link." });
-  await expect(others.getByRole("link", { name: "Show in Settings" })).toHaveAttribute("href", "/bots/bot_mochi?tab=settings");
+  await expect(others.getByRole("link", { name: "Open Share" })).toHaveAttribute("href", "/bots/bot_mochi?tab=share");
 
   // Its last own channel gone: the focus is on Add to a channel (someone else's server has no row to take it), and the
   // words are about the owner's servers, since it is still in a channel somewhere.
@@ -299,26 +299,27 @@ test("Channels: a server someone else added it to with its link is no row, only 
   await expect(panel).toContainText("mochi isn't in any of your servers right now.");
   await expect(panel).not.toContainText("isn't in any channel");
   await expect(others).toBeVisible();
-  await others.getByRole("link", { name: "Show in Settings" }).click();
-  await expect(page.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+  await others.getByRole("link", { name: "Open Share" }).click();
+  await expect(page.getByRole("tab", { name: "Share" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel").getByRole("button", { name: "In 1 other server" })).toBeVisible();
 });
 
-test("Channels: \"Show in Settings\" works every time, since a press on a tab takes the tab out of the address", async ({ page }) => {
+test("Channels: \"Open Share\" works every time, since a press on a tab takes the tab out of the address", async ({ page }) => {
   const panel = await open(page, "bot_mochi", "other-server", "Channels");
   const tab = (name: string) => page.getByRole("tab", { name });
-  await panel.getByRole("link", { name: "Show in Settings" }).click();
-  await expect(tab("Settings")).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/[?&]tab=settings/);
-  // Back by its tab: the address stops naming Settings, so the link is a change again.
+  await panel.getByRole("link", { name: "Open Share" }).click();
+  await expect(tab("Share")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=share/);
+  // Back by its tab: the address stops naming Share, so the link is a change again.
   await tab("Channels").click();
   await expect(tab("Channels")).toHaveAttribute("aria-selected", "true");
   await expect(page).not.toHaveURL(/[?&]tab=/);
-  await panel.getByRole("link", { name: "Show in Settings" }).click();
-  await expect(tab("Settings")).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/[?&]tab=settings/);
+  await panel.getByRole("link", { name: "Open Share" }).click();
+  await expect(tab("Share")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/[?&]tab=share/);
   // A press on the tab the address names leaves the address as it is.
-  await tab("Settings").click();
-  await expect(page).toHaveURL(/[?&]tab=settings/);
+  await tab("Share").click();
+  await expect(page).toHaveURL(/[?&]tab=share/);
 });
 
 test("Channels on its own app: top-level commands, a mention, and its name once Message Content is on", async ({ page }) => {
