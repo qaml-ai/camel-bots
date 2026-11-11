@@ -19,7 +19,7 @@ import {
 
 const enc = encodeURIComponent;
 /** A pages route's query: the build, the server when there is one, and who it is looked at as when that is not the owner. */
-// Every page request says which kit this build draws (`kit=2`), so a tab from before kits can be told to reload.
+// Every page request says which kit this build draws (`kit=` and PAGE_KIT), so a tab from before kits can be told to reload.
 const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}&${PAGE_KIT_QUERY}`;
 /**
  * Where a bot's pages are asked for, and what goes with them: by its id, or a public bot's by its code. The code's

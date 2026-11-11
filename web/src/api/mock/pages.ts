@@ -253,7 +253,7 @@ export const mockPages = {
       .map(({ id, title, tree }) => ({ id, title, access: tree.access, sourceHash: treeIn(tree, preview).sourceHash, ...(tree === SETTINGS_ONLY ? { generated: true } : {}) }));
   },
   /**
-   * `knowsKits`: the tab says which kit it draws, as every page request of this build does (`kit=2`). One that does not
+   * `knowsKits`: the tab says which kit it draws, as every page request of this build does (`kit=` and PAGE_KIT). One that does not
    * is from before kits, and a page that needs a newer kit starts with the server's line asking it to reload
    * (src/api/page-routes.ts, `RELOAD_LINE`).
    */

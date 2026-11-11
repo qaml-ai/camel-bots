@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PAGE_KIT } from "@shared/pages";
 
 vi.mock("@/lib/bot-journey", () => ({ flushBotJourney: async () => {} }));
 vi.mock("@/i18n/preference-save", () => ({ waitForLanguageSave: async () => {} }));
@@ -25,10 +26,10 @@ it("asks for a public bot's pages by its code, live only: the server and the kit
   await realApi.botPageData("public:k3j9x0qz2m", { ...scope, version: 3, fetches: [{ name: "top", args: {} }] });
   await realApi.botPageCall("public:k3j9x0qz2m", { ...scope, as: "member", version: 3, id: "c1", method: "close", args: { id: "t" } });
   expect(calls).toEqual([
-    { url: "/api/public-bots/k3j9x0qz2m/pages?guild=900000000000000002&kit=2", method: "GET", body: undefined },
-    { url: "/api/public-bots/k3j9x0qz2m/pages/index?guild=900000000000000002&kit=2", method: "GET", body: undefined },
-    { url: "/api/public-bots/k3j9x0qz2m/pages/data?kit=2", method: "POST", body: { guild: "900000000000000002", preview: false, version: 3, fetches: [{ name: "top", args: {} }] } },
-    { url: "/api/public-bots/k3j9x0qz2m/pages/call?kit=2", method: "POST", body: { guild: "900000000000000002", preview: false, version: 3, id: "c1", method: "close", args: { id: "t" } } },
+    { url: `/api/public-bots/k3j9x0qz2m/pages?guild=900000000000000002&kit=${PAGE_KIT}`, method: "GET", body: undefined },
+    { url: `/api/public-bots/k3j9x0qz2m/pages/index?guild=900000000000000002&kit=${PAGE_KIT}`, method: "GET", body: undefined },
+    { url: `/api/public-bots/k3j9x0qz2m/pages/data?kit=${PAGE_KIT}`, method: "POST", body: { guild: "900000000000000002", preview: false, version: 3, fetches: [{ name: "top", args: {} }] } },
+    { url: `/api/public-bots/k3j9x0qz2m/pages/call?kit=${PAGE_KIT}`, method: "POST", body: { guild: "900000000000000002", preview: false, version: 3, id: "c1", method: "close", args: { id: "t" } } },
   ]);
 });
 
@@ -37,9 +38,9 @@ it("asks for its own pages by the bot's id, as before", async () => {
   await realApi.botPage("bot_1", "index", { guild: null, preview: true, as: "admin" });
   await realApi.botPageData("bot_1", { guild: null, preview: true, as: "member", version: 2, fetches: [] });
   expect(calls).toEqual([
-    { url: "/api/bots/bot_1/pages?preview=false&guild=900000000000000002&kit=2", method: "GET", body: undefined },
-    { url: "/api/bots/bot_1/pages/index?preview=true&as=admin&kit=2", method: "GET", body: undefined },
-    { url: "/api/bots/bot_1/pages/data?kit=2", method: "POST", body: { guild: null, preview: true, as: "member", version: 2, fetches: [] } },
+    { url: `/api/bots/bot_1/pages?preview=false&guild=900000000000000002&kit=${PAGE_KIT}`, method: "GET", body: undefined },
+    { url: `/api/bots/bot_1/pages/index?preview=true&as=admin&kit=${PAGE_KIT}`, method: "GET", body: undefined },
+    { url: `/api/bots/bot_1/pages/data?kit=${PAGE_KIT}`, method: "POST", body: { guild: null, preview: true, as: "member", version: 2, fetches: [] } },
   ]);
 });
 
