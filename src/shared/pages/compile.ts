@@ -398,7 +398,8 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       hint: { form: "value" }, tone: { form: "value", check: oneOf("tone", TONES) }, format: FORMAT_RULE, icon: ICON_RULE, unit: UNIT_RULE,
     },
   },
-  Message: { children: "none", props: { of: { form: "value", required: true } } },
+  // `time` is when the message is (or was) posted, shown in its head as Discord does; without it, now.
+  Message: { children: "none", props: { of: { form: "value", required: true }, time: { form: "value", notFixed: "time needs a date from data or the row. Write time={row.at}." } } },
   Table: {
     children: "table",
     props: {
@@ -1380,6 +1381,8 @@ class Compiler {
   private checkField(node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>): void {
     const type = String(this.literalProp(node, "type"));
     if (KIT3_FIELD_TYPES.includes(type)) this.usesKit = 3;
+    const name = this.literalProp(node, "name");
+    if (typeof name === "string" && RESERVED.has(name)) this.fail(at.get("name")!, "field_reserved", `a Field can't be named "${name}". Give it another name, like "reason".`);
     const max = this.literalProp(node, "max");
     if (given.has("multiple")) {
       if (!["select", ...PICKER_TYPES].includes(type)) this.fail(at.get("multiple")!, "field_multiple", 'multiple is for select, channel, role or member Fields. Write <Field name="roles" label="Roles" type="role" multiple />.');

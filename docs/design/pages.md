@@ -761,7 +761,7 @@ per page because the compiler named one problem at a time.
 | Part | Props | What it is, and what an old tab does |
 | --- | --- | --- |
 | `Progress` | `value: V`, `max?: V` (100), `label?: V`, `hint?: V`, `tone?: V`, `format?`, `unit?`, `icon?` | Discord's progress bar: a round bar with the label on the left and "1,240 / 2,000 XP" on the right. Old tab: nothing. |
-| `Message` | `of: V` | What the bot will post, drawn as Discord draws it (see "Message"). Old tab: nothing. |
+| `Message` | `of: V`, `time?: V` | What the bot will post, drawn as Discord draws it (see "Message"); `time` is when it posts, else now. Old tab: nothing. |
 
 ### The new props
 
@@ -769,7 +769,8 @@ per page because the compiler named one problem at a time.
 | --- | --- | --- |
 | `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
 | `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
-| `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: a line; bars side by side. |
+| `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: bars side by side. |
+| `Text` | `spoiler` (bare) | Words hidden until pressed, as Discord's spoilers (a flagged message's words). Old tab: the words. |
 | `Chart` | `names` | Words for each `y` field in the legend and tips: `names={{ warns: "Warnings" }}`. Not on a donut. Old tab: the field names. |
 | `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |
 | `Stat`, `Progress`, titled `Section` | `icon` | One of `PAGE_ICONS` (lucide names in `src/shared/pages/tree.ts`), never a URL. Old tab: no icon. |
@@ -777,6 +778,17 @@ per page because the compiler named one problem at a time.
 | Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. Old tab: `key` as text. |
 | `List` | `columns: 2\|3` | Rows drawn as cards in a grid (shops, giveaways). One column in a narrow window. Old tab: one column. |
 | every part `when` takes | `unless: V` | Written `when={!row.x}`: hides the part while the value is true. Old tab: the part always shows. |
+
+Progress and Message read data, as Person and Tag do: an old tab fetches it, shows a grey shape while it loads and
+then nothing, or the error line if that fetch fails (as the new tab would). The reload line above the page says why.
+An old tab ignores `unless`, so a part hidden that way shows there, and a Field hidden that way still sends its
+default: the handler still checks, as with `when`.
+
+### Done words
+
+A method that returns `{ done: "Banned. Told them by DM." }` has those words shown in place after the press, the way
+a refusal's words are, in a success style: plain text, cut at 200 characters, to whoever pressed. Nothing else in a
+method's result is shown. An old tab shows nothing.
 
 ### Pickers
 

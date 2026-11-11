@@ -2115,8 +2115,8 @@ declare module "@camel/ui" {
   export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: string }
   /** A bar: `value` of `max` (100 when left out), the label over it on the left and "1,240 / 2,000" on the right, `hint` under it. `tone` may come from data, as a Tag's. */
   export interface ProgressProps extends Shown { value: Value; max?: Value; label?: Value; hint?: Value; tone?: Value; format?: Format; icon?: Icon; unit?: string }
-  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. */
-  export interface MessageProps extends Shown { of: Value }
+  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. `time` is when it is posted (a date from data or the row); without it, now. */
+  export interface MessageProps extends Shown { of: Value; time?: Value }
   /** `avatar`, `tag`, `channel`, `message` and `progress` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord, the most for a small bar of `key`. One kind per column. `unit` is words after the value. */
   export interface Column { key: string; label: string; format?: Format; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string; progress?: string; unit?: string }
   /** A pick list over a Table or List. The handler gets the picked choice's value in `args` under `name`. It starts on the first choice. */
