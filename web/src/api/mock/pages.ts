@@ -3,6 +3,8 @@ import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
 import { isKit2Data, isKit2Method, KIT2_ACCESS, kit2Book, kit2Call, kit2Data, type Kit2Book } from "./pages-kit2";
 import { KIT2_TREES, MODERATION_TREE } from "./pages-kit2-trees";
+import { isTemplateData, isTemplateMethod, templateBook, templateCall, templateData, templateMode, type ModBook } from "./pages-template";
+import { TEMPLATE_MODERATION_TREE } from "./pages-template-trees";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 
 /**
@@ -26,19 +28,25 @@ const ITEM_ACCESS = {
 /**
  * Kit 2's pages (pages-kit2.ts), on bot_mochi beside its own: `?mockPages=kit2` adds the moderation page of the kit's
  * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
- * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). Kept for the tab, so moving around the app
- * keeps them.
+ * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). `?mockPages=template` adds the moderation
+ * template's own page instead (pages-template.ts: templates/lib/moderation/page.tsx, answered as its handlers answer;
+ * `?mockMod=empty,noban` for a new server and a viewer without Ban Members). Kept for the tab, so moving around the
+ * app keeps them.
  */
-function kitPages(): "kit2" | "fixtures" | null {
+type KitPages = "kit2" | "fixtures" | "template";
+const KIT_PAGES: readonly string[] = ["kit2", "fixtures", "template"];
+function kitPages(): KitPages | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
   try {
     if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
     const kept = asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null;
-    return kept === "kit2" || kept === "fixtures" ? kept : null;
+    return kept && KIT_PAGES.includes(kept) ? kept as KitPages : null;
   } catch {
-    return asked === "kit2" || asked === "fixtures" ? asked : null;
+    return asked && KIT_PAGES.includes(asked) ? asked as KitPages : null;
   }
 }
+/** `?mockMod=`, as the mock loaded. */
+const TEMPLATE_MODE = templateMode();
 
 const MINUTE = 60_000;
 interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
@@ -59,6 +67,8 @@ interface Book {
   strikes: Strike[];
   /** Kit 2's pages' data. */
   kit2: Kit2Book;
+  /** The moderation template's rows, made when its page is first read. */
+  template: ModBook | null;
 }
 
 // `user_id` holds what the server sends for Text/Table `format="user"`: it has already swapped the id for @name.
@@ -77,9 +87,11 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   waiting: [{ id: "w-1", name: "Hana" }],
   strikes: [{ id: "u-7", name: "Jo", case: 41 }, { id: "u-7", name: "Lu", case: 40 }],
   kit2: kit2Book(now),
+  template: null,
 });
 const books = { live: fresh(false), preview: fresh(true) };
 const bookOf = (preview: boolean) => (preview ? books.preview : books.live);
+const templateOf = (book: Book) => (book.template ??= templateBook(Date.now(), TEMPLATE_MODE));
 
 /** What the server tells a tab from before kits on a page that needs one: an ordinary Text, as the compiler writes one. */
 const RELOAD_LINE: PageNode = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
@@ -144,7 +156,7 @@ const FOLLOW_UPS: PageTree = {
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
-  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : [];
+  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "template" ? [TEMPLATE_MODERATION_TREE] : [];
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -200,6 +212,7 @@ const treeIn = (tree: PageTree, preview: boolean): PageTree => (preview && tree 
 
 function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer: PageViewer): unknown {
   if (failing(name)) throw new ApiError(500, "handler_error", `Error in data "${name}": Cannot read properties of undefined (reading 'guild')`);
+  if (kitPages() === "template" && isTemplateData(name)) return templateData(templateOf(book), name, args, viewer);
   if (isKit2Data(name)) return kit2Data(book.kit2, name, args, viewer);
   switch (name) {
     case "week": {
@@ -292,8 +305,10 @@ export const mockPages = {
     const done = book.calls.get(request.id);
     if (done) return done;
     let result: unknown;
-    // A kit 2 method that says no throws its words (400 refused) and keeps no answer: nothing changed.
-    if (isKit2Method(request.method)) result = kit2Call(book.kit2, request.method, request.args, viewer);
+    // A kit 2 method that says no throws its words (400 refused) and keeps no answer: nothing changed. So does the
+    // moderation template's.
+    if (kitPages() === "template" && isTemplateMethod(request.method)) result = templateCall(templateOf(book), request.method, request.args, viewer);
+    else if (isKit2Method(request.method)) result = kit2Call(book.kit2, request.method, request.args, viewer);
     else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };
