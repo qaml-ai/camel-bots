@@ -25,7 +25,7 @@ function serving() {
     setPageAuthorizer() {}, worked: async () => {},
     pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages: state.pages, config: {}, guild: { id: G, name: "Test" } }),
     runPage: async (_bot: string, _user: string, _build: unknown, event: any) => { state.events.push(event); return { ok: true, result: event.op === "method" ? event.args : state.result }; },
-    pageMember: async (_event: unknown, _manifest: unknown, id: string) => { state.lookups.push(id); if (state.failure === "member") throw new Error("Discord failed"); return id === M ? "Alex" : null; },
+    pageMember: async (_event: unknown, _manifest: unknown, id: string): Promise<string | null> => { state.lookups.push(id); if (state.failure === "member") throw new Error("Discord failed"); return id === M ? "Alex" : null; },
     configChannels: async () => { state.listCalls.push("channels"); if (state.failure === "channels") throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord."); return channels; },
     configRoles: async () => { state.listCalls.push("roles"); if (state.failure === "roles") throw new ApiError(503, "discord_unavailable", "Couldn't reach Discord."); return roles; },
     previewConfigTargets: async () => ({ channels: [{ id: "100000000000000002", name: "general", kind: "text" as const, category: null }], roles: [{ id: "100000000000000010", name: "Moderator", color: 0 }], members: previewPagePeople(session.user) }),
@@ -63,7 +63,7 @@ test("HTTP calls check picker fields in the full build before running the method
     { many: [M, R] }, { select: ["absent"] }, { select: [1] }, { select: ["a", "a"] },
   ];
   for (const args of bad) {
-    const before = state.events.length, answer = await call(args);
+    const before: number = state.events.length, answer = await call(args);
     assert.deepEqual([answer.status, answer.body.error.code], [400, "field_invalid"], JSON.stringify(args));
     assert.equal(state.events.length, before, "a refused pick never reaches the method");
   }
@@ -73,7 +73,7 @@ test("HTTP calls check picker fields in the full build before running the method
   assert.equal((await call({})).status, 200, "an absent field remains the handler's to decide");
   for (const [failure, args] of [["channels", { channel: C }], ["roles", { role: R }], ["member", { person: M }]] as const) {
     state.failure = failure;
-    const before = state.events.length, answer = await call(args);
+    const before: number = state.events.length, answer = await call(args);
     assert.equal(answer.status, 503);
     assert.equal(answer.body.error.code, failure === "member" ? "page_unavailable" : "discord_unavailable");
     if (failure === "member") assert.equal(answer.body.error.message, "Couldn't check that. Try again shortly.");
