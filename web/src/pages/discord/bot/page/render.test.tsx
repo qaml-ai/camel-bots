@@ -165,7 +165,8 @@ describe("Table and List", () => {
     expect(out).toContain(">2,000<");
     expect(out).toContain(">1<");
     expect(out).toContain('scope="col"');
-    expect(out).toContain('<td role="cell" data-label="#" class="dash-rank dash-pin">1</td>');
+    // The row's number scrolls with the rest: only the first column is pinned.
+    expect(out).toContain('<td role="cell" data-label="#" class="dash-rank">1</td>');
     expect(out).toContain('<td role="cell" data-label="Who" class="dash-pin dash-pin-end dash-num">');
     // A table is a table at every width (the founder's call, 2026-11-11): on a phone it scrolls sideways, never folds.
     expect(out).toContain('class="dash-table"');

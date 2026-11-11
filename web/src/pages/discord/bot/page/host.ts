@@ -28,6 +28,18 @@ export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load"
  * it the real ones (use-page.ts); tests give it plain ones.
  */
 
+/**
+ * A method's done words (docs/design/pages.md, "Done words"): the `done` of a result `{ done: "Banned. Told them by
+ * DM." }`, as plain text cut at 200 characters. Nothing else in a result is ever shown; anything else is no words.
+ */
+export function doneWords(result: unknown): string | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const done = (result as { done?: unknown }).done;
+  if (typeof done !== "string" || !done.trim()) return undefined;
+  const words = [...done.trim()];
+  return words.length > 200 ? `${words.slice(0, 199).join("")}…` : words.join("");
+}
+
 export type DataState =
   | { status: "loading" }
   | { status: "error"; error: PageError }
@@ -52,7 +64,8 @@ export interface FetchOptions {
 
 /** How a method call ended, for the control that made it to show (docs/design/pages.md, "Saying no"). */
 export type CallResult =
-  | { outcome: "ok" }
+  /** It worked. `done` (kit 3): the method's own words for what it did, shown where it was pressed. */
+  | { outcome: "ok"; done?: string }
   /** The bot said no: its words, shown in place to whoever pressed. Nothing changed. */
   | { outcome: "refused"; words: string }
   /**
@@ -131,7 +144,7 @@ export interface PageHost {
    * component. Live: the routes Settings' pickers use, and the member search. Preview: the test server's. Not there
    * (an older host, a test): no list, and the field takes a pasted id or mention.
    */
-  usePickList?: (kind: PickKind, q: string) => PickList;
+  usePickList?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
 }
 
 /** What a picker field lists (kit 3). */
@@ -148,6 +161,14 @@ export interface PickList {
   loading: boolean;
   error: unknown;
   search?: boolean;
+  /**
+   * A search the server runs: the people chosen already (`ids`: a default, or one picked before), each asked for by
+   * their id (`?q=<id>`), so the field shows their name and picture; `naming` while they are on their way.
+   */
+  named?: ServerMember[];
+  naming?: boolean;
+  /** Ask again for a list that didn't come. */
+  retry?: () => void;
 }
 
 /**

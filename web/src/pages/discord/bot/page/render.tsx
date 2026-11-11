@@ -1,7 +1,7 @@
-import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, Siren, TriangleAlert } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { isPageNode, PAGE_KIT, PAGE_LIMITS, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
+import { isPageNode, PAGE_KIT, PAGE_LIMITS, PAGE_MISSING_TEXT, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -779,6 +779,9 @@ function Cell({ column, row, locale }: { column: Column; row: unknown; locale: s
   const { t } = usePageHost();
   const field = (name: string) => resolvePath(row, keyPath(name));
   if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" />;
+  // A label or a link with nothing to show is a quiet dash, as any empty cell, never a hole.
+  const empty = (value: unknown) => value === undefined || value === null || value === "";
+  if ((column.tag || column.channel) && empty(field(column.key))) return <span className="dash-cell-none">{PAGE_MISSING_TEXT}</span>;
   if (column.tag) return <TagView text={field(column.key)} tone={field(column.tag)} />;
   if (column.channel) return <DiscordLinkView to={{ channel: field(column.channel), message: column.message ? field(column.message) : undefined }} name={field(column.key) ?? ""} kind="channel" />;
   // Kit 3: a bar, and a unit after a value.
@@ -856,11 +859,11 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
   useRoom(room);
   useScrollMarks(room);
   const pin = (at: number) => (at === 0 ? "dash-pin dash-pin-end" : undefined);
-  return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget)}>
+  return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget, true)}>
     <table role="table" className={cn("dash-table", isPeople(columns, opens) && "is-people", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
-          {numbered ? <th role="columnheader" scope="col" className="dash-rank dash-pin">#</th> : null}
+          {numbered ? <th role="columnheader" scope="col" className="dash-rank">#</th> : null}
           {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col") || undefined}>{column.label}</th>)}
           {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th>
             : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
@@ -870,21 +873,49 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
         {rows.map((row, index) => <TableRow key={keys[index]} node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} locale={locale} />)}
       </tbody>
     </table>
+    {/* A thin bar over the table's foot that shows how far along it is, while it is pointed at or scrolled (index.css). */}
+    <div className="dash-table-bar" aria-hidden="true"><span className="dash-table-thumb" onPointerDown={dragThumb} /></div>
   </div>;
 }
+/** Each table's "stop showing the bar" timer, after its last scroll. */
+const scrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 /**
- * A table scrolled sideways shows where its pinned column ends (`data-scrolled`), and one with more off to the right
- * fades at its right edge (`data-more`, index.css). Read on every scroll, and when the table or its card changes size.
+ * A table scrolled sideways shows where its pinned column ends (`data-scrolled`), one with more off to the right fades
+ * at its right edge (`data-more`), and its thumb follows the scroll (`data-scrolling` for a moment after each scroll,
+ * index.css). Read on every scroll, and when the table or its card changes size.
  */
-export function markScrolled(wrap: HTMLElement) {
+export function markScrolled(wrap: HTMLElement, scrolled = false) {
   const at = Math.abs(wrap.scrollLeft);
-  const mark = (name: "scrolled" | "more", on: boolean) => {
+  const mark = (name: "scrolled" | "more" | "scrolling", on: boolean) => {
     if (on === (name in wrap.dataset)) return;
     if (on) wrap.dataset[name] = "";
     else delete wrap.dataset[name];
   };
   mark("scrolled", at > 1);
   mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1);
+  const thumb = wrap.querySelector<HTMLElement>(":scope > .dash-table-bar > .dash-table-thumb");
+  if (thumb && wrap.scrollWidth > 0) {
+    thumb.style.width = `${(wrap.clientWidth / wrap.scrollWidth) * 100}%`;
+    thumb.style.left = `${(at / wrap.scrollWidth) * 100}%`;
+  }
+  if (!scrolled) return;
+  mark("scrolling", true);
+  clearTimeout(scrollTimers.get(wrap));
+  scrollTimers.set(wrap, setTimeout(() => mark("scrolling", false), 900));
+}
+/** The thumb dragged with a pointer scrolls the table, as a scrollbar's does. */
+function dragThumb(event: PointerEvent<HTMLElement>) {
+  const thumb = event.currentTarget, wrap = thumb.closest<HTMLElement>(".dash-table-wrap");
+  if (!wrap || event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const from = event.clientX, start = wrap.scrollLeft, scale = wrap.scrollWidth / wrap.clientWidth;
+  thumb.setPointerCapture(event.pointerId);
+  const move = (next: globalThis.PointerEvent) => { wrap.scrollLeft = start + (next.clientX - from) * scale; };
+  const end = () => { thumb.removeEventListener("pointermove", move); thumb.removeEventListener("pointerup", end); thumb.removeEventListener("pointercancel", end); };
+  thumb.addEventListener("pointermove", move);
+  thumb.addEventListener("pointerup", end);
+  thumb.addEventListener("pointercancel", end);
 }
 function useScrollMarks(at: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
@@ -907,7 +938,7 @@ function TableRow({ node, row, index, columns, numbered, opens, locale }: { node
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
   const go = opens !== null && !acts;
   return <tr role="row" className={cn(opens && "is-opens")} onClick={press}>
-    {numbered ? <td role="cell" data-label="#" className="dash-rank dash-pin">{index + 1}</td> : null}
+    {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
     {columns.map((column, at) => {
       return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col",
         column.avatar && "dash-person-cell") || undefined}>

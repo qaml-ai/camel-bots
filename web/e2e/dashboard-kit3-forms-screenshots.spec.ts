@@ -66,23 +66,28 @@ for (const lang of ["en", "fr", "ja"] as const) {
       }
 
       // The hosts' form: people found by name, picked as chips; its day and its length of time.
-      const hosts = page.getByRole("combobox", { name: "Hosts", exact: true });
+      const hosts = page.getByRole("combobox", { name: "Who hosts", exact: true });
       await hosts.scrollIntoViewIfNeeded();
       await openChips(hosts);
-      await page.getByRole("combobox", { name: lang === "en" ? "Search members" : lang === "fr" ? "Rechercher des membres" : "メンバーを検索" }).fill("ro");
-      await expect(page.getByRole("option", { name: /Rowan/ })).toBeVisible();
+      await page.getByRole("combobox", { name: lang === "en" ? "Search members" : lang === "fr" ? "Rechercher des membres" : "メンバーを検索" }).fill("mi");
+      await expect(page.getByRole("option", { name: /Mika/ })).toBeVisible();
       await shot("06-members-search");
-      await page.getByRole("option", { name: /Rowan/ }).click();
       await page.getByRole("option", { name: /Mika/ }).click();
+      await page.getByRole("combobox", { name: lang === "en" ? "Search members" : lang === "fr" ? "Rechercher des membres" : "メンバーを検索" }).fill("");
       await shot("07-members-picked");
       await page.keyboard.press("Escape");
-      await expect(page.locator(".dash-chip")).toHaveCount(2);
+      await expect(page.locator(".dash-chip")).toHaveCount(3);
       await shot("08-members-chips");
       await page.locator(".dash-field.is-date button.dash-day").first().click();
       await expect(page.locator(".dash-cal")).toBeVisible();
       await still(page.locator(".dash-cal"));
       await shot("09-calendar-page");
       await page.keyboard.press("Escape");
+      // Saved: the method's done words under the form's button, in green.
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.locator(".dash-done")).toBeVisible();
+      await page.locator(".dash-done").scrollIntoViewIfNeeded();
+      await shot("22-done-form");
 
       // The window: empty, then each picker open, then filled in.
       await page.getByRole("button", { name: words.start }).first().scrollIntoViewIfNeeded();
@@ -114,7 +119,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await expect(page.getByRole("option", { name: /giveaways/ })).toBeVisible();
       await shot("14-channel");
       await page.getByRole("option", { name: /giveaways/ }).click();
-      await dialog.getByRole("combobox", { name: "Who can enter" }).click();
+      await openChips(dialog.getByRole("combobox", { name: "Who can enter" }));
       await expect(page.getByRole("option", { name: /Server Booster/ })).toBeVisible();
       await page.getByRole("option", { name: /Server Booster/ }).click();
       await page.getByRole("option", { name: /Level 10/ }).click();
@@ -131,6 +136,20 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await dialog.getByRole("button", { name: words.start }).click();
       await expect(dialog.locator(".dash-error")).toBeVisible();
       await shot("18-window-problem");
+      // Sent: the window closes, and the method's done words show by the button that opened it.
+      await dialog.getByLabel("Prize").fill("Nitro for a year");
+      await dialog.getByRole("button", { name: words.start }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator(".dash-note-tip.is-done")).toBeVisible();
+      await shot("19-done-window");
+      // A row's form in the table: the small size, and its done words by its button.
+      const act = page.locator("td.dash-table-act").first();
+      await act.scrollIntoViewIfNeeded();
+      await act.getByRole("combobox").click();
+      await page.getByRole("option", { name: /VIP/ }).click();
+      await act.getByRole("button").last().click();
+      await expect(page.locator(".dash-note-tip.is-done")).toBeVisible();
+      await shot("23-done-row");
     });
   }
 }
@@ -148,10 +167,10 @@ test("kit 3: no list to pick from, and the server's words on a field", async ({ 
     await page.getByRole("button", { name: "Next month" }).click();
     await page.locator(".dash-cal-day:not(.is-other)", { hasText: /^14$/ }).click();
     await dialog.getByRole("combobox", { name: "Post it in" }).click();
-    await expect(page.getByRole("textbox", { name: "Channel id" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Channel ID" })).toBeVisible();
     await shot("20-fallback");
     // An id that isn't the server's: the server says so, under the field.
-    await page.getByRole("textbox", { name: "Channel id" }).fill("<#900000000000000099>");
+    await page.getByRole("textbox", { name: "Channel ID" }).fill("<#900000000000000099>");
     await page.getByRole("button", { name: "Add" }).click();
     await dialog.getByRole("button", { name: "Start a giveaway" }).click();
     await expect(dialog.getByText("That channel isn't in this server. Pick another.")).toBeVisible();
@@ -185,7 +204,7 @@ test("kit 3 in the chat's dashboard window", async ({ page }) => {
       await wrap.evaluate(el => { el.scrollLeft = 140; });
       await shot("32-chat-table-scrolled");
     }
-    await mochi.getByRole("combobox", { name: "Hosts", exact: true }).scrollIntoViewIfNeeded();
+    await mochi.getByRole("combobox", { name: "Who hosts", exact: true }).scrollIntoViewIfNeeded();
     await shot("33-chat-hosts");
     await mochi.getByRole("button", { name: "Start a giveaway" }).first().scrollIntoViewIfNeeded();
     await mochi.getByRole("button", { name: "Start a giveaway" }).first().click();
@@ -193,7 +212,7 @@ test("kit 3 in the chat's dashboard window", async ({ page }) => {
     await expect(dialog).toBeVisible();
     await still(dialog);
     await shot("34-chat-window");
-    await dialog.getByRole("combobox", { name: "Who can enter" }).click();
+    await openChips(dialog.getByRole("combobox", { name: "Who can enter" }));
     await expect(page.getByRole("option", { name: /Server Booster/ })).toBeVisible();
     await shot("35-chat-roles");
     await page.keyboard.press("Escape");

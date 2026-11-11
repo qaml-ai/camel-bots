@@ -1,16 +1,16 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CircleAlert } from "lucide-react";
+import { ChevronDown, CircleAlert, CircleCheck } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
-import { formatDuration, parseDuration } from "@shared/bot-config";
+import { parseDuration } from "@shared/bot-config";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { PersonView } from "./cells";
 import { DashSelect } from "./dash-select";
-import { clockLabel, dayFrom, localZone, parseClock, parseDay, splitWall, utcIso, wallFrom } from "./dates";
+import { clockLabel, dayFrom, durationMs, durationOf, durationValue, durationWords, localZone, parseClock, parseDay, readDuration, splitWall, utcIso, wallFrom } from "./dates";
 import { DateField, DateTimeField, DurationField } from "./field-date";
 import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { isSomething, plain } from "./format";
@@ -71,12 +71,25 @@ function toastProblem(problem: Problem | null) {
  * its window or tab closed) is the one toast the bot gets, titled "{bot} says" with the bot's words under it, so they
  * never read as the app's own (spec 9.2), not even from a bot named like us (security round two, item 3).
  */
-export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void) {
-  if (!result || result.outcome === "ok") return;
+export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void, done?: (words: string) => void) {
+  if (!result) return;
+  // Kit 3: the method's done words, by the button that was pressed; none for a button that has gone.
+  if (result.outcome === "ok") { if (result.done && here) done?.(result.done); return; }
   if (result.outcome === "invalid") { if (here) note(result.words); else toastProblem(problemOf(result, host)); return; }
   if (result.outcome !== "refused") toastProblem(problemOf(result, host));
   else if (here) note(result.words);
   else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words });
+}
+
+/**
+ * A method's done words in place (kit 3, docs/design/pages.md "Done words"): under a form's button, where its no would
+ * be, with Discord's green check. Plain text, told politely to a screen reader.
+ */
+function DoneLine({ words, className }: { words: string; className?: string }) {
+  return <div role="status" className={cn("dash-done", className)}>
+    <CircleCheck aria-hidden="true" />
+    <p className="dash-refuse-text">{words}</p>
+  </div>;
 }
 
 /**
@@ -251,7 +264,8 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   const host = usePageHost();
   const action = useAction(method);
   const [asking, setAsking] = useState<{ at: PageResolver; args: Record<string, unknown>; label: string; confirm: string; tone: "default" | "danger" } | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  // What the last press said by the button: the bot's no, or (kit 3) its done words. The next press takes it away.
+  const [note, setNote] = useState<Note | null>(null);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const asks = Boolean(confirm) || kidsOf(node).length > 0;
@@ -259,7 +273,12 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
     setNote(null);
     if (action.busy) return;
     if (asks) { setAsking({ at: at ?? {}, args, label, confirm: confirm ?? "", tone }); return; }
-    void action.run(args).then(result => pressEnded(result, here.current, host, setNote));
+    void action.run(args).then(result => pressEnded(result, here.current, host, words => setNote({ words }), words => setNote({ words, done: true })));
+  };
+  // A window that worked closes, and its done words show by the button.
+  const closed = (result?: CallResult) => {
+    setAsking(null);
+    if (result?.outcome === "ok" && result.done && here.current) setNote({ words: result.done, done: true });
   };
   const red = tone === "danger", calm = place === "row" || place === "foot";
   const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
@@ -268,27 +287,35 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
     <Words busy={action.busy}>{label}</Words>
   </Button>;
   return <>
-    {asks ? button : <RefusalNote words={note} onClose={() => setNote(null)}>{button}</RefusalNote>}
-    {asking ? <ButtonWindow node={node} at={asking.at} label={asking.label} args={asking.args} confirm={asking.confirm} tone={asking.tone} action={action} onClose={() => setAsking(null)} /> : null}
+    <PressNote note={note} onClose={() => setNote(null)}>{button}</PressNote>
+    {asking ? <ButtonWindow node={node} at={asking.at} label={asking.label} args={asking.args} confirm={asking.confirm} tone={asking.tone} action={action} onClose={closed} /> : null}
   </>;
 }
 
+/** What a button says after a press: the bot's no (red), or the method's done words (`done`, green). */
+interface Note { words: string; done?: true }
+
 /**
- * The bot's no for a button with no window: a small note that opens from the button, in the look of the app's tips
- * with red words. It closes on the next press, a press anywhere else, or after 8 seconds. It never takes the focus.
+ * A note that opens from a button after a press, in the look of the app's tips: the bot's no for a button with no
+ * window, in red words; or (kit 3) the method's done words, with a green check, after any press that worked (a
+ * window's, once it has closed). It closes on the next press, a press anywhere else, or after 8 seconds. It never
+ * takes the focus.
  */
-function RefusalNote({ words, onClose, children }: { words: string | null; onClose: () => void; children: ReactNode }) {
+function PressNote({ note, onClose, children }: { note: Note | null; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
-    if (words === null) return;
+    if (note === null) return;
     const timer = setTimeout(onClose, 8000);
     return () => clearTimeout(timer);
-  }, [words, onClose]);
-  return <PopoverPrimitive.Root open={words !== null} onOpenChange={open => { if (!open) onClose(); }}>
+  }, [note, onClose]);
+  return <PopoverPrimitive.Root open={note !== null} onOpenChange={open => { if (!open) onClose(); }}>
     <PopoverPrimitive.Anchor asChild>{children}</PopoverPrimitive.Anchor>
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content side="bottom" align="start" sideOffset={6} collisionPadding={8} className="dash-note-tip" role="alert"
-        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
-        {words}
+      <PopoverPrimitive.Content side="bottom" align="start" sideOffset={6} collisionPadding={8} className={cn("dash-note-tip", note?.done && "is-done")} role={note?.done ? "status" : "alert"}
+        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
+        // Focus moving is no press: a window that closes gives the focus back to its button as the note opens.
+        onFocusOutside={event => event.preventDefault()}>
+        {note?.done ? <CircleCheck aria-hidden="true" /> : null}
+        {note?.words}
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   </PopoverPrimitive.Root>;
@@ -332,7 +359,11 @@ function initialOf(type: FieldType, multiple: boolean, given: unknown, choices: 
   if (PICKS.has(type)) return typeof given === "string" ? given : Array.isArray(given) && typeof given[0] === "string" ? given[0] : "";
   if (type === "date") return dayFrom(given, zone);
   if (type === "datetime") return wallFrom(given, zone);
-  if (type === "duration") return typeof given === "number" && Number.isFinite(given) && given >= 0 ? formatDuration(given) : typeof given === "string" ? given : "";
+  if (type === "duration") {
+    // Whole ms, or a length as Settings writes one ("10m"): shown in its largest whole unit ("3 days").
+    const ms = typeof given === "number" ? given : typeof given === "string" ? parseDuration(given) : null;
+    return ms !== null && Number.isFinite(ms) && ms >= 0 ? durationOf(ms) : durationValue("", "minute");
+  }
   return given === undefined || given === null ? (type === "select" && choices[0] ? String(choices[0].value) : "") : String(given);
 }
 
@@ -384,7 +415,7 @@ export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<s
       const picked = parseDay(day), clock = parseClock(time);
       if (picked && clock) out[field.name] = utcIso(picked, clock, zone);
     } else if (field.type === "duration") {
-      const ms = parseDuration(raw);
+      const ms = durationMs(raw);
       if (ms !== null) out[field.name] = ms;
     } else out[field.name] = raw;
   }
@@ -421,16 +452,18 @@ export function fieldProblem(field: FieldSpec, raw: FieldValue | undefined, t: (
     if (time === "?") return t("Enter a time like {time}.", { time: clockLabel({ h: 15, min: 0 }, locale) });
     return parseClock(time) ? undefined : t("Pick a time.");
   }
+  // A length of time: an amount that is a number, held to the Field's min and max, said in words ("1 hour").
+  if (field.type === "duration") {
+    if (!readDuration(text).amount.trim()) return field.required ? t("This field is required.") : undefined;
+    const ms = durationMs(text);
+    if (ms === null) return t("Enter a number.");
+    if (field.min !== undefined && ms < field.min) return t("Enter {min} or more.", { min: durationWords(field.min, locale) });
+    if (field.max !== undefined && ms > field.max) return t("Enter {max} or less.", { max: durationWords(field.max, locale) });
+    return undefined;
+  }
   if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number.");
   if (text === "") return field.required ? t("This field is required.") : undefined;
   if (field.type === "date") return parseDay(text) ? undefined : t("Pick a date.");
-  if (field.type === "duration") {
-    const ms = parseDuration(text);
-    if (ms === null) return t("Type a time like 30s, 10m, 2h or 1d.");
-    if (field.min !== undefined && ms < field.min) return t("Enter {min} or more.", { min: formatDuration(field.min) });
-    if (field.max !== undefined && ms > field.max) return t("Enter {max} or less.", { max: formatDuration(field.max) });
-    return undefined;
-  }
   if (field.type !== "number") {
     if (field.type === "text" && field.max !== undefined && [...String(raw)].length > field.max) return t("Use {count} characters or fewer.", { count: field.max });
     return undefined;
@@ -450,8 +483,8 @@ export const mayBeCells = (field: FieldSpec): boolean => field.type === "select"
  * A kit 3 field's control, the same in a page's Form and in a Button's window: a picker, several choices, a date, a
  * date and a time, or a length of time. `labelId`: its label's, which a date's field is named by with its value.
  */
-function Kit3Control({ field, id, labelId, value, busy, problem, describedBy, set, onEnter }: {
-  field: FieldSpec; id: string; labelId: string; value: FieldValue; busy: boolean; problem?: string; describedBy?: string; set: (next: FieldValue) => void; onEnter?: () => void;
+function Kit3Control({ field, id, labelId, value, busy, problem, describedBy, set, onEnter, inWindow }: {
+  field: FieldSpec; id: string; labelId: string; value: FieldValue; busy: boolean; problem?: string; describedBy?: string; set: (next: FieldValue) => void; onEnter?: () => void; inWindow?: boolean;
 }) {
   const invalid = Boolean(problem);
   const spec: PickSpec = { label: field.label, type: field.type as PickSpec["type"], multiple: field.multiple, required: field.required, limit: pickLimit(field), limited: field.multiple && field.max !== undefined, channelTypes: field.channelTypes, choices: field.choices };
@@ -461,7 +494,7 @@ function Kit3Control({ field, id, labelId, value, busy, problem, describedBy, se
   if (PICKS.has(field.type)) return <PickerField spec={spec} id={id} value={list} busy={busy} invalid={invalid} describedBy={describedBy} onChange={next => set(field.multiple ? next : next[0] ?? "")} />;
   if (field.type === "date") return <DateField id={id} labelId={labelId} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
   if (field.type === "datetime") return <DateTimeField id={id} labelId={labelId} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
-  return <DurationField id={id} value={text} busy={busy} invalid={invalid} describedBy={describedBy} problemShown={invalid} onChange={set} onEnter={onEnter} />;
+  return <DurationField id={id} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} onEnter={onEnter} inWindow={inWindow} />;
 }
 
 /** Where the server's words about a field go (kit 3, 400 `field_invalid`): that field, when the form has it. */
@@ -539,7 +572,7 @@ function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
       const counted = field.type === "text" && field.max !== undefined && counts(text, field.max);
       if (isKit3Field(field)) return <div key={field.name} className={cn("dash-field", field.required && "is-required", `is-${field.type}`)}>
         <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
-        <Kit3Control field={field} id={id} labelId={labelId} value={value} busy={busy} problem={problem} describedBy={problem ? problemId : undefined} set={next => set(field.name, next)} onEnter={onEnter} />
+        <Kit3Control field={field} id={id} labelId={labelId} value={value} busy={busy} problem={problem} describedBy={problem ? problemId : undefined} set={next => set(field.name, next)} onEnter={onEnter} inWindow />
         {problem ? <div className="dash-field-under"><p id={problemId} className="dash-error">{problem}</p></div> : null}
       </div>;
       return <div key={field.name} className={cn("dash-field", field.required && "is-required")}>
@@ -590,7 +623,7 @@ export function windowParts(node: PageNode | undefined) {
  */
 export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   node?: PageNode; at: PageResolver; args: Record<string, unknown>; label: string; busy: boolean;
-  run: (args: Record<string, unknown>) => Promise<CallResult | null>; onDone: () => void;
+  run: (args: Record<string, unknown>) => Promise<CallResult | null>; onDone: (result: CallResult) => void;
 }) {
   const host = usePageHost();
   const { t, locale } = host;
@@ -631,7 +664,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
     if (first) { document.getElementById(`${base}-${first.name}`)?.focus(); return; }
     setProblem(null);
     void run(windowArgs(fields, values, args)).then(result => {
-      if (result?.outcome === "ok") onDone();
+      if (result?.outcome === "ok") onDone(result);
       else if (invalidField(result, fields) !== null && result?.outcome === "invalid") {
         // The server's words about one field go under it, as ours do.
         setProblems({ [result.field!]: result.words });
@@ -671,12 +704,12 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
 
 function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }: {
   node?: PageNode; at: PageResolver; label: string; args: Record<string, unknown>; confirm: string; tone: "default" | "danger";
-  action: ReturnType<typeof useAction>; onClose: () => void;
+  action: ReturnType<typeof useAction>; onClose: (result?: CallResult) => void;
 }) {
   const { t } = usePageHost();
   const window = useButtonWindow({ node, at, args, label, busy: action.busy, run: action.run, onDone: onClose });
   return <ConfirmWindow title={window.title} text={confirm || undefined} hidden={t("Confirm")} body={window.body} problem={window.problem} action={label} cancel={t("Cancel")} close={t("Close window")}
-    tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={onClose} />;
+    tone={tone} busy={action.busy} first={window.first} onConfirm={window.send} onCancel={() => onClose()} />;
 }
 
 /**
@@ -693,6 +726,8 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   /** What is wrong with each field, by its name. Filled when the form is sent, cleared for a field as it changes. */
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<string | null>(null);
+  // Kit 3: the method's done words after a press that worked, where its no would be, until the next press.
+  const [done, setDone] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const method = typeof props.action === "string" ? props.action : "";
   const action = useAction(method);
@@ -702,11 +737,12 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   /** Sends the form; false when a call of it was already running, so this press did nothing. */
   const run = async (): Promise<boolean> => {
     setRefused(null);
+    setDone(null);
     const result = await action.run(formArgs(fields, values, props.args));
     if (result === null) return false;
     // The values stay if the call fails, so nothing typed is lost.
     const wrong = invalidField(result, fields);
-    if (result.outcome === "ok") setValues(initial);
+    if (result.outcome === "ok") { setValues(initial); if (result.done) setDone(result.done); }
     else if (wrong !== null && result.outcome === "invalid") {
       // The server's words about one field go under it, as ours do.
       setProblems({ [wrong]: result.words });
@@ -769,10 +805,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       </div>;
     })}
     {/* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */}
-    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
-      <Words busy={action.busy}>{submitLabel}</Words>
-    </Button>
+    {/* In a row, the done words are a note by the button, as a row's Button has them: the row keeps its line. */}
+    <PressNote note={place === "row" && done !== null ? { words: done, done: true } : null} onClose={() => setDone(null)}>
+      <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, place !== "row" && "dash-form-send", action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+        <Words busy={action.busy}>{submitLabel}</Words>
+      </Button>
+    </PressNote>
     {refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null}
+    {done !== null && place !== "row" ? <DoneLine words={done} className="dash-form-problem" /> : null}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}
   </form>;
 }

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { channelTargets, roleTargets, type PickerTarget } from "../config-pickers";
+import { channelChoices, roleTargets, type PickerTarget } from "../config-pickers";
 import { usePageHost, type PickKind, type PickList } from "./host";
 import { Pick } from "./pick";
 
 /**
  * A page's picker fields (kit 3, docs/design/pages.md): `channel`, `role` and `member`, one or (`multiple`) several, and
- * `select multiple`. Channels and roles look and work as Settings' pickers do (the same list, search and paste); people
- * are Discord's member search (a picture, the name and the username in grey); several people or choices are chips in
- * the box, as Discord's multi-pick select draws them. What a field holds is ids, or the choices' values as text.
+ * `select multiple`. They draw as Discord's own selects (pick.tsx, `inForm`): one pick shows in the field, several are
+ * chips in the box with check boxes in the list, whatever is picked; a role is its colour's dot and its name, a channel
+ * its kind's mark under its category's heading, a person their picture, name and username. The lists are the ones
+ * Settings' pickers use, and the member search; a person already chosen is named by the search too (it takes an id).
+ * What a field holds is ids, or the choices' values as text.
  */
 
 /** What a picker field needs of its Field (actions.tsx's FieldSpec). */
@@ -38,10 +40,11 @@ export function PickerField({ spec, id, value, busy, invalid, describedBy, onCha
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   // The host's hook is there for the whole life of the page, or never: the hooks it calls are the same each time.
-  const list = host.usePickList ? host.usePickList(kind, kind === "member" ? q : "") : NO_LIST;
-  const known: PickerTarget[] | undefined = kind === "channel" ? channelTargets(list.channels, spec.channelTypes)
+  const list = host.usePickList ? host.usePickList(kind, kind === "member" ? q : "", kind === "member" ? value : undefined) : NO_LIST;
+  const known: PickerTarget[] | undefined = kind === "channel" ? channelChoices(list.channels, spec.channelTypes)
     : kind === "role" ? roleTargets(list.roles)
     : list.members?.map(member => ({ id: member.id, name: member.name, detail: member.username, avatar: member.avatar }));
+  const named = list.named?.map(member => ({ id: member.id, name: member.name, detail: member.username, avatar: member.avatar }));
   const many = spec.multiple;
   const query = (typed: string) => {
     if (kind !== "member" || !list.search) return;
@@ -50,22 +53,22 @@ export function PickerField({ spec, id, value, busy, invalid, describedBy, onCha
     timer.current = setTimeout(() => setQ(typed), SEARCH_WAIT_MS);
   };
   const words = kind === "channel" ? {
-    loading: t("Loading channels…"), nothing: t("No channels the bot can see."), search: t("Search channels"), paste: t("Channel id"),
-    pasteProblem: t("Paste a channel id (17 to 20 digits) or a channel mention."),
+    loading: t("Loading channels…"), nothing: t("No channels the bot can see."), search: t("Search channels"), paste: t("Channel ID"), unknown: t("Unknown channel"),
+    pasteLead: t("Or paste a channel ID or #mention."), pasteProblem: t("Paste a channel ID or #mention."),
   } : kind === "role" ? {
-    loading: t("Loading roles…"), nothing: t("No roles to choose."), search: t("Search roles"), paste: t("Role id"),
-    pasteProblem: t("Paste a role id (17 to 20 digits) or a role mention."),
+    loading: t("Loading roles…"), nothing: t("No roles to choose."), search: t("Search roles"), paste: t("Role ID"), unknown: t("Unknown role"),
+    pasteLead: t("Or paste a role ID or @mention."), pasteProblem: t("Paste a role ID or @mention."),
   } : {
-    loading: t("Loading members…"), nothing: t("No members to choose."), search: t("Search members"), paste: t("Member id"),
-    pasteProblem: t("Paste a member id (17 to 20 digits) or a mention."), type: t("Type a name to find someone."),
+    loading: t("Loading members…"), nothing: t("No members to choose."), search: t("Search members"), paste: t("User ID"), unknown: t("Unknown member"),
+    pasteLead: t("Or paste a user ID or @mention."), pasteProblem: t("Paste a user ID or @mention."), type: t("Type a name to find someone."),
   };
   const placeholder = kind === "channel" ? (many ? t("Pick channels") : t("Pick a channel"))
     : kind === "role" ? (many ? t("Pick roles") : t("Pick a role"))
     : many ? t("Pick members") : t("Pick a member");
   return <Pick id={id} look={kind} many={many} max={many ? spec.limit : undefined} showMax={spec.limited} label={spec.label} value={value} onChange={onChange}
-    known={known} loading={list.loading} error={list.error} search={list.search} onQuery={query}
-    none={!many && !spec.required ? t("None") : undefined} placeholder={placeholder} closed={kind === "member" && many ? "chips" : "settings"}
-    words={{ ...words, outside: t("Join this server in Discord to see its list. You can paste an id or a mention instead."), down: t("The list didn't load. You can paste an id or a mention instead.") }}
+    known={known} loading={list.loading} error={list.error} search={list.search} onQuery={query} named={named} naming={list.naming} onRetry={list.retry}
+    none={!many && !spec.required ? t("None") : undefined} placeholder={placeholder} closed={many ? "chips" : "settings"}
+    words={{ ...words, outside: t("Join this server in Discord to see the list."), down: t("Couldn't load the list.") }}
     invalid={invalid} describedBy={describedBy} busy={busy} pasteKind={kind} inForm t={t} />;
 }
 

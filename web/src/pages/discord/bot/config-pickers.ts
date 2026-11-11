@@ -3,8 +3,11 @@ import type { ConfigChannel, ConfigRole } from "@/api/types";
 
 /** What a settings form holds while someone edits a field: text as typed (numbers, durations, zones), a switch, ids. */
 export type ConfigEdit = string | boolean | string[];
-/** A choice in a picker. `avatar`: a person's picture (a page's member field, kit 3). */
-export type PickerTarget = { id: string; name: string; detail: string | null; color?: number; avatar?: string | null };
+/**
+ * A choice in a picker. Kit 3's page fields add a person's picture (`avatar`), and a channel's kind and category
+ * (`kind`, `group`), which a page's list draws as a mark and a heading.
+ */
+export type PickerTarget = { id: string; name: string; detail: string | null; color?: number; avatar?: string | null; kind?: string; group?: string | null };
 
 /** A field's value as the form first shows it for editing: durations as "10m", numbers as text. */
 export function editOf(option: ConfigOption, value: ConfigValue): ConfigEdit {
@@ -32,6 +35,14 @@ export function channelTargets(channels: ConfigChannel[] | undefined, kinds?: re
   return channels?.filter(channel => !kinds || kinds.includes(channel.kind))
     .map(channel => ({ id: channel.id, name: channel.kind === "category" ? channel.name : `#${channel.name}`, detail: channel.category, kind: channel.kind }))
     .map(({ kind, ...target }) => ({ ...target, detail: [target.detail, kind === "text" ? null : kind].filter(Boolean).join(" · ") || null }));
+}
+/**
+ * A server's channels as a page's channel field offers them (kit 3): of the given kinds, each with its kind (drawn as
+ * its mark, never a word) and its category (a heading over its channels), in the server's order.
+ */
+export function channelChoices(channels: ConfigChannel[] | undefined, kinds?: readonly string[]): PickerTarget[] | undefined {
+  return channels?.filter(channel => !kinds || kinds.includes(channel.kind))
+    .map(channel => ({ id: channel.id, name: channel.name, detail: null, kind: channel.kind, group: channel.category }));
 }
 /** A server's roles as a picker offers them, each with its colour. */
 export const roleTargets = (roles: ConfigRole[] | undefined): PickerTarget[] | undefined => roles?.map(role => ({ id: role.id, name: `@${role.name}`, detail: null, color: role.color }));
