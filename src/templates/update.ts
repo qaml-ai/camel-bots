@@ -240,8 +240,9 @@ export class TemplateUpdates {
     if (!live.source_hash || live.saved_hash !== live.source_hash) return true;
     const { rows: [open] } = await this.options.db.query(`
       select exists(select 1 from builder_agents where open_bot = $1 and updated_at > now() - interval '30 minutes') as builder,
-        exists(select 1 from bot_workers where bot = $1 and started_at is not null) as worker`, [live.bot]);
-    if ((mode === "auto" && open.builder) || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot)))) return true;
+        exists(select 1 from bot_workers where bot = $1 and started_at is not null) as worker,
+        exists(select 1 from manager_briefs where bot = $1 and state in ('pending','sent')) as manager`, [live.bot]);
+    if (open.manager || (mode === "auto" && open.builder) || (open.worker && (!this.options.workers || await this.options.workers.holds(live.bot)))) return true;
     return this.options.drafts.unsaved(live.bot);
   }
 

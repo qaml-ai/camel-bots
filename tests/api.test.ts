@@ -1,3 +1,4 @@
+import { managerTool } from "./manager-fixture.ts";
 // The web API (src/api) on a real node: Postgres, v8-exec and SQLite, with Discord faked at its HTTP boundary (OAuth,
 import { REWARDS } from "../src/shared/rewards.ts";
 // the user's and the app's REST calls) and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts).
@@ -354,11 +355,16 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
     const text = (result.content[0] as { text: string }).text;
     return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
   };
+  const managerSave = async () => {
+    const result = await managerTool(db, camelRun, mcp, tools, { subject: USERS.ana.id, agent: agent.id }, bot.id, "save", {});
+    const text = result.content[0].text;
+    return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
+  };
   assert.deepEqual((await tool("open_bot", { bot: "counter-bot" })).value.files, ["bot.ts"]);
   const [draftVolume] = camelRun.volumes.keys();
   // The draft is a camelRun project, made once by its key (`bot-<id>`, with the environment's part off production).
   assert.equal(camelRun.calls.find(entry => entry.method === "POST" && entry.path === "/v1/volumes")!.body.key, draftKey(publicUrl, bot.id));
-  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "rw" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
+  assert.deepEqual(agent.mounts, [{ volumeId: draftVolume, path: "/bot", mode: "ro" }, { volumeId: agent.mounts[1].volumeId, path: "/workspace", mode: "rw" }]);
   const volume = camelRun.volumes.get(draftVolume)!;
   assert.deepEqual([...volume.files.keys()], ["/bot.ts"]);
   assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
@@ -999,7 +1005,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(unresolved.ok, false);
   assert.match(unresolved.problems[0].message, /word/);
   // save takes no bot (it saves the draft at /bot), and fails with the problems check finds, one a line.
-  const refusedSave = await tool("save", {});
+  const refusedSave = await managerSave();
   assert.equal(refusedSave.error, true);
   assert.match(refusedSave.value, new RegExp(`^Error: Not published\\. Fix these and publish again:\nbot\\.ts:${unresolved.problems[0].line}: .*word`));
   const published = () => [...volume.snapshots.values()].filter(snapshot => snapshot.name.startsWith("published:"));
@@ -1028,7 +1034,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(unscheduled.error, true);
   assert.match(unscheduled.value, /schedule: the bot has no schedule or alarm to fire/);
   // Saved: a snapshot of the draft (a version of its project), read, checked and stored as the saved code.
-  const savedNow = (await tool("save", {})).value;
+  const savedNow = (await managerSave()).value;
   // It says what runs live, read at the save (#215): the person may have published since camel-builder last looked.
   assert.deepEqual(savedNow, {
     bot: { id: bot.id, name: "counter-bot" }, saved: true, files: ["NOTES.md", "bot.ts", "lib/words.ts"], handlers: ["command"], ignored: ["scratch.txt"],
@@ -1079,13 +1085,13 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal((await tool("open_bot", { bot: bot.id })).error, false);
   assert.equal(agent.mounts[0].volumeId, oldDraft);
   // The rollback made v5's code the draft: saved as it is, it is the code that runs live.
-  assert.deepEqual((await tool("save", {})).value.live, { releasedVersion: 5, said: "Version 5 runs live, with this saved code" });
+  assert.deepEqual((await managerSave()).value.live, { releasedVersion: 5, said: "Version 5 runs live, with this saved code" });
   // A model the code asks ctx.ai for is ignored: the builder's check and save warn of it, and it saves.
   edit("lib/ask.ts", "export const ask = (ctx: { ai(options: object): unknown }) => ctx.ai({ prompt: \"hi\", model: \"openai/gpt-5\" });");
   const ignoredModel = ["ctx.ai's model option (in lib/ask.ts) is ignored: camel chooses the model every bot's AI runs on"];
   const builderChecked = (await tool("check", { bot: bot.id })).value;
   assert.deepEqual([builderChecked.ok, builderChecked.warnings], [true, ignoredModel]);
-  const savedAsk = (await tool("save", {})).value;
+  const savedAsk = (await managerSave()).value;
   assert.deepEqual([savedAsk.saved, savedAsk.warnings, savedAsk.live.releasedVersion], [true, ignoredModel, 5]);
   assert.equal(published().length, 3);
   // Another user's agent, a per-bot agent, or another bot: refused.
@@ -1398,8 +1404,10 @@ test("builder check and save warn when a draft declares a column missing from th
   assert.equal(session.status, 200, JSON.stringify(session.body));
   const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
   const tool = async (name: string, args: Record<string, unknown>) => {
-    const result = await camelRun.runtime.callTool(mcp, "https://bots.example/builder/mcp", name, args,
-      { subject: USERS.ana.id, context: { builder: "user" }, agent: session.body.agentId });
+    const result = name === "save"
+      ? await managerTool(db, camelRun, mcp, "https://bots.example/builder/mcp", { subject: USERS.ana.id, agent: session.body.agentId }, bot, name, args)
+      : await camelRun.runtime.callTool(mcp, "https://bots.example/builder/mcp", name, args,
+        { subject: USERS.ana.id, context: { builder: "user" }, agent: session.body.agentId });
     const text = (result.content[0] as { text: string }).text;
     assert.ok(!result.isError, text);
     return JSON.parse(text);

@@ -1,14 +1,10 @@
-// camel-builder's per-bot workers (src/api/bot-workers.ts, work_on_bot in src/api/builder.ts): the spawn directive
-// work_on_bot answers with, the worker it prepares (its subject, context, draft at /bot), one worker per bot
-// and three per person at once, camel-builder kept off a bot its worker holds, the worker's tools (its draft's only,
-// for its own bot only, in its camel-builder's tasks only), the chat's per-bot Stop, and a deleted bot's worker going
-// too. A real node on Postgres, with Discord faked at its HTTP boundary and camelRun at its API and identity tokens.
+// Compatibility for in-flight legacy workers, their draft isolation, Stop and deletion.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createNode, type BotsNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { MemoryObjectStore } from "../src/storage/index.ts";
-import { HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
+import { BotWorkers, HEAL_TOOLS, MAX_WORKERS, WORKER_INSTRUCTIONS, WORKER_TOOLS, workerDefinitionKey, workerKey } from "../src/api/bot-workers.ts";
 import { Agents } from "@camelai/run";
 import { Drafts } from "../src/api/drafts.ts";
 import { draftKey } from "../src/api/builder.ts";
@@ -110,91 +106,31 @@ test("the worker's instructions: its own role, camel-builder's draft sections, a
   assert.ok(WORKER_INSTRUCTIONS.length <= 28_000, `${WORKER_INSTRUCTIONS.length} characters`);
 });
 
-test("work_on_bot prepares the bot's worker and answers with a spawn directive; the bot leaves camel-builder's /bot", async () => {
+test("legacy workers keep their definition and tools while new work goes to managers", async () => {
   dice = await create("dice");
   mochi = await create("mochi");
-  // mochi is open now (create_bot opens it); dice's draft is not at /bot.
-  await tool("open_bot", { bot: "dice" });
-  assert.equal(mountedAt(asAna.agent), await draftVolume(dice));
-
-  // A stand-in for a task is refused, and no worker gets the bot.
   for (const task of ["placeholder", " <task> ", "TODO", "..."]) {
-    const refused = await tool("work_on_bot", { bot: "dice", task }, asAna, `call-p-${task.trim()}`);
-    assert.equal(refused.error, true, task);
-    assert.match(refused.value, /not a placeholder/, task);
+    const refused = await tool("work_on_bot", { bot: "dice", task });
+    assert.equal(refused.error, true);
+    assert.match(refused.value, /not a placeholder/);
   }
-  assert.equal(camelRun.agent(workerKey(publicUrl, dice)), undefined);
-  const handed = await tool("work_on_bot", { bot: "dice", task: "Add a /roll d20 command" }, asAna, "call-1");
-  assert.equal(handed.error, false, handed.value);
-  const directive = handed.result._meta["camelrun/spawn"];
-  const worker = camelRun.agent(workerKey(publicUrl, dice))!;
-  diceWorker = worker.id;
-  assert.deepEqual({ agent: directive.agent, task: directive.task, name: directive.name }, { agent: worker.id, task: 'Your bot: dice (pass bot: "dice").\n\nAdd a /roll d20 command', name: "bot-dice" });
-  assert.deepEqual(directive.output.required, ["summary", "checks", "saved", "questions"]);
-  // Made for Ana, about dice, from the worker definition, with dice's draft at its /bot.
-  assert.equal(worker.body.subject, USERS.ana.id);
-  assert.deepEqual(worker.body.context, { builder: "worker", bot: dice });
-  assert.equal(mountedAt(worker.id), await draftVolume(dice));
-  const definition = await (await fetch(`${camelRun.url}/v1/definitions`, { headers: { authorization: `Bearer ${camelRun.apiKey}` } })).json();
-  const workerDefinition = definition.find((entry: { id: string }) => entry.id === worker.body.definition);
-  assert.equal(workerDefinition.name, "camel-bot-worker");
-  assert.equal(workerDefinition.systemPrompt, WORKER_INSTRUCTIONS);
-  assert.equal(workerDefinition.delegate, undefined, "workers start none");
-  // camel-builder's limits for them, with no delegate tool of its own.
-  const builderDefinition = definition.find((entry: { name: string }) => entry.name === "camel-builder");
-  assert.deepEqual([builderDefinition.delegate, builderDefinition.builtins], [{ maxParallel: MAX_WORKERS, maxDepth: 1 }, ["ask_user", "web_search", "web_fetch"]]);
-  assert.deepEqual(workerDefinition.mcpServers.map((server: { url: string; audience: string }) => [server.url, server.audience]), [[tools, `urn:camelrun:test:${workerDefinitionKey(publicUrl)}`]]);
-  // No spend limit of its own: camelRun gives it a share of what camel-builder may still spend.
-  assert.equal(worker.spendLimit, undefined);
-  // dice left camel-builder's /bot, so only the worker edits it.
-  assert.equal(mountedAt(asAna.agent), undefined);
-  assert.equal((await api(ana, "GET", "/api/builder")).body.openBot, null);
-
-  // The call made again (camelRun's retry, the same key) is the same task, not a second one.
-  const again = await tool("work_on_bot", { bot: "dice", task: "Add a /roll d20 command" }, asAna, "call-1");
-  assert.equal(again.result._meta["camelrun/spawn"].agent, worker.id);
+  const agents = new Agents({ apiKey: camelRun.apiKey, url: camelRun.url, fetch: camelRun.fetch });
+  const workers = new BotWorkers({ db, agents, publicUrl, toolsUrl: tools, tenantId: async () => "test", call: async () => undefined });
+  diceWorker = await workers.ensure(USERS.ana.id, dice, agents.runtime.volume(await draftVolume(dice)));
+  await db.query("insert into bot_workers (bot, owner, agent, started_at) values ($1,$2,$3,now() - interval '1 minute')", [dice, USERS.ana.id, diceWorker]);
+  assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, WORKER_INSTRUCTIONS);
+  assert.equal(mountedAt(diceWorker), await draftVolume(dice));
+  assert.deepEqual(camelRun.agent(diceWorker)!.body.context, { builder: "worker", bot: dice });
 });
 
-test("while a worker holds its bot, camel-builder can't open, check, save or preview it, nor hand it a second task", async () => {
-  // Just handed over: held before camelRun shows the worker busy, until camelRun shows its task's run, here already ended.
-  assert.match((await tool("open_bot", { bot: "dice" })).value, /A worker is working on dice/);
-  camelRun.agent(diceWorker)!.requests.set("spawn_1", { id: "spawn_1", state: "completed", startedAt: Date.now() });
-  assert.equal((await tool("open_bot", { bot: "dice" })).error, false);
+test("a legacy worker blocks draft checks while the builder remains read-only", async () => {
   await setBusy(diceWorker, true);
-  assert.match((await tool("open_bot", { bot: "dice" })).value, /A worker is working on dice/);
-  assert.match((await tool("work_on_bot", { bot: "dice", task: "Something else" }, asAna, "call-2")).value, /A worker is working on dice already/);
-  // mochi is free: camel-builder opens and checks it.
-  assert.equal((await tool("open_bot", { bot: "mochi" })).error, false);
-  // Its worker done, dice is camel-builder's again.
-  await setBusy(diceWorker, false);
   assert.equal((await tool("open_bot", { bot: "dice" })).error, false);
-  // Even with dice's draft at camel-builder's /bot (work_on_bot takes it out; say it came back), its check, save and
-  // preview wait while the worker runs.
-  await tool("work_on_bot", { bot: "dice", task: "Another task" }, asAna, "call-3");
-  await setBusy(diceWorker, true);
-  const builder = camelRun.agent(asAna.agent)!;
-  builder.mounts = [{ volumeId: await draftVolume(dice), path: "/bot", mode: "rw" }, ...builder.mounts.filter(mount => mount.path !== "/bot")];
-  for (const [name, args] of [["check", { bot: "dice" }], ["save", {}], ["preview", { bot: "dice", kind: "message", content: "hi" }]] as const) {
-    assert.match((await tool(name, args)).value, /A worker is working on dice/, name);
+  assert.equal(camelRun.agent(asAna.agent)!.mounts.find(m => m.path === "/bot")!.mode, "ro");
+  for (const [name, args] of [["check", { bot: "dice" }], ["preview", { bot: "dice", kind: "message", content: "hi" }]] as const) {
+    assert.match((await tool(name, args)).value, /A worker is working on dice/);
   }
-  await setBusy(diceWorker, false);
-});
-
-test(`at most ${MAX_WORKERS} workers at once per person`, async () => {
-  const more: string[] = [];
-  for (let index = 0; index < MAX_WORKERS; index++) more.push(await create(`cap${index}`));
-  const agents: string[] = [];
-  for (const [index, bot] of more.slice(0, MAX_WORKERS).entries()) {
-    const handed = await tool("work_on_bot", { bot, task: "Tidy up" }, asAna, `cap-${index}`);
-    assert.equal(handed.error, false, handed.value);
-    agents.push(handed.result._meta["camelrun/spawn"].agent);
-  }
-  assert.match((await tool("work_on_bot", { bot: "dice", task: "Tidy up" }, asAna, "cap-x")).value, new RegExp(`${MAX_WORKERS} workers are busy`));
-  // One ends: another may start.
-  for (const agent of agents) await setBusy(agent, true);
-  await setBusy(agents[0], false);
-  assert.equal((await tool("work_on_bot", { bot: "dice", task: "Tidy up" }, asAna, "cap-y")).error, false);
-  for (const agent of agents) await setBusy(agent, false);
+  assert.match((await tool("save", {})).value, /manager agent writes its code/);
   await setBusy(diceWorker, false);
 });
 
@@ -209,6 +145,8 @@ test("a worker's tools: its draft's only, about its own bot only, in its camel-b
   assert.equal(logs.error, false, logs.value);
   const transcript = await tool("preview_transcript", { bot: dice }, worker);
   assert.equal(transcript.error, false, transcript.value);
+  // Already-running workers can still finish template writes after the deployment.
+  assert.equal((await tool("use_template", { bot: dice, templates: ["dice"] }, worker)).error, false);
   // Another bot of its person's: refused.
   assert.match((await tool("logs", { bot: "mochi" }, worker)).value, /your own bot only, not mochi/);
   assert.match((await tool("check", { bot: "mochi" }, worker)).value, /your own bot only, not mochi/);

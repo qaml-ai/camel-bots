@@ -361,6 +361,17 @@ test("a builder with the bot open or a busy worker makes it wait", options, asyn
   assert.equal((await w.service.sweep())[0].status, "applied");
 });
 
+for (const state of ["pending", "sent"]) test(`a private bot's ${state} manager brief blocks template updates`, options, async t => {
+  const w = await rig(t);
+  await w.db.query(`insert into manager_briefs (id, bot, agent, person, builder_agent, request, notice, task, prompt, state)
+    values ('brief',$1,'manager',$2,'builder','brief','answer','Update','Update',$3)`, [BOT, OWNER, state]);
+  assert.equal((await w.service.plan(BOT)).draftInProgress, true);
+  assert.equal((await w.service.apply(BOT, { mode: "auto" })).reasonCode, "draft_in_progress");
+  assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).reasonCode, "draft_in_progress");
+  await w.db.query("update manager_briefs set state = 'delivered' where id = 'brief'");
+  assert.equal((await w.service.sweep())[0].status, "applied");
+});
+
 test("an edit that starts after publication leaves both the saved code and draft alone", options, async t => {
   const w = await rig(t);
   const release = w.bots.releaseSources.bind(w.bots);

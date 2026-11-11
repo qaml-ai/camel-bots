@@ -5,14 +5,14 @@ import { BUILDER_BUCKET } from "../app/credits.ts";
 import { DATA_POLICY, type RequestRecord } from "../app/camelrun.ts";
 import { LEAD_BLOCK } from "../shared/lead-block.ts";
 import { MANAGER_BLOCK, managerAnswerBlock } from "../shared/manager-answer.ts";
-import { mountDraft, unmountDraft } from "./drafts.ts";
+import { mountDraft } from "./drafts.ts";
 import { guideDoc, withoutTemplates } from "./guides.ts";
 import type { BotWorkers, OperatorCall } from "./bot-workers.ts";
 import { WORKER_OUTPUT, WORKER_SECTIONS, guideSections } from "./worker-shapes.ts";
 import { botAccess } from "./sharing.ts";
 
 /**
- * Shared bots' manager agents (src/api/sharing.ts): a shared bot has one top-level camelRun agent, `bot-manager-<bot>`,
+ * Bots' manager agents: every bot has one top-level camelRun agent, `bot-manager-<bot>`,
  * made on its first brief, the only writer of its draft. Every person working on the bot keeps their own camel-builder
  * chat; for a change to the bot's code their camel-builder writes a brief (work_on_bot), which camel-bots checks (the
  * person may work on the bot, as the tables say now) and prompts the manager agent with, as that person (`from`), with
@@ -59,6 +59,7 @@ export function managerAudience(tenant: string, publicUrl: string): string {
 /** What a manager agent is told: docs/bot-manager.md, then camel-builder's sections a worker has too, then docs/bot-authoring.md. */
 export const MANAGER_INSTRUCTIONS = [
   guideDoc("bot-manager.md"),
+  guideSections(guideDoc("bot-worker.md"), ["How you work"]),
   guideSections(guideDoc("builder.md"), WORKER_SECTIONS),
   guideDoc("bot-authoring.md"),
 ].join("\n");
@@ -153,7 +154,7 @@ const DELIVER_FOR = "24 hours";
 export const NEVER_TAKEN = Object.freeze({ resendMs: 30_000, resends: 3, error: "camelRun never took this brief, though it was sent several times. Send it again." });
 
 /** What a brief that never ran answers: why it stopped. */
-const stoppedAnswer = (why: "unshared" | "removed") => ({ status: "stopped", note: why === "unshared" ? "The bot was unshared before its manager agent got to this." : "They no longer work on this bot." });
+const stoppedAnswer = (_why: "removed") => ({ status: "stopped", note: "They no longer work on this bot." });
 /** Briefs the activity list shows at most. */
 const ACTIVITY_LIMIT = 50;
 
@@ -176,7 +177,7 @@ export class BotManagers {
     const { publicUrl, toolsUrl, model, thinking } = this.config;
     const body = {
       name: "camel-bot-manager",
-      description: "A shared camel-bots bot's manager agent: writes its code from the briefs its people's camel-builders send it",
+      description: "A camel-bots bot's manager agent: writes its code from the briefs its people's camel-builders send it",
       systemPrompt: managerInstructions(this.config.templates !== false),
       fileTools: true,
       ...DATA_POLICY,
@@ -252,18 +253,17 @@ export class BotManagers {
     });
   }
 
-  /** Whether `person` may still have `bot`'s manager agent work for them: it is shared, and they work on it. */
-  private async allowed(sql: Sql | Db, bot: string, person: string): Promise<"ok" | "unshared" | "removed"> {
-    if (!(await sql.query("select 1 from bot_shares where bot = $1", [bot])).rowCount) return "unshared";
+  /** Whether `person` may still have `bot`'s manager agent work for them: they still work on it. */
+  private async allowed(sql: Sql | Db, bot: string, person: string): Promise<"ok" | "removed"> {
     return await botAccess(sql, person, bot) ? "ok" : "removed";
   }
 
   /**
    * Give the bot's manager agent its next brief, when it has none under way. A short locked step (never waiting for
    * the lock: another dispatch has it, and the brief's follow tries again) claims the oldest pending one (`sent`: one a
-   * bot at most, manager_briefs_one_sent), checked as it goes (the bot still shared, its person still working on it:
+   * bot at most, manager_briefs_one_sent), checked as it goes (its person still working on it:
    * else it ends as stopped, and the next is looked at). Then, holding no transaction, the draft is mounted at its /bot
-   * and the prompt sent. Then they are checked again: changed meanwhile (unshared, the person removed), the run is
+   * and the prompt sent. Then they are checked again: access revoked meanwhile, the run is
    * stopped and the draft taken back. So camelRun never holds a queued brief camel-bots can't take back.
    */
   async dispatch(bot: string): Promise<void> {
@@ -324,19 +324,15 @@ export class BotManagers {
       }
       console.error(JSON.stringify({ type: "manager_brief_send_failed", brief: brief.id, error: (error as Error).message.slice(0, 300) }));
     }
-    // Unshared, or its person removed, while it was being given: stopped, and the draft taken back when unshared.
+    // Access revoked while it was being given: stop that run.
     const allowed = await this.allowed(db, brief.bot, brief.person);
     if (allowed !== "ok") await this.undo(brief, allowed);
   }
 
-  /** A brief given though it shouldn't run now: its run stopped, and, the bot unshared, the draft off the manager agent's /bot. */
-  private async undo(brief: { id: string; bot: string; agent: string; request: string }, why: "unshared" | "removed") {
+  /** A brief given after its sender lost access: stop its run, including file-tool writes. */
+  private async undo(brief: { id: string; bot: string; agent: string; request: string }, why: "removed") {
     try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(brief.agent)}/abort`, { requestId: brief.request }, CALL_MS, "stop the manager agent's brief"); }
     catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-    if (why === "unshared") {
-      const { rows: [draft] } = await this.config.db.query("select draft_volume from app_bots where bot = $1", [brief.bot]);
-      if (draft?.draft_volume) await unmountDraft(this.config.agents.runtime, brief.agent, draft.draft_volume).catch(() => false);
-    }
     console.log(JSON.stringify({ type: "manager_brief_stopped", brief: brief.id, bot: brief.bot, why }));
   }
 
@@ -516,30 +512,6 @@ export class BotManagers {
         createdAt: row.created_at.toISOString(), endedAt: row.ended_at?.toISOString() ?? null,
       })),
     };
-  }
-
-  /**
-   * The bot was unshared: its manager agent's runs stop (the one under way, and those queued: each is answered as
-   * stopped), and its draft leaves the manager agent's /bot, so only its owner's camel-builder writes it. The agent and
-   * its conversation stay, for when it is shared again.
-   */
-  async stop(bot: string): Promise<void> {
-    const agent = await this.agentOf(bot);
-    // Locked only to record: what waits ends as stopped, and no dispatch claims a brief meanwhile.
-    const ended = (await this.locked(bot, async sql => (await sql.query<{ id: string }>(`update manager_briefs set state = 'ended', status = 'stopped', output = $2, ended_at = now()
-      where bot = $1 and state = 'pending' returning id`, [bot, JSON.stringify(stoppedAnswer("unshared"))])).rows.map(row => row.id))) ?? [];
-    // Then, holding no transaction: its run stopped and the draft taken back (a dispatch that gave a brief meanwhile
-    // undoes its own once it checks again).
-    if (agent) {
-      try { await this.config.call("POST", `/v1/agents/${encodeURIComponent(agent)}/abort`, {}, CALL_MS, "stop the manager agent"); }
-      catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-      const { rows: [draft] } = await this.config.db.query("select draft_volume from app_bots where bot = $1", [bot]);
-      if (draft?.draft_volume) {
-        try { await unmountDraft(this.config.agents.runtime, agent, draft.draft_volume); }
-        catch (error) { if ((error as { status?: number }).status !== 404) throw error; }
-      }
-    }
-    for (const id of ended) this.follow(id);
   }
 
   /**

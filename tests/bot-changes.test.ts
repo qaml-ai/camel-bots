@@ -1,3 +1,4 @@
+import { managerFixture } from "./manager-fixture.ts";
 // Who changed what on a bot (src/api/bot-changes.ts; docs/operations/observability.md, "Who changed what"): the web
 // app's changes with who made each and short old and new values; sharing's invites, joins, an editor's change, removals
 // and leaving; camel-builder's and a shared bot's manager agent's changes as the person they worked for; the ops reads;
@@ -312,7 +313,9 @@ test("camel-builder's changes are its person's, and a shared bot's manager agent
   const made = await call("create_bot", { description: "Counts things", name: "tally" }, builders.ana);
   assert.equal(made.error, false, made.value);
   const tally = made.value.bot.id as string;
-  const saved = await call("save", {}, builders.ana);
+  const fixture = await managerFixture(db, camelRun, builders.ana, tally);
+  const saved = await call("save", {}, fixture.identity, { run: fixture.request });
+  await db.query("update manager_briefs set state = 'delivered' where id = $1", [fixture.request]);
   assert.equal(saved.error, false, saved.value);
   // Shared with Bo: his brief's save, by the manager agent, is his.
   const forBo = await invite(tally, "bo");
@@ -326,7 +329,7 @@ test("camel-builder's changes are its person's, and a shared bot's manager agent
   const [ana, bo] = [USERS.ana.id, USERS.bo.id];
   assert.deepEqual(rows[0], ["created", ana, "camel-builder", { name: "tally" }]);
   const saves = rows.filter(([kind]) => kind === "code_saved");
-  assert.deepEqual(saves.map(([, person, via]) => [person, via]), [[ana, "camel-builder"], [bo, "manager"]]);
+  assert.deepEqual(saves.map(([, person, via]) => [person, via]), [[ana, "manager"], [bo, "manager"]]);
   const [, , , detail] = saves[0]! as [string, string, string, { hash: string; files: number }];
   assert.match(detail.hash, /^[0-9a-f]{12}$/);
   assert.ok(detail.files > 0);
