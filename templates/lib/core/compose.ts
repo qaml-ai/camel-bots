@@ -662,15 +662,22 @@ function readSettled(rights: PageCall["rights"], needs: readonly CommandPermissi
 /**
  * Stop anyone who may not run a page handler, before the module's code. An action is always asked from Discord: the
  * person's own permissions in the server, fresh, whatever camel calls them. So is a read that `readSettled` doesn't
- * settle. Only the call's own `rights` are read here, never the page's arguments.
+ * settle. Only the call's own `rights` are read here, never the page's arguments. Someone Discord says isn't in the
+ * server is told so. A server reached by a public link that hasn't allowed the bot to read roles makes the read throw
+ * the host's "This server hasn't allowed …": the bot can't check. Any other failed read stays a fault.
  */
 async function admit(op: PageOp, entry: PageEntry, caller: ReturnType<typeof callerOf>, pageCall: PageCall): Promise<void> {
   const { who, permissions } = caller;
   if (op === "data" && readSettled(pageCall.rights, entry.needs)) return;
-  if (await who.can(...entry.needs)) return;
+  try {
+    if (await who.can(...entry.needs)) return;
+  } catch (error) {
+    if (errorText(error).startsWith("This server hasn't allowed ")) refuse(pageCall, "The bot can't check your permissions in this server.");
+    throw error;
+  }
   if (!entry.needs.length) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
   const held = who.preview ? [] : await permissions();
-  if (held === null) refuse(pageCall, "The bot can't check your permissions in this server.");
+  if (held === null) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
   const needs = op === "methods" ? entry.needs.filter(permission => !held.includes(permission)) : entry.needs;
   const words = needs.map(permission => PERMISSION_WORDS[permission] ?? permission);
   refuse(pageCall, op === "methods" ? `You need ${joinList(words)} in this server to do that.` : `Only people with ${joinList(words)} in ${who.guild.name} can use this.`);

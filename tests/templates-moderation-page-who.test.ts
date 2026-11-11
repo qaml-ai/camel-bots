@@ -27,6 +27,7 @@ const WORDS = {
   timeout: "You need Timeout Members in this server to do that.",
   manage: "You need Manage Server in this server to do that.",
   cantCheck: "The bot can't check your permissions in this server.",
+  notIn: "Only people in Guild A can use this.",
   reload: "That didn't work. Reload the page and try again.",
   caseGone: "That case is gone.",
   strikeGone: "That strike is gone.",
@@ -368,7 +369,7 @@ for (const [who, label] of [["staff", "staff without Manage Server (Dee: kick, b
 
 // ── B.6 An editor who isn't in the server ──
 
-test("an editor of the bot who isn't in the server (Eve: camel says owner, Discord says nothing): reads every part with no action offered, and every method is refused because the bot can't check her permissions, before any SQL", options, async () => {
+test("an editor of the bot who isn't in the server (Eve: camel says owner, Discord says she isn't a member): reads every part with no action offered, and every method is refused because only people in the server can use it, before any SQL", options, async () => {
   const w = await world();
   const { rig } = w;
   const as = caller(rig, "editor");
@@ -386,7 +387,7 @@ test("an editor of the bot who isn't in the server (Eve: camel says owner, Disco
   assert.deepEqual([removal.can_right, removal.can_undo, removal.can_answer, removal.can_stop], [false, false, false, false]);
 
   const before = stateOf(rig);
-  for (const [short, args] of acts(w)) gated(await as("method", short, args), WORDS.cantCheck);
+  for (const [short, args] of acts(w)) gated(await as("method", short, args), WORDS.notIn);
   assert.equal(stateOf(rig), before);
 });
 
@@ -471,16 +472,29 @@ test("from the second server, every method given the first server's ids is refus
 
 // ── B.8 Permissions the bot can't read ──
 
-test("someone camel calls a manager of server A whose permissions the bot can't read there: every method is refused because the bot can't check, before any SQL, and nothing acts", options, async () => {
+/** What the host throws for a server reached by a public link that hasn't allowed the bot to read roles (src/discord/public-consent.ts). */
+const CONSENT = "This server hasn't allowed Moderation bot to manage roles. Its link is off, so nobody can allow it there for now.";
+
+test("a manager of a server reached by a public link that hasn't allowed the bot to read roles (the permission read throws the host's words): every method is refused because the bot can't check, before any SQL, and nothing acts; a read that fails any other way is a fault", options, async () => {
   const w = await world();
   const { rig } = w;
-  const key = `${GUILD_A}:${IDS.bo}`;
-  rig.inServer.set(key, null);
+  const key = `memberPermissions:${IDS.bo}`;
   try {
+    rig.refusals.set(key, CONSENT);
     const before = stateOf(rig);
     for (const [short, args] of acts(w)) gated(await rig.pageAs("manager", "method", name(short), args), WORDS.cantCheck);
     assert.equal(stateOf(rig), before);
-  } finally { rig.inServer.delete(key); }
+
+    rig.refusals.set(key, "Discord is unavailable");
+    for (const [short, args] of acts(w)) {
+      const run = await rig.pageAs("manager", "method", name(short), args);
+      assert.equal(run.outcome.ok, false, `${short}: it went through`);
+      assert.equal(run.outcome.reason, "code", `${short}: a fault, not a no`);
+      assert.match(run.outcome.error ?? "", /Discord is unavailable/);
+      assert.deepEqual([run.sql, run.actions], [[], []], short);
+    }
+    assert.equal(stateOf(rig), before);
+  } finally { rig.refusals.delete(key); }
 });
 
 // ── B.9 What the handlers take, and what they need ──

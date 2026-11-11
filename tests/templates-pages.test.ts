@@ -26,6 +26,8 @@ const DO_BAN = /You need Ban Members in this server to do that\./;
 const DO_BOTH = /You need Manage Server and Ban Members in this server to do that\./;
 const CANT_CHECK = /The bot can't check your permissions in this server\./;
 const NOT_IN_SERVER = /Only people in Guild A can use this\./;
+/** What the host throws for a server reached by a public link that hasn't allowed the bot (src/discord/public-consent.ts). */
+const CONSENT = "This server hasn't allowed Gate bot to manage roles. Its link is off, so nobody can allow it there for now.";
 /** The one read a data handler starts with: are the module's tables there. */
 const READY = "select module, count from core_migrations";
 
@@ -134,7 +136,7 @@ test("a handler that needs Manage Server: its action runs for those who hold it 
       assert.deepEqual(read.calls, [], who);
       for (const [name, args] of [["pagedemo_add", { body: "no" }], ["pagedemo_remove", { id: 1 }]] as const) {
         const run = await rig.pageAs(who, "method", name, args, { rights: "owner" });
-        refused(run, who === "editor" ? CANT_CHECK : DO_MANAGE);
+        refused(run, who === "editor" ? NOT_IN_SERVER : DO_MANAGE);
         assert.deepEqual(asked(run), [[IDS.guildA, id]], `${who} ${name}`);
       }
     }
@@ -160,7 +162,7 @@ const GATE_WORDS: Record<Gate, RegExp> = {
 const METHOD_WORDS: Record<"server" | "preview", Record<Exclude<PagePerson, "otherServer">, Record<Gate, RegExp>>> = {
   server: {
     owner: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
-    editor: { open: NOT_IN_SERVER, manage: CANT_CHECK, bans: CANT_CHECK, staff: CANT_CHECK },
+    editor: { open: NOT_IN_SERVER, manage: NOT_IN_SERVER, bans: NOT_IN_SERVER, staff: NOT_IN_SERVER },
     manager: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BAN, staff: DO_BAN },
     staff: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_MANAGE, staff: DO_BAN },
     member: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
@@ -251,9 +253,21 @@ test("who may read and who may act, and what each check asks of Discord", option
     assert.deepEqual(became(await rig.pageAs("manager", "data", "gate_manage"), "manage"), ["runs", NONE]);
     for (const run of [await rig.pageAs("manager", "data", "gate_bans"), await rig.pageAs("owner", "method", "gate_manage"), await rig.pageAs("manager", "method", "gate_manage")]) {
       assert.equal(run.outcome.ok, false);
+      assert.equal(run.outcome.reason, "code", "a fault, not a no");
       assert.match(run.outcome.error ?? "", /Discord is unavailable/);
       assert.deepEqual(run.sql, []);
     }
+    rig.refusals.delete("memberPermissions");
+
+    // A server reached by a public link that hasn't allowed the bot to read roles: the host's read throws its own
+    // words. The read that must ask, and every action, are refused because the bot can't check; nothing runs.
+    rig.refusals.set("memberPermissions", CONSENT);
+    for (const [who, op, name] of [["manager", "data", "gate_bans"], ["owner", "method", "gate_manage"], ["manager", "method", "gate_manage"], ["manager", "method", "gate_staff"]] as const) {
+      const run = await rig.pageAs(who, op, name);
+      refused(run, CANT_CHECK);
+      assert.deepEqual(discord(run), P, `${who} ${op} ${name}`);
+    }
+    assert.deepEqual(became(await rig.pageAs("owner", "data", "gate_bans"), "bans"), ["runs", NONE], "a read camel's word settles");
     rig.refusals.delete("memberPermissions");
 
     // The builder's preview, where there is no real Discord to ask: nothing is asked of it. Reads go by rights as
@@ -281,7 +295,7 @@ test("a handler names the permission its action takes: staff who can ban may fla
     // Manage Server alone isn't Ban Members; neither is editing the bot.
     refused(await rig.pageAs("manager", "method", "pagedemo_flag", { id: 1 }), DO_BAN);
     refused(await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }), DO_BAN);
-    refused(await rig.pageAs("editor", "method", "pagedemo_flag", { id: 1 }), CANT_CHECK);
+    refused(await rig.pageAs("editor", "method", "pagedemo_flag", { id: 1 }), NOT_IN_SERVER);
     assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_flag", { id: 1 })), { flagged: 1 });
     assert.deepEqual(rig.query("select body from pagedemo_notes"), [{ body: "one (flagged) (flagged)" }]);
   } finally { rig.close(); }
@@ -357,7 +371,7 @@ test("from a second server, the first server's ids reach nothing", options, asyn
     // request), so only camel's call can open server A to her, never what her page sends.
     rig.inServer.set(`${IDS.guildA}:${FLO}`, null);
     const reach = await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 1 }, { guild: IDS.guildA });
-    refused(reach, CANT_CHECK);
+    refused(reach, NOT_IN_SERVER);
     assert.deepEqual(asked(reach), [[IDS.guildA, FLO]]);
     const read = await rig.pageAs("otherServer", "data", "pagedemo_notes", {}, { guild: IDS.guildA });
     assert.deepEqual(ok(read), { rows: [{ id: 1, author: IDS.ada, body: "A's note" }] });
@@ -387,7 +401,7 @@ test("an action is checked on every call, once per call, and a failed read of Di
     turnedAway(await rig.pageAs("manager", "data", "pagedemo_notes", {}, { rights: "member" }), /server managers only/);
     // They leave the server.
     rig.inServer.set(key, null);
-    refused(await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" }), CANT_CHECK);
+    refused(await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" }), NOT_IN_SERVER);
     // The role is given back.
     rig.inServer.set(key, ["manageServer"]);
     assert.deepEqual(ok(await rig.pageAs("manager", "method", "pagedemo_add", { body: "two" })), { id: 2 });
