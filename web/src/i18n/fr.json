@@ -3527,9 +3527,9 @@
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "L’IA gratuite s’épuise dans environ {freeTime}, puis vos {n} crédits s’épuisent aussi.",
   "That leaves about {gap} with no AI replies before free AI is back.": "Cela laisse environ {gap} sans réponses de l’IA avant le retour de l’IA gratuite.",
   "No credits left.": "Plus aucun crédit.",
-  "Your bots can have dashboards now": "Vos bots peuvent maintenant avoir un tableau de bord",
+  "Your bots can have dashboards now": "Vos bots peuvent maintenant avoir un tableau de bord",
   "Ask camel-builder for a page with stats, leaderboards and settings.": "Demandez à camel-builder une page avec des statistiques, des classements et des paramètres.",
-  "It shows up next to your test channel.": "Elle s'affiche à côté de votre salon de test.",
+  "It shows up under Dashboard, next to your test channel.": "Elle s'affiche dans l'onglet Tableau de bord, à côté de votre salon de test.",
   "Show me": "Montrez-moi",
   "Make me a leaderboard page": "Fais-moi une page de classement",
   "Done. Your leaderboard is ready.": "C'est fait. Votre classement est prêt.",
@@ -3540,5 +3540,6 @@
   "Messages": "Messages",
   "mika": "camille",
   "juniper": "léo",
-  "theo": "manon"
+  "theo": "manon",
+  "mochi": "macaron"
 }

@@ -3529,7 +3529,7 @@
   "No credits left.": "कोई क्रेडिट नहीं बचा।",
   "Your bots can have dashboards now": "अब आपके bots के डैशबोर्ड हो सकते हैं",
   "Ask camel-builder for a page with stats, leaderboards and settings.": "camel-builder से stats, leaderboard और सेटिंग वाला पेज बनवाएँ।",
-  "It shows up next to your test channel.": "यह आपके परीक्षण channel के बगल में दिखता है।",
+  "It shows up under Dashboard, next to your test channel.": "यह आपके परीक्षण channel के बगल में, डैशबोर्ड में दिखता है।",
   "Show me": "दिखाएँ",
   "Make me a leaderboard page": "मेरे लिए एक leaderboard पेज बनाओ",
   "Done. Your leaderboard is ready.": "हो गया। आपका leaderboard तैयार है।",
@@ -3540,5 +3540,6 @@
   "Messages": "संदेश",
   "mika": "aarav",
   "juniper": "priya",
-  "theo": "kabir"
+  "theo": "kabir",
+  "mochi": "laddoo"
 }

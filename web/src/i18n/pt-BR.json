@@ -3529,7 +3529,7 @@
   "No credits left.": "Você não tem mais créditos.",
   "Your bots can have dashboards now": "Seus bots agora podem ter painéis",
   "Ask camel-builder for a page with stats, leaderboards and settings.": "Peça ao camel-builder uma página com estatísticas, rankings e configurações.",
-  "It shows up next to your test channel.": "Ela aparece ao lado do seu canal de teste.",
+  "It shows up under Dashboard, next to your test channel.": "Ela aparece na aba Painel, ao lado do seu canal de teste.",
   "Show me": "Me mostre",
   "Make me a leaderboard page": "Faz uma página de ranking pra mim",
   "Done. Your leaderboard is ready.": "Feito. Seu ranking está pronto.",
@@ -3540,5 +3540,6 @@
   "Messages": "Mensagens",
   "mika": "bia",
   "juniper": "rafa",
-  "theo": "duda"
+  "theo": "duda",
+  "mochi": "pipoca"
 }
