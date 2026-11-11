@@ -4,7 +4,7 @@
 // summary, where Put one back can still undo them); urgent, safety, raid and staff cards, and long timeouts, never wait.
 // The first card makes a private #mod-alerts when no channel is set.
 import type { Button, Ctx, Embed, Row } from "camel-bots";
-import { COLORS, channelMention, escapeMarkdown, fitText, isBusy, joinList, plural, userMention, zonedParts } from "../core/index.ts";
+import { COLORS, channelMention, fitText, isBusy, joinList, plural, userMention, zonedParts } from "../core/index.ts";
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
 import { CARD, INTRO, PINGS, REPLY, RESPONSES, quoted } from "./copy.ts";
 import { countHour, hourCount, pingList, rowOf, saveRow, type Server } from "./server.ts";
@@ -311,9 +311,6 @@ async function redraw(ctx: Ctx, c: Case, change: (embed: Embed) => Embed, rows?:
   try { await ctx.discord.edit(owner.card_id, { embeds: [notes.embed], components: cardRows(notes.kind, owner, notes.link, shown) }, owner.card_channel || undefined); }
   catch (error) { console.log(`[moderation] couldn't edit card ${owner.card_id}: ${(error as Error).message}`); }
 }
-
-/** A plain staff-facing name: "Ann", escaped. */
-export const nameOf = (name: string) => escapeMarkdown(name || "someone");
 
 // ── The hourly summary ──
 

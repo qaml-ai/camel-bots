@@ -74,6 +74,11 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
 `manageServer`). From the top: four tiles (Needs a look, Removed today, Undone today, People with strikes), four tabs,
 and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
 
+Who sees what: everyone with Manage Server in the server can open it and read the flagged messages, appeals and
+notes. So can the bot's owner and its editors, in servers the bot reached without a public link. Each action also
+needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or lift a ban,
+Kick Members to kick, Timeout Members to warn, time out or lift a timeout.
+
 - **Needs a look**: the raid block (only while a raid runs), then the open flags of the last 30 days (as long as a
   message's words are kept; older ones are History's), urgent first. **People**: members with strikes, or anyone with
   a record. **Appeals**: waiting appeals. **History**: every case, with filters.
