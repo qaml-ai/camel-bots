@@ -52,20 +52,32 @@ export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] 
 /** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
 const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined || part.p?.unless !== undefined);
 
+/** A Text of the usual size and tone, not a quote, a spoiler or a title: plain words. */
+const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !isQuote(node) && !isSpoiler(node) && node.p?.title === undefined
+  && (node.p?.size === undefined || ("lit" in node.p.size && node.p.size.lit === "md")) && (node.p?.tone === undefined || ("lit" in node.p.tone && node.p.tone.lit === "default"));
+
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
  * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window, when
  * a row can show no Button) keep a place for the chevron. Which rows end on one is each row's own (`RowItem`).
  *
  * For a row that does not start with a Person: `ends`, whether its last Buttons can take a column of their own
- * (`endButtons`), so every row's Tag follows its first line's words, with that row's Buttons shown or not (index.css).
+ * (`endButtons`), so every row's Tag follows its first line's words, with that row's Buttons shown or not (index.css);
+ * and `name`, whether its first part is its name: plain words that always show, with more under them, drawn in the
+ * strong colour at 500 as a Discord list row's name is (the boards' record, `.m-case-line b`). A row of one Text is a
+ * list of lines and keeps its plain look.
  */
-export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean; ends: boolean }
+export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean; ends: boolean; name: boolean }
 export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const parts = rowParts(root);
   const acts = parts.some(part => part.t === "Button");
   const person = parts[0]?.t === "Person";
-  return { person, tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts), ends: !person && endButtons(parts).length > 0 };
+  const first = parts[0];
+  return {
+    person, tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts),
+    ends: !person && endButtons(parts).length > 0,
+    name: !person && parts.length > 1 && first !== undefined && isPlainText(first) && first.p?.when === undefined && first.p?.unless === undefined,
+  };
 }
 
 /**
@@ -100,7 +112,7 @@ export function rowLines(root: PageNode | undefined): RowLines {
 }
 
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
-export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go", shape.ends && "has-ends");
+export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go", shape.ends && "has-ends", shape.name && "has-name");
 
 /**
  * A row that opens a window (window.tsx): the whole row is the target, and its name (or first part) is a real button

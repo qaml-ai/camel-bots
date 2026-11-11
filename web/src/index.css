@@ -1785,6 +1785,10 @@
   .dash-row-first { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-width: 0; }
   .dash-row-lead { flex: 1 1 auto; min-width: 0; }
   .dash-row-tags { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 50%; }
+  /* A plain row's name (message.tsx, `has-name`): its first Text, plain words with more under them, is 500 in the
+     strong colour, as a Discord list row's name stands over its quieter lines (the boards' record, `.m-case-line b`). */
+  .dash-list.has-name > .dash-item > .dash-row > p:first-child,
+  .dash-list.has-name > .dash-item > .dash-row-body > .dash-row-first > .dash-row-lead > :is(p, .dash-open-lead):first-child { color: var(--dc-strong); font-weight: 500; }
   .dash-item.is-opens:not(.dash-msg) { flex-direction: row; align-items: center; gap: 12px; }
   .dash-item.is-opens:not(.dash-msg) > .dash-row-body { flex: 1 1 auto; }
   /* Its Buttons written last (message.tsx, `dash-row-end`): under its words, 8px down, until the row has 560px of room
