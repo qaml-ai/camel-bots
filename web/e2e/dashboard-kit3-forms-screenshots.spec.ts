@@ -148,7 +148,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await act.getByRole("combobox").click();
       await page.getByRole("option", { name: /VIP/ }).click();
       await act.getByRole("button").last().click();
-      await expect(act.locator(".dash-done")).toBeVisible();
+      await expect(page.locator(".dash-note-tip.is-done")).toBeVisible();
       await shot("23-done-row");
     });
   }

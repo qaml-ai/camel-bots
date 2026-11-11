@@ -802,11 +802,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       </div>;
     })}
     {/* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */}
-    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, place !== "row" && "dash-form-send", action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
-      <Words busy={action.busy}>{submitLabel}</Words>
-    </Button>
+    {/* In a row, the done words are a note by the button, as a row's Button has them: the row keeps its line. */}
+    <PressNote note={place === "row" && done !== null ? { words: done, done: true } : null} onClose={() => setDone(null)}>
+      <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, place !== "row" && "dash-form-send", action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+        <Words busy={action.busy}>{submitLabel}</Words>
+      </Button>
+    </PressNote>
     {refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null}
-    {done !== null ? <DoneLine words={done} className="dash-form-problem" /> : null}
+    {done !== null && place !== "row" ? <DoneLine words={done} className="dash-form-problem" /> : null}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}
   </form>;
 }

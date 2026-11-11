@@ -878,7 +878,7 @@
   }
   /* Its thin bar: 6px and round, over the last row's foot, while the table is pointed at or scrolling. Its thumb can be
      dragged. It shows only on a table that scrolls. */
-  .dash-table-bar { position: sticky; left: 0; display: none; height: 10px; margin-top: -10px; pointer-events: none; }
+  .dash-table-bar { position: sticky; left: 0; z-index: 2; display: none; height: 10px; margin-top: -10px; pointer-events: none; }
   .dash-table-wrap:is([data-more], [data-scrolled]) > .dash-table-bar { display: block; }
   .dash-table-thumb {
     position: absolute;
