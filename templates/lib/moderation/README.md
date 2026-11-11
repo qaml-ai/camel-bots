@@ -87,7 +87,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 - `moderation_cases`: `view` (open, appeals, all, member), `page` (1,000 at most), `limit`, `q`, `what`, `by`, `when`
   (all), `member` (member). `rows` (every field of every view, each `can_*` true only for staff and only when it
   applies) and `total`. Needs a look is `open`, Appeals `appeals`, History `all`, a member's record `member`. A removal
-  whose card holds others says so in its `note_line` and `undo_line`, as Undo undoes them all.
+  whose card holds others says so in its `note_line` and `undo_line`, as Undo undoes them all. A scam link's
+  `undo_line` and `accept_line` also count the member's other messages its cleanup deleted, while their words are kept.
 - `moderation_people`: `page`, `limit`, `q`, `who` (strikes, all). `rows` (`strikes next last_at cases`) and `total`.
   People tab.
 - `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, and `can_warn

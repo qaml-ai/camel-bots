@@ -390,6 +390,8 @@ export const PAGE = {
   unbannedInvite: "They're unbanned. They need an invite to join again.",
   alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,
   alsoUndone: (n: number) => `This also undoes ${n === 1 ? "the other removal" : `the other ${n} removals`} made with it.`,
+  /** A scam's cleanup: the member's other messages of its last 10 minutes, which Undo and Accept put back too. */
+  sweptBack: (n: number) => `This also puts back ${n === 1 ? "1 more message" : `${n} more messages`} of theirs that the bot deleted with the scam link.`,
   sorry: (name: string) => `${name} gets a DM that says sorry.`,
   learns: "The bot will be a little less strict about this rule.",
   nothingChanges: "Nothing else changes.",
