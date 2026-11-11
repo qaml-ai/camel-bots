@@ -516,6 +516,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/servers/{guildId}/bots/{botId}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find people in the server through the bot's Discord app. At most 25. Rights and failures as for channels */
+        get: operations["getApiServersBy_guildIdBotsBy_botIdMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/servers/{guildId}/bots/{botId}/settings": {
         parameters: {
             query?: never;
@@ -945,7 +962,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Page method with fresh authorization and transactional call-id dedupe */
+        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick */
         post: operations["postApiBotsBy_idPagesCall"];
         delete?: never;
         options?: never;
@@ -995,7 +1012,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only */
+        /** The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner, Alex and Sam. Owner only */
         get: operations["getApiBotsBy_idConfigPreviewtargets"];
         put?: never;
         post?: never;
@@ -3874,9 +3891,19 @@ export interface components {
         ConfigRoles: {
             roles: components["schemas"]["ConfigRole"][];
         };
+        ConfigMember: {
+            id: string;
+            name: string;
+            username: string;
+            avatar: string | null;
+        };
+        ConfigMembers: {
+            members: components["schemas"]["ConfigMember"][];
+        };
         ConfigTargets: {
             channels: components["schemas"]["ConfigChannel"][];
             roles: components["schemas"]["ConfigRole"][];
+            members: components["schemas"]["ConfigMember"][];
         };
         BotSecret: {
             hosts: string[] | null;
@@ -4499,6 +4526,21 @@ export interface components {
             /** @enum {boolean} */
             ok: true;
             value: unknown;
+            /** @description Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null. */
+            mentions?: {
+                users?: {
+                    [key: string]: string;
+                };
+                roles?: {
+                    [key: string]: {
+                        name: string;
+                        color: number;
+                    };
+                };
+                channels?: {
+                    [key: string]: string | null;
+                };
+            };
         } | {
             /** @enum {boolean} */
             ok: false;
@@ -5535,6 +5577,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConfigRoles"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiServersBy_guildIdBotsBy_botIdMembers: {
+        parameters: {
+            query?: {
+                /** @description Name to find. Required. 1 to 100 characters. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                guildId: string;
+                botId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigMembers"];
                 };
             };
             /** @description An error */
@@ -6662,7 +6739,7 @@ export interface operations {
                 preview?: string;
                 /** @description With preview=true: owner (the default), admin or member, as on the list */
                 as?: string;
-                /** @description The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab */
+                /** @description The kit the asking tab draws (3). A tab from before kits (kit 1 or none) gets a Text line asking to reload when the page needs a newer kit. Tabs on kit 2 or later draw their own line */
                 kit?: string;
             };
             header?: never;

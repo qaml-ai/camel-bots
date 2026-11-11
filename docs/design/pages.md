@@ -812,6 +812,14 @@ are answered with what to write instead. Every problem has a `code` and the `par
 refused check or save records them as an ops event, without the message, the source or any value. That count is how we
 learn what builders reach for next.
 
+The events are `ops_events` rows of kind `page_refused` (subject: the bot), kept 14 days, at most 60 a minute. Read
+them with:
+
+```sql
+select detail->>'code' as code, detail->>'part' as part, count(*) from ops_events
+where kind = 'page_refused' and at >= now() - interval '14 days' group by 1, 2 order by count(*) desc;
+```
+
 ### Tabs from before kits
 
 A tab from before kits (no `kit` in its requests) still gets the server's "Reload this tab" line on a newer page. A

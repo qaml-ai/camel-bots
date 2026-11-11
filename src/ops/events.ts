@@ -20,6 +20,8 @@ export type OpsEventKind =
   | "signin_held"
   // Who set a bot's per-server profile, and which fields (moderation's trail; never the text or images).
   | "bot_profile_set"
+  // A page refused at check or save. Only its refusal code, component and optional prop, never its source or words.
+  | "page_refused"
   // A bot's "Made with camelAI" line switched on or off by its owner (paid credits: src/app/made-with-off.ts): who, and which.
   | "bot_made_with_set"
   // The create flow's step a user with no bots yet reached (src/shared/create-flow-steps.ts): where sign-ups stop.
@@ -84,8 +86,8 @@ export type OpsEventKind =
   | "discord_invalid_requests";
 
 /**
- * Every kind's events a minute on a node. Twice what the kinds with a limit of their own (KIND_PER_MINUTE) can take
- * together, so a flood of those still leaves room for a 5xx, a smoke test's result or a gateway's trouble.
+ * Every kind's events a minute on a node. The kinds with their own limits (KIND_PER_MINUTE) together leave room
+ * for a 5xx, a smoke test's result or a gateway's trouble.
  */
 export const PER_MINUTE = 300;
 export const OPS_EVENTS_RETENTION_DAYS = 14;
@@ -120,6 +122,7 @@ export const PAYWALL_PER_MINUTE = 10;
 const KIND_PER_MINUTE: Partial<Record<OpsEventKind, number>> = {
   signin_failed: SIGNIN_FAILED_PER_MINUTE, create_flow_step: CREATE_FLOW_STEP_PER_MINUTE, app_error: APP_ERROR_PER_MINUTE,
   mcp_consent: MCP_CONSENT_PER_MINUTE,
+  page_refused: 60, // A builder looping on checks must leave room for other kinds.
   paywall_shown: PAYWALL_PER_MINUTE, paywall_buy: PAYWALL_PER_MINUTE, paywall_invite: PAYWALL_PER_MINUTE,
 };
 const kindCount = new Map<OpsEventKind, number>();
