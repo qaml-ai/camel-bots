@@ -161,7 +161,7 @@ export default (
           </Section>
           <Section title="Record">
             <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "note" }} label="Add a note"
-              confirm="Only staff see notes.">
+              confirm="They aren't told about notes.">
               <Field name="note" label="Note" type="text" multiline max={500} required />
             </Button>
             <List of={bot.data("moderation_cases", { view: "member", member: row.user_id }).rows} paged limit={10}

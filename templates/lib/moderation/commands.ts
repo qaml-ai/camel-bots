@@ -279,7 +279,7 @@ export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor
   return { ok: true, text: "", left };
 }
 
-/** Add a note to a member's record (History's form): only staff see notes. An empty one is refused without words. */
+/** Add a note to a member's record (History's form): the member isn't told. An empty one is refused without words. */
 export async function addNote(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, note: string): Promise<Result> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;

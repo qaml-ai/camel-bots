@@ -361,6 +361,18 @@ test("the overview in a raid: every raid field; Ban 3 accounts? for three spam a
   }
 });
 
+test("Add a note says what is true for everyone who can open the page: the member isn't told (the bot's owner and editors read notes here too, so not \"Only staff see notes.\")", options, async () => {
+  const { page } = await compiled();
+  const note = [...nodes(page.root)].find(node => node.t === "Button" && lit(node.p?.label) === "Add a note")!;
+  assert.equal(lit(note.p?.confirm), "They aren't told about notes.");
+  // And it is so: a note sends nothing (templates-moderation-page-acts.test.ts, Add a note on the page).
+  const rig = await rigWith();
+  opened.push(rig);
+  const run = await rig.pageAs("owner", "method", "moderation_act", { member: IDS.cy, what: "note", note: "Seen in another server" });
+  assert.equal(run.outcome.ok, true, run.outcome.error);
+  assert.deepEqual(run.calls.filter(call => ["dm", "send", "edit"].includes(call.method)), []);
+});
+
 test("the page's Ban the spam accounts sends the count its window shows, beside the raid it is for (security round one, ruling 6)", options, async () => {
   const { page } = await compiled();
   const ban = [...nodes(page.root)].find(node => node.t === "Button" && lit(node.p?.label) === "Ban the spam accounts")!;
