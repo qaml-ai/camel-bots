@@ -217,14 +217,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 161 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 162 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 71, Button: 24, Section: 23, Field: 13, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 161);
+  assert.deepEqual(parts, { Text: 72, Button: 24, Section: 23, Field: 13, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 162);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -239,7 +239,7 @@ test("the compiled page: 161 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 161, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 162, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {
@@ -610,25 +610,25 @@ test("Accept on a ban's appeal is its own flag: a manager without Ban Members or
   assert.deepEqual(undo.calls.filter(call => call.method === "timeout"), []);
 });
 
-test("History: every case of the server, newest first, each with its headline, what happened, by whom, and a tag for undone, appealed and kept; a name missing from a case is the member's newest, else Member", options, async () => {
+test("History: every case of the server, newest first, each with its headline, what happened (the action alone, in the board's words), by whom, and a tag for undone, appealed and kept; a name missing from a case is the member's newest, else Member", options, async () => {
   const { rig } = await board();
   const words: Array<[id: number, name: string, headline: string, what: string, by: string, tag?: [string, string]]> = [
     [17, "Fay", "Banned by @Ada", "Banned for 1 week", "by @Ada"],
     [16, "Bo", "Banned by @Ada", "Banned", "by @Ada", ["Appealed", "warning"]],
     [15, "Cy", "Timed out by @Ada", "Timed out for 1 hour", "by @Ada", ["Appealed", "warning"]],
-    [14, "Kim", "Removed by the bot", "Removed for Protect minors", "by the bot"],
-    [13, "Sam", "Flagged by the bot", "Flagged for Check on people at risk", "by the bot"],
-    [12, "Cy", "Flagged by the bot", "Unsure about Be respectful", "by the bot"],
-    [11, "Bo", "Removed by the bot", "Removed for Be respectful", "by the bot"],
-    [10, "Bo", "Removed by the bot", "Removed for No blocked words", "by the bot", ["Undone", "default"]],
-    [9, "Cy", "Note from @Ada", "Note from @Ada", "by @Ada"],
-    [8, "Fay", "Removed by the bot", "Removed for No invites to other servers", "by the bot", ["Kept", "default"]],
+    [14, "Kim", "Removed by the bot", "Removed and timed out", "by the bot"],
+    [13, "Sam", "Flagged by the bot", "Check on them", "by the bot"],
+    [12, "Cy", "Flagged by the bot", "Unsure", "by the bot"],
+    [11, "Bo", "Removed by the bot", "Removed and timed out", "by the bot"],
+    [10, "Bo", "Removed by the bot", "Removed", "by the bot", ["Undone", "default"]],
+    [9, "Cy", "Note from @Ada", "Note", "by @Ada"],
+    [8, "Fay", "Removed by the bot", "Removed", "by the bot", ["Kept", "default"]],
     [7, "Member", "Banned in Discord by a moderator", "Banned in Discord", "by a moderator"],
     [6, "Eli", "Kicked in Discord by a moderator", "Kicked in Discord", "by a moderator"],
     [5, "Eli", "Strike removed by @Ada", "Strike removed", "by @Ada"],
-    [4, "Eli", "Removed by the bot", "Removed for No blocked words", "by the bot"],
-    [3, "Eli", "Removed by the bot", "Removed for No blocked words", "by the bot"],
-    [2, "Bo", "Removed by the bot", "Removed for No blocked words", "by the bot", ["Appealed", "warning"]],
+    [4, "Eli", "Removed by the bot", "Removed", "by the bot"],
+    [3, "Eli", "Removed by the bot", "Removed", "by the bot"],
+    [2, "Bo", "Removed by the bot", "Removed", "by the bot", ["Appealed", "warning"]],
     [1, "Cy", "Strike from @Ada", "Warned", "by @Ada"],
   ];
   const answer = await read(rig, "cases", { view: "all", limit: 50 });
@@ -638,29 +638,29 @@ test("History: every case of the server, newest first, each with its headline, w
   }) });
 });
 
-test("a member's record: their cases newest first, with the reason (staff's words, a note's, or the bot's rule), and Remove strike with its line only on a strike that still counts", options, async () => {
+test("a member's record: their cases newest first, each with what happened in the board's words and its rule (a case by the bot) or reason (staff's words, a note's) once, and Remove strike with its line only on a strike that still counts", options, async () => {
   const { rig } = await board();
   const record = async (member: string) => read(rig, "cases", { view: "member", member, limit: 25 });
   const row = (id: number, what: string, by: string, more: Answer = {}) => ({ id, case_id: id, at: stored(rig, id).at, what, by, case_line: `Case ${id}`, counts: false, ...more });
   const appealed = { tag: "Appealed", tone: "warning" };
   assert.deepEqual(await record(IDS.cy), { total: 4, rows: [
     row(15, "Timed out for 1 hour", "by @Ada", { ...appealed, reason: "Too loud" }),
-    row(12, "Unsure about Be respectful", "by the bot", { reason: "Be respectful" }),
-    row(9, "Note from @Ada", "by @Ada", { reason: "Watch the links" }),
+    row(12, "Unsure", "by the bot", { rule: "Be respectful" }),
+    row(9, "Note", "by @Ada", { reason: "Watch the links" }),
     row(1, "Warned", "by @Ada", { reason: "Spamming links", counts: true, unstrike_line: "Their next strike sets off nothing." }),
   ] });
   const after = `Their next strike becomes a 1${NBSP}day timeout.`;
   assert.deepEqual(await record(IDS.bo), { total: 4, rows: [
     row(16, "Banned", "by @Ada", { ...appealed, reason: "Raiding" }),
-    row(11, "Removed for Be respectful", "by the bot", { reason: "Be respectful", counts: true, unstrike_line: after }),
-    row(10, "Removed for No blocked words", "by the bot", { tag: "Undone", tone: "default", reason: "No blocked words" }),
-    row(2, "Removed for No blocked words", "by the bot", { ...appealed, reason: "No blocked words", counts: true, unstrike_line: after }),
+    row(11, "Removed and timed out", "by the bot", { rule: "Be respectful", counts: true, unstrike_line: after }),
+    row(10, "Removed", "by the bot", { tag: "Undone", tone: "default", rule: "No blocked words" }),
+    row(2, "Removed", "by the bot", { ...appealed, rule: "No blocked words", counts: true, unstrike_line: after }),
   ] });
   assert.deepEqual(await record(ELI), { total: 4, rows: [
     row(6, "Kicked in Discord", "by a moderator"),
     row(5, "Strike removed", "by @Ada", { reason: "From case 3." }),
-    row(4, "Removed for No blocked words", "by the bot", { reason: "No blocked words", counts: true, unstrike_line: "Their next strike sets off nothing." }),
-    row(3, "Removed for No blocked words", "by the bot", { reason: "No blocked words" }),
+    row(4, "Removed", "by the bot", { rule: "No blocked words", counts: true, unstrike_line: "Their next strike sets off nothing." }),
+    row(3, "Removed", "by the bot", { rule: "No blocked words" }),
   ] });
 });
 

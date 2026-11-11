@@ -170,6 +170,7 @@ export default (
                 <Section>
                   <Text>{row.what}</Text>
                   <Tag text={row.tag} tone={row.tone} when={row.tag} />
+                  <Text size="sm" tone="muted" when={row.rule}>{row.rule}</Text>
                   <Text tone="muted" when={row.reason}>{row.reason}</Text>
                   <Text size="sm" tone="muted">{row.by}</Text>
                   <Text size="sm" tone="muted">{row.case_line}</Text>

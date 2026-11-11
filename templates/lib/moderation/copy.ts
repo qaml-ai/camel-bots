@@ -354,14 +354,12 @@ export const PAGE = {
   by: (who: string) => `by ${who}`,
   withName: (words: string, who: string) => `${words} ${who}`,
   withLength: (words: string, length: string) => `${words} for ${length}`,
-  removedFor: (rule: string) => `Removed for ${rule}`,
-  unsureAbout: (rule: string) => `Unsure about ${rule}`,
-  flaggedFor: (rule: string) => `Flagged for ${rule}`,
-  noteFrom: (who: string) => `Note from ${who}`,
+  /** The bot's removal that timed them out too, as its card's title says it. */
+  removedTimedOut: "Removed and timed out",
   removedByBot: "Removed by the bot", flaggedByBot: "Flagged by the bot",
   staffAction: "A staff action", staffActionBy: "A staff action by",
   what: {
-    warn: "Warned", timeout: "Timed out", untimeout: "Timeout lifted", kick: "Kicked", ban: "Banned", unban: "Unbanned",
+    warn: "Warned", note: "Note", timeout: "Timed out", untimeout: "Timeout lifted", kick: "Kicked", ban: "Banned", unban: "Unbanned",
     purge: "Messages purged", unstrike: "Strike removed", allowappeals: "Appeals allowed again",
     "discord-ban": "Banned in Discord", "discord-kick": "Kicked in Discord",
     "discord-timeout": "Timed out in Discord", "discord-unban": "Unbanned in Discord",

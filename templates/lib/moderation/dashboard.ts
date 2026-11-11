@@ -62,16 +62,16 @@ function unstrikeLine(steps: readonly Step[], strikes: number, removed: number):
   return PAGE.unstrike(step ? stepWords(step) : "");
 }
 
-function caseWords(c: Case, rule: string, length: string): { what: string; headline: string; by: string; case_line: string } {
+/** What happened, in the board's words: the action alone ("Removed and timed out", "Warned"); the rule is its own part. */
+function caseWords(c: Case, length: string): { what: string; headline: string; by: string; case_line: string } {
   const who = c.by_name ? PAGE.staffName(bare(c.by_name)) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
   let what: string, headline: string;
-  if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [PAGE.removedFor(rule), PAGE.removedByBot];
-  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.unsureAbout(rule) : PAGE.flaggedFor(rule), PAGE.flaggedByBot];
+  if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [c.timed_out_until ? PAGE.removedTimedOut : PAGE.tag.removed, PAGE.removedByBot];
+  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.tag.unsure : PAGE.tag.checkOn, PAGE.flaggedByBot];
   else {
     what = PAGE.what[c.kind] ?? PAGE.staffAction;
     if (c.kind === "timeout" && c.timed_out_until) what = PAGE.withLength(what, lengthWords(Math.round((c.timed_out_until - c.at) / MINUTE) * MINUTE));
     else if (c.kind === "ban" && length) what = PAGE.withLength(what, length);
-    else if (c.kind === "note") what = PAGE.noteFrom(who);
     headline = PAGE.withName(PAGE.headline[c.kind] ?? PAGE.staffActionBy, who);
   }
   return { what, headline, by: PAGE.by(who), case_line: PAGE.caseLine(c.case_id) };
@@ -481,7 +481,7 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
     const appeal = appealOf(c)!, name = view.name(c), ticket = inTicket(appeal);
     const can_answer = !ticket && await view.viewer.staff();
     rows.push({
-      ...identity(c, view), headline: caseWords(c, ruleName(view.server, c), fieldOf(c, "Length")).headline,
+      ...identity(c, view), headline: caseWords(c, fieldOf(c, "Length")).headline,
       case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: PAGE.short[c.kind] ?? PAGE.tag.removed,
       ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: c.user_id !== view.who.user.id && await mayAccept(c, can_answer, view.viewer, standing),
       ...(can_answer ? appealLines(c, name, appeal, view.now, standing, swept([c])) : {}),
@@ -497,10 +497,11 @@ async function recordRows(cases: Case[], view: View): Promise<Row[]> {
   const active = staff ? await activeStrikes(ctx, who.guild.id, cases[0]!.user_id, settings.strikesLast, now) : 0;
   const steps = parseSteps(settings.steps).steps;
   return cases.map(c => {
-    const rule = ruleName(view.server, c), words = caseWords(c, rule, fieldOf(c, "Length"));
-    const reason = c.by_id || c.kind === "note" ? reasonOf(c) : rule, counted = staff && c.user_id !== who.user.id && counts(c, settings, now);
+    // The bot's rule as its own small part (the board's "Removed and timed out · No scam links"), staff's reason as theirs.
+    const words = caseWords(c, fieldOf(c, "Length")), rule = !c.by_id && c.kind !== "note" ? ruleName(view.server, c) : "";
+    const reason = c.by_id || c.kind === "note" ? reasonOf(c) : "", counted = staff && c.user_id !== who.user.id && counts(c, settings, now);
     return { id: c.case_id, case_id: c.case_id, at: c.at, what: words.what, by: words.by, case_line: words.case_line,
-      ...statusTag(c), ...(reason ? { reason: cut(cleanText(reason), 500) } : {}), counts: counted,
+      ...statusTag(c), ...(rule ? { rule: cut(cleanText(rule), 500) } : {}), ...(reason ? { reason: cut(cleanText(reason), 500) } : {}), counts: counted,
       ...(counted ? { unstrike_line: unstrikeLine(steps, active, c.strikes) } : {}) };
   });
 }
@@ -541,7 +542,7 @@ async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
     name: query.view === "member" ? c => bare(c.user_name) || "Member" : await namesOf(ctx, who.guild.id, found), channel: channelsOf(ctx, who.guild.id) };
   const rows = query.view === "open" ? await openRows(found, view) : query.view === "appeals" ? await appealRows(found, view)
     : query.view === "member" ? await recordRows(found, view)
-      : found.map(c => ({ ...identity(c, view), ...caseWords(c, ruleName(server, c), fieldOf(c, "Length")), ...statusTag(c) }));
+      : found.map(c => ({ ...identity(c, view), ...caseWords(c, fieldOf(c, "Length")), ...statusTag(c) }));
   return { rows, total };
 }
 
