@@ -592,6 +592,17 @@ test("data arguments a page could never send: camel's schema turns some away, th
       // Security round one, ruling 16: a member id is 15 to 21 digits (a shorter one made the host's read throw).
       ["person", { member: "123" }], ["person", { member: "1".repeat(14) }], ["cases", { view: "member", member: "12345" }],
     ] as Array<[string, Args]>) said(await as("data", short, args), WORDS.reload);
+    // Security round two, ruling 28: 20 digits past 2^64 is no Discord id. Discord answers one with a 400, which the
+    // host throws (as here): the handler refuses it first, and asks Discord nothing.
+    for (const big of ["99999999999999999999", "18446744073709551616"]) {
+      rig.refusals.set(`fetchMember:${big}`, "Discord refused it: 400 (50035) Invalid Form Body");
+      for (const [short, args] of [["person", { member: big }], ["cases", { view: "member", member: big }]] as Array<[string, Args]>) {
+        const run = await as("data", short, args);
+        said(run, WORDS.reload);
+        assert.deepEqual(touches(run, [big]), [], `${short}: Discord was asked about ${big}`);
+      }
+    }
+    assert.equal(typeof answered(await as("data", "person", { member: "18446744073709551615" })).strikes, "number", "the biggest id there is");
     assert.deepEqual(answered(await as("data", "cases", { view: "all", page: 1_000 })), { rows: [], total: 150 }, "the last page there can be");
     for (const id of [9999, Number.MAX_SAFE_INTEGER]) said(await as("data", "case", { case: id }), WORDS.caseGone);
 
@@ -650,6 +661,9 @@ test("method arguments a page could never send: camel's schema turns some away, 
       ["act", { member: first, what: "ban", length: "1h" }], ["act", { member: first, what: "ban", length: "28d" }],
       ["allow_appeals", { member: "abc" }], ["allow_appeals", { member: "-1" }], ["allow_appeals", { member: "" }],
       ["act", { member: "123", what: "kick" }], ["act", { member: "1".repeat(14), what: "note", note: "x" }], ["allow_appeals", { member: "12345" }],
+      // Security round two, ruling 28: past 2^64, no Discord id (the host would throw Discord's 400 for it).
+      ["act", { member: "99999999999999999999", what: "kick" }], ["act", { member: "18446744073709551616", what: "warn", reason: "x" }],
+      ["act", { member: "99999999999999999999", what: "note", note: "x" }], ["allow_appeals", { member: "18446744073709551616" }],
       ["raid", { raid: "abc", what: "end" }], ["raid", { raid: "1.0", what: "ban" }], ["raid", { raid: "", what: "not" }], ["raid", { raid: "-1", what: "end" }], ["raid", { raid: "0x1", what: "end" }],
     ] as Array<[string, Args]>) said(await as("method", short, args), WORDS.reload);
     assert.equal(stateOf(rig), before, "nothing was kept");

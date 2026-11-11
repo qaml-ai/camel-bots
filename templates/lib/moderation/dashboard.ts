@@ -192,9 +192,12 @@ function textArg(value: unknown, who: PageCaller): string {
   return value;
 }
 
-/** A member's Discord id: 15 to 21 digits, as the host takes one (a shorter one would make its read throw). */
+/**
+ * A member's Discord id: 15 to 21 digits, as the host takes one (a shorter one would make its read throw), and a 64-bit
+ * number, as every Discord id is (Discord answers a bigger one with an error, which the host throws).
+ */
 function memberArg(value: unknown, who: PageCaller): string {
-  if (typeof value !== "string" || !/^\d{15,21}$/.test(value)) who.refuse(PAGE.reload);
+  if (typeof value !== "string" || !/^\d{15,21}$/.test(value) || BigInt(value) >= 2n ** 64n) who.refuse(PAGE.reload);
   return value;
 }
 
