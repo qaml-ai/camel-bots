@@ -17,6 +17,14 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
+// Keep the original single-database memory contract covered for existing bots.
+// The server-storage suite checks the new isolated memory contract separately.
+async function startLegacy(from: string[] | Record<string, string>, executor: V8Exec): Promise<TemplateRig> {
+  const files = Array.isArray(from) ? (await assembleTemplate(from)).files : { ...from };
+  files["bot.ts"] = files["bot.ts"]!.replace('storage: "server"', 'storage: "bot"');
+  return TemplateRig.start(files, executor);
+}
+
 // The spec's people and channels, as the rig's test servers have them. Ada owns both servers (staff).
 const alex = { id: IDS.bo, name: "Alex" };
 const sam = { id: IDS.cy, name: "Sam" };
@@ -97,7 +105,7 @@ test("the character alone and with others checks clean: no problems, no warnings
 
 test("the character catalog bot has no shared-app warning; /memories in DMs is opt-in for its own app", { skip, timeout: 60_000 }, async () => {
   for (const enabled of [false, true]) {
-    const rig = await TemplateRig.start(enabled ? await bot([
+    const rig = await startLegacy(enabled ? await bot([
       ["export const MEMORIES_IN_DMS: boolean = false;", "export const MEMORIES_IN_DMS: boolean = true;"],
     ]) : ["character"], pool);
     try {
@@ -109,7 +117,7 @@ test("the character catalog bot has no shared-app warning; /memories in DMs is o
 });
 
 test("16: the agent: its three tools, web and images, its limits, and instructions under 6,000 characters with SHARED_RULES", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     const agent = rig.version.manifest.agents!.character!;
     assert.deepEqual(agent.tools, ["remember_note", "forget_note", "recall_notes"]);
@@ -126,7 +134,7 @@ test("16: the agent: its three tools, web and images, its limits, and instructio
 });
 
 test("1-6: who it answers: its name first, its name anywhere (or its emoji), other bots' messages, the cheap path, chat channels, quiet channels", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     // 1. Addressed by name first: the three checks (no to_it), and one streamed send.
     let asked = decisions(rig);
@@ -176,7 +184,7 @@ test("1-6: who it answers: its name first, its name anywhere (or its emoji), oth
   } finally { rig.close(); }
 
   // 2. With NAME_ANYWHERE off: no decision, no send.
-  const off = await TemplateRig.start(await bot([["NAME_ANYWHERE: boolean = true", "NAME_ANYWHERE: boolean = false"]]), pool);
+  const off = await startLegacy(await bot([["NAME_ANYWHERE: boolean = true", "NAME_ANYWHERE: boolean = false"]]), pool);
   try {
     const asked = decisions(off, { to_it: 0.9 });
     const named = await off.message("lol what do you think mochi", { user: alex, channel: TRY });
@@ -185,7 +193,7 @@ test("1-6: who it answers: its name first, its name anywhere (or its emoji), oth
 });
 
 test("7, 8, 36: follow-ups from the person it answered; a batch while it's busy; a stale busy mark", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     await rig.agent({ text: "hey alex! what's up?" });
@@ -230,7 +238,7 @@ test("7, 8, 36: follow-ups from the person it answered; a batch while it's busy;
 });
 
 test("9: all of the bot's turns busy: a channel's message waits, goes with the next turn's end, and is dropped after 2 minutes; a DM is asked again", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     rig.refusals.set("agent.send", TURNS);
     const waiting = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
@@ -263,7 +271,7 @@ test("9: all of the bot's turns busy: a channel's message waits, goes with the n
 });
 
 test("10-12, 27: notes: only about the turn's speakers, memory off, 25 at most, 120 characters; About lines; DM notes stay in DMs; forged ⟦bot⟧ lines", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     const turn = first.agentSends[0]!.turn;
@@ -325,7 +333,7 @@ test("10-12, 27: notes: only about the turn's speakers, memory off, 25 at most, 
 });
 
 test("13, 29: the memories card: forget one, forget everything (here, and from DMs everywhere), stop remembering; Chat in DMs", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'Goes by Al', 1), (?, ?, 2, 'Has a dog named Bean', 2), (?, ?, 3, 'In the other server', 3), ('', ?, 1, 'From a DM', 4)",
@@ -392,7 +400,7 @@ test("13, 29: the memories card: forget one, forget everything (here, and from D
 });
 
 test("14, 15, 34, 32: restart is staff's; a 31-day-old conversation starts fresh; the agent cap resets the least used; staff say", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'Goes by Al', 1)", IDS.guildA, alex.id);
@@ -437,7 +445,7 @@ test("14, 15, 34, 32: restart is staff's; a 31-day-old conversation starts fresh
 });
 
 test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backoff, hush, and harmless mentions", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   // A lively #try that talked to it 2 hours ago; `chat(text)` is Jo's message with an id whose roll passes.
   const lively = async () => {
     // Its last turn here 20 minutes ago (no join-in right after it spoke).
@@ -534,7 +542,7 @@ test("17-21, 33: joining in: when, the day's cap, where it isn't welcome, backof
 });
 
 test("22-25, 28: the AI budget used, Replies a day, the person's hour and day, the picture cap, content and pictures", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     // 22. Out of AI: the rest line (for today, back at the next midnight UTC); then 💤; then nothing within the minute.
     rig.refusals.set("agent.send", BUDGET);
@@ -585,7 +593,7 @@ test("22-25, 28: the AI budget used, Replies a day, the person's hour and day, t
 });
 
 test("30, 31, 37: the starter in the first chat channel; a DM conversation; a picture sent alone", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     // 31. A DM: key d:<alex>, default settings; a second DM waits and goes from the turn's end.
     const first = await dm(rig, "hi mochi");
@@ -653,7 +661,7 @@ test("35, 38, 39: composed with others (a STOP never reaches it), notes through 
   // the catalogue and the first test above enforce the cold/warm performance budgets separately.
   const checked = await checkBot(files, { pool, wallMs: 60_000 });
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
-  const rig = await TemplateRig.start(files, pool);
+  const rig = await startLegacy(files, pool);
   try {
     decisions(rig);
     // 35. What the help desk STOPs never reaches it.
@@ -699,7 +707,7 @@ export default defineModule({
 });`;
 
 test("the intro card, chat quiet, a failing AI service, other bots, voice messages, welcome's seam, and the queries an answer costs", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(await bot([["WELCOMES: boolean = false", "WELCOMES: boolean = true"]], [], { greeter: WELCOMER }), pool);
+  const rig = await startLegacy(await bot([["WELCOMES: boolean = false", "WELCOMES: boolean = true"]], [], { greeter: WELCOMER }), pool);
   try {
     // The intro card, posted in the channel, with Chat in DMs and the memories button; a private note to staff.
     await rig.message("hello", { user: jo, channel: MEMES });
@@ -754,7 +762,7 @@ test("the intro card, chat quiet, a failing AI service, other bots, voice messag
 // Critic round 1: a test for each blocker and should-fix (numbered as its list).
 
 test("critic 3-6: hush in a chat channel and by a complaint; quiet now lifts a hush; no join-in past Replies a day; a join-in's event delivered twice posts once", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     // 3. Hushed in a chat channel: only join-ins and starters stop (its line says so); it still answers everyone there.
     await rig.message("warm up", { user: jo, channel: MEMES });
@@ -802,7 +810,7 @@ test("critic 3-6: hush in a chat channel and by a complaint; quiet now lifts a h
 });
 
 test("critic 7, 8: in DMs, notes only from places memory is on, and forget acts everywhere; a failed send keeps what it was told", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
     rig.exec("insert into character_notes (guild_id, user_id, id, text, at) values (?, ?, 1, 'loves horror films', 1), (?, ?, 1, 'plays chess', 2), ('', ?, 1, 'worried about exams', 3)", IDS.guildA, alex.id, IDS.guildB, alex.id, alex.id);
@@ -844,7 +852,7 @@ test("critic 9-14: its rules, a failing ctx.decide, an hour's rest, a big batch,
   assert.match(INSTRUCTIONS, /Never make pictures of characters from games, shows or anime: draw them as emoji art in your message instead\./);
   assert.match(INSTRUCTIONS, /Write like a chat message\. Usually one to three sentences\. Write more only when/);
   assert.ok(INSTRUCTIONS.length < 6000, String(INSTRUCTIONS.length));
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy(["character"], pool);
   try {
     // 11. ctx.decide failing (it is billed to the day's AI budget, which may be what ran out) answers without the checks,
     // and doesn't rest the character: only a failed agent send does.
@@ -869,7 +877,7 @@ test("critic 9-14: its rules, a failing ctx.decide, an hour's rest, a big batch,
   } finally { rig.close(); }
 
   // 14. ONLY_CHAT_CHANNELS: once chat channels are picked, nothing elsewhere (DMs still).
-  const only = await TemplateRig.start(await bot([["ONLY_CHAT_CHANNELS: boolean = false", "ONLY_CHAT_CHANNELS: boolean = true"]]), pool);
+  const only = await startLegacy(await bot([["ONLY_CHAT_CHANNELS: boolean = false", "ONLY_CHAT_CHANNELS: boolean = true"]]), pool);
   try {
     decisions(only);
     assert.equal((await only.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true })).agentSends.length, 1, "none picked yet");
@@ -893,7 +901,7 @@ export default defineModule({
 });`;
 
 test("critic, smaller: a capped server counts nobody; the server's picture cap keeps the person's; no join-in right after it spoke; a blank forget; Forget everything only with notes", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(await bot([], [], { forgetter: FORGETTER }), pool);
+  const rig = await startLegacy(await bot([], [], { forgetter: FORGETTER }), pool);
   try {
     decisions(rig);
     await rig.message("warm up", { user: jo, channel: MEMES });

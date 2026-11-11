@@ -47,7 +47,7 @@ const HELP_COMMAND: Command = { name: "help", description: "What this bot can do
 /** The one manifest schedule behind every module's `sweep`: hourly. A sweep cut short goes on from a core timer. */
 const SWEEP = { name: "core:sweep", every: "17 * * * *" } as const;
 const SWEEP_REST = "sweep";
-const SERVER_SWEEP = "server-sweep";
+const SERVER_SWEEP = "core:server-sweep";
 /** A busy timer (Discord or camel said wait) runs again this much later. */
 const BUSY_RETRY_MS = 30_000;
 /** A timer whose handler throws runs again (30 s, 1, 2, 4 minutes later), this many runs in all, then shows a problem. */
@@ -89,7 +89,7 @@ export function compose(modules: readonly AnyModule[], options: { storage?: "ser
   const flat = flatNames(modules);
   const all: readonly AnyModule[] = [coreModule(modules, flat), ...modules];
   const routes = commandRoutes(all, flat);
-  return { manifest: { ...mergeManifests(all, routes), ...options }, handlers: handlersFor(all, routes, options.storage === "server"), tools: toolsFor(all, options.storage === "server"), ui: uiFor(all) };
+  return { manifest: { ...mergeManifests(all, routes), ...options, ...(options.storage === "server" ? { sharedMigrations: ["create table if not exists core_migrations (module text primary key not null, count integer not null, checksum text not null)"] } : {}) }, handlers: handlersFor(all, routes, options.storage === "server"), tools: toolsFor(all, options.storage === "server"), ui: uiFor(all, options.storage === "server") };
 }
 
 function checkIds(modules: readonly AnyModule[]) {
@@ -231,7 +231,7 @@ async function begin(all: readonly AnyModule[], ctx: Ctx, event: unknown, server
   if (serverStorage && guild && all.some(module => module.sweep)) {
     const [armed] = await scope.ctx.sql.query("select value from core_state where name = 'server_sweep'");
     if (!armed) {
-      await setTimer(scope, "core", { guild, kind: SERVER_SWEEP, key: "hourly", when: 3_600_000 });
+      await scope.ctx.schedule.at(SERVER_SWEEP, 3_600_000);
       await scope.ctx.sql.exec("insert into core_state (name, value) values ('server_sweep', '1')");
     }
   }
@@ -328,7 +328,8 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>, serv
       await runTimers(scope, event, (module, timer) => runTimer(scope, module, timer));
       return;
     }
-    if (event.name === SWEEP.name) {
+    if (event.name === SWEEP.name || event.name === SERVER_SWEEP) {
+      if (event.name === SERVER_SWEEP) await ctx.schedule.at(SERVER_SWEEP, 3_600_000);
       await runSweep(scope, all.filter(module => module.sweep).map(module => module.id), await firstSweepToday(scope));
       return;
     }
@@ -394,11 +395,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>, serv
 /** A due timer: core's own (the queue's drain, raid mode's end, the sweep's rest), or its module's `timer` handler. */
 async function runTimer(scope: Scope, module: AnyModule, timer: Timer): Promise<void> {
   if (module.id === "core") {
-    if (timer.kind === SERVER_SWEEP) {
-      await runSweep(scope, scope.modules.filter(module => module.sweep).map(module => module.id), await firstSweepToday(scope));
-      await setTimer(scope, "core", { guild: timer.guild, kind: SERVER_SWEEP, key: "hourly", when: 3_600_000 });
-    }
-    else if (timer.kind === DRAIN.kind) await drainQueue(scope, (owner, job) => runJob(scope, owner, job));
+    if (timer.kind === DRAIN.kind) await drainQueue(scope, (owner, job) => runJob(scope, owner, job));
     else if (timer.kind === RAID_TIMER) await raidTimer(scope, timer);
     else if (timer.kind === SWEEP_REST) {
       const rest = timer.data as { left?: string[]; daily?: boolean } | null;
@@ -532,7 +529,7 @@ type PageEntry = ModulePageData<any> | ModulePageMethod<any>;
 const pageName = (id: string, name: string) => `${id.replace(/-/g, "_")}_${name}`;
 
 /** Every module's page handlers as the bot's `ui`. */
-function uiFor(all: readonly AnyModule[]): Required<Ui> {
+function uiFor(all: readonly AnyModule[], serverStorage: boolean): Required<Ui> {
   const ui: Required<Ui> = { data: {}, methods: {} };
   const owners: Record<PageOp, Map<string, string>> = { data: new Map(), methods: new Map() };
   for (const module of all) {
@@ -546,7 +543,7 @@ function uiFor(all: readonly AnyModule[]): Required<Ui> {
         if (other !== undefined) throw new Error(`${other} and ${module.id} both have a page ${op === "data" ? "data" : "method"} that comes out as "${name}": rename one`);
         owners[op].set(name, module.id);
         checkPageEntry(at, op, entry, module.manifest ?? {});
-        ui[op][name] = { ...describedPage(entry), run: op === "data" ? dataRun(all, module, entry as ModulePageData<any>) : methodRun(all, module, entry) };
+        ui[op][name] = { ...describedPage(entry), run: op === "data" ? dataRun(all, module, entry as ModulePageData<any>, serverStorage) : methodRun(all, module, entry, serverStorage) };
       }
     }
   }
@@ -598,9 +595,9 @@ function describedPage(entry: PageEntry): Pick<PageHandler, "access" | "input" |
   };
 }
 
-function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageData<any>): PageHandler["run"] {
+function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageData<any>, serverStorage: boolean): PageHandler["run"] {
   return async (args, raw, pageCall) => {
-    const scope = newScope(raw, all);
+    const scope = newScope(raw, all, pageCall.guild.id, serverStorage);
     const caller = callerOf(scope, pageCall);
     await admit("data", entry, caller, pageCall);
     const tables = await tablesOf(scope, all, module);
@@ -610,12 +607,13 @@ function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePage
   };
 }
 
-function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageMethod<any>): PageHandler["run"] {
+function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageMethod<any>, serverStorage: boolean): PageHandler["run"] {
   return async (args, raw, pageCall) => {
-    const scope = newScope(raw, all);
+    const scope = newScope(raw, all, pageCall.guild.id, serverStorage);
     const caller = callerOf(scope, pageCall);
     await admit("methods", entry, caller, pageCall);
     await applyMigrations(scope);
+    if (serverStorage) await applyMigrations(scope, true);
     if (scope.broken.has(module.id)) throw new Error(`[${module.id}] its tables couldn't be updated (a migration failed: see the logs)`);
     return entry.run(args, caller.who, scope.ctx, coreFor(scope, module));
   };

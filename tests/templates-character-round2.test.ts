@@ -12,6 +12,9 @@ const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not b
 const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
 test.after(() => pool.close());
 
+// Existing cross-server conversation contracts remain supported for published legacy bots.
+const startLegacy = async () => TemplateRig.start({ ...(await assembleTemplate(["character"])).files, "bot.ts": botTs(["character"], false, "bot") }, pool);
+
 const alex = { id: IDS.bo, name: "Alex" };
 const sam = { id: IDS.cy, name: "Sam" };
 const jo = { id: "300000000000000004", name: "Jo" };
@@ -53,7 +56,7 @@ const dm = (rig: TemplateRig, content: string, user: { id: string; name: string 
 // ---- Resting drops what waited, and a person who waited gets the rest line.
 
 test("sendWaiting's drop: what waited while the bot went to rest is dropped, and a person who waited gets the rest line", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     await rig.message("mochi, hello", { user: alex, channel: TRY, mentionsBot: true });
     await rig.message("mochi, what's for dinner", { user: sam, channel: TRY, mentionsBot: true });
@@ -81,7 +84,7 @@ test("sendWaiting's drop: what waited while the bot went to rest is dropped, and
 const restRow = (rig: TemplateRig) => rig.query<{ value: string }>("select value from kv where key = 'character:rest'")[0];
 
 test("blocker 3: a turn that reached its own limit rests nothing (in any server), and the day's budget rests the bot until the next midnight UTC", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     await rig.message("mochi, search everything about black holes and draw one", { user: alex, channel: TRY, mentionsBot: true });
     // The agent event of a turn stopped by its own limit: code "budget", camel's own-limit words.
@@ -118,7 +121,7 @@ test("blocker 3: a turn that reached its own limit rests nothing (in any server)
 });
 
 test("the rest: its line says it is back at midnight UTC and goes once a day; the hourly retry is silent, a failed retry gets 💤, a retry that works just answers", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     rig.refusals.set("agent.send", BUDGET);
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
@@ -152,7 +155,7 @@ test("the rest: its line says it is back at midnight UTC and goes once a day; th
 // ---- Smaller fixes.
 
 test("one person past their own limit doesn't use up the server's Replies a day: their stopped messages are given back", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
     setSettings(rig, { dailyReplies: 20 });
@@ -175,7 +178,7 @@ test("one person past their own limit doesn't use up the server's Replies a day:
 });
 
 test("a picture is counted when its turn is sent: a failed send gives it back, and a requeued message counts once", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
     const counts = () => ({
@@ -223,7 +226,7 @@ const toolCall = (rig: TemplateRig, name: string, args: Record<string, unknown>,
 const notesOf = (rig: TemplateRig, guild: string, user = alex.id) => rig.query<{ id: number; text: string }>("select id, text from character_notes where guild_id = ? and user_id = ? order by id", guild, user);
 
 test("forget_note matches in the code, so capitals and accents in any language work, and deletes exactly those notes", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await TemplateRig.start({ ...(await assembleTemplate(["character"])).files, "bot.ts": botTs(["character"], false, "bot") }, pool);
   try {
     const sent = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     const turn = sent.agentSends[0]!.turn;
@@ -253,7 +256,7 @@ test("forget_note matches in the code, so capitals and accents in any language w
 });
 
 test("a turn's text stays under camel's 16,000 characters with the longest server notes, 20 people's notes and 20 long messages; what it left out comes next time", { skip, timeout: 120_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     await rig.message("warm up", { user: jo, channel: MEMES });
     const people = Array.from({ length: 20 }, (_, n) => ({ id: `3100000000000000${String(n).padStart(2, "0")}`, name: `Person${n}` }));
@@ -278,7 +281,7 @@ test("a turn's text stays under camel's 16,000 characters with the longest serve
 });
 
 test("a note saved or forgotten in a server, or Memory flipped there, reaches the DM conversation's About line, which uses notes from every place", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await TemplateRig.start({ ...(await assembleTemplate(["character"])).files, "bot.ts": botTs(["character"], false, "bot") }, pool);
   try {
     decisions(rig);
     const server = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
@@ -340,7 +343,7 @@ export default defineModule({
 });
 
 test("the daily sweep removes notes saved through the bus for someone who never talked here, a year after they were saved", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     rig.exec(`insert into character_notes (guild_id, user_id, id, text, at) values
@@ -358,7 +361,7 @@ test("the daily sweep removes notes saved through the bus for someone who never 
 const SLOW = "slow down: this bot used its AI decisions for this minute";
 
 test("ctx.decide told to slow down: a channel's message waits and goes with its checks a moment later; after 2 minutes it goes unchecked; a DM is asked to send again", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     rig.decide = async () => { throw new Error(SLOW); };
     const waits = await rig.message("mochi, draw me a cat", { user: alex, channel: TRY, mentionsBot: true });
@@ -388,7 +391,7 @@ test("ctx.decide told to slow down: a channel's message waits and goes with its 
 });
 
 test("a send told to slow down waits and tries again like a send with all turns busy, instead of 'I can't think straight'", { skip, timeout: 90_000 }, async () => {
-  const rig = await TemplateRig.start(["character"], pool);
+  const rig = await startLegacy();
   try {
     rig.refusals.set("agent.send", "slow down: this bot started too many turns this minute");
     const waits = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });

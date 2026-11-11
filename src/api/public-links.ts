@@ -89,7 +89,7 @@ const refusal = (why: PublicLinkWhy, name: string) => new ApiError(409, why, {
   not_live: `Publish ${name} first. People add the version that's live.`,
   own_app: `${name} has its own app, so use that app's link.`,
   team_blocked: `The camelBots team turned off ${name}'s link. Ask in the camelAI server if you think that's wrong.`,
-  needs_server_storage: `Each server needs its own data first. Ask camel-builder to give ${name} per-server storage.`,
+  needs_server_storage: `Each server needs its own data first. Ask camel-builder to prepare ${name} so each server keeps its own data.`,
   name_reserved: PUBLIC_NAME_RESERVED,
 }[why]);
 const newCode = () => Array.from({ length: 10 }, () => "abcdefghijklmnopqrstuvwxyz0123456789"[randomInt(36)]).join("");

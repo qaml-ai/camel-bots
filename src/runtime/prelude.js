@@ -153,7 +153,8 @@
     return Object.freeze({ sql, kv });
   };
   const { sql, kv } = storage(false);
-  const shared = storage(true);
+  // Both names must share transaction depth when the host uses one database.
+  const shared = limits.separateSharedStorage ? storage(true) : { sql, kv };
 
   // A file's bytes cross the bridge as base64 in chunks under its 128 KB a call (a multiple of 4 characters), and the
   // host holds them for the event under a handle, which messages and image edits name instead.

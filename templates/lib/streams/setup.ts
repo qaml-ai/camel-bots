@@ -23,7 +23,10 @@ export async function setupView(ctx: Ctx, core: StreamsCore, guild: string): Pro
   const made = await joinRole(ctx, guild);
   if (made && roles.length) await core.problem(guild, "notify-role", roleHazard(roles.find(role => role.id === made), namesOf(roles)));
   // The module's open problems, as /settings shows them (core keeps them; core has no read for them yet).
-  const problems = await ctx.shared.sql.query<{ detail: string }>("select detail from core_problems where guild = ? and module = ? order by at desc limit 3", guild, core.id);
+  const query = "select detail from core_problems where guild = ? and module = ? order by at desc limit 3";
+  const sharedProblems = await ctx.shared.sql.query<{ detail: string }>(query, guild, core.id);
+  const localProblems = core.storage === "server" ? await ctx.sql.query<{ detail: string }>(query, guild, core.id) : [];
+  const problems = [...new Map([...localProblems, ...sharedProblems].map(row => [row.detail, row])).values()].slice(0, 3);
   return setupCard({
     rows: await serverRows(ctx, guild), channel: settings.channel, memberChannel: settings.memberChannel, pingRole: settings.pingRole,
     memberAdds: settings.memberAdds, problems: problems.map(problem => problem.detail), names: namesOf(roles), everyone: PING_EVERYONE,

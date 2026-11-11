@@ -42,7 +42,7 @@ import type { Bot, Manifest, Tools } from "camel-bots";
 import { compose } from "./lib/core/index.ts";
 import dice from "./lib/dice/index.ts";
 
-const bot = compose([dice]);
+const bot = compose([dice], { storage: "server" });
 
 export const manifest = bot.manifest satisfies Manifest;
 export default bot.handlers satisfies Bot;
@@ -247,7 +247,7 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const old = onRelease19((await assembleTemplate(["plain"], from)).files);
   assert.deepEqual(Object.keys(old).filter(path => path.startsWith("lib/core/")).sort(), recorded.map(([path]) => path));
   assert.equal(coreVersion(old["lib/core/version.ts"]), 3);
-  assert.equal(templatesCoreVersion(from.dir), 4, "the first lib/core that holds a module's page");
+  assert.equal(templatesCoreVersion(from.dir), 5, "the current core keeps module pages and isolated storage");
 
   // planTemplate is all use_template runs before it writes (src/api/builder.ts, useTemplate): a throw here writes nothing.
   const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, from before pages (they need version 4). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;

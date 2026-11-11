@@ -390,6 +390,41 @@
       ],
       "data": false,
       "summary": "Moderation's staff actions can now be run from the bot's dashboard as well as from a Discord card, with two fixes on cards: an Unsure flag stays open when the Time out, Kick or Ban on its card was refused, and a raid that is already over says how it ended."
+    },
+    {
+      "version": 21,
+      "kind": "normal",
+      "files": [
+        "lib/character/README.md",
+        "lib/character/cards.ts",
+        "lib/character/copy.ts",
+        "lib/core/README.md",
+        "lib/core/compose.ts",
+        "lib/core/core.ts",
+        "lib/core/guard.ts",
+        "lib/core/migrations.ts",
+        "lib/core/module.ts",
+        "lib/core/post.ts",
+        "lib/core/scope.ts",
+        "lib/core/settings.ts",
+        "lib/core/version.ts",
+        "lib/moderation/appeal-inbox.ts",
+        "lib/moderation/appeals.ts",
+        "lib/moderation/cases.ts",
+        "lib/moderation/commands.ts",
+        "lib/moderation/index.ts",
+        "lib/moderation/respond.ts",
+        "lib/streams/deliver.ts",
+        "lib/streams/index.ts",
+        "lib/streams/live.ts",
+        "lib/streams/members.ts",
+        "lib/streams/pings.ts",
+        "lib/streams/setup.ts",
+        "lib/streams/store.ts",
+        "lib/streams/youtube.ts"
+      ],
+      "data": false,
+      "summary": "New bots keep each server’s data separate while stream notifications and private appeals continue to work."
     }
   ]
 }

@@ -44,7 +44,7 @@ export async function memoriesCard(ctx: Ctx, core: CharacterCore, guild: string,
   };
   return card({
     title: SAY.memTitle, text: [...(notice ? [notice] : []), body, talked], rows: [pick, buttons],
-    footer: guild ? SAY.memFooter : SAY.memDmFooter, ephemeral: true,
+    footer: guild ? SAY.memFooter : core.storage === "server" ? SAY.memDmScopedFooter : SAY.memDmFooter, ephemeral: true,
   });
 }
 
@@ -74,7 +74,7 @@ export async function memoriesClick(event: InteractionEvent, ctx: Ctx, core: Cha
     // In DMs, every place's notes, and the DM conversation starts over.
     await forgetNotes(ctx, guild || null, user);
     if (!guild) await startOver(ctx, "", `d:${user}`, event.channel);
-    await show(event, ctx, card({ text: guild ? SAY.allDone : SAY.allDoneDm, color: COLORS.good, ephemeral: true }));
+    await show(event, ctx, card({ text: guild ? SAY.allDone : core.storage === "server" ? SAY.allDoneDmScoped : SAY.allDoneDm, color: COLORS.good, ephemeral: true }));
     return;
   }
   if (id === ID.forget) {

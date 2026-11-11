@@ -18,8 +18,11 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
   if (made) return made as Core<any>;
   const id = module.id;
   const guild = (value: string) => { requireGuild(s, value); return value; };
+  // A blank timer/job guild means this database: old modules use it for sweep and queue work.
+  const workGuild = (value: string) => guild(value || (s.serverStorage ? s.guild ?? "" : ""));
   const core: Core<any> = {
     id,
+    storage: s.serverStorage ? "server" : "bot",
     settings: g => readSettings(s, module, guild(g)),
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
     timezone: g => serverZone(s, guild(g)),
@@ -28,12 +31,12 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
     post: (to, message) => (guild(to.guild), post(s, id, to, message)),
     problem: (g, purpose, text) => (guild(g), text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
     timers: {
-      set: timer => (guild(timer.guild), setTimer(s, id, timer)),
-      cancel: timer => (guild(timer.guild), cancelTimer(s, id, timer)),
+      set: timer => setTimer(s, id, { ...timer, guild: workGuild(timer.guild) }),
+      cancel: timer => cancelTimer(s, id, { ...timer, guild: workGuild(timer.guild) }),
     },
     queue: {
-      add: (g, kind, items, lane) => addJobs(s, id, guild(g), kind, items, lane),
-      pending: (g, kind) => pendingJobs(s, id, guild(g), kind),
+      add: (g, kind, items, lane) => addJobs(s, id, workGuild(g), kind, items, lane),
+      pending: (g, kind) => pendingJobs(s, id, workGuild(g), kind),
     },
     emit: (name, data) => emit(s, id, name, data) as Promise<never[]>,
     module: (other: string) => api(s, other) as never,

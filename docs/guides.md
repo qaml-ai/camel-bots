@@ -641,11 +641,11 @@ Previews use separate values; `ctx.config` is fixed for each event.
 Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 characters; schema/values: 32 KiB each).
 
 ## Per-server data
-<!-- index: server-data: before a new bot for several servers stores data -->
+<!-- index: server-data: storage for every new bot and template -->
 
-A new bot meant for more than one server: put `storage: "server"` in the manifest. Then `ctx.sql` and `ctx.kv` are the event's own server's database: tables need no guild column, and one server never sees another's rows. `ctx.shared.sql` and `ctx.shared.kv` are the bot-wide database, only for what must cross servers (a global leaderboard, data that follows a user, licence keys). Events with no server (DMs, webhooks, feeds) get the shared database as `ctx.sql`. A schedule or alarm set during a server's event runs in that server's database. No transaction spans both.
+Every new bot, including templates, keeps `storage: "server"` in the manifest. Then `ctx.sql` and `ctx.kv` are the event's own server's database: tables need no guild column, and one server never sees another's rows. `ctx.shared.sql` and `ctx.shared.kv` are the bot-wide database, only for what must cross servers (a global leaderboard, data that follows a user, licence keys). Events with no server (DMs, webhooks, feeds) get the shared database as `ctx.sql`. A schedule or alarm set during a server's event runs in that server's database. No transaction spans both.
 Create tables in `manifest.migrations` (SQL strings, oldest first), not in handlers: each server's database gets them before its next event. The shared database's tables go in `sharedMigrations`; events with no server see only those. To change a table add a migration; never edit a released one.
-Never add `storage: "server"` to a bot that already has data, or to a template bot: its data would stay behind in the shared database. `preview_data` takes `server` to read one server's database.
+Never switch an existing bot's storage mode without a reviewed data migration: its old data would stay behind. Template modules use their own append-only migration runner per database; never flatten module migrations into one manifest list. `preview_data` takes `server` to read one server's database.
 
 ## Pages
 <!-- index: pages: before a bot's web page: tables, search, row windows, buttons -->

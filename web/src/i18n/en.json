@@ -3124,7 +3124,7 @@
   "{name}'s link is on": "{name}'s link is on",
   "{name}'s link is off": "{name}'s link is off",
   "Link replaced. The old one doesn't work anymore.": "Link replaced. The old one doesn't work anymore.",
-  "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.",
+  "make sure each server keeps its own data. I want a link anyone can use to add it.": "make sure each server keeps its own data. I want a link anyone can use to add it.",
   "Anyone can add {name}": "Anyone can add {name}",
   "Once {name} is live, you can get a link anyone can post.": "Once {name} is live, you can get a link anyone can post.",
   "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.",

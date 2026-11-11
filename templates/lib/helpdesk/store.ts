@@ -83,9 +83,11 @@ export const unlessBusy = (what: string) => (error: unknown) => {
 };
 
 export async function readState(ctx: Ctx, guild: string): Promise<State | null> {
-  return first(await ctx.sql.query<State>(
+  const state = first(await ctx.sql.query<State>(
     `select s.*, coalesce(d.written, 0) as written, coalesce(d.checked, 0) as checked
      from helpdesk_state s left join helpdesk_days d on d.guild_id = s.guild_id and d.day = ? where s.guild_id = ?`, utcDay(), guild));
+  if (state && await ctx.shared.kv.get<string>("helpdesk:ai-off") === utcDay()) state.ai_off = utcDay();
+  return state;
 }
 
 /** Note count and size, kept with every change to the notes. */

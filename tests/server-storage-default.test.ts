@@ -32,13 +32,13 @@ test("server storage survives saves and published history while legacy bots rema
   assert.equal((await bots.bundle("new", { "bot.ts": TEMPLATE })).ok, true);
   const refused = await bots.bundle("new", files);
   assert.equal(refused.ok, false);
-  if (!refused.ok) assert.match(refused.problems[0]!.message, /Keep storage/);
-  await assert.rejects(bots.saveDraft("new", files, { id: "bad", seq: 1 }), /Keep storage/);
+  if (!refused.ok) assert.match(refused.problems[0]!.message, /Keep each server/);
+  await assert.rejects(bots.saveDraft("new", files, { id: "bad", seq: 1 }), /Keep each server/);
   assert.equal((await db.query("select saved_snapshot from app_bots where bot = 'new'")).rows[0].saved_snapshot, null);
 
   // Adopting the mode is sticky even before a first release.
   await bots.saveDraft("legacy", { "bot.ts": TEMPLATE }, { id: "good", seq: 1 });
-  await assert.rejects(bots.saveDraft("legacy", files, { id: "bad", seq: 2 }), /Keep storage/);
+  await assert.rejects(bots.saveDraft("legacy", files, { id: "bad", seq: 2 }), /Keep each server/);
   assert.equal((await db.query("select saved_snapshot from app_bots where bot = 'legacy'")).rows[0].saved_snapshot, "good");
 
   // Existing releases protect bots created before the new persistent marker existed.

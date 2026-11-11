@@ -1729,7 +1729,7 @@ export class Bots {
       select 1 from bot_versions where bot = $1 and manifest ->> 'storage' = 'server'
     ) as required from app_bots where bot = $1`, [bot]);
     return state?.required
-      ? 'Keep storage: "server" in the manifest so each server keeps its own data. Use ctx.shared for intentionally shared data.'
+      ? "This change would mix data from different servers. Keep each server's data separate."
       : null;
   }
 

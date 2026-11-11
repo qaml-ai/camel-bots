@@ -3124,7 +3124,7 @@
   "{name}'s link is on": "El enlace de {name} está activado",
   "{name}'s link is off": "El enlace de {name} está desactivado",
   "Link replaced. The old one doesn't work anymore.": "Enlace reemplazado. El anterior ya no funciona.",
-  "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "dale almacenamiento por servidor, para que cada servidor guarde sus propios datos. Quiero un enlace que cualquiera pueda usar para añadirlo.",
+  "make sure each server keeps its own data. I want a link anyone can use to add it.": "asegúrate de que cada servidor mantenga sus propios datos. Quiero un enlace que cualquiera pueda usar para añadirlo.",
   "Anyone can add {name}": "Cualquiera puede añadir {name}",
   "Once {name} is live, you can get a link anyone can post.": "Cuando {name} esté en marcha, podrás obtener un enlace que cualquiera pueda publicar.",
   "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "Su nombre se parece al de camelBot, al de Discord o al de otro bot. Cambia el nombre de {name} para obtener un enlace que cualquiera pueda publicar.",

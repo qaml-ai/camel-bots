@@ -141,7 +141,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
   const words: Record<NonNullable<PublicLink["why"]>, (name: string) => string> = {
     not_live: (name) => `Publish ${name} first. People add the version that's live.`,
     own_app: (name) => `${name} has its own app, so use that app's link.`,
-    needs_server_storage: (name) => `Each server needs its own data first. Ask camel-builder to give ${name} per-server storage.`,
+    needs_server_storage: (name) => `Each server needs its own data first. Ask camel-builder to prepare ${name} so each server keeps its own data.`,
     name_reserved: () => "Pick a name that isn't another bot's or Discord's first.",
     team_blocked: (name) => `The camelBots team turned off ${name}'s link. Ask in the camelAI server if you think that's wrong.`,
   };

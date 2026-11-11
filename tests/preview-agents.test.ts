@@ -69,7 +69,7 @@ const callTool = async (url: string, name: string, args: Record<string, unknown>
 
 const DRAFT = `
   import type { Bot, Manifest, Tools } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [{ name: "ask", description: "Ask", options: [{ name: "q", description: "What", type: "string", required: true }] }],
     agents: { helper: { instructions: "Help with orders. Look them up with lookup.", tools: ["lookup"] } },
   } satisfies Manifest;
@@ -187,7 +187,7 @@ test("a preview's agent turn: its own agent, streamed into the test channel, its
 
 const TIMERS = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [{ name: "remind", description: "Remind" }],
     schedules: [{ name: "daily", every: "0 9 * * *" }],
   } satisfies Manifest;
@@ -259,7 +259,7 @@ test("a preview's schedules and alarms: its test data's own, listed, fired by ha
 
 const FILES = `
   import type { Attachment, Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [
       { name: "upload", description: "Upload", options: [{ name: "file", description: "A file", type: "attachment", required: true }] },
       { name: "doc", description: "A document", options: [{ name: "file", description: "A PDF or text", type: "attachment", fileTypes: [".PDF", ".txt", "audio"] }] },
@@ -390,7 +390,7 @@ test("pictures in previews: ctx.ai shows the model the test channel's images, by
 
 const PICTURES = `
   import type { Attachment, Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     history: true,
     commands: [{ name: "show", description: "Show", modal: { title: "Show", fields: [{ id: "photo", label: "Photo", type: "file", fileTypes: ["image"] }] } }],
     agents: { eye: { instructions: "Say what you see." } },
@@ -487,7 +487,7 @@ test("pictures in previews: an agent sees the test channel's images and bytes (a
 
 const PEOPLE = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [
       { name: "apply", description: "Apply", ephemeral: true, modal: { title: "Apply", fields: [{ id: "why", label: "Why", style: "paragraph" }] } },
       { name: "give", description: "Give", requires: ["manageRoles"], options: [{ name: "role", description: "Role", type: "role" }, { name: "who", description: "Who", type: "mentionable" }, { name: "where", description: "Where", type: "channel" }] },
@@ -620,7 +620,7 @@ test("who and where: others in the server, the other channel, replies to the bot
 
 const FORMS = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [{ name: "panel", description: "Panel" }, { name: "join", description: "Join", modal: "apply", ephemeral: true }, { name: "broken", description: "Broken" }],
     modals: {
       apply: { title: "Apply", fields: [
@@ -727,7 +727,7 @@ test("forms and pickers in previews: a button opens its form by name, the submit
 
 const CHATTY = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = { dmChat: true, commands: [{ name: "scene", description: "Start a scene" }] } satisfies Manifest;
+  export const manifest = { storage: "server", dmChat: true, commands: [{ name: "scene", description: "Start a scene" }] } satisfies Manifest;
   export default {
     async message(event, ctx) { await ctx.reply("I hear you"); },
     async command(event, ctx) {
@@ -772,7 +772,7 @@ test("Chat in DMs in previews: a click on a dm: true button the preview showed i
 
 const DATA = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = { commands: [{ name: "add", description: "Add" }] } satisfies Manifest;
+  export const manifest = { storage: "server", commands: [{ name: "add", description: "Add" }] } satisfies Manifest;
   export default {
     async command(event, ctx) {
       await ctx.sql.exec("create table if not exists notes (id integer primary key, text text not null)");
@@ -784,7 +784,7 @@ const DATA = `
 
 const TICKETS = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [{ name: "ticket", description: "Open a ticket" }, { name: "art", description: "Draw" }],
     channels: true, reactions: true,
   } satisfies Manifest;
@@ -890,7 +890,7 @@ test("the test data, read: its tables and rows, a SELECT, and nothing changed by
 
 const PER_SERVER = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     storage: "server",
     migrations: ["create table notes (id integer primary key, text text not null)"],
     sharedMigrations: ["create table totals (id integer primary key, guild text not null)"],
@@ -958,7 +958,7 @@ test("the test data of a bot with per-server storage: one server's database or t
 
 const SERVER = `
   import type { Bot, Manifest } from "camel-bots";
-  export const manifest = {
+  export const manifest = { storage: "server",
     commands: [{ name: "setup", description: "Set up" }, { name: "check", description: "Check" }, { name: "pick", description: "Pick", options: [{ name: "role", description: "Role", type: "role" }, { name: "where", description: "Where", type: "channel" }] }, { name: "undo", description: "Undo" }],
     roles: true, channels: true,
   } satisfies Manifest;

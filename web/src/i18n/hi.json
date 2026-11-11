@@ -3124,7 +3124,7 @@
   "{name}'s link is on": "{name} का लिंक चालू है",
   "{name}'s link is off": "{name} का लिंक बंद है",
   "Link replaced. The old one doesn't work anymore.": "लिंक बदल दिया गया। पुराना अब काम नहीं करता।",
-  "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "इसे हर सर्वर के लिए अलग स्टोरेज दें, ताकि हर सर्वर अपना डेटा अलग रखे। मुझे ऐसा लिंक चाहिए जिससे कोई भी इसे जोड़ सके।",
+  "make sure each server keeps its own data. I want a link anyone can use to add it.": "सुनिश्चित करें कि हर सर्वर अपना डेटा अलग रखे। मुझे ऐसा लिंक चाहिए जिससे कोई भी इसे जोड़ सके।",
   "Anyone can add {name}": "कोई भी {name} को जोड़ सकता है",
   "Once {name} is live, you can get a link anyone can post.": "{name} के लाइव होने पर आपको ऐसा लिंक मिल सकता है जिसे कोई भी पोस्ट कर सके।",
   "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "इसका नाम camelBot, Discord या किसी दूसरे बॉट के नाम जैसा लगता है। ऐसा लिंक पाने के लिए जिसे कोई भी पोस्ट कर सके, {name} का नाम बदलें।",

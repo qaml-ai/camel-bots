@@ -25,7 +25,7 @@ async function stored(scope: Scope, guild: string): Promise<Stored> {
 /** A module's settings in a server: each one stored, or its default. */
 export async function readSettings<S extends Settings>(scope: Scope, module: AnyModule, guild: string): Promise<SettingValues<S>> {
   let mine = (await stored(scope, guild))[module.id] ?? {};
-  if (scope.serverStorage && scope.guild === null && module.sharedSettings) {
+  if (scope.serverStorage && scope.guild === null && (module.sharedSettings || module.id === "core")) {
     const [row] = await scope.ctx.shared.sql.query<{ value: string }>("select value from core_settings where guild = ? and module = ?", guild, module.id);
     mine = row ? JSON.parse(row.value) : {};
   }

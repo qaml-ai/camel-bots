@@ -125,9 +125,9 @@ memory off, today's counts), `character_notes`,
 **What it keeps, and for how long** (the hourly and daily sweep): a channel's last 6 lines for 15 minutes; waiting
 messages an hour; who spoke in a turn until it ends (a day at most); its last answer a day; notes until the person
 clears them (or 30 days after the server turned Memory off, or a year after they last talked there; a note another
-module saved for someone who never talked here, a year after it was saved). In DMs it uses a person's notes from every
-place, but not from a server that turned Memory off or where they pressed Stop remembering me (a note saved, forgotten
-or switched off in a server is told to the DM conversation again); in a server, only that server's. camelRun keeps a conversation's history until
+module saved for someone who never talked here, a year after it was saved). New bots keep each server's notes separate from every other server and from DMs. DM conversations use only
+notes saved in DMs; forgetting there does not remove server notes. Existing bots on one database keep their original
+behavior: DMs can use notes from servers where memory is on, and a DM forget can remove them. camelRun keeps a conversation's history until
 its fresh start after 30 days, a restart, or 30 days idle. The bot's owner can read the bot's database.
 
 ## For other modules

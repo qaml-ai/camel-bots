@@ -90,6 +90,7 @@ test("lean: check and save warn about the draft's code, with the rule's text, an
   assert.equal(made.error, false, made.text);
   bot = JSON.parse(made.text).bot.id;
   await writeDraft(bot, `import type { Bot } from "camel-bots";
+export const manifest = { storage: "server" };
 export default {
   async message(event, ctx) {
     await ctx.sql.exec("create table if not exists asked (user text, question text)");
@@ -108,7 +109,7 @@ export default {
 
   // Fixed: quiet.
   await writeDraft(bot, `import type { Bot, Manifest } from "camel-bots";
-export const manifest = { messageEvents: "addressed" } satisfies Manifest;
+export const manifest = { storage: "server", messageEvents: "addressed" } satisfies Manifest;
 export default {
   async message(event, ctx) {
     if (!event.message.mentionsBot) return;

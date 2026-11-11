@@ -1,1 +1,841 @@
-{}
+{
+  "moderation": {
+    "data": {
+      "case": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "case": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "has_message": {
+              "type": "boolean"
+            },
+            "can_right": {
+              "type": "boolean"
+            },
+            "can_undo": {
+              "type": "boolean"
+            },
+            "can_answer": {
+              "type": "boolean"
+            },
+            "can_accept": {
+              "type": "boolean"
+            },
+            "can_stop": {
+              "type": "boolean"
+            },
+            "text": {
+              "type": "string"
+            },
+            "gone_line": {
+              "type": "string"
+            },
+            "files_line": {
+              "type": "string"
+            },
+            "rule": {
+              "type": "string"
+            },
+            "channel_id": {
+              "type": "string"
+            },
+            "channel_name": {
+              "type": "string"
+            },
+            "message_id": {
+              "type": "string"
+            },
+            "stands_line": {
+              "type": "string"
+            },
+            "why_line": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "report_line": {
+              "type": "string"
+            },
+            "appeal_what": {
+              "type": "string"
+            },
+            "appeal_why": {
+              "type": "string"
+            },
+            "answer_line": {
+              "type": "string"
+            },
+            "undo_line": {
+              "type": "string"
+            },
+            "accept_line": {
+              "type": "string"
+            },
+            "keep_line": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "has_message",
+            "can_right",
+            "can_undo",
+            "can_answer",
+            "can_accept",
+            "can_stop"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "cases": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "q": {
+              "type": "string"
+            },
+            "view": {
+              "type": "string",
+              "enum": [
+                "open",
+                "appeals",
+                "all",
+                "member"
+              ]
+            },
+            "what": {
+              "type": "string",
+              "enum": [
+                "all",
+                "warn",
+                "timeout",
+                "kick",
+                "ban",
+                "remove",
+                "note"
+              ]
+            },
+            "by": {
+              "type": "string",
+              "enum": [
+                "all",
+                "bot",
+                "staff"
+              ]
+            },
+            "when": {
+              "type": "string",
+              "enum": [
+                "all",
+                "today",
+                "7d",
+                "30d"
+              ]
+            },
+            "member": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          "required": [
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "case_id": {
+                    "type": "integer"
+                  },
+                  "at": {
+                    "type": "number"
+                  },
+                  "appeal_at": {
+                    "type": "number"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "tag": {
+                    "type": "string"
+                  },
+                  "tone": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "gone_line": {
+                    "type": "string"
+                  },
+                  "rule": {
+                    "type": "string"
+                  },
+                  "channel_id": {
+                    "type": "string"
+                  },
+                  "channel_name": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "ai_line": {
+                    "type": "string"
+                  },
+                  "times_line": {
+                    "type": "string"
+                  },
+                  "note_line": {
+                    "type": "string"
+                  },
+                  "undo_line": {
+                    "type": "string"
+                  },
+                  "remove_line": {
+                    "type": "string"
+                  },
+                  "delete_line": {
+                    "type": "string"
+                  },
+                  "headline": {
+                    "type": "string"
+                  },
+                  "case_line": {
+                    "type": "string"
+                  },
+                  "appeal": {
+                    "type": "string"
+                  },
+                  "what": {
+                    "type": "string"
+                  },
+                  "accept_line": {
+                    "type": "string"
+                  },
+                  "keep_line": {
+                    "type": "string"
+                  },
+                  "ticket_id": {
+                    "type": "string"
+                  },
+                  "ticket_name": {
+                    "type": "string"
+                  },
+                  "by": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "unstrike_line": {
+                    "type": "string"
+                  },
+                  "can_right": {
+                    "type": "boolean"
+                  },
+                  "can_undo": {
+                    "type": "boolean"
+                  },
+                  "can_remove": {
+                    "type": "boolean"
+                  },
+                  "can_fine": {
+                    "type": "boolean"
+                  },
+                  "can_onit": {
+                    "type": "boolean"
+                  },
+                  "can_joke": {
+                    "type": "boolean"
+                  },
+                  "can_delete": {
+                    "type": "boolean"
+                  },
+                  "gives_strike": {
+                    "type": "boolean"
+                  },
+                  "can_answer": {
+                    "type": "boolean"
+                  },
+                  "can_accept": {
+                    "type": "boolean"
+                  },
+                  "counts": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "case_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "overview": {
+        "needs": [
+          "manageServer"
+        ],
+        "output": {
+          "type": "object",
+          "properties": {
+            "open": {
+              "type": "integer"
+            },
+            "removed": {
+              "type": "integer"
+            },
+            "undone": {
+              "type": "integer"
+            },
+            "people": {
+              "type": "integer"
+            },
+            "help_line": {
+              "type": "string"
+            },
+            "raid": {
+              "type": "object",
+              "properties": {
+                "raid_id": {
+                  "type": "string"
+                },
+                "started_line": {
+                  "type": "string"
+                },
+                "done_line": {
+                  "type": "string"
+                },
+                "ban_title": {
+                  "type": "string"
+                },
+                "accounts": {
+                  "type": "integer"
+                },
+                "can_ban": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "raid_id",
+                "started_line",
+                "done_line",
+                "ban_title",
+                "accounts",
+                "can_ban"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "open",
+            "removed",
+            "undone",
+            "people"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "people": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer"
+            },
+            "limit": {
+              "type": "integer"
+            },
+            "q": {
+              "type": "string"
+            },
+            "who": {
+              "type": "string",
+              "enum": [
+                "strikes",
+                "all"
+              ]
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "avatar": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "next": {
+                    "type": "string"
+                  },
+                  "strikes": {
+                    "type": "integer"
+                  },
+                  "cases": {
+                    "type": "integer"
+                  },
+                  "last_at": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "id",
+                  "user_id",
+                  "name",
+                  "avatar",
+                  "username",
+                  "next",
+                  "strikes",
+                  "cases",
+                  "last_at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "rows",
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "person": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "member": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          "required": [
+            "member"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "can_warn": {
+              "type": "boolean"
+            },
+            "can_timeout": {
+              "type": "boolean"
+            },
+            "can_kick": {
+              "type": "boolean"
+            },
+            "can_ban": {
+              "type": "boolean"
+            },
+            "can_allow": {
+              "type": "boolean"
+            },
+            "strikes": {
+              "type": "integer"
+            },
+            "account_at": {
+              "type": "number"
+            },
+            "joined_at": {
+              "type": "number"
+            },
+            "next": {
+              "type": "string"
+            },
+            "warn_line": {
+              "type": "string"
+            },
+            "told_line": {
+              "type": "string"
+            },
+            "now_line": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "strikes",
+            "can_warn",
+            "can_timeout",
+            "can_kick",
+            "can_ban",
+            "can_allow"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "methods": {
+      "act": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "member": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "what": {
+              "type": "string",
+              "enum": [
+                "warn",
+                "timeout",
+                "kick",
+                "ban",
+                "note"
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            },
+            "length": {
+              "type": "string",
+              "enum": [
+                "10m",
+                "1h",
+                "1d",
+                "1w",
+                "28d",
+                "forever",
+                "7d",
+                "30d"
+              ]
+            },
+            "delete": {
+              "type": "string",
+              "enum": [
+                "none",
+                "hour",
+                "day",
+                "week"
+              ]
+            }
+          },
+          "required": [
+            "member",
+            "what"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "allow_appeals": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "member": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          "required": [
+            "member"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "answer": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "case": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "answer": {
+              "type": "string",
+              "enum": [
+                "right",
+                "fine",
+                "remove",
+                "onit",
+                "joke",
+                "delete"
+              ]
+            },
+            "strike": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "case",
+            "answer"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "appeal": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "case": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "answer": {
+              "type": "string",
+              "enum": [
+                "accept",
+                "keep",
+                "stop"
+              ]
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "case",
+            "answer"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "raid": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "raid": {
+              "type": "string",
+              "maxLength": 20
+            },
+            "what": {
+              "type": "string",
+              "enum": [
+                "end",
+                "not",
+                "ban"
+              ]
+            },
+            "accounts": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "raid",
+            "what"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "undo": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "case": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "unstrike": {
+        "needs": [
+          "manageServer"
+        ],
+        "input": {
+          "type": "object",
+          "properties": {
+            "case": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "case"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "done"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}

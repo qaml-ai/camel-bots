@@ -5,6 +5,7 @@
 // appeal card. A kicked or banned member sees the answer with Check my appeal on their DM. Moderators are never named
 // to the member. Answering an appeal and stopping a member's appeals are plain functions (answerAppeal, stopAppeals:
 // see staff.ts), which take no Discord event.
+import { appealStatus, queueAppeal, receipt, takeAppeals } from "./appeal-inbox.ts";
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
 import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
@@ -23,11 +24,18 @@ const appealOf = (c: Case): Appeal | null => (c.appeal ? (JSON.parse(c.appeal) a
 const goneKinds = ["kick", "ban"];
 
 async function saveAppeal(ctx: Ctx, c: Case, appeal: Appeal): Promise<void> {
+  await appealStatus(ctx, c.guild_id, c.case_id, appeal.answer
+    ? `Your appeal was ${appeal.answer === "accepted" ? "accepted" : "kept"}.${appeal.note ? ` ${appeal.note}` : ""}`
+    : "Your appeal is waiting for the server's staff to review it.");
   await ctx.sql.exec("update moderation_cases set appeal = ? where guild_id = ? and case_id = ?", JSON.stringify(appeal), c.guild_id, c.case_id);
 }
 
 /** The member's Appeal form, submitted from their DM: checked, then a ticket or an appeal card. */
 export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
+  if (core.storage === "server" && !event.guild) {
+    await ctx.reply(privately(await queueAppeal(ctx, guild, caseId, event)));
+    return;
+  }
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const { name } = await serverFacts(ctx, server);
@@ -175,6 +183,11 @@ function answerText(c: Case, accept: boolean, note: string, server: string, unba
 
 /** Check my appeal (the member's press on their DM): where it stands, privately, and the DM edited to match. */
 export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
+  if (core.storage === "server" && !event.guild) {
+    const shared = await receipt(ctx, guild, caseId, event.user.id);
+    await ctx.reply(privately(shared ? shared.status ?? "Your appeal is waiting for the server to receive it." : "That appeal is gone."));
+    return;
+  }
   const c = await getCase(ctx, guild, caseId);
   const appeal = c && c.user_id === event.user.id ? appealOf(c) : null;
   if (!c || !appeal) return void (await ctx.reply(privately("That appeal is gone.")));
@@ -202,6 +215,21 @@ export async function allowAppeals(ctx: Ctx, core: ModCore, guild: string, actor
   if (!changes) return refuse("nothing", "");
   const [named] = await ctx.sql.query<{ user_name: string }>(
     "select user_name from moderation_cases where guild_id = ? and user_id = ? and user_name != '' order by case_id desc limit 1", guild, member);
-  await newCase(ctx, guild, { user_id: member, user_name: named?.user_name ?? "", kind: "allowappeals", by_id: actor.id, by_name: actor.name, status: "right" });
+  await newCase(ctx, guild, { user_id: member, user_name: named?.user_name ?? "", kind: "allowappeals", by_id: actor.id, by_name: actor.name, status: "right" }, core);
   return { ok: true, text: "They can appeal again." };
+}
+
+/** The server's alarm imports a DM request, using the same permission and case checks as the old flow. */
+export async function receiveAppeals(ctx: Ctx, core: ModCore, guild: string): Promise<void> {
+  await takeAppeals(ctx, guild, async (id, pending) => {
+    const reply = (async (message: Parameters<Ctx["reply"]>[0]) => {
+      const text = typeof message === "string" ? message : message.content;
+      if (text) await appealStatus(ctx, guild, id, text);
+      if (typeof message === "string") return ctx.discord.dm(pending.user.id, message);
+      const { ephemeral: _ephemeral, ...dm } = message;
+      return ctx.discord.dm(pending.user.id, dm);
+    }) as Ctx["reply"];
+    const event = { guild, user: pending.user, fields: pending.fields } as InteractionEvent;
+    await submitAppeal(event, { ...ctx, reply }, core, guild, id);
+  });
 }

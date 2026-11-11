@@ -104,11 +104,13 @@ export async function execute(options: {
   config?: import("../shared/bot-config.ts").ConfigValues;
   /** A page's data handler: ctx.kv reads without creating its table (the host refuses everything but reads). */
   readOnly?: boolean;
+  /** The shared SQL host is a different database from the event SQL host. */
+  separateSharedStorage?: boolean;
   /** The event's time, when it can grow past `limits.wallMs`. */
   clock?: EventClock;
 }): Promise<{ result: Prelude; cpuMs?: number }> {
   const { limits } = options;
-  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
+  const code = `return (\n${PRELUDE}\n)(${[options.event ?? null, options.script, options.handler, { ...limits, logLength: EVENT_LIMITS.logLength, readOnly: options.readOnly === true, separateSharedStorage: options.separateSharedStorage === true }, HANDLERS, options.secrets ?? {}, options.commandPrefix ?? "", options.config ?? {}].map(literal).join(", ")});`;
   // A tool's result rides in the prelude's, so its event has room for one (and a description, its tools').
   const room = RESULT_CHARACTERS + (options.handler === "tool" || options.handler === "page" || options.handler === null ? TOOL_RESULT_CHARACTERS : 0);
   let logs = 0;
@@ -187,7 +189,7 @@ export async function runEvent(options: { version: BotVersion; event: BotEvent; 
     catch { log({ level: "warn", message: "Couldn't read the bot's command prefix; using an empty prefix", at: Date.now() }); }
     const { result, cpuMs } = await execute({
       script: options.version.script, event: shown, handler: HANDLER_OF[event.kind], limits, clock, bridge: tools,
-      commandPrefix, readOnly,
+      commandPrefix, readOnly, separateSharedStorage: !!host.shared && host.shared.sql !== host.sql,
       config: event.kind === "configChanged" ? event.newValues : host.config ? await host.config() : resolveConfig(options.version.manifest.config).values,
       ...(options.pool ? { pool: options.pool } : {}), ...(standIns ? { secrets: standIns } : {}),
       onLog: log,
