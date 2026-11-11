@@ -343,7 +343,8 @@ export const PAGE = {
     ? `This bans ${joinList([...names, ...(more ? [`${more} more`] : [])])}.` : `This bans ${plural(more, "account")}.`,
   /** Ban's answer: the accounts its window counted, queued, and those caught since, left for the next press. */
   raidBanning: (n: number, since: number) => `Banning ${plural(n, "account")}.${since ? ` ${since} more joined since.` : ""}`,
-  justStrike: "Just a strike",
+  /** Next strike, when it sets off no step: what it does, in a reader's words. */
+  justStrike: "No timeout yet.",
   warn: (n: number, step: string) => `That will be strike ${n}.${step ? ` It sets off a ${step}.` : ""}`,
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
   toldOn: "The bot tells them by DM, with your reason. Your name isn't in it.",

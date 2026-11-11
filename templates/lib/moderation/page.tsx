@@ -4,7 +4,7 @@ export default (
   <Page title="Moderation" access="guildAdmin" refresh="live" order={10}>
     <Section>
       <Stat label="Needs a look" value={bot.data("moderation_overview").open} format="number" />
-      <Stat label="Removed today" value={bot.data("moderation_overview").removed} format="number" />
+      <Stat label="Removed by the bot today" value={bot.data("moderation_overview").removed} format="number" />
       <Stat label="Undone today" value={bot.data("moderation_overview").undone} format="number" />
       <Stat label="People with strikes" value={bot.data("moderation_overview").people} format="number" />
     </Section>
@@ -77,7 +77,7 @@ export default (
             { key: "strikes", label: "Strikes", format: "number" },
             { key: "next", label: "Next strike" },
             { key: "last_at", label: "Last case", format: "relative" },
-            { key: "cases", label: "Cases", format: "number" },
+            { key: "cases", label: "Times on record", format: "number" },
           ]}
           empty="No one has strikes right now." />
       </Tab>

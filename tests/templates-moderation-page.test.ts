@@ -286,6 +286,11 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   assert.equal(head.p?.detail, undefined, "look ruling 7: the member's id shows once, as its User ID fact");
   const [now] = showing(page, "Text", "now_line");
   assert.equal(lit(now?.p?.size), "sm", "look ruling 9: the now line sits in the head, under the name");
+  // Look ruling 19: the slips' words.
+  const stats = [...nodes(page.root)].filter(node => node.t === "Stat").map(node => lit(node.p?.label));
+  assert.deepEqual(stats.slice(0, 4), ["Needs a look", "Removed by the bot today", "Undone today", "People with strikes"]);
+  const table = [...nodes(page.root)].find(node => node.t === "Table")!;
+  assert.deepEqual((lit(table.p?.columns) as Array<{ label: string }>).map(column => column.label), ["Member", "Strikes", "Next strike", "Last case", "Times on record"]);
   const [report] = showing(page, "Text", "report_line");
   assert.deepEqual([lit(report?.p?.size), lit(report?.p?.tone)], [undefined, "muted"], "look ruling 13: the report line is muted, apart from Why");
 });
@@ -739,7 +744,7 @@ test("People: those with strikes now, most strikes first and then the latest cas
   const all = await read(rig, "people", { who: "all", limit: 100 });
   assert.equal(all.total, 7);
   assert.deepEqual(all.rows.map((row: Answer) => row.user_id), [IDS.bo, IDS.cy, ELI, FAY, KIM.id, SAM.id, GUS]);
-  assert.deepEqual(all.rows.at(-1), person(GUS, "Member", 0, "Just a strike"));
+  assert.deepEqual(all.rows.at(-1), person(GUS, "Member", 0, "No timeout yet."));
   assert.ok([...strikes.rows, ...all.rows].every((row: Answer) => row.id === row.user_id));
 });
 
@@ -757,13 +762,13 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
       told_line: TOLD_ON, now_line: "Timed out for 2 more hours.", ...flagsFor(true) });
     assert.deepEqual(await read(rig, "person", { member: IDS.bo }), { account_at: madeAt(IDS.bo), strikes: 2, next: "Kick", warn_line: "That will be strike 3. It sets off a kick.",
       told_line: TOLD_ON, now_line: "Banned.", ...flagsFor(false) });
-    assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "Just a strike", warn_line: "That will be strike 1.",
+    assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.",
       told_line: TOLD_ON, now_line: "Banned for 6 more days.", ...flagsFor(false) });
     assert.deepEqual(await read(rig, "person", { member: ELI }), { account_at: madeAt(ELI), strikes: 1, next: day, warn_line: `That will be strike 2. It sets off a 1${NBSP}day timeout.`,
       told_line: TOLD_ON, now_line: "Not in the server.", ...flagsFor(false) });
     // In the server and not timed out: no now line. Their appeals were stopped: Allow appeals.
     const sam = await read(rig, "person", { member: SAM.id });
-    assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "Just a strike", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
+    assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
     setMod(rig, { ...STEPS, dm: false });
     assert.equal((await read(rig, "person", { member: SAM.id })).told_line, "The bot doesn't tell them. Tell them by DM is off in /settings.");
     // Look ruling 15: a member the bot's role isn't above has no Time out, as no Kick or Ban (Warn is the bot's own case).
