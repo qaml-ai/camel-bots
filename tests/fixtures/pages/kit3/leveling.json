@@ -13,6 +13,10 @@
       "args": {}
     },
     {
+      "name": "pointsByDay",
+      "args": {}
+    },
+    {
       "name": "leaders",
       "args": {}
     },
@@ -123,6 +127,51 @@
         "t": "Section",
         "p": {
           "title": {
+            "lit": "Points this week"
+          }
+        },
+        "c": [
+          {
+            "t": "Chart",
+            "p": {
+              "of": {
+                "data": 1,
+                "path": []
+              },
+              "kind": {
+                "lit": "bar"
+              },
+              "x": {
+                "lit": "day"
+              },
+              "y": {
+                "lit": [
+                  "chat",
+                  "reactions",
+                  "voice"
+                ]
+              },
+              "names": {
+                "lit": {
+                  "chat": "Chat XP",
+                  "reactions": "Reaction XP",
+                  "voice": "Voice XP"
+                }
+              },
+              "stacked": {
+                "lit": true
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
             "lit": "Leaderboard"
           },
           "icon": {
@@ -134,7 +183,7 @@
             "t": "Table",
             "p": {
               "of": {
-                "data": 1,
+                "data": 2,
                 "path": []
               },
               "numbered": {
@@ -179,7 +228,7 @@
             "t": "List",
             "p": {
               "of": {
-                "data": 2,
+                "data": 3,
                 "path": []
               },
               "columns": {

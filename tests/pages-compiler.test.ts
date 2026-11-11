@@ -6,9 +6,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import { compilePage as rawCompilePage, pageIdOf, type PageProblem, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
 import { PAGE_ICONS, PAGE_LIMITS, type PageNode, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
 /** All problems and warnings produced by this suite must be safe, structured refusal records. */
+const diagnostics: PageProblem[] = [];
 const compilePage: typeof rawCompilePage = (...args) => {
   const result = rawCompilePage(...args);
   for (const record of [...result.warnings, ...(!result.ok ? result.problems : [])]) {
+    diagnostics.push(record);
     assert.ok(record.message.endsWith("."), record.message);
     assert.match(record.code, /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/, record.message);
     assert.match(record.part, /^(?:[A-Z][A-Za-z0-9]{0,31}|other)$/, record.message);
@@ -16,6 +18,15 @@ const compilePage: typeof rawCompilePage = (...args) => {
   }
   return result;
 };
+
+/** Sentence starts may be code, but sentence punctuation alone does not make a word code. */
+function lowercaseSentenceStarts(message: string): string[] {
+  return [...message.matchAll(/[.!?] +([a-z][^\s]*)/g)].flatMap(([, word]) => {
+    const token = word!.replace(/[.,;:!?]+$/, "");
+    const code = /^(?:row|bot|config|ui)$/.test(token) || /[().<"`]/.test(token) || /[=:[{]'/.test(token);
+    return code ? [] : [token];
+  });
+}
 
 const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
 
@@ -202,7 +213,7 @@ test("every component and prop in the doc compiles", () => {
 });
 
 test("a page shows one Settings block at a time, with separate Tabs allowed", () => {
-  const message = "a page shows one Settings block at a time. put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).";
+  const message = "a page shows one Settings block at a time. Put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).";
   const context: PageContext = { config: ["a", "b"] };
   const refused: Array<[string, number]> = [
     [`<Settings />
@@ -623,7 +634,7 @@ test("Person, Tag and DiscordLink compile to the trees the design gives, byte fo
 test("Person, Tag and DiscordLink: what each needs, and what to write when it is missing", () => {
   const cases: Array<[string, RegExp]> = [
     [`<Person avatar={config.a} />`, /^<Person> needs name=a value \(text, config\.KEY, bot\.data\("name"\) or the row\)\. For example, write name=/],
-    [`<Person name="Ada"><Text>a</Text></Person>`, /<Person> holds no components\. it is a leaf/],
+    [`<Person name="Ada"><Text>a</Text></Person>`, /<Person> holds no components\. It is a leaf/],
     [`<Person name="Ada" time="now" />`, /^time needs a date from data or the row\. Write time=\{row\.at\}\.$/],
     [`<Person name="Ada" time={1700000000000} />`, /^time needs a date from data or the row\. Write time=\{row\.at\}\.$/],
     [`<Tag tone="warning" />`, /^<Tag> needs text=a value/],
@@ -721,13 +732,13 @@ test("a Button's children are its window: fields, a Person, lines of Text and on
 test("a Button's window: what it may hold, and what to write when it may not", () => {
   const needsConfirm = `a Button with parts inside needs confirm. Add confirm="…", one sentence that says what happens.`;
   const cases: Array<[string, string]> = [
-    [button(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]} />`), "a Button's window holds Field, Person and Text. put <Table> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
-    [button(`<Section><Text>a</Text></Section>`), "a Button's window holds Field, Person and Text. put <Section> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
-    [button(`<Button action={bot.method("m")} label="Again" />`), "a Button's window holds Field, Person and Text. put <Button> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
-    [button(`<Tag text="New" />`), "a Button's window holds Field, Person and Text. put <Tag> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]} />`), "a Button's window holds Field, Person and Text. Put <Table> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Section><Text>a</Text></Section>`), "a Button's window holds Field, Person and Text. Put <Section> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Button action={bot.method("m")} label="Again" />`), "a Button's window holds Field, Person and Text. Put <Button> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Tag text="New" />`), "a Button's window holds Field, Person and Text. Put <Tag> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [page(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]}>{(row) => (
       <Button action={bot.method("m")} label="Go" confirm="Sure?"><List of={bot.data("more")}>{(item) => <Text>{item.a}</Text>}</List></Button>)}</Table>`),
-      "a Button's window holds Field, Person and Text. put <List> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+      "a Button's window holds Field, Person and Text. Put <List> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [button(textField("a"), ``), needsConfirm],
     [button(textField("a"), `confirm=""`), needsConfirm],
     [button(`<Text title>Sure?</Text>`, `tone="danger"`), needsConfirm],
@@ -787,8 +798,8 @@ test("when on a Field: only in a Button's window, read from the row or config, n
   const cases: Array<[string, string]> = [
     [inList(`<Field name="a" label="A" type="text" when={bot.data("rules").strikes} />`),
       "a Field's when reads the row or config, not bot.data. The window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}."],
-    [inList(`<Field name="a" label="A" type="text" when={row.on} required />`), "a Field that can be hidden can't be required. check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
-    [inList(`<Field name="a" label="A" type="text" required={true} when={row.on} />`), "a Field that can be hidden can't be required. check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
+    [inList(`<Field name="a" label="A" type="text" when={row.on} required />`), "a Field that can be hidden can't be required. Check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
+    [inList(`<Field name="a" label="A" type="text" required={true} when={row.on} />`), "a Field that can be hidden can't be required. Check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
     [inList(`<Field name="a" label="A" type="text" when="yes" />`), "when needs a value from data, config or the row. Write when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out."],
     [page(`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`),
       "when on a Field works only inside a Button's window. A Form shows every Field. Take when out, or put the Field in a Button. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" /> in the Form."],
@@ -1287,7 +1298,7 @@ test("opens names a Window on the page, on a Table or a List", () => {
     [page(`<List of={bot.data("people")} opens="2nd one">{(row) => <Text>{row.name}</Text>}</List>`), "opens is a Window's id, in quotes, like opens=\"member\", not \"2nd one\"."],
     [page(`<List of={bot.data("people")} opens>{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member", not true.`],
     [windowed(`<List of={bot.data("cases", { member: row.user_id })} opens="member">{(row) => <Text>{row.what}</Text>}</List>`),
-      "a Table or List inside a Window can't open a Window. one window at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>."],
+      "a Table or List inside a Window can't open a Window. Only one window can be open at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
   // The problem is at the opens that names it.
@@ -1307,7 +1318,7 @@ test("a Window goes right inside the Page, with an id, a title and one template"
     [button(`<Window id="member" title="Member">${content}</Window>`), place("Button")],
     [page(`<List of={bot.data("people")}>{(row) => <Window id="member" title="Member">${content}</Window>}</List>`), place("List")],
     [windowed(`<Window id="other" title="Other">${content}</Window>`),
-      `a Window can't be inside a Window. one window at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
+      `a Window can't be inside a Window. Only one window can be open at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
     [page(`<Window title="Member">${content}</Window>`), `<Window> needs an id. <Window id="member" title="Member">. A Table or List opens it with opens="member".`],
     [page(`<Window id="member">${content}</Window>`), `<Window> needs a title, in quotes. <Window id="member" title="Member">. It is the window's name.`],
     [page(`<Window id="2 people" title="Member">${content}</Window>`),
@@ -1321,15 +1332,15 @@ test("a Window goes right inside the Page, with an id, a title and one template"
     [page(`<Window id="member" title=" ">${content}</Window>`), `a Window's title is its name, in quotes, like title="Member", not " ".`],
     [page(`<Window id="member" title="Member">${content}</Window>\n<Window id="member" title="Again">${content}</Window>`), `two Windows have the id "member". Give each its own. For example, use id="member" and id="case".`],
     [page(`<Window id="member" title="Member"><Section><Text>a</Text></Section></Window>`),
-      `a Window's content is one template. <Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.`],
-    [page(`<Window id="member" title="Member" />`), "<Window> needs its content. {(row) => <Section>…</Section>} as its child. row is the row that was pressed."],
+      `a Window's content is one template. Write <Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>. The row is the one that was pressed.`],
+    [page(`<Window id="member" title="Member" />`), "<Window> needs its content. Write {(row) => <Section>…</Section>} as its child. The row is the one that was pressed."],
     [page(`<Window id="member" title="Member">${content}${content}</Window>`), "<Window> has one (row) => <…> template. Write one template, like {(row) => <Section><Text>{row.name}</Text></Section>}."],
     [page(`<Window id="member" title="Member" when={config.on}>${content}</Window>`), "a Window takes no when. It shows when a row is pressed. Put when on the parts inside, like <Text when={row.visible}>{row.name}</Text>."],
     [page(`<Window id="member" title="Member" size="lg">${content}</Window>`), "<Window> takes id, title, not \"size\". Leave that prop out. For example, write <Text>Hello</Text> for plain words."],
-    [windowed(`<Tabs><Tab title="T"><Text>a</Text></Tab></Tabs>`), "a Window holds no Tabs. it is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>."],
+    [windowed(`<Tabs><Tab title="T"><Text>a</Text></Tab></Tabs>`), "a Window holds no Tabs. It is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>."],
     [windowed(`<Section title="More"><Tabs><Tab title="T"><Text>a</Text></Tab></Tabs></Section>`),
-      "a Window holds no Tabs. it is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>."],
-    [windowed(`<Settings />`), "Settings goes on the page, not in a Window. a Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page."],
+      "a Window holds no Tabs. It is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>."],
+    [windowed(`<Settings />`), "Settings goes on the page, not in a Window. A Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
   // Eight Windows on a page, and no more.
@@ -1384,7 +1395,7 @@ test("a Window nothing opens is a warning, and its parts count toward the page's
 });
 
 test("a Window's head reads the row: its first part, and the small Texts right after", () => {
-  const HEAD = "the first part of a Window reads the row. it is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
+  const HEAD = "the first part of a Window reads the row. It is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
   const refused = [
     `<Person name={${PERSON}.name} />`,
     `<Person name={row.name} when={${PERSON}.known} />`,
@@ -1713,6 +1724,74 @@ test("kit 3 refuses invalid combinations with a stable code and the part and pro
   assert.match(missing.message, /"missing"/);
 });
 
+test("Chart names are optional kit 3 literal labels for one or several y fields", () => {
+  for (const kind of ["line", "bar"]) {
+    const chart = (y: string, names = "", stacked = "") => page(`<Chart of={bot.data("rows")} kind="${kind}" x="day" y=${y} ${names} ${stacked} />`);
+    assert.equal(compiled(chart('"warns"')).tree.kit, undefined);
+    const cases: Array<[string, Record<string, string>]> = [
+      ['"warns"', { warns: "Warnings" }],
+      ['["warns"]', { warns: "W" }],
+      ['["warns", "mutes", "bans"]', { warns: "Warnings", mutes: "Mutes", bans: "Bans" }],
+      ['["warns", "mutes"]', { mutes: "x".repeat(40) }],
+      ['"warns"', {}],
+      ['"totals.warns"', { "totals.warns": "Warnings" }],
+      ['"toString"', { toString: "Warnings" }],
+    ];
+    for (const [y, names] of cases) {
+      const tree = compiled(chart(`{${y}}`, `names={${JSON.stringify(names)}}`)).tree;
+      assert.equal(tree.kit, 3);
+      assert.equal(tree.v, 1);
+      assert.deepEqual(childrenOf(tree.root)[0]!.p!.names, { lit: names });
+      onlyKnownShapes(tree);
+    }
+    if (kind === "bar") assert.equal(compiled(chart('{["warns", "mutes"]}', 'names={{ warns: "Warnings" }}', "stacked")).tree.kit, 3);
+  }
+});
+
+test("Chart names refuse keys outside y and give the declared fields and a working example", () => {
+  for (const y of ['"warns"', '["warns", "mutes", "bans"]', '"totals.warns"']) {
+    const found = problem(page(`<Chart names={{ other: "Other" }} of={bot.data("rows")} kind="line" x="day" y={${y}} />`));
+    assert.deepEqual([found.code, found.part, found.prop], ["chart_names_key", "Chart", "names"]);
+    assert.match(found.message, /key "other" is not in y/);
+    const fields: string | string[] = JSON.parse(y);
+    for (const field of typeof fields === "string" ? [fields] : fields) assert.ok(found.message.includes(JSON.stringify(field)));
+    assert.match(found.message, /For example, write names=\{\{ "/);
+  }
+  // A field present in the data still cannot label a series this chart does not plot.
+  const found = problem(page('<Chart of={bot.data("rows")} kind="bar" x="day" y="warns" names={{ mutes: "Mutes" }} />'), {
+    data: { rows: { output: { type: "array", items: { type: "object", properties: { day: {}, warns: {}, mutes: {} } } } } },
+  });
+  assert.equal(found.code, "chart_names_key");
+});
+
+test("Chart names require a literal object with 1 to 40 characters of fixed words per value", () => {
+  const chart = (names: string) => page(`<Chart of={bot.data("rows")} kind="bar" x="day" y="warns" ${names} />`);
+  for (const names of ["names", 'names="Warnings"', 'names={null}', 'names={false}', 'names={1}', 'names={[]}', 'names={["Warnings"]}', 'names={config.names}', 'names={bot.data("labels")}', 'names={{ warns }}', 'names={{ warns() {} }}']) {
+    const found = problem(chart(names));
+    assert.deepEqual([found.code, found.part, found.prop], ["chart_names_object", "Chart", "names"], names);
+    assert.match(found.message, /names=\{\{ warns: "Warnings" \}\}/);
+  }
+  for (const value of ['""', '"   "', JSON.stringify("x".repeat(41)), '0', 'true', 'null', '[]', '{}', 'config.label', 'bot.data("labels").warns', 'row.label', '"Warn" + "ings"', '`Warnings`']) {
+    const found = problem(chart(`names={{ warns: ${value} }}`));
+    assert.deepEqual([found.code, found.part, found.prop], ["chart_names_words", "Chart", "names"], value);
+    assert.match(found.message, /1 to 40 characters of fixed words/);
+    assert.match(found.message, /names=\{\{ "warns": "Warnings" \}\}/);
+  }
+  for (const [entries, code] of [
+    ['...config.names', "spread"], ['[config.key]: "Warnings"', "computed_key"],
+    ['__proto__: "Warnings"', "reserved_key"], ['constructor: "Warnings"', "reserved_key"],
+    ['warns: "Warnings", warns: "Other"', "duplicate_key"],
+  ]) assert.equal(problem(chart(`names={{ ${entries} }}`)).code, code);
+});
+
+test("a donut names its slices with x and refuses names even when the map is empty", () => {
+  for (const names of ['{ count: "Entries" }', '{}']) {
+    const found = problem(page(`<Chart of={bot.data("entries")} kind="donut" x="name" y="count" names={${names}} />`));
+    assert.deepEqual([found.code, found.part, found.prop], ["chart_names_donut", "Chart", "names"]);
+    assert.match(found.message, /names its slices with x\. Remove names\./);
+  }
+});
+
 test("the icon list is fixed and available on all three parts", () => {
   assert.equal(new Set(PAGE_ICONS).size, PAGE_ICONS.length);
   for (const icon of PAGE_ICONS) {
@@ -2034,4 +2113,27 @@ test("bad fetch args skip a part's children and keep the existing warnings", () 
   assert.equal(result.warnings.filter(item => item.code === "unchecked_output").length, 1);
   const root = problems('import { Section } from "@camel/ui"; export default <Section><Unknown /></Section>;');
   assert.deepEqual(root.map(item => item.code), ["page_root"]);
+});
+
+test("the sentence check distinguishes code tokens from lowercase prose", () => {
+  for (const message of [
+    'a message can start lowercase. Write a value.',
+    'Read the row. row is the row that was pressed.',
+    'Use a value. row.field is allowed. bot.data("x") is allowed. config.KEY is allowed. ui.data is allowed.',
+    'Use a value. item.field is allowed. render() is code. format="number" is code. <Tag> is a component.',
+  ]) assert.deepEqual(lowercaseSentenceStarts(message), [], message);
+  for (const punctuation of [".", "?", "!"]) {
+    for (const word of ["it", "text", "import", "rowboat", "don't"]) {
+      assert.deepEqual(lowercaseSentenceStarts(`First${punctuation} ${word} goes here.`), [word]);
+      assert.deepEqual(lowercaseSentenceStarts(`First${punctuation} ${word}.`), [word]);
+    }
+  }
+});
+
+test("every compiler problem and warning starts later sentences with capitals or code", () => {
+  assert.ok(diagnostics.length > 0);
+  assert.ok(diagnostics.some(record => record.code === "unchecked_output"), "warnings must be collected too");
+  for (const record of diagnostics) {
+    assert.deepEqual(lowercaseSentenceStarts(record.message), [], `${record.code}: ${record.message}`);
+  }
 });

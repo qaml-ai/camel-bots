@@ -429,6 +429,8 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       kind: { form: "literal", required: true, check: value => value === "pie" ? refusal("chart_kind", 'Write kind="donut" with one value field, like <Chart of={bot.data("entries")} kind="donut" x="name" y="count" />.') : value === "area" ? refusal("chart_kind", 'Write kind="line" instead. For example, write <Chart of={bot.data("days")} kind="line" x="day" y="points" />.') : oneOf("kind", CHART_KINDS)(value) },
       x: { form: "literal", required: true, check: textOf("x") },
       y: { form: "literal", required: true, check: SERIES },
+      // Fixed words for y fields. An older tab ignores these and shows the field names.
+      names: { form: "literal", kit: 3 },
       label: TEXT_RULE,
       format: FORMAT_RULE,
       stacked: { form: "bare", write: '<Chart kind="bar" y={["joined", "left"]} stacked>', kit: 3 },
@@ -523,7 +525,7 @@ const WINDOW_PART_LIMIT = 8;
 const TEXT_FIELD_MAX = 4000;
 const TITLE_PLACE = "title is for a Text inside a Button, or first in a Window. It is the window's title. For a heading on the page, write <Section title=\"…\">.";
 /** A Window's head (its first part, and the small Texts right after it) is whole the moment the window opens. */
-const WINDOW_HEAD = "the first part of a Window reads the row. it is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
+const WINDOW_HEAD = "the first part of a Window reads the row. It is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
 const WINDOW_TITLE_FIRST = "a Window's title Text is its first part. Put it first, right inside the Window's Section (one with no title), or make it a plain <Text>.";
 const ROW_ARG = "bot.data's args can't use the row. A page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template. For more about one row, open a Window from the list (opens=\"id\"). Inside a Window, bot.data's args can use the Window's row.";
 const ROW_ARG_INNER = "bot.data's args can't use this row. Inside a Window only the Window's own row can go in bot.data's args, and this is a List's or Table's row. Return what each row needs in the list's rows. For example, return a name field and show <Text>{row.name}</Text>.";
@@ -545,7 +547,7 @@ const TEMPLATE_ONLY = "a (row) => <…> template is only a List's or Table's chi
 const NO_SPREAD = "spread (…) isn't allowed. Write each prop or item out. For example, write args={{ id: row.id }}.";
 const CONFIG_ONE_KEY = "config.KEY names one setting from manifest.config, not a field of one. Write config.welcomeChannel.";
 const OPTIONAL = "optional chaining (?.) isn't allowed. A field that isn't there shows —. Write the value out, as bot.data(\"name\").field.";
-const OPTIONAL_CALL = "an optional call (?.()) isn't allowed. bot.data(\"name\") is the page's data, and a field that isn't there shows —. Write bot.data(\"name\").field.";
+const OPTIONAL_CALL = "an optional call (?.()) isn't allowed. Fetch the page's data with bot.data(\"name\"); a field that isn't there shows —. Write bot.data(\"name\").field.";
 const TYPE_ARGUMENTS = "type arguments (<any>) aren't allowed. A page has no types, and bot.data(\"name\") returns what ui.data declares. Write bot.data(\"name\").";
 /** The keys a page may not name: an object's own prototype, not a bot's data. */
 const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
@@ -799,14 +801,14 @@ class Compiler {
       }
       this.attempt(() => this.fail(statement, "top_level", TOP_LEVEL));
     }
-    if (!exported) this.fail(0, "missing_export", "a page is export default (<Page>…</Page>). this file has no default export.");
+    if (!exported) this.fail(0, "missing_export", "this file has no default export. Write export default (<Page title=\"Overview\" />).");
     if (!root) return;
     const page = root;
     this.attempt(() => this.checkSettings(page));
     this.checkWindows();
     const id = pageIdOf(this.path)!;
     const title = page.p?.title;
-    if (!title || "args" in title) this.fail(0, "page_title", "Page's title is a value. text, config.KEY or bot.data(\"name\"). Write <Page title=\"Overview\">.");
+    if (!title || "args" in title) this.fail(0, "page_title", "Page's title is a value. Write text, config.KEY or bot.data(\"name\"). For example, write <Page title=\"Overview\">.");
     const access = this.literalProp(page, "access") ?? "owner";
     const refresh = this.literalProp(page, "refresh") ?? "live";
     const order = this.literalProp(page, "order");
@@ -826,7 +828,7 @@ class Compiler {
   private readRoot(expression: ts.Expression): PageNode {
     const node = this.unwrap(expression);
     if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) {
-      this.fail(node, "page_expression", "a page is the page itself. export default (<Page>…</Page>).");
+      this.fail(node, "page_expression", "a page exports the Page itself. Write export default (<Page title=\"Overview\" />).");
     }
     const opening = ts.isJsxElement(node) ? node.openingElement : node;
     if (this.tag(opening.tagName) !== "Page") this.fail(node, "page_root", "a page's root is <Page>…</Page>, which sets its title and who may open it. Write export default (<Page title=\"Overview\" />).");
@@ -845,10 +847,10 @@ class Compiler {
     if (module !== "@camel/ui") this.fail(statement, "import_source", `${IMPORT_ONLY}, not from ${show(module)}. For example, write import { Page, Text } from "@camel/ui".`);
     const clause = statement.importClause;
     if (!clause || clause.isTypeOnly || clause.name) {
-      this.fail(statement, "import_named", "import the components by name. import { Page, Text } from \"@camel/ui\".");
+      this.fail(statement, "import_named", "import the components by name. Write import { Page, Text } from \"@camel/ui\".");
     }
     const bindings = clause.namedBindings;
-    if (!bindings || !ts.isNamedImports(bindings)) this.fail(statement, "import_named", "import the components by name. import { Page, Text } from \"@camel/ui\" (not * as ui).");
+    if (!bindings || !ts.isNamedImports(bindings)) this.fail(statement, "import_named", "import the components by name. Write import { Page, Text } from \"@camel/ui\" (not * as ui).");
     const unknown: ts.ImportSpecifier[] = [];
     for (const element of bindings.elements) {
       if (element.isTypeOnly) this.fail(element, "import_type", "a page imports components, not types. Write import { Page, Text } from \"@camel/ui\".");
@@ -919,7 +921,7 @@ class Compiler {
     if (component === "Stat" && ["trend", "delta"].includes(name)) return 'Write hint instead. For example, write <Stat label="Balance" value={10} hint="Up this week" />.';
     if (component === "Page" && name === "description") return 'Put the description in a Section or Text instead. Write <Section description="This week"> or <Text>This week</Text> inside the Page.';
     if (name === "collapsible" || name === "collapsed") return 'Write <Section title="Rules" fold>. A fold starts closed and opens when pressed.';
-    if (name === "style" || name === "className") return `<${component}> takes no ${name}. pages have no styling of their own (use tone, size, format, and Section's columns). For example, write <Text tone="muted">Details</Text>.`;
+    if (name === "style" || name === "className") return `<${component}> takes no ${name}. Pages have no styling of their own. Use tone, size, format, and Section's columns. For example, write <Text tone="muted">Details</Text>.`;
     if (name === "dangerouslySetInnerHTML") return `<${component}> takes no dangerouslySetInnerHTML. A page shows plain text only (a Text's children). Write <Text>Hello</Text>.`;
     if (ADDRESS_PROPS.includes(name)) return NO_ADDRESS;
     if (CONTROL_PROPS.includes(name)) return `${name} is for a Table or a List. <${component}> takes no ${name}. Put it on the Table or List that shows the rows. For example, write <List of={bot.data("rows")} search="Search">{(row) => <Text>{row.name}</Text>}</List>.`;
@@ -964,24 +966,24 @@ class Compiler {
   private readElementBody(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number, method?: string): PageNode {
     const fetchStart = this.data.length;
     const opening = ts.isJsxElement(element) ? element.openingElement : element;
-    if (depth >= PAGE_LIMITS.depth) this.fail(opening, "component_depth", `the page nests more than ${PAGE_LIMITS.depth} components deep. put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
+    if (depth >= PAGE_LIMITS.depth) this.fail(opening, "component_depth", `the page nests more than ${PAGE_LIMITS.depth} components deep. Put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
     const name = this.tag(opening.tagName);
     // Set anywhere inside a Window's content: the Window's row is always the first scope, since a Window is the Page's own child.
     const inWindow = rows[0]?.window;
     if (name === "Window") {
-      if (inWindow) this.fail(opening, "nested_window", "a Window can't be inside a Window. one window at a time. Write each Window right inside <Page>, and open it with opens=\"id\" on a Table or List.");
+      if (inWindow) this.fail(opening, "nested_window", "a Window can't be inside a Window. Only one window can be open at a time. Write each Window right inside <Page>, and open it with opens=\"id\" on a Table or List.");
       if (parent !== undefined && parent !== "Page") {
         this.fail(opening, "window_parent", `a Window goes right inside <Page>, not inside <${parent}>. Write it once, after the page's parts, and open it with opens="id" on a Table or List.`);
       }
     }
     if (parent === "Button" && name !== "Page" && !WINDOW_PARTS.has(name)) {
-      this.fail(opening, "button_child", `a Button's window holds Field, Person and Text. put <${name}> on the page or in a Window. For example, put a <Text>Note</Text> in the Button.`);
+      this.fail(opening, "button_child", `a Button's window holds Field, Person and Text. Put <${name}> on the page or in a Window. For example, put a <Text>Note</Text> in the Button.`);
     }
-    if (inWindow && name === "Tabs") this.fail(opening, "window_tabs", "a Window holds no Tabs. it is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>.");
-    if (inWindow && name === "Settings") this.fail(opening, "window_settings", "Settings goes on the page, not in a Window. a Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page.");
+    if (inWindow && name === "Tabs") this.fail(opening, "window_tabs", "a Window holds no Tabs. It is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>.");
+    if (inWindow && name === "Settings") this.fail(opening, "window_settings", "Settings goes on the page, not in a Window. A Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page.");
     // A record is a list, so a List or Table may sit in a Window's own row. In a list's template it is refused, as before.
     if ((name === "List" || name === "Table") && rows.length && !rows[rows.length - 1]!.window) {
-      this.fail(opening, "nested_list", `a ${name} can't be inside a template. a template has one row. put it outside, in its own Section. For example, write <List of={bot.data("rows")}>{(row) => <Text>{row.name}</Text>}</List> on the page.`);
+      this.fail(opening, "nested_list", `a ${name} can't be inside a template. A template has one row. Put the list outside the template, in its own Section. For example, write <List of={bot.data("rows")}>{(row) => <Text>{row.name}</Text>}</List> on the page.`);
     }
     if (name === "Page" && parent !== undefined) this.fail(opening, "page_root", "Page must be the root and appear exactly once. Write export default (<Page title=\"Overview\" />).");
     if (name === "Field" && parent !== "Form" && parent !== "Button") this.fail(opening, "field_parent", "Field is only allowed inside a Form or a Button's window. Write <Form action={bot.method(\"save\")}><Field name=\"name\" label=\"Name\" type=\"text\" /></Form>.");
@@ -1043,7 +1045,7 @@ class Compiler {
     const rowSchema = of ? this.rowSchema(of) : undefined;
     if ((name === "Table" || name === "Chart" || name === "List") && of) this.noteUnchecked(of.index, [], at.get("of")!);
     if (given.has("opens")) {
-      if (inWindow) this.fail(at.get("opens")!, "window_opens", "a Table or List inside a Window can't open a Window. one window at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>.");
+      if (inWindow) this.fail(at.get("opens")!, "window_opens", "a Table or List inside a Window can't open a Window. Only one window can be open at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>.");
       this.openers.push({ id: String(this.literalProp(node, "opens")), at: at.get("opens")!, schema: rowSchema, data: of ? this.meta[of.index]!.name : "", of });
     }
     const windowScope = name === "Window" ? this.startWindow(opening, node, at) : undefined;
@@ -1086,7 +1088,7 @@ class Compiler {
   private checkSettings(page: PageNode): void {
     const walk = (node: PageNode, earlier: boolean): boolean => {
       if (node.t === "Settings") {
-        if (earlier) this.attempt(() => this.fail(this.where.get(node)!, "duplicate_settings", "a page shows one Settings block at a time. put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx)."));
+        if (earlier) this.attempt(() => this.fail(this.where.get(node)!, "duplicate_settings", "a page shows one Settings block at a time. Put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx)."));
         return true;
       }
       let found = earlier;
@@ -1124,7 +1126,7 @@ class Compiler {
    */
   private checkWindow(opening: ts.JsxOpeningLikeElement, node: PageNode, scope: WindowScope): void {
     const root = node.row;
-    if (!root) this.fail(opening, "missing_template", "<Window> needs its content. {(row) => <Section>…</Section>} as its child. row is the row that was pressed.");
+    if (!root) this.fail(opening, "missing_template", "<Window> needs its content. Write {(row) => <Section>…</Section>} as its child. The row is the one that was pressed.");
     const parts = root.t === "Section" && !root.p?.title ? (root.c ?? []).filter(isPageNode) : [root];
     const first = parts[0];
     for (const title of scope.titles) {
@@ -1402,7 +1404,7 @@ class Compiler {
       }
     }
     if ((given.has("when") || given.has("unless")) && this.literalProp(node, "required") === true) {
-      this.fail(at.get("required")!, "hidden_required", "a Field that can be hidden can't be required. check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />.");
+      this.fail(at.get("required")!, "hidden_required", "a Field that can be hidden can't be required. Check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />.");
     }
   }
 
@@ -1424,6 +1426,37 @@ class Compiler {
     if (kind === "donut" && Array.isArray(y)) this.fail(at.get("y")!, "donut_series", 'A donut reads one value field. Write y="entries" without a list.');
     if (node.p?.stacked && kind !== "bar") this.fail(at.get("stacked")!, "stacked_kind", 'stacked is for a bar chart. Write kind="bar" y={["joined", "left"]} stacked.');
     if (node.p?.stacked && (!Array.isArray(y) || y.length < 2)) this.fail(at.get("y")!, "stacked_series", 'A stacked bar chart reads 2 to 4 series. Write y={["joined", "left"]} stacked.');
+    const names = this.literalProp(node, "names");
+    if (names && typeof names === "object" && !Array.isArray(names)) {
+      if (kind === "donut") this.fail(at.get("names")!, "chart_names_donut", 'A donut names its slices with x. Remove names. For example, write <Chart of={bot.data("entries")} kind="donut" x="name" y="count" />.');
+      const fields = typeof y === "string" ? [y] : Array.isArray(y) ? y.filter((field): field is string => typeof field === "string") : [];
+      for (const key of Object.keys(names)) if (!fields.includes(key)) {
+        this.fail(at.get("names")!, "chart_names_key", `The names key ${show(key)} is not in y. The y fields are ${list(fields)}. Use one of those fields. For example, write names={{ ${show(fields[0])}: "Total" }}.`);
+      }
+    }
+  }
+
+  /** Read fixed series labels without accepting data, settings or expressions as their words. */
+  private readChartNames(attribute: ts.JsxAttribute): PageProp {
+    const initializer = attribute.initializer;
+    const expression = initializer && ts.isJsxExpression(initializer) && initializer.expression;
+    const object = expression && this.unwrap(expression);
+    if (!object || !ts.isObjectLiteralExpression(object)) {
+      this.fail(attribute, "chart_names_object", 'names is a literal object from y fields to fixed words. Write y="warns" names={{ warns: "Warnings" }}.');
+    }
+    const names: Record<string, PageLiteral> = {};
+    for (const property of object.properties) {
+      if (ts.isSpreadAssignment(property)) this.fail(property, "spread", NO_SPREAD);
+      if (!ts.isPropertyAssignment(property)) this.fail(property, "chart_names_object", 'Each names entry has a y field and fixed words. Write y="warns" names={{ warns: "Warnings" }}.');
+      const key = this.propertyName(property.name);
+      if (Object.hasOwn(names, key)) this.fail(property, "duplicate_key", `The names key ${show(key)} is written twice. Write each key once, like names={{ ${show(key)}: "Warnings" }}.`);
+      const words = this.unwrap(property.initializer);
+      if (!ts.isStringLiteral(words) || !words.text.trim() || words.text.length > 40) {
+        this.fail(property.initializer, "chart_names_words", `Each names value is 1 to 40 characters of fixed words. Write names={{ ${show(key)}: "Warnings" }}.`);
+      }
+      Object.defineProperty(names, key, { value: words.text, enumerable: true, writable: true, configurable: true });
+    }
+    return { lit: names };
   }
 
   /**
@@ -1507,6 +1540,7 @@ class Compiler {
   }
 
   private readProp(component: Component, name: string, spec: PropRule, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageProp {
+    if (component === "Chart" && name === "names") return this.readChartNames(attribute);
     const initializer = attribute.initializer;
     if (spec.form === "bare") {
       // Written with no value, and only so: `quote={false}` would be a prop that does nothing.
@@ -1515,7 +1549,7 @@ class Compiler {
     }
     if (!initializer) {
       // A bare prop is `true`: <Table numbered />.
-      if (spec.form !== "literal") this.fail(attribute, "prop_value", `<${component}>'s ${name} needs a value. ${requiredForm(spec)}. For example, write ${name}={${requiredExample(spec, name)}}.`);
+      if (spec.form !== "literal") this.fail(attribute, "prop_value", `<${component}>'s ${name} needs ${requiredForm(spec)}. For example, write ${name}={${requiredExample(spec, name)}}.`);
       const check = spec.check?.(true);
       if (check) this.fail(attribute, check.code, check.message);
       return { lit: true };
@@ -1533,7 +1567,7 @@ class Compiler {
       this.fail(attribute, "prop_component", `<${component}>'s ${name} is a value, not a component. A component goes among the page's children. For example, write <Text>Hello</Text> in a Section.`);
     }
     const expression = initializer.expression;
-    if (!expression) this.fail(initializer, "prop_value", `<${component}>'s ${name} needs a value. ${requiredForm(spec)}. For example, write ${name}={${requiredExample(spec, name)}}.`);
+    if (!expression) this.fail(initializer, "prop_value", `<${component}>'s ${name} needs ${requiredForm(spec)}. For example, write ${name}={${requiredExample(spec, name)}}.`);
     if (ts.isSpreadElement(expression)) this.fail(expression, "spread", NO_SPREAD);
     switch (spec.form) {
       case "value": {
@@ -1547,7 +1581,7 @@ class Compiler {
       }
       case "data": {
         const value = this.value(expression, rows);
-        if (!("data" in value)) this.fail(expression, "prop_data", `<${component}>'s ${name} is a data result. bot.data("name"), not ${show(expression.getText(this.file))}.`);
+        if (!("data" in value)) this.fail(expression, "prop_data", `<${component}>'s ${name} is a data result. Write bot.data("name"), not ${show(expression.getText(this.file))}.`);
         return value;
       }
       case "method":
@@ -1590,15 +1624,15 @@ class Compiler {
       }
       if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child)) {
         if (children === "text") this.fail(child, "text_component", "Text shows text and values only. A component goes in a Section. Write <Section><Text>Hello</Text></Section>.");
-        if (children === "row") this.fail(child, "window_template", "a Window's content is one template. <Window id=\"member\" title=\"Member\">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.");
-        if (children !== "content" && children !== "fields" && children !== "tabs" && children !== "window") this.fail(child, "component_child", `<${name}> holds no components. ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}. Put a Text beside it, like <Text>Details</Text>.`);
+        if (children === "row") this.fail(child, "window_template", "a Window's content is one template. Write <Window id=\"member\" title=\"Member\">{(row) => <Section>…</Section>}</Window>. The row is the one that was pressed.");
+        if (children !== "content" && children !== "fields" && children !== "tabs" && children !== "window") this.fail(child, "component_child", `<${name}> holds no components. ${children === "none" ? "It is a leaf" : "Its child is its (row) => <…> template"}. Put a Text beside it, like <Text>Details</Text>.`);
         const method = this.literalProp(node, "action");
         const part = this.attempt(() => this.readElement(child, name, rows, depth + 1, typeof method === "string" ? method : undefined));
         if (part) items.push(part);
         if (!part || this.incomplete.has(part)) this.incomplete.add(node);
         continue;
       }
-      if (ts.isJsxFragment(child)) this.fail(child, "fragment", "a fragment (<>) isn't a @camel/ui component. wrap its children in <Section> or <Tabs>. For example, write <Section><Text>Hello</Text></Section>.");
+      if (ts.isJsxFragment(child)) this.fail(child, "fragment", "a fragment (<>) isn't a @camel/ui component. Wrap its children in <Section> or <Tabs>. For example, write <Section><Text>Hello</Text></Section>.");
     }
     if (items.length) node.c = items;
   }
@@ -1611,7 +1645,7 @@ class Compiler {
     const parameter = arrow.parameters[0]!;
     if (!ts.isIdentifier(parameter.name)) this.fail(parameter.name, "template_parameter", "a template's row is a plain name. (row) => <…>.");
     if (parameter.name.text === "bot" || parameter.name.text === "config") {
-      this.fail(parameter, "template_reserved", `a template's row can't be called ${parameter.name.text}. that is the page's own. Write (row) => <…>.`);
+      this.fail(parameter, "template_reserved", `a template's row can't be called ${parameter.name.text}. That name belongs to the page. Write (row) => <…>.`);
     }
     if (parameter.type || parameter.questionToken || parameter.dotDotDotToken || parameter.initializer) {
       this.fail(parameter, "template_parameter", "a template's row is a plain name, without a type or a default. (row) => <…>.");
@@ -1703,7 +1737,7 @@ class Compiler {
       if (ts.isElementAccessExpression(node)) {
         if (node.questionDotToken) this.fail(node, "optional_chain", OPTIONAL);
         const argument = this.unwrap(node.argumentExpression);
-        if (!ts.isNumericLiteral(argument) || !/^\d+$/.test(argument.text)) this.fail(argument, "list_index", "a list item is read with a whole number ([0]). a field with .name.");
+        if (!ts.isNumericLiteral(argument) || !/^\d+$/.test(argument.text)) this.fail(argument, "list_index", "a list item is read with a whole number, like [0]. Read a field with .name.");
         path.unshift(Number(argument.text));
         node = this.unwrap(node.expression);
         continue;
@@ -1732,7 +1766,7 @@ class Compiler {
     const found = own ? undefined : this.indexes.get(key);
     if (found !== undefined) return found;
     if (this.data.length >= PAGE_LIMITS.fetches) {
-      this.fail(call, "fetches_limit", `a page fetches ${PAGE_LIMITS.fetches} data entries at most. the same name and args is fetched once, so reuse one or split the page. For example, reuse bot.data("stats").`);
+      this.fail(call, "fetches_limit", `a page fetches ${PAGE_LIMITS.fetches} data entries at most. A fetch with the same name and args is reused, so reuse one or split the page. For example, reuse bot.data("stats").`);
     }
     const index = this.data.length;
     if (!own) this.indexes.set(key, index);
@@ -1752,13 +1786,13 @@ class Compiler {
     if (callee.name.text !== "data" && callee.name.text !== "method") this.fail(call, "compute", COMPUTE);
     if (callee.name.text !== kind) {
       this.fail(call, "call_kind", kind === "data"
-        ? "bot.method(...) is a Button's or a Form's action, not a value. use bot.data(\"name\") for what a page shows."
+        ? "bot.method(...) is a Button's or a Form's action, not a value. Use bot.data(\"name\") for what a page shows."
         : "a Button's or a Form's action is bot.method(\"name\").");
     }
     const args = call.arguments;
     if (!args.length) this.fail(call, "call_name", `${kind === "data" ? "bot.data" : "bot.method"} names an entry. Write bot.${kind}(\"name\").`);
     const first = this.unwrap(args[0]!);
-    if (!ts.isStringLiteral(first)) this.fail(first, "call_name", `the name is text in quotes. bot.${kind}("name").`);
+    if (!ts.isStringLiteral(first)) this.fail(first, "call_name", `the name is text in quotes. Write bot.${kind}("name").`);
     if (kind === "method") {
       if (args.length !== 1) this.fail(call, "method_args", "bot.method takes its name only. A method's args are the Button's or the Form's args. For example, write action={bot.method(\"save\")} args={{ id: row.id }}.");
       return { name: first.text, args: {} };
@@ -1780,7 +1814,7 @@ class Compiler {
           if (rows.length > 1) this.fail(property, "data_inner_row_arg", ROW_ARG_INNER);
           rows[0].window.sent.push({ path: value.row, node: call });
         }
-        if ("data" in value) this.fail(property, "data_arg_dependency", "bot.data's args can't come from another data result. fetch both in one handler. For example, write bot.data(\"summary\") and return both values from summary.");
+        if ("data" in value) this.fail(property, "data_arg_dependency", "bot.data's args can't come from another data result. Fetch both in one handler. For example, write bot.data(\"summary\") and return both values from summary.");
         Object.defineProperty(given, argument, { value, enumerable: true, writable: true, configurable: true });
       }
     }
@@ -1835,7 +1869,7 @@ class Compiler {
   /** A literal: text, a number, true, false, null, a list or an object of them. Undefined when it isn't a literal. */
   private literal(expression: ts.Expression, depth = 0): PageLiteral | undefined {
     const node = this.unwrap(expression);
-    if (depth >= PAGE_LIMITS.depth) this.fail(node, "literal_depth", `a literal nests more than ${PAGE_LIMITS.depth} deep. flatten it, or return it from a data handler. For example, write value={bot.data("summary").value}.`);
+    if (depth >= PAGE_LIMITS.depth) this.fail(node, "literal_depth", `a literal nests more than ${PAGE_LIMITS.depth} deep. Flatten it, or return it from a data handler. For example, write value={bot.data("summary").value}.`);
     if (ts.isTemplateExpression(node) || ts.isNoSubstitutionTemplateLiteral(node)) this.fail(node, "template_string", TEMPLATES);
     if (ts.isStringLiteral(node)) return node.text;
     if (ts.isNumericLiteral(node)) return this.finite(Number(node.text), node);
@@ -1851,7 +1885,7 @@ class Compiler {
       return node.elements.map(element => {
         if (ts.isSpreadElement(element)) this.fail(element, "spread", NO_SPREAD);
         const value = this.literal(element, depth + 1);
-        if (value === undefined) this.fail(element, "literal_list", "a list holds literals. text, numbers, true, false, null, lists and objects. For example, write [\"first\", \"second\"].");
+        if (value === undefined) this.fail(element, "literal_list", "a list holds literals. Write text, numbers, true, false, null, lists or objects. For example, write [\"first\", \"second\"].");
         return value;
       });
     }
@@ -1960,7 +1994,7 @@ class Compiler {
     const nodes = countNodes(root);
     if (nodes > PAGE_LIMITS.nodes) this.fail(0, "nodes_limit", `the page has ${nodes} components (at most ${PAGE_LIMITS.nodes}). Split it into more pages (ui/<id>.tsx). For example, move a Section to ui/details.tsx.`);
     const depth = depthOf(root);
-    if (depth > PAGE_LIMITS.depth) this.fail(0, "component_depth", `the page nests ${depth} components deep (at most ${PAGE_LIMITS.depth}). put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
+    if (depth > PAGE_LIMITS.depth) this.fail(0, "component_depth", `the page nests ${depth} components deep (at most ${PAGE_LIMITS.depth}). Put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
     const bytes = new TextEncoder().encode(JSON.stringify(tree)).length;
     if (bytes > PAGE_LIMITS.treeBytes) this.fail(0, "tree_bytes", `the page's tree is ${bytes} bytes (at most ${PAGE_LIMITS.treeBytes / 1024} KiB). Split it into more pages. For example, move a Section to ui/details.tsx.`);
   }
