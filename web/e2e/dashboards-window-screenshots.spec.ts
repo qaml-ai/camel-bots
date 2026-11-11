@@ -6,7 +6,7 @@ import { ART_END } from "../src/pages/discord/chat/dashboards-art-times";
  * The dashboards window over the builder chat (chat/dashboards-window.tsx), into SHOTS_DIR, named so the set reads in
  * order (the app is dark only):
  * - dash-window-<nn>-<width>-<lang>.png: 1920, 1440 and 390 wide, in English, French and Japanese, the art at its last frame;
- * - dash-window-frames-<width>-<ms>.png: the window's frames about every 150 ms, held with `&artT=`, at 1440 and 390,
+ * - dash-window-frames-<width>-<ms>.png: the window's frames every 75 ms, held with `&artT=`, at 1440 and 390,
  *   and all of them on one sheet (dash-window-frames-<width>-sheet.png);
  * - dash-window-still-<width>.png: with reduced motion, the last frame and nothing moving;
  * - dash-window-detail-<width>.png: the window alone at twice the pixels, to check its edges and small words, and with
@@ -49,6 +49,23 @@ async function fits(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 }
 
+/**
+ * The art's own rules: wide, each chat message is at most two lines and the chart card ends with the rows card (no
+ * dark gap under either); on a phone, the second row is whole above the fade.
+ */
+async function looks(page: Page, width: number) {
+  const art = page.locator(".dart");
+  if (width >= 600) {
+    for (const words of await art.locator(".dart-words").all()) expect(await words.evaluate((element) => (element as HTMLElement).offsetHeight)).toBeLessThanOrEqual(45);
+    const bottoms = await art.locator('[data-cue="table"] .dash-card, [data-cue="chart"] .dash-card').evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().bottom));
+    expect(Math.abs(bottoms[0]! - bottoms[1]!)).toBeLessThan(1);
+  } else {
+    const fade = (await art.boundingBox())!;
+    const second = (await art.locator('[data-cue="table"] tbody tr').nth(1).boundingBox())!;
+    expect(second.y + second.height).toBeLessThanOrEqual(fade.y + fade.height - 32 + 0.5);
+  }
+}
+
 test.beforeAll(async () => { await mkdir(DIR, { recursive: true }); });
 
 SIZES.forEach((size, s) => LANGS.forEach((lang, l) => {
@@ -63,6 +80,7 @@ SIZES.forEach((size, s) => LANGS.forEach((lang, l) => {
       await expect(dialog.getByRole("button", { name: "Show me" })).toBeVisible();
     }
     await fits(page);
+    await looks(page, size.width);
     await page.screenshot({ path: `${DIR}/dash-window-${n}-${size.width}-${lang}.png` });
     await context.close();
   });
@@ -71,7 +89,8 @@ SIZES.forEach((size, s) => LANGS.forEach((lang, l) => {
 for (const size of [SIZES[1], SIZES[2]]) {
   test(`the art's frames at ${size.width}`, async ({ browser }) => {
     test.setTimeout(180_000);
-    const times = [...Array.from({ length: Math.floor(ART_END / 150) + 1 }, (_, k) => k * 150), ...(ART_END % 150 ? [ART_END] : [])];
+    const step = 75;
+    const times = [...Array.from({ length: Math.floor(ART_END / step) + 1 }, (_, k) => k * step), ...(ART_END % step ? [ART_END] : [])];
     const files: string[] = [];
     for (const time of times) {
       const { context, page, dialog } = await opened(browser, size, address("en", `&artT=${time}`));
@@ -84,7 +103,7 @@ for (const size of [SIZES[1], SIZES[2]]) {
     // All of them on one sheet, in order, to read the motion at a glance.
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const sheet = await context.newPage();
-    const across = size.width < 600 ? 6 : 4;
+    const across = size.width < 600 ? 7 : 5;
     const images = await Promise.all(files.map(async (file) => `data:image/png;base64,${(await readFile(file)).toString("base64")}`));
     await sheet.setContent(`<body style="margin:0;padding:12px;background:#000;color:#9ca3af;font:12px system-ui"><div style="display:grid;grid-template-columns:repeat(${across},1fr);gap:12px">${
       images.map((src, k) => `<figure style="margin:0"><img src="${src}" style="display:block;width:100%"><figcaption style="padding-top:4px">${times[k]} ms</figcaption></figure>`).join("")}</div></body>`);

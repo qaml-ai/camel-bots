@@ -3529,7 +3529,7 @@
   "No credits left.": "No credits left.",
   "Your bots can have dashboards now": "Your bots can have dashboards now",
   "Ask camel-builder for a page with stats, leaderboards and settings.": "Ask camel-builder for a page with stats, leaderboards and settings.",
-  "It shows up next to your test channel.": "It shows up next to your test channel.",
+  "It shows up under Dashboard, next to your test channel.": "It shows up under Dashboard, next to your test channel.",
   "Show me": "Show me",
   "Make me a leaderboard page": "Make me a leaderboard page",
   "Done. Your leaderboard is ready.": "Done. Your leaderboard is ready.",
@@ -3540,5 +3540,6 @@
   "Messages": "Messages",
   "mika": "mika",
   "juniper": "juniper",
-  "theo": "theo"
+  "theo": "theo",
+  "mochi": "mochi"
 }

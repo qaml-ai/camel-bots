@@ -82,7 +82,7 @@ export function AnnouncementWindow({ me, bots, panel, newest, botsLoaded, histor
   };
   return window.shown ? (
     <Suspense fallback={null}>
-      <DashboardsWindow open={window.open} me={me} onTry={() => close("tried")} onDismiss={() => close("dismissed")} />
+      <DashboardsWindow open={window.open} me={me} bot={panel} onTry={() => close("tried")} onDismiss={() => close("dismissed")} />
     </Suspense>
   ) : null;
 }
