@@ -8,7 +8,9 @@ import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, p
  * shows paging and search). `?mockPublicWhy=needs_server_storage` (or name_reserved) refuses to turn one on, as the
  * server does. The public page (`/b/<code>`) finds a bot by its code: `/b/demo` is mochi's in mock mode.
  * `?mockPublicCommands=<n>` gives the page n made-up commands ("/mochi cmd1" …, an emoji in each description) instead
- * of its four.
+ * of its four. A released bot on its own app has its page from the start (in `?mock=apps`, juniper's is /b/k3j9x0qz2m).
+ * `?mockPublicTexts=edited`: every bot's Terms of Service and Privacy Policy start as its owner wrote them (made-up
+ * texts with headings, a list, an address, a web address and an email address), not the ready-made ones.
  */
 type MockBot = Pick<Bot, "id" | "name" | "avatarEmoji" | "app" | "releasedVersion" | "sharing"> & { avatarColor?: string | null; picture?: string | null };
 interface MockLink { code: string; on: boolean; removed: Set<string>; servers: PublicServer[] }
@@ -17,6 +19,34 @@ const NAMES = ["Cozy Corner", "Pixel Pals", "The Study Hall", "Night Owls", "Ani
 const PEOPLE = ["kit_rolls", "leo_builds", "mia_draws", "nova", "jay", "sunny_d"];
 const links = new Map<string, MockLink>();
 const texts = new Map<string, Partial<Record<PublicTextKind, { text: string; updatedAt: string }>>>();
+/** Bots whose made-up texts `?mockPublicTexts=edited` has given them (once, so saving and resetting stick). */
+const seeded = new Set<string>();
+const ownerTerms = (name: string) => `Rules for using ${name}
+
+1. Be kind
+Don't use ${name} to spam or bully anyone. The Dice Goblins mods can block people who do.
+
+2. No cheating
+Rolls are random. Trying to break the dice gets you taken off the scoreboard.
+
+3. Changes
+We may change these rules. We'll post in #announcements when we do.`;
+const ownerPrivacy = (name: string) => `Dice Goblins privacy notice
+${name} is run by the Dice Goblins server team. We keep as little about you as we can.
+
+What we keep
+Your Discord ID and your dice rolls, so the scoreboard works. Scores reset at the start of every season.
+
+What we never do
+We don't sell anything about you, and we don't read messages that aren't for ${name}.
+- No ads
+- No tracking outside Discord
+
+Questions
+Email privacy@dicegoblins.gg or visit https://dicegoblins.gg/privacy. Our address:
+Dice Goblins LLC
+123 Main Street
+Austin, TX 78701`;
 const releasedAt = "2026-11-10T21:04:00.000Z";
 let made = 0;
 
@@ -56,8 +86,15 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     why === "team_blocked" ? why : bot.releasedVersion === null ? "not_live" : bot.app ? "own_app" : why ?? undefined;
   const pageOn = (bot: MockBot) => available && bot.releasedVersion !== null && why !== "team_blocked" && why !== "name_reserved"
     && (!!bot.app || (!!linkOf(bot)?.on && !refusal(bot)));
+  const savedOf = (bot: MockBot) => {
+    if (params.get("mockPublicTexts") === "edited" && !seeded.has(bot.id)) {
+      seeded.add(bot.id);
+      texts.set(bot.id, { terms: { text: ownerTerms(bot.name), updatedAt: "2026-11-08" }, privacy: { text: ownerPrivacy(bot.name), updatedAt: "2026-11-09" } });
+    }
+    return texts.get(bot.id);
+  };
   const textLink = (bot: MockBot, code: string, kind: PublicTextKind) => ({ url: `${window.location.origin}/b/${code}/${kind}`,
-    edited: !!texts.get(bot.id)?.[kind], updatedAt: texts.get(bot.id)?.[kind]?.updatedAt ?? legalTextUpdatedAt(releasedAt) });
+    edited: !!savedOf(bot)?.[kind], updatedAt: savedOf(bot)?.[kind]?.updatedAt ?? legalTextUpdatedAt(releasedAt) });
   const view = (bot: MockBot): PublicLink => {
     const link = linkOf(bot);
     const servers = link ? link.servers.filter((server) => !link.removed.has(server.guildId)).length : 0;
@@ -156,7 +193,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     },
     async publicBotText(code, kind) {
       await latency();
-      const bot = publicBot(code), edited = texts.get(bot.id)?.[kind];
+      const bot = publicBot(code), edited = savedOf(bot)?.[kind];
       return { ...publicView(bot, code), kind, text: edited?.text ?? null, updatedAt: edited?.updatedAt ?? legalTextUpdatedAt(releasedAt),
         ...(edited ? {} : { facts: legalFacts({ storage: why === "needs_server_storage" ? "bot" : "server", history: params.get("mockPublicAsks") !== "none" }, ["message"], !!bot.app) }) };
     },
@@ -166,16 +203,18 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
       if (given !== null && given.length > 2 * PUBLIC_TEXT_MAX) throw new ApiError(400, "text_too_long", `Shorten it to 20,000 characters. It has ${given.length.toLocaleString("en-US")}.`);
       const text = normalizePublicText(given ?? ""), chars = publicTextChars(text);
       if (chars > PUBLIC_TEXT_MAX) throw new ApiError(400, "text_too_long", `Shorten it to 20,000 characters. It has ${chars.toLocaleString("en-US")}.`);
-      const saved = texts.get(id) ?? {};
+      const saved = savedOf(bot) ?? {};
       if ((saved[kind]?.text ?? "") === text) return view(bot);
       if (text) saved[kind] = { text, updatedAt: new Date().toISOString().slice(0, 10) };
       else delete saved[kind];
       texts.set(id, saved);
       return view(bot);
     },
-    async reportPublicBot(code) {
+    async reportPublicBot(code, report) {
       await latency();
       publicBot(code);
+      // What was sent, for tests (`window.mockPublicReport`): which page it came from, among the rest.
+      (window as { mockPublicReport?: unknown }).mockPublicReport = { code, ...report };
     },
   };
 }
@@ -184,5 +223,6 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
 export const resetMockPublicLinks = () => {
   links.clear();
   texts.clear();
+  seeded.clear();
   made = 0;
 };

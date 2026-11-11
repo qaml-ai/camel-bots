@@ -348,6 +348,33 @@ const publicBot = createRoute({
   },
 });
 
+// Its Terms of Service and Privacy Policy, for anyone: ready-made, or written by its owner.
+const PublicBotTextPage = lazy(() => import("@/pages/public-bot-text-page").then((module) => ({ default: module.PublicBotTextPage })));
+const publicTerms = createRoute({
+  getParentRoute: () => root,
+  path: "/b/$code/terms",
+  component: function PublicTerms() {
+    const { code } = publicTerms.useParams();
+    return (
+      <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+        <PublicBotTextPage code={code} kind="terms" />
+      </Suspense>
+    );
+  },
+});
+const publicPrivacy = createRoute({
+  getParentRoute: () => root,
+  path: "/b/$code/privacy",
+  component: function PublicPrivacy() {
+    const { code } = publicPrivacy.useParams();
+    return (
+      <Suspense fallback={<div className="h-dvh" aria-busy="true" />}>
+        <PublicBotTextPage code={code} kind="privacy" />
+      </Suspense>
+    );
+  },
+});
+
 // The team's dashboard (OPS_MCP_USERS only): not in the app's navigation, only its address and the team's account menu.
 const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ default: module.OpsPage })));
 const ops = createRoute({
@@ -465,7 +492,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

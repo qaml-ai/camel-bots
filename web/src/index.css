@@ -1557,6 +1557,41 @@
   /* ---- Loading: the card's shape, quiet */
   .ab-skel { border-radius: 4px; background: var(--dc-tile); }
 
+  /* ---- The reading pages: Terms of Service and Privacy Policy (pages/public-bot-text-page.tsx), as About-Terms and
+   * About-Privacy draw them. One column of reading width; the footer has Terms, Privacy and Report this bot. */
+  .ab-doc { flex: 1 0 auto; }
+  .ab-doc-col { width: min(640px, 100% - 48px); margin: 0 auto; padding: 28px 0 96px; }
+  /* Back to its page: its picture and name. A 32-letter name with no break in it wraps, and its marks stay inside. */
+  .ab-back {
+    display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; padding: 4px 10px 4px 4px; margin-left: -4px;
+    border-radius: 6px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--dc-strong);
+  }
+  .ab-back > svg { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+  a.ab-back:hover { background: var(--dc-tile); }
+  .ab-back-pic { display: block; flex: none; width: 24px; height: 24px; border-radius: 50%; font-size: 24px; }
+  .ab-back-name { min-width: 0; overflow-wrap: anywhere; overflow: clip; }
+  .ab-doc-tabs { display: flex; gap: 20px; margin-top: 20px; border-bottom: 1px solid var(--border); }
+  .ab-doc-tab { position: relative; padding: 2px 0 9px; border-radius: 2px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; }
+  .ab-doc-tab:hover { color: var(--dc-text); }
+  .ab-doc-tab[aria-current="page"] { color: var(--dc-strong); }
+  .ab-doc-tab[aria-current="page"]::after { content: ""; position: absolute; right: 0; bottom: -1px; left: 0; height: 2px; background: var(--dc-strong); }
+  .ab-prose { margin-top: 36px; }
+  .ab-prose h1 { font-size: 28px; line-height: 36px; font-weight: 700; letter-spacing: -0.01em; color: var(--dc-strong); text-wrap: balance; outline: none; }
+  .ab-updated { margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: pretty; overflow-wrap: anywhere; }
+  .ab-by { margin-top: 2px; }
+  .ab-prose-text > h2 { margin-top: 36px; font-size: 20px; line-height: 28px; font-weight: 600; color: var(--dc-strong); text-wrap: pretty; }
+  .ab-prose-text > p { margin-top: 16px; font-size: 16px; line-height: 26px; color: var(--dc-text); white-space: pre-line; text-wrap: pretty; }
+  .ab-prose-text > :first-child { margin-top: 28px; }
+  .ab-prose-text > h2 + p { margin-top: 8px; }
+  /* Its owner's words: a long word or address wraps, and marks stacked on a letter never paint outside their line's box. */
+  .ab-theirs > * { overflow-wrap: anywhere; overflow: clip; }
+  .ab-foot-links { display: flex; flex-wrap: wrap; gap: 0 24px; }
+  .ab-foot-links a, .ab-foot-links button {
+    display: inline-flex; align-items: center; min-height: 32px; padding: 0; border: 0; border-radius: 2px; background: none;
+    font: inherit; color: var(--muted-foreground); cursor: pointer;
+  }
+  .ab-foot-links a:hover, .ab-foot-links button:hover { color: var(--dc-strong); text-decoration: underline; }
+
   /* ---- 600 to 900px: one column, the two side blocks next to each other */
   @container ab (max-width: 900px) {
     .ab-banner { height: 112px; }
@@ -1583,6 +1618,11 @@
     .ab-top { padding: 8px 16px; }
     .ab-foot { padding: 12px 16px 16px; }
     .ab-made { margin-left: 0; padding: 12px 0; }
+    /* The reading pages' footer: its links on a line of their own, 44px to tap, the made-with line under them. */
+    .ab-foot:has(.ab-foot-links) { flex-direction: column; align-items: flex-start; gap: 0; padding-top: 8px; }
+    .ab-foot-links a, .ab-foot-links button { min-height: 44px; }
+    .ab-doc-col { width: calc(100% - 32px); padding: 20px 0 64px; }
+    .ab-back { min-height: 40px; }
   }
 }
 /* ==== end public page ==== */

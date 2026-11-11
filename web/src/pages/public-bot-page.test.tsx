@@ -6,18 +6,22 @@ import { PublicBotPage } from "./public-bot-page";
 
 const bot = { name: "mochi", avatarEmoji: null as string | null, avatarColor: null as string | null, picture: null as string | null, about: null as string | null, commands: [] as { name: string; description: string }[], asks: ["recordVoice"] };
 const commands = (count: number) => Array.from({ length: count }, (_, index) => ({ name: `/mochi c${index + 1}`, description: `Command ${index + 1}` }));
-const page = vi.hoisted(() => ({ bot: null as unknown }));
+const page = vi.hoisted(() => ({ bot: null as unknown, ownApp: undefined as boolean | undefined }));
 vi.mock("@/api", () => ({ api: {}, ApiError: class extends Error {} }));
 vi.mock("@/api/queries", () => ({ errorText: () => "error" }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: { code: "demo", addUrl: "/b/demo/add?t=sealed-page", bot: page.bot } }),
+  useQuery: () => ({ data: { code: "demo", addUrl: "/b/demo/add?t=sealed-page", bot: page.bot, ownApp: page.ownApp } }),
   useMutation: () => ({}),
+}));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, params, children, ...rest }: { to: string; params: { code: string }; children: unknown }) => <a href={to.replace("$code", params.code)} {...rest}>{children as never}</a>,
 }));
 vi.mock("@/i18n", () => ({ useI18n: () => ({ locale: "en", t: (key: string, values: Record<string, unknown> = {}) => key.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name])) }) }));
 vi.mock("@/pages/discord/bot/people", () => ({ ModalX: () => null }));
 
 beforeEach(() => {
   page.bot = { ...bot };
+  page.ownApp = undefined;
 });
 
 it("reviews the abilities and uses the page-issued Add URL", () => {
@@ -130,4 +134,22 @@ it("has words for every ability the server can ask for (src/discord/public-conse
 
 it("says who can see what it reads, with its name, in the normal colour", () => {
   expect(renderToStaticMarkup(<PublicBotPage code="demo" />)).toContain("<p>The person who made mochi can see the messages it reads there.</p>");
+});
+
+it("links its Terms of Service and Privacy Policy above Report", () => {
+  const html = renderToStaticMarkup(<PublicBotPage code="demo" />);
+  expect(html).toMatch(/<ul class="ab-links"><li><a href="\/b\/demo\/terms" class="ab-focus">.*Terms of Service<\/a><\/li><li><a href="\/b\/demo\/privacy" class="ab-focus">.*Privacy Policy<\/a><\/li><li><button type="button" class="ab-focus">.*Report this bot<\/button><\/li><\/ul>/);
+});
+
+it("on its own app, says what's true there: its own name on Discord's screen, and taken out like any app", () => {
+  const camel = renderToStaticMarkup(<PublicBotPage code="demo" />);
+  expect(camel).toContain("Discord will show the name camelBot.");
+  expect(camel).toContain("/camel remove");
+  page.ownApp = true;
+  const own = renderToStaticMarkup(<PublicBotPage code="demo" />);
+  expect(own).toContain("Discord will show mochi&#x27;s own name. You need the Manage Server permission. It works in every channel it can see.");
+  expect(own).toContain("To take it out, remove it in Server Settings, under Integrations, like any other app.");
+  expect(own).not.toContain("the name camelBot");
+  expect(own).not.toContain("/camel remove");
+  expect(own).toContain("<p>The person who made mochi can see the messages it reads there.</p>");
 });
