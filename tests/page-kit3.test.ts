@@ -519,7 +519,9 @@ test("Message mentions name channels and roles from the picker check's reads, ch
   state.result = { content: `<@&${R}> <#${C}> <#${PRIVATE}>` };
   state.rights = "member";
   assert.deepEqual((await read()).body[0].mentions, { roles: { [R]: { name: "Helpers", color: 0x123456 } }, channels: { [C]: "general", [PRIVATE]: null } });
-  assert.deepEqual(state.checked, [["roles", [R]], ["channels", [C, PRIVATE]]], "the mention ids, looked up as a picker check looks them up");
+  // Read as a picker check reads them, but with no ids: names need no fresh list, so a mention the copy lacks never makes
+  // Discord be asked again before the copy runs out (security review A4).
+  assert.deepEqual(state.checked, [["roles", []], ["channels", []]], "the pickers' copy, asked for no ids");
   // Discord failing (a rate limit, the app gone, no answer) fails no fetch: the names it couldn't read are left out.
   for (const failure of ["roles", "channels rate"]) {
     state.failure = failure;
