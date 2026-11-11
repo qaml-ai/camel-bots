@@ -3529,7 +3529,7 @@
   "No credits left.": "クレジットは残っていません。",
   "Your bots can have dashboards now": "ボットにダッシュボードを作れるようになりました",
   "Ask camel-builder for a page with stats, leaderboards and settings.": "統計、ランキング、設定のページをcamel-builderに頼んでみましょう。",
-  "It shows up under Dashboard, next to your test channel.": "テストチャンネルの隣の「ダッシュボード」に表示されます。",
+  "It shows up under {dashboard}, next to your test channel.": "テストチャンネルの隣の「{dashboard}」に表示されます。",
   "Show me": "見てみる",
   "Make me a leaderboard page": "ランキングのページを作って",
   "Done. Your leaderboard is ready.": "できました。ランキングです。",
@@ -3541,5 +3541,6 @@
   "mika": "さくら",
   "juniper": "はると",
   "theo": "ゆい",
-  "mochi": "mochi"
+  "mochi": "mochi",
+  "{bot} is ready to try.": "{bot}を試せるようになりました。"
 }

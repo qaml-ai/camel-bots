@@ -13,6 +13,8 @@ const SERIES_COLORS = ["var(--brand)", "var(--chart-2)", "var(--chart-3)", "var(
 export const CHART_POINTS = 500;
 /** The least room for the numbers at the left, the height of the plot, the room for the labels under it. */
 const GUTTER = 36, PLOT = 144, BELOW = 24;
+/** The room under a plot for its labels, for a caller that sets the plot's height. */
+export const CHART_BELOW = BELOW;
 /** About what one character of a chart's 12px numbers and names takes. */
 const CHAR = 7;
 /** The space kept clear at each side of the plot, and the three even steps up the side. */
@@ -60,8 +62,9 @@ function barPath(x: number, y: number, width: number, bottom: number): string {
   return `M${x},${bottom}V${y + r}Q${x},${y} ${x + r},${y}H${x + width - r}Q${x + width},${y} ${x + width},${y + r}V${bottom}Z`;
 }
 
-export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel }: {
-  rows: readonly unknown[]; kind: "line" | "bar"; x: string; y: string | readonly string[]; label?: string; format?: PageFormat; locale: string; fallbackLabel: string;
+/** `plot`: the plot's height, when something other than a page draws the chart taller (the dashboards window's art). */
+export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel, plot = PLOT }: {
+  rows: readonly unknown[]; kind: "line" | "bar"; x: string; y: string | readonly string[]; label?: string; format?: PageFormat; locale: string; fallbackLabel: string; plot?: number;
 }) {
   const [ref, width] = useWidth();
   const keys = (Array.isArray(y) ? y : [y]).filter((key): key is string => typeof key === "string").slice(0, PAGE_LIMITS.series);
@@ -79,7 +82,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const n = points.length;
   const slot = plotW / Math.max(n, 1);
   const xAt = (i: number) => left + (kind === "bar" ? (i + 0.5) * slot : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const yAt = (v: number) => PLOT - (Math.max(0, Math.min(v, top)) / top) * PLOT;
+  const yAt = (v: number) => plot - (Math.max(0, Math.min(v, top)) / top) * plot;
   const labels = points.map(row => plain(resolvePath(row, keyPath(x))));
   // The labels along the bottom that fit side by side, always the first.
   const longest = Math.max(1, ...labels.map(text => text.length));
@@ -92,7 +95,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const roomy = kind === "bar" && keys.length === 1 && slot >= Math.max(32, Math.max(0, ...all.map(value => show(value).length)) * CHAR + 6);
   return <div className="dash-chart">
     <div ref={ref}>
-      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={PLOT + BELOW} viewBox={`0 0 ${w} ${PLOT + BELOW}`}>
+      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={plot + BELOW} viewBox={`0 0 ${w} ${plot + BELOW}`}>
         {Array.from({ length: STEPS + 1 }, (_, k) => {
           const tick = step * k;
           return <g key={k}>
@@ -100,15 +103,15 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
             <text className="dash-chart-tick" x={gutter - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{ticks[k]}</text>
           </g>;
         })}
-        {labels.map((text, i) => i % every === 0 ? <text key={i} className="dash-chart-tick" x={xAt(i)} y={PLOT + 20} textAnchor="middle">{text}</text> : null)}
+        {labels.map((text, i) => i % every === 0 ? <text key={i} className="dash-chart-tick" x={xAt(i)} y={plot + 20} textAnchor="middle">{text}</text> : null)}
         {kind === "bar"
           ? series.map((values, s) => values.map((value, i) => {
             const barX = xAt(i) - (barW * keys.length) / 2 + s * barW;
             // Pointing anywhere in a bar's column shows its value, as on the boards. Side by side, only its own strip.
             const reach = keys.length === 1 ? slot / 2 : barW / 2, mid = barX + barW / 2;
             return <g key={`${s}-${i}`} className="dash-chart-bar">
-              <path d={`M${mid - reach},0H${mid + reach}V${PLOT}H${mid - reach}Z`} fill="transparent" />
-              <path data-series={s} d={barPath(barX, yAt(value), barW, PLOT)} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${show(value)}`}</title></path>
+              <path d={`M${mid - reach},0H${mid + reach}V${plot}H${mid - reach}Z`} fill="transparent" />
+              <path data-series={s} d={barPath(barX, yAt(value), barW, plot)} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${show(value)}`}</title></path>
               <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true">{show(value)}</text>
             </g>;
           }))

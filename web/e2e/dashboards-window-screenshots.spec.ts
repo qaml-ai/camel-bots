@@ -50,12 +50,18 @@ async function fits(page: Page) {
 }
 
 /**
- * The art's own rules: wide, each chat message is at most two lines and the chart card ends with the rows card (no
- * dark gap under either); on a phone, the second row is whole above the fade.
+ * The art's own rules: wide, each chat message is at most two lines, the message box's words fit, and the chart card
+ * ends with the rows card (no dark gap under either); on a phone, the second row is whole above the fade.
  */
-async function looks(page: Page, width: number) {
+async function looks(page: Page, width: number, lang: string) {
   const art = page.locator(".dart");
   if (width >= 600) {
+    // The message box's words are whole, and in English and Japanese each sentence of the body is one line.
+    const [needs, has] = await art.locator(".dart-box > span").last().evaluate((words) => [words.scrollWidth, words.clientWidth]);
+    expect(needs).toBeLessThanOrEqual(has!);
+    if (lang === "en" || lang === "ja") {
+      for (const sentence of await page.getByRole("dialog").locator("p > span.block").all()) expect((await sentence.boundingBox())!.height).toBeLessThan(30);
+    }
     for (const words of await art.locator(".dart-words").all()) expect(await words.evaluate((element) => (element as HTMLElement).offsetHeight)).toBeLessThanOrEqual(45);
     const bottoms = await art.locator('[data-cue="table"] .dash-card, [data-cue="chart"] .dash-card').evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().bottom));
     expect(Math.abs(bottoms[0]! - bottoms[1]!)).toBeLessThan(1);
@@ -80,7 +86,7 @@ SIZES.forEach((size, s) => LANGS.forEach((lang, l) => {
       await expect(dialog.getByRole("button", { name: "Show me" })).toBeVisible();
     }
     await fits(page);
-    await looks(page, size.width);
+    await looks(page, size.width, lang);
     await page.screenshot({ path: `${DIR}/dash-window-${n}-${size.width}-${lang}.png` });
     await context.close();
   });
@@ -92,14 +98,22 @@ for (const size of [SIZES[1], SIZES[2]]) {
     const step = 75;
     const times = [...Array.from({ length: Math.floor(ART_END / step) + 1 }, (_, k) => k * step), ...(ART_END % step ? [ART_END] : [])];
     const files: string[] = [];
+    const heights: number[] = [];
     for (const time of times) {
       const { context, page, dialog } = await opened(browser, size, address("en", `&artT=${time}`));
       await expect(page.locator(".dart")).toHaveAttribute("data-art", "frozen");
       const file = `${DIR}/dash-window-frames-${size.width}-${String(time).padStart(4, "0")}.png`;
       await dialog.screenshot({ path: file });
       files.push(file);
+      heights.push((await dialog.boundingBox())!.height);
       await context.close();
     }
+    // The window is as tall in every frame as when the art has played: nothing under the art moves.
+    const played = await opened(browser, size, address("en"));
+    await expect(played.page.locator(".dart")).toHaveAttribute("data-art", "done");
+    const last = (await played.dialog.boundingBox())!.height;
+    await played.context.close();
+    expect(heights.map((height) => Math.round((height - last) * 2) / 2)).toEqual(heights.map(() => 0));
     // All of them on one sheet, in order, to read the motion at a glance.
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const sheet = await context.newPage();

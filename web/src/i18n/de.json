@@ -3529,7 +3529,7 @@
   "No credits left.": "Keine Credits mehr.",
   "Your bots can have dashboards now": "Deine Bots können jetzt Dashboards haben",
   "Ask camel-builder for a page with stats, leaderboards and settings.": "Bitte camel-builder um eine Seite mit Statistiken, Bestenlisten und Einstellungen.",
-  "It shows up under Dashboard, next to your test channel.": "Sie erscheint unter Dashboard, neben deinem Testkanal.",
+  "It shows up under {dashboard}, next to your test channel.": "Sie erscheint unter {dashboard}, neben deinem Testkanal.",
   "Show me": "Zeig es mir",
   "Make me a leaderboard page": "Mach mir eine Bestenliste",
   "Done. Your leaderboard is ready.": "Fertig. Deine Bestenliste steht.",
@@ -3541,5 +3541,6 @@
   "mika": "lena",
   "juniper": "jonas",
   "theo": "finn",
-  "mochi": "brezel"
+  "mochi": "brezel",
+  "{bot} is ready to try.": "{bot} ist bereit zum Ausprobieren."
 }
