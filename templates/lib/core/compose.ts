@@ -586,7 +586,7 @@ function describedPage(entry: PageEntry): Pick<PageHandler, "access" | "input" |
 function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageData<any>): PageHandler["run"] {
   return async (args, raw, pageCall) => {
     const scope = newScope(raw, all);
-    const caller = callerOf(scope, pageCall);
+    const caller = callerOf(scope, pageCall, "data");
     await admit("data", entry, caller, pageCall);
     const tables = await tablesOf(scope, all, module);
     if (tables === "none") return JSON.parse(JSON.stringify(entry.empty));
@@ -598,7 +598,7 @@ function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePage
 function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageMethod<any>): PageHandler["run"] {
   return async (args, raw, pageCall) => {
     const scope = newScope(raw, all);
-    const caller = callerOf(scope, pageCall);
+    const caller = callerOf(scope, pageCall, "methods");
     await admit("methods", entry, caller, pageCall);
     await applyMigrations(scope);
     if (scope.broken.has(module.id)) throw new Error(`[${module.id}] its tables couldn't be updated (a migration failed: see the logs)`);
@@ -609,12 +609,14 @@ function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePa
 /**
  * A page handler's `who`, from camel's call alone. `can` asks Discord for the person's permissions in the server (one
  * ctx.discord.memberPermissions: the member, the server and its roles), once per call however often it is asked, and
- * keeps nothing for the next call; with no permission named it only asks whether they are a member (fetchMember).
+ * keeps nothing for the next call; with no permission named it only asks whether they are a member (fetchMember). In a
+ * read, someone camel calls a manager holds Manage Server with no call at all, as `readSettled` trusts it: camel read
+ * it in the same request, and a live page's refetches (every viewer's, on every write) would otherwise ask each time.
  * Someone who isn't in the server (an editor of the bot, say) can do nothing. In the preview there is no Discord to
  * ask (its people are stand-ins, and a copied server answers for the builder's own account), so `can` follows who the
  * builder is viewing as: camel sets `preview` itself, only on a preview run, whose actions are recorded and not sent.
  */
-function callerOf(scope: Scope, pageCall: PageCall): { who: PageCaller; permissions(): Promise<readonly CommandPermission[] | null> } {
+function callerOf(scope: Scope, pageCall: PageCall, op: PageOp): { who: PageCaller; permissions(): Promise<readonly CommandPermission[] | null> } {
   const guild = pageCall.guild.id, user = pageCall.user.id;
   const real = SNOWFLAKE.test(guild) && SNOWFLAKE.test(user);
   let held: Promise<readonly CommandPermission[] | null> | undefined;
@@ -635,6 +637,7 @@ function callerOf(scope: Scope, pageCall: PageCall): { who: PageCaller; permissi
     async can(...wanted: CommandPermission[]) {
       if (pageCall.preview) return pageCall.rights !== "member" || wanted.length === 0;
       if (!real) return false;
+      if (op === "data" && pageCall.rights === "manager" && wanted.every(permission => permission === "manageServer")) return true;
       if (!wanted.length) return (await member(scope, guild, user)) !== null;
       const list = await permissions();
       return list !== null && wanted.every(permission => list.includes(permission));
