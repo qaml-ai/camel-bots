@@ -3336,5 +3336,6 @@
   "Page {n}": "पेज {n}",
   "Page {n} of {pages}": "{pages} में से पेज {n}",
   "Next": "अगला",
-  "This page has parts this tab can't show yet. Reload the tab.": "इस पेज के कुछ हिस्से यह टैब अभी नहीं दिखा सकता। टैब दोबारा लोड करें।"
+  "This page has parts this tab can't show yet. Reload the tab.": "इस पेज के कुछ हिस्से यह टैब अभी नहीं दिखा सकता। टैब दोबारा लोड करें।",
+  "{label}: {value}": "{label}: {value}"
 }

@@ -3336,5 +3336,6 @@
   "Page {n}": "Page {n}",
   "Page {n} of {pages}": "Page {n} of {pages}",
   "Next": "Next",
-  "This page has parts this tab can't show yet. Reload the tab.": "This page has parts this tab can't show yet. Reload the tab."
+  "This page has parts this tab can't show yet. Reload the tab.": "This page has parts this tab can't show yet. Reload the tab.",
+  "{label}: {value}": "{label}: {value}"
 }

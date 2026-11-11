@@ -3336,5 +3336,6 @@
   "Page {n}": "Seite {n}",
   "Page {n} of {pages}": "Seite {n} von {pages}",
   "Next": "Weiter",
-  "This page has parts this tab can't show yet. Reload the tab.": "Diese Seite hat Teile, die dieser Tab noch nicht zeigen kann. Lade den Tab neu."
+  "This page has parts this tab can't show yet. Reload the tab.": "Diese Seite hat Teile, die dieser Tab noch nicht zeigen kann. Lade den Tab neu.",
+  "{label}: {value}": "{label}: {value}"
 }

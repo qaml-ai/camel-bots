@@ -671,10 +671,10 @@ function peopleOf(columns: readonly Column[], opens: string | null): People | nu
   return { sub: rest.find(isPlainColumn), count: rest.find(isNumberColumn) };
 }
 /** The line under a person's name in a folded table of people: the column's name and the row's value. */
-function foldLine(column: Column | undefined, row: unknown, locale: string): string | undefined {
+function foldLine(column: Column | undefined, row: unknown, host: Pick<PageHost, "t" | "locale">): string | undefined {
   if (!column) return undefined;
-  const value = formatPageValue(resolvePath(row, keyPath(column.key)), column.format, locale);
-  return value ? `${column.label}: ${value}` : undefined;
+  const value = formatPageValue(resolvePath(row, keyPath(column.key)), column.format, host.locale);
+  return value ? host.t("{label}: {value}", { label: column.label, value }) : undefined;
 }
 
 /** What a cell shows: the field as text, or the cell's kind. `fold`: a person's line in a folded table of people. */
@@ -742,7 +742,8 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
   </div>;
 }
 function TableRow({ node, row, index, columns, numbered, opens, people, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; people: People | null; locale: string }) {
-  const { t } = usePageHost();
+  const host = usePageHost();
+  const { t } = host;
   const press = useRowPress(opens, row);
   // The actions column's template keeps its `when` (`(row) => <Button when={row.can_ban} />`). A row that opens a window
   // with nothing in that cell ends on the chevron in its place.
@@ -752,7 +753,7 @@ function TableRow({ node, row, index, columns, numbered, opens, people, locale }
     {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
     {columns.map((column, at) => {
       const lead = people !== null && at === 0;
-      const fold = people && at === 0 ? foldLine(people.sub, row, locale) : undefined;
+      const fold = people && at === 0 ? foldLine(people.sub, row, host) : undefined;
       return <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col",
         column.avatar && "dash-person-cell", lead && "dash-fold-lead", people && at > 0 && (column === people.count ? "dash-fold-num" : "dash-fold-off")) || undefined}>
         {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
