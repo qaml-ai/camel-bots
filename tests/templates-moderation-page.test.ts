@@ -429,7 +429,7 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
   assert.deepEqual(answer, { total: 4, rows: [
     { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
     { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
-      note_line: "The message is still up. They weren't told or punished.", ...flags(["can_onit", "can_joke"]) },
+      note_line: "The message is still up. They weren't told or punished. I'm on it tells other staff you're handling it. It was a joke closes it.", ...flags(["can_onit", "can_joke"]) },
     { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "3 times in 30 days",
       note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO },
     { ...base(12, "Cy", B), tag: "Unsure", tone: "warning", text: CY_TEXT, rule: "Be respectful", message_id: messages.cy, ...flags(["can_remove", "can_fine"]),
