@@ -255,7 +255,7 @@ export default (
               <Text>{bot.data("moderation_case", { case: row.case_id }).reason}</Text>
             </Section>
           </Section>
-          <Text when={bot.data("moderation_case", { case: row.case_id }).report_line}>{bot.data("moderation_case", { case: row.case_id }).report_line}</Text>
+          <Text tone="muted" when={bot.data("moderation_case", { case: row.case_id }).report_line}>{bot.data("moderation_case", { case: row.case_id }).report_line}</Text>
           <Section title="Appeal" when={bot.data("moderation_case", { case: row.case_id }).appeal_what}>
             <Section title="What happened?">
               <Text quote>{bot.data("moderation_case", { case: row.case_id }).appeal_what}</Text>

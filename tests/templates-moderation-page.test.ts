@@ -286,6 +286,8 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px",
   assert.equal(head.p?.detail, undefined, "look ruling 7: the member's id shows once, as its User ID fact");
   const [now] = showing(page, "Text", "now_line");
   assert.equal(lit(now?.p?.size), "sm", "look ruling 9: the now line sits in the head, under the name");
+  const [report] = showing(page, "Text", "report_line");
+  assert.deepEqual([lit(report?.p?.size), lit(report?.p?.tone)], [undefined, "muted"], "look ruling 13: the report line is muted, apart from Why");
 });
 
 test("pruned for a member there is no page; for a manager and for the owner every fetch and method stays, and each list that opens a Window finds it, with something after its head", options, async () => {
