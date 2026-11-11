@@ -19,7 +19,7 @@ popular kind of bot we host (439 bots, 25% of all published), so the deepest spe
 - **Raids**: it spots them from messages and joins, times out the raiders, holds new accounts and posts one live card.
   It locks no channels (that needs Manage Roles); the raid card says how to lock by hand.
 - **A server log** (deleted and edited messages, role and server changes) once a log channel is picked.
-- **Cost**: about 4 cents of AI per 1,000 messages. The default $5 a day covers about 130,000 messages.
+- **Cost**: about 4 cents of AI per 1,000 messages. Free AI follows `src/shared/free-tier.ts`: 45 credits per bot ($0.257143 raw), after its separate $0.25 raw `ctx.decide` allowance.
 
 ### Decisions for the founder
 
@@ -256,7 +256,7 @@ there were small clean-ups. Cost: about 20 cents a day.
 **A big server, 50,000 members, 50,000 to 200,000 messages a day.** Cards stop at 30 an hour; the rest go into the
 hourly summary with **Put one back**. During gentle start B, Unsure cards run at their cap of 20 an hour, which is the
 cost of that option here. At peaks the bot falls behind inline judging and moves to batches, so a removal can come a
-few seconds after the message. AI cost about $2 a day, up to about $8 on a very busy day, which is past the $5
+few seconds after the message. AI cost about $2 a day, up to about $8 on a very busy day, which is past the standard daily free AI
 default: after about $4 it checks only riskier messages, and the owner can ask camel for a bigger budget. A raid gets
 one card, timeouts at 100 a minute, and (with `members`) holds for new joiners.
 
@@ -1093,7 +1093,7 @@ built-in word list (`BLOCKED_WORDS`), scam brands, bait words and phrases, risky
 (founder decision 1) and a rule's trial (24 hours), `APPEALS_AS_TICKETS` (on), `JUDGE_NOW_LAG_MS` (1,500), the AI's least letters (4), the
 second look's context (4 messages, 10 minutes), the note's life (15 s) and cooldowns, the card merge window (5
 minutes), `CARDS_PER_HOUR` (30) and the unsure cap (20 an hour), `MAX_AI_RULES` (12), `CASE_TEXT_DAYS` (30),
-`AI_BUDGET_USD` (5, camel's default: raise it with the bot's budget) and `AI_SAVE_AT` (0.8), `AI_DAILY_PER_SERVER`,
+`AI_BUDGET_USD` (set it to the bot's effective raw allowance; the free base is 45/175 from `src/shared/free-tier.ts`) and `AI_SAVE_AT` (0.8), `AI_DAILY_PER_SERVER`,
 raid lines and windows, the paced ban rate, the breaker margins, and every text (`copy.ts`).
 
 ---
@@ -1246,15 +1246,14 @@ message are about 450 tokens, $0.00002. This module asks more, and longer, quest
 | 5,000 members | ~6,000 | ~3,600 | about $0.23 |
 | 50,000 members | ~50,000 (busy: 200,000) | ~30,000 (120,000) | about $1.90 (busy: about $7.70) |
 
-The default $5 a day covers about 80,000 AI checks, **roughly 130,000 messages** (a third of the original estimate of
-400,000). About 4 cents per 1,000 messages. Code checks and logging cost no AI. Each extra AI rule adds about
+The bot gets 45 free credits a day ($0.257143 raw), after its separate $0.25 raw `ctx.decide` allowance.
+These calls cost about 4 cents per 1,000 messages. Code checks and logging cost no AI. Each extra AI rule adds about
 $0.000009 a checked message; 12 rules cost about 1.7 times 7.
 
 **Saving mode.** The module can't read what camel has charged, so it estimates: each call adds (characters ÷ 4 + 100
-per question) × $0.042 per million to `ai_spend`. Past `AI_SAVE_AT` (80%) of `AI_BUDGET_USD` ($5) for the day, the AI
+per question) × $0.042 per million to `ai_spend`. Past `AI_SAVE_AT` (80%) of `AI_BUDGET_USD` (the effective raw allowance) for the day, the AI
 checks only the riskier messages: from accounts younger than 90 days, or with a link, a mention or a reply to someone.
-That is most of where harm is, and stretches the rest of the day; a busy 50,000-member server enters it around
-midday UTC instead of losing the AI around 4 pm. The Moderation page says so (`ai-saving`). A bot whose budget camel
+That is most of where harm is, and stretches the rest of the day. The Moderation page says so (`ai-saving`). A bot whose budget camel
 raised needs `AI_BUDGET_USD` raised with it, or it saves too early.
 
 ### When the AI budget runs out
@@ -1471,7 +1470,7 @@ rig to grow those events. "C" is Mod alerts.
      call is made; when a 10-day-old account posts, or anyone posts a link or a reply, then it is checked.
 19. Given event.at is 3 seconds old, when a message comes, then no inline decide is made, its cache row is 'wait', and
     `alarm` runs one `ctx.decide { items }` for all waiting rows and deletes hits with one `deleteMessages` per channel.
-20. Given `ctx.decide` throws "This bot has used today's AI budget ($5); it resets at midnight UTC", then the message
+20. Given `ctx.decide` throws "This bot has used today's AI budget; it resets at midnight UTC", then the message
     stays, `ai_paused_until` is the next midnight UTC, C gets the AI pause card once, the Moderation page shows
     `ai-budget`, and the next message makes no decide call but code checks still delete a scam link.
 21. Given 12 AI rules, when staff submit Add a rule, then it is refused with the 12-rules sentence.

@@ -1,4 +1,3 @@
-import { CREATOR_DAILY_CREDITS } from "@shared/creators";
 import { translate as translateText } from "@/i18n";
 import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import type { Me } from "@/api/types";
@@ -28,8 +27,8 @@ export interface AnnouncementCopy {
 }
 export const ANNOUNCEMENT_COPY = {
   [CREATOR_ANNOUNCEMENT]: {
-    headline: "Post videos, get 5× the free AI",
-    get line() { return translateText("Creators get {credits} credits a day for camel-builder and for each bot. No big following needed.", { credits: CREATOR_DAILY_CREDITS }); },
+    headline: "Post videos, get 5 times the free AI",
+    get line() { return translateText("Creators get 5 times the free AI for camel-builder and each bot. No big following needed."); },
     button: "See how",
     to: "/creators" as const,
   },

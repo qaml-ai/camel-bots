@@ -53,7 +53,7 @@ GET `/api/credits/today` supplies the shared-balance forecast for the usage ring
 It caches each owner for 30 seconds; `?fresh=1` bypasses and refreshes that cache after a purchase. If only the usage
 read fails, balance and pools remain available, with no pace, forecast or low-credit warning.
 
-People read AI as credits everywhere: the test channel's "AI today: 12 of 175 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so a free day ($1 at cost) reads as 175 credits and a credit always buys the same AI. It does not read as 100: that would make a free credit worth more than a paid one.
+People read AI as credits everywhere: the test channel's "AI today: 12 of 60 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so $1 of raw cost reads as 175 credits and a credit always buys the same AI. The daily amounts come from `src/shared/free-tier.ts`: builder 60, first two UTC days 100, each bot 45. Creators get 5 times the free AI.
 
 ## Pricing, in camelRun
 
@@ -61,7 +61,7 @@ camelRun's end-user credits do the accounting (camelRun docs/guides/end-user-cre
 
 | Setting | Value | What it does |
 |---|---|---|
-| `allowances` | `builder`: $1, `bot:*`: $1, `decide:*`: $0.25 (raw cost) | the free amounts (`BUILDER_DAILY_USD`, `AI_DAILY_USD`, `DECIDE_DAILY_USD`) |
+| `allowances` | `builder`: 60 credits ($0.342857 raw), `bot:*`: 45 ($0.257143 raw), `decide:*`: $0.25 raw | `src/shared/free-tier.ts`; builder 100 on the first two UTC days via per-person override, creators 5 times the free AI; decide still uses `DECIDE_DAILY_USD` |
 | `markupBps` | 7500 | paid spend is charged at cost +75% |
 | `dailyLimit` | `null` | no cap; sent so it clears the old 500 |
 | `bucketLimits` | `*` and `decide:*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
@@ -260,7 +260,7 @@ Everything is off until `CREDIT_SKUS` is set, so the code can merge and deploy f
    took the line off for free, a 4th bot charged 100 credits (from the plan's credits first), and a page's stale price
    was refused with 409 `price_changed`. The team's Plus is a $0 live subscription that renews monthly: the
    `purchases` tool counts it as a plan start with $9.99 gross, the price Discord lists, not what was paid.
-6. **Free amounts down**: `BUILDER_DAILY_USD = "1"` and `AI_DAILY_USD = "1"` in `var.app_env`'s default, merged, then
+6. **Free amounts down**: both free allowances at $1 in `var.app_env`'s then-default (replaced by code constants on 2026-11-10), merged, then
    `infra/apply.sh`. From then, people past the free amounts meet the buy buttons.
 
 Owners the team gave their own bot budget (`scripts/ops.ts budget`) keep it.

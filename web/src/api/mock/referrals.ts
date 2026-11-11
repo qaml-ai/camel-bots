@@ -2,12 +2,12 @@ import { REFERRAL_CREDITS } from "@shared/referral-copy";
 import { ApiError, type Referrals } from "../types";
 import { ME, save, type MockState } from "./db";
 
-/** ?mockReferrals=on|off|ineligible|cap|granted|deferred|waiting exercises the referral screens. */
+/** ?mockReferrals=on|off|ineligible|cap|pending|granted|deferred|waiting exercises the referral screens. */
 export function mockReferrals(state: MockState, search: string): Referrals {
   const mode = mockReferralsMode(state, search);
   const enabled = !!mode && mode !== "off";
   const eligible = enabled && mode !== "ineligible" && state.bots.some(entry => entry.bot.releasedVersion !== null);
-  const invitedBy: Referrals["invitedBy"] = mode === "granted" || mode === "deferred" || mode === "waiting" ? { name: "Alex", amount: REFERRAL_CREDITS, credits: mode } : null;
+  const invitedBy: Referrals["invitedBy"] = mode === "pending" || mode === "granted" || mode === "deferred" || mode === "waiting" ? { name: "Alex", amount: REFERRAL_CREDITS, credits: mode } : null;
   const now = new Date();
   return { enabled, eligible, link: ["approved", "ended"].includes(state.creatorStatus ?? "") ? `https://bots.camelai.com/r/${state.creator?.code ?? "SKY"}` : eligible ? "https://bots.camelai.com/r/MOCK2345" : null, waiting: enabled ? 1 : 0,
     thisMonth: mode === "cap" ? 10 : 0, cap: 10, totalCredits: mode === "cap" ? 10 * REFERRAL_CREDITS : 0,

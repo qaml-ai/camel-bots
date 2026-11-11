@@ -24,11 +24,11 @@ server and anyone can redeem one, and a server's reward pays for someone using a
 
 | Kind | Credits | Rule | Why this number |
 |---|---|---|---|
-| `person` | 10 | One person once per owner, ever, across all their bots | A small reward for each new person reached |
-| `server` | 50 | One server once per owner, ever; at least 10 members when another person uses the bot | More for reaching a community; 10 members keeps tiny test servers out |
-| `maker` | 50 | A person used your bot before signup, then published their own; one owner per new maker, ever | Five times a person reward for turning use into making |
-| `friend_bot` | 50 each side | A referred friend publishes their first bot, once per side | A small extra for real activation, on top of the 100-credit sign-up reward. Referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24 accounts, 2026-10-30 to 11-01) |
-| `code` | 50 by default | Anyone signed in can redeem a team-posted code once, within its uses and expiry | A small trial amount; an operator chooses the amount for each code |
+| `person` | 1 | One person once per owner, ever, across all their bots | A small reward for each new person reached |
+| `server` | 5 | One server once per owner, ever; at least 10 members when another person uses the bot | More for reaching a community; 10 members keeps tiny test servers out |
+| `maker` | 10 | A person used your bot before signup, then published their own; one owner per new maker, ever | Ten times a person reward for turning use into making |
+| `friend_bot` | 25 each side | A referred friend publishes their first bot, once per side | A small extra for real activation, on top of the 25-credit first-message reward. Referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24 accounts, 2026-10-30 to 11-01) |
+| `code` | 25 by default | One code per person per UTC month, within its uses and expiry; each code only once ever | A small trial amount; an operator chooses the amount for each code |
 
 A use is someone choosing to use the bot: a command, a button, menu or form, or a message addressed to it (its mention, name or prefix first, a reply to it, a DM), which also did something people see (`USAGE_SQL(e) = 'used'`, src/ops/queries.ts). A greeting on joining, a reaction or a bot reading the channel doesn't count, however visible: nobody asked for those. Voice doesn't count yet. Quiet, failed, heard and agent/tool events earn nothing. The author must be known to be a person and not the owner. Person and server rewards require a Discord account at least
 7 days old when the event was recorded: its Discord snowflake says when it was created, with no API call. This is
@@ -75,21 +75,21 @@ One transaction locks the code, checks availability and the account, counts code
 and inserts `code:<CODE>:<user>`. This serializes the last use even for two simultaneous redemptions.
 The service calls the normal `pay(key)` before answering `{ credits, waiting }`. A full budget or failed grant is a
 successful redemption with `waiting: true`; its row keeps the use and the round retries the same grant key.
-Codes have no people, server or maker cap, only their uses, expiry and the shared program budget.
+Codes have a one-code-per-person UTC month limit, counting earned but unpaid redemptions. A user row lock serializes different codes redeemed together; the code lock serializes its last use. Existing codes keep their saved credit amounts.
 
-Errors: 404 `unknown_code`; 410 `expired_code` for expired or disabled; 409 `already_redeemed`; 409 `code_used_up`;
+Errors: 404 `unknown_code`; 410 `expired_code` for expired or disabled; 409 `already_redeemed`; 409 `code_used_up`; 409 `code_monthly` (another code next UTC month);
 403 `rewards_blocked`; 404 `not_found` when off or outside coverage. The web supplies display words by code.
 The web contract, real client and mock expose `redeemCode`; `useRedeemCode` invalidates Me and rewards.
-`CAMEL50` works in the mock, `USED` is already redeemed, other codes are unknown. The page handles `?code=` separately.
+`CAMEL50` and `CAMEL25` work in the mock, sharing the monthly slot; `USED` is already redeemed. The page handles `?code=` separately.
 
 ## Caps, budget and states
 
 All numbers and notice words live in `src/shared/rewards.ts`, imported by the web app as `@shared/rewards`.
 
-- Per owner, per UTC month of use: **50 people** and **10 servers**, 1,000 credits a month from these two kinds. The founder
+- Per owner, per UTC month of use: **50 people** and **5 servers**, 75 credits a month from these two kinds. The founder
   set 50 people on 2026-11-01 for fear of spam; at last week's numbers about 40 to 75 of about 510 earning owners reach it. Earned but unpaid rows count too. Past a cap, nothing is recorded; a later month's use
   can qualify. `limitHit` names are `reward_people` and `reward_servers`. There is no per-owner override.
-- Per owner, per UTC month of earning: **50 new makers**, 50 credits each (2,500 credits). Unpaid rows count.
+- Per owner, per UTC month of earning: **10 new makers**, 10 credits each (100 credits). Unpaid rows count.
   `limitHit` is `reward_makers`; no per-owner override. Another round after reset can earn while the touch is valid.
 - Across all owners and kinds: **1,000,000 credits a UTC month** ($10,000 face value), to bound the program's spend.
   Reservations count, including failed grants and team accounts. A reward that does not fit keeps `month` null;
@@ -157,7 +157,7 @@ grants; uses skipped while blocked are not replayed.
 
 Code operations also require the operator's own words:
 
-- `scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]`
+- `scripts/ops.ts reward code new <CODE> [--credits 25] [--uses 1000] [--days 14] [--note ...]`
 - `scripts/ops.ts reward code list` shows uses against the maximum, expiry, note and disabled time.
 - `scripts/ops.ts reward code disable <CODE>` stops new redemptions; already earned credits stay.
 

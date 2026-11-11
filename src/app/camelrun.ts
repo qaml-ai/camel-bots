@@ -240,6 +240,11 @@ export class CamelRun {
     return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
   }
 
+  /** One allowance write, without SDK retries: the reconciliation round caps writes and backs off on 429/503. */
+  async endUserAllowances(id: string, allowances: Record<string, number | null>): Promise<void> {
+    await this.call("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body: { allowances }, signal: AbortSignal.timeout(15_000) });
+  }
+
   /**
    * Post an entry to an end user's ledger (POST /v1/end-users/:id/entries) with what the SDK doesn't send yet: a grant's
    * `expiresAt` (a lot that expires: a Plus month), a debit's `lot` (the grant whose lot it takes first), a `spend`.

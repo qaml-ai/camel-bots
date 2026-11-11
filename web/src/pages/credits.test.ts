@@ -56,7 +56,7 @@ const render = (value: CreditLedger, day: CreditsToday | null = null) => renderT
 test("the balance by lot, each pool's free AI today (the one on credits open), the last 7 days and the history", () => {
   const html = render(ledger, today());
   for (const text of [
-    "camel-builder and each bot get 175 credits of free AI a day. After that, they use your credits.",
+    "The standard free AI is 60 credits a day for camel-builder and 45 for each bot. After that, they use your credits.",
     "1,588", "Shared by all your bots", "camelBot Plus", "940", "Used after free AI. Ends Dec 1.", "Bought", "648", "Used last. Never expire.",
     "DM me when my credits run low", "A DM from camelBot when your credits won't last until free AI resets.",
     "Resets in 5h", "camel-builder", "96 of 175 left", "79 used", "0 of 175 left.", "42 from your credits.", "217 used",

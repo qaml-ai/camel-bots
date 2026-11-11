@@ -1,3 +1,4 @@
+import { FREE_TIER } from "@shared/free-tier";
 import type { EventOutcome, PreviewAction, PreviewFile, PreviewRun, PreviewRuns, PreviewSchedule } from "../types";
 
 /**
@@ -23,8 +24,8 @@ let rev = 0;
 /** The last run the pretend builder was told about. */
 let told = 0;
 /** What the pretend camel-builder's own turns spent today, and the day's budget. */
-const BUILDER_SPENT = 0.42;
-const DAILY_USD = 50;
+const BUILDER_SPENT = 0.12;
+const DAILY_USD = FREE_TIER.builderDailyUsd;
 
 /** An id that reads like Discord's. */
 let ids = 0;

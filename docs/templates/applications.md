@@ -803,7 +803,7 @@ per answer, two thread reads, the card, its edits, the result, roles).
 | 5,000 members | 2 to 5 | about $0.0025 | about 150 |
 | 50,000 members | 20, up to 300 in a recruitment drive | about $0.01, up to $0.15 | about 600, up to 9,000 spread over the day |
 
-All of it is far under the bot's $5 a day. **When the AI budget runs out**, AI notes say `The bot's AI budget for
+These estimates fit within the bot's 45 free credits a day ($0.257143 raw; `src/shared/free-tier.ts`), before other modules' use. **When the AI budget runs out**, AI notes say `The bot's AI budget for
 today is used up.` and offer Try AI notes again, and the non-answer check lets every message through. Everything
 else works: AI is never needed to apply, answer, decide or give a role.
 

@@ -13,7 +13,7 @@ import { REFERRAL_TERMS_URL } from "@/lib/legal";
 import { tellPaywall } from "@/lib/paywall";
 import { cn } from "@/lib/utils";
 import { REFERRAL_COPY, REFERRAL_CREDITS } from "@shared/referral-copy";
-import { FREE_CREDIT_DAYS, REWARDS } from "@shared/rewards";
+import { FREE_CREDIT_DAYS, REWARDS, freeCreditWords } from "@shared/rewards";
 import { useI18n } from "@/i18n";
 
 /**
@@ -46,7 +46,7 @@ export function FreeCreditsView({ rewards, referrals }: { rewards: Rewards | nul
       <header className="grid gap-1 pb-1">
         <h1 className="text-2xl leading-tight font-semibold text-dc-strong">{t(copy.title)}</h1>
         <p className="text-sm text-muted-foreground">{t(copy.lead)}</p>
-        {earned ? <p className="text-sm text-dc-text">{t("You've earned {count} free credits so far.", { count: number(earned) })}</p> : null}
+        {earned ? <p className="text-sm text-dc-text">{t(`You've earned {count} ${freeCreditWords(earned)} so far.`, { count: number(earned) })}</p> : null}
         {earning?.waitingCredits ? <p className="text-sm text-dc-text">{t("{count} more are on the way. We'll add them next month.", { count: number(earning.waitingCredits) })}</p> : null}
       </header>
       {!live ? (
@@ -121,13 +121,13 @@ function InviteWay({ invites }: { invites: Referrals }) {
   const can = invites.eligible && !!invites.link;
   return (
     <Way lead icon={Gift} title={t(copy.invite.title)} tag={t("+{count} each", { count: number(REFERRAL_CREDITS) })}>
-      <p>{t("You each get {credits} credits when they make a new camelBot account. You each get {more} more when they publish their first bot.", { credits: number(REFERRAL_CREDITS), more: number(REWARDS.friend_bot.credits) })}</p>
+      <p>{t("You each get {credits} credits when they make a new camelBot account and send their first message. You each get {more} more when they publish their first bot.", { credits: number(REFERRAL_CREDITS), more: number(REWARDS.friend_bot.credits) })}</p>
       {can ? (
         <>
           <InviteShare link={invites.link!} trigger="referrals" preview />
           <CopyLink link={invites.link!} />
           <p className="text-muted-foreground">{t("Friends this month: {count} (up to {cap})", { count: number(invites.thisMonth), cap: number(invites.cap) })}</p>
-          {invites.thisMonth >= invites.cap ? <p>{t("You've earned credits for 10 friends this month. Friends who sign up now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
+          {invites.thisMonth >= invites.cap ? <p>{t("You've earned credits for 10 friends this month. Friends who start building now still get their {credits} credits. Your count starts again on {date}.", { credits: number(REFERRAL_CREDITS), date: date(`${invites.resetsOn}T00:00:00Z`, { month: "long", day: "numeric", timeZone: "UTC" }) })}</p> : null}
           {invites.friends.length ? (
             <details>
                   <summary className="cursor-pointer text-dc-link hover:underline">{t("See your friends ({count})", { count: number(invites.friends.length) })}</summary>
@@ -135,7 +135,7 @@ function InviteWay({ invites }: { invites: Referrals }) {
                 {invites.friends.map((friend, index) => (
                   <li key={index} className="flex flex-wrap justify-between gap-2 py-2">
                     <span>{friend.name}</span>
-                    <span className="text-muted-foreground">{friend.status === "pending" || friend.status === "granted"
+                    <span className="text-muted-foreground">{friend.status === "pending" ? t("Waiting") : friend.status === "granted"
                       ? t("Earned you {credits} credits", { credits: number(friend.credits) })
                       : friend.status === "waiting_budget" ? t("Earned (added next month)") : t("Past this month's 10")}</span>
                   </li>
@@ -183,7 +183,7 @@ function Earning({ rewards, live }: { rewards: Rewards; live: boolean }) {
   return (
     <>
       <Way icon={Users} title={t(copy.people.title)} tag={t("+{count} a person", { count: number(REWARDS.person.credits) })}>
-        <p>{t("You get {credits} credits the first time someone else runs a command, presses a button or talks to one of your bots. Each person counts once. Try it with friends, or add your bot to another server.", { credits: number(REWARDS.person.credits) })}</p>
+        <p>{t(`You get {credits} ${freeCreditWords(REWARDS.person.credits)} the first time someone else runs a command, presses a button or talks to one of your bots. Each person counts once. Try it with friends, or add your bot to another server.`, { credits: number(REWARDS.person.credits) })}</p>
         {live ? <p className="text-muted-foreground">{t("People this month: {count} (up to {cap})", { count: number(people.thisMonth), cap: number(people.cap) })}</p> : null}
         {people.thisMonth >= people.cap ? <p>{t("That's the most for this month. Your count starts again on {date}.", { date: reset })}</p> : null}
       </Way>
@@ -230,7 +230,7 @@ function RedeemCode() {
         />
         <Button type="submit" variant="grey" disabled={!code.trim() || redeem.isPending}>{t(copy.code.button)}</Button>
       </form>
-      {redeem.data ? <p role="status" className="text-dc-green-text">{redeem.data.waiting ? t("That worked. We'll add your {count} credits soon.", { count: number(redeem.data.credits) }) : `${t("{count} credits added to your balance.", { count: number(redeem.data.credits) })} ${t("They last {value1} days.", { value1: FREE_CREDIT_DAYS })}`}</p> : null}
+      {redeem.data ? <p role="status" className="text-dc-green-text">{redeem.data.pending ? t("Send your first message to camel-builder to get your credits.") : redeem.data.waiting ? t("That worked. We'll add your {count} credits soon.", { count: number(redeem.data.credits) }) : `${t("{count} credits added to your balance.", { count: number(redeem.data.credits) })} ${t("They last {value1} days.", { value1: FREE_CREDIT_DAYS })}`}</p> : null}
       {redeem.error ? <p role="alert" className="text-dc-red-text">{t(refused ?? copy.code.failed)}</p> : null}
     </Way>
   );

@@ -365,7 +365,7 @@ Three lines under the settings, one query each, only when the page opens:
 | `pictures` | toggle | Pictures | on | It makes a picture when someone asks for one. A few a day per person. | 17% ask; about 1.5 cents a picture |
 | `memory` | toggle | Memory | on | It remembers what people tell it about themselves. Each person can see and clear theirs. | 31% ask; the retention lever |
 | `serverNotes` | text, max 1,000 | What it should know | "" | Facts about this server it can use, like its theme, inside jokes and events. Anyone may hear them. | Staff-only lore, so members can't plant facts |
-| `dailyReplies` | number 20–20,000, whole | Replies a day | 800 | The most it answers in this server each day. Then it rests until midnight UTC. This saves the bot's AI allowance. | About $2.40 a day (section 8): room for other servers in a $5 day |
+| `dailyReplies` | number 20–20,000, whole | Replies a day | 800 | The most it answers in this server each day. Then it rests until midnight UTC. This saves the bot's AI allowance. | About $2.40 a day (section 8): needs credits beyond the standard 45 free credits |
 
 Choices' words: `off` "Never. It only answers when someone talks to it." `rarely` "Rarely. A few times a day, at most
 once an hour in a channel." `sometimes` "Sometimes. Up to 20 times a day, at most every 20 minutes in a channel."
@@ -732,7 +732,8 @@ Assumptions, each marked:
 | 5,000 members (100 people) | 800 → $2.40 | 40 → $0.40 | 15 → $0.23 | 15 → $0.05 | 1,500 → $0.05 | **$3.13** |
 | 50,000 members (demand 6,000+) | capped at 800 → $2.40 (up to $3.60 on cache misses) | 80 → $0.80 | capped at 40 → $0.60 | 25 → $0.08 | 4,000 → $0.12 | **$4.00** ($5.20 at worst) |
 
-So the defaults fit the $5 day in most servers by capping replies; the biggest servers can reach it, and then it
+The free amount is 45 credits a day ($0.257143 raw; `src/shared/free-tier.ts`). These defaults can use bought or
+earned credits after it; once the allowance and credits run out, it
 rests (below). A 50,000-member server needs a bigger allowance and **Replies a day** raised, which camel-builder tells
 the owner. A bot in several servers shares one day: **Replies a day** is per server so one big server can't silence
 the small ones, but two busy servers together can use the day.

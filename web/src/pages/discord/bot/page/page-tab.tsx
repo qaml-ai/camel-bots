@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Lightbulb, Lock, Pencil, Plus, Shield, Users } from "lucide-react";
 import { api, ApiError, type Bot } from "@/api";
+import { collaborates } from "@/api/types";
 import { keys } from "@/api/queries";
 import type { BotPageSummary } from "@/api/pages";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { buildInChat } from "../../chat/chat-store";
 import { GREY } from "./actions";
+import { PublicPageCard, publicPageQuery } from "./link-card";
 
 /**
  * The servers whose pages the bot's owner can open, once each: the servers the bot is in, without the ones someone
@@ -48,8 +50,10 @@ const idea = "has-[>svg]:pr-4 max-sm:h-10";
  * server; only their data differs). A bot that isn't there yet has only its draft, so all of its pages are "Not live
  * yet". A released bot that is only in other people's servers (`serversOf`) lists its draft too, and each row opens
  * as the draft, but without the tag: those servers may well have the page, and we cannot tell from here.
+ *
+ * First, the bot's page on the web (`PublicPageCard`). `onUse`: open Settings at "Let people use {name}".
  */
-export function PageTab({ bot }: { bot: Bot }) {
+export function PageTab({ bot, onUse }: { bot: Bot; onUse?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const liveGuild = bot.releasedVersion === null ? null : serversOf(bot)[0]?.id ?? null;
@@ -66,6 +70,11 @@ export function PageTab({ bot }: { bot: Bot }) {
     queryKey: keys.pages(bot.id, null, true), queryFn: () => api.botPages(bot.id, { guild: null, preview: true }),
     enabled: wantDraft, refetchOnWindowFocus: false, retry: false,
   });
+  // The link card's read (the same query): the first time, the rows wait for it, so the card never comes after them and
+  // pushes them down. A read that failed never holds the tab, and neither does reading it again (`errorUpdateCount`).
+  const owner = !collaborates(bot);
+  const link = useQuery(publicPageQuery(bot, owner));
+  const linkFirst = link.isLoading && link.errorUpdateCount === 0;
   const ask = (text: string) => {
     buildInChat({ id: bot.id, name: bot.name }, text);
     void navigate({ to: "/" });
@@ -76,7 +85,7 @@ export function PageTab({ bot }: { bot: Bot }) {
   // With nothing live, a draft that doesn't build yet (400) simply has no pages to list.
   const unbuilt = draft.error instanceof ApiError && draft.error.status === 400;
   const failed = liveGuild !== null ? live.isError : draft.isError && !unbuilt;
-  const loading = !failed && ((liveGuild !== null && !live.data) || (wantDraft && !draft.data && !draft.isError));
+  const loading = !failed && (linkFirst || (liveGuild !== null && !live.data) || (wantDraft && !draft.data && !draft.isError));
   const rows: Row[] = [
     ...(live.data ?? []).map(page => ({ ...page, notLive: false })),
     ...(draft.data ?? []).filter(page => !live.data?.some(other => other.id === page.id)).map(page => ({ ...page, notLive: true })),
@@ -84,11 +93,13 @@ export function PageTab({ bot }: { bot: Bot }) {
   // The Settings page made from the bot's settings is not a page of its own.
   const hasOwn = rows.some(row => !row.generated);
 
-  if (failed) return <section aria-label={t("Dashboard")}><LoadError onRetry={() => { void live.refetch(); if (wantDraft) void draft.refetch(); }} /></section>;
-  if (loading) return <section aria-label={t("Dashboard")} aria-busy="true" className="grid gap-2">
+  const linkCard = <PublicPageCard bot={bot} owner={owner} onUse={onUse} />;
+  if (failed) return <section aria-label={t("Dashboard")} className="grid gap-6">{linkCard}<LoadError onRetry={() => { void live.refetch(); if (wantDraft) void draft.refetch(); }} /></section>;
+  if (loading) return <section aria-label={t("Dashboard")} aria-busy="true" className="grid gap-6">{linkCard}<div className="grid gap-2">
     <span className="sr-only">{t("Loading…")}</span><Skeleton className="h-4 w-16" /><Skeleton className="h-[72px] w-full rounded-xl" /><Skeleton className="h-[72px] w-full rounded-xl" />
-  </section>;
+  </div></section>;
   return <section aria-label={t("Dashboard")} className="grid gap-6">
+    {linkCard}
     {hasOwn ? null : <div className={`${card} p-4`}>
       <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("Add pages to {bot}'s dashboard", { bot: bot.name })}</h3>
       <p className="mt-1 text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Pages your members and admins open on the web.")}</p>

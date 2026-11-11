@@ -1,3 +1,4 @@
+import { otherServerSql } from "./other-servers.ts";
 import { BotConfig, configGuilds, liveConfigDeclaration, previewConfigScope } from "../app/bot-config.ts";
 import { CONFIG_CHANNEL_KINDS, configValueProblem, isPickerField, pickedIds, type ConfigChannelKind, type ConfigOverrides, type ConfigPatch, type ConfigSchema } from "../shared/bot-config.ts";
 import { createHash, randomBytes } from "node:crypto";
@@ -219,6 +220,8 @@ export interface BotsDeps {
   dispatcher: Dispatcher;
   /** The node's release: point the bot at a version, sync schedules, then its manifest and commands. */
   release(bot: string, version: number, healBase?: number): Promise<void>;
+  /** Best-effort qualification after publishing, including template starts without a builder message. */
+  qualifyReferral?: (owner: string) => Promise<void>;
   /** The app's REST client (its bot token): channels of guilds. */
   rest: DiscordRest;
   pool?: CodeExecutor;
@@ -756,7 +759,7 @@ export class Bots {
     return { bot, previewGeneration: rows[0].preview_generation, owner: rows[0].owner };
   }
 
-  async list(user: string, only?: string) {
+  async list(user: string, only?: string, { ownServers = false } = {}) {
     const { rows } = await this.deps.db.query(`
       -- The last event recorded before the last 24 hours: their uses are after it, read on bot_events_bot from there.
       with day as (select coalesce((select id from bot_events where at <= now() - interval '24 hours' order by at desc limit 1), 0) as after)
@@ -784,12 +787,12 @@ export class Bots {
     const { rows: bindings } = await this.deps.db.query(`
       select g.bot, g.guild, gu.name as guild_name, coalesce(gu.installed, false) as camel_installed, bound.channel, c.name as channel_name, g.all_channels, g.all_auto, g.all_joined,
         -- Someone else added it there with its public link (bot_public_servers): the same row GuildAccess.pageRights reads.
-        exists (select 1 from bot_public_servers p where p.bot = g.bot and p.guild = g.guild) as other
+        ${otherServerSql("g.bot", "g.guild")} as other
       -- A server where it hears every channel is one binding, without a channel.
       from discord_bindings g cross join unnest(case when g.all_channels then array[null]::text[] else g.channels end) as bound (channel)
       left join discord_guilds gu on gu.guild = g.guild left join bot_channels c on c.channel = bound.channel
       where g.bot = any($1) order by g.guild, bound.channel`, [ids]);
-    const notAdded = await this.notAdded(ids);
+    const notAdded = await this.notAdded(ids, ownServers);
     const { rows: schedulePauses } = await this.deps.db.query("select bot, name, reason, failures, paused_at from bot_schedule_pauses where bot = any($1) and resumed_at is null order by paused_at, name", [ids]);
     return rows.map(row => ({
       id: row.bot, name: row.name, description: row.description, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
@@ -838,13 +841,14 @@ export class Bots {
    * The channels each bot's live handlers tried to use in the last day though it isn't added there (the host's refusal,
    * src/discord/manage.ts notAddedMessage), most recent first: what its owner adds it to, or changes its code for.
    */
-  private async notAdded(bots: string[]) {
+  private async notAdded(bots: string[], ownServers = false) {
     const found = new Map<string, Array<{ channelId: string; channelName: string | null; failures: number; lastAt: string }>>();
     if (!bots.length) return found;
     const { rows } = await this.deps.db.query(`
       select b.bot, e.error, count(*)::int as failures, max(e.at) as last_at
       from unnest($1::text[]) as b (bot)
-        cross join lateral (select ok, error, at from bot_events e where e.bot = b.bot order by e.id desc limit 200) e
+        cross join lateral (select ok, error, at from bot_events e where e.bot = b.bot
+          ${ownServers ? `and not ${otherServerSql("e.bot", "e.guild")}` : ""} order by e.id desc limit 200) e
       where not e.ok and e.at > now() - interval '1 day' and e.error like '%isn''t added to channel %'
       group by b.bot, e.error order by last_at desc`, [bots]);
     for (const row of rows) {
@@ -855,17 +859,22 @@ export class Bots {
       if (known) {
         known.failures += row.failures;
         known.channelName ??= tried.name;
-      } else if (list.length < 5) {
+      } else {
         list.push({ channelId: tried.channel, channelName: tried.name, failures: row.failures, lastAt: iso(row.last_at) });
       }
       found.set(row.bot, list);
     }
+    for (const [bot, channels] of found) {
+      const others = ownServers ? (await this.deps.db.query(`select c.channel from bot_channels c
+        where c.channel = any($2) and ${otherServerSql("$1", "c.guild")}`, [bot, channels.map(channel => channel.channelId)])).rows : [];
+      found.set(bot, channels.filter(channel => !others.some(row => row.channel === channel.channelId)).slice(0, 5));
+    }
     return found;
   }
 
-  async get(user: string, bot: string) {
+  async get(user: string, bot: string, options: { ownServers?: boolean } = {}) {
     await this.worked(user, bot);
-    return (await this.list(user, bot))[0];
+    return (await this.list(user, bot, options))[0];
   }
 
   /**
@@ -2733,7 +2742,9 @@ export class Bots {
       if (error instanceof AgentRefusedError) throw new ApiError(422, "agents_refused", error.message);
       throw error;
     }
-    await this.deps.db.query("update app_bots set updated_at = now() where bot = $1", [bot]);
+    const { rows: [published] } = await this.deps.db.query("update app_bots set updated_at = now() where bot = $1 returning owner", [bot]);
+    if (published?.owner) void this.deps.qualifyReferral?.(published.owner)
+      .catch(error => console.error(JSON.stringify({ type: "referral_qualify_failed", owner: published.owner, error: (error as Error).message.slice(0, 200) })));
     if (this.deps.journey) await this.deps.journey.safely(() => this.deps.journey!.milestoneForBot(bot, "bot_created"));
   }
 

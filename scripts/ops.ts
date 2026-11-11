@@ -20,7 +20,7 @@
 //   scripts/ops.ts builder <user> [--content --reason "<why>"] [--turns 15] [--messages 60]   recent camel-builder turns (messages only
 //                                              with --content, which is recorded); --turns shows more (latest first), --messages reads
 //                                              more history (10-300 entries) for them to come from
-//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' daily AI budget (each bot's; AI_DAILY_USD
+//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' daily AI budget (each bot's; src/shared/free-tier.ts
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
@@ -30,7 +30,7 @@
 //   scripts/ops.ts referrals [--days 30] [--user <id|name>]   referral grants, budget and review flags
 //   scripts/ops.ts creators                                creator applications, growth and AI cost
 //   scripts/ops.ts creator approve|decline|extend|remove|approve-video|reject-video  operator decisions (--note TEXT on application and video decisions) (writes)
-//   scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...]
+//   scripts/ops.ts reward code new <CODE> [--credits 25] [--uses 1000] [--days 14] [--note ...]
 //   scripts/ops.ts reward code list                         uses, expiry and disabled codes
 //   scripts/ops.ts reward code disable <CODE>                stop redemptions (a write)
 //   scripts/ops.ts referral void <friend> [reason...]   remove referral credits, at most the available balance
@@ -389,7 +389,7 @@ const commands: Record<string, () => Promise<void> | void> = {
         return table("reward codes", result.codes.map((row: any) => ({ code: row.code, credits: row.credits,
           uses: `${row.uses}/${row.max_uses}`, expires_at: row.expires_at, disabled_at: row.disabled_at, note: row.note })));
       }
-      if ((action !== "new" && action !== "disable") || !code || extra.length) die("usage: scripts/ops.ts reward code new <CODE> [--credits 50] [--uses 1000] [--days 14] [--note ...] | list | disable <CODE>");
+      if ((action !== "new" && action !== "disable") || !code || extra.length) die("usage: scripts/ops.ts reward code new <CODE> [--credits 25] [--uses 1000] [--days 14] [--note ...] | list | disable <CODE>");
       const result = await get(`reward/code/${action}`, { method: "POST", body: { code,
         ...(codeCredits !== undefined ? { credits: Number(codeCredits) } : {}), ...(codeUses !== undefined ? { uses: Number(codeUses) } : {}),
         ...(days !== undefined ? { days: Number(days) } : {}), ...(codeNote !== undefined ? { note: codeNote } : {}) } });

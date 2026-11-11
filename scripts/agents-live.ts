@@ -7,6 +7,7 @@
 //     node --experimental-strip-types scripts/agents-live.ts
 //
 // Start the tunnel first (cloudflared tunnel --url http://localhost:<port>). It refuses camel-bots' production tenant.
+import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { createNode } from "../src/app/index.ts";
@@ -43,7 +44,7 @@ const node = await createNode({
   node: "live", database: db, dir: mkdtempSync(join(tmpdir(), "agents-live-")), objects: new MemoryObjectStore(), port: Number(env.PORT ?? 8787),
   internalSecret: "live", pool: v8,
   discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
-  camelRun: { url: camelRunUrl, apiKey, dailyUsd: 0.5 },
+  camelRun: { url: camelRunUrl, apiKey, dailyUsd: FREE_TIER.botDailyUsd },
   web: { publicUrl, clientSecret: "x", sessionSecret: "a-session-secret-of-at-least-32-characters" },
   turnsTickMs: 1_000,
 });

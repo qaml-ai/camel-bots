@@ -3,8 +3,9 @@
 // now: camelRun marks a lot and expires what remains on that date. Live lots (including Plus months) stay as they are.
 // All granted, non-test, non-deleted pack credits are assumed unspent and kept. Team accounts are skipped.
 //
-// Run inside a production task through ECS Exec, with DATABASE_URL, CAMELRUN_API_KEY, CAMELRUN_URL and OPS_MCP_USERS
-// already in its environment. Output is totals only, never names, ids or credentials. Dry run is the default:
+// Run inside a production task through ECS Exec, with DATABASE_URL, CAMELRUN_API_KEY and CAMELRUN_URL
+// already in its environment. OPS_MCP_USERS defaults to the app's team list. Output is totals only, never names, ids
+// or credentials. Dry run is the default:
 //
 //   node --experimental-strip-types scripts/expire-free-credits.ts
 //   node --experimental-strip-types scripts/expire-free-credits.ts --apply --expires 2026-12-10T18:00:00Z
@@ -12,6 +13,7 @@
 // Choose an ISO date-time 30 days after the intended run; --expires must be 1–60 days ahead. A dry run without it
 // previews FREE_CREDIT_DAYS from now. --concurrency defaults to 4. Reuse the same expiry when retrying: each person's
 // key is fixed (free-credits-2026-11:<owner>), so an earlier mark is counted as done, never replaced or extended.
+import { OPS_MCP_USERS } from "../src/ops/mcp.ts";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
@@ -137,6 +139,8 @@ export async function expireFreeCredits({ db, config, team, apply, concurrency, 
   return counts.failed;
 }
 
+export const expiryTeam = (value?: string) => new Set(value ? value.split(",").map(id => id.trim()).filter(Boolean) : OPS_MCP_USERS);
+
 async function main() {
   const DAY = 86_400_000;
   const now = Date.now();
@@ -159,7 +163,7 @@ async function main() {
   }
   const connectionString = process.env.DATABASE_URL ?? fail("Set DATABASE_URL");
   const apiKey = process.env.CAMELRUN_API_KEY ?? fail("Set CAMELRUN_API_KEY");
-  const team = new Set((process.env.OPS_MCP_USERS ?? fail("Set OPS_MCP_USERS (comma-separated team Discord ids)")).split(",").map(id => id.trim()).filter(Boolean));
+  const team = expiryTeam(process.env.OPS_MCP_USERS);
   const config = { url: process.env.CAMELRUN_URL ?? "https://run.camelai.com", apiKey };
   const db = new pg.Pool({ connectionString, max: concurrency, connectionTimeoutMillis: 5_000, query_timeout: 30_000 });
   let poolFailed = false;

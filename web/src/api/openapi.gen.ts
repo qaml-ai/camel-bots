@@ -4040,7 +4040,7 @@ export interface components {
                 name: string;
                 amount: number;
                 /** @enum {string} */
-                credits: "granted" | "deferred" | "waiting";
+                credits: "pending" | "granted" | "deferred" | "waiting";
             } | null;
         };
         Rewards: {
@@ -4175,6 +4175,7 @@ export interface components {
         RedeemedCode: {
             credits: number;
             waiting: boolean;
+            pending?: boolean;
         };
         CreatorMe: {
             enabled: boolean;
@@ -4224,7 +4225,8 @@ export interface components {
                 signups: number;
                 makers: number;
             };
-            dailyCredits: number;
+            /** @description Creators get 5 times the free AI, including first days */
+            freeAiMultiplier: number;
         };
         CreatorCodeCheck: {
             code: string;

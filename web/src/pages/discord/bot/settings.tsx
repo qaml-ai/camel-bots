@@ -39,7 +39,7 @@ import { VoiceRow } from "./voice";
 import { SafetyRow } from "./safety";
 import { WebhooksRow } from "./webhooks";
 import { UseRow } from "./invite-link";
-import { PublicLinkSection } from "./public-link";
+import { PublicLinkSection, publicLinkKey } from "./public-link";
 import { ConfigRow } from "./config";
 import { SecretsRow } from "./secrets";
 
@@ -352,6 +352,8 @@ function NameRow({ bot }: { bot: Bot }) {
     mutationFn: () => api.updateBot(bot.id, { name: next }),
     onSuccess: (renamed) => {
       storeBot(client, renamed);
+      // Whether its link can be on depends on the name too (a reserved one can't): read it again, as server-profile.tsx does.
+      void client.invalidateQueries({ queryKey: publicLinkKey(bot.id) });
       toast.success(translateText("Renamed to {value1}", { value1: String(renamed.name) }));
     },
   });

@@ -22,7 +22,9 @@ import { buildInChat } from "../chat/chat-store";
 import { LinkField } from "./invite-link";
 import { small } from "./problems";
 
-const linkKey = (bot: string) => ["bots", bot, "public-link"] as const;
+/** Settings' row and the Dashboard tab's link card read the one link. */
+export const publicLinkKey = (bot: string) => ["bots", bot, "public-link"] as const;
+const linkKey = publicLinkKey;
 const serversKey = (bot: string) => ["bots", bot, "public-servers"] as const;
 
 /**

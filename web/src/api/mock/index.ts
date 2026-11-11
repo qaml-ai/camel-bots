@@ -1,3 +1,4 @@
+import { FREE_TIER } from "@shared/free-tier";
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { mockSharing } from "./sharing";
 import { mockPublicLinks } from "./public-links";
@@ -1180,7 +1181,7 @@ export const mockApi: Api = {
   async builderBudget() {
     await latency();
     const fraction = new URLSearchParams(window.location.search).get("mockBudget");
-    return fraction === null ? mockRuns.budget() : { dailyUsd: 1, spentUsd: Number(fraction) || 0, previewsUsd: 0 };
+    return fraction === null ? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: Number(fraction) || 0, previewsUsd: 0 };
   },
   async stopWorker() {
     await latency();

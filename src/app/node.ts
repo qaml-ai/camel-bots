@@ -1,3 +1,5 @@
+import { FREE_TIER } from "../shared/free-tier.ts";
+import { FreeTierAllowances } from "./free-tier.ts";
 import { PublicLinks } from "../api/public-links.ts";
 import { PgServerCopies, type ServerCopies } from "./server-copy.ts";
 import { PreviewServer } from "./preview-server.ts";
@@ -502,7 +504,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   const webhooks = new Webhooks(db, config.web?.publicUrl ?? "https://bots.camelai.com");
   const feeds = new Feeds(db);
   const pool = config.pool ?? new V8Exec({ prespawn: 2 });
-  const dailyUsd = config.camelRun.dailyUsd ?? 1;
+  const dailyUsd = config.camelRun.dailyUsd ?? FREE_TIER.botDailyUsd;
   const camelRunConfig = { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) };
   let turns: Turns | undefined;
   const previewDailyUsd = config.camelRun.builderLimits?.dailyUsd ?? BUILDER_LIMITS.dailyUsd;
@@ -529,6 +531,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await mailer.send({ from: `camel bots <${from}>`, to, ...creatorVideoEmail({ ...video, id: video.creator }, config.web.publicUrl) }, AbortSignal.timeout(15_000));
     },
   });
+  const freeTier = new FreeTierAllowances(credits, ownership);
   const creditsSetup = config.camelRun.configureCredits !== false ? startCredits(credits, config.web?.publicUrl, db, config.node) : undefined;
   // Paid credits (CREDIT_SKUS): purchases into credit, on whichever node holds their lease (src/app/purchases.ts).
   // `paidCredits` is what other parts are given: absent, nothing offers, grants or charges credits.
@@ -778,7 +781,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       .catch(error => console.error(JSON.stringify({ type: "web_assets_publish_failed", error: (error as Error).message })));
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
-    const auth: Auth = new Auth({ db, journey, referrals, creators, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    const auth: Auth = new Auth({ db, journey, referrals, creators, credits, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
@@ -800,6 +803,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       voiceLibrary: new CamelRun(camelRun),
       db, journey, webhooks, admin: { ...admin, directory }, versions, dispatcher, release, rest, pool, runs, ...(previewFiles ? { previewFiles } : {}), ...(serverProfiles ? { profiles: serverProfiles } : {}),
       sharedAppId: config.discord.applicationId,
+      qualifyReferral: owner => referrals.qualify(owner),
       onPreviewReset: (bot, generation) => agents.removePreview(bot, generation),
       // A new bot needs no agent of its own: its owner's camel-builder opens it (and the draft is made then). Not
       // mounted from here, where its owner's agent may be in a turn.
@@ -815,6 +819,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       ...(madeWithOff ? { madeWith: madeWithOff } : {}),
     });
     builder = new Builder({
+      qualifyReferral: owner => referrals.qualify(owner),
       get templateUpdates() { return templateUpdates; },
       db, bots, auth, serverCopies: copies, testServers, publicUrl: config.web.publicUrl, ...(config.web.publicAliases ? { publicAliases: config.web.publicAliases } : {}),
       camelRun: { url: config.camelRun.url, apiKey: config.camelRun.apiKey, ...(config.camelRun.fetch ? { fetch: config.camelRun.fetch } : {}) },
@@ -1345,6 +1350,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   referrals.start();
   rewards.start();
   creators.start();
+  freeTier.start();
   if (config.paid?.watch !== false) purchases?.start();
   madeWithOff?.start();
   // Help requests' emails a node stored but didn't send (it stopped, or the send failed): every node looks, now and on
@@ -1414,6 +1420,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     referrals.stop();
     rewards.stop();
     creators.stop();
+    freeTier.stop();
     purchases?.stop();
     madeWithOff?.stop();
     triage?.stop();
@@ -1485,6 +1492,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       await referrals.settled();
       await rewards.settled();
       await creators.settled();
+      await freeTier.settled();
       await purchases?.settled();
       await madeWithOff?.settled();
       await fetchHosts.flush(db).catch(error => console.error(JSON.stringify({ type: "fetch_hosts_flush_failed", error: (error as Error).message })));

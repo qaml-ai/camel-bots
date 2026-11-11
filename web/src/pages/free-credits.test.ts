@@ -12,9 +12,9 @@ import type { Referrals, Rewards } from "@/api/types";
 const invites: Referrals = { enabled: true, eligible: true, link: "https://bots.test/r/ABCD2345", waiting: 0, thisMonth: 3, cap: 10, totalCredits: 900, resetsOn: "2026-12-01",
   notifyReferrals: true, invitedBy: null, friends: [{ name: "Friend", status: "granted", credits: 100 }] };
 const rewards: Rewards = { enabled: true, live: true, totalCredits: 420, waitingCredits: 0, resetsOn: "2026-12-01",
-  people: { credits: 10, cap: 50, thisMonth: 37, earnedCredits: 370 },
-  servers: { credits: 50, cap: 10, minMembers: 10, thisMonth: 1, earnedCredits: 50, recent: [{ name: "The Drawing Room", at: 1_793_500_000_000 }] },
-  makers: { credits: 50, cap: 50, thisMonth: 0, earnedCredits: 0 }, friendBots: { credits: 50, earnedCredits: 0, recent: [] }, codes: { earnedCredits: 0 } };
+  people: { credits: 1, cap: 50, thisMonth: 37, earnedCredits: 37 },
+  servers: { credits: 5, cap: 5, minMembers: 10, thisMonth: 1, earnedCredits: 5, recent: [{ name: "The Drawing Room", at: 1_793_500_000_000 }] },
+  makers: { credits: 10, cap: 10, thisMonth: 0, earnedCredits: 0 }, friendBots: { credits: 25, earnedCredits: 0, recent: [] }, codes: { earnedCredits: 0 } };
 const router = createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() });
 const render = (r: Rewards | null, i: Referrals | null) => {
   vi.stubGlobal("window", { location: { search: "?code=CAMEL50" } });
@@ -28,8 +28,8 @@ test("a redeemed code's confirmation gives the free-credit lifetime", () => {
 
 test("every way to earn, with how far along they are", () => {
   const html = render(rewards, invites);
-  for (const text of ["Get free credits", "You've earned 1,320 free credits so far.", "+100 each", "Friends this month: 3 (up to 10)", "See your friends (1)",
-    "People this month: 37 (up to 50)", "Servers this month: 1 (up to 10)", "So far: The Drawing Room", "Inspire someone to make a bot", "Have a code?", "camelAI Discord", `Free credits last ${FREE_CREDIT_DAYS} days and have no cash value.`]) expect(html).toContain(text);
+  for (const text of ["Get free credits", "You've earned 1,320 free credits so far.", "+25 each", "Friends this month: 3 (up to 10)", "See your friends (1)",
+    "People this month: 37 (up to 50)", "Servers this month: 1 (up to 5)", "So far: The Drawing Room", "Inspire someone to make a bot", "Have a code?", "camelAI Discord", `Free credits last ${FREE_CREDIT_DAYS} days and have no cash value.`]) expect(html).toContain(text);
   expect(html).toContain('value="CAMEL50"');
   expect(html).not.toContain("Publish your first bot");
 });
@@ -41,7 +41,7 @@ test("before a first bot, says what unlocks it and shows no counts", () => {
   expect(html).toContain("Have a code?");
 });
 test("a full month and credits on the way say so", () => {
-  const html = render({ ...rewards, waitingCredits: 70, people: { ...rewards.people, thisMonth: 50 }, servers: { ...rewards.servers, thisMonth: 10 } }, { ...invites, thisMonth: 10 });
+  const html = render({ ...rewards, waitingCredits: 70, people: { ...rewards.people, thisMonth: 50 }, servers: { ...rewards.servers, thisMonth: 5 } }, { ...invites, thisMonth: 10 });
   expect(html).toContain("70 more are on the way.");
   expect(html.match(/Your count starts again on December 1/g)?.length).toBe(3);
 });
@@ -71,4 +71,12 @@ vi.mock("@/i18n", async (original) => {
     }),
     T: ({ source }: { source: string }) => source,
   };
+});
+
+test("one earned free credit is singular, and pending friends are waiting", () => {
+  const html = render({ ...rewards, totalCredits: 1 }, { ...invites, totalCredits: 0, friends: [{ name: "New friend", status: "pending", credits: 25 }] });
+  expect(html).toContain("You've earned 1 free credit so far.");
+  expect(html).toContain("You get 1 free credit the first time");
+  expect(html).toContain("Waiting");
+  expect(FREE_CREDITS_COPY.code.refused.code_monthly).toBe("You already used a code this month. You can use another one next month.");
 });

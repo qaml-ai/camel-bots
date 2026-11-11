@@ -125,22 +125,14 @@ node-wide cap to match.
 
 ### Budget (the founder's decision)
 
-At about **$0.00002 a message**, a bot's **$5 daily AI allowance** covers about **250,000 decisions a day: 2.9
-messages a second sustained**. Pre-screening removes the turn limit (3.1 a second); it does not remove this one. A
-moderation bot in a large, busy server will hit its day:
+The standard free bot amount is now **45 credits a UTC day** ($0.257143 raw), from
+`src/shared/free-tier.ts`, plus the separate $0.25 raw `ctx.decide` allowance. This design's earlier $5 assumption
+was superseded on 2026-11-10. Pre-screening removes the turn limit; it does not remove the daily allowance.
+A large server can use that allowance quickly. Bought or earned credits cover later bot AI, and the team can set
+an owner's bot budget with `scripts/ops.ts budget`.
 
-- 76k members chatting at, say, 5 messages a second through the day is 430,000 messages: about $8.60 a day.
-- The bot then gets `kind "budget"` for the rest of the day: unmoderated until midnight UTC.
+The node reports `kind "budget"` once the available allowance and credits are used up.
 
-The options:
-
-1. **Keep $5 a day.** Big-server moderation runs until the day is used, then fails open. Simple; owners are told.
-2. **Raise the allowance for moderation in large servers**, as the launch budget policy raised heavy users' (a
-   per-bot budget, `scripts/ops.ts budget`): our cost, about $3-10 a day per such server.
-3. **Charge for it**: the owner buys credit (Discord Premium Apps, the credit system decided 2026-10-19) and the
-   allowance grows with it.
-
-The node can't choose this; it only reports `kind "budget"`. Until there is a decision, option 1 holds by default.
 
 ## What it would take to build
 

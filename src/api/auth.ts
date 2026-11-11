@@ -33,6 +33,7 @@ export const lastSeenDue = (lastSeen: string, now: string) =>
  * derived from the same secret, so a database read alone does not hand them out. Sessions last 30 days.
  */
 export interface AuthConfig {
+  credits?: Pick<import("../app/credits.ts").EndUserCredits, "accountCreated">;
   journey?: BotJourney;
   /** Attribution errors never fail a sign-in. */
   creators?: { covered: (user: string) => boolean };
@@ -433,6 +434,7 @@ export class Auth {
         email = case when $6 then excluded.email else users.email end,
         country = coalesce(users.country, excluded.country), locale = coalesce(excluded.locale, users.locale)
       returning (xmax = 0) as inserted`, [user.id, user.name, user.avatarUrl, ref, email ?? null, email !== undefined, me.username || null, country, discordLocale(me.locale)]);
+    if (saved.inserted) this.config.credits?.accountCreated(user.id);
     // From the sign-in page's button, under its line about the Terms: they agreed, unless the Terms changed since.
     if (begun.terms_version === TERMS_VERSION) await this.agreeToTerms(user.id, "signin");
     const id = base64url(randomBytes(32));

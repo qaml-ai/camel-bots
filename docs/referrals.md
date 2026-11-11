@@ -1,7 +1,7 @@
 # Referral credits
 
-When someone makes a new camelBot account through a person's referral link, both get 100 credits ($1 of charged
-usage). Credits use the same camelRun balance as purchases (one credit is one charged cent) and have no cash value.
+When someone makes a new camelBot account through a person's referral link and sends their first message to
+camel-builder, both get 25 credits ($0.25 of charged usage). Credits use the same camelRun balance as purchases (one credit is one charged cent) and have no cash value.
 From the founder’s decision on 2026-11-10, new grants last 30 days from when they are granted (`FREE_CREDIT_DAYS` in
 `src/shared/rewards.ts`), including those that waited for budget. Each is a camelRun lot with `expiresAt`; camelRun
 spends the soonest-expiring lots first and posts an `expiry` for what remains. The updated Free Credits Terms also
@@ -9,12 +9,11 @@ allow existing free balances to get one end date, 30 days after [the one-off](cr
 Bought packs never expire; Plus months are unchanged. The code is `src/app/referrals.ts`; the records are `referral_codes` and `referrals`. Anti-farming beyond
 the limits below is deliberately left out until abuse shows up: the report below is how we'd notice.
 
-On **2026-11-01**, new claims changed from 500 to **100 credits per side** (`REFERRAL_CREDITS` in
-`src/shared/referral-copy.ts`), with another 50 per side when the friend publishes their first bot ([earned
-credits](rewards.md), even on a capped referral; voiding a referral does not take that back). One sign-up should not earn
-a $4.99 pack, and referred accounts published a bot at 29%, against 61% for everyone who joined the same days (24
-accounts, a small sample). Each claim saves its amount in `referrals.credits`: already paid claims and old waiting promises
-stay 500. Grants, refunds, notices, summaries and budget sums use that saved amount.
+On **2026-11-10**, the founder approved 25 credits per side (`REFERRAL_CREDITS` in `src/shared/referral-copy.ts`)
+when the friend first messages camel-builder, with another 25 each when the friend publishes their first bot
+([earned credits](rewards.md), even on a capped referral; voiding a referral does not take that back).
+Each claim saves its amount in `referrals.credits`: existing qualified or granted promises keep their old amounts
+(500 or 100). Grants, refunds, notices, summaries and budget sums use that saved amount.
 
 ## Where people see it
 
@@ -36,7 +35,7 @@ Only someone with a published bot gets a link (`/r/<code>`, from `/referrals` on
 are eight random characters, case insensitive, one per person; a disabled code (`referral_codes.disabled_at`) stops
 working.
 
-A pasted `/r/<code>` link unfurls with the inviter's name and the 100 credits only while the code would pay (the same
+A pasted `/r/<code>` link unfurls with the inviter's name and the 25 credits only while the code would pay (the same
 rule as the page, `src/app/invite-preview.ts`); otherwise it gets the generic preview, as it does past 30 lookups a
 minute from one client.
 
@@ -55,7 +54,10 @@ A claim never fails the sign-in.
 
 ## Paying, the cap and the budget
 
-A claim is `qualified` at once, and both sides are paid then, the friend's first:
+A claim starts `pending`. The friend's first accepted builder message (web, Discord DM or ChatGPT app) calls
+`Referrals.qualify(friend)` from `Builder.counted`, setting `qualified_by='message'` and `qualified_at`. Both sides
+are then paid, the friend's first. Automated heal turns never qualify. A creator code used after the person already
+messaged qualifies at once. The cheap check uses `builder_daily` or recent `builder_sends`; no camelRun read is needed:
 
 - **Per-referrer cap**: 10 referrer rewards a UTC month. The 11th and later that month are `capped` and never paid,
   then or later. The friend is still paid.
@@ -65,16 +67,19 @@ A claim is `qualified` at once, and both sides are paid then, the friend's first
 Each side is reserved (`friend_month` / `referrer_month`) under one global advisory lock and the row's lock before
 camelRun is asked, so retries and two nodes never spend the cap or the budget twice. The grant's key is
 `referral:<friend>:friend` or `referral:<friend>:referrer`: posting it again gives nothing more. The round (every
-15 minutes, lease `credits:referrals`) retries reserved sides whose grant failed and pays what waited for budget.
+15 minutes, lease `credits:referrals`) first qualifies pending claims whose friends have messaged, then retries reserved sides whose grant failed and pays what waited for budget.
 
 | State | Meaning |
 |---|---|
-| `qualified` | Claimed; the referrer's side is not reserved yet (it waits for budget, or the flag is off) |
+| `pending` | Waiting for the friend's first builder message; neither side reserved or paid |
+| `qualified` | Messaged, or qualified under the previous rules; the referrer's grant has not finished |
 | `granted` | The referrer was paid |
 | `capped` | Past the referrer's 10 this month; never paid |
 | `void` | Voided by the team |
 
-`pending` and `expired`, `qualified_by`, `friend_deferred` and `signals` are left from the first design and unused.
+`expired`, `friend_deferred` and `signals` remain from the first design. Existing `qualified_by` values stay; the check
+constraint also accepts `message`. The friend's welcome explains the first-message step while pending, and the
+referrer's list shows that friend as waiting.
 
 ## Reward notices
 
@@ -115,8 +120,6 @@ The watcher's `referral_spike` (a product signal, never blocking) opens when a r
 on the referrer. Off, the pages, menu item and `/camel invite` are hidden and nothing is paid; a claim through a link
 someone already has is still recorded and paid once covered. `/camel invite` is registered only at `on`.
 
-Change it as any setting ([Changing a setting](operations/staged-rollouts.md#changing-a-setting)): the line in
-`app_env`'s default in infra/terraform/variables.tf, pushed, then the operator's `infra/apply.sh`. Team first: a
-team account with a published bot gets its link at `/referrals`, a new Discord account signs in through it, both
-balances show 200 and `scripts/ops.ts referrals --user <id>` shows it; void it after. Then `on`, and watch the report
-and the findings.
+Production already uses `REFERRALS=on`. The 2026-11-10 amount and first-message qualification are code changes,
+for everyone on deploy; no test rollout or infra apply is needed. A newly claimed link shows pending until the
+friend messages camel-builder, then each side gets 25 credits, subject to the existing cap and budget.

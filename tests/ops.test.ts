@@ -3,6 +3,7 @@
 // asked for the builder's messages (which is recorded); the watcher opens one finding per issue with its class, emails
 // a platform fault once, and on resolution if its opening was emailed, and puts everything else in the daily digest only. A real node
 // on Postgres, with Discord and camelRun faked (tests/camelrun.ts).
+import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -217,7 +218,7 @@ test("budget: a person's daily AI budget for each bot, everyone's or their own, 
   const post = (body: unknown) => ops("budget", TOKEN, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const read = async () => (await ops(`budget/${ANA.id}`)).json();
   let body = await read();
-  assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: 1, dailyUsd: 1 });
+  assert.deepEqual({ ownUsd: body.ownUsd, defaultUsd: body.defaultUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, defaultUsd: FREE_TIER.botDailyUsd, dailyUsd: FREE_TIER.botDailyUsd });
   assert.deepEqual(body.bots, [{ id: "b0123456789abcdef", name: "mochi", spentTodayUsd: 0 }]);
 
   const set = await post({ user: "Ana", usd: 2, author: "illiana" });
@@ -230,7 +231,7 @@ test("budget: a person's daily AI budget for each bot, everyone's or their own, 
 
   // Back to everyone's.
   body = await (await post({ user: ANA.id, usd: null, author: "illiana" })).json();
-  assert.deepEqual({ ownUsd: body.ownUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, dailyUsd: 1 });
+  assert.deepEqual({ ownUsd: body.ownUsd, dailyUsd: body.dailyUsd }, { ownUsd: null, dailyUsd: FREE_TIER.botDailyUsd });
   const { rows: [cleared] } = await db.query("select detail from ops_events where kind = 'ai_budget_set' and subject = $1 order by id desc limit 1", [ANA.id]);
   assert.deepEqual(cleared.detail, { usd: null, before: 2, author: "illiana" });
 

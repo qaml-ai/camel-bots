@@ -1435,7 +1435,7 @@ export const referralsSchema = z.object({
   enabled: z.boolean(), eligible: z.boolean(), link: z.string().nullable(), waiting: z.number().int(), thisMonth: z.number().int(),
   cap: z.literal(10), totalCredits: z.number().int(), resetsOn: z.string(), notifyReferrals: z.boolean(),
   friends: z.array(z.object({ name: z.string(), credits: z.number().int(), status: z.enum(["pending", "granted", "waiting_budget", "capped", "expired"]) })),
-  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["granted", "deferred", "waiting"]) }).nullable(),
+  invitedBy: z.object({ name: z.string(), amount: z.number().int(), credits: z.enum(["pending", "granted", "deferred", "waiting"]) }).nullable(),
 });
 export type Referrals = z.infer<typeof referralsSchema>;
 export type ReferralInvite = z.infer<typeof referralInviteSchema>;
@@ -1496,7 +1496,7 @@ export const creditsTodaySchema = z.object({
 });
 export type CreditsToday = z.infer<typeof creditsTodaySchema>;
 
-export const redeemedCodeSchema = z.object({ credits: z.number().int(), waiting: z.boolean() });
+export const redeemedCodeSchema = z.object({ credits: z.number().int(), waiting: z.boolean(), pending: z.boolean().optional() });
 export type RedeemedCode = z.infer<typeof redeemedCodeSchema>;
 
 export const creatorMeSchema = z.object({
@@ -1511,7 +1511,7 @@ export const creatorMeSchema = z.object({
     author: z.string().nullable(), authorCheck: z.enum(VIDEO_AUTHOR_CHECKS),
     // A node from before profiles could be added with a video sends none.
     newProfile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).nullish() })),
-  stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), dailyCredits: z.number().int(),
+  stats: z.object({ views: z.number().int(), signups: z.number().int(), makers: z.number().int() }), freeAiMultiplier: z.number().int().describe("Creators get 5 times the free AI, including first days"),
 });
 export type CreatorMe = z.infer<typeof creatorMeSchema>;
 /** A video's review state, also from a node that sent none. */
