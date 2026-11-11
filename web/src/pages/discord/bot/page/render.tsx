@@ -11,7 +11,7 @@ import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, isSomething, keyPath, numberFormat, pageDate, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
+import { Chevron, endButtons, FactsContext, Flow, isFact, isQuote, isSpoiler, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowLines, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
 import { ProgressCell, ProgressLoading, ProgressView, textOf, unitOf, withUnit } from "./progress";
 import { useRoom } from "./room";
 import { isCondition, useShown } from "./shown";
@@ -205,26 +205,38 @@ function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
   </div>);
 }
 
-/** The first part of a List's row (or a Window's content): the root's, or its own first child when it is a Section with no title. */
-export function firstPart(root: PageNode | undefined): PageNode | undefined {
-  if (!root) return undefined;
-  return root.t === "Section" && root.p?.title === undefined ? kidsOf(root)[0] : root;
-}
+/** A loading row's line of words (20px), or of small print (16px), in the place its row's real line takes (index.css). */
+const SkelLine = ({ width, small }: { width: number | string; small?: boolean }) => <span className={cn("dash-skel-words", small && "is-small")}><Skel width={width} height={small ? 10 : 14} className="my-[3px]" /></span>;
+const LONG_WIDTHS = ["72%", "56%", "64%"] as const;
 
 /**
  * A List's first load (C11): three still rows, the picture (when its rows start with a person) and lines of words
- * only. No blocks for a tag or buttons, no pulse. Not ten: these lists are short far more often than full.
+ * only. No blocks for a tag or buttons, no pulse. Not ten: these lists are short far more often than full. Each row
+ * is drawn as its real row is, with the lines its template will have (`rowLines`), so it is as tall as the rows that
+ * come: a message's 16px around its name, its words and its small print, not two bars in a 56px row.
  */
 function ListLoading({ node, words, cards }: { node: PageNode; words?: ReactNode; cards?: 2 | 3 }) {
-  const person = firstPart(node.row)?.t === "Person";
+  const lines = rowLines(node.row);
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
   return <div ref={room} className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`)} aria-busy="true">
     {words}
-    {LOADING_WIDTHS.map(width => <div key={width} className={cn("dash-item is-loading", person && "has-pic")}>
-      {person ? <span className="dash-skel dash-skel-pic" /> : null}
-      <span className="dash-skel-lines"><Skel width={width} height={14} className="my-[3px]" /><Skel width={Math.round(width * 1.4)} height={10} /></span>
-    </div>)}
+    {LOADING_WIDTHS.map((width, index) => lines.person
+      ? <div key={width} className={cn("dash-item dash-msg is-loading", !lines.quote && "is-short")}>
+        <div className="dash-msg-pic"><span className="dash-skel dash-skel-pic" /></div>
+        <div className="dash-msg-body">
+          <div className="dash-msg-head"><Skel width={Math.round(width * 0.6)} height={14} className="my-[3px]" /></div>
+          {lines.words ? <SkelLine width={LONG_WIDTHS[index]!} /> : null}
+          {lines.small ? <SkelLine width={Math.round(width * 1.4)} small /> : null}
+        </div>
+      </div>
+      : <div key={width} className="dash-item is-loading">
+        <div className="dash-row">
+          <SkelLine width={width} />
+          {lines.words ? <SkelLine width={LONG_WIDTHS[index]!} /> : null}
+          {lines.small ? <SkelLine width={Math.round(width * 1.4)} small /> : null}
+        </div>
+      </div>)}
   </div>;
 }
 

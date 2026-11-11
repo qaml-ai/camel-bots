@@ -75,6 +75,26 @@ export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
   return start > 0 ? written.slice(start) : [];
 }
 
+/**
+ * The lines a list's rows will have, read from its template as written, for its first load (render.tsx): a row that
+ * starts with a Person has its name's line, a line of words when a quote or other words come under the name, and a
+ * line of small print when small parts do; any other row its first line, a second when more words follow, and the
+ * small print. `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
+ * A template with no words to read keeps the two lines a loading row always had.
+ */
+export interface RowLines { person: boolean; quote: boolean; words: boolean; small: boolean }
+export function rowLines(root: PageNode | undefined): RowLines {
+  const parts = rowParts(root).filter(part => part.t !== "Tag" && part.t !== "Button");
+  const under = parts.slice(1);
+  const readable = parts.some(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Person");
+  return {
+    person: parts[0]?.t === "Person",
+    quote: under.some(isQuote),
+    words: under.some(part => isQuote(part) || (part.t === "Text" && !isSmall(part))),
+    small: under.some(isSmall) || !readable,
+  };
+}
+
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
 export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go");
 

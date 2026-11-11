@@ -1747,12 +1747,17 @@
   @media (pointer: coarse) {
     .dash-search > input { font-size: 16px; }
   }
-  /* A list's first load: three still rows, the picture and lines of words. */
-  .dash-item.is-loading.has-pic { flex-direction: row; align-items: flex-start; justify-content: flex-start; gap: 12px; }
+  /* A list's first load: three still rows drawn as its rows are (render.tsx, `ListLoading`), the picture and lines of
+     words where the real ones go, so they are as tall: a line of words is 20px, a line of small print 16px, spaced as
+     a message's quote and dot line (4px and 6px under the name) and as a plain row's lines (2px, then 8px). */
   .dash-skel-pic { width: 32px; height: 32px; border-radius: 50%; }
   .dash-skel-lines { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .dash-skel-words { display: block; min-width: 0; }
+  .dash-msg-body > .dash-skel-words { margin-top: 4px; }
+  .dash-msg-body > .dash-skel-words.is-small { margin-top: 6px; }
+  .dash-msg-head + .dash-skel-words.is-small { margin-top: 4px; }
+  .dash-row > .dash-skel-words + .dash-skel-words:not(.is-small) { margin-top: -6px; }
   /* By the room the card has (data-room, room.ts). */
-  .dash-item.is-loading.has-pic:where([data-room~="560"] *) { gap: 16px; }
   .dash-skel-pic:where([data-room~="560"] *) { width: 40px; height: 40px; }
 
 

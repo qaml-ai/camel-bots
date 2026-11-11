@@ -219,6 +219,24 @@ describe("a List's row (13.1)", () => {
     expect(out).toMatch(/dash-msg is-block.*free skins.*It had a file\..*<\/div><\/div>.*Urgent.*after the tag/s);
     expect(out).toContain('<blockquote dir="auto" class="dash-quote is-whole">free skins</blockquote>');
   });
+  it("loads as three rows drawn as its rows are, with the lines its template will have", () => {
+    const loading = (template: PageNode) => html({ tree: tree([node("List", { of: data(0) }, undefined, { row: template })]) });
+    const lines = (out: string) => [...out.matchAll(/<div class="dash-item[^"]*"|class="dash-skel-words( is-small)?"/g)].map(m => m[0]);
+    // A message: the picture, the name, a line of words for its quote, a line of small print. Its Tag and Buttons draw nothing.
+    const flags = loading(flagged);
+    expect(flags.match(/class="dash-item dash-msg is-loading"/g)).toHaveLength(3);
+    expect(flags.match(/class="dash-msg-head"><span class="dash-skel/g)).toHaveLength(3);
+    expect(lines(flags).slice(0, 3)).toEqual(['<div class="dash-item dash-msg is-loading"', 'class="dash-skel-words"', 'class="dash-skel-words is-small"']);
+    expect(flags).not.toContain("dash-skel-tag");
+    // With no quote it is a short message: the name and its small print.
+    const history = loading(node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), node("Tag", { text: row("tag"), when: row("tag") }), node("Text", { size: lit("sm") }, [row("by")])]));
+    expect(lines(history).slice(0, 2)).toEqual(['<div class="dash-item dash-msg is-loading is-short"', 'class="dash-skel-words is-small"']);
+    // A plain row: its first line, a second for the words after it, its small print.
+    const record = loading(node("Section", {}, [text("what"), node("Tag", { text: row("tag") }), node("Text", { tone: lit("muted"), when: row("reason") }, [row("reason")]), node("Text", { size: lit("sm") }, [row("by")]), button("Remove strike")]));
+    expect(lines(record).slice(0, 4)).toEqual(['<div class="dash-item is-loading"', 'class="dash-skel-words"', 'class="dash-skel-words"', 'class="dash-skel-words is-small"']);
+    // One Text alone: one line.
+    expect(lines(loading(text("name"))).slice(0, 3)).toEqual(['<div class="dash-item is-loading"', 'class="dash-skel-words"', '<div class="dash-item is-loading"']);
+  });
 });
 
 describe("a table of people (decisions critic 1, item 3)", () => {
