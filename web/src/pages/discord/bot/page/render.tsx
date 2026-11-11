@@ -718,15 +718,26 @@ function useRowPress(opens: string | null, row: unknown) {
  * The React keys of a List's or a Table's rows (decisions critic 1, item 2): who each row is, never where it sits, so
  * what a row holds (a Form's typed words, a Button's lost call's id) stays with that row when the list pages, reorders
  * or loses a row. The key is the row's `id` field when that is a string or a number, else the row's JSON; `"1"` and `1`
- * stay apart. A key met again further down gets its count after it (the second `id:7` is `id:7#2`): no key ends in `#`
- * and digits otherwise, so a repeat never meets another row's key. A row whose key changes (another page's row, a row
- * with no id whose fields changed) is a new row and starts fresh.
+ * stay apart. An `id` that more than one row of the list has (a maker's slip: ids that repeat) says nothing about who
+ * a row is, so each of those rows is keyed by its id and its JSON (security round two, item 1): a row that comes in
+ * above with the same id never takes another's key, and with it what that row holds. Only rows that are the same in
+ * every field are told apart by their place: the second gets its count after the key (`#2`). No key ends in `#` and
+ * digits otherwise, and JSON never holds a raw U+0000, so a key never meets another row's. A row whose key changes
+ * (another page's row, a row with no id or a repeated one whose fields changed) is a new row and starts fresh.
  */
 export function rowKeys(rows: readonly unknown[]): string[] {
-  const seen = new Map<string, number>();
-  return rows.map(row => {
+  const idOf = (row: unknown): string | null => {
     const id = row !== null && typeof row === "object" && !Array.isArray(row) ? (row as { id?: unknown }).id : undefined;
-    const key = typeof id === "string" || (typeof id === "number" && Number.isFinite(id)) ? `id:${JSON.stringify(id)}` : `row:${JSON.stringify(row) ?? ""}`;
+    return typeof id === "string" || (typeof id === "number" && Number.isFinite(id)) ? `id:${JSON.stringify(id)}` : null;
+  };
+  const ids = rows.map(idOf);
+  const times = new Map<string, number>();
+  for (const id of ids) if (id !== null) times.set(id, (times.get(id) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return rows.map((row, at) => {
+    const id = ids[at];
+    const json = JSON.stringify(row) ?? "";
+    const key = id === null ? `row:${json}` : times.get(id)! > 1 ? `${id}\u0000${json}` : id;
     const count = (seen.get(key) ?? 0) + 1;
     seen.set(key, count);
     return count === 1 ? key : `${key}#${count}`;

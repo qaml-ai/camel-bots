@@ -1264,6 +1264,28 @@ test("kit 2: a list that reorders under a row's typed form keeps the words on th
   await expect(note("Bex")).toHaveValue("");
 });
 
+test("kit 2: a Button's window keeps the row it opened from when a refetch puts a row with the same id in its place", async ({ page }) => {
+  await followUps(page);
+  // Two strikes whose rows repeat an id (a maker's slip: the member's id, not the strike's), each with a Ban window.
+  // Seen through CSS, not roles: a window over the page hides it from the accessibility tree.
+  const strikes = page.locator('section[aria-label="Strikes"]');
+  const rows = strikes.locator(".dash-list > li");
+  await expect(rows).toHaveText([/Jo · case 41/, /Lu · case 40/]);
+  await rows.filter({ hasText: "Jo · case 41" }).getByRole("button", { name: "Ban", exact: true }).click();
+  const ban = page.getByRole("alertdialog", { name: "Ban Jo?" });
+  await expect(ban).toBeVisible();
+  // While it is open another call ends, and the page fetches its data again: a strike with the same id comes in at the
+  // top, where Jo's row was. (The page's own "Add strike" is pressed from code, under the window.)
+  await strikes.locator("button", { hasText: "Add strike" }).evaluate(el => (el as HTMLElement).click());
+  await expect(rows).toHaveText([/Kit · case 42/, /Jo · case 41/, /Lu · case 40/]);
+  // The window still asks about Jo, and its press acts on Jo's strike: case 41 leaves, Kit's stays.
+  await expect(ban).toBeVisible();
+  await expect(page.getByRole("alertdialog", { name: "Ban Kit?" })).toHaveCount(0);
+  await ban.getByRole("button", { name: "Ban", exact: true }).click();
+  await expect(ban).toHaveCount(0);
+  await expect(rows).toHaveText([/Kit · case 42/, /Lu · case 40/]);
+});
+
 test("kit 2: a window whose row has left its list, empty now, gives the focus to the list's title", async ({ page }) => {
   await followUps(page);
   await page.getByRole("region", { name: "Waiting" }).getByRole("button", { name: "Hana", exact: true }).focus();

@@ -315,8 +315,9 @@ describe("rows keyed by who they are (decisions critic 1, item 2)", () => {
     const [text, number] = rowKeys([{ id: "1" }, { id: 1 }]);
     expect(text).not.toBe(number);
   });
-  it("gives a key met again its count, and never another row's key", () => {
-    expect(rowKeys([{ id: 7 }, { id: 7, n: 1 }, { id: 7 }])).toEqual(["id:7", "id:7#2", "id:7#3"]);
+  it("keys an id that repeats by its row's JSON, and counts only rows that are the same in every field", () => {
+    expect(rowKeys([{ id: 7 }, { id: 7, n: 1 }, { id: 7 }, { id: 8 }]))
+      .toEqual(['id:7\u0000{"id":7}', 'id:7\u0000{"id":7,"n":1}', 'id:7\u0000{"id":7}#2', "id:8"]);
     expect(rowKeys([{ n: 1 }, { n: 1 }])).toEqual(['row:{"n":1}', 'row:{"n":1}#2']);
     // Ids and rows written like a repeat's key stay their own.
     const keys = rowKeys([{ id: "a" }, { id: "a" }, { id: "a#2" }, { id: '"a"#2' }, "a", "a", 'a"#2']);
@@ -326,5 +327,14 @@ describe("rows keyed by who they are (decisions critic 1, item 2)", () => {
     const [a, b, c] = [{ id: "a" }, { name: "b" }, { id: 3 }];
     const before = rowKeys([a, b, c]);
     expect(rowKeys([c, a, b])).toEqual([before[2], before[0], before[1]]);
+  });
+  it("never hands a row's key to another row with the same id that comes in above it", () => {
+    // Two strikes of one id; a third comes in at the top. Before, it took the first's key (`id:"u-7"`), and with it
+    // whatever that row held: an open window, typed words.
+    const [jo, lu, kit] = [{ id: "u-7", name: "Jo", case: 41 }, { id: "u-7", name: "Lu", case: 40 }, { id: "u-7", name: "Kit", case: 42 }];
+    const before = rowKeys([jo, lu]);
+    const after = rowKeys([kit, jo, lu]);
+    expect(after.slice(1)).toEqual(before);
+    expect(before).not.toContain(after[0]);
   });
 });

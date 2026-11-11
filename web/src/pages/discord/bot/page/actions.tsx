@@ -234,13 +234,17 @@ const kidsOf = (node: PageNode | undefined): PageNode[] => (node?.c ?? []).filte
  *
  * With `confirm`, or with children (kit 2), it asks first in a window (ButtonWindow). With neither it calls at once,
  * and a no from the bot opens a small note from the button itself.
+ *
+ * The window keeps a copy of its row as it opened (what it reads, its args, its words), as a row's Window does: a
+ * refetch under it can change the row this button is drawn for, and what the window says and sends must not change
+ * with it (security round two, item 1).
  */
 export function ActionButton({ node, at, method, label, args, confirm, tone, place = "page" }: {
   node?: PageNode; at?: PageResolver; method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place;
 }) {
   const host = usePageHost();
   const action = useAction(method);
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<{ at: PageResolver; args: Record<string, unknown>; label: string; confirm: string; tone: "default" | "danger" } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
@@ -248,7 +252,7 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   const click = () => {
     setNote(null);
     if (action.busy) return;
-    if (asks) { setAsking(true); return; }
+    if (asks) { setAsking({ at: at ?? {}, args, label, confirm: confirm ?? "", tone }); return; }
     void action.run(args).then(result => pressEnded(result, here.current, host, setNote));
   };
   const red = tone === "danger", calm = place === "row" || place === "foot";
@@ -259,7 +263,7 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   </Button>;
   return <>
     {asks ? button : <RefusalNote words={note} onClose={() => setNote(null)}>{button}</RefusalNote>}
-    {asking ? <ButtonWindow node={node} at={at ?? {}} label={label} args={args} confirm={confirm ?? ""} tone={tone} action={action} onClose={() => setAsking(false)} /> : null}
+    {asking ? <ButtonWindow node={node} at={asking.at} label={asking.label} args={asking.args} confirm={asking.confirm} tone={asking.tone} action={action} onClose={() => setAsking(null)} /> : null}
   </>;
 }
 

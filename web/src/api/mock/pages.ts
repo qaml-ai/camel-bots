@@ -19,8 +19,8 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", ...KIT2_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", ...KIT2_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods },
 } as const;
 
 /**
@@ -44,6 +44,8 @@ const MINUTE = 60_000;
 interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
 /** A member on the Follow-ups page: `order` puts the one with the latest note first. */
 interface FollowUp { id: string; name: string; order: number; note: string | null }
+/** A strike on the Follow-ups page. Its `id` repeats on purpose (a maker's slip): it is the member's id, not the strike's. */
+interface Strike { id: string; name: string; case: number }
 interface Book {
   scores: Array<{ user_id: string; points: number }>;
   tickets: Ticket[];
@@ -53,6 +55,8 @@ interface Book {
   /** The Follow-ups page's members, and the one waiting. */
   followUps: FollowUp[];
   waiting: Array<{ id: string; name: string }>;
+  /** The Follow-ups page's strikes, newest first. */
+  strikes: Strike[];
   /** Kit 2's pages' data. */
   kit2: Kit2Book;
 }
@@ -71,6 +75,7 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   closedToday: 4,
   followUps: ["Ada", "Bex", "Cal", "Dax", "Eli", "Fern", "Gus"].map((name, index) => ({ id: `m-${index + 1}`, name, order: 7 - index, note: null })),
   waiting: [{ id: "w-1", name: "Hana" }],
+  strikes: [{ id: "u-7", name: "Jo", case: 41 }, { id: "u-7", name: "Lu", case: 40 }],
   kit2: kit2Book(now),
 });
 const books = { live: fresh(false), preview: fresh(true) };
@@ -97,12 +102,14 @@ const GAME_NIGHT: PageTree = {
 /**
  * A test page, not one of the fixtures (`?mockPages=fixtures&page=follow-ups`), for rows keyed by who they are and the
  * focus after a window (e2e/discord-bot-page.spec.ts): members three to a page, each row with a form for a note, and a
- * note puts its member first; and a list of one whose window's Done takes its row out, which leaves it empty.
+ * note puts its member first; a list of one whose window's Done takes its row out, which leaves it empty; and strikes
+ * whose rows repeat an id (a maker's slip), each with a Ban window, where "Add strike" puts one more with that id at the
+ * top. "Clear every strike from this list" asks in a confirm whose action's words are too long for half its line.
  */
 const FOLLOW_UPS: PageTree = {
   v: 1, kit: 2, id: "follow-ups", title: { lit: "Follow-ups" }, access: "guildAdmin", refresh: "live",
-  data: [{ name: "followups", args: { page: { lit: 1 }, limit: { lit: 3 } } }, { name: "followups_waiting", args: {} }],
-  methods: ["followup_note", "followup_done"], configKeys: [], sourceHash: "mock-follow-ups",
+  data: [{ name: "followups", args: { page: { lit: 1 }, limit: { lit: 3 } } }, { name: "followups_waiting", args: {} }, { name: "followups_strikes", args: {} }],
+  methods: ["followup_note", "followup_done", "followup_strike", "followup_ban", "followup_clear"], configKeys: [], sourceHash: "mock-follow-ups",
   root: { t: "Page", p: { title: { lit: "Follow-ups" }, access: { lit: "guildAdmin" } }, c: [
     { t: "Section", p: { title: { lit: "Members" } }, c: [
       { t: "List", p: { of: { data: 0, path: ["rows"] }, paged: { lit: true }, limit: { lit: 3 }, empty: { lit: "Nobody yet" } }, row: { t: "Section", p: {}, c: [
@@ -115,6 +122,16 @@ const FOLLOW_UPS: PageTree = {
     ] },
     { t: "Section", p: { title: { lit: "Waiting" } }, c: [
       { t: "List", p: { of: { data: 1, path: [] }, opens: { lit: "waiting" }, empty: { lit: "Nobody waiting" } }, row: { t: "Text", p: {}, c: [{ row: ["name"] }] } },
+    ] },
+    { t: "Section", p: { title: { lit: "Strikes" } }, c: [
+      { t: "Button", p: { action: { lit: "followup_strike" }, label: { lit: "Add strike" } } },
+      { t: "Button", p: { action: { lit: "followup_clear" }, label: { lit: "Clear every strike from this list" }, confirm: { lit: "Every strike on this list goes." } } },
+      { t: "List", p: { of: { data: 2, path: [] }, empty: { lit: "No strikes" } }, row: { t: "Section", p: {}, c: [
+        { t: "Text", p: {}, c: [{ row: ["name"] }, { lit: " · case " }, { row: ["case"] }] },
+        { t: "Button", p: { action: { lit: "followup_ban" }, label: { lit: "Ban" }, tone: { lit: "danger" }, confirm: { lit: "They can't join again." }, args: { args: { member: { row: ["id"] }, case: { row: ["case"] } } } }, c: [
+          { t: "Text", p: { title: { lit: true } }, c: [{ lit: "Ban " }, { row: ["name"] }, { lit: "?" }] },
+        ] },
+      ] } },
     ] },
     { t: "Window", p: { id: { lit: "waiting" }, title: { lit: "Waiting" } }, row: { t: "Section", p: {}, c: [
       { t: "Text", p: { title: { lit: true } }, c: [{ row: ["name"] }] },
@@ -203,6 +220,7 @@ function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer:
       return { rows: rows.slice((page - 1) * limit, page * limit), total: rows.length };
     }
     case "followups_waiting": return book.waiting;
+    case "followups_strikes": return book.strikes;
     default: throw new ApiError(404, "not_found", `No data named "${name}"`);
   }
 }
@@ -293,6 +311,17 @@ export const mockPages = {
       result = { ok: true };
     } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_done") {
       book.waiting = book.waiting.filter(one => one.id !== request.args.id);
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_strike") {
+      book.strikes = [{ id: "u-7", name: "Kit", case: Math.max(0, ...book.strikes.map(one => one.case)) + 1 }, ...book.strikes];
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_ban") {
+      // The strike the window was for, by its case: what the method got shows in which row leaves.
+      if (!book.strikes.some(one => one.case === request.args.case)) throw new ApiError(404, "not_found", `No case ${String(request.args.case)}`);
+      book.strikes = book.strikes.filter(one => one.case !== request.args.case);
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_clear") {
+      book.strikes = [];
       result = { ok: true };
     } else throw new ApiError(404, "not_found", `No method named "${request.method}"`);
     const answer: PageCallResponse = { ok: true, result };
