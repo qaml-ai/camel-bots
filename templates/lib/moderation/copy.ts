@@ -317,8 +317,9 @@ export const STATUS = {
 export const PAGE = {
   tag: { removed: "Removed", unsure: "Unsure", urgent: "Urgent", checkOn: "Check on them", undone: "Undone", appealed: "Appealed", accepted: "Accepted", kept: "Kept" },
   textGone: CARD.textGone,
-  ai: (sure: number) => `The AI was ${sure}% sure it breaks this rule.`,
-  times: (name: string, n: number) => `${name} was flagged ${n} times in 30 days.`,
+  /** A flag's small line, in the card's own words: "The AI was 94% sure · 3 times in 30 days" (the page joins the parts). */
+  ai: (sure: number) => CARD.whyAi(sure, 0).replace(/\.$/, ""),
+  times: (n: number) => CARD.flagged(n, 0),
   safety: "The message is still up. They weren't told or punished.",
   held: DONE.minorsHeld,
   heldGone: "The bot deleted it after 10 minutes.",

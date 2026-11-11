@@ -55,7 +55,8 @@ const avatarOf = (id: string, stored: string) => stored.startsWith("https://cdn.
 /** When an account was made: Discord's clock in its id. */
 const madeAt = (id: string) => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 const stored = (rig: TemplateRig, id: number) => rig.query<Stored>("select * from moderation_cases where guild_id = ? and case_id = ?", GUILD, id)[0]!;
-const aiLine = (c: Stored) => (c.score > 0 ? { ai_line: `The AI was ${Math.round(c.score * 100)}% sure it breaks this rule.` } : {});
+/** A flag's small line in the card's words (look ruling 1): no rule, no name, no period, as the row has both. */
+const aiLine = (c: Stored) => (c.score > 0 ? { ai_line: `The AI was ${Math.round(c.score * 100)}% sure` } : {});
 /** Each card flag, true for those named. */
 const flags = (on: readonly string[]) => Object.fromEntries(FLAGS.map(flag => [flag, on.includes(flag)]));
 const trueOf = (answer: Answer, names: readonly string[]) => names.filter(name => answer[name] === true);
@@ -412,12 +413,14 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
     { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
     { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
       note_line: "The message is still up. They weren't told or punished.", ...flags(["can_onit", "can_joke"]) },
-    { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "Bo was flagged 3 times in 30 days.",
+    { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "3 times in 30 days",
       note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO },
     { ...base(12, "Cy", B), tag: "Unsure", tone: "warning", text: CY_TEXT, rule: "Be respectful", message_id: messages.cy, ...flags(["can_remove", "can_fine"]),
       remove_line: `With a strike, Cy is at 2 strikes and gets a 1${NBSP}day timeout.`, gives_strike: true },
   ] });
   assert.ok(answer.rows.every((row: Answer) => row.id === row.case_id));
+  // Look ruling 2: Check on them is no rule broken, and no row says one was.
+  assert.deepEqual(answer.rows.filter((row: Answer) => /breaks this rule/.test(JSON.stringify(row))).map((row: Answer) => row.case_id), []);
 
   // Discord can't list the channels: each row still has its channel, by a plain word.
   rig.refusals.set("listChannels", "Discord is unavailable");
@@ -456,7 +459,7 @@ test("a name with bidi controls (U+202E turns what follows around) goes into eac
   const words = (answer: Answer) => Object.entries(answer).filter(([key]) => key.endsWith("_line") || ["name", "headline", "by"].includes(key)).map(([, value]) => String(value));
   const open = await read(rig, "cases", { view: "open", limit: 25 });
   const lines = [...open.rows.flatMap(words), ...words(await read(rig, "case", { case: 1 })), ...(await read(rig, "cases", { view: "all", limit: 50 })).rows.flatMap(words)];
-  assert.ok(lines.includes("evilx was flagged 2 times in 30 days."), lines.join(" | "));
+  assert.ok(lines.includes("2 times in 30 days"), lines.join(" | "));
   assert.ok(lines.some(line => line.endsWith("evilx gets a DM that says sorry.")) && lines.includes("Strike from @evilx"), lines.join(" | "));
   assert.deepEqual(lines.filter(line => BIDI.test(line)), []);
 });

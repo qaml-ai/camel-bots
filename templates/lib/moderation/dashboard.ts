@@ -455,7 +455,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
     if (c.score > 0) row.ai_line = PAGE.ai(Math.round(c.score * 100));
     const n = flags.get(c.user_id) ?? 0, same = repeats.get(c.text) ?? 0;
-    if (n >= 2) row.times_line = PAGE.times(name, n);
+    if (n >= 2) row.times_line = PAGE.times(n);
     const others = reach.of(c).filter(one => one.case_id !== c.case_id);
     const note = shown === "safety" ? PAGE.safety : kind === "minorsHeld" ? deleted ? PAGE.heldGone : PAGE.held
       : others.length ? PAGE.merged(others.length, name, joinList([...new Set(others.map(one => ruleName(server, one)))]))
