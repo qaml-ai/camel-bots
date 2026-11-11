@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
+import { offeredFields, pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 
 const C = "200000000000000001", R = "800000000000000001", U = "300000000000000001";
@@ -102,4 +102,31 @@ test("a select multiple takes its choices' own values, numbers as numbers", () =
   for (const value of [[1], [2, 1], [1, "max"], []]) assert.equal(pagePickerProblem(found[0], value), null, JSON.stringify(value));
   for (const value of [["1"], [3], [1.5], ["Max"], [null], [true]]) assert.equal(pagePickerProblem(found[0], value), "Pick from the list.", JSON.stringify(value));
   assert.equal(pagePickerProblem(found[0], [1, 1]), "Pick each only once.");
+});
+
+test("a duration takes the widest range its forms give, a bound only when every form has one", () => {
+  const wait = (extra: object) => form("save", [field("wait", "duration", extra)]);
+  const merged = (...forms: PageNode[]) => pagePickerFields([tree(forms)], "save")[0];
+  const both = merged(wait({ min: { lit: 5000 }, max: { lit: 60000 } }), wait({ min: { lit: 1000 }, max: { lit: 3600000 } }));
+  assert.deepEqual([both.min, both.maxMs], [1000, 3600000]);
+  for (const value of [1000, 1_800_000, 3_600_000]) assert.equal(pagePickerProblem(both, value), null, "what either form takes");
+  for (const value of [999, 3_600_001]) assert.equal(pagePickerProblem(both, value), "Enter a length of time.");
+  const open = merged(wait({ min: { lit: 1000 }, max: { lit: 60000 } }), wait({}));
+  assert.deepEqual([open.min, open.maxMs], [undefined, undefined]);
+  assert.equal(pagePickerProblem(open, 7_200_000), null);
+});
+
+test("what a caller may send comes from the forms they can see; a field only others are offered takes nothing", () => {
+  const colors = (values: string[]) => field("colors", "select", { multiple: { lit: true }, choices: { lit: values.map(value => ({ label: value, value })) } });
+  const all = [tree([form("save", [colors(["red"]), field("channel", "channel", { channelTypes: { lit: ["text"] } })])]),
+    tree([form("save", [colors(["staff"]), field("channel", "channel", { channelTypes: { lit: ["voice"] } }), field("when", "date")])])];
+  const fields = offeredFields(all, [all[0]], "save");
+  assert.deepEqual(fields.map(entry => [entry.name, entry.choices ?? entry.channelTypes ?? null, entry.offered ?? true]),
+    [["colors", ["red"], true], ["channel", ["text"], true], ["when", null, false]]);
+  assert.equal(pagePickerProblem(fields[0], ["staff"]), "Pick from the list.");
+  assert.equal(pagePickerProblem(fields[0], ["red"]), null);
+  assert.equal(pagePickerProblem(fields[1], C, { channels: [{ id: C, kind: "voice" }] }), "That channel isn't in this server. Pick another.");
+  for (const value of ["2026-11-12", null]) assert.equal(pagePickerProblem(fields[2], value), "Pick a date.");
+  assert.equal(pagePickerProblem({ ...picker("select", { multiple: true }), offered: false }, []), "Pick from the list.", "not even an empty list");
+  assert.deepEqual(offeredFields(all, all, "save").map(entry => entry.offered ?? true), [true, true, true]);
 });
