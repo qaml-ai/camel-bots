@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, fireTimers, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
+  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
   replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -560,20 +560,45 @@ test("Undo on the page after a Right call is refused, as the handled card has no
   } finally { rig.close(); }
 });
 
-test("After the bot deletes a held Protect minors message, the page offers no Undo on it, as its card has none", { ...options, todo: "the lead decides: deleteHeld (buttons.ts) draws the card handled but leaves the case open, so the page keeps it in Needs a look with Undo (spec 3.3), and Undo lifts the timeout" }, async () => {
+test("After the bot deletes a held Protect minors message, its case is a right call by the bot: it leaves Needs a look and its count, History has it, and the page offers no Undo, as its card has none; one staff deleted first is left as they left it", options, async () => {
   const rig = await rigWith(await heldFiles());
   try {
-    const c = await minorsFlag(rig, newAccount(200, "Kid"), snowflake());
+    const [up, early] = [snowflake(), snowflake()];
+    const c = await minorsFlag(rig, newAccount(200, "Kid"), up);
+    const staffs = await minorsFlag(rig, newAccount(200, "Pip"), early);
     decideWith(rig, {});
+    ok(await press(rig, `moderation:del:${staffs}`, cardOf(rig, staffs)));
+    const open = async () => {
+      const run = await rig.pageAs("owner", "data", "moderation_cases", { view: "open", limit: 25 });
+      ok(run);
+      return run.outcome.result as { rows: Array<Record<string, unknown>>; total: number };
+    };
+    const before = await open();
+    assert.deepEqual(before.rows.filter(row => row.case_id === c || row.case_id === staffs).map(row => row.case_id), [c], "the held one is open before the timer");
+
     const [deleted] = await fireTimers(rig, "minors");
     assert.ok(deleted, "the 10-minute timer fired");
     ok(deleted);
-    const drawn = deleted.calls.filter(call => call.method === "edit").at(-1)!.args[2] as { embeds?: Array<{ title?: string }> };
+    assert.deepEqual(deletedIds(deleted), [up], "only the message still up is deleted");
+    const drawn = deleted.calls.filter(call => call.method === "edit" && call.args[1] === cardOf(rig, c)).at(-1)!.args[2] as { embeds?: Array<{ title?: string }> };
     assert.match(drawn.embeds?.[0]?.title ?? "", /^Deleted · /);
     assert.deepEqual(components(drawn).map(found => found.label), ["History", "Kick", "Ban"], "no Undo on the card");
-    const row = (await rowsOf(rig, { view: "open" })).find(found => found.case_id === c);
-    assert.equal(row?.can_undo ?? false, false);
-    assert.equal((await method(rig, "undo", { case: c })).outcome.reason, "refused");
+    const stored = (id: number) => rig.query<{ status: string; handled_by: string }>("select status, handled_by from moderation_cases where guild_id = ? and case_id = ?", GUILD, id)[0];
+    assert.deepEqual({ ...stored(c) }, { status: "right", handled_by: "" }, "a right call by the bot");
+    assert.deepEqual({ ...stored(staffs) }, { status: "right", handled_by: IDS.ada }, "staff's Delete it stands");
+
+    const after = await open();
+    assert.deepEqual(after.rows.filter(row => row.case_id === c), [], "it left Needs a look");
+    assert.equal(after.total, before.total - 1, "and its count");
+    const overview = await rig.pageAs("owner", "data", "moderation_overview");
+    ok(overview);
+    assert.equal((overview.outcome.result as { open: number }).open, after.total, "the tile too");
+    assert.ok((await rowsOf(rig, { view: "all", limit: 50 })).some(row => row.case_id === c), "History has it");
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: c });
+    ok(window);
+    const detail = window.outcome.result as Record<string, unknown>;
+    assert.deepEqual([detail.can_undo, detail.can_right, detail.stands_line], [false, false, "Marked a right call."]);
+    refused(await method(rig, "undo", { case: c }), "Someone already handled this.");
   } finally { rig.close(); }
 });
 

@@ -288,13 +288,19 @@ async function caseButton(core: ModCore, server: Server, settings: ModSettings, 
   return privately(await allowFrom(core, server.guild, settings, c));
 }
 
-/** A Protect minors message left up for staff to report (MINORS_DELETE_AT_ONCE off): deleted 10 minutes later, unless staff did. */
+/**
+ * A Protect minors message left up for staff to report (MINORS_DELETE_AT_ONCE off): deleted 10 minutes later, unless
+ * staff did. Once deleted, the case is a right call by the bot (as staff's Delete it makes it), so it is handled.
+ */
 export async function deleteHeld(ctx: Ctx, core: ModCore, server: Server, caseId: number): Promise<void> {
   const c = await getCase(ctx, server.guild, caseId);
   if (!c || c.status !== "open") return;
   const sent = await deleteMessages(ctx, server, new Map([[c.channel_id, [c.message_id]]]), auditReason("Protect minors", null, c.case_id), "scam");
   const refusal = sent.done.has(c.message_id) ? null : sent.refusal;
-  if (!refusal) return markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
+  if (!refusal) {
+    await handle(ctx, server.guild, [c.case_id], ["open"], "right", "");
+    return markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
+  }
   // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open.
   if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: 60_000 });
   await noteOnCard(ctx, server.guild, caseId, refusalWords(refusal, c.channel_id));
