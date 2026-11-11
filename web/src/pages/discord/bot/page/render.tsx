@@ -661,7 +661,7 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
           <Tip text={wholeTall(label)}><div className="dash-stat-label">{label}</div></Tip>
         </div>
         <div className="dash-stat-value" style={{ "--chars": [...value].length } as CSSProperties}>
-          {value}{unit ? <> <span className="dash-stat-unit">{unit}</span></> : null}
+          <span className="dash-stat-num">{value}</span>{unit ? <> <span className="dash-stat-unit">{unit}</span></> : null}
         </div>
         {hint ? <Tip text={whole(hint)}><div className="dash-stat-hint">{hint}</div></Tip> : null}
       </div>;

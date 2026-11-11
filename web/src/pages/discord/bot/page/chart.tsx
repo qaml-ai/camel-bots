@@ -246,7 +246,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
     <div ref={ref}>
       <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={plotH + BELOW} viewBox={`0 0 ${w} ${plotH + BELOW}`}>
         {Array.from({ length: STEPS + 1 }, (_, k) => {
-          const tick = step * k;
+          const tick = base + step * k;
           return <g key={k}>
             <line x1={gutter} x2={w} y1={yAt(tick) + 0.5} y2={yAt(tick) + 0.5} stroke={k === 0 ? "var(--chart-axis)" : "var(--chart-grid)"} />
             <text className="dash-chart-tick" x={gutter - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{ticks[k]}</text>

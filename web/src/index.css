@@ -2221,17 +2221,11 @@
 
   /* A tile's icon before its label, and the words after its number ("2,500 coins"). The number is never cut: it gets
      smaller to fit its tile (`--chars`, render.tsx), down to 20px, and past that wraps between words. */
-  .dash-stat { container-type: inline-size; }
   .dash-stat-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dash-stat-top > .dash-stat-label { flex: 1 1 auto; min-width: 0; }
-  .dash-stat-value {
-    overflow: visible;
-    text-overflow: clip;
-    white-space: normal;
-    overflow-wrap: break-word;
-    font-size: clamp(20px, calc(100cqi / (var(--chars, 6) * 0.62)), 28px);
-    line-height: calc(1em + 8px);
-  }
+  /* The number's line is the container its number measures (not the tile: a contained tile can't be a subgrid). */
+  .dash-stat-value { container-type: inline-size; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; }
+  .dash-stat-num { font-size: clamp(min(20px, 1em), calc(100cqi / (var(--chars, 6) * 0.62)), 1em); }
   .dash-stat-unit { margin-left: 0.22em; color: var(--muted-foreground); font-size: 0.58em; font-weight: 500; letter-spacing: 0; }
 
   /* A list's rows start at its left edge, and a titled row that opens a window takes the row's width up to its chevron. */
@@ -2567,6 +2561,7 @@
     .dash-cols:has(> .dash-card .dash-donut) { grid-template-columns: minmax(0, 1fr); }
   }
   .dash-donut-share { min-width: 40px; font-size: 13px; line-height: 20px; font-weight: 400; }
+  .dash-donut.is-wide .dash-donut-legend { max-width: 340px; }
 
   /* Messages: inline code as Discord's (85% of the words, a brighter fill); a picture the preview can't have is a soft
      fill, smaller; at a phone's width the card around a message gives it more room. */

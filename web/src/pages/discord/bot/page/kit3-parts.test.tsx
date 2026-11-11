@@ -140,7 +140,7 @@ describe("icons (spec 5)", () => {
 
 describe("units, unless, and rows as cards (round 2)", () => {
   it("writes a Stat's unit after its number, and none after nothing", () => {
-    expect(html({ tree: tree([node("Stat", { label: lit("Bank"), value: lit(2500), format: lit("number"), unit: lit("coins") })]) })).toMatch(/2,500(<!-- -->)? <span class="dash-stat-unit">coins<\/span>/);
+    expect(html({ tree: tree([node("Stat", { label: lit("Bank"), value: lit(2500), format: lit("number"), unit: lit("coins") })]) })).toMatch(/<span class="dash-stat-num">2,500<\/span> <span class="dash-stat-unit">coins<\/span>/);
     expect(html({ tree: tree([node("Stat", { label: lit("Bank"), value: data(0, "x"), unit: lit("coins") })]), data: { 0: ready({}) } })).not.toContain("coins");
   });
   it("hides a part while its unless is something, and while it loads", () => {
@@ -337,7 +337,8 @@ describe("round 1: limits, safety, spoilers, times", () => {
     if (layout?.kind !== "layout") throw new Error("not a layout");
     const count = (parts: Array<Record<string, unknown>>): number => parts.reduce((sum, part) => sum + 1 + (Array.isArray(part.components) ? count(part.components as Array<Record<string, unknown>>) : 0), 0);
     expect(count(layout.layout as Array<Record<string, unknown>>)).toBeLessThanOrEqual(40);
-    expect(JSON.stringify(layout.layout).match(/x+/g)!.join("").length).toBeLessThanOrEqual(4000);
+    const words = (parts: Array<Record<string, unknown>>): number => parts.reduce((sum, part) => sum + (typeof part.content === "string" ? part.content.length : 0) + (Array.isArray(part.components) ? words(part.components as Array<Record<string, unknown>>) : 0), 0);
+    expect(words(layout.layout as Array<Record<string, unknown>>)).toBeLessThanOrEqual(4000);
   });
   it("draws a huge message fast", () => {
     const started = performance.now();
