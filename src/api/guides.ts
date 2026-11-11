@@ -83,7 +83,7 @@ export const TOPICS = {
   pages: { code: true, parts: [{ doc: "guides", section: "Pages" }] },
   "server-data": { code: true, parts: [{ doc: "guides", section: "Per-server data" }] },
   drafts: { code: true, parts: [B("How you work"), { doc: "guides", section: "Previews" }, { doc: "authoring", section: MODERATION, bullets: ["Previews change nothing"] }] },
-  conversation: { code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once: workers")] },
+  conversation: { code: false, parts: [B("Which bot"), B("Build first, ask little"), { doc: "guides", section: "DMs with camelBot" }, B("Several bots at once")] },
   module: { code: true, parts: [B("The bot module"), { doc: "guides", section: "Module example" }, { doc: "authoring", section: EVENTS, bullets: ["Slash commands work in servers"] }, { doc: "guides", section: "User installs" }] },
   templates: { code: true, parts: [{ doc: "guides", section: "Templates: bots made of modules" }] },
   messages: { code: true, parts: [{ doc: "guides", section: "Messages" }, { doc: "authoring", section: EVENTS, bullets: ["**Several camel bots in one server"] }] },
@@ -174,7 +174,9 @@ export const guideIndex = (who: "builder" | "worker", templates = true): string 
 /** read_guide's answer: the topic's text; for an unknown one (or `templates` with templates off), the index. */
 export function readGuide(topic: string, who: "builder" | "worker" = "builder", templates = true): string {
   if (!(topicNames(templates) as string[]).includes(topic)) return `No guide "${topic}". Topics:\n${guideIndex(who, templates)}\n`;
-  const text = GUIDES[topic as GuideTopic];
+  const text = topic === "drafts" && who === "worker"
+    ? GUIDES.drafts.replace(partText({ doc: "builder", section: "How you work" }), partText({ doc: "worker", section: "How you work" }))
+    : GUIDES[topic as GuideTopic];
   return templates ? text : withoutTemplates(text);
 }
 
@@ -182,7 +184,7 @@ const leanSections = sectionsOf(DOCS.lean);
 const leanSection = (name: string) => `## ${name}\n\n${leanSections.get(name)}`;
 
 /** camel-builder's prompt in `lean`: docs/builder-lean.md, then the index. */
-export const leanBuilderInstructions = (templates = true) => withTemplates(`${DOCS.lean.trimEnd()}\n\n${guideIndex("builder", templates)}\n`, templates);
+export const leanBuilderInstructions = (templates = true) => withTemplates(`${DOCS.lean.replace(/## Working on code[\s\S]*?(?=## Guides)/, "").trimEnd()}\n\n${guideIndex("builder", templates)}\n`, templates);
 export const LEAN_BUILDER_INSTRUCTIONS = leanBuilderInstructions();
 
 /** A worker's prompt in `lean`: docs/bot-worker.md, then builder-lean.md's sections about code, and the code topics' index. */

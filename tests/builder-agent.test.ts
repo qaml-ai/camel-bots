@@ -1,3 +1,4 @@
+import { managerFixture } from "./manager-fixture.ts";
 // camel-builder, one agent per user (src/api/builder.ts), on a real node: Postgres, with Discord faked at its HTTP
 // boundary and camelRun faked at its HTTP API and its identity tokens (tests/camelrun.ts). Only the last test runs bot
 // code (a preview's AI, on v8-exec); elsewhere check, save and preview are refused before they would (tests/api.test.ts
@@ -82,6 +83,14 @@ type Identity = { subject: string; context: Record<string, unknown>; agent: stri
 const toolOf = (identity: () => Identity) => async (name: string, args: Record<string, unknown>, as: Identity = identity()) => {
   const result = await camelRun.runtime.callTool(mcp, tools, name, args, as);
   const text = (result.content[0] as { text: string }).text;
+  return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
+};
+const managerSave = async (bot: string) => {
+  const row = await builderRow(USERS.ana.id);
+  const fixture = await managerFixture(db, camelRun, { subject: USERS.ana.id, agent: row.agent }, bot);
+  const request = new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(fixture.identity, tools, { claims: { req: fixture.request } })}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "save", arguments: {} } }) });
+  const result = (await (await mcp(request)).json()).result;
+  const text = result.content[0].text;
   return { error: result.isError === true, value: result.isError ? text : JSON.parse(text) };
 };
 const mountsOf = (agentId: string) => camelRun.agent(agentId)!.mounts.map(mount => [mount.path, mount.volumeId]);
@@ -273,7 +282,7 @@ test("tools: every bot of the person's through one agent, by name or id; check, 
   const opened = (await tool("open_bot", { bot: "@counter-bot" })).value;
   // testServer: a bot in no server, so the made-up one (docs/test-server-copy.md).
   assert.deepEqual(opened, { bot: { id: counter.id, name: "counter-bot" }, files: ["bot.ts"], notes: null, status: "draft", app: null,
-    testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." } });
+    testServer: { madeUp: true, next: "A bot for one server: pick_test_server once, before writing code." }, manager: opened.manager });
   const hook = await call(ana, "POST", `/api/bots/${counter.id}/webhooks`, { name: "github" });
   assert.equal(hook.status, 200);
   assert.deepEqual((await tool("open_bot", { bot: counter.id })).value.webhooks, [hook.body]);
@@ -464,7 +473,7 @@ test("results stay small: problems, ignored files, files, versions and log lines
   // A name that is no bot of theirs ("camel-builder", "bot", a tool's name, a misremembered id) means the open bot.
   for (const ref of ["camel-builder", "bot__check", "b5c7e3f6e3f6d538"]) assert.deepEqual((await tool("check", { bot: ref })).value, checked);
   // save fails with them, one a line, as many as check shows, and nothing is saved.
-  const saved = await tool("save", {});
+  const saved = await managerSave(dice.id);
   assert.equal(saved.error, true);
   const lines = saved.value.split("\n").slice(1);
   assert.deepEqual([lines.length, lines.slice(0, -1).every((line: string) => /^big\d+\.ts: A file is at most/.test(line)), lines.at(-1)], [21, true, "…and 1 more"]);
@@ -473,9 +482,10 @@ test("results stay small: problems, ignored files, files, versions and log lines
   assert.deepEqual([opened.files.length, opened.moreFiles], [200, 12]);
   for (const path of [...draft.files.keys()]) if (path !== "/bot.ts") draft.files.delete(path);
   // Saved, a bot never released says so (#215): no version runs live.
-  const clean = (await tool("save", {})).value;
+  const clean = (await managerSave(dice.id)).value;
   assert.deepEqual([clean.saved, clean.live], [true, { releasedVersion: null, said: "Never released: no version of this bot runs live" }]);
 
+  await db.query("update manager_briefs set state = 'delivered' where bot = $1", [dice.id]);
   for (let index = 0; index < 21; index++) await node.versions.create(counter.id, "export default {}", { commands: [] });
   const versions = (await tool("versions", { bot: "counter-bot" })).value;
   assert.deepEqual([versions.versions.length, versions.versions[0].version, versions.olderVersions], [20, 21, 1]);

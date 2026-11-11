@@ -843,8 +843,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       drafts, reports, firstUsers: hellos,
       ...(paidCredits ? { paidCredits } : {}),
     });
-    // Builder has wired Sharing's hooks: retiring old empty shares also stops their manager and restores /bot.
+    // Builder has wired Sharing's hooks: retiring empty shares removes collaborators, not their manager.
     // This runs in the background so a database or camelRun failure never holds up node startup.
+    void builder.reconcileManagerMounts().catch(error => console.error(JSON.stringify({ type: "manager_mount_reconcile_failed", error: (error as Error).message })));
     void builder.sharing.reconcile().catch(error => console.error(JSON.stringify({ type: "bot_unshare_reconcile_failed", error: (error as Error).message })));
     templateUpdates = templateUpdatesOrOff({ db, bots, drafts, versions, workers: builder.workers,
       enabled: () => config.templateUpdates?.enabled ?? autoUpdatesFromEnv(process.env) });

@@ -1,3 +1,6 @@
+import { managerFixture } from "./manager-fixture.ts";
+import { Agents } from "@camelai/run";
+import { BotWorkers } from "../src/api/bot-workers.ts";
 // BUILDER_PROMPT lean on a real node (Postgres; Discord and camelRun faked, as tests/builder-agent.test.ts has them):
 // camel-builder's and its workers' definitions carry the lean prompts, read_guide answers both (a worker with its own
 // index), and check and save add their warnings about the draft's code. tests/builder-guides.test.ts covers the prompts,
@@ -54,7 +57,13 @@ const tools = `${publicUrl}/builder/mcp`;
 const mcp = (request: Request) => fetch(`${node.url}/builder/mcp`, { method: request.method, headers: request.headers, body: request.body, duplex: "half" } as RequestInit);
 const rpc = async (method: string, params: unknown, as: Identity) => (await (await mcp(await camelRun.runtime.request(tools, { jsonrpc: "2.0", id: 1, method, params }, as))).json()).result;
 const tool = async (name: string, args: Record<string, unknown>, as: Identity = asAna) => {
-  const result = await rpc("tools/call", { name, arguments: args }, as);
+  let result;
+  if (name === "save") {
+    const fixture = await managerFixture(db, camelRun, asAna, bot);
+    const request = new Request(tools, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${await camelRun.runtime.token(fixture.identity, tools, { claims: { req: fixture.request } })}` }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+    result = (await (await mcp(request)).json()).result;
+    await db.query("update manager_briefs set state = 'delivered' where id = $1", [fixture.request]);
+  } else result = await rpc("tools/call", { name, arguments: args }, as);
   const text = (result.content[0] as { text: string }).text;
   return { error: result.isError === true, text, result };
 };
@@ -112,8 +121,11 @@ export default {
 });
 
 test("lean: a worker's definition has the lean worker prompt, and read_guide answers it with the code topics' index", { skip: skipV8 }, async () => {
-  const handed = await tool("work_on_bot", { bot: "asker", task: "Add a /ask command" });
-  assert.equal(handed.error, false, handed.text);
+  const agents = new Agents({ apiKey: camelRun.apiKey, url: camelRun.url, fetch: camelRun.fetch });
+  const workers = new BotWorkers({ db, agents, publicUrl, toolsUrl: tools, tenantId: async () => "test", call: async () => undefined, prompt: "lean" });
+  const volume = (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
+  const workerId = await workers.ensure(ANA.id, bot, agents.runtime.volume(volume));
+  await db.query("insert into bot_workers (bot, owner, agent) values ($1,$2,$3)", [bot, ANA.id, workerId]);
   const worker = camelRun.agent(workerKey(publicUrl, bot))!;
   assert.equal(camelRun.definitions.get(workerDefinitionKey(publicUrl))!.fields.systemPrompt, LEAN_WORKER_INSTRUCTIONS);
   const asWorker: Identity = { subject: ANA.id, context: { builder: "worker", bot }, agent: worker.id, parentAgentId: asAna.agent, rootAgentId: asAna.agent };

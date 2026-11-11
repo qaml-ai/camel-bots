@@ -1,3 +1,4 @@
+import { managerFixture } from "./manager-fixture.ts";
 // camel-builder's settings tools (src/api/builder.ts): create_bot (once per call), update_bot, reset_test_data, and the
 // person's own Discord apps (list_apps, switch_app, enable_message_content, update_app_profile), each for the agent's
 // own person only; and what waits for the person's approval (publish_bot, rollback_bot, delete_bot). A real node on
@@ -101,16 +102,22 @@ const asAna = await agentOf(ana, "ana");
 const asBo = await agentOf(bo, "bo");
 // `approvedBy`: the person camelRun says approved the call, as the approval claim in its identity token; `request`, the
 // run it was made in.
-const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string } = {}) => {
+const tool = async (name: string, args: Record<string, unknown>, options: { as?: Identity; key?: string; approvedBy?: Record<string, unknown>; request?: string; manager?: boolean } = {}) => {
   const params = { name, arguments: args, ...(options.key ? { _meta: { "agent-runtime/idempotencyKey": options.key } } : {}) };
   const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params };
-  const as = options.as ?? asAna;
-  const request = options.approvedBy
+  let as = options.as ?? asAna;
+  if (options.manager) {
+    const { rows: [opened] } = await db.query("select open_bot from builder_agents where owner = $1", [as.subject]);
+    const fixture = await managerFixture(db, camelRun, as, opened.open_bot);
+    as = fixture.identity;
+    options = { ...options, request: fixture.request };
+  }
+  const request = options.approvedBy || options.request
     ? new Request(tools, {
       method: "POST", body: JSON.stringify(message),
       headers: {
         "content-type": "application/json", accept: "application/json, text/event-stream",
-        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() }, ...(options.request ? { req: options.request } : {}) } })}`,
+        authorization: `Bearer ${await camelRun.runtime.token(as, tools, { claims: { ...(options.approvedBy ? { approval: { input: `in_${randomBytes(4).toString("hex")}`, by: options.approvedBy, at: Date.now() } } : {}), ...(options.request ? { req: options.request } : {}) } })}`,
       },
     })
     : await camelRun.runtime.request(tools, message, as);
@@ -136,7 +143,7 @@ test("create_bot: on the camel app by name, or under the person's own app; opene
   const made = await tool("create_bot", { description: "Rolls dice", name: "Dice Roller", emoji: "🎲" }, { key: "call-1" });
   assert.equal(made.error, false, made.value);
   dice = made.value.bot.id;
-  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP });
+  assert.deepEqual({ ...made.value, bot: undefined }, { bot: undefined, created: true, emoji: "🎲", opened: true, files: ["bot.ts"], notes: null, status: "draft", app: null, testServer: MADE_UP, manager: made.value.manager });
   await new Promise(resolve => setTimeout(resolve, 100));
   assert.equal((await db.query("select count(*)::int as n from builder_calls where key = 'old:1'")).rows[0].n, 0);
   assert.equal(made.value.bot.name, "dice-roller");
@@ -651,9 +658,9 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
   const checked = await tool("check", { bot });
   assert.equal(checked.value.ok, true);
   assert.ok(checked.value.warnings.some((warning: string) => warning.includes("checked when the call starts")));
-  assert.equal((await tool("save", {})).error, false);
+  assert.equal((await tool("save", {}, { manager: true })).error, false);
   write("cat_voice");
-  assert.equal((await tool("save", {})).error, false);
+  assert.equal((await tool("save", {}, { manager: true })).error, false);
   const snapshot = (await db.query("select saved_snapshot from app_bots where bot = $1", [bot])).rows[0].saved_snapshot;
   const savedSource = files.snapshots.get(snapshot)!.files.get("/bot.ts")!.content.toString();
   assert.match(savedSource, /publicOwnerId: "owner"/);
@@ -661,7 +668,7 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
   voiceLookupDown = true;
   try {
     write("retired");
-    const saved = await tool("save", {});
+    const saved = await tool("save", {}, { manager: true });
     assert.equal(saved.error, false);
     assert.ok(saved.value.warnings.some((warning: string) => warning.includes("checked when the call starts")));
   } finally { voiceLookupDown = false; }
@@ -713,15 +720,15 @@ test("use_template, and create_bot's templates: modules written into the open bo
 
   // use_template on a bot made from the starter: made from the templates whole. The open bot only.
   const plain = (await tool("create_bot", { description: "Plain", name: "plainy" })).value.bot.id;
-  assert.match((await tool("use_template", { bot: "roller", templates: ["dice"] })).value, /\/bot holds plainy's draft, not roller's: open_bot "roller" first/);
-  const used = await tool("use_template", { bot: "plainy", templates: ["dice"] });
+  assert.match((await tool("use_template", { bot: "roller", templates: ["dice"] }, { manager: true })).value, /your own bot only, not roller/);
+  const used = await tool("use_template", { bot: "plainy", templates: ["dice"] }, { manager: true });
   assert.equal(used.error, false, used.value);
   assert.equal(used.value.botTs, "bot.ts composes dice");
   assert.equal(await text(plain, "bot.ts"), botTs(["dice"]));
   // A template that is not offered is refused before anything is written.
   const seqBefore = (await volume(plain)).seq;
   for (const entry of unoffered) {
-    const refused = await tool("use_template", { bot: "plainy", templates: [entry.id] });
+    const refused = await tool("use_template", { bot: "plainy", templates: [entry.id] }, { manager: true });
     assert.equal(refused.error, true, entry.id);
     assert.equal(refused.value, `Error: No template "${entry.id}": the catalog has ${offeredIds}`);
   }
@@ -735,7 +742,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   draft.files.set("/bot.ts", { content: Buffer.from(mine), version: ++draft.seq });
   draft.files.set("/lib/core/text.ts", { content: Buffer.from("// mine\n"), version: ++draft.seq });
   draft.files.set("/NOTES.md", { content: Buffer.from("# Notes\n\nWaves at people.\n"), version: ++draft.seq });
-  const added = await tool("use_template", { bot: own, templates: ["dice"] });
+  const added = await tool("use_template", { bot: own, templates: ["dice"] }, { manager: true });
   assert.equal(added.error, false, added.value);
   assert.deepEqual(added.value.conflicts.files, ["lib/core/text.ts"]);
   assert.match(added.value.botTs.how, /bot\.ts doesn't compose modules yet/);
@@ -747,7 +754,7 @@ test("use_template, and create_bot's templates: modules written into the open bo
   // A file the agent changes while it is being written (its file tools, at once): its change stays, and it's a conflict.
   const racing = (await tool("create_bot", { description: "Race", name: "racy" })).value.bot.id;
   const held = camelRun.hold("PUT", /^\/v1\/volumes\/vol_[0-9a-f]{24}\/files\/bot\.ts$/);
-  const call = tool("use_template", { bot: racing, templates: ["dice"] });
+  const call = tool("use_template", { bot: racing, templates: ["dice"] }, { manager: true });
   await held.arrived;
   const raced = await volume(racing);
   raced.files.set("/bot.ts", { content: Buffer.from("// the agent's\n"), version: ++raced.seq });
@@ -776,7 +783,7 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   // there, so a retry would never offer its missing file; bot.ts and NOTES.md say what the bot is made of).
   const half = (await tool("create_bot", { description: "Half", name: "halfway" })).value.bot.id;
   refuse("lib/dice/notation.ts");
-  const stopped = await tool("use_template", { bot: "halfway", templates: ["dice"] });
+  const stopped = await tool("use_template", { bot: "halfway", templates: ["dice"] }, { manager: true });
   assert.equal(stopped.error, true);
   assert.equal(await text(half, "bot.ts"), TEMPLATE);
   assert.doesNotMatch((await text(half, "NOTES.md")) ?? "", /## Modules/);
@@ -784,23 +791,23 @@ test("use_template when camelRun refuses a file: nothing is taken after it, bot.
   assert.equal(await text(half, "lib/dice/notation.ts"), undefined);
   assert.match(stopped.value, /^Error: Writing the draft stopped at lib\/dice\/notation\.ts: .*\. Written: lib\/core\/.*\. Not written: NOTES\.md, bot\.ts, .*\. Call use_template again with the same templates: it writes what is missing\.$/);
   // Called again (a bot still at the starter is made from the template whole), it writes what is missing.
-  await finished(half, await tool("use_template", { bot: "halfway", templates: ["dice"] }));
+  await finished(half, await tool("use_template", { bot: "halfway", templates: ["dice"] }, { manager: true }));
 
   // bot.ts refused, after every module file: the answer says the modules are not composed.
   const late = (await tool("create_bot", { description: "Late", name: "latecomer" })).value.bot.id;
   refuse("bot.ts");
-  const uncomposed = await tool("use_template", { bot: "latecomer", templates: ["dice"] });
+  const uncomposed = await tool("use_template", { bot: "latecomer", templates: ["dice"] }, { manager: true });
   assert.equal(uncomposed.error, true);
   assert.match(uncomposed.value, /Not written: bot\.ts\./);
   assert.match(uncomposed.value, /The modules' files are there but bot\.ts doesn't compose them yet\. Call use_template again with the same templates; if it says the modules are already there, add them to bot\.ts by hand\.$/);
   assert.equal(await text(late, "bot.ts"), TEMPLATE);
   assert.equal(await text(late, "lib/dice/index.ts"), template["lib/dice/index.ts"]);
-  await finished(late, await tool("use_template", { bot: "latecomer", templates: ["dice"] }));
+  await finished(late, await tool("use_template", { bot: "latecomer", templates: ["dice"] }, { manager: true }));
 
   // NOTES.md refused, after the rest: the bot composes the module, and the answer says NOTES.md is the one thing left.
   const noted = (await tool("create_bot", { description: "Noted", name: "noted" })).value.bot.id;
   refuse("NOTES.md");
-  const unlisted = await tool("use_template", { bot: "noted", templates: ["dice"] });
+  const unlisted = await tool("use_template", { bot: "noted", templates: ["dice"] }, { manager: true });
   assert.equal(unlisted.error, true);
   assert.match(unlisted.value, /Not written: NOTES\.md\. The modules' files are there, but NOTES\.md doesn't list them yet: add them to its ## Modules section by hand\.$/);
   assert.equal(await text(noted, "bot.ts"), botTs(["dice"]));
@@ -822,7 +829,7 @@ test("use_template and create_bot's templates write the heaviest real set, which
   const heavy = ["moderation", "welcome", "tickets", "giveaways", "character", "helpdesk", "trivia", "voice"];
   const bot = (await tool("create_bot", { description: "Heavy", name: "heavyweight" })).value.bot.id;
   const seq = (await volume(bot)).seq;
-  const added = await tool("use_template", { bot: "heavyweight", templates: heavy });
+  const added = await tool("use_template", { bot: "heavyweight", templates: heavy }, { manager: true });
   assert.equal(added.error, false, added.value);
   assert.ok((await volume(bot)).seq > seq, "the files were written");
   assert.match((await volume(bot)).files.get("/bot.ts")?.content.toString() ?? "", /compose\(/);
@@ -943,8 +950,14 @@ test("set_made_with: approved owner calls, prices, retries, plan places and batc
   for (const context of [{ builder: "worker" }, { builder: "worker", heal: true }, { builder: "manager" }]) {
     assert.ok(!(await listTools({ ...asAna, context })).some(tool => tool.name === "set_made_with"));
   }
-  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; approved?: boolean; by?: string; request?: string } = {}) => {
-    const as = options.as ?? asAna;
+  const call = async (name: string, args: Record<string, unknown>, options: { key?: string; as?: Identity; approved?: boolean; by?: string; request?: string; manager?: boolean } = {}) => {
+    let as = options.as ?? asAna;
+  if (options.manager) {
+    const { rows: [opened] } = await db.query("select open_bot from builder_agents where owner = $1", [as.subject]);
+    const fixture = await managerFixture(db, camelRun, as, opened.open_bot);
+    as = fixture.identity;
+    options = { ...options, request: fixture.request };
+  }
     const token = await camelRun.runtime.token(as, tools, { claims: {
       ...(options.approved === false ? {} : { approval: { input: "in_made_with", by: { via: "api", from: options.by ?? as.subject }, at: Date.now() } }),
       ...(options.request ? { req: options.request } : {}),

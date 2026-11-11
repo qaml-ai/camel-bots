@@ -661,7 +661,7 @@ async function turn(cookie: string, agentHint: string | null, text: string, appr
   // SHARED=1: the briefs the turn's runs sent to the bot's manager agent, each followed to its run and then to
   // camel-builder's run with its answer (which may send more), until all ended.
   const briefs: any[] = [];
-  const tracking = SHARED && (await db.query("select to_regclass('manager_briefs') as t")).rows[0].t;
+  const tracking = (await db.query("select to_regclass('manager_briefs') as t")).rows[0].t;
   const briefRuns = [clientId];
   const seen = new Set<string>();
   for (let index = 0; tracking && index < briefRuns.length && !timedOut; index++) {

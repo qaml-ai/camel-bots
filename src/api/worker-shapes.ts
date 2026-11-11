@@ -5,7 +5,7 @@
  */
 
 /** camel-builder's guide's sections a worker needs too: how a draft is worked on, and what a bot is. */
-export const WORKER_SECTIONS = ["How you work", "Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
+export const WORKER_SECTIONS = ["Tokens and other people's text", "The bot module", "ctx", "Agents: conversations with tools"];
 
 /** `names`' sections of a markdown guide (`## name` to the next `## `), in its order; a missing one is an error. */
 export function guideSections(markdown: string, names: readonly string[]): string {
