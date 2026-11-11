@@ -224,7 +224,7 @@ test("/camel add all_channels: Manage Server only, says what it reads; /camel re
     };
     assert.equal(await run("add", MANAGE_CHANNELS), "You need Manage Server to add a bot to every channel.");
     assert.deepEqual(calls, []);
-    assert.match(await run("add", MANAGE_GUILD), /^mod hears every channel in this server now, new ones too: it reads every message it can see, and any AI it uses on them counts toward its daily AI budget/);
+    assert.match(await run("add", MANAGE_GUILD), /^mod hears every channel in this server now, new ones too: it reads every message it can see, and its AI uses its owner’s shared free AI, then their credits/);
     assert.deepEqual(calls, [`add mod1 ${GUILD} all`]);
     // Manage Channels can't undo it here (it can't leave one channel alone).
     assert.match(await run("remove", MANAGE_CHANNELS), /hears every channel in this server, so it can't leave this one alone/);

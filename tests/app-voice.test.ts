@@ -369,7 +369,7 @@ test("a bot joins voice with a realtime brain, gets transcripts, follows Discord
   // camelRun refuses it for credit (the bot's free day used, and no credits): the bot hears why. From then, its joins are
   // refused at once in the same words, without joining Discord or asking camelRun, until its owner's credit changes.
   camelRun.state.refuse = { status: 402, code: "END_USER_CREDIT", error: "This end user is out of credit: the free $1.00 for \"bot:listener\" today is used up, and their balance is $0.00" };
-  const creditUsed = "no: This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
+  const creditUsed = "no: This bot's owner has used today's AI budget for their bots and has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
   assert.equal(await w.join("listener", VOICE, "vsess-5"), creditUsed);
   await lastVoiceOp(w, { guild_id: GUILD, channel_id: null, self_mute: true, self_deaf: false });
   const [creates, ops] = [camelRun.calls.filter(call => call.method === "POST" && call.path === "/v1/voice/sessions").length, w.voiceOps().length];

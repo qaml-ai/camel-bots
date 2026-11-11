@@ -56,8 +56,8 @@ import { gatewayNodes, registerGateway } from "./gateway-nodes.ts";
 import { CamelRun, CamelRunError, type CamelRunConfig, type CamelRunRecording, type VoiceSessionInput, type VoiceTrack } from "./camelrun.ts";
 import { BUILDER_BUCKET, botCreditNow, creditRefused, noteCreditRefusal } from "./credits.ts";
 
-/** A voice call camelRun refused for its end user's credit: the bot's free day used, and no credits behind it. */
-const LISTEN_CREDIT_USED = "This bot has used today's free AI budget, and its owner has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
+/** A voice call camelRun refused for its end user's credit: the owner's bots pool used, and no credits behind it. */
+const LISTEN_CREDIT_USED = "This bot's owner has used today's AI budget for their bots and has no credits left. Listening comes back at midnight UTC, or as soon as they buy credits.";
 import type { VoiceAgent } from "./agents.ts";
 import { INTERNAL_SECRET_HEADER } from "./dispatcher.ts";
 import { addressNames, names, recordOptions, RECORDING, transcriptionPrompt, type VoiceJoinOptions } from "./voice-options.ts";
@@ -655,7 +655,7 @@ export class VoiceCalls {
         status === 404 ? "Saying and playing in voice aren't available yet, or the call just ended"
           : status === 409 ? "The bot's voice call just ended: ctx.voice.join again"
           : status === 503 ? "The bot's voice call is moving between camel's servers; try again in a moment"
-          : status === 402 ? creditRefused(error) ? "This bot has used today's free AI budget, and its owner has no credits left. It can speak again at midnight UTC, or as soon as they buy credits." : "The AI service has reached its limit; try again later"
+          : status === 402 ? creditRefused(error) ? "This bot's owner has used today's AI budget for their bots and has no credits left. It can speak again at midnight UTC, or as soon as they buy credits." : "The AI service has reached its limit; try again later"
           // Its own words: the queue is full, the file too big, the format or URL not one it plays.
           : status === 400 || status === 413 || status === 415 || status === 422 || status === 429 ? message || `camelRun answered ${status}${code ? ` (${code})` : ""}`
           : "camel couldn't reach the bot's voice call; try again");

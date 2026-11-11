@@ -477,9 +477,9 @@ test("ai: a stop or refusal says which: the bot's daily budget (camelRun's end-u
     // Cut at the line by the end user's credit, or refused for it (402 END_USER_CREDIT): the bot's daily budget.
     const cut = stopped(0.4);
     replies.push({ ...cut, body: { ...cut.body as object, error: { code: "end_user_credit", message: "This end user has used today's allowance" } } });
-    await assert.rejects(ai.run("d", { prompt: "hi" }), /^HostError: This bot has used today's AI budget; it resets at midnight UTC$/);
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /^HostError: This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.$/);
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:d", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.run("d", { prompt: "hi" }), /used today's AI budget/);
+    await assert.rejects(ai.run("d", { prompt: "hi" }), /This bot's owner has used today's AI budget/);
     // A spend limit (a run has none of its own): the service's.
     replies.push(stopped(1));
     await assert.rejects(ai.run("s", { prompt: "hi" }), (e: Error) => /AI service's spending limit/.test(e.message) && !/today/.test(e.message));
@@ -707,7 +707,7 @@ test("ai: transcription through camelRun (ctx.transcribe, and audio in ctx.ai), 
 
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.transcribe("b", { url }), /used today's AI budget/);
+    await assert.rejects(ai.transcribe("b", { url }), /This bot's owner has used today's AI budget/);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -753,7 +753,7 @@ test("ai: images through camelRun (ctx.images.generate), billed to the bot's day
 
     // The day's budget is camelRun's: its refusal (402 END_USER_CREDIT) in the bot's words.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.image("b", { prompt: "x" }), /used today's AI budget/);
+    await assert.rejects(ai.image("b", { prompt: "x" }), /This bot's owner has used today's AI budget/);
   } finally { console.error = errors; server.close(); }
 });
 
@@ -877,7 +877,7 @@ test("ai: images in ctx.ai reach camelRun as the run's files, billed as its run;
     await assert.rejects(ai.run("b", { prompt: "x" }), /^HostError: The AI request failed; try again$/);
     // A used-up day (camelRun's end-user credit refusing it) refuses images as any request.
     replies.push({ status: 402, body: { error: "This end user has used today's allowance for bot:b", code: "END_USER_CREDIT" } });
-    await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /used today's AI budget/);
+    await assert.rejects(ai.run("b", { prompt: "x", images: [png] }), /This bot's owner has used today's AI budget/);
     assert.equal(calls.length, asked + 3);
   } finally { console.error = errors; server.close(); }
 });

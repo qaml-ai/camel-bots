@@ -245,7 +245,7 @@ test("Credits and usage in the account menu opens Settings' credits section", as
   // Today's free AI and what they hold, in place of the old "Credits: 1,240" line.
   await expect(menu.getByRole("group", { name: "Free AI today" })).toContainText("camel-builder");
   await expect(menu.getByText("1,240", { exact: true })).toBeVisible();
-  await expect(menu).toContainText("Shared by all your bots. Used only after a bot's free AI runs out.");
+  await expect(menu).toContainText("Shared by camel-builder and your bots. Used only after their free AI runs out.");
   await expect(menu.getByRole("menuitem")).toHaveText(["Buy credits", "Credits and usage", "Get free credits", "Settings", "Team dashboard", "Sign out"]);
   await menu.getByRole("menuitem", { name: "Credits and usage", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/credits$/);
@@ -253,15 +253,17 @@ test("Credits and usage in the account menu opens Settings' credits section", as
   await expect(sidebar(page).getByRole("link", { name: "Credits and usage", exact: true })).toHaveAttribute("aria-current", "page");
 });
 
-test("Credits and usage: one pool open at a time, the one on credits first, and the low-credits DM switch", async ({ page }) => {
-  await page.goto("/settings/credits?mock=seeded&fast&mockCredits=1590&mockUsage=busy");
-  const rows = settings(page).getByRole("region", { name: "Free AI today" }).getByRole("button");
-  await expect(rows.first()).toHaveAttribute("aria-expanded", "true");
-  await expect(rows.first()).toContainText("0 of 175 left. 42 from your credits.");
-  await expect(settings(page)).toContainText("217 in all. The first 175 were free. Then 42 came from your credits.");
-  await rows.nth(1).click();
-  await expect(rows.nth(1)).toHaveAttribute("aria-expanded", "true");
-  await expect(rows.first()).toHaveAttribute("aria-expanded", "false");
+test("Credits and usage: Your bots opens to each bot's use, plus the low-credits DM switch", async ({ page }) => {
+  await page.goto("/settings/credits?mock=pool&fast&mockUsage=moment3");
+  const today = settings(page).getByRole("region", { name: "AI today", exact: true });
+  const bots = today.getByRole("button", { name: /Your bots/ });
+  const builder = today.getByRole("button", { name: /camel-builder/ });
+  await expect(bots).toHaveAttribute("aria-expanded", "true");
+  await expect(bots).toContainText("0 of 45 left.");
+  await expect(today).toContainText("39 free, then 52 from your credits.");
+  await builder.click();
+  await expect(builder).toHaveAttribute("aria-expanded", "true");
+  await expect(bots).toHaveAttribute("aria-expanded", "false");
   // The same setting as Notifications' Credits running low: off until turned on.
   const dm = settings(page).getByRole("switch", { name: "DM me when my credits run low" });
   await expect(dm).not.toBeChecked();
@@ -273,7 +275,7 @@ test("Credits and usage: one pool open at a time, the one on credits first, and 
 
 test("Buy credits in Credits and usage opens the paywall inside Settings", async ({ page }) => {
   await page.goto("/settings/credits?mock=seeded&fast&mockCredits=1240");
-  const buy = settings(page).getByRole("button", { name: "Buy credits", exact: true });
+  const buy = settings(page).getByRole("button", { name: "Buy credits", exact: true }).first();
   await buy.click();
   const paywall = page.getByRole("dialog", { name: "Get more AI" });
   await expect(paywall).toBeVisible();
@@ -316,7 +318,7 @@ test("Settings and each section have no horizontal scroll", async ({ page }) => 
   for (const name of ["Credits and usage", "Notifications", "Language", "My account"]) {
     await sidebar(page).getByRole("link", { name, exact: true }).click();
     await expect(title(page, name)).toBeVisible();
-    if (name === "Credits and usage") await expect(settings(page).getByRole("button", { name: "Buy credits" })).toBeVisible();
+    if (name === "Credits and usage") await expect(settings(page).getByRole("button", { name: "Buy credits" }).first()).toBeVisible();
     await noSideScroll(page);
   }
 });

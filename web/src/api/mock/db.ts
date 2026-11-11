@@ -443,6 +443,18 @@ export function seedState(scenario: string | null): MockState {
   if (scenario) seedInstalls({});
   if (scenario === "empty" || scenario === "new") return { signedIn: scenario === "empty", bots: [], installed: [], seq: 1, apps: [] };
   const state = seeded(now);
+  if (scenario === "pool") {
+    const colors = ["#7b61d9", "#c2571a", "#2d7d46", "#2a7f86", "#a13a6e"];
+    state.bots = [
+      ["mochi", "🎲", "dice"], ["quizzy", "🧠", "trivia"], ["welcomer", "👋", "welcome"], ["pebble", "🪨", "dice"], ["remindy", "⏰", "welcome"],
+    ].map(([name, emoji, kind], i) => seedBot(`bot_${name}`, name!, emoji!, "", kind as Kind, 1, now, {
+      status: i === 4 ? "draft" : "live", avatarColor: colors[i],
+      ...(i < 4 ? { releasedVersion: 1, bindings: [{ guildId: GUILDS[1].id, guildName: GUILDS[1].name, channelId: "920000000000000002", channelName: "dice-tower" }] } : {}),
+    }));
+    state.installed = [GUILDS[1].id];
+    return state;
+  }
+
   const add = ({ bot, app }: { bot: MockBot; app: MockApp }) => {
     state.bots.push(bot);
     state.apps.push(app);

@@ -1,13 +1,13 @@
 /**
  * camelRun's end-user credits (camelRun's docs/guides/end-user-credits.md), on for everyone. camelRun keeps each
- * person's daily allowance per bucket, holds credit before every model call, and refuses work (402 END_USER_CREDIT) or
- * stops a run (code end_user_credit) at the line: the bots' daily budgets and camel-builder's are camelRun's, and
+ * person's daily allowance per bucket or shared pool, holds credit before every model call, and refuses work (402 END_USER_CREDIT) or
+ * stops a run (code end_user_credit) at the line: the shared bots pool and camel-builder's allowance are camelRun's, and
  * camel-bots keeps no budget of its own (bot_ai_spend and builder_preview_spend are only the dashboard's records).
  *
  * A person is the end user: the subject of their agents and calls. Each bot's AI (ctx.ai, its agents, transcription,
  * images) spends from its own bucket, `bot:<id>`; camel-builder's turns, its workers, its drawings and its previews' AI
  * from `builder`. src/shared/free-tier.ts sets the free amounts: 60 credits per builder (100 on the first two
- * UTC days), 45 per bot, and 5 times the base for creators; the
+ * UTC days), 45 shared by all of a person's bots, and 5 times the base for creators; the
  * separate `decide:*` allowance is DECIDE_DAILY_USD ($0.25 by default), then decisions use the normal bot wallet; the
  * triage agent's its own cap, and nothing for any other bucket, so work sent with the wrong bucket is refused rather
  * than free.
@@ -100,7 +100,7 @@ export interface CreditsOptions {
   camelRun: CamelRunConfig;
   /** Each person's camel-builder allowance per UTC day (src/shared/free-tier.ts). */
   builderDailyUsd: number;
-  /** Each bot's AI allowance per UTC day (src/shared/free-tier.ts), but for owners the team gave their own (users.ai_daily_usd). */
+  /** Each person's shared bots' AI allowance per UTC day (src/shared/free-tier.ts), but for owners the team gave their own (users.ai_daily_usd). */
   botDailyUsd: number;
   /** Each bot's ctx.decide allowance per UTC day (DECIDE_DAILY_USD), independent of owner overrides. Default $0.25. */
   decideDailyUsd?: number;
@@ -108,7 +108,7 @@ export interface CreditsOptions {
   triageDailyUsd: number;
   /** Paid credits are on (CREDIT_SKUS set): configure sends their markup and limits too. */
   paid?: boolean;
-  /** Leave creator overrides alone outside the rollout, including at startup. */
+  /** Leave creator overrides alone outside the rollout after migrating their shared-pool shape once. */
   creatorCovered?: (owner: string) => boolean;
 }
 
@@ -137,8 +137,13 @@ export class EndUserCredits {
 
   /** The tenant's allowances, by bucket: today's free amounts, and none for any other bucket. */
   allowances(): Record<string, number> {
-    const { builderDailyUsd, botDailyUsd, decideDailyUsd = 0.25, triageDailyUsd } = this.options;
-    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "bot:*": microUsd(botDailyUsd), "decide:*": microUsd(decideDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), [HEAL_BUCKET]: microUsd(HEAL_LIMITS.dailyUsd), "*": 0 };
+    const { builderDailyUsd, decideDailyUsd = 0.25, triageDailyUsd } = this.options;
+    return { [BUILDER_BUCKET]: microUsd(builderDailyUsd), "decide:*": microUsd(decideDailyUsd), [TRIAGE_BUCKET]: microUsd(triageDailyUsd), [HEAL_BUCKET]: microUsd(HEAL_LIMITS.dailyUsd), "*": 0 };
+  }
+
+  /** One daily free AI pool per owner, restricted to bots: never match builder or decisions. */
+  sharedAllowances(): Record<string, number> {
+    return { "bot:*": microUsd(this.options.botDailyUsd) };
   }
 
   /**
@@ -159,16 +164,16 @@ export class EndUserCredits {
   async configure(paid = this.options.paid === true): Promise<{ paused: boolean }> {
     const settings = await this.endUsers.settings();
     const paused = !settings.enabled && settings.updatedAt !== null;
-    await this.endUsers.configure({ ...(paused ? {} : { enabled: true }), allowances: this.allowances(), ...(paid ? this.paidSettings() : {}) });
-    const { rows } = await this.options.db.query("select id, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id");
+    await this.camelRun.endUserSettings({ ...(paused ? {} : { enabled: true }), allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), ...(paid ? this.paidSettings() : {}) });
+    const { rows } = await this.options.db.query("select id, (select pool_version from credit_allowances a where a.user_id=users.id) as pool_version, exists(select 1 from creators c where c.user_id=users.id) as creator from users where ai_daily_usd is not null or exists(select 1 from creators c where c.user_id=users.id and c.limits_on) order by id");
     for (const row of rows) {
-      if (row.creator && this.options.creatorCovered?.(row.id) === false) continue;
+      if (row.pool_version === 1 && row.creator && this.options.creatorCovered?.(row.id) === false) continue;
       await this.applyAllowances(row.id);
     }
     // The tenant's allowances may have changed: bots marked out of credit try again.
     await creditResumed(this.options.db, "*");
     if (paused) console.error(JSON.stringify({ type: "end_user_credits_paused", reason: "the tenant's metering is off (PUT /v1/end-user-settings): no daily budgets hold" }));
-    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
+    console.log(JSON.stringify({ type: "end_user_credits_configured", allowances: this.allowances(), sharedAllowances: this.sharedAllowances(), own: rows.length, paused, ...(paid ? { paid: this.paidSettings() } : {}) }));
     return { paused };
   }
 
@@ -192,9 +197,9 @@ export class EndUserCredits {
         if (!row) return;
         await this.camelRun.endUserAllowances(owner, {
           [BUILDER_BUCKET]: Number(row.builder) !== builderDailyUsd ? microUsd(Number(row.builder)) : null,
-          "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null,
-        });
-        await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false where user_id=$1`,
+          "bot:*": null,
+        }, { "bot:*": Number(row.bot) !== botDailyUsd ? microUsd(Number(row.bot)) : null });
+        await sql.query(`update credit_allowances set builder=$2, bot=$3, applied_at=$4, dirty=false, pool_version=1 where user_id=$1`,
           [owner, microUsd(Number(row.builder)), microUsd(Number(row.bot)), now]);
         await sql.query("update creators set limits_on=$2, limits_dirty=false where user_id=$1", [owner, row.active]);
       });

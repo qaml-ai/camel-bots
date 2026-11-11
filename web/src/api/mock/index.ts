@@ -8,7 +8,7 @@ import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockCredits } from "./credits";
-import { mockCreditsToday } from "./usage";
+import { mockBuilderBudget, mockCreditsToday } from "./usage";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -1180,7 +1180,7 @@ export const mockApi: Api = {
   async builderBudget() {
     await latency();
     const fraction = new URLSearchParams(window.location.search).get("mockBudget");
-    return fraction === null ? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: Number(fraction) || 0, previewsUsd: 0 };
+    return fraction === null ? mockBuilderBudget(window.location.search) ?? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: (Number(fraction) || 0) * FREE_TIER.builderDailyUsd, previewsUsd: 0 };
   },
   async stopWorker() {
     await latency();

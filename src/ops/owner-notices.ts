@@ -288,29 +288,6 @@ export const PERMISSION_LIMITS = Object.freeze({
   notAddedWindowMin: 24 * 60,
 });
 
-/**
- * When a bot used its free AI today (deliverFreeAi): its spend reached `usedShare` of the free amount (camelRun cuts a
- * run at the line, billing what it held, so the record reaches the amount give or take rounding); or, past
- * `refusedShare` of it, camelRun refused or stopped its AI for the day (REFUSED_TODAY_SQL). camelRun holds a call's
- * input and some of its answer before making it, so a bot can be refused well short of the line (a long prompt, a
- * voice call); below `refusedShare` the records aren't looked at, to keep the round cheap.
- */
-export const FREE_AI_LIMITS = Object.freeze({ usedShare: 0.99, refusedShare: 0.5 });
-
-/** Today since midnight UTC, as a timestamptz. */
-const TODAY_UTC = "((now() at time zone 'utc')::date at time zone 'utc')";
-/**
- * SQL for whether bot `s.bot` was refused AI for its day today, as our records say: a voice call camelRun ended for
- * the budget (voice_sessions_ended), an agent turn that ended on the day's budget (its own turn budget aside; a
- * preview's spends camel-builder's), or an event that failed with the day's words (src/app/ai.ts, src/app/agents.ts
- * `dailyLimit`).
- */
-const REFUSED_TODAY_SQL = `(
-  exists (select 1 from voice_sessions_ended v where v.bot = s.bot and v.reason = 'budget' and v.ended_at >= ${TODAY_UTC})
-  or exists (select 1 from bot_agent_turns t where t.bot = s.bot and t.state <> 'running' and t.preview is null and t.ended_at >= ${TODAY_UTC}
-    and (t.outcome->'error'->>'message' like 'This bot has used today''s AI budget%' or (t.outcome->>'stopped' = 'budget' and t.cost_usd < t.budget_usd * 0.99)))
-  or exists (select 1 from bot_events e where e.bot = s.bot and not e.ok and e.at >= ${TODAY_UTC} and e.error like '%used today''s AI budget%'))`;
-
 /** One channel a bot's sends were refused in: its name and server's when known, and what it lacks there when known. */
 export interface RefusedChannel {
   id: string;
@@ -426,28 +403,28 @@ export function droppedAlarmsNotice(problem: { bot: string; botName: string; nam
   return problemNotice(subject, words, problem.botName, new URL(`/bots/${problem.bot}`, publicUrl).toString(), "Open bot", publicUrl);
 }
 
-/** permission_notices' kind for a bot that used its free AI today (deliverFreeAi): one a bot a UTC day, its incident. */
+/** One free-AI notice per owner and UTC day, claimed under the owner's lock. */
 export const FREE_AI_USED = "free_ai_used";
 
-/** What a bot's free AI used today means, in the owner's words (freeAiNotice; docs/paid-credits.md). */
-export const freeAiWords = (botName: string) =>
-  `@${botName} used today's free AI. It comes back at midnight UTC. Credits keep it going. They're always used after the free AI, by all your bots and camel-builder.`;
+export const freeAiWords = (credits: number, time: string) =>
+  credits > 0 ? "They're on your credits now."
+    : `AI replies are off until it comes back in ${time}, or until you buy credits.`;
 
-/**
- * What the owner of a bot that used its free AI today is told while paid credits are on: the email links to the store
- * (Buy credits); the DM says the same without the link, under Discord's buy buttons (`dm`, with buyRow).
- */
-export function freeAiNotice(bot: { id: string; name: string }, store: string, publicUrl: string, referrals = false): Notice & { dm: string; plainDm: string } {
-  const words = freeAiWords(bot.name);
-  // In a DM only: /camel invite is Discord's. It goes before the line about stopping these messages.
+export function freeAiNotice(credits: number, store: string, publicUrl: string, referrals = false, now = Date.now()): Notice & { dm: string; plainDm: string } {
+  const minutes = Math.max(1, Math.ceil((86_400_000 - now % 86_400_000) / 60_000));
+  const time = minutes >= 60 ? `${Math.ceil(minutes / 60)}h` : `${minutes}m`;
+  const title = "Your bots used today's free AI.";
+  const words = freeAiWords(credits, time);
   const invite = referrals ? `\n\n${REFERRAL_COPY.dayUsed}` : "";
   const stop = `To stop these messages, open ${publicUrl}, click your avatar, and turn off "${OPT_OUT}".`;
-  // Where they see their credits and what used them (the web app's Credits page).
   const ledger = `Your credits and what used them: ${creditsPageUrl(publicUrl)}`;
+  const first = `**${title}**\n${words}`;
   return {
-    ...problemNotice(`@${bot.name} used today's free AI`, words, bot.name, store, "Buy credits", publicUrl),
-    dm: `${escapeMarkdown(words)}${invite}\n\n${ledger}\n\n${stop}`,
-    plainDm: `${escapeMarkdown(words)}${invite}\n\nBuy credits: ${store}\n${ledger}\n\n${stop}`,
+    subject: title,
+    text: `${first}\n\nBuy credits: ${store}\n${ledger}\n\n${stop}`,
+    html: userEmail({ title, preheader: words, publicUrl, body: [heading(title), paragraph(words), button(store, "Buy credits")], footer: noticeFooter("your bots", publicUrl) }),
+    dm: `${first}${invite}\n\n${ledger}\n\n${stop}`,
+    plainDm: `${first}${invite}\n\nBuy credits: ${store}\n${ledger}\n\n${stop}`,
   };
 }
 
@@ -881,7 +858,7 @@ export interface OwnerNoticesOptions {
   /** The same cached forecast the rail and menu read. */
   creditLedger?: Pick<CreditLedger, "today" | "latestGrantAt">;
   referrals?: boolean;
-  /** Each bot's free AI a UTC day in USD (src/shared/free-tier.ts), but for owners the team gave their own (users.ai_daily_usd). 45 credits unless given. */
+  /** Each owner's shared bots' free AI a UTC day in USD (src/shared/free-tier.ts), but for owners the team gave their own (users.ai_daily_usd). 45 credits unless given. */
   botDailyUsd?: number;
 }
 
@@ -1263,13 +1240,7 @@ export class OwnerNotices {
     return sent;
   }
 
-  /**
-   * While paid credits are on: tell the owner of each bot that used its free AI today (dueFreeAi), at most once a bot a
-   * UTC day (permission_notices, kind free_ai_used, the day its incident), as the problem notices go: claimed first, a DM
-   * with Discord's buy buttons and an email with the store's link, one try each. An owner who holds credits isn't told
-   * (their bots go on with them): a `skipped` row records it for the day. One whose credits can't be read waits for a
-   * later round. How many went.
-   */
+  /** Tell each owner once their bots exhaust the shared pool; keep the existing quiet periods and channels. */
   async deliverFreeAi(): Promise<number> {
     let sent = 0;
     for (const due of await this.dueFreeAi()) if (due.credits !== null) sent += await this.tellAboutBot(due, FREE_AI_USED);
@@ -1331,41 +1302,33 @@ export class OwnerNotices {
     return sent;
   }
 
-  /**
-   * The free-AI notices due now, while paid credits are on: bots whose AI spend today (bot_ai_spend less decide_usd:
-   * what camelRun billed from the bot's bucket) reached the day's free amount (users.ai_daily_usd, else
-   * botDailyUsd), or that camelRun refused AI for the day short of it (FREE_AI_LIMITS), not told of today. camelRun
-   * refuses or cuts the bot's AI there unless its owner holds credits, so it's the day used, wherever it showed (a
-   * ctx.ai error, an agent's turn, a voice call ending). An owner told anything in the quiet hours, or just told of an
-   * app or placement, waits. Each owner's wallet is read once (`credits`; null: it couldn't be read), and holding
-   * credits marks the notice `skip`.
-   */
+  /** Sum today's bots' raw AI, excluding decisions, against the owner's effective pool. */
   private async dueFreeAi(): Promise<Array<BotNoticeDue & { credits: number | null }>> {
     const { db, publicUrl, paidCredits } = this.options;
     if (!paidCredits) return [];
     const { rows } = await db.query(`
-      select s.bot, b.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
-      from bot_ai_spend s join app_bots b using (bot) join discord_bots d using (bot) join users u on u.id = b.owner
-      where s.day = (now() at time zone 'utc')::date and ${dailyAllowanceSql("u", "$1")} > 0
-        and (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $2 or (s.usd - s.decide_usd >= ${dailyAllowanceSql("u", "$1")} * $4 and ${REFUSED_TODAY_SQL}))
-        and not exists (select 1 from permission_notices n where n.bot = s.bot and n.kind = $3 and n.incident = to_char(s.day, 'YYYY-MM-DD'))
-      order by s.bot`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_LIMITS.usedShare, FREE_AI_USED, FREE_AI_LIMITS.refusedShare]);
-    const wallets = new Map<string, Promise<number | null>>();
+      with spent as (
+        select b.owner, min(s.bot) as bot, s.day, sum(s.usd - s.decide_usd) as usd
+        from bot_ai_spend s join app_bots b using(bot)
+        where s.day = (now() at time zone 'utc')::date group by b.owner, s.day
+      ) select s.bot, s.owner, d.name as bot_name, to_char(s.day, 'YYYY-MM-DD') as day
+      from spent s join users u on u.id=s.owner join discord_bots d on d.bot=s.bot
+      where ${dailyAllowanceSql("u", "$1")} > 0
+        and round(s.usd * 1000000) >= round((${dailyAllowanceSql("u", "$1")}) * 1000000)
+        and not exists (select 1 from permission_notices n where n.user_id=s.owner and n.kind=$2 and n.incident=to_char(s.day, 'YYYY-MM-DD'))
+      order by s.owner`, [this.options.botDailyUsd ?? FREE_TIER.botDailyUsd, FREE_AI_USED]);
     const due = [];
     for (const row of rows) {
       if ((await db.query(RECENT_OTHER_NOTICE, [row.owner, PERMISSION_LIMITS.quietHours])).rowCount || (await this.toldOf(row.bot, FREE_AI_USED, true)).lately) continue;
-      if (!wallets.has(row.owner)) {
-        wallets.set(row.owner, paidCredits.wallet(row.owner).then(wallet => wallet.credits, error => {
-          console.error(JSON.stringify({ type: "owner_notice_wallet_failed", user: row.owner, error: clip(error, 200) }));
-          return null;
-        }));
-      }
-      const credits = await wallets.get(row.owner)!;
-      const notice = freeAiNotice({ id: row.bot, name: row.bot_name }, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals);
+      const credits = await paidCredits.wallet(row.owner).then(wallet => wallet.credits, error => {
+        console.error(JSON.stringify({ type: "owner_notice_wallet_failed", user: row.owner, error: clip(error, 200) }));
+        return null;
+      });
+      const notice = freeAiNotice(credits ?? 0, storeUrl(paidCredits.applicationId), publicUrl, this.options.referrals);
       due.push({
         bot: row.bot as string, botName: row.bot_name as string, owner: row.owner as string, ...(await this.ownerOf(row.owner)),
         firstAt: new Date(`${row.day}T00:00:00Z`), channels: [], permission: null, incident: row.day as string, credits,
-        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm }, ...(credits ? { skip: "holds credits" } : {}),
+        notice, dm: { text: notice.dm, components: [buyRow(paidCredits.skus)], plain: notice.plainDm },
       });
     }
     return due;
@@ -1473,6 +1436,8 @@ export class OwnerNotices {
       const { rows: [user] } = await sql.query("select id, notify_offline from users where id = $1 for update", [owner]);
       if (!user) return [];
       due.optedOut = user.notify_offline === false;
+      if (kind === FREE_AI_USED && (await sql.query("select 1 from permission_notices where user_id=$1 and kind=$2 and incident=$3 limit 1", [owner, kind, due.incident])).rowCount) return [];
+
       if ((kind === "schedule_paused" || kind === "not_added" || kind === "alarm_dropped" || kind === FREE_AI_USED || kind === "template_update") && (await sql.query(RECENT_OTHER_NOTICE, [owner, PERMISSION_LIMITS.quietHours])).rowCount) return [];
       if (kind === "schedule_paused" && !(await sql.query("select 1 from bot_schedule_pauses where bot = $1 and name = $2 and date_trunc('milliseconds', paused_at) = $3 and resumed_at is null", [bot, due.schedule, due.firstAt])).rowCount) return [];
       // Free-AI and template-update notices wait on any notice; neither holds up a problem notice.

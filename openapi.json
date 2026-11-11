@@ -10650,7 +10650,7 @@
                 "enum": [
                   true
                 ],
-                "description": "Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on counts toward its daily AI budget"
+                "description": "Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on uses its owner’s shared free AI, then their credits"
               }
             },
             "required": [
@@ -13616,6 +13616,78 @@
               ]
             }
           },
+          "botsPool": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "freeCredits": {
+                "type": "number"
+              },
+              "usedCredits": {
+                "type": "number"
+              },
+              "leftCredits": {
+                "type": "number"
+              },
+              "heldCredits": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "freeCredits",
+              "usedCredits",
+              "leftCredits",
+              "heldCredits"
+            ]
+          },
+          "bots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "bot": {
+                  "type": "string"
+                },
+                "freeCredits": {
+                  "type": "number"
+                },
+                "paidCredits": {
+                  "type": "number"
+                },
+                "usesAi": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "bot",
+                "freeCredits",
+                "paidCredits",
+                "usesAi"
+              ]
+            }
+          },
+          "botsForecast": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "poolRunsOutAt": {
+                "nullable": true,
+                "type": "string"
+              },
+              "repliesStopAt": {
+                "nullable": true,
+                "type": "string"
+              },
+              "lastsUntilReset": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "poolRunsOutAt",
+              "repliesStopAt",
+              "lastsUntilReset"
+            ]
+          },
           "pace": {
             "nullable": true,
             "type": "number"
@@ -13650,6 +13722,9 @@
           "resetsAt",
           "balance",
           "pools",
+          "botsPool",
+          "bots",
+          "botsForecast",
           "pace",
           "forecast",
           "low"

@@ -57,9 +57,9 @@ test("ctx.ai's counts: answers and failures of ours counted; a budget used or th
     await assert.rejects(ai.run(BOTS[1], { prompt: "", images: [{ url: "https://x.example/a.png" }] }), /images\[0\]/);
     // Its day used: camelRun's end-user credit refuses it.
     const { subject, bucket } = await botCredit(db, BOTS[2]);
-    Object.assign(camelRun.credits.settings, { enabled: true, allowances: { "bot:*": 1_000_000 } });
+    Object.assign(camelRun.credits.settings, { enabled: true, sharedAllowances: { "bot:*": 1_000_000 } });
     camelRun.endUser(subject).spent[bucket] = 1_000_000;
-    await assert.rejects(ai.run(BOTS[2], { prompt: "hi" }), /used today's AI budget/);
+    await assert.rejects(ai.run(BOTS[2], { prompt: "hi" }), /This bot's owner has used today's AI budget/);
   } finally { console.error = errors; camelRun.credits.settings.enabled = false; }
   const taken = stats.take();
   assert.deepEqual(taken, { ok: 1, failed: 1, bots: [BOTS[1]], kinds: { refused_500: 1 } });

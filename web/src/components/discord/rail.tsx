@@ -1,5 +1,7 @@
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { settingsLink } from "@/pages/settings/settings-page";
 import { Link, useMatchRoute } from "@tanstack/react-router";
-import { CircleHelp, Gift, Plus, RotateCw } from "lucide-react";
+import { CircleHelp, Gift, Plus, RotateCw, Zap, ZapOff } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type FocusEvent, type ReactElement, type ReactNode } from "react";
 import { openPaywall, usePaywall } from "@/lib/paywall";
 
@@ -8,12 +10,12 @@ import { useAppGuilds, useBots, useCreditsToday } from "@/api/queries";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { railBot, type RailBot } from "@/lib/rail";
 import type { StatusDot } from "@/lib/status";
-import { botPool, poolUsage, type Usage } from "@/lib/usage";
+import { botsUsage, poolUsage, showUsageRing, type Usage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
-import { UsageCard, useStateName } from "./usage-card";
+import { BotUsageCard, BotsUsageCard, UsageCard, useStateName } from "./usage-card";
 import { ringSize, UsageRing } from "./usage-ring";
 import { useGetHelp } from "./use-get-help";
 import { useI18n } from "@/i18n";
@@ -31,15 +33,15 @@ const icon =
   "grid size-11 place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 group-hover/item:rounded-[14px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 
 /**
- * An icon on its credits or out of them (lib/usage.ts): its picture smaller inside its rings, all of it in the 44px
+ * An icon low on free AI, on credits or out: its picture smaller inside one ring, all of it in the 44px
  * icon's place and at most 3px either side (the gap between icons is 8px), so the column never moves. Its link is the
- * whole ringed shape, so the keyboard's ring goes around the rings, not over them.
+ * whole ringed shape, so the keyboard's ring goes around the ring, not over it.
  */
-const RING = { avatar: 34, gap: 1.5, thickness: 2.5, radius: 11 };
-const ringedIcon = "grid size-[34px] place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 group-hover/item:rounded-[11px]";
+const RING = { avatar: 32, gap: 1.5, thickness: 3, radius: 10 };
+const ringedIcon = "grid size-8 place-items-center overflow-hidden rounded-full bg-muted text-foreground transition-[border-radius,background-color,color] duration-150 group-hover/item:rounded-[11px]";
 const ringedLink = "grid place-items-center rounded-full group-hover/item:rounded-[17px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
-/** The rail shows a ring only on credits or out of them: with free AI left it looks as it always has. */
-const ringed = (usage: Usage | null): usage is Usage => !!usage && usage.state !== "free";
+/** The rail shows a ring at a quarter of free AI or less, on credits, or out. */
+const ringed = showUsageRing;
 const ringBox = (usage: Usage) => {
   const size = ringSize(RING, usage.state);
   return { width: size, height: size, margin: (44 - size) / 2 };
@@ -72,6 +74,7 @@ export function Rail({ me, className }: { me: Me; className?: string }) {
             </button>
           </RailItem>
         ) : null}
+        {bots.data?.length ? <BotsItem bots={bots.data} today={today} /> : null}
         {bots.data?.map((bot) => <BotItem key={bot.id} bot={bot} today={today} active={!!match({ to: "/bots/$botId", params: { botId: bot.id }, ...onPage })} />)}
         <RailItem tip="Make a new bot" active={making}>
           <Link
@@ -136,7 +139,7 @@ function BuilderItem({ today, active }: { today: CreditsToday | undefined; activ
   const usage = poolUsage(today, "builder", Date.now(), locale);
   const link = useRef<HTMLAnchorElement>(null);
   const label = t("camel-builder, make and change your bots");
-  const card = usage ? <UsageCard name="camel-builder" sub="Make and change your bots" usage={usage} builder onBuy={() => openPaywall("menu", link.current)} /> : undefined;
+  const card = usage ? <UsageCard name="camel-builder" sub="Make and change your bots" usage={usage} onBuy={() => openPaywall("menu", link.current)} /> : undefined;
   const colors = active ? "rounded-[14px] bg-white text-black" : "text-white group-hover/item:bg-white group-hover/item:text-black";
   return (
     <RailItem tip="camel-builder" sub="Make and change your bots" active={active} card={card}>
@@ -157,37 +160,45 @@ function BuilderItem({ today, active }: { today: CreditsToday | undefined; activ
   );
 }
 
+function BotsItem({ bots, today }: { bots: readonly Bot[]; today: CreditsToday | undefined }) {
+  const { t, locale } = useI18n();
+  const [sheet, setSheet] = useState(false);
+  const link = useRef<HTMLAnchorElement>(null);
+  const usage = botsUsage(today, Date.now(), locale);
+  const buy = () => { setSheet(false); openPaywall("menu", link.current); };
+  const card = usage && today ? <BotsUsageCard today={today} bots={bots} usage={usage} onBuy={buy} /> : undefined;
+  const color = usage?.state === "out" ? "text-dc-red-soft" : usage?.state === "credits" ? "text-gold" : ringed(usage) ? "text-dc-blurple-text" : "text-dc-text";
+  return <>
+    <RailItem tip={t("Your bots' AI")} active={false} card={sheet ? undefined : card}>
+      <Link ref={link} {...settingsLink("credits")} aria-label={t("Your bots' AI")} data-slot="bots-bolt" className={cn("grid size-11 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-ring", color)}
+        onClick={event => { if (window.matchMedia("(max-width: 767px)").matches && card) { event.preventDefault(); setSheet(true); } }}>
+        {ringed(usage) ? <UsageRing usage={usage} avatar={32} gap={1.5} thickness={3} pill><span className="grid size-8 place-items-center rounded-full bg-muted"><Zap className="size-[18px]" strokeWidth={2.2} /></span></UsageRing>
+          : <span className="grid size-11 place-items-center rounded-full bg-muted"><Zap className="size-[22px]" /></span>}
+      </Link>
+    </RailItem>
+    <Sheet open={sheet} onOpenChange={setSheet}>
+      <SheetContent side="bottom" showCloseButton={false} aria-describedby={undefined} className="max-h-[90dvh] gap-3 overflow-y-auto rounded-t-2xl border-input bg-popover px-4 pt-2 pb-[max(22px,env(safe-area-inset-bottom))]">
+        <span aria-hidden className="mb-0.5 h-1 w-9 flex-none self-center rounded bg-[#4e5058]" />
+        <SheetTitle className="sr-only">{t("Your bots' AI")}</SheetTitle>
+        {usage && today ? <BotsUsageCard today={today} bots={bots} usage={usage} onBuy={buy} sheet onSeeAll={() => setSheet(false)} /> : null}
+      </SheetContent>
+    </Sheet>
+  </>;
+}
+
 function BotItem({ bot: full, today, active }: { bot: Bot; today: CreditsToday | undefined; active: boolean }) {
-  const { locale } = useI18n();
-  const stateName = useStateName();
-  // A live bot on its own app: the servers that app is in (one ask per such bot, shared with its page), so it says
-  // what its page says when the app isn't in one of its servers.
+  const { t } = useI18n();
   const asks = full.app?.status === "ready" && full.status !== "paused" && full.status !== "draft" && full.bindings.length > 0;
   const servers = useAppGuilds(asks ? full.app!.id : null).data?.map((guild) => guild.id);
   const bot: RailBot = railBot(full, servers);
-  const usage = poolUsage(today, botPool(full.id), Date.now(), locale);
-  const link = useRef<HTMLAnchorElement>(null);
-  // Out of credits, the time until the reset takes the status dot's corner when it's green (all is well otherwise);
-  // a yellow dot (it needs you) keeps the corner, and the red ring says the rest.
-  const pill = usage?.state === "out" && bot.dot !== "yellow";
-  const card = usage ? <UsageCard name={bot.name} sub={bot.status} usage={usage} builder={false} onBuy={() => openPaywall("menu", link.current)} /> : undefined;
-  return (
-    <RailItem tip={bot.name} sub={bot.status} active={active} dot={pill ? null : bot.dot} card={card}>
-      {ringed(usage) ? (
-        <Link ref={link} to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={`${bot.label}. ${stateName(usage.state)}`} className={cn(ringedLink, active && "rounded-[17px]")} style={ringBox(usage)}>
-          <UsageRing usage={usage} avatar={RING.avatar} gap={RING.gap} thickness={RING.thickness} radius={RING.radius} shape={active ? "square" : "morph"} pill={pill}>
-            <span className={cn(ringedIcon, active && "rounded-[11px]")}>
-              <BotPicture picture={bot.picture} emoji={bot.emoji} color={bot.color} className="size-full rounded-none bg-transparent text-[34px]" />
-            </span>
-          </UsageRing>
-        </Link>
-      ) : (
-        <Link ref={link} to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={bot.label} className={cn(icon, active && "rounded-[14px]")}>
-          <BotPicture picture={bot.picture} emoji={bot.emoji} color={bot.color} className="size-full rounded-none bg-transparent" />
-        </Link>
-      )}
-    </RailItem>
-  );
+  const usage = botsUsage(today);
+  const out = usage?.state === "out" && full.status !== "draft" && today?.bots.some(row => row.bot === full.id && row.usesAi);
+  const card = today ? <BotUsageCard bot={full} sub={bot.status} today={today} /> : undefined;
+  return <RailItem tip={bot.name} sub={bot.status} active={active} dot={bot.dot} card={card} badge={out}>
+    <Link to="/bots/$botId" params={{ botId: bot.id }} activeOptions={exact} aria-label={out ? `${bot.label}. ${t("Out of credits")}` : bot.label} className={cn(icon, active && "rounded-[14px]")}>
+      <BotPicture picture={bot.picture} emoji={bot.emoji} color={bot.color} className="size-full rounded-none bg-transparent" />
+    </Link>
+  </RailItem>;
 }
 
 // Tooltips show on mouse hover and on keyboard focus, never after a tap: a tap focuses the link too (after the pointer
@@ -201,7 +212,7 @@ export const keyboardOnly = (event: FocusEvent<HTMLElement>) => {
  * `card`: today's usage in place of the tooltip's name and status (UsageCard, which has them at its top); the pointer
  * can move onto it, for its Buy credits.
  */
-function RailItem({ tip, sub, active, dot, card, children }: { tip: string; sub?: string; active: boolean; dot?: StatusDot | null; card?: ReactNode; children: ReactElement }) {
+function RailItem({ tip, sub, active, dot, card, badge, children }: { tip: string; sub?: string; active: boolean; dot?: StatusDot | null; card?: ReactNode; badge?: boolean; children: ReactElement }) {
   return (
     <div data-slot="rail-item" className="group/item relative flex w-[72px] flex-none justify-center">
       <span
@@ -240,6 +251,7 @@ function RailItem({ tip, sub, active, dot, card, children }: { tip: string; sub?
           </TooltipContent>
         )}
       </Tooltip>
+      {badge ? <span data-slot="ai-off-badge" aria-hidden className="pointer-events-none absolute -top-[3px] right-[9px] grid size-[18px] place-items-center rounded-full border-2 border-background bg-[#2b2d31] text-dc-red-soft"><ZapOff className="size-2.5" strokeWidth={2.6} /></span> : null}
       {dot ? (
         <span
           data-slot="status-dot"

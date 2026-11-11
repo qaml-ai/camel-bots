@@ -26,6 +26,7 @@ const SHAPES: Array<[reason: string, error: string, expected: string]> = [
   ["code", "Error: The AI run failed: The model ended its turn without calling final_output, so the run has no output in its schema", "state:ai_output"],
   ["code", "Error: Discord POST POST /channels/1138552250978021447/messages failed: 403 (50013) Missing Permissions", "not_fixable:discord_permissions"],
   ["code", "Error: the bot's Discord app lacks the Manage Roles permission here (in this server, or this channel's permissions deny it).", "not_fixable:discord_permissions"],
+  ["code", "Error: This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.", "not_fixable:ai_budget"],
   ["code", "Error: This bot has used today's AI budget ($1); it resets at midnight UTC", "not_fixable:ai_budget"],
   ["code", "Error: The AI run failed: Response incomplete: content_filter", "not_fixable:content_filter"],
   ["code", "Error: Discord POST /webhooks/1559279737451315220/:token timed out after 10000 ms", "not_fixable:discord_timeout"],

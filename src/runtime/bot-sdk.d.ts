@@ -981,7 +981,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     secrets: Secrets;
     games: Games;
     /**
-     * A language model's answer, billed to the bot's owner within a daily budget. It throws when the model hasn't
+     * A language model's answer, billed to the owner's shared bots pool, then their credits. It throws when the model hasn't
      * answered 5 s before the event's longest time (120 s; a backlogged bot's background event, 30 s), leaving time to catch it and reply.
      * `error.limit` is "day" when today's AI budget is used up (a preview's builder budget too).
      */
@@ -1008,7 +1008,7 @@ export type ConfigOverrides = Record<string, { type: ConfigOption["type"]; value
     /**
      * Typed answers from a decision model, not text: yes/no (`noul`), one of a set of options (`choice`) or a level on
      * a scale (`score`), each with calibrated probabilities. About 0.3 s and a fraction of a cent. Draws on its own
-     * small daily allowance first ($0.25 by default), then the bot's AI budget. Use it to moderate, classify, route,
+     * small daily allowance first ($0.25 by default), then the owner's shared bots pool and credits. Use it to moderate, classify, route,
      * triage or score (spam, toxicity, topic, urgency), acting on thresholds (block above 0.95, flag above 0.8). All of a state's questions go in one call.
      * Throws as ctx.ai does (the budget used, no answer 5 s before the event's time limit, a request it refused).
      * `error.limit` is "day" when today's AI budget is used up. Previews use the builder's daily budget.

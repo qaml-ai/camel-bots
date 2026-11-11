@@ -553,7 +553,7 @@ export const CreateBinding = z.union([
   z.object({ guildId: snowflake, channelId: snowflake }),
   z.object({
     guildId: snowflake,
-    allChannels: z.literal(true).describe("Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on counts toward its daily AI budget"),
+    allChannels: z.literal(true).describe("Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on uses its owner’s shared free AI, then their credits"),
   }),
 ]).meta({ id: "CreateBinding" });
 
@@ -790,6 +790,9 @@ export const Rewards = z.object({
 export const CreditsToday = z.object({
   day: z.string(), resetsAt: z.string(), balance: z.number().int().nullable(),
   pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
+  botsPool: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), heldCredits: z.number() }).nullable(),
+  bots: z.array(z.object({ bot: z.string(), freeCredits: z.number(), paidCredits: z.number(), usesAi: z.boolean() })),
+  botsForecast: z.object({ poolRunsOutAt: z.string().nullable(), repliesStopAt: z.string().nullable(), lastsUntilReset: z.boolean() }).nullable(),
   pace: z.number().nullable(),
   forecast: z.object({ fraction: z.number(), lastsUntilReset: z.boolean(), runsOutAt: z.string().nullable() }).nullable(),
   low: z.boolean(),

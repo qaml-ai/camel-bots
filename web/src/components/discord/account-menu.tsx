@@ -2,7 +2,7 @@ import { useI18n as useMessageTranslation } from "@/i18n";
 import { REFERRAL_COPY as referralCopy } from "@shared/referral-copy";
 import { referralNotice } from "@/lib/referral-notice";
 import { Link } from "@tanstack/react-router";
-import { ChartColumn, Clock, Coins, Gift, LogOut, ReceiptText, Settings } from "lucide-react";
+import { ChartColumn, Clock, Coins, Gift, LogOut, ReceiptText, Settings, Zap } from "lucide-react";
 import { useRef, type ReactNode } from "react";
 import type { Bot, CreditsToday, Me } from "@/api";
 import { useBots, useCreditsToday, useReferrals } from "@/api/queries";
@@ -10,13 +10,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { UserAvatar, useSignOut } from "@/components/user-menu";
 import { openPaywall } from "@/lib/paywall";
 import { creditsLine, planLine } from "@/lib/credits";
-import { faceOf } from "@/lib/rail";
 import { resetsIn } from "@/lib/credit-ledger";
-import { menuPools, usageOf, whole, type Usage, type UsageRow } from "@/lib/usage";
+import { botsUsage, poolUsage, whole, type Usage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { focusSignInNext } from "@/pages/discord/signed-out";
 import { settingsLink } from "@/pages/settings/settings-page";
-import { BotPicture } from "./bot-picture";
 import { CamelMark } from "./camel-mark";
 import { UsageRing } from "./usage-ring";
 
@@ -27,7 +25,7 @@ const initial = "text-[0.42em] font-bold text-white";
 
 /**
  * Your avatar at the bottom of the rail: who you're signed in as; while paid credits are on, today's free AI (camel-
- * builder and the two bots that used the most, each with its ring) and your credits, then Buy credits (the paywall)
+ * builder and the shared bots pool) and your credits, then Buy credits (the paywall)
  * and Credits and usage (Settings' Credits); Get free credits, then Settings (everything else about the account: your
  * email, what camelBot DMs you about, the language), the team's dashboard for the team, and Sign out (POST
  * /auth/logout). It opens beside the rail, from the avatar up.
@@ -44,8 +42,6 @@ export function AccountMenu({ me }: { me: Me }) {
   const usage = credits && today && today.balance !== null && today.pools.some((row) => row.pool === "builder") ? today : null;
   const held = credits && !usage ? creditsLine(credits, locale) : null;
   const plan = credits && !usage ? planLine(credits, locale) : null;
-  // Nothing left and something stopped: Buy credits moves into the credits card.
-  const buyInCard = !!usage && usage.balance === 0 && usage.pools.some((row) => row.leftCredits <= 0);
   const avatar = useRef<HTMLButtonElement>(null);
   const buy = () => openPaywall("menu", avatar.current);
   return (
@@ -74,7 +70,7 @@ export function AccountMenu({ me }: { me: Me }) {
         <DropdownMenuSeparator className="mx-0.5 my-1 bg-input" />
         {credits ? (
           <>
-            {usage ? <UsageBlock today={usage} bots={bots ?? []} buyInCard={buyInCard} onBuy={buy} /> : null}
+            {usage ? <UsageBlock today={usage} bots={bots ?? []} /> : null}
             {held || plan ? (
               <DropdownMenuLabel className="grid py-1.5 pr-2 pl-[34px] font-normal">
                 {held ? <span className="text-dc-strong">{held}</span> : null}
@@ -82,12 +78,10 @@ export function AccountMenu({ me }: { me: Me }) {
               </DropdownMenuLabel>
             ) : null}
             {usage ? <DropdownMenuSeparator className="mx-0.5 mt-1.5 mb-1 bg-input" /> : null}
-            {buyInCard ? null : (
-              <DropdownMenuItem onSelect={buy} className="gap-2.5">
-                <Coins />
-                <T source={"Buy credits"} />
-              </DropdownMenuItem>
-            )}
+            <DropdownMenuItem onSelect={buy} className="gap-2.5">
+              <Coins />
+              <T source={"Buy credits"} />
+            </DropdownMenuItem>
             <DropdownMenuItem asChild className="gap-2.5">
               <Link {...settingsLink("credits")}>
                 <ReceiptText />
@@ -131,25 +125,18 @@ export function AccountMenu({ me }: { me: Me }) {
 }
 
 /**
- * Free AI today (menus-D2): when it resets, up to three tiles (camel-builder, then the two bots that used the most),
- * how the rest are doing, and the credits card. `buyInCard`: none left and something stopped, so Buy credits is in it.
+ * Free AI today: two fixed tiles and the credits card, with Buy credits always in the menu below.
  */
-function UsageBlock({ today, bots, buyInCard, onBuy }: { today: CreditsToday; bots: readonly Bot[]; buyInCard: boolean; onBuy: () => void }) {
+function UsageBlock({ today, bots }: { today: CreditsToday; bots: readonly Bot[] }) {
   const { t, locale } = useI18n();
   const now = Date.now();
-  const { builder, bots: shown, rest, restFree } = menuPools(today, bots);
-  const of = (row: UsageRow | null) => usageOf(row, today, now, locale);
+  const builder = poolUsage(today, "builder", now, locale);
+  const pool = botsUsage(today, now, locale);
   const balance = today.balance ?? 0;
   const n = (value: number) => whole(value, locale);
-  const more =
-    rest === 0 ? null
-    : restFree ? (rest === 1 ? t("+ 1 more bot. It has free AI left.") : rest === 2 ? t("+ 2 more bots. Both have free AI left.") : t("+ {n} more bots. All have free AI left.", { n: n(rest) }))
-    : rest === 1 ? t("+ 1 more bot") : t("+ {n} more bots", { n: n(rest) });
   const line = balance < 0
     ? t("You owe {count} credits from a refund. Your next purchase pays them first.", { count: n(-balance) })
-    : balance > 0 ? t("Shared by all your bots. Used only after a bot's free AI runs out.")
-    : buyInCard ? t("None left. Buy some to keep going now, or wait for the reset.")
-    : t("None left. When a bot's free AI runs out, it stops until the reset.");
+    : balance === 0 ? t("No credits left.") : t("Shared by camel-builder and your bots. Used only after their free AI runs out.");
   return (
     <DropdownMenuGroup aria-label={t("Free AI today")} className="flex flex-col gap-2 px-0.5 pt-1.5 pb-1">
       <div className="flex items-center justify-between gap-2 px-1.5">
@@ -160,34 +147,25 @@ function UsageBlock({ today, bots, buyInCard, onBuy }: { today: CreditsToday; bo
         </span>
       </div>
       <ul className="flex gap-1.5">
-        {builder ? <Tile name="camel-builder" usage={of(builder)} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary text-white"><CamelMark className="size-6" /></span>} /> : null}
-        {shown.map(({ bot, row }) => (
-          <Tile key={bot.id} name={bot.name} usage={of(row)} picture={<BotPicture {...faceOf(bot)} className="size-10 text-[40px]" />} />
-        ))}
+        {builder ? <Tile name="camel-builder" usage={builder} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary text-white"><CamelMark className="size-6" /></span>} /> : null}
+        {bots.length > 0 ? <Tile name={t("Your bots")} usage={pool} picture={<span className="grid size-10 place-items-center rounded-full bg-secondary"><Zap className="size-6" /></span>} /> : null}
       </ul>
-      {more ? <span className="px-1.5 text-xs text-muted-foreground">{more}</span> : null}
-      <div className="mx-0.5 flex flex-col gap-1.5 rounded-lg border border-gold-line bg-gold-soft px-3 py-2.5">
+      <div className={cn("mx-0.5 flex flex-col gap-1.5 rounded-lg border px-3 py-2.5", balance === 0 ? "border-dc-red-soft bg-destructive/10" : "border-gold-line bg-gold-soft")}>
         <div className="flex items-center gap-2">
-          <Coins aria-hidden className="size-5 text-gold" />
-          <span className="text-lg leading-6 font-bold text-dc-strong tabular-nums">{n(balance)}</span>
+          <Coins aria-hidden className={cn("size-5", balance === 0 ? "text-dc-red-soft" : "text-gold")} />
+          <span className={cn("text-lg leading-6 font-bold tabular-nums", balance === 0 ? "text-dc-red-soft" : "text-dc-strong")}>{n(balance)}</span>
           <span className="text-[13px] text-dc-subtle">{t("Your credits")}</span>
         </div>
-        <span className="text-xs leading-[17px] text-dc-subtle">{line}</span>
-        {buyInCard ? (
-          <DropdownMenuItem onSelect={onBuy} className="mt-0.5 h-8 justify-center gap-2 rounded bg-brand font-medium text-white focus:bg-dc-blurple-hover focus:text-white [&_svg:not([class*='text-'])]:text-white">
-            <Coins />
-            {t("Buy credits")}
-          </DropdownMenuItem>
-        ) : null}
+        <span className="min-h-[34px] text-xs leading-[17px] text-dc-subtle">{line}</span>
       </div>
     </DropdownMenuGroup>
   );
 }
 
-/** One pool's tile: its ring (room for both rings kept, so tiles line up), its name, and what's left. */
+/** One pool's tile: its ring (space kept so tiles line up), its name, and what's left. */
 function Tile({ name, usage, picture }: { name: string; usage: Usage | null; picture: ReactNode }) {
   const { t, locale } = useI18n();
-  const text = !usage ? null : usage.state === "free" ? t("{left} left", { left: whole(usage.row.leftCredits, locale) }) : usage.state === "credits" ? t("On your credits") : t("Out of credits");
+  const text = !usage ? null : usage.state === "free" ? t("{left} of {total} left", { left: whole(usage.row.leftCredits, locale), total: whole(usage.row.freeCredits, locale) }) : usage.state === "credits" ? t("On your credits") : t("Out of credits");
   return (
     <li className="flex min-w-0 flex-1 flex-col items-center gap-1 rounded-lg bg-dc-tile px-0.5 pt-2 pb-[9px]">
       <UsageRing usage={usage} avatar={40} gap={2} thickness={3} reserve pill pillBorder="border-dc-tile">
@@ -196,7 +174,7 @@ function Tile({ name, usage, picture }: { name: string; usage: Usage | null; pic
       <span className="mt-px max-w-full truncate text-xs text-dc-subtle">{name}</span>
       {text ? (
         // On a phone's narrow menu, "On your credits" takes two lines rather than being cut off.
-        <span className={cn("max-w-full text-center font-semibold text-balance tabular-nums", text.length > 10 ? "text-xs leading-4" : "text-[13px] leading-[18px]", usage?.state === "credits" ? "text-gold" : usage?.state === "out" ? "text-dc-red-soft" : "text-dc-strong")}>
+        <span className={cn("flex h-8 max-w-full items-center text-center text-xs leading-4 font-semibold text-balance tabular-nums", usage?.state === "credits" ? "text-gold" : usage?.state === "out" ? "text-dc-red-soft" : "text-dc-strong")}>
           {text}
         </span>
       ) : null}

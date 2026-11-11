@@ -1,3 +1,5 @@
+import { dailyLimit } from "../src/app/agents.ts";
+import { classifyFailure, kindKey } from "../src/ops/heal.ts";
 import { FREE_TIER } from "../src/shared/free-tier.ts";
 import { REFERRAL_CREDITS, REFERRAL_COPY } from "../src/shared/referral-copy.ts";
 import { REWARDS, REWARD_COPY } from "../src/shared/rewards.ts";
@@ -35,13 +37,13 @@ test("camel-builder's free AI nearly used up: about how much is left, when it co
 
 test("camel-builder is told the code-defined free amounts, where credits are bought, and never to promise free AI", () => {
   const note = creditsNote(APP, { builderUsd: 1, botUsd: 1 });
-  assert.ok(note.includes(`${FREE_TIER.builderCredits} credits of yours (about 7 messages), ${FREE_TIER.firstDaysCredits} on a person's first two days, and ${FREE_TIER.botCredits} credits for each of the person's bots`));
+  assert.ok(note.includes(`${FREE_TIER.builderCredits} credits of yours (about 7 messages), ${FREE_TIER.firstDaysCredits} on a person's first two days, and ${FREE_TIER.botCredits} credits shared by all the person's bots`));
   const other = creditsNote(APP, { builderUsd: 2, botUsd: 0.5 });
   assert.equal(other, note);
   assert.match(other, /1,050 credits are \$9\.99/);
   assert.match(note, /voice calls/);
   assert.ok(note.includes("- Past that, credits keep you and all their bots going. They work as soon as they're bought, are used after the free AI, and last until they run out."));
-  assert.ok(note.includes(`- The free AI is always used first, for you and for each bot. After it, the credits that end soonest go first: camelBot Plus credits end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`));
+  assert.ok(note.includes(`- The free AI is always used first, for you and for the shared bots pool. After it, the credits that end soonest go first: camelBot Plus credits end with the month, and free credits last ${FREE_CREDIT_DAYS} days. Bought packs go last, because they never expire.`));
   assert.ok(note.includes(STORE));
   assert.match(note, /1,050 credits are \$9\.99/);
   assert.match(note, /the account menu \(their avatar\) has Buy credits/);
@@ -66,9 +68,9 @@ test("a worker stopped for credit says camel-builder's AI is used up while paid 
 });
 
 test("a bot's free AI used: the owner's words, the email's Buy credits, and a DM without the link (its buttons carry it)", () => {
-  const notice = freeAiNotice({ id: "b1", name: "dice" }, STORE, "https://bots.example");
-  assert.equal(notice.subject, "@dice used today's free AI");
-  assert.ok(notice.text.startsWith("\\@dice used today's free AI. It comes back at midnight UTC. Credits keep it going. They're always used after the free AI, by all your bots and camel-builder."));
+  const notice = freeAiNotice(0, STORE, "https://bots.example", false, at19);
+  assert.equal(notice.subject, "Your bots used today's free AI.");
+  assert.ok(notice.text.startsWith("**Your bots used today's free AI.**\nAI replies are off until it comes back in 5h, or until you buy credits."));
   assert.ok(notice.text.includes(`Buy credits: ${STORE}`));
   assert.ok(notice.html.includes(STORE));
   assert.ok(!notice.dm.includes(STORE));
@@ -125,7 +127,7 @@ test("DM invites are appended only with referrals and paid credits on, keeping t
   assert.ok(!said(dm(false)).text.includes(invite));
   const off = new BuilderDm({ builder: { limits: { dailyUsd: 1 } }, referrals: true } as never);
   assert.ok(!said(off).text.includes(invite));
-  const notice = freeAiNotice({ id: "b1", name: "dice" }, STORE, "https://bots.example", true);
+  const notice = freeAiNotice(40, STORE, "https://bots.example", true, at19);
   // Before the line about stopping these messages, and in the buttonless DM too.
   for (const text of [notice.dm, notice.plainDm]) {
     assert.ok(text.includes(invite));
@@ -173,4 +175,11 @@ test("invite copy pays at the first message, and one-credit rewards use the sing
   const note = creditsNote(APP, { builderUsd: 1, botUsd: 1 }, true, true);
   assert.ok(note.includes(`When a friend makes a new account with their link and sends you their first message, both get ${REFERRAL_CREDITS} credits, and ${REWARDS.friend_bot.credits} more each when the friend publishes their first bot, for up to 10 friends a month.`));
   assert.match(note, /5 times the free AI/);
+});
+
+
+test("the shared-pool refusal names all bots and remains a credit refusal to the healer", () => {
+  const words = "This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.";
+  assert.equal(dailyLimit(), words);
+  assert.equal(kindKey(classifyFailure("code", words)), "not_fixable:ai_budget");
 });

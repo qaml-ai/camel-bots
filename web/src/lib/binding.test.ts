@@ -15,7 +15,7 @@ it("names a binding by its channel, or by its server where it hears every channe
 
 it("warns what every channel reads and costs", () => {
   expect(allChannelsWarning("mod", "camel bots", "Dice Goblins")).toBe(
-    "mod reads every message in every channel camel bots can view in Dice Goblins, channels made later too. Each one runs its code, and any AI it uses on them counts toward its daily AI budget.",
+    "mod reads every message in every channel camel bots can view in Dice Goblins, channels made later too. Each one runs its code, and its AI uses its owner’s shared free AI, then their credits.",
   );
 });
 

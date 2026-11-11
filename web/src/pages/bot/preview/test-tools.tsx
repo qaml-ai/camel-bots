@@ -1,5 +1,5 @@
 import { useI18n as useMessageTranslation } from "@/i18n";
-import { AlarmClock, Copy, Database, LogIn, LogOut, Play, RotateCcw, Zap } from "lucide-react";
+import { AlarmClock, Copy, Database, LogIn, LogOut, Play, RotateCcw, FlaskConical } from "lucide-react";
 import type { PreviewPlace, PreviewServer } from "@/api";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
@@ -88,7 +88,7 @@ function LiveNote() {
   return <p className="px-2 pt-1.5 pb-1 text-xs text-muted-foreground"><T source={"Only in this test. The live bot isn't affected."} /></p>;
 }
 
-/** "⚡ Simulate": someone joining or leaving, a timer run now. Only for a bot that hears joins or has timers. */
+/** "Simulate": someone joining or leaving, a timer run now. Only for a bot that hears joins or has timers. */
 export function SimulateMenu({ botName, me, members, rows, live, onMember, onFire }: {
   botName: string;
   me: string;
@@ -110,8 +110,8 @@ export function SimulateMenu({ botName, me, members, rows, live, onMember, onFir
       <Tooltip>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger className="flex h-8 flex-none items-center gap-1.5 rounded-md px-2 text-[13px] font-medium hover:bg-white/5 hover:text-dc-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-white/5">
-            <Zap aria-hidden className="size-4" />
-            {/* In the chat's preview window, where its row (the `row` container) is under 334px, only ⚡ shows: the word stays for screen readers. */}
+            <FlaskConical aria-hidden className="size-4" />
+            {/* In the chat's preview window, where its row (the `row` container) is under 334px, only the flask shows: the word stays for screen readers. */}
             <span className="@max-[334px]/row:sr-only"><T source={"Simulate"} /></span>
           </DropdownMenuTrigger>
         </TooltipTrigger>

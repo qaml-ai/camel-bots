@@ -240,9 +240,14 @@ export class CamelRun {
     return (await this.call<EndUser>("GET", `/v1/end-users/${encodeURIComponent(id)}${query}`, signal ? { signal } : {}))!;
   }
 
+  /** SDK 0.22.1 does not yet send sharedAllowances. Replace both tenant maps in one request. */
+  async endUserSettings(body: Record<string, unknown>): Promise<void> {
+    await this.call("PUT", "/v1/end-user-settings", { body, signal: AbortSignal.timeout(15_000) });
+  }
+
   /** One allowance write, without SDK retries: the reconciliation round caps writes and backs off on 429/503. */
-  async endUserAllowances(id: string, allowances: Record<string, number | null>): Promise<void> {
-    await this.call("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body: { allowances }, signal: AbortSignal.timeout(15_000) });
+  async endUserAllowances(id: string, allowances: Record<string, number | null>, sharedAllowances: Record<string, number | null> = {}): Promise<void> {
+    await this.call("PATCH", `/v1/end-users/${encodeURIComponent(id)}`, { body: { allowances, sharedAllowances }, signal: AbortSignal.timeout(15_000) });
   }
 
   /**

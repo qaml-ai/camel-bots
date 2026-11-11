@@ -41,7 +41,7 @@ export interface OpsApiConfig {
   publicLinks?: PublicLinks;
   db: Db;
   token?: string;
-  /** For `budget`: everyone's daily AI budget per bot (src/shared/free-tier.ts), what a person has without their own. */
+  /** For `budget`: everyone's shared daily bots pool (src/shared/free-tier.ts), what a person has without their own. */
   aiDailyUsd?: number;
   /** For `builder`: camel-builder's history in camelRun. */
   camelRun?: CamelRun;
@@ -70,7 +70,7 @@ export interface OpsApiConfig {
   categories?: (days: number) => Promise<unknown>;
 }
 
-/** The most a person's own daily AI budget may be, per bot: a guard against a typo ($200 for $20), not a policy. */
+/** The most a person's own daily bots pool may be: a guard against a typo ($200 for $20), not a policy. */
 export const OWN_BUDGET_MAX_USD = 50;
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -339,7 +339,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     }
   }
 
-  /** GET /ops/budget/<user>: their daily AI budget for each bot (their own, or everyone's), and what each spent today. */
+  /** GET /ops/budget/<user>: their shared daily bots pool (their own, or everyone's), and what each spent today. */
   async function budget(user: string): Promise<Response> {
     if (!user) return json({ error: "whose budget: /ops/budget/<user id or name>" }, 400);
     const person = await onePerson(user);
@@ -347,14 +347,14 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
   }
 
   /**
-   * POST /ops/budget {user, usd, author}: a person's own daily AI budget, for each of their bots, from their next AI
+   * POST /ops/budget {user, usd, author}: a person's own daily AI pool, shared by their bots, from their next AI
    * call; `usd: null` gives them everyone's again. Recorded (ops_events `ai_budget_set`).
    */
   async function setBudget(request: Request): Promise<Response> {
     const body = await request.json().catch(() => null) as { user?: unknown; usd?: unknown; author?: unknown } | null;
     const usd = body?.usd;
     if (!body || typeof body.user !== "string" || typeof body.author !== "string" || !(usd === null || (typeof usd === "number" && Number.isFinite(usd)))) {
-      return json({ error: "a JSON body: {\"user\": \"<user id or name>\", \"usd\": <dollars a day for each bot, or null for everyone's>, \"author\": \"<who>\"}" }, 400);
+      return json({ error: "a JSON body: {\"user\": \"<user id or name>\", \"usd\": <dollars a day shared by their bots, or null for everyone's>, \"author\": \"<who>\"}" }, 400);
     }
     if (usd !== null && (usd <= 0 || usd > OWN_BUDGET_MAX_USD)) return json({ error: `usd: more than 0 and at most ${OWN_BUDGET_MAX_USD}` }, 400);
     try {
@@ -401,7 +401,7 @@ export function opsHandler(config: OpsApiConfig): (request: Request) => Promise<
     const usd = (micro: number) => Math.round(micro / 100) / 1e4;
     try {
       const [user, ledger] = await Promise.all([credits.today(owner, bots.map(bot => botBucket(bot.id))), credits.ledger(owner, { limit: 10 })]);
-      const own = user.overrides.allowances["bot:*"];
+      const own = (user.overrides as typeof user.overrides & { sharedAllowances?: Record<string, number> }).sharedAllowances?.["bot:*"];
       return {
         source: "camelRun",
         bots: bots.map(bot => ({ ...bot, spentTodayUsd: Math.round(bucketSpent(user, botBucket(bot.id)) * 1e4) / 1e4 })),

@@ -16,7 +16,7 @@ export const CREATOR_WORDS = {
   },
   tiles: [
     { amount: "5 times the free AI", what: "a day for camel-builder", note: "Includes the free AI on your first two days.", ended: "Your standard free AI applies for now." },
-    { amount: "5 times the free AI", what: "a day for each bot", note: "Resets at midnight UTC.", ended: "Your standard free AI applies for now." },
+    { amount: "5 times the free AI", what: "a day shared by your bots", note: "Resets at midnight UTC.", ended: "Your standard free AI applies for now." },
   ],
   how: {
     title: "How it works",
@@ -243,7 +243,7 @@ export const CREATOR_WORDS = {
     offer: {
       title: "Post videos, get 5 times the free AI",
       tag: "5 times the free AI",
-      line: `Post a video about camelBot each week and get ${FREE_TIER.creatorMultiplier} times the free AI for camel-builder and each bot. You don't need a big following.`,
+      line: `Post a video about camelBot each week and get ${FREE_TIER.creatorMultiplier} times the free AI for camel-builder and your bots. You don't need a big following.`,
       button: "See how it works",
     },
     declined: { title: "Your creator application", line: "We couldn't approve your last one. Post another video and apply again.", button: "Apply again" },
@@ -296,7 +296,7 @@ export function useCreatorCopy() {
   words.videos.ask.title = (handle, platform) => t("This video is from @{handle} on {platform}", { handle, platform });
   words.videos.ask.line = code => t("Is that your account too? We'll check when we watch it. Saying your code, {code}, in the video shows it's you.", { code });
   words.card.offer.tag = t("5 times the free AI");
-  words.card.offer.line = t("Post a video about camelBot each week and get 5 times the free AI for camel-builder and each bot. You don't need a big following.");
+  words.card.offer.line = t("Post a video about camelBot each week and get 5 times the free AI for camel-builder and your bots. You don't need a big following.");
   words.card.approved.tag = t("5 times the free AI");
   words.card.approved.line = (code, date) => t("Your code is {code}. Your higher limits run until {date}.", { code, date });
   words.card.approved.held = code => t("Your code is {code}. We're watching your new video.", { code });

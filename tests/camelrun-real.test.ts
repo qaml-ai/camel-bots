@@ -161,7 +161,8 @@ test("a node runs a bot's agent turn, its tool and ctx.ai through camelRun's rea
     const endUsers = new Agents({ url: camelRun.url, apiKey: TOKEN }).endUsers;
     await node.creditsConfigured;
     const settings = await endUsers.settings();
-    assert.deepEqual([settings.enabled, settings.allowances["bot:*"], settings.allowances["*"]], [true, 1_000_000, 0]);
+    assert.deepEqual([settings.enabled, settings.allowances["bot:*"], settings.allowances["*"]], [true, undefined, 0]);
+    assert.deepEqual((settings as typeof settings & { sharedAllowances: Record<string, number> }).sharedAllowances, { "bot:*": 1_000_000 });
 
     // The support agent, released, owned by ana.
     const BOT = "support", GUILD = "100000000000000001", CHANNEL = "200000000000000001";
@@ -267,10 +268,10 @@ test("credits against camelRun's real server: a refused bot is marked out by cam
   await db.query("insert into users (id, name) values ('ana', 'Ana'), ('bo', 'Bo')");
   await db.query("insert into app_bots (bot, owner) values ('broke-bot', 'ana')");
   const ai = new CamelRunAi({ db, url: camelRun.url, apiKey: TOKEN, dailyUsd: 0 });
-  await assert.rejects(ai.run("broke-bot", { prompt: "hi" }), /used today's AI budget/);
+  await assert.rejects(ai.run("broke-bot", { prompt: "hi" }), /This bot's owner has used today's AI budget/);
   assert.equal((await botCreditNow(db, "broke-bot")).out, true, "camelRun's refusal says the bot is out of credit");
   const asked = model.bodies.length;
-  await assert.rejects(ai.run("broke-bot", { prompt: "again" }), /used today's AI budget/);
+  await assert.rejects(ai.run("broke-bot", { prompt: "again" }), /This bot's owner has used today's AI budget/);
   assert.equal(model.bodies.length, asked, "refused here, not asked of camelRun");
   // Credits bought: the mark comes off, and camelRun takes the call (from the balance).
   await credits.grant("ana", { amount: microOfCredits(500), key: "contract-pack-1" });

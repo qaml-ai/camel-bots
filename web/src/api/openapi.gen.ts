@@ -3368,7 +3368,7 @@ export interface components {
         } | {
             guildId: string;
             /**
-             * @description Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on counts toward its daily AI budget
+             * @description Every channel of the server its app can view, made later too, in place of its channels there: it reads every message there, and each one it runs on uses its owner’s shared free AI, then their credits
              * @enum {boolean}
              */
             allChannels: true;
@@ -4095,6 +4095,23 @@ export interface components {
                 usedCredits: number;
                 paidCredits: number;
             }[];
+            botsPool: {
+                freeCredits: number;
+                usedCredits: number;
+                leftCredits: number;
+                heldCredits: number;
+            } | null;
+            bots: {
+                bot: string;
+                freeCredits: number;
+                paidCredits: number;
+                usesAi: boolean;
+            }[];
+            botsForecast: {
+                poolRunsOutAt: string | null;
+                repliesStopAt: string | null;
+                lastsUntilReset: boolean;
+            } | null;
             pace: number | null;
             forecast: {
                 fraction: number;

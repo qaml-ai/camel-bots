@@ -1094,7 +1094,7 @@ await core.emit("trivia:points", { guild, user, name, points, reason: "round", p
 | No event bus | Core v2's `core.emit`, `on` and registry. trivia emits `trivia:points`, answers `trivia:guess`, exports `currentQuestion` and `roundScores`, and imports no other module. |
 | Forms are fixed in the manifest and can't show the day's question or start filled in | The question stays visible on the card above the form. Editing a question is remove and add again. |
 | No autocomplete for options | `category` has 14 choices, and `topic` is free text that matches category names first. |
-| The AI budget is per bot, not per server | Per-server daily caps on AI rounds and AI checks (`trivia_usage`). |
+| Free AI is shared by all of an owner’s bots and servers | Per-server daily caps on AI rounds and AI checks (`trivia_usage`). |
 | No dictionary for word games | Word games are left out of v1. Later: `ctx.decide` to check words, with a cache. |
 | An own app without the Message Content intent sees blank messages | Detected and shown in /settings. Typed rounds fall back to buttons. Polls have no field on a message event, so they look blank: counting reads the channel before warning. |
 | Discord says "slow down" to a post or an edit (the 200 actions cap, a 5xx) | Trivia tries a question, a reveal, the end card, the daily question, yesterday's card, the weekly results and a lobby edit again by a timer, every 10 s, 12 times at most. Counting writes the count before any reaction and only logs a refused one. |

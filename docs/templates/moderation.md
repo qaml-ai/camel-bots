@@ -19,7 +19,7 @@ popular kind of bot we host (439 bots, 25% of all published), so the deepest spe
 - **Raids**: it spots them from messages and joins, times out the raiders, holds new accounts and posts one live card.
   It locks no channels (that needs Manage Roles); the raid card says how to lock by hand.
 - **A server log** (deleted and edited messages, role and server changes) once a log channel is picked.
-- **Cost**: about 4 cents of AI per 1,000 messages. Free AI follows `src/shared/free-tier.ts`: 45 credits per bot ($0.257143 raw), after its separate $0.25 raw `ctx.decide` allowance.
+- **Cost**: about 4 cents of AI per 1,000 messages. Free AI follows `src/shared/free-tier.ts`: 45 credits shared by an owner’s bots ($0.257143 raw), after its separate $0.25 raw `ctx.decide` allowance.
 
 ### Decisions for the founder
 
@@ -1258,7 +1258,7 @@ raised needs `AI_BUDGET_USD` raised with it, or it saves too early.
 
 ### When the AI budget runs out
 
-1. `ctx.decide` throws "This bot has used today's AI budget…". The module sets the bot-wide `ai_paused_until` to the
+1. `ctx.decide` throws "Your bots have used today's free AI…". The module sets the bot-wide `ai_paused_until` to the
    next midnight UTC and stops calling (waiting batch rows become 'skipped').
 2. Each server with the AI check on gets the AI pause card once that day, and the `ai-budget` problem on its Moderation
    page. The owner gets camel's own budget notice.
@@ -1470,7 +1470,7 @@ rig to grow those events. "C" is Mod alerts.
      call is made; when a 10-day-old account posts, or anyone posts a link or a reply, then it is checked.
 19. Given event.at is 3 seconds old, when a message comes, then no inline decide is made, its cache row is 'wait', and
     `alarm` runs one `ctx.decide { items }` for all waiting rows and deletes hits with one `deleteMessages` per channel.
-20. Given `ctx.decide` throws "This bot has used today's AI budget; it resets at midnight UTC", then the message
+20. Given `ctx.decide` throws "Your bots have used today's free AI. It comes back at midnight UTC.", then the message
     stays, `ai_paused_until` is the next midnight UTC, C gets the AI pause card once, the Moderation page shows
     `ai-budget`, and the next message makes no decide call but code checks still delete a scam link.
 21. Given 12 AI rules, when staff submit Add a rule, then it is refused with the 12-rules sentence.

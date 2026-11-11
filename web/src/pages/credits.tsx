@@ -1,3 +1,4 @@
+import { Zap } from "lucide-react";
 import { FREE_TIER } from "@shared/free-tier";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -8,19 +9,20 @@ import { useBots, useCredits, useCreditsToday, useMe, useReferrals, useUpdateMe 
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CamelMark } from "@/components/discord/camel-mark";
 import { UsageRing } from "@/components/discord/usage-ring";
+import { useBotsCopy } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { translate, useI18n } from "@/i18n";
 import { openPaywall } from "@/lib/paywall";
 import { faceOf } from "@/lib/rail";
 import { historyName, poolName, resetsIn, resourceName, shortDate, signedCredits, credits as decimal } from "@/lib/credit-ledger";
-import { lastSevenDays, lotParts, todaysKinds, usageOf, whole, type Usage } from "@/lib/usage";
+import { botsUsage, mostUsedBots, showTimeWarning, lastSevenDays, lotParts, todaysKinds, usageOf, whole, type Usage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { Label, SwitchRow } from "@/pages/settings/sections";
 
 /**
  * Credits and usage (Settings, D2's): what a person holds and what uses it (GET /api/credits, read from camelRun each
  * time, with /api/credits/today's forecast). Calm and in steps: the credits they hold, by lot, with Buy credits; each
- * pool's free AI today (camel-builder and every bot), one open at a time with what it used; the last 7 days; and every
+ * pool's free AI today (camel-builder and Your bots), one open at a time with what it used; the last 7 days; and every
  * entry that moved their credits. Its words are in the person's language (docs/localization.md); an entry's own words
  * (camelRun's description, our reference) are data and shown as they are.
  */
@@ -46,7 +48,7 @@ export function CreditsView({ ledger, today = null, bots = [], offerFree = false
   const faces = { bots, ledger };
   const sections = (
     <>
-      <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">{t("The standard free AI is {builder} credits a day for camel-builder and {bot} for each bot. After that, they use your credits.", { builder: number(FREE_TIER.builderCredits), bot: number(FREE_TIER.botCredits) })} {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}</p>
+      <p className="-mt-1.5 pb-1 text-sm leading-5 text-dc-subtle">{t("The standard free AI is {builder} credits a day for camel-builder and {bot} shared by all your bots. After that, they use your credits.", { builder: number(FREE_TIER.builderCredits), bot: number(FREE_TIER.botCredits) })} {t("camel-builder gets {credits} credits a day on your first two days.", { credits: number(FREE_TIER.firstDaysCredits) })}</p>
       <Balance ledger={ledger} offerFree={offerFree} />
       <Today ledger={ledger} today={today} faces={faces} now={now} />
       <LastSevenDays ledger={ledger} faces={faces} now={now} />
@@ -164,14 +166,14 @@ function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: Cre
   // Who used the most comes first. A deleted bot only when it used something today.
   const rows = (day?.pools ?? [])
     .map(row => ({ row, name: poolName(ledger, row.pool), usage: day ? usageOf(row, { balance: ledger.balance, forecast: today?.forecast ?? null, resetsAt: day.resetsAt }, now, locale) : null, used: Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits) }))
-    .filter(entry => entry.row.pool === "builder" || ledger.pools.some(pool => pool.id === entry.row.pool && !pool.deleted) || entry.used > 0)
+    .filter(entry => entry.row.pool === "builder")
     .sort((a, b) => b.used - a.used || a.name.localeCompare(b.name));
   const [opened, setOpened] = useState<string | null | undefined>(undefined);
-  const open = opened === undefined ? (rows.find(entry => entry.usage?.state === "credits") ?? rows[0])?.row.pool ?? null : opened;
+  const open = opened === undefined ? "bot:*" : opened;
   return (
     <Card labelId={id} className="px-3.5 pt-3.5 pb-1.5">
       <div className="flex items-center justify-between gap-3 px-1.5 pb-1.5">
-        <Label id={id}>{t("Free AI today")}</Label>
+        <Label id={id}>{t("AI today")}</Label>
         {day ? (
           <span className="flex items-center gap-1.5 text-[13px] text-dc-subtle">
             <Clock aria-hidden className="size-3.5 text-muted-foreground" />
@@ -180,14 +182,54 @@ function Today({ ledger, today, faces, now }: { ledger: CreditLedger; today: Cre
         ) : null}
       </div>
       {!day ? <p className="px-1.5 pb-3 text-[13px] text-muted-foreground">{t("Today's free AI couldn't be read just now.")}</p> : (
-        <ul className="flex flex-col">
+        <ul className="grid grid-cols-[16px_34px_140px_minmax(0,1fr)_max-content] gap-x-3 max-md:grid-cols-[16px_34px_minmax(0,1fr)_max-content]">
           {rows.map(entry => (
             <PoolRow key={entry.row.pool} ledger={ledger} entry={entry} faces={faces} open={open === entry.row.pool} onToggle={() => setOpened(open === entry.row.pool ? null : entry.row.pool)} />
           ))}
+          {today?.botsPool ? <BotsPoolRow today={today} bots={faces.bots} ledger={ledger} now={now} open={open === "bot:*"} onToggle={() => setOpened(open === "bot:*" ? null : "bot:*")} /> : null}
         </ul>
       )}
     </Card>
   );
+}
+
+function BotsPoolRow({ today, bots, ledger, now, open, onToggle }: { today: CreditsToday; bots: readonly Bot[]; ledger: CreditLedger; now: number; open: boolean; onToggle(): void }) {
+  const { t, locale } = useI18n();
+  const botsCopy = useBotsCopy();
+  const id = useId();
+  const usage = botsUsage(today, now, locale);
+  if (!usage) return null;
+  const n = (value: number) => whole(value, locale);
+  // The API lists all owned bots, even when a different screen has not loaded their pictures yet.
+  const names = today.bots.map(row => ({ id: row.bot, name: bots.find(bot => bot.id === row.bot)?.name ?? ledger.pools.find(pool => pool.id === `bot:${row.bot}`)?.name ?? row.bot }));
+  const used = mostUsedBots(today, names);
+  const willStop = showTimeWarning(usage);
+  const copy = usage.state === "free" && usage.balance > 0 && willStop ? botsCopy(usage, today, undefined, now) : null;
+  return <li className={cn("col-span-full mb-2 grid grid-cols-subgrid rounded-lg border", open ? "border-input bg-popover pb-2.5" : "border-transparent")}>
+    <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="col-span-full grid min-h-[52px] grid-cols-subgrid items-center rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:py-1.5">
+      {open ? <ChevronDown className="size-4 text-muted-foreground max-md:row-span-2" /> : <ChevronRight className="size-4 text-muted-foreground max-md:row-span-2" />}
+      <span className="max-md:row-span-2"><UsageRing usage={usage} avatar={26} gap={1.5} thickness={2.5} reserve><span className="grid size-[26px] place-items-center rounded-full bg-secondary"><Zap className={cn("size-3.5", usage.state === "credits" ? "text-gold" : usage.state === "out" ? "text-dc-red-soft" : "text-dc-blurple-text")} /></span></UsageRing></span>
+      <span className="min-w-0 truncate text-sm font-medium text-dc-strong">{t("Your bots")}</span>
+      <span data-slot="usage-middle" className="text-[13px] text-dc-subtle max-md:col-start-3 max-md:row-start-2">{t("{left} of {total} left", { left: n(usage.row.leftCredits), total: n(usage.row.freeCredits) })}. {usage.state === "free" ? names.length === 1 ? t("Used by your bot") : t("Shared by all {n} bots", { n: n(names.length) }) : <span className={usage.state === "credits" ? "text-gold" : "text-dc-red-soft"}>{usage.state === "credits" ? t("On your credits") : t("Out of credits")}</span>}</span>
+      <span className="text-right text-[13px] whitespace-nowrap text-dc-subtle tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used.reduce((sum, entry) => sum + entry.used, 0)) })}</span>
+    </button>
+    {open ? <div id={id} className="col-span-full grid grid-cols-subgrid gap-y-2 px-1.5">
+      {used.filter(entry => entry.used > 0).map(({ bot, row, used }) => <div key={bot.id} className="col-span-full grid min-h-[30px] grid-cols-subgrid items-center text-[13px]">
+        <span className="col-start-2 justify-self-center max-md:row-span-2"><Face pool={`bot:${bot.id}`} faces={{ bots }} size={22} /></span>
+        <span className="min-w-0 truncate text-dc-text">{bot.name}</span>
+        <span data-slot="usage-middle" className="text-dc-subtle max-md:col-start-3 max-md:row-start-2">{row.paidCredits > 0 ? t("{free} free, then {paid} from your credits.", { free: n(row.freeCredits), paid: n(row.paidCredits) }) : t("All free")}</span>
+        <b className="text-right font-semibold whitespace-nowrap text-dc-strong tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used) })}</b>
+      </div>)}
+      {used.filter(entry => entry.used === 0).length ? <p className="col-start-2 -col-end-1 text-xs text-muted-foreground">{t("{names} used none today.", { names: new Intl.ListFormat(locale, { style: "long", type: "conjunction" }).format(used.filter(entry => entry.used === 0).map(entry => entry.bot.name)) })}</p> : null}
+      {willStop || usage.state !== "free" ? <div className="col-start-2 -col-end-1 flex flex-wrap items-center gap-2">
+        <div className="min-w-40 flex-1 text-xs leading-[17px]">
+          {willStop ? <p className="text-gold">{t("AI replies stop in about {time}.", { time: usage.runsOutIn! })}</p> : null}
+          {copy?.lines.map(line => <p key={line} className="text-muted-foreground">{line}</p>)}
+        </div>
+        <button type="button" onClick={() => openPaywall("menu")} className="h-6 rounded bg-brand px-2.5 text-xs font-semibold text-white">{t("Buy credits")}</button>
+      </div> : null}
+    </div> : <div id={id} hidden />}
+  </li>;
 }
 
 type TodayRow = NonNullable<CreditLedger["today"]>["pools"][number];
@@ -204,23 +246,21 @@ function PoolRow({ ledger, entry, faces, open, onToggle }: { ledger: CreditLedge
     : t("{left} of {free} left", { left: n(row.leftCredits), free: freeTotal });
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <li className={cn(open && "my-0.5 rounded-lg border border-input bg-popover pb-3.5")}>
+    <li className={cn("col-span-full grid grid-cols-subgrid rounded-lg border", open ? "my-0.5 border-input bg-popover pb-3.5" : "border-transparent")}>
       <button
         type="button"
         aria-expanded={open}
         aria-controls={id}
         onClick={onToggle}
-        className="flex min-h-[52px] w-full items-center gap-3 rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:py-1.5"
+        className="col-span-full grid min-h-[52px] grid-cols-subgrid items-center rounded-lg px-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:py-1.5"
       >
-        <Chevron aria-hidden className="size-4 flex-none text-muted-foreground" />
-        <UsageRing usage={usage} avatar={26} gap={1.5} thickness={2.5} reserve>
+        <Chevron aria-hidden className="size-4 text-muted-foreground max-md:row-span-2" />
+        <span className="max-md:row-span-2"><UsageRing usage={usage} avatar={26} gap={1.5} thickness={2.5} reserve>
           <Face pool={row.pool} size={26} faces={faces} />
-        </UsageRing>
-        <span className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-col max-md:items-start max-md:gap-0">
-          <span className="w-[140px] truncate text-sm font-medium text-dc-strong max-md:w-full">{name}</span>
-          <span className="min-w-0 flex-1 text-[13px] text-dc-subtle tabular-nums">{middle}</span>
-        </span>
-        <span className="flex-none text-right text-[13px] text-dc-subtle tabular-nums">{used > 0 ? t("{n} used", { n: n(used) }) : ""}</span>
+        </UsageRing></span>
+        <span className="min-w-0 truncate text-sm font-medium text-dc-strong">{name}</span>
+        <span data-slot="usage-middle" className="min-w-0 text-[13px] text-dc-subtle tabular-nums max-md:col-start-3 max-md:row-start-2">{middle}</span>
+        <span className="text-right text-[13px] whitespace-nowrap text-dc-subtle tabular-nums max-md:col-start-4 max-md:row-span-2 max-md:row-start-1">{t("{n} used", { n: n(used) })}</span>
       </button>
       {open ? <PoolDetail id={id} ledger={ledger} row={row} usage={usage} used={used} /> : <div id={id} hidden />}
     </li>
@@ -240,7 +280,7 @@ function PoolDetail({ id, ledger, row, usage, used }: { id: string; ledger: Cred
     : usage.lasts || !usage.runsOutIn ? t("At today's pace, your credits should last until the reset.")
     : t("At today's pace, your credits run out in about {time}.", { time: usage.runsOutIn });
   return (
-    <div id={id} className="flex flex-col gap-[9px] pr-5 pl-[66px] max-md:pr-3 max-md:pl-9">
+    <div id={id} className="col-span-full flex flex-col gap-[9px] pr-5 pl-[66px] max-md:pr-3 max-md:pl-9">
       {kinds.length ? (
         <>
           <span className="text-xs text-muted-foreground">{t("Used today")}</span>

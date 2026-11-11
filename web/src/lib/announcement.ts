@@ -28,7 +28,7 @@ export interface AnnouncementCopy {
 export const ANNOUNCEMENT_COPY = {
   [CREATOR_ANNOUNCEMENT]: {
     headline: "Post videos, get 5 times the free AI",
-    get line() { return translateText("Creators get 5 times the free AI for camel-builder and each bot. No big following needed."); },
+    get line() { return translateText("Creators get 5 times the free AI for camel-builder and your bots. No big following needed."); },
     button: "See how",
     to: "/creators" as const,
   },

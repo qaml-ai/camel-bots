@@ -715,7 +715,7 @@ test("flood notices are claimed once per bot per cooldown, including by concurre
   await db.query("delete from bot_overloads");
 });
 
-test("a bot that used its free AI today, paid credits on: its owner hears once that day, with buy buttons; not while holding credits or opted out; never holding up a problem notice", async () => {
+test("the shared bots pool used up: each owner hears once per day, with buy buttons, including when holding credits; opted out waits; never holding up a problem notice", async () => {
   await reset();
   await db.query("delete from permission_notices; delete from placement_notices; delete from bot_ai_spend; delete from bot_events");
   await db.query("update moderation_breakers set notified_at = now() - interval '1 day' where notified_at is not null");
@@ -739,7 +739,7 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   const deciding = await spent("cy", "decide", 1.25, 1.25);
   assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "decide-only cost cannot use the bot's day");
   await spent("cy", "decide", 1.25, 0.5);
-  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1"], "only the wallet part counts against the allowance");
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free1", "free2"], "the owner pool sums both bots, excluding decide");
   await db.query("delete from bot_ai_spend where bot = $1", [deciding]);
 
   await db.query(`insert into creators(user_id,status,code,social_url,video_url,disclosure_agreed_at,active_until)
@@ -767,12 +767,12 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   assert.deepEqual(planned.map(entry => [entry.bot.name, entry.credits, entry.dm.state, entry.email.state]), [["free1", 0, "would_send", "would_send"]]);
   assert.equal(discord.requests.filter(req => req.method === "POST").length + sent.length, 0);
   assert.equal(await freeAi.deliverFreeAi(), 2);
-  const expected = freeAiNotice({ id: anas, name: "free1" }, storeUrl(APP), publicUrl);
+  const expected = freeAiNotice(0, storeUrl(APP), publicUrl);
   const [dm] = dmsTo(USERS.ana.id);
   assert.equal(dm.body.content, expected.dm);
-  assert.match(dm.body.content, /^\\@free1 used today's free AI\. It comes back at midnight UTC\. Credits keep it going\. They're always used after the free AI, by all your bots and camel-builder\./);
+  assert.match(dm.body.content, /^\*\*Your bots used today's free AI\.\*\*\nAI replies are off until it comes back in /);
   assert.deepEqual(dm.body.components, [buyRow(skus)]);
-  assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], "@free1 used today's free AI"]]);
+  assert.deepEqual(sent.map(mail => [mail.to, mail.subject]), [[["ana@example.com"], "Your bots used today's free AI."]]);
   assert.ok(sent[0].text!.includes(`Buy credits: ${storeUrl(APP)}`));
   const ledger = async (bot: string) => (await db.query("select via, result, detail, kind, incident from permission_notices where bot = $1 order by id", [bot])).rows;
   const today = new Date().toISOString().slice(0, 10);
@@ -796,12 +796,12 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   await db.query("update permission_notices set at = now() - interval '7 hours'");
   assert.equal(await freeAi.deliverFreeAi(), 0);
 
-  // Cy holds credits (their bots go on with them): recorded as skipped for the day, never sent, the wallet read once.
+  // Cy holds credits: the pool transition still sends the requested notice.
   held[USERS.cy.id] = 40;
   await spent("cy", "2", 1.2);
-  assert.equal(await freeAi.deliverFreeAi(), 0);
-  assert.deepEqual((await ledger(cys)).map(row => [row.via, row.result, row.detail]), [["dm", "skipped", "holds credits"]]);
-  assert.equal(dmsTo(USERS.cy.id).length, 0);
+  assert.equal(await freeAi.deliverFreeAi(), 1);
+  assert.deepEqual((await ledger(cys)).map(row => [row.via, row.result, row.detail]), [["dm", "sent", null]]);
+  assert.match(dmsTo(USERS.cy.id)[0].body.content, /They're on your credits now\./);
   // Bo turned the notices off: recorded, not told.
   await me(cookies.bo, { notifyOffline: false });
   const bos = await spent("bo", "3", 2);
@@ -810,25 +810,17 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   assert.equal(dmsTo(USERS.bo.id).length, 0);
   await me(cookies.bo, { notifyOffline: true });
 
-  // Refused short of the line: camelRun holds a call's input before making it, so a bot can be refused at 95%. Past half
-  // its free amount, a record of it today counts: a voice call ended for the budget, an agent turn ended on the day's
-  // budget (not its own turn's), an event failed with the day's words. Nothing recorded, or under half: not yet.
+  // Still once per owner/day after a different bot uses more, even outside the quiet period.
   delete held[USERS.cy.id];
   await db.query("update permission_notices set at = now() - interval '7 hours'");
-  const voiced = await spent("cy", "4", 0.95);
-  await spent("cy", "5", 0.95);
-  const little = await spent("cy", "6", 0.3);
-  const turned = await spent("cy", "7", 0.7);
-  const failed = await spent("cy", "8", 0.7);
-  const ownTurn = await spent("cy", "9", 0.7);
-  await db.query("insert into voice_sessions_ended (session, bot, guild, reason, ended_at) values ('fa4', $1, $3, 'budget', now()), ('fa6', $2, $3, 'budget', now())", [voiced, little, GUILD]);
-  const turn = (id: string, bot: string, outcome: unknown) => db.query(`insert into bot_agent_turns (id, bot, name, key, agent_id, state, budget_usd, outcome, cost_usd, ended_at)
-    values ($1, $2, 'helper', 'k', 'agent', 'ended', 0.3, $3, 0.3, now())`, [id, bot, JSON.stringify(outcome)]);
-  await turn("fa7", turned, { phase: "error", text: "", error: { code: "budget", message: "This bot has used today's AI budget ($1); it resets at midnight UTC" } });
-  await turn("fa9", ownTurn, { phase: "error", text: "", error: { code: "budget", message: "This turn used its own budget ($0.3) before answering" } });
-  await db.query(`insert into bot_events (bot, version, kind, ok, reason, error, wall_ms, node, channel, at)
-    values ($1, 1, 'message', false, 'code', 'Error: This bot has used today''s AI budget ($1); it resets at midnight UTC', 5, 'n', $2, now())`, [failed, CHANNEL]);
-  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free4", "free7", "free8"]);
+  await spent("cy", "4", 1);
+  assert.equal(await freeAi.deliverFreeAi(), 0);
+  // Start a new incident for the fallback-channel check; two bots together use the pool.
+  await db.query("delete from permission_notices where user_id=$1", [USERS.cy.id]);
+  await spent("cy", "2", 0.4);
+  const voiced = await spent("cy", "4", 0.6);
+  assert.deepEqual((await freeAi.plan()).freeAi!.map(entry => entry.bot.name), ["free2"]);
+  discord.requests.length = 0;
 
   // Discord refuses the DM's buy buttons (a SKU not published yet): it goes once more without them, with the store's
   // link in its words (the email's text), never nothing.
@@ -838,12 +830,12 @@ test("a bot that used its free AI today, paid credits on: its owner hears once t
   try { assert.ok(await freeAi.deliverFreeAi() >= 1); } finally { console.error = errors; }
   const [refusedDm, plainDm] = dmsTo(USERS.cy.id);
   assert.deepEqual(refusedDm!.body.components, [buyRow(skus)]);
-  const plain = freeAiNotice({ id: voiced, name: "free4" }, storeUrl(APP), publicUrl);
+  const plain = freeAiNotice(0, storeUrl(APP), publicUrl);
   assert.equal(plainDm!.body.content, plain.plainDm);
   assert.ok(plainDm!.body.content.includes(`Buy credits: ${storeUrl(APP)}`));
   assert.ok(plainDm!.body.content.includes(`Your credits and what used them: ${publicUrl.replace(/\/$/, "")}/credits`));
   assert.equal("components" in plainDm!.body, false);
-  assert.deepEqual((await ledger(voiced)).map(row => [row.via, row.result]), [["dm", "sent"]]);
+  assert.deepEqual((await ledger(cys)).map(row => [row.via, row.result]), [["dm", "sent"]]);
   delete dmAnswer[USERS.cy.id];
   await db.query("delete from permission_notices; delete from bot_ai_spend; delete from bot_events; delete from voice_sessions_ended; delete from bot_agent_turns");
 });
@@ -864,7 +856,7 @@ test("low credits: opt in, one DM per day, and wait for a grant after the last n
     const day = new Date(now).toISOString().slice(0, 10);
     const reset = Date.parse(`${day}T00:00:00Z`) + 86_400_000;
     const forecast = creditsForecast(balance, pace, reset, now);
-    return { day, resetsAt: new Date(reset).toISOString(), balance, pools: [], pace, forecast, low: balance !== null && balance > 0 && forecast !== null && !forecast.lastsUntilReset };
+    return { day, resetsAt: new Date(reset).toISOString(), balance, pools: [], botsPool: null, bots: [], botsForecast: null, pace, forecast, low: balance !== null && balance > 0 && forecast !== null && !forecast.lastsUntilReset };
   }, latestGrantAt: async (owner: string) => {
     ledgerReads.push(owner);
     if (ledgerUnreadable) throw new Error("ledger unavailable");
@@ -961,7 +953,7 @@ test("low-credit DMs fall back without premium buttons and claim before sending"
   const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
   const now = Date.parse("2026-11-04T18:00:00Z");
   const creditLedger = { today: async (): Promise<CreditsToday> => ({
-    day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: 120, pools: [], pace: 52,
+    day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: 120, pools: [], botsPool: null, bots: [], botsForecast: null, pace: 52,
     forecast: creditsForecast(120, 52, Date.parse("2026-11-05T00:00:00Z"), now), low: true,
   }), latestGrantAt: async () => { throw new Error("a first notice must not read the ledger"); } };
   const rest = new DiscordRest({ token: "bot-token", baseUrl: discord.url });
@@ -998,7 +990,7 @@ test("low-credit rounds check at most 100 candidates, never-checked first then o
   const reads: string[] = [];
   const creditLedger = { today: async (owner: string): Promise<CreditsToday> => {
     reads.push(owner);
-    return { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: 1_000, pools: [], pace: 0,
+    return { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: 1_000, pools: [], botsPool: null, bots: [], botsForecast: null, pace: 0,
       forecast: { fraction: 1, lastsUntilReset: true, runsOutAt: null }, low: false };
   }, latestGrantAt: async () => { throw new Error("owners who are not low must not read the ledger"); } };
   const skus = parseCreditSkus("pack500:100000000000000501,pack1000:100000000000000502,pack2500:100000000000000503,plan:100000000000000504")!;
