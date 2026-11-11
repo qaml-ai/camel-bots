@@ -837,9 +837,10 @@ default: the handler still checks, as with `when`.
 
 ### Done words
 
-A method that returns `{ done: "Banned. Told them by DM." }` has those words shown in place after the press, the way
-a refusal's words are, in a success style: plain text, cut at 200 characters, to whoever pressed. Nothing else in a
-method's result is shown. An old tab shows nothing.
+A method that returns `{ done: "Banned. Told them by DM." }` has those words shown to whoever pressed, in the page's
+toast (where a failed method's words go), in a success style, and the Button or the Form's button shows a check for a
+moment, as Discord's "Copied" does. Plain text, cut at 200 characters; nothing is drawn over the page. Nothing else in
+a method's result is shown. An old tab shows nothing.
 
 ### Pickers
 
