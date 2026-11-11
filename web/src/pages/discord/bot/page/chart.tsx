@@ -59,12 +59,12 @@ const ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\
  * ("Nov 12", "3:00 PM" within two days, "Nov 2025" for months, with the year when they cross one); each one's whole
  * date for its tip. Anything else as written.
  */
-export function xLabels(values: readonly unknown[], locale: string): { short: string[]; full: string[] } {
+export function xLabels(values: readonly unknown[], locale: string): { short: string[]; full: string[]; daily: boolean } {
   const iso = values.length > 0 && values.every(value => typeof value === "string" && ISO.test(value) && !Number.isNaN(Date.parse(value)));
   const epoch = !iso && values.length > 0 && values.every(value => typeof value === "number" && value > 1e11 && value < 8.64e15);
   if (!iso && !epoch) {
     const words = values.map(value => (value === undefined || value === null ? "" : plain(value)));
-    return { short: words, full: words };
+    return { short: words, full: words, daily: false };
   }
   // A date with no time is that day where the viewer is, not midnight in London.
   const dates = values.map(value => (typeof value === "string" && DATE_ONLY.test(value) ? new Date(`${value}T00:00:00`) : new Date(value as string | number)));
@@ -74,7 +74,9 @@ export function xLabels(values: readonly unknown[], locale: string): { short: st
   const months = midnights && dates.length > 1 && dates.every(date => date.getDate() === 1) && span >= 55 * DAY;
   const years = new Set(dates.map(date => date.getFullYear())).size > 1;
   const clock = !midnights && span < 2 * DAY;
-  const short: Intl.DateTimeFormatOptions = clock ? { hour: "numeric", minute: "2-digit" }
+  // A clock as Discord writes one in the viewer's language: "3 PM"-style hours where the day has twelve, "15:00" else.
+  const twelve = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 !== false;
+  const short: Intl.DateTimeFormatOptions = clock ? { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" }
     : months ? { month: "short", ...(years ? { year: "numeric" } : {}) }
       : { month: "short", day: "numeric", ...(years ? { year: "2-digit" } : {}) };
   const full: Intl.DateTimeFormatOptions = midnights ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
@@ -82,7 +84,9 @@ export function xLabels(values: readonly unknown[], locale: string): { short: st
     const format = new Intl.DateTimeFormat(locale, options);
     return dates.map(date => format.format(date));
   };
-  return { short: say(short), full: say(full) };
+  // Points a day apart, one after another: their ticks can be a week apart.
+  const daily = midnights && times.every((at, i) => i === 0 || Math.abs(at - times[i - 1]! - DAY) < 2 * 3600_000);
+  return { short: say(short), full: say(full), daily };
 }
 
 /**
@@ -101,6 +105,36 @@ export function thinned(n: number, room: number, width: number): number[] {
     picks.push(n - 1);
   }
   return picks;
+}
+
+/**
+ * Which dates to write along the bottom: counted back from the last, `step` apart, so the newest is always named and
+ * the ticks keep one rhythm (Discord's Insights). About six where the plot is wide, four on a phone; a week apart for
+ * daily points when that is near; never closer than one and a half labels.
+ */
+export function dateTicks(n: number, room: number, width: number, plotW: number, daily: boolean): number[] {
+  if (n <= 0) return [];
+  const least = room > 0 ? Math.max(1, Math.ceil((width * 1.5) / room)) : n;
+  const target = plotW >= 600 ? 6 : plotW >= 360 ? 5 : 4;
+  let step = Math.max(least, Math.ceil((n - 1) / (target - 1)), 1);
+  if (daily && step > 4 && step < 10) step = Math.max(7, least);
+  const picks: number[] = [];
+  for (let i = n - 1; i >= 0; i -= step) picks.unshift(i);
+  return picks;
+}
+
+/**
+ * The side's numbers: from 0 up past the largest value in three even steps. A line whose values all sit in the top
+ * half (a running total, 1,100 to 1,220 members) starts near its lowest value instead, so its changes show, as
+ * Discord's Insights does. Bars always stand on 0.
+ */
+export function axisRange(kind: "line" | "bar", values: readonly number[], whole: boolean): { base: number; step: number } {
+  const high = Math.max(0, ...values);
+  const low = values.length ? Math.min(...values) : 0;
+  if (kind !== "line" || !(low > 0) || low <= high * 0.5 || high === low) return { base: 0, step: axisStep(high, whole) };
+  const rough = axisStep(high - low, whole);
+  const base = Math.floor(low / rough) * rough;
+  return { base, step: axisStep(high - base, whole) };
 }
 
 /** Words cut to `width` px with "…"; as they are when they fit. */
@@ -164,28 +198,30 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const series = keys.map(key => seriesValues(points, key));
   const sums = stack ? points.map((_, i) => series.reduce((sum, values) => sum + Math.max(0, values[i]!), 0)) : [];
   const all = stack ? sums : series.flat();
-  const step = axisStep(Math.max(0, ...all), series.flat().every(Number.isInteger));
-  const top = step * STEPS;
+  const whole = series.flat().every(Number.isInteger);
+  const { base, step } = axisRange(kind, all, whole);
+  const top = base + step * STEPS;
   const w = Math.max(width, 160);
   const plotH = chartHeight(w) - BELOW;
   const show = (value: number) => chartNumber(value, format, locale);
   // The numbers up the side get the room their longest one needs, so "1,200" never runs out of the card's padding.
-  const ticks = Array.from({ length: STEPS + 1 }, (_, k) => show(step * k));
+  const ticks = Array.from({ length: STEPS + 1 }, (_, k) => show(base + step * k));
   const gutter = Math.max(GUTTER, Math.max(...ticks.map(textWidth)) + 14);
   const left = gutter + INSET, plotW = Math.max(1, w - gutter - INSET * 2);
   const n = points.length;
   const slot = plotW / Math.max(n, 1);
   const xAt = (i: number) => left + (kind === "bar" ? (i + 0.5) * slot : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const yAt = (v: number) => plotH - (Math.max(0, Math.min(v, top)) / top) * plotH;
-  const { short, full } = xLabels(points.map(row => resolvePath(row, keyPath(x))), locale);
+  const yAt = (v: number) => plotH - ((Math.max(base, Math.min(v, top)) - base) / (top - base)) * plotH;
+  const { short, full, daily } = xLabels(points.map(row => resolvePath(row, keyPath(x))), locale);
   const isDates = short !== full;
-  // The labels along the bottom. A bar's name gets its bar's room, cut with "…" when it is longer; dates and a line's
-  // points are thinned evenly instead, first and last kept, so no two labels ever touch.
+  // The labels along the bottom. A bar's name gets its bar's room, cut with "…" when it is longer; dates are a few
+  // ticks counted back from the last (a week apart for days, where they fit); a line's other points are thinned
+  // evenly. No two labels ever touch.
   const widest = Math.max(1, ...short.map(textWidth));
   const room = kind === "bar" ? slot : plotW / Math.max(1, n - 1);
   const space = kind === "bar" ? 8 : 12;
   const cut = kind === "bar" && !isDates && widest + space > slot && slot - space >= textWidth("M".repeat(LEAST_CUT)) + CHAR;
-  const picks = cut ? short.map((_, i) => i) : thinned(n, room, widest + space);
+  const picks = cut ? short.map((_, i) => i) : isDates ? dateTicks(n, room, widest, plotW, daily) : thinned(n, room, widest + space);
   const words = (i: number) => (cut ? cutTo(short[i]!, slot - 8) : short[i]!);
   /** A label's middle, kept inside the chart's box. */
   const labelX = (i: number) => {
@@ -221,7 +257,8 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
         </text> : null)}
         {stack
           ? points.map((_, i) => {
-            const barX = xAt(i) - barW / 2;
+            // On whole pixels, so a bar's edges are sharp, never a blurred seam.
+            const barX = Math.round(xAt(i) - barW / 2), bw = Math.max(1, Math.round(barW));
             const last = series.reduce((found, values, s) => (values[i]! > 0 ? s : found), -1);
             let below = 0;
             const tip = [full[i], ...keys.map((key, s) => `${nameOf(key)}: ${show(series[s]![i]!)}`), `${totalLabel}: ${show(sums[i]!)}`].join("\n");
@@ -230,11 +267,11 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
               {series.map((values, s) => {
                 const value = Math.max(0, values[i]!);
                 if (!value) return null;
-                // Each part above another stands 1px clear of it, so the parts read apart.
-                const foot = yAt(below) - (below > 0 ? 1 : 0), head = yAt(below + value);
+                // Each part above another stands 2px clear of it (the card shows between), so the parts read apart.
+                const foot = Math.round(yAt(below)) - (below > 0 ? 2 : 0), head = Math.round(yAt(below + value));
                 below += value;
-                if (foot - head < 0.5) return null;
-                return <path key={s} data-series={s} d={s === last ? barPath(barX, head, barW, foot) : blockPath(barX, head, barW, foot)} fill={SERIES_COLORS[s]}><title>{tip}</title></path>;
+                if (foot - head < 1) return null;
+                return <path key={s} data-series={s} d={s === last ? barPath(barX, head, bw, foot) : blockPath(barX, head, bw, foot)} fill={SERIES_COLORS[s]}><title>{tip}</title></path>;
               })}
               <text className="dash-chart-value" x={barX + barW / 2} y={yAt(sums[i]!) - 6} textAnchor="middle" aria-hidden="true">{show(sums[i]!)}</text>
             </g>;
@@ -246,7 +283,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
               const reach = keys.length === 1 ? slot / 2 : barW / 2, mid = barX + barW / 2;
               return <g key={`${s}-${i}`} className="dash-chart-bar">
                 <path d={`M${mid - reach},0H${mid + reach}V${plotH}H${mid - reach}Z`} fill="transparent" />
-                <path data-series={s} d={barPath(barX, yAt(value), barW, plotH)} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></path>
+                <path data-series={s} d={barPath(Math.round(barX), Math.round(yAt(value)), Math.max(1, Math.round(barW)), plotH)} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></path>
                 <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true">{show(value)}</text>
               </g>;
             }))
@@ -255,7 +292,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
               return <g key={s} data-series={s} className={cn(n > DOTS && "is-dense")}>
                 {/* One line alone gets a soft fill under it. */}
                 {keys.length === 1 && n > 1 ? <>
-                  <defs><linearGradient id={fade} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={SERIES_COLORS[s]} stopOpacity={0.22} /><stop offset="1" stopColor={SERIES_COLORS[s]} stopOpacity={0} /></linearGradient></defs>
+                  <defs><linearGradient id={fade} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={SERIES_COLORS[s]} stopOpacity={0.12} /><stop offset="1" stopColor={SERIES_COLORS[s]} stopOpacity={0} /></linearGradient></defs>
                   <polygon className="dash-chart-area" points={`${xAt(0)},${plotH} ${line} ${xAt(n - 1)},${plotH}`} fill={`url(#${fade})`} />
                 </> : null}
                 <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={line} />

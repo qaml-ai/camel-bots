@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, Download, ExternalLink, FileText, ImageIcon } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { imageUrl, initialOf, pageDate, tintOf } from "./format";
 import { usePageHost } from "./host";
@@ -23,16 +23,121 @@ export type MessageShape =
   | { kind: "content"; content: string; embeds: Obj[]; rows: Obj[] }
   | { kind: "layout"; layout: Obj[] };
 
-/** A value as a message: a string, a content message, or a layout. null for one with nothing Discord would show. */
+/**
+ * What one message may hold, as Discord limits it, and so the most a preview draws: the words 2,000 characters; all
+ * its embeds' words 6,000 together, each part to its own limit; a layout's text 4,000 and 40 components, nested ones
+ * counted. Past a limit the words end on "…". A bot's data can be any size; a stranger's tab draws no more than this.
+ */
+export const MESSAGE_LIMITS = Object.freeze({
+  content: 2000, embeds: 10, embedText: 6000, title: 256, description: 4096, fields: 25, fieldName: 256, fieldValue: 1024, footer: 2048, author: 256,
+  layoutText: 4000, components: 40, rows: 5, perRow: 5, label: 80, placeholder: 150, url: 2048,
+});
+
+/** A count of characters left: each string taken is cut to what is left (and to its own limit), ending on "…". */
+class Budget {
+  constructor(private left: number) {}
+  take(value: unknown, most: number): string | undefined {
+    if (typeof value !== "string") return undefined;
+    const room = Math.min(most, this.left);
+    // Once the message's words are used up, what is after them is not drawn.
+    if (room <= 0) return undefined;
+    this.left -= Math.min(value.length, room);
+    return cut(value, room);
+  }
+}
+/** Words cut to `most` characters, ending on "…", never through the middle of an emoji's two halves. */
+function cut(value: string, most: number): string {
+  if (value.length <= most) return value;
+  let end = Math.max(0, most - 1);
+  const code = value.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
+  return `${value.slice(0, end)}…`;
+}
+const short = (value: unknown, most: number) => (typeof value === "string" ? cut(value, most) : undefined);
+/** A copy of `value` with `key` set, leaving the key out when there is nothing to set. */
+const withPart = (into: Obj, key: string, value: unknown) => { if (value !== undefined) into[key] = value; };
+
+function clipEmbed(embed: Obj, words: Budget): Obj {
+  const L = MESSAGE_LIMITS, out: Obj = {};
+  withPart(out, "color", embed.color);
+  withPart(out, "url", short(embed.url, L.url));
+  withPart(out, "timestamp", embed.timestamp);
+  if (isObj(embed.author)) out.author = { name: words.take(embed.author.name, L.author), icon_url: short(embed.author.icon_url ?? embed.author.iconUrl, L.url) };
+  withPart(out, "title", words.take(embed.title, L.title));
+  withPart(out, "description", words.take(embed.description, L.description));
+  const fields = list(embed.fields, L.fields).map(field => ({ name: words.take(field.name, L.fieldName), value: words.take(field.value, L.fieldValue), inline: field.inline === true }));
+  if (fields.length) out.fields = fields;
+  if (isObj(embed.footer)) out.footer = { text: words.take(embed.footer.text, L.footer), icon_url: short(embed.footer.icon_url ?? embed.footer.iconUrl, L.url) };
+  for (const key of ["thumbnail", "image"] as const) if (isObj(embed[key])) out[key] = { url: short(embed[key].url, L.url) };
+  return out;
+}
+
+/** A button or a select, its words cut to Discord's limits. */
+function clipControl(item: Obj): Obj {
+  const L = MESSAGE_LIMITS;
+  return { ...item, label: short(item.label, L.label), placeholder: short(item.placeholder, L.placeholder), emoji: short(item.emoji, 64), url: short(item.url, L.url) };
+}
+function clipRow(row: Obj): Obj {
+  return { type: "row", components: list(row.components, MESSAGE_LIMITS.perRow).map(clipControl) };
+}
+
+/** A layout's parts, in order, until its 40 components or its 4,000 characters of text are used. */
+function clipLayout(parts: readonly Obj[], state: { count: number; text: Budget }, inBox: boolean): Obj[] {
+  const L = MESSAGE_LIMITS, out: Obj[] = [];
+  const media = (item: Obj) => ({ url: short(item.url, L.url), description: short(item.description, 1024), spoiler: item.spoiler === true });
+  for (const part of parts) {
+    if (state.count >= L.components) break;
+    state.count++;
+    switch (part.type) {
+      case "text": out.push({ type: "text", content: state.text.take(part.content, L.layoutText) }); break;
+      case "section": {
+        const texts = (Array.isArray(part.text) ? part.text : [part.text]).filter((text): text is string => typeof text === "string").slice(0, 3);
+        state.count += texts.length;
+        const accessory = isObj(part.accessory) ? (part.accessory.type === "thumbnail" ? { type: "thumbnail", ...media(part.accessory) } : clipControl(part.accessory)) : null;
+        if (accessory) state.count++;
+        out.push({ type: "section", text: texts.map(text => state.text.take(text, L.layoutText) ?? ""), accessory });
+        break;
+      }
+      case "gallery": {
+        const items = list(part.items, 10).map(media);
+        state.count += items.length;
+        out.push({ type: "gallery", items });
+        break;
+      }
+      case "row": {
+        const row = clipRow(part);
+        state.count += (row.components as Obj[]).length;
+        out.push(row);
+        break;
+      }
+      case "container":
+        if (inBox) break;
+        out.push({ type: "container", accentColor: part.accentColor, spoiler: part.spoiler === true, components: clipLayout(list(part.components, L.components), state, true) });
+        break;
+      case "file": out.push({ type: "file", url: short(part.url, L.url), spoiler: part.spoiler === true }); break;
+      case "separator": out.push({ type: "separator", divider: part.divider, spacing: part.spacing }); break;
+      default: break;
+    }
+  }
+  return out;
+}
+
+/**
+ * A value as a message: a string, a content message, or a layout, cut to what Discord lets a message hold (above).
+ * null for one with nothing Discord would show. It never throws, whatever the bot's data is.
+ */
 export function messageShape(value: unknown): MessageShape | null {
-  if (typeof value === "string") return value.trim() ? { kind: "content", content: value, embeds: [], rows: [] } : null;
+  const L = MESSAGE_LIMITS;
+  if (typeof value === "string") return value.trim() ? { kind: "content", content: cut(value, L.content), embeds: [], rows: [] } : null;
   if (!isObj(value)) return null;
   if (Array.isArray(value.layout)) {
-    const layout = list(value.layout, 40);
+    const layout = clipLayout(list(value.layout, L.components), { count: 0, text: new Budget(L.layoutText) }, false);
     return layout.length ? { kind: "layout", layout } : null;
   }
-  const content = str(value.content) ?? "";
-  const embeds = list(value.embeds, 10), rows = list(value.components, 5).filter(row => row.type === "row");
+  const content = cut(str(value.content) ?? "", L.content);
+  const words = new Budget(L.embedText);
+  const embeds = list(value.embeds, L.embeds).map(embed => clipEmbed(embed, words));
+  const rows = list(value.components, L.rows).filter(row => row.type === "row").map(clipRow);
   return content.trim() || embeds.length || rows.length ? { kind: "content", content, embeds, rows } : null;
 }
 
@@ -61,7 +166,8 @@ function SpoilerCover({ children, className }: { children: ReactNode; className?
 
 /**
  * A picture of the message: through the image proxy when its address is one a page may show, else (an attachment, any
- * other host, or one that won't load) a grey picture of its size.
+ * other host, or one that won't load) a soft fill of its size, with no broken-picture mark: a preview can't have the
+ * message's files, and that is no fault.
  */
 function Media({ url, alt, spoiler, className }: { url: unknown; alt?: string; spoiler?: boolean; className?: string }) {
   const { imageHost, t } = usePageHost();
@@ -69,7 +175,7 @@ function Media({ url, alt, spoiler, className }: { url: unknown; alt?: string; s
   const src = imageUrl(url, imageHost);
   const picture = src && !broken
     ? <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" referrerPolicy="no-referrer" draggable={false} onError={() => setBroken(true)} />
-    : <span role="img" aria-label={alt || t("Image")} className="dash-dcm-ph"><ImageIcon aria-hidden="true" /></span>;
+    : <span role="img" aria-label={alt || t("Image")} className="dash-dcm-ph" />;
   const shown = Boolean(src && !broken);
   // Hidden by a spoiler, the cover takes the picture's place and size, and the picture fills it.
   if (spoiler) return <SpoilerCover className={cn("dash-dcm-media", !shown && "is-ph", className)}><div className={cn("dash-dcm-media", !shown && "is-ph")}>{picture}</div></SpoilerCover>;
@@ -205,10 +311,15 @@ function Gallery({ items }: { items: Obj[] }) {
   </div>;
 }
 
+/** A file's name from its address (`attachment://<name>`), decoded; as written when it isn't a valid escape. */
+export function fileName(url: string): string {
+  const raw = url.replace(/^attachment:\/\//, "").split(/[?#]/)[0]!.split("/").pop() ?? "";
+  try { return decodeURIComponent(raw) || url; } catch { return raw || url; }
+}
+
 /** A file: its name from `attachment://<name>`, as Discord's download box. Its bytes never reach the page. */
 function FileBox({ file }: { file: Obj }) {
-  const url = str(file.url) ?? "";
-  const name = decodeURIComponent(url.replace(/^attachment:\/\//, "").split(/[?#]/)[0]!.split("/").pop() ?? "") || url;
+  const name = fileName(str(file.url) ?? "");
   const box = <div className="dash-dcm-file">
     <FileText aria-hidden="true" className="dash-dcm-file-icon" />
     <span className="dash-dcm-file-name"><bdi>{name}</bdi></span>
@@ -250,17 +361,23 @@ function LayoutPart({ part, inBox }: { part: Obj; inBox?: boolean }) {
 }
 
 /** The message, drawn as the bot sent it. `shape` from `messageShape`. */
-export function DiscordMessage({ shape }: { shape: MessageShape }) {
+/**
+ * The message, drawn as the bot sent it. `shape` from `messageShape`. `at` (the Message's `time`, epoch ms): when it
+ * is or was sent, which its head says as Discord does ("Today at 4:49 PM", "Tomorrow at …", else the date); without
+ * it, now.
+ */
+export function DiscordMessage({ shape, at }: { shape: MessageShape; at?: number | null }) {
   const host = usePageHost();
   const { botName, t, locale } = host;
   const now = Date.now();
+  const sent = typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? at : now;
   return <article className="dash-dcm" aria-label={t("Message from {bot}", { bot: botName })}>
     <BotFace />
     <div className="dash-dcm-main">
       <div className="dash-dcm-head">
         <span className="dash-dcm-name"><bdi>{botName}</bdi></span>
         <span className="dash-dcm-app">{t("APP")}</span>
-        <time className="dash-dcm-time" dateTime={new Date(now).toISOString()}>{chatTime(now, now, locale, t)}</time>
+        <time className="dash-dcm-time" dateTime={new Date(sent).toISOString()}>{chatTime(sent, now, locale, t)}</time>
       </div>
       {shape.kind === "layout"
         ? <div className="dash-dcm-layout">{shape.layout.map((part, at) => <LayoutPart key={at} part={part} />)}</div>

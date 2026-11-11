@@ -2513,6 +2513,74 @@
   @container dcm (max-width: 260px) {
     .dash-dcm-fields > .dash-dcm-field { grid-column: span 12; }
   }
+
+  /* ---- Kit 3, round 1 (the design critic's notes): tiles, labels, folds, cards, charts and messages. */
+
+  /* Tiles: a tile's label, number and small line sit on rows every tile of the grid's row shares (subgrid), so a label
+     that wraps to two lines keeps every number of the row on one line. Past two lines a label ends on "…". Four tiles
+     go across only where each has 190px; under that, two by two. */
+  .dash-stats { grid-auto-rows: auto; row-gap: 12px; }
+  .dash-stats > * { grid-row: span 3; }
+  .dash-stat { display: grid; grid-template-rows: subgrid; row-gap: 4px; align-content: start; }
+  .dash-stat > .dash-stat-value, .dash-stat > .dash-stat-hint { margin-top: 0; }
+  .dash-stat-top { align-items: flex-start; }
+  .dash-stat-top > .dash-icon { margin-top: 1px; }
+  .dash-stat-label { display: -webkit-box; overflow: hidden; white-space: normal; line-height: 18px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .dash-stat-unit { display: inline-block; margin-left: 0; }
+  @container dash (min-width: 720px) and (max-width: 799.98px) {
+    .dash-stats.dash-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .dash-stats.dash-stats-4 > :last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
+  }
+
+  /* One kind of label: a grey pill, its tone an 8px dot before the word (grey for none). Red stays for buttons that
+     can't be taken back. In a table, a label's column is as wide as its widest label, so none is cut. */
+  .dash-tag::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--dc-faint); vertical-align: 0; }
+  .dash-tag.is-muted { color: var(--muted-foreground); }
+  .dash-tag.is-muted::before { background: color-mix(in srgb, var(--dc-faint) 55%, transparent); }
+  .dash-tag.is-danger { background: var(--dc-tile); color: var(--dc-subtle); }
+  .dash-tag.is-danger::before { background: var(--dc-red-text); }
+  .dash-table :is(td, th).dash-tag-col { width: 1%; max-width: none; white-space: nowrap; }
+  .dash-table td.dash-tag-col .dash-tag { max-width: none; }
+
+  /* A heading with an icon: its grey line starts under its words, not under the icon. A titled group of parts stands
+     24px from what is above it, more than the 12px between its own cards. A titled row's lines sit 4px under it. */
+  :is(.dash-stack-head, .dash-card-words) > .has-icon + .dash-card-note { padding-left: 26px; }
+  .dash-page > * + .dash-stack:has(> .dash-stack-head), .dash-tab-panel > * + .dash-stack:has(> .dash-stack-head) { margin-top: 8px; }
+  .dash-row > .dash-row-title + * { margin-top: -4px; }
+
+  /* A FAQ's question: no fill when pointed at (its answer would start under a seam); its words and chevron brighten. */
+  .dash-fold.is-bare > .dash-fold-h > .dash-fold-head:hover { background: none; }
+  .dash-fold.is-bare .dash-fold-title { color: var(--dc-text); }
+  .dash-fold.is-bare > .dash-fold-h > .dash-fold-head:hover :is(.dash-fold-title, .dash-fold-chev) { color: var(--dc-strong); }
+
+  /* A list's line that starts with its mark ("1. ", "- "): its next lines hang under its words, and lines of a list sit
+     4px apart, not as far apart as paragraphs. */
+  .dash-hang { padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); }
+  :is(.dash-card-body, .dash-stack, .dash-tab-panel, .dash-page, .dash-fold-in) > .dash-hang + .dash-hang { margin-top: -8px; }
+
+  /* Cards: the last part of a card (its button, or the label that says why there is none) sits at its foot. */
+  .dash-list.dash-cards > .dash-item > .dash-row > :last-child:not(:first-child) { margin-top: auto; }
+
+  /* A donut beside another chart: one column until each card has room for the legend beside the ring, so neither card
+     stands half empty beside the other. The legend's shares in the counts' face, muted. */
+  @container dash (max-width: 959.98px) {
+    .dash-cols:has(> .dash-card .dash-donut) { grid-template-columns: minmax(0, 1fr); }
+  }
+  .dash-donut-share { min-width: 40px; font-size: 13px; line-height: 20px; font-weight: 400; }
+
+  /* Messages: inline code as Discord's (85% of the words, a brighter fill); a picture the preview can't have is a soft
+     fill, smaller; at a phone's width the card around a message gives it more room. */
+  .dash-dcm-code { font-size: 0.875em; border-radius: 3px; background: color-mix(in srgb, var(--dcm-tint) 13%, transparent); }
+  :is(.dash-dcm-ph, .dash-dcm-media.is-ph) { background: linear-gradient(135deg, color-mix(in srgb, var(--dcm-tint) 10%, transparent), color-mix(in srgb, var(--dcm-tint) 4%, transparent)); box-shadow: none; }
+  .dash-dcm-gallery { max-width: 400px; }
+  .dash-dcm-embed-grid > .dash-dcm-embed-image.is-ph { width: 300px; }
+  @container dash (max-width: 479.98px) {
+    .dash-card-body:has(> .dash-dcm) { padding-left: 12px; padding-right: 12px; }
+  }
+  /* A spoiler outside a message too (`<Text spoiler>`): the same fills, from the words' own colour. */
+  .dash-dcm-spoiler { background: color-mix(in srgb, var(--dc-text) 17%, transparent); }
+  .dash-dcm-spoiler:hover { background: color-mix(in srgb, var(--dc-text) 24%, transparent); }
+  .dash-dcm-spoiler.is-shown { background: color-mix(in srgb, var(--dc-text) 10%, transparent); }
 }
 /* ==== end bot dashboards ==== */
 

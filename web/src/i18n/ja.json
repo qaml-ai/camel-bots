@@ -1898,6 +1898,7 @@
   "{value1}, fixing it…": "{value1}、修正中…",
   "Today at {value1}": "今日 {value1}",
   "Yesterday at {value1}": "昨日 {value1}",
+  "Tomorrow at {value1}": "明日 {value1}",
   "the call dropped ({value1})": "通話が切断されました（{value1}）",
   "Listening failed ({value1}).": "音声の聞き取りに失敗しました（{value1}）。",
   "Couldn't hand {value1} to its worker": "{value1}をワーカーに引き渡せませんでした",

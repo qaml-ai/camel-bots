@@ -1898,6 +1898,7 @@
   "{value1}, fixing it…": "{value1}, corrigindo…",
   "Today at {value1}": "Hoje às {value1}",
   "Yesterday at {value1}": "Ontem às {value1}",
+  "Tomorrow at {value1}": "Amanhã às {value1}",
   "the call dropped ({value1})": "a chamada caiu ({value1})",
   "Listening failed ({value1}).": "Falha ao ouvir ({value1}).",
   "Couldn't hand {value1} to its worker": "Não foi possível encaminhar {value1} ao worker",

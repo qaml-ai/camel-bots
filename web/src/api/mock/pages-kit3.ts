@@ -10,7 +10,7 @@ import type { PageMentions } from "../pages";
  */
 
 export const KIT3_ACCESS: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> } = {
-  data: { kit3_overview: "member", kit3_charts: "member", kit3_events: "member", kit3_faq: "member", kit3_log: "guildAdmin", kit3_messages: "member", kit3_posts: "member", kit3_shop: "member", kit3_giveaways: "member" },
+  data: { kit3_overview: "member", kit3_charts: "member", kit3_events: "member", kit3_faq: "member", kit3_log: "guildAdmin", kit3_messages: "member", kit3_posts: "member", kit3_shop: "member", kit3_giveaways: "member", kit3_flagged: "guildAdmin" },
   methods: { kit3_signup: "member" },
 };
 const KIT3_DATA = new Set(Object.keys(KIT3_ACCESS.data));
@@ -27,8 +27,8 @@ const text = (words: string, p: Record<string, unknown> = {}) => n("Text", p, [l
 
 const SERVER_TREE: PageTree = {
   v: 1, kit: 3, id: "kit3-server", title: lit("Server") as PageTree["title"], access: "member", refresh: "live",
-  data: [{ name: "kit3_overview", args: {} }, { name: "kit3_charts", args: {} }, { name: "kit3_events", args: {} }, { name: "kit3_faq", args: {} }, { name: "kit3_log", args: {} },
-    { name: "kit3_shop", args: {} }, { name: "kit3_giveaways", args: {} }],
+  data: [{ name: "kit3_overview", args: {} }, { name: "kit3_charts", args: {} }, { name: "kit3_events", args: {} }, { name: "kit3_faq", args: {} },
+    { name: "kit3_log", args: { page: lit(1), limit: lit(10) } }, { name: "kit3_shop", args: {} }, { name: "kit3_giveaways", args: {} }, { name: "kit3_flagged", args: {} }],
   methods: ["kit3_signup"], configKeys: [], sourceHash: "mock-kit3-server",
   root: n("Page", { title: lit("Server") }, [
     n("Section", {}, [
@@ -43,29 +43,40 @@ const SERVER_TREE: PageTree = {
         names: lit({ general: "#general", games: "#looking-for-group", help: "#help" }) }),
     ]),
     n("Chart", { of: data(1, "joins"), kind: lit("line"), x: lit("day"), y: lit("members"), label: lit("Members, last 30 days"), format: lit("number") }),
+    // A card's last part is its button, or the label that says why there is none, in the same place.
     n("Section", { title: lit("Game nights this week"), icon: lit("calendar"), description: lit("Sign-ups close an hour before each starts.") }, [
       n("List", { of: data(2, "rows"), columns: lit(3), empty: lit("Nothing planned yet.") }, undefined, { row: n("Section", { title: row("name") }, [
         n("Text", { format: lit("relative"), size: lit("sm"), tone: lit("muted") }, [row("starts_at")]),
         n("Text", {}, [row("blurb")]),
-        n("Tag", { text: row("spots_line"), tone: row("tone") }),
+        n("Tag", { text: row("spots_line"), tone: row("tone"), unless: row("full") }),
         n("Button", { action: lit("kit3_signup"), label: lit("Sign up"), args: { args: { night: row("id") } }, unless: row("full") }),
+        n("Tag", { text: lit("Full"), tone: lit("muted"), when: row("full") }),
       ]) }),
     ]),
     // A List alone in a Section with columns: its rows as cards, three across (the shop the builder probe wrote).
-    n("Section", { columns: lit(3) }, [
+    n("Section", { title: lit("Shop"), icon: lit("coins"), description: lit("Spend the coins you earn by chatting."), columns: lit(3) }, [
       n("List", { of: data(5, "items") }, undefined, { row: n("Section", { title: row("title") }, [
+        n("Text", { size: lit("sm"), tone: lit("muted") }, [row("price_line")]),
         n("Text", {}, [row("description")]),
-        n("Text", { size: lit("lg") }, [row("price_line")]),
-        n("Tag", { text: row("stock_line"), tone: row("tone") }),
+        n("Tag", { text: row("stock_line"), tone: row("tone"), when: row("stock") }),
         n("Button", { action: lit("kit3_signup"), label: lit("Buy"), args: { args: { item: row("id") } }, when: row("stock") }),
+        n("Tag", { text: lit("Sold out"), tone: lit("muted"), unless: row("stock") }),
       ]) }),
     ]),
     // Titled rows that open a window start at the row's left edge, and end on a chevron when they show no Button.
     n("Section", { title: lit("Running giveaways"), icon: lit("gift") }, [
       n("List", { of: data(6, "rows"), opens: lit("giveaway"), empty: lit("Nothing is running right now.") }, undefined, { row: n("Section", { title: row("prize") }, [
-        n("Text", { format: lit("relative") }, [row("ends_at")]),
-        n("Text", {}, [row("entries_line")]),
+        n("Text", { format: lit("relative"), size: lit("sm"), tone: lit("muted") }, [row("ends_at")]),
+        n("Text", { size: lit("sm"), tone: lit("muted") }, [row("entries_line")]),
         n("Button", { action: lit("kit3_signup"), label: lit("End now"), tone: lit("danger"), args: { args: { night: row("id") } }, when: row("can_end"), confirm: lit("End this giveaway now?") }),
+      ]) }),
+    ]),
+    // `<Text quote spoiler>`: what a flagged message said, hidden until a moderator chooses to read it.
+    n("Section", { title: lit("Flagged for review"), icon: lit("shield-alert") }, [
+      n("List", { of: data(7, "rows"), empty: lit("Nothing flagged.") }, undefined, { row: n("Section", {}, [
+        n("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }),
+        n("Text", { quote: lit(true), spoiler: lit(true) }, [row("text")]),
+        n("Text", { size: lit("sm"), tone: lit("muted") }, [row("rule")]),
       ]) }),
     ]),
     n("Window", { id: lit("giveaway"), title: lit("Giveaway") }, undefined, { row: n("Section", {}, [
@@ -74,16 +85,17 @@ const SERVER_TREE: PageTree = {
     ]) }),
     n("Section", { title: lit("Server rules"), fold: lit(true), icon: lit("scroll-text"), description: lit("What everyone agreed to when they joined.") }, [
       text("1. Be kind. No slurs, no harassment, no hate."),
-      text("2. Keep spoilers in #spoilers, marked with ||bars||."),
-      text("3. No self-promotion outside #share-your-stuff."),
+      text("2. Keep spoilers in the spoilers channel, and hide them with the spoiler marks."),
+      text("3. No self-promotion outside the share-your-stuff channel."),
       text("4. Dice rolls are final. Arguing with the dice is a 10-minute timeout."),
       text("Breaking a rule earns a strike. Three strikes is a one-day timeout.", { tone: lit("muted"), size: lit("sm") }),
     ]),
     n("Section", { title: lit("Questions people ask"), icon: lit("circle-help") }, [
       n("List", { of: data(3, "rows"), empty: lit("No questions yet.") }, undefined, { row: n("Section", { title: row("q"), fold: lit(true) }, [n("Text", {}, [row("a")])]) }),
     ]),
-    n("Section", { title: lit("Moderation log"), fold: lit(true), icon: lit("shield"), description: lit("The last 40 things moderators did. It loads when you open it.") }, [
-      n("Table", { of: data(4, "rows"), limit: lit(40), columns: lit([{ key: "who", label: "Member", avatar: "avatar" }, { key: "what", label: "What", tag: "tone" }, { key: "by", label: "By" }, { key: "at", label: "When", format: "relative" }]) }),
+    // A long log, ten a page, which loads when it opens.
+    n("Section", { title: lit("Moderation log"), fold: lit(true), icon: lit("shield"), description: lit("Everything moderators did, newest first. It loads when you open it.") }, [
+      n("Table", { of: data(4, "rows"), paged: lit(true), limit: lit(10), columns: lit([{ key: "who", label: "Member", avatar: "avatar" }, { key: "what", label: "What", tag: "tone" }, { key: "by", label: "By" }, { key: "at", label: "When", format: "relative" }]) }),
     ]),
   ]),
 };
@@ -96,13 +108,11 @@ const WELCOME_TREE: PageTree = {
     n("Section", { title: lit("Welcome message"), icon: lit("party-popper"), description: lit("What a new member sees in #welcome.") }, [n("Message", { of: data(0, "welcome") })]),
     n("Section", { title: lit("Server guide"), icon: lit("book-open"), description: lit("Pinned in #start-here.") }, [n("Message", { of: data(0, "guide") })]),
     n("Section", { title: lit("Ticket panel"), icon: lit("ticket"), description: lit("Posted in #support.") }, [n("Message", { of: data(0, "panel") })]),
-    n("Message", { of: data(0, "levelUp") }),
-    n("Message", { of: data(0, "cheer") }),
+    n("Section", { title: lit("Level-up message"), icon: lit("trophy"), description: lit("Sent in #levels.") }, [n("Message", { of: data(0, "levelUp") })]),
+    n("Section", { title: lit("Natural 20"), icon: lit("dice-5"), description: lit("Sent when someone rolls a 20.") }, [n("Message", { of: data(0, "cheer") })]),
+    // Each post's head says when it goes out (`time`), as Discord will.
     n("Section", { title: lit("Scheduled posts"), icon: lit("megaphone") }, [
-      n("List", { of: data(1, "rows"), empty: lit("Nothing scheduled.") }, undefined, { row: n("Section", {}, [
-        n("Text", { size: lit("sm"), tone: lit("muted"), format: lit("datetime") }, [row("at")]),
-        n("Message", { of: row("message") }),
-      ]) }),
+      n("List", { of: data(1, "rows"), empty: lit("Nothing scheduled.") }, undefined, { row: n("Message", { of: row("message"), time: row("at") }) }),
     ]),
   ]),
 };
@@ -209,10 +219,20 @@ const FAQ_ROWS = [
   { q: "How do I get the Artist role?", a: "Share something you made in #share-your-stuff. A moderator adds the role within a day." },
 ];
 
-function log(now: number) {
+/** The log: 40 things, a page of them at a time (`page` from 1, `limit`), with the total. */
+function log(now: number, args: Record<string, unknown>) {
   const whats = [["Warned", "warning"], ["Timed out", "warning"], ["Message removed", "muted"], ["Banned", "danger"], ["Note", "default"]] as const;
   const names = ["Mika", "ada", "rowan", "noor", "Bex", "Cal", "Dax", "Eli"];
-  return { rows: Array.from({ length: 40 }, (_, i) => ({ who: names[i % names.length], avatar: null, what: whats[i % whats.length]![0], tone: whats[i % whats.length]![1], by: i % 3 ? "Moderator Fern" : "Dice Goblins bot", at: now - (i * 37 + 5) * MINUTE })) };
+  const rows = Array.from({ length: 40 }, (_, i) => ({ id: `l${i}`, who: names[i % names.length], avatar: null, what: whats[i % whats.length]![0], tone: whats[i % whats.length]![1], by: i % 3 ? "Moderator Fern" : "Dice Goblins bot", at: now - (i * 37 + 5) * MINUTE }));
+  const limit = typeof args.limit === "number" ? args.limit : 10, page = typeof args.page === "number" ? args.page : 1;
+  return { rows: rows.slice((page - 1) * limit, page * limit), total: rows.length };
+}
+
+function flagged(now: number) {
+  return { rows: [
+    { id: "f1", name: "noor", avatar: null, at: now - 12 * MINUTE, text: "the ending of the campaign is that the king was the dragon all along", rule: "Spoilers outside #spoilers" },
+    { id: "f2", name: "Dax", avatar: null, at: now - 2 * HOUR, text: "join my server for free nitro, link in my profile", rule: "Self-promotion" },
+  ] };
 }
 
 function posts(now: number) {
@@ -223,13 +243,14 @@ function posts(now: number) {
 }
 
 /** A kit 3 fetch's answer: its value and, for the pages with messages, the names of the ids in them. */
-export function kit3Data(name: string, viewer: string, now = Date.now()): { value: unknown; mentions?: PageMentions } {
+export function kit3Data(name: string, viewer: string, now = Date.now(), args: Record<string, unknown> = {}): { value: unknown; mentions?: PageMentions } {
   switch (name) {
     case "kit3_overview": return { value: { members: 1240, joined_line: "38 joined this week", messages: 5_218_340, reply: 4, coins: 2_500_000 } };
     case "kit3_charts": return { value: charts(now) };
     case "kit3_events": return { value: events(now) };
     case "kit3_faq": return { value: { rows: FAQ_ROWS } };
-    case "kit3_log": return { value: log(now) };
+    case "kit3_log": return { value: log(now, args) };
+    case "kit3_flagged": return { value: flagged(now) };
     case "kit3_shop": return { value: { items: [
       { id: "s1", title: "Custom role colour", description: "Pick any colour for your name for 30 days.", price_line: "2,500 coins", stock_line: "In stock", tone: "success", stock: 12 },
       { id: "s2", title: "Extra character slot", description: "Keep one more character sheet with the bot.", price_line: "5,000 coins", stock_line: "3 left", tone: "warning", stock: 3 },

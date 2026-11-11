@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { PageNode } from "@shared/pages";
 import type { PageMentions } from "@/api/pages";
 import { KIT3_TREES, kit3Data } from "@/api/mock/pages-kit3";
-import { cutTo, thinned, xLabels } from "./chart";
+import { axisRange, cutTo, dateTicks, thinned, xLabels } from "./chart";
 import { fieldSpans, messageShape } from "./discord-message";
 import { slicesOf } from "./donut";
 import { PageHostProvider, type DataState } from "./host";
@@ -140,7 +140,7 @@ describe("icons (spec 5)", () => {
 
 describe("units, unless, and rows as cards (round 2)", () => {
   it("writes a Stat's unit after its number, and none after nothing", () => {
-    expect(html({ tree: tree([node("Stat", { label: lit("Bank"), value: lit(2500), format: lit("number"), unit: lit("coins") })]) })).toContain('2,500<span class="dash-stat-unit">coins</span>');
+    expect(html({ tree: tree([node("Stat", { label: lit("Bank"), value: lit(2500), format: lit("number"), unit: lit("coins") })]) })).toMatch(/2,500(<!-- -->)? <span class="dash-stat-unit">coins<\/span>/);
     expect(html({ tree: tree([node("Stat", { label: lit("Bank"), value: data(0, "x"), unit: lit("coins") })]), data: { 0: ready({}) } })).not.toContain("coins");
   });
   it("hides a part while its unless is something, and while it loads", () => {
@@ -318,5 +318,73 @@ describe("the kit 3 mock pages", () => {
   it("send a member No Access for a channel only staff see", () => {
     expect(kit3Data("kit3_messages", "member").mentions?.channels?.["666666666666666666"]).toBeNull();
     expect(kit3Data("kit3_messages", "owner").mentions?.channels?.["666666666666666666"]).toBe("staff-room");
+  });
+});
+
+describe("round 1: limits, safety, spoilers, times", () => {
+  it("cuts a message to what Discord lets one hold: its words, its embeds' words in all, each part, a layout", () => {
+    const shape = messageShape({ content: "w".repeat(5000), embeds: [{ title: "t".repeat(400), description: "d".repeat(5000), fields: Array.from({ length: 40 }, () => ({ name: "n".repeat(300), value: "v".repeat(2000) })) }] });
+    if (shape?.kind !== "content") throw new Error("not a content message");
+    expect(shape.content).toHaveLength(2000);
+    expect(shape.content.endsWith("…")).toBe(true);
+    const [embed] = shape.embeds as Array<{ title: string; description: string; fields: Array<{ name?: string; value?: string }> }>;
+    expect(embed!.title).toHaveLength(256);
+    expect(embed!.description).toHaveLength(4096);
+    expect(embed!.fields).toHaveLength(25);
+    const drawn = embed!.title.length + embed!.description.length + embed!.fields.reduce((sum, field) => sum + (field.name?.length ?? 0) + (field.value?.length ?? 0), 0);
+    expect(drawn).toBeLessThanOrEqual(6000);
+    const layout = messageShape({ layout: Array.from({ length: 30 }, () => ({ type: "container", components: Array.from({ length: 30 }, () => ({ type: "text", content: "x".repeat(400) })) })) });
+    if (layout?.kind !== "layout") throw new Error("not a layout");
+    const count = (parts: Array<Record<string, unknown>>): number => parts.reduce((sum, part) => sum + 1 + (Array.isArray(part.components) ? count(part.components as Array<Record<string, unknown>>) : 0), 0);
+    expect(count(layout.layout as Array<Record<string, unknown>>)).toBeLessThanOrEqual(40);
+    expect(JSON.stringify(layout.layout).match(/x+/g)!.join("").length).toBeLessThanOrEqual(4000);
+  });
+  it("draws a huge message fast", () => {
+    const started = performance.now();
+    message({ embeds: Array.from({ length: 50 }, () => ({ title: "`".repeat(6000), description: `# a${" ".repeat(6000)}x`, fields: Array.from({ length: 50 }, () => ({ name: "[".repeat(3000) + "]".repeat(3000), value: "`".repeat(6000) })) })) });
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+  it("never throws on a bot's odd values: a bad escape in a file's name, names that aren't words, any shape", () => {
+    expect(message({ layout: [{ type: "file", url: "attachment://%E0%A4%A" }] })).toContain("<bdi>%E0%A4%A</bdi>");
+    expect(message(`<@${ID.mika}> <@&${ID.mods}>`, { users: { [ID.mika]: 5 as unknown as string }, roles: { [ID.mods]: { name: null as unknown as string, color: 1 } } })).toContain("@<bdi>deleted-role</bdi>");
+    for (const odd of [{ embeds: [null, 5, { fields: [null, { name: 5 }] }] }, { layout: [{ type: "section", text: [null, 5] }, { type: "gallery", items: "x" }] }, { components: [{ type: "row", components: [{ type: "button", emoji: 5 }] }] }]) {
+      expect(() => message(odd)).not.toThrow();
+    }
+  });
+  it("hides a <Text spoiler> until pressed, with quote and without, in a row too", () => {
+    const out = html({ tree: tree([text("the dragon did it", { spoiler: lit(true) }), text("so did the king", { spoiler: lit(true), quote: lit(true) })]) });
+    expect(out.match(/role="button" tabindex="0" aria-label="Spoiler"/g)).toHaveLength(2);
+    expect(out).toMatch(/<span aria-hidden="true" class="dash-dcm-spoiler-in"><span>the dragon did it<\/span><\/span>/);
+    const listed = html({ tree: tree([node("List", { of: data(0) }, undefined, { row: node("Section", {}, [node("Person", { name: row("name") }), node("Text", { quote: lit(true), spoiler: lit(true) }, [row("text")])]) })], 1), data: { 0: ready([{ name: "noor", text: "secret" }]) } });
+    expect(listed).toMatch(/aria-label="Spoiler"[^>]*><span aria-hidden="true" class="dash-dcm-spoiler-in">secret/);
+  });
+  it("says a Message's time as Discord does, from `time`, and now without it", () => {
+    const later = Date.now() + 26 * 3600_000;
+    const out = html({ tree: tree([node("Message", { of: data(0, "m"), time: data(0, "at") })], 1), data: { 0: ready({ m: "hi", at: new Date(later).toISOString() }) } });
+    expect(out).toMatch(/class="dash-dcm-time"[^>]*>(Tomorrow at|\d\d\/\d\d\/\d{4}) /);
+    expect(out).toContain(new Date(later).toISOString());
+    expect(html({ tree: tree([node("Message", { of: data(0, "m"), time: data(0, "at") })], 1), data: { 0: ready({ m: "hi", at: "not a time" }) } })).toMatch(/>Today at /);
+  });
+  it("writes a 24-hour clock with two digits, as Discord's French and Japanese do", () => {
+    const night = new Date(2026, 10, 11, 0, 9).getTime();
+    expect(discordTimestamp(night, "t", "fr")).toBe("00:09");
+    expect(discordTimestamp(night, "t", "ja")).toBe("00:09");
+    expect(discordTimestamp(night, "t", "en-US")).toBe("12:09 AM");
+  });
+  it("hangs a list line's next lines under its words", () => {
+    expect(html({ tree: tree([text("1. Be kind.")]) })).toMatch(/class="[^"]*dash-hang" style="--hang:[\d.]+em"/);
+    expect(html({ tree: tree([text("Be kind.")]) })).not.toContain("dash-hang");
+  });
+  it("names a date axis a week apart, counting back from the last day", () => {
+    expect(dateTicks(30, 31, 42, 900, true)).toEqual([1, 8, 15, 22, 29]);
+    expect(dateTicks(5, 100, 42, 500, true)).toEqual([0, 1, 2, 3, 4]);
+    const sparse = dateTicks(30, 9, 42, 260, true);
+    expect(sparse.at(-1)).toBe(29);
+    for (let i = 1; i < sparse.length; i++) expect((sparse[i]! - sparse[i - 1]!) * 9).toBeGreaterThanOrEqual(63);
+  });
+  it("starts a line's side near its values when they all sit high, and bars on 0", () => {
+    expect(axisRange("line", [1100, 1222], true)).toEqual({ base: 1100, step: 50 });
+    expect(axisRange("bar", [1100, 1222], true).base).toBe(0);
+    expect(axisRange("line", [10, 100], true).base).toBe(0);
   });
 });
