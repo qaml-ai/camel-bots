@@ -420,7 +420,6 @@
   "Optional": "Facultatif",
   "Or": "Ou",
   "or reply to one of its messages": "ou répondre à l’un de ses messages",
-  "or say “": "ou dites “",
   "Or use one you connected before:": "Ou utilisez une application déjà connectée :",
   "Otherwise we'll answer in your camel-builder chat, and you can always find us in the": "Sinon, nous répondrons dans votre conversation avec camel-builder. Vous pouvez aussi nous retrouver sur",
   "Our Terms and Privacy Policy": "Nos conditions d’utilisation et notre politique de confidentialité",
@@ -595,7 +594,7 @@
   "Token saved privately. camel-builder never saw it. Keep it private: don't reset it again or paste it anywhere else, or Discord turns it off.": "Jeton enregistré en privé. camel-builder ne l’a jamais vu. Gardez-le privé : ne le réinitialisez plus et ne le collez nulle part ailleurs, sinon Discord le désactivera.",
   "Token works": "Le jeton fonctionne",
   "Too long:": "Trop long :",
-  "Try": "Essayez",
+  "Try": "Essayer",
   "Try again": "Réessayer",
   "Try it in a voice call": "Essayer lors d’un appel vocal",
   "Turn both on": "Activer les deux",
@@ -649,7 +648,6 @@
   "We suggested one. Change it if you like.": "Nous en avons proposé un. Vous pouvez le modifier.",
   "We'll reply to": "Nous répondrons à",
   "Webhooks": "Webhooks",
-  "Welcome to #": "Bienvenue dans #",
   "went into": "est allé dans",
   "What changes": "Ce qui change",
   "What changes between Camel's app and your own Discord app.": "Différences entre l’application de Camel et votre propre application Discord.",
@@ -3554,5 +3552,7 @@
   "Sign in to see {name}'s pages for your server.": "Connectez-vous pour voir les pages de {name} pour votre serveur.",
   "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "Vous êtes connecté en tant que {user}. Si vous avez un autre compte Discord, déconnectez-vous et essayez avec celui-là.",
   "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "Nous voyons votre nom, votre photo et votre e-mail Discord, et les serveurs dont vous faites partie. Nous ne pouvons pas lire vos messages ni publier à votre place.",
-  "Sign in again": "Se reconnecter"
+  "Sign in again": "Se reconnecter",
+  "Welcome to #{channel}!": "Bienvenue dans #{channel} !",
+  "Try {command} or say “{name}”.": "Essayez {command} ou dites « {name} »."
 }
