@@ -4,7 +4,7 @@ import { createApi } from "../src/api/api.ts";
 import { Bots, PREVIEW_PEOPLE, previewPagePeople } from "../src/api/bots.ts";
 import { ApiError } from "../src/api/http.ts";
 import { PageRoutes } from "../src/api/page-routes.ts";
-import { DiscordTimeoutError } from "../src/discord/rest.ts";
+import { DiscordApiError, DiscordTimeoutError } from "../src/discord/rest.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 
 const G = "100000000000000001", C = "200000000000000001", PRIVATE = "200000000000000002", UNKNOWN = "200000000000000003";
@@ -65,6 +65,7 @@ test("HTTP calls check picker fields in the full build before running the method
   for (const args of bad) {
     const before: number = state.events.length, answer = await call(args);
     assert.deepEqual([answer.status, answer.body.error.code], [400, "field_invalid"], JSON.stringify(args));
+    assert.deepEqual(answer.body.error.field, Object.keys(args)[0], "the error names the refused field");
     assert.equal(state.events.length, before, "a refused pick never reaches the method");
   }
   const args = { channel: C, role: R, person: M, many: [M], date: "2026-11-12", time: "2026-11-12T15:00:00Z", select: ["a"], old: "unchanged" };
@@ -160,6 +161,16 @@ test("member search uses the bot app's REST client, caps answers and maps Discor
   const searched = new URL(requests[1], "https://discord.test");
   assert.equal(searched.pathname, `/guilds/${G}/members/search`);
   assert.equal(searched.searchParams.get("query"), "Al & S"); assert.equal(searched.searchParams.get("limit"), "25");
+  // A Discord id answers that one member, or nobody when they are not in the server.
+  const byId: string[] = [];
+  const one = new Bots({ db: {}, admin: { directory: { bot: async () => ({ app: "own-app" }) }, apps: { client: async () => ({ rest: { get: async (path: string) => {
+    byId.push(path); if (path.endsWith("/channels")) return [];
+    if (path.endsWith(`/members/${U}`)) return { nick: null, user: { id: U, username: "one", global_name: "One", avatar: null } };
+    throw new DiscordApiError("GET", path, 404, { code: 10007, message: "Unknown Member" });
+  } } }) } } } as any);
+  assert.deepEqual(await one.configMembers(G, "bot", U), [{ id: U, name: "One", username: "one", avatar: null }]);
+  assert.deepEqual(await one.configMembers(G, "bot", M), []);
+  assert.ok(byId.every(path => !path.includes("/members/search")), "an id is looked up, not searched");
   error = new DiscordTimeoutError("search", 1000);
   await assert.rejects(actual.configMembers(G, "bot", "a"), (error: any) => error.status === 503 && error.code === "discord_unavailable");
 });

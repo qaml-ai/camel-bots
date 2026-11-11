@@ -746,7 +746,7 @@ export const ui = {
   const call = (args: object, where: object = scope) => request("/call", { ...where, id: `real-kit3-${++sequence}`, method: "save", args });
   for (const args of [{ channel: R }, { role: C }, { person: R }, { date: "2026-02-30" }]) {
     const response = await call(args);
-    assert.deepEqual([response.status, response.body.error.code], [400, "field_invalid"]);
+    assert.deepEqual([response.status, response.body.error.code, response.body.error.field], [400, "field_invalid", Object.keys(args)[0]]);
   }
   assert.equal(methods, 0);
   const args = { channel: C, role: R, person: M, date: "2026-11-12" };

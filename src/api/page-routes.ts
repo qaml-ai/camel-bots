@@ -192,8 +192,8 @@ export class PageRoutes {
     if (op === "method") {
       const fields = pagePickerFields(loaded.build.pages ?? [], name).filter(field => Object.hasOwn(args, field.name));
       if (loaded.rights === "member" && fields.some(serverPicker)) throw new ApiError(403, "page_forbidden", "You no longer have access.");
-      const refuse = (problem: string | null) => { if (problem) throw new ApiError(400, "field_invalid", problem); };
-      for (const field of fields) refuse(pagePickerProblem(field, args[field.name]));
+      const refuse = (problem: string | null, field: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), { field }); };
+      for (const field of fields) refuse(pagePickerProblem(field, args[field.name]), field.name);
       const targets: PagePickerTargets = scope.preview && fields.some(serverPicker) ? {
         ...await this.bots.previewConfigTargets(session.user.id, bot), members: new Set(people.map(person => person.id)),
       } : {};
@@ -209,7 +209,7 @@ export class PageRoutes {
             if (found !== null) (targets.members as Set<string>).add(id);
           }
         }
-        refuse(pagePickerProblem(field, args[field.name], targets));
+        refuse(pagePickerProblem(field, args[field.name], targets), field.name);
       }
     }
     const start = Date.now();

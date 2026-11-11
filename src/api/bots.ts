@@ -3163,8 +3163,13 @@ export class Bots {
     const { rest, app } = await this.guildChannels(guild, bot);
     type Member = { nick?: string | null; avatar?: string | null; user: { id: string; username: string; global_name?: string | null; avatar?: string | null } };
     let members: Member[];
-    try { members = await rest.get(`/guilds/${guild}/members/search?${new URLSearchParams({ query: q, limit: "25" })}`); }
-    catch (error) { throw channelsError(error, !!app); }
+    try {
+      // An id names one member: Get Guild Member, and nobody (not an error) when they are not in the server.
+      if (/^\d{17,20}$/.test(q)) {
+        try { members = [await rest.get<Member>(`/guilds/${guild}/members/${q}`)]; }
+        catch (error) { if (error instanceof DiscordApiError && error.status === 404 && (error.code === 10007 || error.code === 10013)) members = []; else throw error; }
+      } else members = await rest.get(`/guilds/${guild}/members/search?${new URLSearchParams({ query: q, limit: "25" })}`);
+    } catch (error) { throw channelsError(error, !!app); }
     return members.slice(0, 25).map(member => ({ id: member.user.id, name: member.nick || member.user.global_name || member.user.username,
       username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }

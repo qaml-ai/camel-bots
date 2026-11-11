@@ -1250,7 +1250,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Name to find. Required. 1 to 100 characters."
+            "description": "Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters."
           }
         ],
         "responses": {
@@ -2826,7 +2826,7 @@
     },
     "/api/bots/{id}/pages/call": {
       "post": {
-        "summary": "Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick",
+        "summary": "Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name",
         "operationId": "postApiBotsBy_idPagesCall",
         "parameters": [
           {
@@ -6164,6 +6164,10 @@
                   "handle",
                   "url"
                 ]
+              },
+              "field": {
+                "description": "field_invalid: the name of the page Field whose value was refused",
+                "type": "string"
               }
             },
             "required": [
