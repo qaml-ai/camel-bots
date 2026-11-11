@@ -129,6 +129,9 @@ export async function planTemplate(files: Readonly<Record<string, string>>, ids:
   };
 }
 
+/** `next`'s last sentence when use_template wrote a module's dashboard page. */
+export const DASHBOARD_NEXT = "The bot has a dashboard too: look at it with preview_ui and ask the person what to change on it.";
+
 /** use_template's answer: what was added (each module's commands and settings), what to do by hand, and next steps. */
 export async function templateAnswer(plan: TemplatePlan, outcome: { written: string[]; changed: string[] }, dir = TEMPLATES) {
   const added = [];
@@ -162,7 +165,7 @@ export async function templateAnswer(plan: TemplatePlan, outcome: { written: str
     ...(conflicts.length ? { conflicts: { files: conflicts, why: "The bot's copy differs from the template's (or changed while this wrote): left as it is. If check fails in them, bring the bot's copy in line by hand." } } : {}),
     ...(plan.writes["NOTES.md"] !== undefined && !missed("NOTES.md") ? { notes: "NOTES.md's ## Modules section lists every module" } : {}),
     ...(pages.length ? { pages: { files: pages, what: "Each is its module's dashboard page, opened on the web. Look at one with preview_ui. Change what a page shows in the page; the data and actions it calls are the module's (its `ui`, in lib/<module>/)." } } : {}),
-    next: `Read lib/<module>/README.md before changing a module, and make what the person asked there (settings.ts defaults, its code), not in lib/core. Then check, preview the main paths${example ? ` (a grouped command by its name alone: command "${example.split(" ").at(-1)}")` : ""}, and save.`,
+    next: `Read lib/<module>/README.md before changing a module, and make what the person asked there (settings.ts defaults, its code), not in lib/core. Then check, preview the main paths${example ? ` (a grouped command by its name alone: command "${example.split(" ").at(-1)}")` : ""}, and save.${pages.length ? ` ${DASHBOARD_NEXT}` : ""}`,
   };
 }
 
