@@ -923,6 +923,16 @@ For an unknown tag or prop, the name written is kept when it looks like one (let
 else `other`: it is a name camel-builder chose in code, never a person's words or a value, and it is what says which
 parts to build next.
 
+A check's work follows the page's size, whatever the page holds (security review B2, finding 1: a 60 KB page held the
+node for 35 s). A problem is reported once per place and code, and only a new one costs its message's part and prop.
+Every refusal counts toward a budget of 200 (`PAGE_REFUSAL_BUDGET`), repeats included; past it, or past 20 problems,
+the check stops with the "There are more problems" line. A Window's reads are checked once for each schema of the
+lists that open it, and a read is not checked again once it is refused. Its sends are kept once, with the rows of each
+list that opens it, and are never multiplied out (`openerSends`). The node limit is checked while the page is read: at
+the 601st component the check stops, and the problem says how many components the page has. `compilePages` bounds its
+checks across pages the same way, and a place that sends a field another page shows is refused once, naming the first
+such page.
+
 The events are `ops_events` rows of kind `page_refused` (subject: the bot), kept 14 days, at most 60 a minute. They
 are recorded by camel-builder's check and by a release; a save refused with no check before it is not counted, since
 the save tool's own check is not told which bot it is. Read them with:
