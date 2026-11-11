@@ -352,6 +352,57 @@ the normal event limits.
     "Open full size", and camel-builder changing the draft under an open page. The server settings screen keeps its
     own way: its page select and its back button ask "Discard unsaved settings?".
 
+### The member door
+
+The About page offers `/b/<code>/dashboard` when pages are on and a released page survives at `guildAdmin`, or server
+settings provide its generated page. A generated page without a server setting does not count. It shows the line only to
+signed-in people who have a page to open (the owner, or a server shared with the bot), so it never leads to "No pages for
+you here yet"; P7b brings it back for signed-out visitors.
+Public-link resolution does not select page trees. Only the About API reads the released `pages` for its `dashboard`
+boolean, cached by bot and release version in at most 500 entries (oldest out first). Pages off skips that read.
+`GET /api/public-bots/:code/dashboard` checks sign-in, the public link, then the pages switch. `shared()` takes one
+viewer guard token before any ownership, Discord or installation read, for owners and non-owners alike. It reads the
+person's Discord list before installation, reads only installations among that list's ids once, then reads the
+candidate public-link server rows in one query. It decides rights in memory using the same helper as `pageRights`:
+owner servers admit members and managers; public-link servers admit only managers. After counting candidates, it
+takes `min(n, 60) - 1` more tokens when positive, for a total of `max(1, min(n, 60))`, including denied candidates. Names and icons come from that
+person's list. Owners and editors skip Discord and get their full dashboard's bot id; other people get it only if
+they manage a shared server. Plain members get `botId: null`. Non-owners without Discord tokens get Auth's 403
+`discord_required` on this endpoint; ordinary page membership still treats them as belonging to no servers.
+
+The code also scopes `GET /api/public-bots/:code/pages`, `GET .../pages/:page`, `POST .../pages/data` and
+`POST .../pages/call`. These use the same page authorization and pruning, refuse preview and view-as, and keep the bot
+id out of member responses and addresses. Replacing or turning off the link ends access through that code.
+Data batches cost `max(1, fetches.length)` guard tokens. An empty batch returns `[]` after refusing preview/view-as
+where applicable, without creating a user-name cache entry.
+
+PageRoutes caches guild lists per session for 30 seconds. Reads can lag a kick or a lost Manage Server permission by
+that much; method calls clear that page cache and refresh before dispatch. The page cache also stores failures.
+GuildAccess also keeps a failure-only cache by session id, shared by member and manager lookups, including token
+refresh failures: 401 for 30 seconds; 429 and 503 for Retry-After seconds (five if absent, capped at 60). It sweeps
+expired entries on each lookup and rethrows the same ApiError while an entry lives, without asking Discord or
+refreshing a token. Successes are not cached there. Pages, settings, channels, roles, server bot lists and api.ts's
+managed-server reads (guild lists, channel lists, preview server and bindings) all share it; a fresh page method does
+not bypass it. The managed-server routes retain Auth's `discord_required` error for tokenless sessions; preview
+server GET still keeps its source and empty choices when the lookup fails. A cached Discord failure does not stop
+owners or editors from loading or calling pages in owner servers; their dispatch proof uses an empty guild list if
+the page snapshot failed.
+For non-owners and non-editors, both `pageRights` and settings `authorize` read the person's Discord list before
+checking only the requested guild's installation, using the same app-presence rule as `configGuilds`. Both include
+the public-server existence check in their first owner query, even for an absent installation or bot (a left join
+keeps one row for a missing bot). Installed and absent servers therefore do the same public-server DB work, and
+Discord failures answer identically for both. After a successful read,
+pages give non-owners and non-editors the same 403 `page_forbidden` with "You no longer have access" for an absent
+bot or installation and insufficient rights. Settings, channels and roles give owners, editors and managers of
+that server 404 "No such bot in that server" for absent bots or installations. Everyone else gets the same 403
+`not_a_manager` with "You can't open this in that server." for absence or insufficient rights; the server bot list
+uses that neutral denial too. Owners and editors bypass Discord only in owner servers and retain 404 for absent
+installations on pages too.
+
+Members of servers that added the bot through its public link still get no pages; only their managers do. Changing
+that rule awaits the founder's call. Dashboard sign-ins have their own `dashboard` after-sign-in code, so someone
+opening another person's bot is not described as a failed builder.
+
 ## 5. Discord Activities
 
 **Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.

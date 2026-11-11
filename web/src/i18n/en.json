@@ -3363,7 +3363,6 @@
   "Only new accounts can use it, in their first {days} days. They get {credits} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.": "Only new accounts can use it, in their first {days} days. They get {credits} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.",
   "3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits when they send their first message to camel-builder.": "3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits when they send their first message to camel-builder.",
   "Sign up and send your first message to get {credits} free credits to make a Discord bot. Just describe what it should do.": "Sign up and send your first message to get {credits} free credits to make a Discord bot. Just describe what it should do.",
-  "Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.": "Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.",
   "It's free for your server. To take it out, remove it in Server Settings, under Integrations, like any other app.": "It's free for your server. To take it out, remove it in Server Settings, under Integrations, like any other app.",
   "Try again in a moment.": "Try again in a moment.",
   "About this page": "About this page",
@@ -3542,5 +3541,18 @@
   "juniper": "juniper",
   "theo": "theo",
   "mochi": "mochi",
-  "{bot} is ready to try.": "{bot} is ready to try."
+  "{bot} is ready to try.": "{bot} is ready to try.",
+  "In a server with {name}? {link}.": "In a server with {name}? {link}.",
+  "Open your dashboard": "Open your dashboard",
+  "{name}'s dashboard": "{name}'s dashboard",
+  "Couldn't check your servers": "Couldn't check your servers",
+  "No pages for you here yet": "No pages for you here yet",
+  "{name} has nothing for you here yet.": "{name} has nothing for you here yet.",
+  "To add {name}, you need the Manage Server permission. Discord will show the name camelBot. That's normal, {name} runs on it. Then you pick a channel.": "To add {name}, you need the Manage Server permission. Discord will show the name camelBot. That's normal, {name} runs on it. Then you pick a channel.",
+  "To add {name}, you need the Manage Server permission. Discord will show {name}'s own name. It works in every channel it can see.": "To add {name}, you need the Manage Server permission. Discord will show {name}'s own name. It works in every channel it can see.",
+  "In a server with {name}?": "In a server with {name}?",
+  "Sign in to see {name}'s pages for your server.": "Sign in to see {name}'s pages for your server.",
+  "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "You're signed in as {user}. If you have another Discord account, sign out and try that one.",
+  "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.",
+  "Sign in again": "Sign in again"
 }

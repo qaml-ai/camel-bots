@@ -80,10 +80,16 @@ test("leases: one node takes all; a second takes its share as the first gives it
   await a.leases.plan(prefix, units.filter(unit => unit !== dropped));
   assert.equal((await holders(prefix)).has(dropped), false);
 
-  // b leaves (a drain): a, the only member left, is preferred for all of b's once b releases them.
+  // b leaves (a drain): a, the only member left, is preferred for all of b's once b releases them. Until then b keeps
+  // running them: a plan after the leave holds them (not lost, which would close them with nothing saved), and takes
+  // and gives nothing.
   await b.leases.leave();
-  assert.equal((await b.leases.plan(prefix, units)).hold.size, 0, "a node that left takes nothing");
+  const held = [...split].filter(([, node]) => node === "lease-b").map(([unit]) => unit).sort();
+  const left = await b.leases.plan(prefix, units);
+  assert.deepEqual([...left.hold].sort(), held, "a node that left holds what it held");
+  assert.equal(left.give.size, 0, "and gives nothing");
   assert.equal((await a.leases.plan(prefix, units)).give.size, 0, "and a gives nothing to it");
+  assert.deepEqual([...(await b.leases.plan(prefix, [...units, `${prefix}free`])).hold].sort(), held, "nor takes a free unit");
   await b.leases.releaseAll();
   await a.leases.plan(prefix, units);
   assert.deepEqual([...(await holders(prefix)).values()].filter(node => node !== "lease-a"), []);
@@ -177,6 +183,10 @@ test("own apps spread over two gateway nodes; one joining resumes what it takes,
   // a drains: no longer a member, every connection handed off, every lease released. Messages sent meanwhile reach
   // their bots once b resumes.
   await a.leases.leave();
+  // A reconcile that plans after the leave (its timer fired as the drain began) keeps every connection: none is lost,
+  // closed with nothing saved, so b resumes each.
+  await a.gateways.reconcile();
+  assert.equal(a.gateways.connected.length, 6 - forB.length, "a still runs its apps");
   await a.gateways.handoff();
   const away = made.filter(app => !forB.includes(app)).map(app => {
     const message = { id: snowflake(), channel_id: CHANNEL, guild_id: GUILD, author: USER, content: "while moving" };

@@ -125,6 +125,21 @@ describe("what only some people get", () => {
     expect(frame({ viewer })).not.toContain('aria-haspopup="dialog"');
     expect(frame({ viewer, onEdit: () => {} })).toContain('aria-haspopup="dialog"');
   });
+  it("puts Sign out after the viewer, named for screen readers, only when it is given", () => {
+    expect(frame({ viewer })).not.toContain("dash-signout");
+    const out = frame({ viewer: { name: "Sam", role: "Member" }, onSignOut: () => {} });
+    const button = out.match(/<button[^>]*class="dash-signout dash-focus"[^>]*>/)?.[0] ?? "";
+    expect(button).toContain('aria-label="Sign out"');
+    expect(button).toContain('type="button"');
+    expect(out).toMatch(/class="dash-signout dash-focus"[^>]*><svg[^>]*lucide-log-out/);
+    const row = out.slice(out.indexOf('class="dash-viewer"'));
+    expect(row.indexOf(">Member<")).toBeLessThan(row.indexOf("dash-signout"));
+    // Narrow, the picture opens the sheet, which holds Sign out (and no Edit without onEdit).
+    expect(out).toContain('aria-haspopup="dialog"');
+    expect(out).not.toContain("dash-edit");
+    // No Sign out without a viewer to put it after.
+    expect(frame({ onSignOut: () => {} })).not.toContain("dash-signout");
+  });
   it("shows who is looking, and nothing about them when nobody is given", () => {
     const out = frame({ viewer });
     expect(out).toContain(">Illiana Reyes<");
@@ -146,6 +161,11 @@ describe("the rest of the frame", () => {
     expect(out.indexOf(">Notes<")).toBeLessThan(out.indexOf("dash-nav-end"));
     expect(out.indexOf("dash-nav-end")).toBeLessThan(out.indexOf("</nav>"));
     expect(frame()).not.toContain("dash-nav-end");
+  });
+  it("with no pages, puts tabsEnd first in the row, with no group before it", () => {
+    const out = frame({ pages: [], page: null, tabsEnd: <a href="/b/x">mochi's page</a> });
+    expect(out).toContain('<div class="dash-pages-row"><div class="dash-nav-end"><a href="/b/x">');
+    expect(out).not.toContain("dash-nav-group");
   });
   it("puts the note above the page", () => {
     const out = frame({ note: "Test data. Only you see this." });

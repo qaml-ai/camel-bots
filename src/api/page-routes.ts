@@ -24,6 +24,13 @@ const args = z.record(z.string(), z.unknown());
 const name = z.string().regex(PAGE_NAME);
 export const PageDataInput = scope.extend({ version: z.number().int(), fetches: z.array(z.object({ name, args })).max(30) }).meta({ id: "PageDataInput" });
 export const PageCallInput = scope.extend({ version: z.number().int(), id: z.string().regex(PAGE_CALL_ID), method: name, args }).meta({ id: "PageCallInput" });
+// Keep these keys through parsing so public routes can refuse them instead of silently stripping them.
+const publicScope = { preview: z.boolean().optional(), as: z.unknown().optional() };
+export const PublicPageDataInput = PageDataInput.omit({ preview: true, as: true }).extend(publicScope).meta({ id: "PublicPageDataInput" });
+export const PublicPageCallInput = PageCallInput.omit({ preview: true, as: true }).extend(publicScope).meta({ id: "PublicPageCallInput" });
+export function refusePublicPreview(scope: { preview?: boolean; as?: unknown }) {
+  if (scope.preview === true || "as" in scope) throw badRequest("Preview is only available on the bot's own dashboard");
+}
 type Scope = z.infer<typeof scope>;
 /** `as` is the preview's alone: a live page is never looked at with it, whoever asks. */
 function refuseLiveAs(scope: Scope) {
@@ -80,26 +87,62 @@ export class PageRoutes {
     });
   }
 
-  private readonly guilds = new WeakMap<Session, Promise<import("./signup-context.ts").ListedGuild[]>>();
-  private snapshot(session: Session) {
-    let pending = this.guilds.get(session);
-    if (!pending) {
-      pending = this.access.memberGuilds(session);
-      this.guilds.set(session, pending);
+  // Reads and 401s last 30 seconds; retryable failures last Retry-After (at most 60 seconds). Methods refresh.
+  private readonly guilds = new Map<string, { expiresAt: number; values: ReturnType<GuildAccess["memberGuilds"]> }>();
+  private snapshot(session: Session, requireDiscord = false) {
+    const now = Date.now();
+    for (const [key, entry] of this.guilds) if (now >= entry.expiresAt) this.guilds.delete(key);
+    let entry = this.guilds.get(session.id);
+    if (!entry) {
+      // Keep the original no-Discord refusal so a page read cannot turn the dashboard's 403 into an empty list.
+      const values: ReturnType<GuildAccess["memberGuilds"]> = this.access.memberGuilds(session, { requireDiscord: true }).catch(error => {
+        const cached = this.guilds.get(session.id);
+        const seconds = error instanceof ApiError && (error.status === 401 || error.code === "discord_required") ? 30
+          : error instanceof ApiError && [429, 503].includes(error.status) ? Math.min(60, error.retryAfter ?? 5) : 0;
+        if (cached?.values === values) cached.expiresAt = Date.now() + seconds * 1000;
+        if (error instanceof ApiError && [429, 503].includes(error.status)) throw new ApiError(error.status, "page_unavailable", "Couldn't check Discord permissions. Try again shortly", undefined, error.retryAfter ?? 5);
+        throw error;
+      });
+      entry = { expiresAt: now + 30_000, values };
+      this.guilds.set(session.id, entry);
     }
-    return pending;
+    return entry.values.catch(error => {
+      if (!requireDiscord && error instanceof ApiError && error.code === "discord_required") return [];
+      throw error;
+    });
   }
   private async rights(session: Session, bot: string, guild: string, fresh = false) {
+    if (fresh) this.guilds.delete(session.id);
     try {
-      return await this.access.pageRights(session, bot, guild, () => {
-        if (fresh) this.guilds.delete(session);
-        return this.snapshot(session);
-      });
+      return await this.access.pageRights(session, bot, guild, () => this.snapshot(session));
     }
     catch (error) {
-      if (error instanceof ApiError && [429, 503].includes(error.status)) throw new ApiError(error.status, "page_unavailable", "Couldn't check Discord permissions. Try again shortly", undefined, error.retryAfter ?? 5);
+      if (error instanceof ApiError && [429, 503].includes(error.status) && error.code !== "page_unavailable") throw new ApiError(error.status, "page_unavailable", "Couldn't check Discord permissions. Try again shortly", undefined, error.retryAfter ?? 5);
       throw error;
     }
+  }
+
+  async shared(session: Session, bot: string) {
+    this.guard.take(bot, session.user.id);
+    const owner = await this.access.pageOwner(session, bot);
+    const servers: Array<{ id: string; name: string; iconUrl: string | null; rights: "manager" | "member" }> = [];
+    if (!owner) {
+      const guilds = await this.snapshot(session, true);
+      const installed = new Set((await this.access.installedGuilds(bot, guilds.map(guild => guild.id))).map(guild => guild.id));
+      const candidates = guilds.filter(guild => installed.has(guild.id));
+      const remaining = Math.min(candidates.length, 60) - 1;
+      if (remaining > 0) this.guard.take(bot, session.user.id, remaining);
+      const allowed = await this.access.memberPageRights(bot, candidates);
+      for (const guild of candidates) {
+        const rights = allowed.get(guild.id);
+        if (!rights) continue;
+        servers.push({ id: guild.id, name: guild.name ?? guild.id,
+          iconUrl: guild.icon ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=256` : null, rights });
+      }
+      servers.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    }
+    console.log(JSON.stringify({ type: "public_link", stage: "dashboard", bot, shared: servers.length }));
+    return { owner, botId: owner || servers.some(server => server.rights === "manager") ? bot : null, servers };
   }
 
   private async load(session: Session, bot: string, scope: Scope) {
@@ -123,7 +166,6 @@ export class PageRoutes {
   }
 
   async list(session: Session, bot: string, scope: Scope) {
-    session = { ...session };
     this.guard.take(bot, session.user.id);
     const { pages, build } = await this.load(session, bot, scope);
     return Promise.all(pages.map(async tree => {
@@ -181,7 +223,7 @@ export class PageRoutes {
       guild: loaded.guild, surface: "web", preview: scope.preview,
     });
     event.pageAuth = { session: createHash("sha256").update(session.id).digest("hex"), version,
-      guilds: (await (this.guilds.get(session) ?? Promise.resolve([]))).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
+      guilds: (await (this.guilds.get(session.id)?.values ?? Promise.resolve([])).catch(() => [])).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
       ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
     const start = Date.now();
@@ -210,8 +252,8 @@ export class PageRoutes {
   async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
     // Here too, so the request answers 400 and not one error for each fetch.
     refuseLiveAs(input);
-    session = { ...session };
-    this.guard.take(bot, session.user.id, input.fetches.length);
+    this.guard.take(bot, session.user.id, Math.max(1, input.fetches.length));
+    if (!input.fetches.length) return [];
     const names = this.userNames(session, bot, input, input.version);
     return Promise.all(input.fetches.map(async fetch => {
       try { return { ok: true as const, value: await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names) }; }
@@ -223,7 +265,6 @@ export class PageRoutes {
     }));
   }
   async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
-    session = { ...session };
     this.guard.take(bot, session.user.id);
     return { ok: true, result: await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id) };
   }
@@ -244,6 +285,12 @@ export function pageScope(request: Request): Scope {
   const as = query.has("as") ? viewAs.safeParse(query.get("as")) : null;
   if (as && !as.success) throw badRequest("as must be owner, admin or member");
   return { guild: query.get("guild") || null, preview: preview === "true", ...(as ? { as: as.data } : {}) };
+}
+
+export function publicPageScope(request: Request): Scope {
+  const scope = pageScope(request);
+  refusePublicPreview(scope);
+  return scope;
 }
 
 export const PageSummary = z.object({

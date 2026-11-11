@@ -89,9 +89,10 @@ export interface Api {
   sendHelp(request: HelpRequest): Promise<HelpSent>;
   /**
    * Sign in with Discord, and come back to this page (lib/sign-in.ts). `agree`: the Terms' version the person agrees to
-   * by signing in (only the sign-in page's button, under its line saying so).
+   * by signing in (only the sign-in page's button, under its line saying so). `ref`: where this sign-in came from, in
+   * place of the address's own (a public bot's dashboard: `dash-<code>`).
    */
-  signIn(options?: { agree?: string; referral?: string }): void;
+  signIn(options?: { agree?: string; referral?: string; ref?: string }): void;
   /** Count a view of the front door (`/` signed out) or a sign-in from it, and how the visit came (POST /api/front-door): never who. Never fails. */
   frontDoor(event: FrontDoorEvent, source: FrontDoorSource): void;
   /** Agree to the Terms and Privacy Policy as the dialog showed them (`version`): 409 terms_changed when they changed since. */
@@ -134,6 +135,11 @@ export interface Api {
   removePublicServer(id: string, guildId: string): Promise<void>;
   /** The public page's bot, for anyone (no sign-in): 404 `link_off` once its link is off or replaced. */
   publicBot(code: string): Promise<import("./types").PublicBot>;
+  /**
+   * The servers someone signed in shares with a public bot, for its dashboard (`/b/<code>/dashboard`): 401 signed out,
+   * 404 `link_off` (its page is off, or no such code), 404 `pages_off`, 503 or 429 while Discord doesn't answer.
+   */
+  publicDashboard(code: string): Promise<import("./types").PublicDashboard>;
   publicBotText(code: string, kind: import("./types").PublicTextKind): Promise<import("./types").PublicBotText>;
   /** Save plain text, or restore the ready-made text with null (owner only). */
   setPublicText(id: string, kind: import("./types").PublicTextKind, text: string | null): Promise<import("./types").PublicLink>;

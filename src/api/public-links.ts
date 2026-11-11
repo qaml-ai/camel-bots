@@ -1,6 +1,8 @@
 import { createHmac, randomInt } from "node:crypto";
 import { transaction, type Db, type Sql } from "../db.ts";
 import type { BotManifest } from "../types.ts";
+import type { PageTree } from "../shared/pages/tree.ts";
+import { hasPageAt } from "./pages.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
@@ -97,6 +99,7 @@ export function publicTextTooLong(bot: string, user: string, chars: number): Api
 }
 
 export class PublicLinks {
+  private readonly dashboards = new Map<string, boolean>();
   readonly options: { db: Db; bots: Bots; publicUrl: string; mode?: "on" | "off"; reportSecret?: string; voice?: Pick<VoiceCalls, "leave">; sharedPresence?: boolean };
   constructor(options: PublicLinks["options"]) { this.options = options; }
   get db() { return this.options.db; }
@@ -123,6 +126,18 @@ export class PublicLinks {
     const { rows: [row] } = await this.db.query<LinkBot>(`${SELECT} where l.code = $1`, [code]);
     if (!row || !pageOn(row)) throw new ApiError(404, "link_off", LINK_OFF);
     return row;
+  }
+  /** The About page alone needs this boolean; code resolution never loads the released page trees. */
+  async dashboard(row: LinkBot): Promise<boolean> {
+    if (row.version === null) return false;
+    const key = JSON.stringify([row.bot, row.version]);
+    const cached = this.dashboards.get(key);
+    if (cached !== undefined) return cached;
+    const { rows: [release] } = await this.db.query<{ pages: PageTree[] | null }>("select pages from bot_versions where bot = $1 and version = $2", [row.bot, row.version]);
+    const available = hasPageAt(release?.pages ?? null, row.manifest?.ui, row.manifest?.config, "guildAdmin");
+    this.dashboards.set(key, available);
+    if (this.dashboards.size > 500) this.dashboards.delete(this.dashboards.keys().next().value!);
+    return available;
   }
   async view(bot: string): Promise<PublicLink> {
     let row = await this.bot(bot);

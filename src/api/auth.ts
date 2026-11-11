@@ -83,12 +83,13 @@ export type SigninStage = "callback" | "state" | "token" | "me" | "save" | "conf
 
 /**
  * Where a sign-in with Discord goes once it's done (its `next`): `mcp`, the MCP consent page (/oauth/authorize: the
- * ChatGPT app connecting, src/api/oauth.ts); `install`, a bot's install link (/bots/:id/add); `app`, the web app (any
- * other page of it, an idea's link included).
+ * ChatGPT app connecting, src/api/oauth.ts); `install`, a bot's install link (/bots/:id/add); `dashboard`, a bot's
+ * member dashboard (/b/:code/dashboard); `app`, the web app (any other page of it, an idea's link included).
  */
-export type SigninTo = "app" | "mcp" | "install";
+export type SigninTo = "app" | "mcp" | "install" | "dashboard";
 export const signinTo = (next: string | null | undefined): SigninTo =>
-  next?.startsWith("/oauth/authorize") ? "mcp" : next && /^\/bots\/[^/?#]+\/add(?:[?#]|$)/.test(next) ? "install" : "app";
+  next?.startsWith("/oauth/authorize") ? "mcp" : next && /^\/bots\/[^/?#]+\/add(?:[?#]|$)/.test(next) ? "install"
+    : next && /^\/b\/[a-z0-9]+\/dashboard(?:[?#]|$)/.test(next) ? "dashboard" : "app";
 
 /**
  * The browser a sign-in started in (GET /auth/discord), kept with it until Discord sends the person back
@@ -565,9 +566,9 @@ export class Auth {
     return recordAnnouncement(this.config.db, user, announcement, action);
   }
 
-  /** What happened in the signed-in person's paywall. */
-  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }): Promise<void> {
-    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product });
+  /** What happened in the signed-in person's paywall, with the kind of browser. */
+  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }, request: Request): Promise<void> {
+    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product, ...browserOf(request.headers.get("user-agent")) });
   }
 
   signinFailed(failure: SigninError) {

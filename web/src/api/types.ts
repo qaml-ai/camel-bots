@@ -363,6 +363,8 @@ export const opsMoneySchema = z.object({
     funnel: z.object({ days: z.number(), within_days: z.number(), ran_out: z.number(), builder: z.number(), bots: z.number(), buttons: z.number(), bought: z.number(), paywall: z.object({
       shown: z.number(), clicked: z.number(), invited: z.number(), bought: z.number(),
       by_trigger: z.array(z.object({ trigger: z.string(), shown: z.number(), buy: z.number(), invite: z.number() })),
+      by_device: z.array(z.object({ device: z.string().nullable(), shown: z.number(), clicked: z.number(), bought: z.number() })),
+      by_product: z.array(z.object({ product: z.string().nullable(), clicked: z.number(), bought: z.number() })),
     }).optional() }),
     tests: z.number(), team: z.number().optional(),
     processing: z.object({ events_waiting: z.number(), events_failing: z.number(), unconsumed: z.number(), skus_wrong_at: z.string().nullable() }),
@@ -676,11 +678,16 @@ export const publicServerSchema = z.object({
 export type PublicServer = z.output<typeof publicServerSchema>;
 export const publicServersSchema = z.object({ servers: z.array(publicServerSchema), next: z.string().nullable() });
 export type PublicServers = z.output<typeof publicServersSchema>;
-/** What the public page (/b/<code>) shows anyone: never its owner, never an id but the code. */
+/**
+ * What the public page (/b/<code>) shows anyone: never its owner, never an id but the code. `dashboard`: it has pages
+ * people in its servers can open (`/b/<code>/dashboard`). Optional: a node from before it answers without it, and the
+ * page then has no line about a dashboard.
+ */
 export const publicBotSchema = z.object({
   code: z.string(),
   addUrl: z.string(),
   ownApp: z.boolean().optional(),
+  dashboard: z.boolean().optional(),
   bot: z.object({
     name: z.string(),
     avatarEmoji: z.string().nullable(),
@@ -692,6 +699,18 @@ export const publicBotSchema = z.object({
   }),
 });
 export type PublicBot = z.output<typeof publicBotSchema>;
+/**
+ * Where someone signed in can open a public bot's dashboard (`GET /api/public-bots/:code/dashboard`): the servers they
+ * share with it, from their own Discord list, each with their rights there. Its owner and editors get `owner` and the
+ * bot's id (the web sends them to their own dashboard). `botId` is null unless they manage one of the servers: a plain
+ * member never learns it.
+ */
+export const publicDashboardSchema = z.object({
+  owner: z.boolean(),
+  botId: z.string().nullable(),
+  servers: z.array(z.object({ id: z.string(), name: z.string(), iconUrl: z.string().nullable(), rights: z.enum(["manager", "member"]) })),
+});
+export type PublicDashboard = z.output<typeof publicDashboardSchema>;
 export const legalFactsSchema = z.object({ storage: z.enum(["bot", "server"]), sharedData: z.boolean(), messages: z.enum(["none", "all", "addressed"]),
   dms: z.boolean(), history: z.boolean(), members: z.boolean(), presence: z.boolean(), listen: z.boolean(), recordVoice: z.boolean(),
   ownApp: z.boolean().optional(), reactions: z.boolean().optional(), edits: z.boolean().optional(), voice: z.boolean().optional() });

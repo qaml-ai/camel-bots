@@ -14,6 +14,7 @@ import { OAUTH_STEPS, OAuthCounts } from "../src/api/oauth-counts.ts";
 import { browserOf } from "../src/ops/browser.ts";
 import { opsTools } from "../src/ops/mcp.ts";
 import { SIGNUP_SOURCE_SQL } from "../src/ops/queries.ts";
+import { afterSignupOf, stoppedAt } from "../src/ops/after-signin.ts";
 import { detect } from "../src/ops/watcher.ts";
 import { TERMS_VERSION } from "../src/shared/legal.ts";
 import { appPage } from "../src/shared/app-start.ts";
@@ -64,7 +65,17 @@ test("where a sign-in goes, and the web app's pages, by name", () => {
   assert.equal(signinTo("/bots/b0123456789abcdef/add?request=r1"), "install");
   assert.equal(signinTo("/bots/b0123456789abcdef/add"), "install");
   assert.equal(signinTo("/bots/b0123456789abcdef"), "app");
+  for (const suffix of ["", "?server=100000000000000001", "#page"]) assert.equal(signinTo(`/b/abc123/dashboard${suffix}`), "dashboard");
+  for (const next of ["/b/abc123", "/b/abc123/dashboard-other", "/b/abc123/dashboard/extra", "/b/bad-code/dashboard"]) assert.equal(signinTo(next), "app");
   assert.deepEqual(["/", "/new", "/bots/b1", "/bots/b1/add", "/apps/new", "/ops"].map(appPage), ["home", "new", "bot", "other", "other", "other"]);
+});
+
+test("dashboard sign-ins that built nothing stay separate from failed builders, even after the app boots", () => {
+  for (const app_booted_at of [null, new Date()]) for (const flow_step of [null, "describe"]) {
+    const after = afterSignupOf({ source: "direct", signin: { to: "dashboard" }, app_booted_at, flow_step });
+    assert.deepEqual(stoppedAt(after), { code: "dashboard", text: "signed in from a bot's dashboard link and has not built anything" });
+    assert.equal(stoppedAt({ ...after, built: true }).code, "built");
+  }
 });
 
 const APP = "500000000000000001";
@@ -283,6 +294,7 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
     ["400000000000000011", "DmOpened", "dm-web", null],
     // Made for ChatGPT, then tried the create flow on the website: still the ChatGPT app's, never a web sign-up's drop.
     ["400000000000000012", "ChatStep", "chatgpt", { to: "mcp", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
+    ["400000000000000013", "Dashboard", "web", { to: "dashboard", started: "page", sameBrowser: true, device: "desktop", inApp: null, startDevice: "desktop", startInApp: null }],
   ];
   for (const [id, name, made, signin] of accounts) {
     const ref = made === "chatgpt" ? "chatgpt" : made === "dm-web" ? "discord-dm" : null;
@@ -290,6 +302,7 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
     if (signin) await db.query("insert into ops_events (kind, subject, detail) values ('signin_completed', $1, $2)", [id, JSON.stringify({ isNew: true, ref, ...signin })]);
   }
   await db.query("update users set app_booted_at = now() - interval '44 minutes' where id = '400000000000000003'");
+  await db.query("update users set app_booted_at = now() - interval '44 minutes' where id = '400000000000000013'");
   await db.query(`insert into ops_events (kind, subject, detail) values ('app_booted', '400000000000000003', '{"page":"new","device":"desktop","inApp":null}')`);
   await db.query(`insert into ops_events (kind, subject, detail) values ('app_error', '400000000000000004', '{"stage":"startup","reason":"error","page":"home","device":"phone","inApp":"webview","error":"x is not a function"}')`);
   await db.query(`insert into ops_events (kind, subject, detail) values ('mcp_consent', '400000000000000006', '{"allowed":true,"resource":"bots"}')`);
@@ -319,6 +332,8 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   assert.equal(said("400000000000000010"), "made in camelBot's DMs; signed in on the website later, but the web app never started");
   assert.equal(said("400000000000000011"), "made in camelBot's DMs; opened the web app later (desktop)");
   assert.equal(said("400000000000000012"), "signed in for the ChatGPT app and left its Connect page; stopped at the create flow's describe step on the website later");
+  assert.equal(said("400000000000000013"), "signed in from a bot's dashboard link and has not built anything");
+  assert.equal(drop("400000000000000013").detail?.stopped, "dashboard");
   assert.deepEqual(
     { ...drop("400000000000000003").detail, signedUpAt: undefined },
     {
@@ -336,8 +351,8 @@ test("funnel_drop says where a new account stopped, and after_signin counts them
   // With the earlier tests' real sign-ins, made just now, who built nothing either: Ana (her app started), Bo (back in
   // another browser) and Cy (Deny on the ChatGPT app's page).
   assert.deepEqual(
-    Object.fromEntries(["app_never", "other_browser", "app_no_step", "app_failed", "mcp_left", "mcp_denied", "mcp_unused", "discord_dm", "install", "unknown", "built"].map(code => [code, count(code)])),
-    { app_never: 1, other_browser: 2, app_no_step: 2, app_failed: 1, mcp_left: 2, mcp_denied: 1, mcp_unused: 1, discord_dm: 3, install: 1, unknown: 1, built: 0 },
+    Object.fromEntries(["app_never", "other_browser", "app_no_step", "app_failed", "mcp_left", "mcp_denied", "mcp_unused", "discord_dm", "install", "dashboard", "unknown", "built"].map(code => [code, count(code)])),
+    { app_never: 1, other_browser: 2, app_no_step: 2, app_failed: 1, mcp_left: 2, mcp_denied: 1, mcp_unused: 1, discord_dm: 3, install: 1, dashboard: 1, unknown: 1, built: 0 },
   );
   const moved = answer.rows.find(row => row.stopped === "other_browser")!;
   assert.deepEqual({ ...moved, accounts: undefined }, { source: "direct", to: "app", started: "link", same_browser: false, device: "phone", in_app: null, stopped: "other_browser", accounts: undefined });

@@ -1,5 +1,5 @@
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
-import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope } from "./page-routes.ts";
+import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PublicPageCallInput, PublicPageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope, publicPageScope, refusePublicPreview } from "./page-routes.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS } from "../shared/creators.ts";
@@ -179,6 +179,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   /** The guilds the user manages (owner, Administrator or Manage Server: `managesGuild`), as Discord says now. */
   const managed = async (session: Session) => {
+    if (config.guildAccess) return config.guildAccess.managedGuilds(session, { requireDiscord: true });
     const guilds = await auth.discord<Array<{ id: string; name: string; icon: string | null; owner?: boolean; permissions?: string }>>(await auth.accessToken(session), "/users/@me/guilds");
     return guilds.filter(managesGuild);
   };
@@ -354,7 +355,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/public-bots/:code", async (_request, params) => {
     const links = publicLinks(), row = await links.page(params.code);
     console.log(JSON.stringify({ type: "public_link", stage: "view", bot: row.bot }));
-    const value = await links.publicBot(params.code, row);
+    const value = { ...await links.publicBot(params.code, row), dashboard: config.pagesEnabled !== false && !!pages && await links.dashboard(row) };
     if (row.app) return ok(S.PublicBot, { ...value, addUrl: `/b/${params.code}/add` });
     const permissions = botPermissions(row.manifest, { sharedApp: true });
     const claim: UseClaim = { k: "use", c: params.code, capabilities: value.bot.asks, q: String(permissions), a: String(permissions), e: Date.now() + INSTALL_MS };
@@ -1200,7 +1201,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("POST", "/api/me/paywall", async (request, _params, context) => {
     const { user } = signedIn(context);
-    await auth.paywall(user.id, await body(request, S.PaywallEvent));
+    await auth.paywall(user.id, await body(request, S.PaywallEvent), request);
     return ok(S.Ok, { ok: true });
   });
   // camelBot, the shared app's own Discord user: what DMs show, and what a look falls back to (src/api/camel-bot.ts).
@@ -1450,7 +1451,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
 
   const pages = config.guildAccess ? new PageRoutes(bots, config.guildAccess) : null;
   const pageApi = () => {
-    if (config.pagesEnabled === false) throw notFound("Pages are disabled");
+    if (config.pagesEnabled === false) throw new ApiError(404, "pages_off", "Pages are disabled");
     if (!pages) throw new ApiError(503, "pages_unavailable", "Pages are not configured on this server");
     return pages;
   };
@@ -1458,6 +1459,37 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/bots/:id/pages/data", async (request, params, context) => json(await pageApi().data(signedIn(context), params.id, await body(request, PageDataInput))));
   route("POST", "/api/bots/:id/pages/call", async (request, params, context) => json(await pageApi().call(signedIn(context), params.id, await body(request, PageCallInput))));
   route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json({ ...await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request), pageKit(request)), ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}) }));
+  const publicPages = async (context: Context, code: string) => {
+    const session = signedIn(context);
+    const { bot } = await publicLinks().page(code);
+    return { session, bot, pages: pageApi() };
+  };
+  route("GET", "/api/public-bots/:code/dashboard", async (_request, params, context) => {
+    const { session, bot, pages } = await publicPages(context, params.code);
+    return ok(S.PublicDashboard, await pages.shared(session, bot));
+  });
+  route("GET", "/api/public-bots/:code/pages", async (request, params, context) => {
+    const { session, bot, pages } = await publicPages(context, params.code);
+    return json(await pages.list(session, bot, publicPageScope(request)));
+  });
+  route("GET", "/api/public-bots/:code/pages/:page", async (request, params, context) => {
+    const { session, bot, pages } = await publicPages(context, params.code);
+    return json({ ...await pages.tree(session, bot, params.page, publicPageScope(request), pageKit(request)), ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}) });
+  });
+  route("POST", "/api/public-bots/:code/pages/data", async (request, params, context) => {
+    const { session, bot, pages } = await publicPages(context, params.code);
+    publicPageScope(request);
+    const input = await body(request, PublicPageDataInput);
+    refusePublicPreview(input);
+    return json(await pages.data(session, bot, { ...input, preview: false, as: undefined }));
+  });
+  route("POST", "/api/public-bots/:code/pages/call", async (request, params, context) => {
+    const { session, bot, pages } = await publicPages(context, params.code);
+    publicPageScope(request);
+    const input = await body(request, PublicPageCallInput);
+    refusePublicPreview(input);
+    return json(await pages.call(session, bot, { ...input, preview: false, as: undefined }));
+  });
   const imageGuard = new PageGuard();
   route("GET", "/api/pages/img", async (request, _params, context) => {
     if (config.pagesEnabled === false) throw notFound("Pages are disabled");
@@ -1826,9 +1858,10 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         // Do not hand malformed public pages to the web server's path decoder, including encoded /b/ aliases.
         if (/^\/(?:b|%62)(?:\/|%2f)/i.test(path)) throw notFound();
       }
-      const publicPage = /^\/b\/([^/]+)(?:\/(terms|privacy))?\/?$/.exec(pagePath);
+      const publicPage = /^\/b\/([^/]+)(?:\/(terms|privacy|dashboard))?\/?$/.exec(pagePath);
       const publicRoute = /^\/b\//.test(path) || /^\/api\/public-bots(?:\/|$)/.test(path) || /^\/api\/bots\/[^/]+\/public-(?:link|servers|texts)(?:\/|$)/.test(path);
       if (publicPage && (request.method === "GET" || (publicPage[2] && request.method === "HEAD"))) {
+        if (publicPage[2] === "dashboard") return request.method === "GET" && isDiscordPreview(request.headers.get("user-agent")) ? await publicPreview(publicPage[1]!).catch(() => null) : null;
         const kind = publicPage[2] as PublicTextKind | undefined;
         // Readers always get the web app, including dead policy links. Failed previews do too.
         if (kind) return request.method === "GET" && isDiscordPreview(request.headers.get("user-agent")) ? await publicPreview(publicPage[1]!, kind).catch(() => null) : null;
@@ -1836,7 +1869,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         if (isDiscordPreview(request.headers.get("user-agent"))) return await publicPreview(publicPage[1]!, kind);
         return null;
       }
-      if (publicRoute) publicLinks();
+      // The code-scoped dashboard and page routes check sign-in before resolving even the public-links service.
+      if (publicRoute && !/^\/api\/public-bots\/[^/]+\/(?:dashboard$|pages(?:\/|$))/.test(path)) publicLinks();
       const isApi = publicRoute || path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
@@ -1953,7 +1987,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/servers/{guildId}/bots", summary: "The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say", response: S.ServerBots },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/channels", summary: "The server's channels a channel setting of the bot may offer, as its Discord app sees them (every kind but threads; ones it can't view left out). For the server's managers, and the bot's owner while a member of that server (403 not_in_server: paste an id instead, checked at save). 409 app_not_installed, 429, 503 discord_unavailable when Discord can't say", response: S.ConfigChannels },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/roles", summary: "The server's roles a role setting of the bot may offer, highest first: not @everyone, nor bots' or integrations' own roles. Rights and failures as for channels", response: S.ConfigRoles },
-  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable", response: S.BotConfig },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable", response: S.BotConfig },
   { method: "PATCH", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "Change this server's settings of the bot; null uses the bot default. Needs revision, baseRevision and schemaVersion from the read (409 config_conflict means reload). Rights are checked again first; a bot-only field is a 400", body: S.SetBotConfig, response: S.BotConfig },
   { method: "GET", path: "/api/apps", summary: "The user's own Discord apps", response: S.DiscordApp.array() },
   { method: "POST", path: "/api/apps/check", summary: "What a bot token belongs to, and what connecting it would change (nothing is saved)", body: S.AppToken, response: S.AppCheck },
@@ -1993,6 +2027,11 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/pages/{page}", summary: "Viewer-pruned page tree, version and resolved config", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft", as: "With preview=true: owner (the default), admin or member, as on the list", kit: "The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab" }, response: PageView },
   { method: "POST", path: "/api/bots/{id}/pages/data", summary: "Read-only page data; each fetch is authorized and answered separately", body: PageDataInput, response: PageDataResult.array() },
   { method: "POST", path: "/api/bots/{id}/pages/call", summary: "Page method with fresh authorization and transactional call-id dedupe", body: PageCallInput, response: PageCallResult },
+  { method: "GET", path: "/api/public-bots/{code}/dashboard", summary: "Signed-in viewer's shared servers for a public bot's dashboard; bot id only for owners, editors and managers", response: S.PublicDashboard },
+  { method: "GET", path: "/api/public-bots/{code}/pages", summary: "Accessible released pages through a public code; no preview or view-as", query: { guild: "Installed server id" }, response: PageSummary.array() },
+  { method: "GET", path: "/api/public-bots/{code}/pages/{page}", summary: "A released page pruned for the signed-in viewer through a public code", query: { guild: "Installed server id" }, response: PageView },
+  { method: "POST", path: "/api/public-bots/{code}/pages/data", summary: "Read-only page data through a public code; no preview or view-as", body: PublicPageDataInput, response: PageDataResult.array() },
+  { method: "POST", path: "/api/public-bots/{code}/pages/call", summary: "Page method through a public code with fresh authorization and call-id dedupe", body: PublicPageCallInput, response: PageCallResult },
   { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only", response: S.ConfigTargets },

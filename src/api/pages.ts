@@ -1,6 +1,16 @@
 import type { BotManifest } from "../types.ts";
 import { checkPageUserPaths, compilePage, type PageCompileResult, type PageContext } from "../shared/pages/compile.ts";
-import { PAGE_LIMITS, type PageTree } from "../shared/pages/tree.ts";
+import { isServerField, type ConfigSchema } from "../shared/bot-config.ts";
+import type { BotUi } from "../shared/bot-ui.ts";
+import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
+
+/** Whether a released page survives for this viewer, or server settings supply the generated page. */
+export function hasPageAt(pages: PageTree[] | null, ui: BotUi | null | undefined, config: ConfigSchema | null | undefined, level: "owner" | "guildAdmin" | "member"): boolean {
+  const serverSettings = Object.values(config ?? {}).some(isServerField);
+  return pages?.length
+    ? pages.some(page => (!isGeneratedPage(page) || serverSettings) && prunePage(page, level, { data: Object.fromEntries(Object.entries(ui?.data ?? {}).map(([key, spec]) => [key, spec.access])), methods: Object.fromEntries(Object.entries(ui?.methods ?? {}).map(([key, spec]) => [key, spec.access])) }) !== null)
+    : serverSettings;
+}
 
 /** The page a bot with no `ui/` files gets: its settings, for its servers' admins. */
 const GENERATED_PAGE = 'import { Page, Settings } from "@camel/ui"; export default (<Page title="Settings" access="guildAdmin"><Settings /></Page>);';

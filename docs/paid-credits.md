@@ -181,6 +181,10 @@ with the store's link in its words: camelBot's DMs and the owner notice's DM are
 
 People buy on a phone in its browser. Discord's Premium App FAQ (read 2026-10-30, last updated about two years ago) says buying works on desktop and in a browser, not in the mobile app. So the web app's store links opening in the phone's browser is what we want, and we don't send phones into the app (PR #586 tried that and was undone). Discord's iOS app doesn't claim `/application-directory/*` links (its apple-app-site-association, read 2026-10-30). Android's file lists no paths, so what Android does with them is unchecked. Nobody here has tried a buy button inside the phone app, and the FAQ suggests it won't sell.
 
+Where a store link ends up (tried 2026-11-01 without buying). On a computer signed in to Discord, `/application-directory/<app>/store/<sku>` redirects to `/discovery/applications/<app>/store/<sku>`: the web app opens on that product with its Buy button, one click from checkout. Signed out, on a computer or in a phone-sized browser (375 wide, Android Chrome's User-Agent), it is the same page, and Buy goes to Discord's login with `redirect_to` back to the product, so a login stands between the click and the price. No step offered the Discord app. A real phone, signed in or out, wasn't tried.
+
+The paywall's events record the kind of browser (`device`, `inApp`) since 2026-11-11; the money tool's `funnel.paywall.by_device` and `by_product` read it, and the product clicked. Discord tells us only about completed purchases, so nothing shows what happens between the click and checkout.
+
 ## No "Made with camelAI" line: how it runs
 
 src/app/made-with-off.ts, with the rule Discord's side reads in src/discord/made-with-off.ts (migrations/135).

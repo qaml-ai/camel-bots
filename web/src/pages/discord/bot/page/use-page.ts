@@ -53,7 +53,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const { tree, version, config } = view;
-  const { guild, preview } = scope;
+  // `code`: a public bot's pages, asked for by its code (`botId` is then only its name in the cache).
+  const { guild, preview, code } = scope;
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
   const as = viewedAs(scope.as);
   const { isOwner, renderSettings, reload, reportMissing, botName } = extra;
@@ -68,7 +69,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
         queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
-        queryFn: () => fetchPageData(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args: args ?? {} }] }),
+        queryFn: () => fetchPageData(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, fetches: [{ name, args: args ?? {} }] }),
         // A row field the fetch needs is missing: it is not sent, and what reads it shows "—".
         enabled: args !== null,
         // "Too many updates": wait as long as the server says, then try once more by itself.
@@ -94,11 +95,11 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
-  }, [botId, tree, config, guild, preview, as, version]);
+  }, [botId, tree, config, guild, preview, as, code, version]);
 
   const call = useCallback<PageHost["call"]>(async (method, args, id) => {
     try {
-      await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), version, id, method, args });
+      await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, id, method, args });
       await client.invalidateQueries({ queryKey: keys.pageData(botId) });
       return { outcome: "ok" };
     } catch (error) {
@@ -108,7 +109,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       if (words !== null) return { outcome: "refused", words };
       return { outcome: failure.status === 0 || failure.code === "outcome_unknown" ? "unknown" : "failed", error: failure };
     }
-  }, [botId, guild, preview, as, version, client]);
+  }, [botId, guild, preview, as, code, version, client]);
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;

@@ -605,7 +605,7 @@ test("round 3: owners and editors need server-manager rights in other servers", 
   for (const id of [OWNER, PERSON]) {
     const session = { id: "s", user: { id, name: "Person", avatarUrl: null } };
     assert.equal(await access.rights(session, "mochi", GUILD), "none");
-    await assert.rejects(access.authorize(session, "mochi", GUILD), /Manage Server/);
+    await assert.rejects(access.authorize(session, "mochi", GUILD), { status: 403, code: "not_a_manager", message: "You can't open this in that server." });
     await assert.rejects(access.pageRights(session, "mochi", GUILD), /access|Manage Server/);
     permissions = "32";
     assert.equal((await access.authorize(session, "mochi", GUILD)).actor.rights, "manager");
