@@ -3139,6 +3139,8 @@
   "Anyone who manages a Discord server can add it with your link.": "Anyone who manages a Discord server can add it with your link.",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.",
   "Changes you publish go there too.": "Changes you publish go there too.",
+  "Anyone in those servers can use its member pages.": "Anyone in those servers can use its member pages.",
+  "Their admins also get its admin pages and settings.": "Their admins also get its admin pages and settings.",
   "You can take it out of any server, or turn the link off.": "You can take it out of any server, or turn the link off.",
   "Let anyone add {name}?": "Let anyone add {name}?",
   "Turn off {name}'s link?": "Turn off {name}'s link?",

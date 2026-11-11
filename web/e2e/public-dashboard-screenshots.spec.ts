@@ -23,7 +23,7 @@ for (const width of [1440, 768, 390]) {
     await expect(page.getByRole("link", { name: "Open your dashboard" })).toBeVisible();
     await shot(page, "dash-01-about", width, false);
 
-    await page.goto("/b/demo/dashboard?fast");
+    await page.goto("/b/demo/dashboard?fast&mockSignedOut");
     await expect(page.getByRole("button", { name: "Sign in with Discord" })).toBeVisible();
     await shot(page, "dash-02-sign-in", width, false);
 

@@ -16,8 +16,14 @@ for (const method of ["pageRights", "authorize"] as const) test(`${method} does 
       if (sql.includes("select o.owner")) {
         assert.match(sql, /exists\(select 1 from bot_public_servers where bot = \$1 and guild = \$2\) as other/);
         assert.match(sql, /from \(select 1\) x left join app_bots/);
+        if (method === "pageRights") {
+          assert.match(sql, /coalesce\(v\.manifest->>'storage' = 'server', false\) as per_server/);
+          assert.match(sql, /exists\(select 1 from bot_public_links where bot = \$1 and blocked_at is not null\) as blocked/);
+          assert.match(sql, /select o.owner, r.version/);
+          assert.match(sql, /left join bot_releases r on r.bot = \$1 left join bot_versions v on v.bot = r.bot and v.version = r.version/);
+        }
         publicReads++;
-        return { rows: [{ owner: values[0] === "missing" ? null : "owner", other: false }] };
+        return { rows: [{ owner: values[0] === "missing" ? null : "owner", other: false, per_server: false, blocked: false, version: values[0] === "missing" ? null : 1 }] };
       }
       if (sql.includes("select b.guild")) {
         installedReads++;
@@ -71,6 +77,7 @@ for (const method of ["pageRights", "authorize"] as const) test(`${method} does 
       assert.deepEqual(await denied("bot", absent, user), { status: 404, code: "not_found", message: "No such bot in that server" });
       const allowed = await access[method]({ id: user, user: { id: user, name: user, avatarUrl: null } }, "bot", guild);
       assert.equal("actor" in allowed ? allowed.actor.rights : allowed.rights, "owner");
+      if ("version" in allowed) assert.equal(allowed.version, 1);
     }
     assert.equal(asks, 1, "owners and editors skip Discord in owner servers, present or absent");
   }
