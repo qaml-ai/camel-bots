@@ -12,7 +12,7 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, serverFacts, standingBans, unbans, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, standingBans, unbans, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
@@ -37,9 +37,10 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
 export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
-  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed.
-  const cases = options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c];
-  if (!(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
+  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed. Only
+  // those still open on it: one put back alone, or whose appeal was kept or accepted, stays as it is (never posted twice).
+  const cases = (options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c]).filter(openOnCard);
+  if (!cases.length || !(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
   const done = { back: false, struck: false, lifted: false, unbanned: false, learned: false, lost: [] as string[] };
   for (const one of cases) {
@@ -185,7 +186,7 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
-  const reach = alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id);
+  const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
   const standing = await standingBans(ctx, guild, reach);
   if (reach.some(one => unbans(one, standing)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone });

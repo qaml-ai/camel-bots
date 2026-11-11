@@ -381,6 +381,33 @@ test("A flood and a scam link merged on one card: each row says the other is on 
   } finally { rig.close(); }
 });
 
+// Security round two, rulings 32 and 35: Undo of a card takes back only the cases still open on it.
+test("A card of three removals, one put back alone and one whose appeal was kept: the third's Undo says nothing of them and puts back its own message only; the other two stay as they were", options, async () => {
+  const rig = await rigWith();
+  try {
+    const texts = [RUDE, RUDER, "you are a total clown and an idiot"];
+    const [first, back, kept] = [await aiRemoval(rig, BO, snowflake(), texts[0]), await aiRemoval(rig, BO, snowflake(), texts[1]), await aiRemoval(rig, BO, snowflake(), texts[2])];
+    assert.deepEqual([back, kept].map(id => cases(rig).find(c => c.case_id === id)!.card_id), [cardOf(rig, first), cardOf(rig, first)], "one card for the three");
+    decideWith(rig, {});
+    const before = await rowsOf(rig, { view: "open", limit: 25 });
+    assert.match(String(before.find(row => row.case_id === first)!.undo_line), /This also puts back the other 2 messages removed with it\./);
+    ok(await rig.click("moderation:back", { values: [String(back)] }));
+    ok(await appealFrom(rig, kept, BO));
+    ok(await method(rig, "appeal", { case: kept, answer: "keep" }));
+    assert.deepEqual([statusOf(rig, back), statusOf(rig, kept)], ["undone", "kept"]);
+
+    const row = (await rowsOf(rig, { view: "open", limit: 25 })).find(found => found.case_id === first)!;
+    assert.equal(row.note_line, undefined, "the row no longer says the others are on its card");
+    assert.doesNotMatch(String(row.undo_line), /This also/);
+    const undone = await method(rig, "undo", { case: first });
+    ok(undone);
+    const putBack = texts.filter(text => undone.calls.some(call => call.method === "send" && JSON.stringify(call.args[1]).includes(text)));
+    assert.deepEqual(putBack, [texts[0]], "only its own message went back: none posted twice, none kept put back");
+    assert.deepEqual(undone.calls.filter(call => call.method === "timeout"), [], "the kept one's step timeout stays");
+    assert.deepEqual([statusOf(rig, first), statusOf(rig, back), statusOf(rig, kept)], ["undone", "undone", "kept"]);
+  } finally { rig.close(); }
+});
+
 // Security round one, ruling 25: a scam link's cleanup deletes the member's other messages of the last 10 minutes,
 // and Undo (and Accept) put those back too, so the lines say so while their words are still kept.
 test("A scam link's Undo and Accept lines count the other messages its cleanup deleted that can still go back, and the page's Undo puts back exactly those", options, async () => {

@@ -4,7 +4,7 @@ import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
 import { PAGE, RAID_TEXT, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
 import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID } from "./config.ts";
-import { getCase, ruleNameOf, standingBans, unbans, type Case, type CardNotes } from "./cases.ts";
+import { getCase, openOnCard, ruleNameOf, standingBans, unbans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
 import { activeStrikes, parseSteps, stepFor, type Step } from "./strikes.ts";
 import { accountMadeAt } from "./checks.ts";
@@ -349,7 +349,8 @@ async function undoReach(ctx: Ctx, guild: string, cases: readonly Case[], now: n
   const cards = new Map<number, Case[]>();
   for (const one of found) cards.set(one.card_case || one.case_id, [...(cards.get(one.card_case || one.case_id) ?? []), one]);
   const standing = await standingBans(ctx, guild, [...cases, ...found]), back = await sweptBack(ctx, guild, [...cases, ...found], now);
-  const of = (c: Case) => (MERGED_UNDO.includes(cardKind(c) ?? "") ? cards.get(c.card_case || c.case_id) : undefined) ?? [c];
+  // Only the cases undo takes back: those still open on their card (buttons.ts undo).
+  const of = (c: Case) => ((MERGED_UNDO.includes(cardKind(c) ?? "") ? cards.get(c.card_case || c.case_id) : undefined) ?? [c]).filter(openOnCard);
   return { of, standing, back, lifts: (c: Case) => of(c).some(one => unbans(one, standing)), swept: (c: Case) => back(of(c)) };
 }
 

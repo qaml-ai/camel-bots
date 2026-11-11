@@ -43,6 +43,12 @@ export async function cardCases(ctx: Ctx, guild: string, id: number): Promise<Ca
   return ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and (case_id = ? or card_case = ?) order by case_id", guild, id, id);
 }
 
+/**
+ * Whether a case is still as its card shows it open, so Undo can take it back: not undone (put back alone, say), and
+ * its appeal neither kept nor accepted. Undo of a card leaves its other cases that aren't as they were.
+ */
+export const openOnCard = (c: Pick<Case, "status">) => c.status === "open" || c.status === "right";
+
 /** Mark a case handled, only while it's in one of `from` (one statement: a second press finds it handled). */
 export async function handle(ctx: Ctx, guild: string, ids: readonly number[], from: readonly string[], to: string, by: string): Promise<number> {
   const { changes } = await ctx.sql.exec(
