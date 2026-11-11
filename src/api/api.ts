@@ -1,5 +1,5 @@
 import { capabilityPhrases, declaredCapabilities, grantedCapabilities } from "../discord/public-consent.ts";
-import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageScope } from "./page-routes.ts";
+import { PageGuard, PageRoutes, PageCallInput, PageDataInput, PageSummary, PageView, PageDataResult, PageCallResult, pageKit, pageScope } from "./page-routes.ts";
 import { pageImage } from "./page-image.ts";
 import { creatorAction, type Creators } from "../app/creators.ts";
 import { CREATORS } from "../shared/creators.ts";
@@ -1457,7 +1457,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/pages", async (request, params, context) => json(await pageApi().list(signedIn(context), params.id, pageScope(request))));
   route("POST", "/api/bots/:id/pages/data", async (request, params, context) => json(await pageApi().data(signedIn(context), params.id, await body(request, PageDataInput))));
   route("POST", "/api/bots/:id/pages/call", async (request, params, context) => json(await pageApi().call(signedIn(context), params.id, await body(request, PageCallInput))));
-  route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json({ ...await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request)), ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}) }));
+  route("GET", "/api/bots/:id/pages/:page", async (request, params, context) => json({ ...await pageApi().tree(signedIn(context), params.id, params.page, pageScope(request), pageKit(request)), ...(config.pageImageHost ? { imageHost: config.pageImageHost } : {}) }));
   const imageGuard = new PageGuard();
   route("GET", "/api/pages/img", async (request, _params, context) => {
     if (config.pagesEnabled === false) throw notFound("Pages are disabled");
@@ -1990,7 +1990,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "PUT", path: "/api/bots/{id}/app", summary: "Run the bot under one of the user's own Discord apps, or back under the camel app (appId null); its commands move with it. Under its own app it takes the app's name (numbered when the user has a bot by that name); back on the camel app it keeps its name (409 conflict when that collides in one of its servers, known_name when it's a popular bot's or Discord's own). 502 discord when Discord refuses its commands there or doesn't answer (the move stands, and moving it there again syncs them); 422 manifest_invalid when its released commands don't fit its app (the move stands)", body: S.SetBotApp, response: S.Bot },
   { method: "GET", path: "/api/bots/{id}/files", summary: "The bot's saved code: its files", response: S.FileEntry.array() },
   { method: "GET", path: "/api/bots/{id}/pages", summary: "Accessible pages in an installed guild or the owner's draft preview", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft", as: "With preview=true: owner (the default), admin or member, to see the draft with only a server admin's rights, or as the test server's member (Sam) would. It only narrows what the owner sees. 400 without preview=true or on another value" }, response: PageSummary.array() },
-  { method: "GET", path: "/api/bots/{id}/pages/{page}", summary: "Viewer-pruned page tree, version and resolved config", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft", as: "With preview=true: owner (the default), admin or member, as on the list" }, response: PageView },
+  { method: "GET", path: "/api/bots/{id}/pages/{page}", summary: "Viewer-pruned page tree, version and resolved config", query: { guild: "Installed server id; optional in preview", preview: "true for isolated draft", as: "With preview=true: owner (the default), admin or member, as on the list", kit: "The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab" }, response: PageView },
   { method: "POST", path: "/api/bots/{id}/pages/data", summary: "Read-only page data; each fetch is authorized and answered separately", body: PageDataInput, response: PageDataResult.array() },
   { method: "POST", path: "/api/bots/{id}/pages/call", summary: "Page method with fresh authorization and transactional call-id dedupe", body: PageCallInput, response: PageCallResult },
   { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },

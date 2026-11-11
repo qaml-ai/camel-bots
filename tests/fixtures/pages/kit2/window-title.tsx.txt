@@ -1,0 +1,27 @@
+import { Page, Section, Text, List, Button, Window, bot } from "@camel/ui";
+
+export default (
+  <Page title="History" access="guildAdmin">
+    <List of={bot.data("cases")} opens="case" empty="No cases yet">
+      {(row) => (
+        <Section>
+          <Text>{row.headline}</Text>
+          <Text size="sm" tone="muted">{row.case_line}</Text>
+        </Section>
+      )}
+    </List>
+
+    <Window id="case" title="Case">
+      {(row) => (
+        <Section>
+          <Text title>{row.headline}</Text>
+          <Text size="sm">{row.case_line}</Text>
+          <Text size="sm" format="relative">{row.at}</Text>
+          <Text>{bot.data("case", { case: row.case_id }).stands_line}</Text>
+          <Button action={bot.method("undo")} args={{ case: row.case_id }} label="Undo"
+            when={bot.data("case", { case: row.case_id }).can_undo} confirm="This takes back what was done." />
+        </Section>
+      )}
+    </Window>
+  </Page>
+);

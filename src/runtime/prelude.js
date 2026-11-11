@@ -580,6 +580,16 @@
       ? error.stack.split("\n").filter(line => line.includes("bot.js")).slice(0, 10).join("\n") : "";
     return { ok: false, error: { message: message.slice(0, 2000), stack: stack.slice(0, 4000) } };
   };
+  // call.refuse(words): the bot's own "no" to a page call, in words for whoever pressed. It throws, so nothing after it
+  // runs and the method's writes are rolled back as for any failure. The catch below knows a refusal by the thrown
+  // object itself, which only this closure makes: an error merely named or shaped like one, or one wrapping it, is a
+  // crash as before. No stack goes with it, and the host cleans and cuts the words (refusalWords in run.ts).
+  let refusal = null;
+  const refuse = Object.freeze(words => {
+    if (typeof words !== "string") throw new TypeError('call.refuse takes the words to show, as text: call.refuse("You need Ban Members")');
+    refusal = { error: new Error(words), words };
+    throw refusal.error;
+  });
   // Calls still settling, including any made while waiting for others.
   const settle = async () => {
     for (let settled = 0; calls.length > settled;) {
@@ -613,13 +623,17 @@
       const spec = items && typeof items === "object" && Object.hasOwn(items, event.name) ? items[event.name] : undefined;
       if (!spec || typeof spec.run !== "function") throw new Error(`This bot has no ui.${event.op === "data" ? "data" : "methods"}.${event.name}`);
       outcome.handled = true;
+      // `refuse` is not one of the call's fields: a handler that returns or copies `call` gets what it got before.
+      Object.defineProperty(event.call, "refuse", { value: refuse });
       const result = await spec.run(event.args, ctx, frozen(event.call));
       outcome.result = result === undefined ? null : plainJson(result);
     } else if (typeof handlers[handlerName] === "function") {
       outcome.handled = true;
       await handlers[handlerName](event, ctx);
     }
-  } catch (error) { outcome = failure(error); }
+  } catch (error) {
+    outcome = refusal && error === refusal.error ? { ok: false, refused: refusal.words.slice(0, 2000), error: { message: "call.refuse", stack: "" } } : failure(error);
+  }
   await settle();
   return outcome;
 })

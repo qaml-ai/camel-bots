@@ -1,0 +1,127 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "discord-link-name",
+  "title": {
+    "lit": "Alerts"
+  },
+  "access": "owner",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "alerts",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [
+    "alertsChannel"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Alerts"
+      }
+    },
+    "c": [
+      {
+        "t": "DiscordLink",
+        "p": {
+          "channel": {
+            "config": "alertsChannel"
+          },
+          "name": {
+            "lit": "alerts"
+          }
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "No alerts"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "size": {
+                  "lit": "sm"
+                },
+                "tone": {
+                  "lit": "muted"
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "rule"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "DiscordLink",
+              "p": {
+                "channel": {
+                  "row": [
+                    "channel_id"
+                  ]
+                },
+                "name": {
+                  "row": [
+                    "channel_name"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "DiscordLink",
+              "p": {
+                "channel": {
+                  "row": [
+                    "channel_id"
+                  ]
+                },
+                "message": {
+                  "row": [
+                    "message_id"
+                  ]
+                },
+                "name": {
+                  "row": [
+                    "channel_name"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "DiscordLink",
+              "p": {
+                "user": {
+                  "row": [
+                    "user_id"
+                  ]
+                },
+                "name": {
+                  "row": [
+                    "user_name"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -3,7 +3,7 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "@/api/mock/pages-trees";
 import type { PageNode } from "@shared/pages";
 import { axisStep } from "./chart";
 import { missingFields } from "./render";
-import { html, lit, ready, testHost, treeOf } from "./test-host";
+import { bidiParts, html, lit, ready, testHost, treeOf } from "./test-host";
 
 const row = (...path: Array<string | number>) => ({ row: path });
 const data = (index: number, ...path: Array<string | number>) => ({ data: index, path });
@@ -45,8 +45,8 @@ describe("the two example pages", () => {
     expect(out).toContain("Median time to close");
     expect(out).toContain(">47m<");
     expect(out).toContain("Role &lt;i&gt;missing&lt;/i&gt;");
-    // Who opened it and when are one line.
-    expect(out).toContain(">by @ada · 3 hours ago</p>");
+    // Who opened it and when are one line, each value in a box of its own direction.
+    expect(out).toContain("<span>by </span><bdi>@ada</bdi><span> · </span><bdi>3 hours ago</bdi></p>");
     expect(out).toContain("Reason");
     expect(out).toContain(">Close ticket<");
     expect(out).toContain('data-settings="all"');
@@ -63,8 +63,17 @@ describe("the two example pages", () => {
 describe("Text", () => {
   it("joins its children, formats values and keeps newlines (whitespace-pre-wrap)", () => {
     const out = html({ tree: treeOf([node("Text", { format: lit("number") }, [lit("n="), data(0, "n")])], [{ name: "d", args: {} }]), data: { 0: ready({ n: 1500 }) } });
-    expect(out).toContain("n=1,500");
+    expect(out).toContain("<span>n=</span><bdi>1,500</bdi>");
     expect(out).toContain("whitespace-pre-wrap");
+  });
+  it("puts each value in a box of its own direction: a U+202E in one cannot reorder the words around it (spec 9.2)", () => {
+    const out = one(node("Text", {}, [lit("Warned "), data(0, "who"), lit(" today")]), { 0: ready({ who: "\u202Eevil" }) });
+    const line = /<p class="[^"]*">((?:(?!<\/p>).)*\u202Eevil(?:(?!<\/p>).)*)<\/p>/s.exec(out)![1]!;
+    expect(bidiParts(line)).toEqual({ boxes: ["\u202Eevil"], outside: "Warned [bdi] today" });
+  });
+  it("draws a quote in a direction box of its own, its words whole (spec 9.2)", () => {
+    const out = one(node("Text", { quote: lit(true) }, [data(0, "text")]), { 0: ready({ text: "free nitro" }) });
+    expect(out).toContain('<blockquote dir="auto" class="dash-quote is-whole">free nitro</blockquote>');
   });
   it("renders HTML-looking literals and data as text", () => {
     const out = html({ tree: treeOf([node("Text", {}, [lit('<img src=x onerror="alert(1)">')])]) });

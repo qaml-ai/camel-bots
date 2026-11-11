@@ -1,5 +1,5 @@
 import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema } from "./types";
-import { botPageSummarySchema, botPageViewSchema, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
+import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
 import { creditLedgerSchema, creditsTodaySchema, redeemedCodeSchema, rewardsSchema, referralsSchema, referralInviteSchema } from "./types";
@@ -19,7 +19,8 @@ import {
 
 const enc = encodeURIComponent;
 /** A pages route's query: the build, the server when there is one, and who it is looked at as when that is not the owner. */
-const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}`;
+// Every page request says which kit this build draws (`kit=2`), so a tab from before kits can be told to reload.
+const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}&${PAGE_KIT_QUERY}`;
 
 async function request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = {};
@@ -312,8 +313,8 @@ export const realApi: Api = {
   botConfig: (id, preview = false, guild) => json(botConfigSchema, "GET", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`),
   botPages: (id, scope) => json(botPageSummarySchema.array(), "GET", `/api/bots/${enc(id)}/pages?${pageQuery(scope)}`),
   botPage: (id, page, scope) => json(botPageViewSchema, "GET", `/api/bots/${enc(id)}/pages/${enc(page)}?${pageQuery(scope)}`),
-  botPageData: (id, request) => json(pageDataResultSchema.array(), "POST", `/api/bots/${enc(id)}/pages/data`, { ...request, as: viewedAs(request.as) }),
-  botPageCall: (id, request) => json(pageCallResponseSchema, "POST", `/api/bots/${enc(id)}/pages/call`, { ...request, as: viewedAs(request.as) }),
+  botPageData: (id, request) => json(pageDataResultSchema.array(), "POST", `/api/bots/${enc(id)}/pages/data?${PAGE_KIT_QUERY}`, { ...request, as: viewedAs(request.as) }),
+  botPageCall: (id, request) => json(pageCallResponseSchema, "POST", `/api/bots/${enc(id)}/pages/call?${PAGE_KIT_QUERY}`, { ...request, as: viewedAs(request.as) }),
   serverBots: (guildId) => json(serverBotsSchema, "GET", `/api/servers/${enc(guildId)}/bots`),
   serverBotSettings: (guildId, botId) => json(botConfigSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`),
   setServerBotSettings: (guildId, botId, patch) => json(botConfigSchema, "PATCH", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/settings`, patch),

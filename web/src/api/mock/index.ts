@@ -970,7 +970,8 @@ export const mockApi: Api = {
   },
   async botPage(id, page, scope) {
     await latency();
-    return mockPages.page(id, page, scope, pageViewer(id, scope));
+    // This build says which kit it draws (`kit=2`, as real.ts sends it).
+    return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();

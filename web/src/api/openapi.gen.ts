@@ -6645,6 +6645,8 @@ export interface operations {
                 preview?: string;
                 /** @description With preview=true: owner (the default), admin or member, as on the list */
                 as?: string;
+                /** @description The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab */
+                kit?: string;
             };
             header?: never;
             path: {

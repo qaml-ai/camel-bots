@@ -67,5 +67,13 @@ async function fetchImage(request: Request, objectHost: string | undefined, fetc
   const bytes = Buffer.concat(parts);
   const type = imageType(bytes);
   if (!type) throw new ApiError(400, "invalid_image", "Use a PNG, JPEG, GIF, WebP or AVIF image");
-  return new Response(bytes, { headers: { "content-type": type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=300" } });
+  return new Response(bytes, { headers: { "content-type": type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": `private, max-age=${isAvatar(url) ? 86_400 : 300}` } });
 }
+
+/**
+ * Whether this is a Discord avatar's address: a person's, theirs in one server, or a default one (the three that
+ * avatarUrl in src/discord/api.ts builds). The picture's hash is in the path, so it never changes at that address
+ * and the viewer's browser may keep it for a day: a table of people then asks for each picture once.
+ */
+const AVATAR_PATH = /^\/(?:avatars\/\d+\/\w+\.(?:png|jpg|webp|gif)|guilds\/\d+\/users\/\d+\/avatars\/\w+\.(?:png|jpg|webp|gif)|embed\/avatars\/\d+\.png)$/;
+const isAvatar = (url: URL) => url.hostname === "cdn.discordapp.com" && AVATAR_PATH.test(url.pathname);

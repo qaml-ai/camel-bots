@@ -1,0 +1,38 @@
+import { Page, Section, Text, Stat, Table, List, Field, Button, Person, Tag, Window, bot } from "@camel/ui";
+
+export default (
+  <Page title="Members" access="guildAdmin">
+    <Table of={bot.data("people").rows} paged opens="member"
+      columns={[{ key: "name", label: "Member", avatar: "avatar" }, { key: "strikes", label: "Strikes", format: "number", align: "end" }]}
+      empty="No members" />
+    <List of={bot.data("flagged")} opens="member" empty="Nothing flagged">
+      {(row) => (
+        <Section>
+          <Person name={row.name} avatar={row.avatar} time={row.at} />
+          <Text quote>{row.text}</Text>
+        </Section>
+      )}
+    </List>
+
+    <Window id="member" title="Member">
+      {(row) => (
+        <Section>
+          <Person name={row.name} avatar={row.avatar} detail={row.user_id} />
+          <Stat label="Active strikes" value={bot.data("person", { user: row.user_id }).strikes} />
+          <List of={bot.data("cases", { member: row.user_id }).rows} paged limit={10} empty="No cases">
+            {(row) => (
+              <Section>
+                <Text>{row.what}</Text>
+                <Tag text={row.tag} tone={row.tone} />
+              </Section>
+            )}
+          </List>
+          <Button action={bot.method("act")} args={{ user: row.user_id, what: "warn" }} label="Warn"
+            confirm="They get a strike and a DM.">
+            <Field name="reason" label="Reason" type="text" required />
+          </Button>
+        </Section>
+      )}
+    </Window>
+  </Page>
+);

@@ -1,24 +1,31 @@
-import { createContext, Fragment, useContext, useEffect, useId, useState, type ReactNode } from "react";
-import { ChevronDown, CircleAlert, Inbox, RefreshCw } from "lucide-react";
+import { Component, createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, Siren, TriangleAlert } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
-import { isPageNode, resolvePath, resolveProps, resolveValue, PAGE_LIMITS, type PageFormat, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
+import { isPageNode, PAGE_KIT, PAGE_LIMITS, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ActionButton, BTN, FormBlock, GREY } from "./actions";
+import { ActionButton, BTN, ErrorDetails, FormBlock, GREY } from "./actions";
+import { DiscordLinkView, PersonView, TagView } from "./cells";
 import { ChartView } from "./chart";
+import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
-import { dataIndexes, describeValue, errorHeadline, isVersionChanged, PageHostProvider, usePageHost, type DataState, type PageHost } from "./host";
+import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
+import { endButtons, FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
+import { useRoom } from "./room";
+import { useShown } from "./shown";
 import { isCut, Tip } from "./tip";
 import { UnsavedGuarded, useUnsavedGuard } from "./unsaved-guard";
+import { RowWindow, useWindows, windowLayout, windowsOf, WindowsContext, type Windows } from "./window";
 
 /**
- * The page renderer (docs/design/pages.md §4 and §7): one trusted component per node type, in a fixed switch. An
- * unknown type renders nothing and logs. Every bot string is a React text child or an alt/aria attribute: no
- * HTML, no markdown, no links, and no `style` or `className` from the tree.
+ * The page renderer (docs/design/pages.md §4 and §7, and Kit 2): one trusted component per node type, in a fixed
+ * switch. An unknown type renders nothing and logs. Every bot string is a React text child or an alt/aria attribute: no
+ * HTML, no markdown, and no `style` or `className` from the tree. The only links are into Discord, made here from ids.
  *
  * The look is the dashboard block in index.css (`dash-*`). It lays out by the width the page has (a container),
  * never the window's: the same page is right in the full-size dashboard, the chat's preview window and on a phone.
+ * A row and a table take their wide shapes from the card they are in.
  */
 
 /** The row inside a List's or Table's template; null outside one. */
@@ -27,24 +34,83 @@ const NO_DATA: readonly unknown[] = [];
 
 /**
  * Where a block sits. On the page, a table, list, chart or form is its own card. In a section's card it lies flush,
- * with no second border. In a list row or a table cell it is small and bare.
+ * with no second border. In a list row or a table cell it is small and bare. In a row's window it is a part of the
+ * window (no card in a card), in the window's footer a button among others, in an info box a line of it, and as a
+ * fact's value the value under its label.
  */
-type Place = "page" | "card" | "row";
+type Place = "page" | "card" | "row" | "window" | "foot" | "info" | "fact";
 const PlaceContext = createContext<Place>("page");
 /** What lies flush in a card, edge to edge. Everything else gets the card's padding. */
 const FLUSH: ReadonlySet<string> = new Set(["Table", "List", "Chart", "Form"]);
 /** What draws its own tiles or cards, so a section holding one is a heading over them, not a card around them. */
 const OWN_CARDS: ReadonlySet<string> = new Set(["Stat", "Section", "Tabs", "Settings"]);
 
+/** The kit this renderer draws (docs/design/pages.md, Kit 2). A tree that needs a newer one asks for a reload. */
+export const KIT = PAGE_KIT;
+
 export function PageView({ host }: { host: PageHost }) {
   // The tips' provider is the page's own, so they work wherever a page is drawn. They wait as long as the app's.
-  return <TooltipProvider delayDuration={300}><PageHostProvider value={host}><NodeView node={host.tree.root} scope={null} /></PageHostProvider></TooltipProvider>;
+  return <TooltipProvider delayDuration={300}><PageHostProvider value={host}><PageBoundary><PageRoot /></PageBoundary></PageHostProvider></TooltipProvider>;
+}
+
+/**
+ * The page and its Windows: one open at a time, for a copy of the row it was opened from. `at`, when it was opened, is
+ * the window's key: each opening is a window of its own. It is not a row's key: the window keeps its copy of the row
+ * whatever its list does under it.
+ */
+function PageRoot() {
+  const host = usePageHost();
+  const windows = useMemo(() => windowsOf(host.tree.root), [host.tree]);
+  const [open, setOpen] = useState<{ id: string; row: unknown; from: HTMLElement | null; at: number } | null>(null);
+  const api = useMemo<Windows>(() => ({ has: id => windows.has(id), open: (id, row, from) => setOpen({ id, row, from, at: Date.now() }) }), [windows]);
+  const shown = open ? windows.get(open.id) : undefined;
+  return <WindowsContext.Provider value={api}>
+    <NodeView node={host.tree.root} scope={null} />
+    {open && shown ? <WindowView key={open.at} node={shown} row={open.row} from={open.from} onClose={() => setOpen(null)} /> : null}
+  </WindowsContext.Provider>;
+}
+
+/**
+ * A crash inside the page (docs/design/pages.md, Kit 2; spec 1.3): the page's own "Couldn't load this. Try again."
+ * with Reload, told to the server the app's usual way. The rest of the app stays up.
+ */
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) {
+    console.error(error);
+    void Promise.all([import("@/lib/app-start"), import("@/api")]).then(([{ tellPageError }, { api }]) => tellPageError(error, api.appError)).catch(() => {});
+  }
+  render() { return this.state.failed ? <PageFailed reset={() => this.setState({ failed: false })} /> : this.props.children; }
+}
+function PageFailed({ reset }: { reset: () => void }) {
+  const host = usePageHost();
+  const { t } = host;
+  return <div className="dash-page"><div className="dash-card"><div role="alert" className="dash-empty is-error">
+    <span className="dash-empty-icon"><CircleAlert aria-hidden="true" /></span>
+    <p className="dash-empty-title">{t("Couldn't load this. Try again.")}</p>
+    <Button type="button" variant="grey" className={cn(BTN, GREY)} onClick={() => { if (host.reload) { host.reload(); reset(); } else window.location.reload(); }}>
+      <RefreshCw aria-hidden="true" />{t("Reload")}
+    </Button>
+  </div></div></div>;
+}
+
+/** A tree this tab is too old for: one line above the page, and Reload loads the tab again (not only the page). */
+function ReloadLine() {
+  const { t } = usePageHost();
+  return <div role="status" className="dash-reload">
+    <p className="dash-reload-text">{t("This page has parts this tab can't show yet. Reload the page.")}</p>
+    <Button type="button" size="sm" variant="grey" className={cn(BTN, GREY)} onClick={() => window.location.reload()}>{t("Reload")}</Button>
+  </div>;
 }
 
 /** A tile's line in full, while it is cut short. */
 const whole = (main: string) => (line: HTMLElement) => isCut(line) ? { main } : null;
 
 function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
+  const host = usePageHost();
+  // A list with a search, filters or pages fetches by what a person set (controls.tsx), so it does its own loading.
+  if ((node.t === "List" || node.t === "Table") && controlsOf(resolveProps(node, { data: NO_DATA, config: host.config, row: scope?.row }))) return <ControlledList node={node} scope={scope} />;
   const indexes = dataIndexes(node);
   return indexes.length ? <Bound node={node} scope={scope} indexes={indexes} /> : <Ready node={node} scope={scope} data={NO_DATA} />;
 }
@@ -52,7 +118,7 @@ function NodeView({ node, scope }: { node: PageNode; scope: Scope }) {
 /** A node that reads data: our skeleton until it is in, an inline error if a fetch failed, else the node. */
 function Bound({ node, scope, indexes }: { node: PageNode; scope: Scope; indexes: number[] }) {
   const host = usePageHost();
-  const { states, retry } = host.useData(indexes);
+  const { states, retry } = host.useData(indexes, useFetchRow());
   const failed = indexes.map(index => states.get(index)).find((state): state is Extract<DataState, { status: "error" }> => state?.status === "error");
   if (failed) return <DataError node={node} error={failed.error} retry={retry} />;
   if (indexes.some(index => states.get(index)?.status !== "ready")) return <Loading node={node} />;
@@ -90,18 +156,22 @@ const LOADING_WIDTHS = [152, 128, 144] as const;
 /**
  * A table that is loading: its heading strip and one-line rows where the page has room, each with a shape at the
  * right for every number column. On a phone, the rows a table of one or two columns has there (a number over its
- * column's name), or for a wider one a line for each column. As many rows as the table's `limit`, five at most.
+ * column's name), or for a wider one a line for each column. A table of people keeps one line a row, with the
+ * picture, as its folded rows have. As many rows as the table's `limit`, five at most.
  */
 function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
   const place = useContext(PlaceContext);
   const props = usePropsSoFar(node);
   const columns = columnsOf(props.columns);
   const numbered = props.numbered === true;
-  const fold = columns.length > 2 || Boolean(node.row);
+  const people = peopleOf(columns, useOpens(props)) !== null;
+  const fold = !people && (columns.length > 2 || Boolean(node.row));
   const ends = columns.filter(column => column.align === "end");
   const rows = Math.min(5, limitOf(props.limit));
   const rank = numbered ? <Skel width={12} height={14} className="dash-skel-rank" /> : null;
-  return carded(place, <div className={cn("dash-table-loading", fold && "is-fold")} aria-busy="true">
+  const room = useRef<HTMLDivElement>(null);
+  useRoom(room);
+  return carded(place, <div ref={room} className={cn("dash-table-loading", fold && "is-fold", people && "is-people", columns.length > 3 && "is-wide")} aria-busy="true">
     {words}
     <div className="dash-skel-head">
       {numbered ? <Skel width={12} height={10} className="dash-skel-rank" /> : null}
@@ -111,12 +181,36 @@ function TableLoading({ node, words }: { node: PageNode; words: ReactNode }) {
     {Array.from({ length: rows }, (_, index) => <div key={index} className="dash-skel-row">
       <div className="dash-skel-line">
         {rank}
+        {people ? <Skel width={32} height={32} className="dash-skel-face" /> : null}
         <Skel width={LOADING_WIDTHS[index % 3]!} height={14} />
         <span className="dash-skel-ends">{ends.map(column => <span key={column.key} className="dash-skel-end"><Skel width={40} height={14} /><Skel width={32} height={10} /></span>)}</span>
       </div>
       {fold ? [...(numbered ? ["#"] : []), ...columns.map(column => column.key)].map(key => <div key={key} className="dash-skel-cell"><Skel width={56} height={10} /><Skel width={72} height={14} /></div>) : null}
     </div>)}
   </div>);
+}
+
+/** The first part of a List's row (or a Window's content): the root's, or its own first child when it is a Section with no title. */
+export function firstPart(root: PageNode | undefined): PageNode | undefined {
+  if (!root) return undefined;
+  return root.t === "Section" && root.p?.title === undefined ? kidsOf(root)[0] : root;
+}
+
+/**
+ * A List's first load (C11): three still rows, the picture (when its rows start with a person) and lines of words
+ * only. No blocks for a tag or buttons, no pulse. Not ten: these lists are short far more often than full.
+ */
+function ListLoading({ node, words }: { node: PageNode; words?: ReactNode }) {
+  const person = firstPart(node.row)?.t === "Person";
+  const room = useRef<HTMLDivElement>(null);
+  useRoom(room);
+  return <div ref={room} className="dash-list" aria-busy="true">
+    {words}
+    {LOADING_WIDTHS.map(width => <div key={width} className={cn("dash-item is-loading", person && "has-pic")}>
+      {person ? <span className="dash-skel dash-skel-pic" /> : null}
+      <span className="dash-skel-lines"><Skel width={width} height={14} className="my-[3px]" /><Skel width={Math.round(width * 1.4)} height={10} /></span>
+    </div>)}
+  </div>;
 }
 
 /** Quiet blocks in the shape of what is coming, so nothing on the page moves when it comes. */
@@ -133,10 +227,7 @@ function Loading({ node }: { node: PageNode }) {
       return <div className="dash-stat is-loading" aria-busy="true"><Skel width={72} height={14} /><Skel width={56} height={24} />{small ? <Skel width={64} height={10} /> : null}{words}</div>;
     }
     case "Table": return <TableLoading node={node} words={words} />;
-    case "List": return carded(place, <div className="dash-list" aria-busy="true">
-      {words}
-      {LOADING_WIDTHS.map(width => <div key={width} className="dash-item is-loading"><Skel width={width} height={14} className="my-[3px]" /><Skel width={80} height={10} /></div>)}
-    </div>);
+    case "List": return carded(place, <ListLoading node={node} words={words} />);
     case "Chart": return <ChartCard label={asText(props.label)}><div className="dash-chart" aria-busy="true">
       {words}
       <Skel width="100%" height={168} />
@@ -145,32 +236,24 @@ function Loading({ node }: { node: PageNode }) {
     </div></ChartCard>;
     case "Text": return <div aria-busy="true">{words}<Skel width={160} height={14} className="my-[3px]" /></div>;
     case "Button": return <div aria-busy="true">{words}<Skel width={96} height={32} /></div>;
+    case "Person": return <div aria-busy="true" className="dash-person">{words}<span className="dash-skel dash-skel-pic is-small" /><Skel width={96} height={14} /></div>;
+    case "Tag": return <div aria-busy="true">{words}<Skel width={56} height={20} className="dash-skel-tag" /></div>;
+    case "DiscordLink": return <div aria-busy="true">{words}<Skel width={88} height={14} className="my-[3px]" /></div>;
     default: return padded(place, node, <div aria-busy="true">{words}<Skel width="100%" height={40} /></div>);
   }
 }
 
-/**
- * What the bot said about a block that couldn't load, and the run it was: for the bot's owner, one layer down. Closed,
- * it is the word "Details" under the sentence and its button. Open, the line shows whole, to read and to copy.
- */
-function ErrorDetails({ text }: { text: string }) {
-  const { t } = usePageHost();
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  return <div className="dash-details">
-    <button type="button" className="dash-details-toggle dash-focus" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-      {t("Details")}<ChevronDown aria-hidden="true" className={cn("size-3.5 transition-transform", open && "rotate-180")} />
-    </button>
-    <p id={id} hidden={!open} className="dash-details-text">{text}</p>
-  </div>;
-}
+type Failure = { status: number; code: string; message: string; runId?: string; retryAfterMs?: number };
+/** What the owner reads one layer down about a failure: the bot's message and the run. Never a refusal's words twice. */
+const detailOf = (error: Failure, host: PageHost) => (refusalOf(error) === null && host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${host.t("Run {runId}", { runId: error.runId })}` : ""}` : "");
 
-function DataError({ node, error, retry }: { node: PageNode; error: { status: number; code: string; message: string; runId?: string; retryAfterMs?: number }; retry: () => void }) {
+function DataError({ node, error, retry }: { node: PageNode; error: Failure; retry: () => void }) {
   const host = usePageHost();
   const { t } = host;
   const place = useContext(PlaceContext);
   const text = errorHeadline(error, t);
-  const detail = host.isOwner && error.message ? `${error.message}${error.runId ? ` · ${t("Run {runId}", { runId: error.runId })}` : ""}` : "";
+  // The owner's detail is for a crash. A refusal's words are the sentence itself.
+  const detail = detailOf(error, host);
   // Sized by where it sits, like every dashboard button: 36px on a page or in a card, 32px in a row.
   const size = place === "row" ? "sm" : "default";
   const again = isVersionChanged(error) && host.reload ? <Button type="button" size={size} variant="grey" className={cn(BTN, GREY)} onClick={host.reload}><RefreshCw aria-hidden="true" />{t("Reload")}</Button>
@@ -197,11 +280,11 @@ function DataError({ node, error, retry }: { node: PageNode; error: { status: nu
   </div>);
 }
 
-/** What a value reads that isn't there: a data or row field (not a setting, which a bot may leave unset). */
+/** What a value reads that isn't there: a data or row field (not a setting, which a bot may leave unset). `when` is not asked. */
 export function missingFields(node: PageNode, at: PageResolver, host: PageHost): string[] {
   const out: string[] = [];
   const check = (value: PageValue) => { if (("data" in value || "row" in value) && resolveValue(value, at) === undefined) out.push(describeValue(value, host.tree)); };
-  for (const [name, prop] of Object.entries(node.p ?? {})) if (!("args" in prop) && name !== "of") check(prop);
+  for (const [name, prop] of Object.entries(node.p ?? {})) if (!("args" in prop) && name !== "of" && name !== "when") check(prop);
   for (const child of node.c ?? []) if (!isPageNode(child)) check(child);
   return out;
 }
@@ -214,59 +297,205 @@ const pick = <T extends string>(value: unknown, allowed: readonly T[]): T | unde
 const rowsOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const limitOf = (value: unknown) => Math.min(PAGE_LIMITS.rows, Math.max(1, typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : PAGE_LIMITS.rowsDefault));
 const kidsOf = (node: PageNode): PageNode[] => (node.c ?? []).filter(isPageNode);
+const toneOfSection = (node: PageNode, props: Record<string, unknown>) => (node.p?.tone !== undefined ? pick(props.tone, ["danger", "warning"]) : undefined);
 
 /** How many tiles go across when the page has the room: what the section asked for, else what divides them evenly. */
 const tilesAcross = (count: number, asked?: 2 | 3) => asked ?? (count <= 2 ? 2 : count % 3 === 0 && count % 4 !== 0 ? 3 : 4);
 
-/** A node's children, in order. Stats that follow each other share one row of tiles. */
-function Blocks({ nodes, scope, across }: { nodes: readonly PageNode[]; scope: Scope; across?: 2 | 3 }) {
-  const out: ReactNode[] = [];
+/** What a run of parts in a block is: a message (written as one, 13.5), or one part that shows. `at`: where it was written, its key. */
+type Piece = { message: PageNode[]; at: number } | { one: PageNode; at: number };
+
+/**
+ * A node's children, in order, without those `when` hides (spec 7.2). Parts that follow each other gather: Stats into
+ * one row of tiles, Buttons onto one line that wraps (7.3), facts into one row that wraps (7.7). A Person with `time`
+ * and a quote right after it is a message (13.5), decided from the tree as written so nothing jumps while data loads.
+ * `one`: a `<Section columns={1}>` around facts, each its own row.
+ */
+function Blocks({ nodes, scope, across, one }: { nodes: readonly PageNode[]; scope: Scope; across?: 2 | 3; one?: boolean }) {
+  const shown = new Set(useShown(nodes, scope?.row));
+  const draw = (node: PageNode, key: number) => <NodeView key={key} node={node} scope={scope} />;
+  const pieces: Piece[] = [];
   for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i]!;
-    if (node.t !== "Stat") { out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
-    let end = i;
-    while (nodes[end]?.t === "Stat") end++;
-    const count = end - i, n = tilesAcross(count, across);
-    // One or two tiles would each stretch across half the page, so they keep the width of three across. A section
-    // that asks for two across and holds one or two tiles means the same thing: it has no third to give room to.
-    out.push(<div key={i} className={cn("dash-stats", n > 2 && `dash-stats-${n}`, n === 2 && count <= 2 && "dash-stats-few")}>{nodes.slice(i, end).map((stat, k) => <NodeView key={k} node={stat} scope={scope} />)}</div>);
-    i = end - 1;
+    const length = messageLength(nodes, i);
+    if (length) {
+      const parts = nodes.slice(i, i + length).filter(part => shown.has(part));
+      if (parts[0]?.t === "Person") pieces.push({ message: parts, at: i });
+      else for (const part of parts) pieces.push({ one: part, at: nodes.indexOf(part) });
+      i += length - 1;
+    } else if (shown.has(nodes[i]!)) pieces.push({ one: nodes[i]!, at: i });
   }
+  // Keys are where a part was written, so one that appears or hides never moves its neighbours' state.
+  const key = (node: PageNode) => nodes.indexOf(node);
+  const out: ReactNode[] = [];
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i]!;
+    if ("message" in piece) { out.push(<MessageBlock key={piece.at} parts={piece.message} row={scope?.row} draw={draw} />); continue; }
+    const node = piece.one;
+    const run = (same: (next: PageNode) => boolean) => {
+      let end = i;
+      while (end < pieces.length && "one" in pieces[end]! && same((pieces[end] as { one: PageNode }).one)) end++;
+      const parts = pieces.slice(i, end).map(item => (item as { one: PageNode }).one);
+      i = end - 1;
+      return parts;
+    };
+    const at = piece.at;
+    if (node.t === "Stat") { const stats = run(next => next.t === "Stat"); out.push(<TilesRow key={at} stats={stats} keys={stats.map(key)} scope={scope} across={across} />); continue; }
+    if (node.t === "Button") { const buttons = run(next => next.t === "Button"); out.push(<div key={at} className="dash-btns">{buttons.map(button => draw(button, key(button)))}</div>); continue; }
+    if (isFact(node)) { const facts = run(isFact); out.push(<FactsRow key={at} facts={facts} keys={facts.map(key)} scope={scope} one={one} />); continue; }
+    out.push(draw(node, at));
+  }
+  // An info box shown by `when` says so once when it appears, politely, and never takes the focus (spec 7.6).
+  for (const node of nodes) if (node.t === "Section" && node.p?.tone !== undefined && node.p?.when !== undefined) out.push(<LiveTitle key={`live-${nodes.indexOf(node)}`} node={node} shown={shown.has(node)} />);
   return <>{out}</>;
+}
+
+/** The words a screen reader hears when an info box appears: its title, once. Always there, so the change is heard. */
+function LiveTitle({ node, shown }: { node: PageNode; shown: boolean }) {
+  const host = usePageHost();
+  const title = asText(resolveProps(node, { data: NO_DATA, config: host.config }).title);
+  return <p className="sr-only" aria-live="polite">{shown ? title ?? "" : ""}</p>;
+}
+
+/**
+ * Stats that follow each other: one row of tiles. When every tile in it has failed (K9, spec 7.5), one message across
+ * the row, as tall as a tile, with one Retry that asks again for every failed fetch of the row; the bot's words once
+ * when every tile was refused with the same ones. While it asks again the tiles show their loading shape.
+ */
+function TilesRow({ stats, keys, scope, across }: { stats: PageNode[]; keys: number[]; scope: Scope; across?: 2 | 3 }) {
+  const count = stats.length, n = tilesAcross(count, across);
+  // One or two tiles would each stretch across half the page, so they keep the width of three across. A section
+  // that asks for two across and holds one or two tiles means the same thing: it has no third to give room to.
+  const className = cn("dash-stats", n > 2 && `dash-stats-${n}`, n === 2 && count <= 2 && "dash-stats-few");
+  const all = useAllFailed(stats);
+  if (all) return <div className={className}><RowFailed {...all} tall /></div>;
+  return <div className={className}>{stats.map((stat, k) => <NodeView key={keys[k]} node={stat} scope={scope} />)}</div>;
+}
+
+/**
+ * Whether every one of these parts has a failed fetch: then one message says it for all of them (K9, and the same for
+ * facts). Its words: the bot's, when every failure was its no in the same words; else ours.
+ */
+function useAllFailed(parts: readonly PageNode[]): { error: Failure; retry: () => void } | null {
+  const host = usePageHost();
+  const each = parts.map(part => [...new Set([...dataIndexes(part), ...kidsOf(part).flatMap(kid => dataIndexes(kid))])]);
+  const indexes = [...new Set(each.flat())].sort((a, b) => a - b);
+  const { states, retry } = host.useData(indexes, useFetchRow());
+  if (parts.length < 2 || each.some(list => !list.length)) return null;
+  const errors = each.map(list => list.map(index => states.get(index)).find((state): state is Extract<DataState, { status: "error" }> => state?.status === "error")?.error);
+  if (errors.some(error => !error)) return null;
+  const words = errors.map(error => refusalOf(error!));
+  const same = words.every(said => said !== null && said === words[0]);
+  return { error: same ? errors[0]! : errors.find(error => refusalOf(error!) === null) ?? { status: 500, code: "failed", message: "" }, retry };
+}
+function RowFailed({ error, retry, tall }: { error: Failure; retry: () => void; tall?: boolean }) {
+  const host = usePageHost();
+  const { t } = host;
+  const detail = detailOf(error, host);
+  return <div role="alert" className={cn("dash-notice dash-row-failed", tall && "is-tall")}>
+    <CircleAlert aria-hidden="true" />
+    <div className="dash-notice-text"><p className="dash-notice-title">{errorHeadline(error, t)}</p></div>
+    {error.status === 403 ? null : <Button type="button" variant="grey" className={cn(BTN, GREY)} onClick={retry}>{t("Retry")}</Button>}
+    {detail ? <ErrorDetails text={detail} /> : null}
+  </div>;
+}
+
+/**
+ * Facts that follow each other (spec 7.7): one row that wraps, each at least 140px; in a `<Section columns={1}>` each
+ * its own row. When every fact in the row failed, one message for them all.
+ */
+function FactsRow({ facts, keys, scope, one }: { facts: PageNode[]; keys: number[]; scope: Scope; one?: boolean }) {
+  const all = useAllFailed(facts);
+  if (all) return <RowFailed {...all} />;
+  return <dl className={cn("dash-facts", one && "is-one")}><FactsContext.Provider value={true}>{facts.map((fact, k) => <NodeView key={keys[k]} node={fact} scope={scope} />)}</FactsContext.Provider></dl>;
+}
+
+/**
+ * A fact: its title as a small label, its one part 4px under it. No card, no heading, the same everywhere: on the
+ * page, in a card, in a row and in a window. The label is there at once; the part shows its own loading line.
+ */
+function FactView({ node, props, scope }: { node: PageNode; props: Record<string, unknown>; scope: Scope }) {
+  const inRow = useContext(FactsContext);
+  const fact = <div className="dash-fact">
+    <dt className="dash-fact-label">{asText(props.title) ?? ""}</dt>
+    <dd className="dash-fact-value"><PlaceContext.Provider value="fact"><FactsContext.Provider value={false}><NodeView node={kidsOf(node)[0]!} scope={scope} /></FactsContext.Provider></PlaceContext.Provider></dd>
+  </div>;
+  return inRow ? fact : <dl className="dash-facts">{fact}</dl>;
 }
 
 /** A card's inside: tables, lists, charts and forms edge to edge, everything else together in the card's padding. */
 function CardBlocks({ nodes, scope }: { nodes: readonly PageNode[]; scope: Scope }) {
+  const shown = new Set(useShown(nodes, scope?.row));
   const out: ReactNode[] = [];
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;
-    if (FLUSH.has(node.t)) { out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
+    if (FLUSH.has(node.t)) { if (shown.has(node)) out.push(<NodeView key={i} node={node} scope={scope} />); continue; }
     let end = i;
     while (nodes[end] && !FLUSH.has(nodes[end]!.t)) end++;
-    out.push(<div key={i} className="dash-card-body">{nodes.slice(i, end).map((child, k) => <NodeView key={k} node={child} scope={scope} />)}</div>);
+    const group = nodes.slice(i, end);
+    if (group.some(part => shown.has(part))) out.push(<div key={i} className="dash-card-body"><Blocks nodes={group} scope={scope} /></div>);
     i = end - 1;
   }
   return <PlaceContext.Provider value="card">{out}</PlaceContext.Provider>;
 }
 
+/**
+ * In a Section with a title, a Button that is its first part and is followed by a List or a Table rides on the
+ * title's line, at its right end ("Add a note" over a member's record). Anywhere else a Button sits where it is written.
+ */
+const ridesTitle = (kids: readonly PageNode[]) => kids[0]?.t === "Button" && (kids[1]?.t === "List" || kids[1]?.t === "Table");
+
 function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<string, unknown>; scope: Scope }) {
   const place = useContext(PlaceContext);
+  // A fact is looked at first, so it is drawn one way wherever it sits.
+  if (isFact(node)) return <FactView node={node} props={props} scope={scope} />;
   const title = asText(props.title), description = asText(props.description);
   const columns = props.columns === 2 || props.columns === 3 ? props.columns : undefined;
+  const one = props.columns === 1;
   const kids = kidsOf(node);
-  // Inside a list row or a table cell: a small heading over its lines.
-  if (place !== "page") return <section className="dash-row" aria-label={title}>
+  const shown = new Set(useShown(kids, scope?.row));
+  const tone = toneOfSection(node, props);
+  if (tone && place !== "row") return <InfoBox node={node} tone={tone} title={title} description={description} scope={scope} />;
+  // Inside a list row or a table cell: a small heading over its lines, which follow a row's rules.
+  if (place === "row") return <section className="dash-row" aria-label={title}>
     {title ? <h3 className="dash-row-title">{title}</h3> : null}
     {description ? <p className="dash-sub">{description}</p> : null}
-    <Blocks nodes={kids} scope={scope} across={columns} />
+    <RowFlow parts={kids} scope={scope} />
   </section>;
-  // A titled section is a card, unless it has columns or holds things that are cards or tiles themselves.
-  if (title && !columns && !kids.some(kid => OWN_CARDS.has(kid.t))) return <section className="dash-card" aria-label={title}>
-    <div className="dash-card-head"><div className="dash-card-words">
-      <h3 className="dash-card-title">{title}</h3>
-      {description ? <p className="dash-card-note">{description}</p> : null}
-    </div></div>
-    <CardBlocks nodes={kids} scope={scope} />
+  const rides = Boolean(title) && ridesTitle(kids);
+  const rest = rides ? kids.slice(1) : kids;
+  // The button that rides the title keeps its `when`.
+  const ride = rides && shown.has(kids[0]!) ? <span className="dash-head-act"><NodeView node={kids[0]!} scope={scope} /></span> : null;
+  /** A columns Section's parts, each in its cell: those that show, keyed where they were written. */
+  const cells = (parts: readonly PageNode[]) => parts.map(kid => (shown.has(kid) ? <NodeView key={kids.indexOf(kid)} node={kid} scope={scope} /> : null));
+  // In a row's window: a titled Section is a heading over its parts, never a card in a card.
+  if (place === "window") {
+    if (!title && !description) return <div className={cn("dash-win-stack", columns && `dash-cols dash-cols-${columns}`)}>{columns ? cells(rest) : <Blocks nodes={rest} scope={scope} across={columns} one={one} />}</div>;
+    return <section className="dash-win-section" aria-label={title}>
+      <div className="dash-win-section-head">
+        {title ? <h3 className="dash-win-section-title">{title}</h3> : null}
+        {ride}
+      </div>
+      {description ? <p className="dash-sub">{description}</p> : null}
+      {/* A titled Section in here is a question over its words (an appeal's), not a second label (index.css). */}
+      <div className="dash-win-section-body"><Blocks nodes={rest} scope={scope} across={columns} one={one} /></div>
+    </section>;
+  }
+  if (place !== "page") return <section className="dash-row" aria-label={title}>
+    {title || ride ? <div className="dash-row-head">{title ? <h3 className="dash-row-title">{title}</h3> : null}{ride}</div> : null}
+    {description ? <p className="dash-sub">{description}</p> : null}
+    <Blocks nodes={rest} scope={scope} across={columns} one={one} />
+  </section>;
+  // A titled section is a card, unless it has columns or holds things that are cards or tiles themselves. A fact is
+  // not a card: a section holding facts stays one.
+  if (title && !columns && !kids.some(kid => OWN_CARDS.has(kid.t) && !isFact(kid))) return <section className="dash-card" aria-label={title}>
+    <div className="dash-card-head">
+      <div className="dash-card-words">
+        <h3 className="dash-card-title">{title}</h3>
+        {description ? <p className="dash-card-note">{description}</p> : null}
+      </div>
+      {ride}
+    </div>
+    <CardBlocks nodes={rest} scope={scope} />
   </section>;
   const tiles = kids.length > 0 && kids.every(kid => kid.t === "Stat");
   return <section className="dash-stack" aria-label={title}>
@@ -275,8 +504,35 @@ function SectionBlock({ node, props, scope }: { node: PageNode; props: Record<st
       {description ? <p className="dash-card-note">{description}</p> : null}
     </div> : null}
     {columns && !tiles
-      ? <div className={`dash-cols dash-cols-${columns}`}>{kids.map((kid, index) => <NodeView key={index} node={kid} scope={scope} />)}</div>
-      : <Blocks nodes={kids} scope={scope} across={columns} />}
+      ? <div className={`dash-cols dash-cols-${columns}`}>{cells(kids)}</div>
+      : <Blocks nodes={kids} scope={scope} across={columns} one={one} />}
+  </section>;
+}
+
+/** A row's parts by the row's rules (message.tsx), without those `when` hides. */
+function RowFlow({ parts, scope }: { parts: readonly PageNode[]; scope: Scope }) {
+  const shown = useShown(parts, scope?.row);
+  return <Flow parts={shown} written={parts} row={scope?.row} draw={(part, key) => <NodeView key={key} node={part} scope={scope} />} />;
+}
+
+/**
+ * `<Section tone="danger" | "warning">` (spec 7.6): Discord's info box. A faint fill and an edge in the tone's
+ * colour, a bare icon at the top left, the title, its lines, and its Buttons on their own line under them (red stays
+ * red). For a screen reader it is a group named by its title.
+ */
+function InfoBox({ node, tone, title, description, scope }: { node: PageNode; tone: "danger" | "warning"; title?: string; description?: string; scope: Scope }) {
+  const parts = useShown(kidsOf(node), scope?.row).filter(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Button");
+  const words = parts.filter(part => part.t !== "Button"), buttons = parts.filter(part => part.t === "Button");
+  if (!title && !description && !parts.length) return null;
+  const Icon = tone === "danger" ? Siren : TriangleAlert;
+  return <section role="group" aria-label={title} className={cn("dash-info", `is-${tone}`)}>
+    <Icon aria-hidden="true" className="dash-info-icon" />
+    <div className="dash-info-text">
+      {title ? <h3 className="dash-info-title">{title}</h3> : null}
+      {description ? <p className="dash-info-desc">{description}</p> : null}
+      <PlaceContext.Provider value="info">{words.map(part => <NodeView key={kidsOf(node).indexOf(part)} node={part} scope={scope} />)}</PlaceContext.Provider>
+    </div>
+    {buttons.length ? <div className="dash-info-acts"><PlaceContext.Provider value="info">{buttons.map(part => <NodeView key={kidsOf(node).indexOf(part)} node={part} scope={scope} />)}</PlaceContext.Provider></div> : null}
   </section>;
 }
 
@@ -295,14 +551,21 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     case "Page": {
       const title = asText(props.title);
       return <div className="dash-page">
+        {(host.tree.kit ?? 1) > KIT ? <ReloadLine /> : null}
         {title ? <div className="dash-head"><h2 className="dash-title">{title}</h2></div> : null}
         <Blocks nodes={kidsOf(node)} scope={scope} />
       </div>;
     }
     case "Section": return <SectionBlock node={node} props={props} scope={scope} />;
     case "Text": {
-      const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
-      return <p className={cn("whitespace-pre-wrap break-words", SIZE[pick(props.size, ["sm", "md", "lg"]) ?? "md"], TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"])}>{text}</p>;
+      const tone = TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"];
+      // Someone's words: the quote's bar, the words whole outside a row, in their own direction (spec 9.2).
+      if (node.p?.quote !== undefined) {
+        const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+        return text ? <blockquote dir="auto" className={cn("dash-quote is-whole", tone)}>{text}</blockquote> : null;
+      }
+      // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
+      return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone)}>{textParts(node.c, at, format, locale)}</p>;
     }
     case "Stat": {
       const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
@@ -314,13 +577,15 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
         {hint ? <Tip text={whole(hint)}><div className="dash-stat-hint">{hint}</div></Tip> : null}
       </div>;
     }
-    case "Table": return <TableBlock node={node} props={props} />;
+    case "Table": {
+      const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
+      if (!rows.length) return <Empty text={asText(props.empty)} />;
+      return carded(place, <TableRows node={node} props={props} rows={rows} />);
+    }
     case "List": {
       const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
       if (!rows.length) return <Empty text={asText(props.empty)} />;
-      return carded(place, <ul className="dash-list">
-        <PlaceContext.Provider value="row">{rows.map((row, index) => <li key={index} className="dash-item">{node.row ? <NodeView node={node.row} scope={{ row }} /> : null}</li>)}</PlaceContext.Provider>
-      </ul>);
+      return carded(place, <ListRows node={node} props={props} rows={rows} />);
     }
     case "Chart": {
       const rows = rowsOf(props.of);
@@ -333,17 +598,22 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
           : <Empty text={asText(props.empty)} chart />}
       </ChartCard>;
     }
-    case "Form": return <FormBlock node={node} at={at} props={props} place={place} />;
-    case "Field": return null; // Only inside a Form (FormBlock draws it).
+    case "Form": return <FormBlock node={node} at={at} props={props} place={place === "page" || place === "row" ? place : "card"} />;
+    case "Field": return null; // Only inside a Form or a Button (actions.tsx draws it).
     case "Button": {
       if (typeof props.action !== "string") return null;
-      return <ActionButton method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
+      return <ActionButton node={node} at={at} method={props.action} label={asText(props.label) ?? props.action} args={props.args && typeof props.args === "object" ? props.args as Record<string, unknown> : {}}
         confirm={asText(props.confirm) || undefined} tone={props.tone === "danger" ? "danger" : "default"} place={place} />;
     }
     case "Tabs": return <TabsBlock tabs={kidsOf(node).filter(child => child.t === "Tab")} scope={scope} at={at} />;
     case "Tab": return <Blocks nodes={kidsOf(node)} scope={scope} />;
     case "Image": return <ImageBlock src={props.src} alt={asText(props.alt) ?? ""} width={props.width} height={props.height} />;
     case "Settings": return <Fragment>{host.renderSettings(Array.isArray(props.fields) ? props.fields.filter((key): key is string => typeof key === "string") : undefined)}</Fragment>;
+    case "Person": return <PersonView name={props.name} avatar={props.avatar} detail={props.detail} time={node.p?.time ? props.time ?? null : undefined} size={place === "fact" ? "fact" : "part"} />;
+    case "Tag": return <TagView text={props.text} tone={props.tone} />;
+    case "DiscordLink": return <LinkPart node={node} props={props} />;
+    // Opened from a row (window.tsx), never drawn where it is written.
+    case "Window": return null;
     default:
       console.warn("Unknown page component", (node as { t?: unknown }).t);
       return null;
@@ -362,51 +632,364 @@ function Empty({ text, chart }: { text?: string; chart?: boolean }) {
   </div>);
 }
 
-interface Column { key: string; label: string; format?: PageFormat; align: "start" | "end" }
+/**
+ * `<DiscordLink>`. The mark of a mention is the kind of id the page wrote (a channel, or a person), never the name's
+ * own first letter.
+ */
+function LinkPart({ node, props }: { node: PageNode; props: Record<string, unknown> }) {
+  const named = node.p?.name !== undefined;
+  return <DiscordLinkView to={{ channel: props.channel, message: props.message, user: props.user }} label={props.label} name={named ? props.name ?? "" : undefined}
+    kind={node.p?.channel !== undefined ? "channel" : "user"} />;
+}
+
+/**
+ * A column: a field of the row, and (kit 2) what kind of cell it is: a person (`avatar` names the picture's field), a
+ * label (`tag` names its tone's), or a link into Discord (`channel`, and `message`, name the ids' fields). One kind.
+ */
+interface Column { key: string; label: string; format?: PageFormat; align: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string }
+const fieldName = (value: unknown) => (typeof value === "string" && value ? value : undefined);
 function columnsOf(value: unknown): Column[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((column: unknown) => {
     if (!column || typeof column !== "object") return [];
     const c = column as Record<string, unknown>;
     if (typeof c.key !== "string") return [];
-    return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format: pick<PageFormat>(c.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]), align: c.align === "end" ? "end" as const : "start" as const }];
+    const avatar = fieldName(c.avatar), tag = avatar ? undefined : fieldName(c.tag), channel = avatar || tag ? undefined : fieldName(c.channel);
+    return [{ key: c.key, label: typeof c.label === "string" ? c.label : c.key, format: avatar || tag || channel ? undefined : pick<PageFormat>(c.format, ["number", "percent", "date", "datetime", "relative", "duration", "user"]),
+      align: c.align === "end" ? "end" as const : "start" as const, avatar, tag, channel, message: channel ? fieldName(c.message) : undefined }];
+  });
+}
+
+/** A plain column: words, with no kind and no format. A number column: `format: "number"` or `align: "end"`. */
+const isPlainColumn = (column: Column) => !column.avatar && !column.tag && !column.channel && !column.format && column.align !== "end";
+const isNumberColumn = (column: Column) => !column.avatar && !column.tag && !column.channel && (column.format === "number" || column.align === "end");
+
+/**
+ * A table of people (decisions critic 1, item 3): its rows open a window and its first column is a person. Folded (under
+ * its unfold width), each row is the boards' member row: the person leads, the first plain column after it is the line
+ * under the name ("Label: value"), the first number column sits at the right with its name under it, then the chevron.
+ * Its other columns are not drawn there (they are in the window). Any other table folds as it always did.
+ */
+interface People { sub?: Column; count?: Column }
+function peopleOf(columns: readonly Column[], opens: string | null): People | null {
+  if (opens === null || !columns[0]?.avatar) return null;
+  const rest = columns.slice(1);
+  return { sub: rest.find(isPlainColumn), count: rest.find(isNumberColumn) };
+}
+/** The line under a person's name in a folded table of people: the column's name and the row's value. */
+function foldLine(column: Column | undefined, row: unknown, host: Pick<PageHost, "t" | "locale">): string | undefined {
+  if (!column) return undefined;
+  const value = formatPageValue(resolvePath(row, keyPath(column.key)), column.format, host.locale);
+  return value ? host.t("{label}: {value}", { label: column.label, value }) : undefined;
+}
+
+/** What a cell shows: the field as text, or the cell's kind. `fold`: a person's line in a folded table of people. */
+function Cell({ column, row, locale, fold }: { column: Column; row: unknown; locale: string; fold?: string }) {
+  const field = (name: string) => resolvePath(row, keyPath(name));
+  if (column.avatar) return <PersonView name={field(column.key)} avatar={field(column.avatar)} size="cell" fold={fold} />;
+  if (column.tag) return <TagView text={field(column.key)} tone={field(column.tag)} />;
+  if (column.channel) return <DiscordLinkView to={{ channel: field(column.channel), message: column.message ? field(column.message) : undefined }} name={field(column.key) ?? ""} kind="channel" />;
+  return <>{formatPageValue(field(column.key), column.format, locale)}</>;
+}
+
+/** A list's or table's Window, when the tree this tab got has it: then its rows open it. */
+function useOpens(props: Record<string, unknown>): string | null {
+  const windows = useWindows();
+  return typeof props.opens === "string" && windows.has(props.opens) ? props.opens : null;
+}
+/**
+ * A row's press opens its window, unless it was on something of its own in the row (a button, a link, a field). The
+ * row's own button (its name, or its first part) is the one the keyboard reaches; it gets the focus back.
+ */
+function useRowPress(opens: string | null, row: unknown) {
+  const windows = useWindows();
+  if (!opens) return undefined;
+  return (event: MouseEvent<HTMLElement>) => {
+    // A press inside a window opened from the row (a confirm, a note) reaches the row through React's portal: not ours.
+    if (!event.currentTarget.contains(event.target as Node)) return;
+    const target = event.target as Element;
+    const own = target.closest("a, button, input, select, textarea, label, [role=switch], [role=combobox], [role=radio]");
+    if (own && !own.classList.contains("dash-open")) return;
+    windows.open(opens, row, event.currentTarget.querySelector<HTMLElement>(".dash-open"));
+  };
+}
+
+/**
+ * The React keys of a List's or a Table's rows (decisions critic 1, item 2): who each row is, never where it sits, so
+ * what a row holds (a Form's typed words, a Button's lost call's id) stays with that row when the list pages, reorders
+ * or loses a row. The key is the row's `id` field when that is a string or a number, else the row's JSON; `"1"` and `1`
+ * stay apart. An `id` that more than one row of the list has (a maker's slip: ids that repeat) says nothing about who
+ * a row is, so each of those rows is keyed by its id and its JSON (security round two, item 1): a row that comes in
+ * above with the same id never takes another's key, and with it what that row holds. Only rows that are the same in
+ * every field are told apart by their place: the second gets its count after the key (`#2`). No key ends in `#` and
+ * digits otherwise, and JSON never holds a raw U+0000, so a key never meets another row's. A row whose key changes
+ * (another page's row, a row with no id or a repeated one whose fields changed) is a new row and starts fresh.
+ */
+export function rowKeys(rows: readonly unknown[]): string[] {
+  const idOf = (row: unknown): string | null => {
+    const id = row !== null && typeof row === "object" && !Array.isArray(row) ? (row as { id?: unknown }).id : undefined;
+    return typeof id === "string" || (typeof id === "number" && Number.isFinite(id)) ? `id:${JSON.stringify(id)}` : null;
+  };
+  const ids = rows.map(idOf);
+  const times = new Map<string, number>();
+  for (const id of ids) if (id !== null) times.set(id, (times.get(id) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  return rows.map((row, at) => {
+    const id = ids[at];
+    const json = JSON.stringify(row) ?? "";
+    const key = id === null ? `row:${json}` : times.get(id)! > 1 ? `${id}\u0000${json}` : id;
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    return count === 1 ? key : `${key}#${count}`;
   });
 }
 
 /**
- * A table where the page has room. Under 560px of page width a table with more than two columns (the row's number
- * aside) folds: each row is a small block and each cell a line with its column's name beside it. One with two or
- * fewer stays one line a row, and a number says what it counts under itself. The roles are spelled out because a
- * folded table is no longer laid out as one, and a browser would otherwise stop reading it as rows and cells.
+ * A table. Under its card's 560px a table with more than two columns (the row's number aside) folds: each row is a
+ * small block and each cell a line with its column's name beside it; one with more than three columns folds under
+ * 840px. One with two or fewer stays one line a row, and a number says what it counts under itself. A table of people
+ * folds into the boards' member rows instead (`peopleOf`). The roles are spelled out because a folded table is no
+ * longer laid out as one, and a browser would otherwise stop reading it as rows and cells. A row that opens a window
+ * and shows no Button ends on a chevron: in a column of its own, or in its empty actions cell.
  */
-function TableBlock({ node, props }: { node: PageNode; props: Record<string, unknown> }) {
+function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
   const { t, locale } = usePageHost();
-  const place = useContext(PlaceContext);
-  const rows = rowsOf(props.of).slice(0, limitOf(props.limit));
   const columns = columnsOf(props.columns);
-  if (!rows.length) return <Empty text={asText(props.empty)} />;
   const numbered = props.numbered === true;
-  const fold = columns.length > 2 || Boolean(node.row);
-  return carded(place, <div className="dash-table-wrap">
-    <table role="table" className={cn("dash-table", fold && "dash-table-fold")}>
+  const opens = useOpens(props);
+  const people = peopleOf(columns, opens);
+  const fold = columns.length > 2 || Boolean(node.row) || opens !== null;
+  const keys = rowKeys(rows);
+  const room = useRef<HTMLDivElement>(null);
+  useRoom(room);
+  return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined}>
+    <table role="table" className={cn("dash-table", fold && !people && "dash-table-fold", people && "is-people", columns.length > 3 && "is-wide", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
           {numbered ? <th role="columnheader" scope="col" className="dash-rank">#</th> : null}
-          {columns.map(column => <th key={column.key} role="columnheader" scope="col" className={column.align === "end" ? "dash-num" : undefined}>{column.label}</th>)}
-          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th> : null}
+          {columns.map(column => <th key={column.key} role="columnheader" scope="col" className={cn(column.align === "end" && "dash-num", column.tag && "dash-tag-col") || undefined}>{column.label}</th>)}
+          {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th>
+            : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {rows.map((row, index) => <tr key={index} role="row">
-          {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
-          {columns.map(column => <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums") || undefined}>
-            {formatPageValue(resolvePath(row, keyPath(column.key)), column.format, locale)}
-          </td>)}
-          {node.row ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td> : null}
-        </tr>)}
+        {rows.map((row, index) => <TableRow key={keys[index]} node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} people={people} locale={locale} />)}
       </tbody>
     </table>
+  </div>;
+}
+function TableRow({ node, row, index, columns, numbered, opens, people, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; people: People | null; locale: string }) {
+  const host = usePageHost();
+  const { t } = host;
+  const press = useRowPress(opens, row);
+  // The actions column's template keeps its `when` (`(row) => <Button when={row.can_ban} />`). A row that opens a window
+  // with nothing in that cell ends on the chevron in its place.
+  const acts = useShown(node.row ? [node.row] : [], row).length > 0;
+  const go = opens !== null && !acts;
+  return <tr role="row" className={cn(opens && "is-opens")} onClick={press}>
+    {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
+    {columns.map((column, at) => {
+      const lead = people !== null && at === 0;
+      const fold = people && at === 0 ? foldLine(people.sub, row, host) : undefined;
+      return <td key={column.key} role="cell" data-label={column.label} className={cn(column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col",
+        column.avatar && "dash-person-cell", lead && "dash-fold-lead", people && at > 0 && (column === people.count ? "dash-fold-num" : "dash-fold-off")) || undefined}>
+        {/* The first cell's words are the row's button for the keyboard; a link there gets a hidden one beside it. */}
+        {opens && at === 0 && !column.channel ? <button type="button" className="dash-open"><Cell column={column} row={row} locale={locale} fold={fold} /></button>
+          : <>{<Cell column={column} row={row} locale={locale} />}{opens && at === 0 ? <button type="button" className="dash-open sr-only">{t("Open")}</button> : null}</>}
+      </td>;
+    })}
+    {node.row && acts ? <td role="cell" className="dash-table-act"><PlaceContext.Provider value="row"><NodeView node={node.row} scope={{ row }} /></PlaceContext.Provider></td>
+      : go ? <td role="cell" className="dash-table-go" aria-hidden="true"><ChevronRight /></td>
+        : node.row ? <td role="cell" className="dash-table-act" /> : null}
+  </tr>;
+}
+
+/**
+ * A List's rows: its template once for each, small and bare, by the row's rules (message.tsx). Whether its rows start
+ * with a person, and which side columns they have, is decided once for the list from its template, so they line up.
+ */
+function ListRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
+  const opens = useOpens(props);
+  const shape = rowShape(node.row, opens !== null);
+  const keys = rowKeys(rows);
+  const room = useRef<HTMLUListElement>(null);
+  useRoom(room);
+  return <ul ref={room} className={cn("dash-list", shapeClasses(shape), dim && "is-stale")} aria-busy={dim || undefined}>
+    <PlaceContext.Provider value="row">{rows.map((row, index) => <RowItem key={keys[index]} template={node.row} row={row} shape={shape} opens={opens} />)}</PlaceContext.Provider>
+  </ul>;
+}
+function RowItem({ template, row, shape, opens }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null }) {
+  const scope = { row };
+  const parts = rowParts(template);
+  const shown = useShown(parts, row);
+  const press = useRowPress(opens, row);
+  const titled = template?.t === "Section" && template.p?.title !== undefined;
+  const message = !titled && shape.person && shown[0]?.t === "Person";
+  const draw = (part: PageNode, key: number) => <NodeView key={key} node={part} scope={scope} />;
+  const opener = opens ? { opens: true as const } : undefined;
+  // Each row's own: it ends on the chevron when it opens a window and shows no Button (third addendum, item 13), and a
+  // plain row's last Buttons that show take their own cell.
+  const go = opens !== null && !shown.some(part => part.t === "Button");
+  const end = !titled && !message && endButtons(parts).some(part => shown.includes(part));
+  return <li className={cn("dash-item", message && "dash-msg", opens && "is-opens", message && go && "is-go", end && "has-end", !shown.some(isQuote) && "is-short")} onClick={press}>
+    {!template ? null
+      : titled ? (shown.length ? <>{<NodeView node={template} scope={scope} />}{opens ? <OpenHidden /> : null}</> : null)
+        : message ? <MessageRow parts={shown} written={parts} row={row} shape={shape} draw={draw} opener={opener} go={go} />
+          : <PlainRow parts={shown} written={parts} row={row} draw={draw} opener={opener} go={go} />}
+  </li>;
+}
+
+/** A list's search found nothing, or its filters left nothing: says so, with a way back to everything. */
+function NoMatches({ onClear }: { onClear: () => void }) {
+  const { t } = usePageHost();
+  return <div className="dash-empty">
+    <span className="dash-empty-icon"><Search aria-hidden="true" /></span>
+    <p className="dash-empty-title">{t("No matches.")}</p>
+    <Button type="button" size="default" variant="grey" className={cn(BTN, GREY)} onClick={onClear}>{t("Show everything")}</Button>
+  </div>;
+}
+
+/** Where what can be seen of `element` starts: the top of the nearest box it scrolls in, or the screen's top (0). */
+function seenTop(element: Element): number {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return Math.max(0, at.getBoundingClientRect().top);
+  }
+  return 0;
+}
+
+/**
+ * A Table or List with a search, filters or numbered pages (docs/design/pages.md, Kit 2; spec 5.4), in one card: the
+ * bar over the rows, the pager under them. Its fetch is its own, sent with what the person set; each search, filter
+ * and page is an answer of its own. While a later one loads, the rows on screen stay, dimmed. The bar stays while the
+ * list is loading (turned off), empty or failed. When the list got shorter under the viewer, the pager follows the
+ * answer on screen and walks back to a page that has rows.
+ */
+function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
+  const host = usePageHost();
+  const { t } = host;
+  const place = useContext(PlaceContext);
+  const props = resolveProps(node, { data: NO_DATA, config: host.config, row: scope?.row });
+  const controls = controlsOf(props) as ListControls;
+  const of = node.p?.of;
+  const index = dataIndexOf(of) ?? -1;
+  const at = useFetchRow();
+  // One state for each list, and in a Window for each row it was opened for.
+  const key = `${index}:${JSON.stringify(fetchArgs(host.tree.data[index], { config: host.config, row: at.row }))}`;
+  const [state, setState] = useListState(key, controls);
+  const latest = useRef(state);
+  latest.current = state;
+  const steps = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+  useRoom(box);
+  const set = (next: ListState) => { latest.current = next; setState(next); };
+  const timer = useMemo(() => new SearchTimer(q => {
+    if (q === latest.current.q) return;
+    steps.current = 0;
+    set({ ...latest.current, q, page: 1, endsAt: undefined });
+  }), []);
+  useEffect(() => () => timer.cancel(), [timer]);
+  const indexes = dataIndexes(node);
+  const { states, retry } = host.useData(indexes, { ...at, args: new Map([[index, listArgs(controls, state)]]), keep: true });
+  const list = states.get(index);
+  const others = indexes.filter(other => other !== index).map(other => states.get(other));
+  const data: unknown[] = [];
+  for (const [i, one] of states) if (one.status === "ready") data[i] = one.value;
+  const ready = list?.status === "ready" && others.every(one => one?.status === "ready");
+  const stale = list?.status === "ready" && list.stale === true;
+  const answer: Answer | null = ready ? answerOf(of, data, controls) : null;
+  // After an answer: a page past the end, or an empty page that is not the first, fetches the right one instead.
+  useEffect(() => {
+    if (!answer || stale) return;
+    const next = settle(latest.current, answer, controls, steps.current);
+    if (next) { steps.current++; set(next); } else steps.current = 0;
+  });
+  const onPage = (page: number) => {
+    steps.current = 0;
+    set({ ...latest.current, page });
+    // The list's top comes into view when it is above what can be seen: the screen's top, or the top of the box the
+    // page scrolls in (the chat's preview panel starts lower down the screen).
+    const list = box.current;
+    if (list && list.getBoundingClientRect().top < seenTop(list)) list.scrollIntoView({ block: "start" });
+  };
+  const clear = () => { steps.current = 0; timer.cancel(); set({ typed: "", q: "", filters: Object.fromEntries(controls.filters.map(filter => [filter.name, String(filter.choices[0]!.value)])), page: 1 }); };
+  const failed = [list, ...others].find((one): one is Extract<DataState, { status: "error" }> => one?.status === "error");
+  const first = !ready && !failed;
+  const rows = answer ? answer.rows.slice(0, controls.limit) : [];
+  const words = <p className="sr-only">{t("Loading…")}</p>;
+  const body = failed ? <PlaceContext.Provider value="card"><DataError node={node} error={failed.error} retry={retry} /></PlaceContext.Provider>
+    : first ? (node.t === "List" ? <ListLoading node={node} words={words} /> : <PlaceContext.Provider value="card"><TableLoading node={node} words={words} /></PlaceContext.Provider>)
+      : !rows.length ? (narrowed(controls, state) ? <NoMatches onClear={clear} /> : <PlaceContext.Provider value="card"><Empty text={asText(props.empty)} /></PlaceContext.Provider>)
+        : node.t === "List" ? <ListRows node={node} props={props} rows={rows} dim={stale} /> : <TableRows node={node} props={props} rows={rows} dim={stale} />;
+  return carded(place, <div ref={box} className="dash-listbox">
+    {controls.search !== undefined || controls.filters.length ? <ControlsBar controls={controls} state={state} timer={timer} off={first}
+      set={next => { steps.current = 0; set(next); }} /> : null}
+    {body}
+    {controls.paged && answer && rows.length ? <Pager controls={controls} state={state} answer={answer} onPage={onPage} /> : null}
   </div>);
+}
+
+/** A list's answer: its rows, and with pages the `total` beside them (`of` reads `….rows`; the total is `….total`). */
+function answerOf(of: PageProp | undefined, data: readonly unknown[], controls: ListControls): Answer {
+  const rows = rowsOf(of && !("args" in of) ? resolveValue(of, { data }) : undefined);
+  if (!controls.paged || !of || "args" in of || !("data" in of)) return { rows };
+  const path = of.path.at(-1) === "rows" ? [...of.path.slice(0, -1), "total"] : null;
+  const total = path ? resolvePath(data[of.data], path) : undefined;
+  return { rows, ...(typeof total === "number" && Number.isFinite(total) && total >= 0 ? { total: Math.floor(total) } : {}) };
+}
+
+/**
+ * An open row's window (spec 6.4): its head (the Person, the `<Text title>` or the title words, and the small lines
+ * under it), its body, and the Buttons at its very end as its footer. The head reads only the row, so it is whole at
+ * once; the parts with a fetch show their own loading. When every fetch in it is the bot's no in the same words, the
+ * words say it once under the head.
+ */
+function WindowView({ node, row, from, onClose }: { node: PageNode; row: unknown; from: HTMLElement | null; onClose: () => void }) {
+  const host = usePageHost();
+  const title = asText(resolveProps(node, { data: NO_DATA, config: host.config }).title) ?? "";
+  const layout = useMemo(() => windowLayout(node.row), [node]);
+  return <WindowRowContext.Provider value={{ row }}>
+    <WindowInside node={node} row={row} title={title} layout={layout} from={from} onClose={onClose} />
+  </WindowRowContext.Provider>;
+}
+
+/** Every `tree.data` index a part reads, at any depth (not in a list's own template, whose row is its own). */
+function readsOf(node: PageNode | undefined, into = new Set<number>()): Set<number> {
+  if (!node) return into;
+  for (const index of dataIndexes(node)) into.add(index);
+  const when = dataIndexOf(node.p?.when);
+  if (when !== undefined) into.add(when);
+  for (const kid of kidsOf(node)) readsOf(kid, into);
+  if (node.t === "Window" || node.t === "Section") readsOf(node.row, into);
+  return into;
+}
+
+function WindowInside({ node, row, title, layout, from, onClose }: { node: PageNode; row: unknown; title: string; layout: ReturnType<typeof windowLayout>; from: HTMLElement | null; onClose: () => void }) {
+  const host = usePageHost();
+  const { locale } = host;
+  const scope = { row };
+  const sub = useShown(layout.sub, row);
+  const foot = useShown(layout.foot, row);
+  const reads = [...readsOf(node.row)].sort((a, b) => a - b);
+  const { states } = host.useData(reads, { row });
+  const refusals = reads.map(index => states.get(index)).map(state => (state?.status === "error" ? refusalOf(state.error) : null));
+  const refused = reads.length > 0 && refusals.every(words => words !== null && words === refusals[0]) ? refusals[0] : null;
+  const at: PageResolver = { config: host.config, row };
+  const head = layout.head?.t === "Person" ? (() => {
+    const p = resolveProps(layout.head, at);
+    return <div className="dash-window-who">
+      <PersonView name={p.name} avatar={p.avatar} detail={p.detail} time={layout.head.p?.time ? p.time ?? null : undefined} size="head" />
+      {sub.length ? <div className="dash-window-sub is-person"><MetaLine parts={sub} row={row} /></div> : null}
+    </div>;
+  })() : <div className="dash-window-who">
+    <h2 className="dash-window-name">{layout.head ? textParts(layout.head.c, at, undefined, locale) : title}</h2>
+    {sub.length ? <div className="dash-window-sub"><MetaLine parts={sub} row={row} /></div> : null}
+  </div>;
+  const body = refused !== null
+    ? <div role="alert" className="dash-refuse dash-window-refused"><CircleAlert aria-hidden="true" /><div className="dash-refuse-text"><p>{refused}</p></div></div>
+    : <PlaceContext.Provider value="window"><Blocks nodes={layout.body} scope={scope} /></PlaceContext.Provider>;
+  const footer = <PlaceContext.Provider value="foot">{foot.map(button => <NodeView key={layout.foot.indexOf(button)} node={button} scope={scope} />)}</PlaceContext.Provider>;
+  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} onClose={onClose} />;
 }
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {

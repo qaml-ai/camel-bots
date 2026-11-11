@@ -1,0 +1,23 @@
+import { Page, Section, Text, Tag, DiscordLink, Person, bot } from "@camel/ui";
+
+export default (
+  <Page title="Member">
+    <Section title="Joined" fact>
+      <Text format="date">{bot.data("member").joined_at}</Text>
+    </Section>
+    <Section title="Status" fact>
+      <Tag text={bot.data("member").status} tone={bot.data("member").tone} />
+    </Section>
+    <Section title="Last seen in" fact when={bot.data("member").channel_id}>
+      <DiscordLink channel={bot.data("member").channel_id} name={bot.data("member").channel_name} />
+    </Section>
+    <Section title="Invited by" fact>
+      <Person name={bot.data("member").inviter_name} avatar={bot.data("member").inviter_avatar} />
+    </Section>
+    <Section columns={1}>
+      <Section title="Note" fact when={bot.data("member").note}>
+        <Text>{bot.data("member").note}</Text>
+      </Section>
+    </Section>
+  </Page>
+);

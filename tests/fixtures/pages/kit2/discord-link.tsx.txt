@@ -1,0 +1,16 @@
+import { Page, Section, List, Text, DiscordLink, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Reports">
+    <DiscordLink channel={config.rulesChannel} label="Read the rules" />
+    <List of={bot.data("reports")} empty="No reports">
+      {(row) => (
+        <Section>
+          <Text>{row.summary}</Text>
+          <DiscordLink channel={row.channel_id} message={row.message_id} label="Open the message" />
+          <DiscordLink user={row.user_id} label="Open their profile" />
+        </Section>
+      )}
+    </List>
+  </Page>
+);

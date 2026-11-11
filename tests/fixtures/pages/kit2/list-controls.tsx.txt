@@ -1,0 +1,25 @@
+import { Page, Section, Table, List, Text, bot } from "@camel/ui";
+
+export default (
+  <Page title="Cases" access="guildAdmin">
+    <Table of={bot.data("moderation_cases", { view: "all" }).rows} paged limit={10}
+      search="Search by name, id or case number"
+      filters={[{ name: "what", label: "What happened", choices: [
+        { label: "Everything", value: "all" }, { label: "Strikes from staff", value: "warn" },
+        { label: "Timeouts", value: "timeout" }, { label: "Bans", value: "ban" }] }]}
+      columns={[{ key: "name", label: "Member" }, { key: "what", label: "What happened" }, { key: "at", label: "When", format: "relative" }]}
+      empty="No cases yet" />
+    <List of={bot.data("moderation_cases", { view: "all" }).rows} paged empty="No cases yet">
+      {(row) => (
+        <Section>
+          <Text>{row.name}</Text>
+        </Section>
+      )}
+    </List>
+    <List of={bot.data("notes")} search="Search notes"
+      filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}
+      empty="No notes">
+      {(row) => <Text>{row.text}</Text>}
+    </List>
+  </Page>
+);

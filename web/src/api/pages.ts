@@ -1,10 +1,16 @@
 import { z } from "zod";
-import type { PageTree } from "@shared/pages";
+import { PAGE_KIT, type PageTree } from "@shared/pages";
 
 /**
  * What the web app asks of the pages routes (docs/design/pages.md §4, "API routes"; P4 builds them) and what comes
  * back. The tree arrives already pruned for the viewer.
  */
+
+/**
+ * What every page request carries (docs/design/pages.md, Kit 2): the kit this build draws. The server tells a tab that
+ * sends none (one loaded before kits) to reload when a page needs a newer kit.
+ */
+export const PAGE_KIT_QUERY = `kit=${PAGE_KIT}`;
 
 /** Which server and which build a page is for: a live one in a server, or the draft (`preview`) on the test server. */
 export interface PageScope {

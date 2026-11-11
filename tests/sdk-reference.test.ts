@@ -50,7 +50,7 @@ test("no declaration outgrows a part: Ctx, ctx.discord's interfaces and the rest
 
 test("page handlers and every @camel/ui component are discoverable in the SDK reference", () => {
   const reference = Array.from({ length: SDK_PARTS }, (_, i) => sdkReference(i + 1)).join("\n");
-  for (const name of ["PageCall", "PageHandler", "Ui", "Page", "Section", "Text", "Stat", "Table", "List", "Chart", "Form", "Field", "Button", "Tabs", "Tab", "Image", "Settings"]) {
+  for (const name of ["PageCall", "PageHandler", "Ui", "Page", "Section", "Text", "Stat", "Table", "List", "Chart", "Form", "Field", "Button", "Tabs", "Tab", "Image", "Settings", "Person", "Tag", "DiscordLink", "Window"]) {
     assert.match(reference, new RegExp(`export (?:interface|function) ${name}[<( ]`), name);
     assert.match(sdkReference(1).split("\n\n")[0]!, new RegExp(`\\b${name}\\b`), name);
   }

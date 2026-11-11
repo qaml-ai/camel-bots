@@ -1,0 +1,26 @@
+import { Page, Section, List, Text, Field, Button, Person, bot } from "@camel/ui";
+
+export default (
+  <Page title="Members" access="guildAdmin">
+    <List of={bot.data("members")} empty="No members">
+      {(row) => (
+        <Section>
+          <Text>{row.name}</Text>
+          <Button action={bot.method("moderation_act")} label="Ban" tone="danger"
+            confirm="They can't join again until the ban is lifted." args={{ user: row.user_id, what: "ban" }}>
+            <Text title>Ban {row.name}?</Text>
+            <Field name="reason" label="Reason" type="text" multiline max={500} />
+          </Button>
+          <Button action={bot.method("moderation_act")} label="Time out"
+            confirm="They can't send messages or join voice until it ends." args={{ user: row.user_id, what: "timeout" }}>
+            <Person name={row.name} avatar={row.avatar} detail={row.user_id} />
+            <Text>{row.timeout_line}</Text>
+            <Field name="length" label="How long" type="select" default="1h"
+              choices={[{ label: "10 mins", value: "10m" }, { label: "1 hour", value: "1h" }, { label: "1 day", value: "1d" }]} />
+            <Field name="tell" label="Tell them why" type="boolean" default={true} />
+          </Button>
+        </Section>
+      )}
+    </List>
+  </Page>
+);

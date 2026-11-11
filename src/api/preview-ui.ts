@@ -1,6 +1,7 @@
-import { prunePage, resolveValue, isPageNode, type PageNode, type PageTree } from "../shared/pages/tree.ts";
+import { prunePage, resolveValue, isPageNode, type PageDataFetch, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 import type { BotManifest, PageEvent, PageRights, EventOutcome } from "../types.ts";
 import { pageEvent } from "../app/page-calls.ts";
+import { sortPages } from "./pages.ts";
 import { randomUUID } from "node:crypto";
 
 export type PreviewUiStep =
@@ -9,6 +10,62 @@ export type PreviewUiStep =
   | { type: "viewport"; width: number; height: number }
   | { type: "assert"; text: string; visible?: boolean };
 export interface PreviewUiInput { page?: string; as?: PageRights; steps?: PreviewUiStep[]; viewport?: { width: number; height: number } }
+
+/**
+ * Why a Window's fetch was not run. It takes the row that was pressed, and there was none to press: every list that
+ * opens the Window was empty, or no list opens it.
+ */
+const NO_ROWS = "not run: no rows to open";
+const NO_OPENER = "not run: no list opens its Window";
+
+/** A Window of the page: the fetches its parts read, and the lists whose rows open it, in the page's order. */
+interface PreviewWindow { node: PageNode; reads: Set<number>; openers: Array<{ list: PageNode; under?: PageProp }> }
+
+/** A fetch with an arg from a Window's row. Only a Window's fetch has one, and it is run when a row is pressed. */
+const takesRow = (fetch: PageDataFetch): boolean => Object.values(fetch.args).some(value => value !== null && typeof value === "object" && "row" in value);
+
+function fetchesIn(value: unknown, into: Set<number>): Set<number> {
+  if (!value || typeof value !== "object" || "lit" in value) return into;
+  if ("data" in value && typeof value.data === "number") into.add(value.data);
+  for (const child of Object.values(value)) fetchesIn(child, into);
+  return into;
+}
+
+function pageWindows(tree: PageTree): PreviewWindow[] {
+  const windows = new Map<string, PreviewWindow>();
+  for (const child of tree.root.c ?? []) {
+    const id = isPageNode(child) && child.t === "Window" ? child.p?.id : undefined;
+    if (isPageNode(child) && id && "lit" in id && typeof id.lit === "string") windows.set(id.lit, { node: child, reads: fetchesIn(child, new Set()), openers: [] });
+  }
+  // `under` is the Tab or Section a list sits in: the outline names a Window's openers by it.
+  const visit = (node: PageNode, under?: PageProp): void => {
+    if (node.t === "Window") return;
+    const here = (node.t === "Tab" || node.t === "Section" ? node.p?.title : undefined) ?? under;
+    const opens = node.p?.opens;
+    if ((node.t === "List" || node.t === "Table") && opens && "lit" in opens && typeof opens.lit === "string") windows.get(opens.lit)?.openers.push({ list: node, under: here });
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, here);
+    if (node.row) visit(node.row, here);
+  };
+  visit(tree.root);
+  return [...windows.values()];
+}
+
+/**
+ * The row the preview "presses" to open a Window: the first row of the first list that opens it and has a row. The
+ * lists are tried in the page's order, so a first list that is empty (a "Needs review" with nothing in it) does not
+ * leave the Window's data unrun while a later list has rows. `opened` with no row: every list that opens it is empty.
+ */
+function firstRow(window: PreviewWindow | undefined, config: Record<string, unknown>, data: unknown[]): { opened: boolean; row?: unknown } {
+  let opened = false;
+  for (const { list } of window?.openers ?? []) {
+    const of = list.p?.of;
+    if (!of || "args" in of) continue;
+    opened = true;
+    const rows = resolveValue(of, { config, data });
+    if (Array.isArray(rows) && rows.length) return { opened, row: rows[0] };
+  }
+  return { opened };
+}
 
 /** Browserless evidence only: no method, browser, external effect or released data is used. */
 export async function previewPage(input: PreviewUiInput, build: {
@@ -20,9 +77,11 @@ export async function previewPage(input: PreviewUiInput, build: {
     data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access])),
     methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access])),
   };
-  const pages = build.pages.map(page => prunePage(page, level, access)).filter((page): page is PageTree => page !== null);
-  const tree = pages.find(page => page.id === (input.page ?? "index")) ?? (!input.page ? pages[0] : undefined);
-  const data: Array<{ name: string; args: Record<string, unknown>; value?: unknown; error?: string }> = [];
+  const pages = sortPages(build.pages).map(page => prunePage(page, level, access)).filter((page): page is PageTree => page !== null);
+  // With no page named, the first page of the list: the one a person's tab opens.
+  const tree = input.page ? pages.find(page => page.id === input.page) : pages[0];
+  // One entry per fetch, in the tree's order. `note` is on a fetch that was not run, with why.
+  const data: Array<{ name: string; args: Record<string, unknown>; value?: unknown; error?: string; note?: string }> = [];
   const dataErrors: Array<{ name: string; message: string }> = [];
   const callErrors: Array<{ step: number; message: string }> = [];
   const stepErrors: Array<{ step: number; message: string }> = [];
@@ -38,20 +97,36 @@ export async function previewPage(input: PreviewUiInput, build: {
     };
     visit(tree.root); visit(tree.data);
     tree.configKeys = [...keys];
-    for (const fetch of tree.data) {
-      const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
+    const windows = pageWindows(tree);
+    const values = (): unknown[] => tree.data.map((_, index) => data[index]?.value);
+    const argsOf = (fetch: PageDataFetch, row?: unknown) => Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config, row })]));
+    const fetchData = async (index: number, row?: unknown): Promise<void> => {
+      const fetch = tree.data[index]!;
+      const args = argsOf(fetch, row);
       try {
         const event = pageEvent({ bot, op: "data", name: fetch.name, args, callId: randomUUID() }, {
           user, rights: persona, guild: build.guild, surface: "web", preview: true,
         });
         const outcome = await run(event);
         if (!outcome.ok) throw new Error(outcome.error ?? outcome.reason ?? "Page data failed.");
-        data.push({ name: fetch.name, args, value: outcome.result ?? null });
+        data[index] = { name: fetch.name, args, value: outcome.result ?? null };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        data.push({ name: fetch.name, args, error: message });
+        data[index] = { name: fetch.name, args, error: message };
         dataErrors.push({ name: fetch.name, message });
       }
+    };
+    // The page's own fetches first, as the page loads them. A Window's fetch waits for a row: the first row of the
+    // first list that opens the Window and has one stands in for the row a person would press.
+    for (const [index, fetch] of tree.data.entries()) {
+      if (takesRow(fetch)) data[index] = { name: fetch.name, args: argsOf(fetch), note: NO_ROWS };
+      else await fetchData(index);
+    }
+    for (const [index, fetch] of tree.data.entries()) {
+      if (!takesRow(fetch)) continue;
+      const pressed = firstRow(windows.find(window => window.reads.has(index)), build.config, values());
+      if (pressed.row !== undefined) await fetchData(index, pressed.row);
+      else if (!pressed.opened) data[index]!.note = NO_OPENER;
     }
   }
   const outline = tree ? pageOutline(tree, build.config, data.map(entry => entry.value)) : "This page is not available to this persona.";
@@ -65,22 +140,54 @@ export async function previewPage(input: PreviewUiInput, build: {
   return { mode: "browserless" as const, as: persona, pages: pages.map(page => page.id), tree: tree ?? null, data, dataErrors, callErrors, stepErrors, assertions, outline };
 }
 
+/** The props whose words the outline shows on a part's line, and the ones only some parts have. */
+const LABELS = ["title", "label", "description", "value", "hint", "alt", "submit"];
+const OWN_LABELS: Partial<Record<PageNode["t"], string[]>> = { Person: ["name", "detail"], Tag: ["text"], DiscordLink: ["name"] };
+
 /** A short structural outline, not a claim about browser layout or exact formatting. */
 function pageOutline(tree: PageTree, config: Record<string, unknown>, data: unknown[]): string {
   const lines: string[] = [];
   const text = (value: unknown): string => value === undefined ? "—" : value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
-  const visit = (node: PageNode, depth: number, row?: unknown): void => {
+  const visit = (node: PageNode, depth: number, row?: unknown, more: string[] = []): void => {
     const values = { config, data, row };
     const prop = (key: string) => { const value = node.p?.[key]; return value && !("args" in value) ? resolveValue(value, values) : undefined; };
-    const labels = ["title", "label", "description", "value", "hint", "alt", "submit"].map(prop).filter(value => value !== undefined).map(text);
+    // A Text's `title` is a flag (the Text is its window's title), not words. A Person, a Tag and a DiscordLink carry
+    // their words in props of their own.
+    const keys = node.t === "Text" ? LABELS.filter(key => key !== "title") : [...LABELS, ...(OWN_LABELS[node.t] ?? [])];
+    const labels = keys.map(prop).filter(value => value !== undefined).map(text);
     if (node.t === "Text") for (const child of node.c ?? []) if (!isPageNode(child)) labels.push(text(resolveValue(child, values)));
-    const rows = ["List", "Table", "Chart"].includes(node.t) ? prop("of") : undefined;
+    const list = node.t === "List" || node.t === "Table";
+    const rows = list || node.t === "Chart" ? prop("of") : undefined;
     if (Array.isArray(rows)) labels.push(`${rows.length} rows`);
+    if (list) {
+      // What a person can do with the list: turn its pages, search it, filter it, open a row.
+      if (prop("paged") === true) labels.push("paged");
+      if (node.p?.search) labels.push("search");
+      const filters = prop("filters");
+      const names = (Array.isArray(filters) ? filters : []).map(filter => (filter as { name?: unknown } | null)?.name).filter(name => typeof name === "string");
+      if (names.length) labels.push(`filters: ${names.join(", ")}`);
+      const opens = prop("opens");
+      if (typeof opens === "string") labels.push(`opens: ${opens}`);
+    }
+    labels.push(...more);
     lines.push(`${"  ".repeat(depth)}${node.t}${labels.length ? `: ${labels.join(" | ")}` : ""}`);
-    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, depth + 1, row);
+    // A Window is listed after the page, with the lists that open it.
+    for (const child of node.c ?? []) if (isPageNode(child) && child.t !== "Window") visit(child, depth + 1, row);
     // Keep the outline short even for a large table; all fetched rows remain available in data.
     if (node.row && Array.isArray(rows)) for (const item of rows.slice(0, 3)) visit(node.row, depth + 1, item);
   };
   visit(tree.root, 0);
+  for (const window of pageWindows(tree)) {
+    // An opener is named by the Tab or Section it sits in, or by its data when it sits in neither.
+    const openers = window.openers.map(({ list, under }) => {
+      const of = list.p?.of;
+      const name = under && !("args" in under) ? resolveValue(under, { config, data }) : undefined;
+      return typeof name === "string" && name ? name : of && "data" in of ? `bot.data("${tree.data[of.data]?.name ?? "?"}")` : list.t;
+    });
+    const pressed = firstRow(window, config, data);
+    visit(window.node, 0, pressed.row, [openers.length ? `opened by: ${openers.join(", ")}` : "opened by: nothing"]);
+    // Its parts are shown for the row the preview pressed: the first row of the first list that opens it and has one.
+    if (window.node.row) visit(window.node.row, 1, pressed.row);
+  }
   return lines.join("\n");
 }

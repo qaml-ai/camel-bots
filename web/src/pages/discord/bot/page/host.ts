@@ -1,11 +1,20 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { isPageNode, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
+import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
 import type { PageError } from "@/api/pages";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
 
-/** What a failed fetch or method says first (docs/design/pages.md §1, "What the viewer sees"): ours, translated. */
+/**
+ * The bot's own no (`call.refuse("…")`, docs/design/pages.md "Saying no"): its words, which the server sends to whoever
+ * pressed. Told apart by the code alone, never by the status or the words. Anything else is a failure of ours or the
+ * bot's, said in our words.
+ */
+export const refusalOf = (error: PageError): string | null => (error.code === "refused" && error.message.trim() ? error.message : null);
+
+/** What a failed fetch or method says first (docs/design/pages.md §1, "What the viewer sees"): ours, translated, or the bot's own no. */
 export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" = "load"): string {
+  const refused = refusalOf(error);
+  if (refused !== null) return refused;
   if (error.status === 403) return t("You no longer have access");
   if (isVersionChanged(error)) return t("This page was updated. Reload");
   if (error.status === 429) return t("Too many updates; trying again in {seconds} s", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
@@ -21,27 +30,81 @@ export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load"
 export type DataState =
   | { status: "loading" }
   | { status: "error"; error: PageError }
-  | { status: "ready"; value: unknown };
+  /** `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages). */
+  | { status: "ready"; value: unknown; stale?: boolean };
+
+/** How a set of fetches is asked for, besides their compiled args. */
+export interface FetchOptions {
+  /**
+   * The row of the Window these parts are in (docs/design/pages.md, Kit 2): a Window's fetch may take a field of it.
+   * A fetch whose row field is missing is not sent, and what reads it shows "—".
+   */
+  row?: unknown;
+  /** A list's search, filters and page, by `tree.data` index: written over the compiled args in their places (5.4). */
+  args?: ReadonlyMap<number, Readonly<Record<string, unknown>>>;
+  /** Keep the last answer on screen, marked stale, while a newer one loads: a list's next page or search. */
+  keep?: boolean;
+}
+
+/** How a method call ended, for the control that made it to show (docs/design/pages.md, "Saying no"). */
+export type CallResult =
+  | { outcome: "ok" }
+  /** The bot said no: its words, shown in place to whoever pressed. Nothing changed. */
+  | { outcome: "refused"; words: string }
+  /** It failed (said in our words), or the answer was lost ("unknown": the next press reuses the call id). */
+  | { outcome: "failed" | "unknown"; error: PageError };
+
+/** What a list's controls hold (docs/design/pages.md 5.4): kept in the host, so a tab change inside the page keeps them. */
+export interface ListState {
+  /** What is in the search box. */
+  typed: string;
+  /** What was sent as `q`: the words once the typing stopped. */
+  q: string;
+  /** Each filter's picked choice, as its value's text, by the filter's name. */
+  filters: Readonly<Record<string, string>>;
+  /** The page asked for, from 1. */
+  page: number;
+  /** Next stays off on this page: it led to an empty one (a list with no `total` that ended on a full page). */
+  endsAt?: number;
+}
+export interface ListStore {
+  get(key: string): ListState | undefined;
+  set(key: string, state: ListState): void;
+}
+/** A store for one page's lists, in memory only: never the URL, never the browser's storage. */
+export function listStore(): ListStore {
+  const states = new Map<string, ListState>();
+  return { get: key => states.get(key), set: (key, state) => void states.set(key, state) };
+}
 
 export interface PageHost {
   imageHost?: string;
   tree: PageTree;
   /** The settings the tree reads (`config.KEY`). */
   config: Readonly<Record<string, unknown>>;
+  /**
+   * The server the page is open in, which a link into Discord goes to. Never from the bot's data. null in the
+   * preview, whose test server is not a Discord server: links there are plain words.
+   */
+  guild: string | null;
   locale: string;
   t: (source: string, values?: Record<string, string | number>) => string;
   /**
    * A hook: the states of the given `tree.data` indexes (loading, failed or answered), the same on every render of a
    * component. A component shows as soon as its own data is in.
    */
-  useData: (indexes: readonly number[]) => { states: ReadonlyMap<number, DataState>; retry: () => void };
-  /**
-   * Calls a method once. "failed" has already been shown (a toast); "unknown": the answer was lost, so whether it ran
-   * isn't known and the next click reuses `callId`.
-   */
-  call: (method: string, args: Record<string, unknown>, callId: string) => Promise<"ok" | "failed" | "unknown">;
+  useData: (indexes: readonly number[], options?: FetchOptions) => { states: ReadonlyMap<number, DataState>; retry: () => void };
+  /** Calls a method once, and says how it went. It shows nothing itself: the control that called says it in place. */
+  call: (method: string, args: Record<string, unknown>, callId: string) => Promise<CallResult>;
+  /** The page's lists' searches, filters and pages. */
+  lists: ListStore;
   /** `<Settings fields>`: the app's settings form for this server and build. */
   renderSettings: (fields?: readonly string[]) => ReactNode;
+  /**
+   * The bot's name, as the dashboard shows it. The one toast a page shows for the bot (its no, when the button that
+   * asked has gone) is titled with it, so the bot's words never read as the app's own (spec 9.2).
+   */
+  botName: string;
   /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;
@@ -50,6 +113,18 @@ export interface PageHost {
   /** Preview: a field the tree reads isn't in its data (a builder warning). */
   reportMissing?: (message: string) => void;
 }
+
+/**
+ * The row of the Window being drawn (window.tsx): what its fetches take, at any depth, while a list inside it gives its
+ * own template another row. null outside a Window.
+ */
+export const WindowRowContext = createContext<{ row: unknown } | null>(null);
+/** The fetch options of a part: in a Window, its row. */
+export function useFetchRow(): FetchOptions {
+  const at = useContext(WindowRowContext);
+  return at ? { row: at.row } : NO_OPTIONS;
+}
+const NO_OPTIONS: FetchOptions = {};
 
 const HostContext = createContext<PageHost | null>(null);
 export const PageHostProvider = HostContext.Provider;
@@ -71,16 +146,36 @@ function valueIndexes(prop: PageProp | undefined, into: Set<number>) {
 
 /**
  * The data a node itself reads: its props and the values it shows as text, and (a Form) its fields' props. A child
- * component reads its own, and a List's or Table's row template is read per row, so neither counts here.
+ * component reads its own, and a List's or Table's row template is read per row, so neither counts here. `when` is
+ * read before the node is (render.tsx), so it is not the node's own data either.
  */
 export function dataIndexes(node: PageNode): number[] {
   const into = new Set<number>();
-  for (const prop of Object.values(node.p ?? {})) valueIndexes(prop, into);
+  for (const [name, prop] of Object.entries(node.p ?? {})) if (name !== "when") valueIndexes(prop, into);
   for (const child of node.c ?? []) {
     if (!isPageNode(child)) valueIndexes(child, into);
     else if (node.t === "Form" && child.t === "Field") for (const prop of Object.values(child.p ?? {})) valueIndexes(prop, into);
   }
   return [...into].sort((a, b) => a - b);
+}
+
+/** The data a value reads, if it reads one: its `tree.data` index. */
+export const dataIndexOf = (value: PageProp | undefined): number | undefined => (value && !("args" in value) && "data" in value ? value.data : undefined);
+
+/**
+ * A fetch's args as they are sent: the compiled ones resolved (settings, and in a Window its row), then a list's
+ * controls written over them in their places, with what the compiler did not write (`q`) after. `null`: a row field it
+ * needs is missing, so it is not sent at all.
+ */
+export function fetchArgs(fetch: PageDataFetch | undefined, at: { config: Readonly<Record<string, unknown>>; row?: unknown }, over?: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const args: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(fetch?.args ?? {})) {
+    const resolved = over && Object.hasOwn(over, name) ? over[name] : resolveValue(value, { config: at.config, row: at.row });
+    if (value && typeof value === "object" && "row" in value && resolved === undefined) return null;
+    if (resolved !== undefined) args[name] = resolved;
+  }
+  for (const [name, value] of Object.entries(over ?? {})) if (!Object.hasOwn(args, name) && value !== undefined) args[name] = value;
+  return args;
 }
 
 /** A description of a value for the builder: `bot.data("top").points` or the row's `title`. */

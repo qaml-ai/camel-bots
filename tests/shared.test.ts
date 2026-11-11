@@ -47,8 +47,9 @@ test("shared imports stay in src/shared: the web app's Docker stage copies only 
         assert.equal(`${name}: ${specifier}`, "pages/compile.ts: typescript", `${name}: ${statement[0]}`);
         continue;
       }
-      const target = /["'](\.\/[^"']+\.ts)["']/.exec(statement[0])?.[1];
-      const resolved = target && posix.normalize((name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "") + target.slice(2));
+      // "./x.ts" or "../x.ts" from a subfolder: it must land on a file in src/shared.
+      const target = /["'](\.\.?\/[^"']+\.ts)["']/.exec(statement[0])?.[1];
+      const resolved = target && posix.normalize((name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "") + target);
       assert.ok(resolved && files.includes(resolved), `${name}: ${statement[0]}`);
     }
     assert.doesNotMatch(source, /\bimport\s*\(|\brequire\s*\(/, name);

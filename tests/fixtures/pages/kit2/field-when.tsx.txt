@@ -1,0 +1,19 @@
+import { Page, Section, List, Text, Field, Button, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Flagged" access="guildAdmin">
+    <List of={bot.data("flagged")} empty="Nothing flagged">
+      {(row) => (
+        <Section>
+          <Text>{row.text}</Text>
+          <Button action={bot.method("answer")} args={{ case: row.case_id, answer: "remove" }} label="Remove it"
+            confirm="The message is deleted.">
+            <Text>{row.remove_line}</Text>
+            <Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
+            <Field name="note" label="Note for the log" type="text" multiline max={500} when={config.keepNotes} />
+          </Button>
+        </Section>
+      )}
+    </List>
+  </Page>
+);
