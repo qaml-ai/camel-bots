@@ -183,6 +183,21 @@ describe("Table and List", () => {
     expect(one(node("Table", { of: data(0), columns, empty: lit("No points yet") }), { 0: ready([]) })).toContain("No points yet");
     expect(one(node("List", { of: data(0) }, undefined, { row: node("Text", {}, [row("x")]) }), { 0: ready(null) })).toContain("Nothing here yet");
   });
+  it("makes an empty text's first sentence its title and the rest a quieter note under it", () => {
+    const empty = (words: string) => one(node("List", { of: data(0), empty: lit(words) }, undefined, { row: node("Text", {}, [row("x")]) }), { 0: ready([]) });
+    expect(empty("Nothing needs a look. New flags show up here and in Discord."))
+      .toContain('<p class="dash-empty-title">Nothing needs a look.</p><p class="dash-empty-note">New flags show up here and in Discord.</p>');
+    // One sentence, ours too: the title alone.
+    expect(empty("No appeals waiting.")).toMatch(/<p class="dash-empty-title">No appeals waiting\.<\/p><\/div>/);
+    expect(one(node("Table", { of: data(0), columns }), { 0: ready([]) })).toMatch(/<p class="dash-empty-title">Nothing here yet\.<\/p><\/div>/);
+    // Japanese ends a sentence with 。and no space; a line break ends one; "e.g. " ends none.
+    expect(empty("まだ何もありません。新しいフラグはここに出ます。")).toContain('<p class="dash-empty-title">まだ何もありません。</p><p class="dash-empty-note">新しいフラグはここに出ます。</p>');
+    expect(empty("Nothing yet\nAdd one in Discord.")).toContain('<p class="dash-empty-title">Nothing yet</p><p class="dash-empty-note">Add one in Discord.</p>');
+    expect(empty("Try e.g. the shop.")).toMatch(/<p class="dash-empty-title">Try e\.g\. the shop\.<\/p><\/div>/);
+    // In a row it stays one quiet line.
+    const inRow = one(node("List", { of: data(0) }, undefined, { row: node("List", { of: row("items"), empty: lit("None yet. Soon.") }, undefined, { row: node("Text", {}, [row("x")]) }) }), { 0: ready([{ items: [] }]) });
+    expect(inRow).toContain('<p class="dash-sub">None yet. Soon.</p>');
+  });
   it("stops at limit, and at 200 whatever the limit", () => {
     const rows = Array.from({ length: 300 }, (_, i) => ({ n: i }));
     const small = one(node("List", { of: data(0), limit: lit(2) }, undefined, { row: node("Text", {}, [row("n")]) }), { 0: ready(rows) });

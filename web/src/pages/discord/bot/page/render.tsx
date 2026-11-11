@@ -834,15 +834,32 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
   }
 }
 
+/**
+ * The words for nothing here as Discord's empty states draw them: the first sentence is the title, the rest a quieter
+ * note under it. Sentences are found by the browser's own rules (`Intl.Segmenter`), so "。" ends one in Japanese and
+ * "e.g. " ends none. One sentence, or no way to tell, and it is all the title.
+ */
+export function emptyWords(text: string, locale: string): { title: string; note?: string } {
+  try {
+    const [first] = new Intl.Segmenter(locale, { granularity: "sentence" }).segment(text);
+    const note = first ? text.slice(first.index + first.segment.length).trim() : "";
+    return first && note ? { title: first.segment.trim(), note } : { title: text };
+  } catch {
+    return { title: text };
+  }
+}
+
 /** `chart`: in place of a chart, so as tall as one. */
 function Empty({ text, chart }: { text?: string; chart?: boolean }) {
-  const { t } = usePageHost();
+  const { t, locale } = usePageHost();
   const place = useContext(PlaceContext);
   const words = text || t("Nothing here yet.");
   if (place === "row") return <p className="dash-sub">{words}</p>;
+  const { title, note } = emptyWords(words, locale);
   return carded(place, <div className={cn("dash-empty", chart && "is-chart")}>
     <span className="dash-empty-icon"><Inbox aria-hidden="true" /></span>
-    <p className="dash-empty-title">{words}</p>
+    <p className="dash-empty-title">{title}</p>
+    {note ? <p className="dash-empty-note">{note}</p> : null}
   </div>);
 }
 
