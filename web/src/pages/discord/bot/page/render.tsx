@@ -1292,6 +1292,8 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
   const { states } = host.useData(reads, { row });
   const refusals = reads.map(index => states.get(index)).map(state => (state?.status === "error" ? refusalOf(state.error) : null));
   const refused = reads.length > 0 && refusals.every(words => words !== null && words === refusals[0]) ? refusals[0] : null;
+  // Some of its data is still coming (not yet in, nor failed): the window keeps room for it (window.tsx).
+  const loading = reads.some(index => { const state = states.get(index); return !state || state.status === "loading"; });
   const at: PageResolver = { config: host.config, row };
   const head = layout.head?.t === "Person" ? (() => {
     const p = resolveProps(layout.head, at);
@@ -1307,7 +1309,7 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
     ? <div role="alert" className="dash-refuse dash-window-refused"><CircleAlert aria-hidden="true" /><div className="dash-refuse-text"><p>{refused}</p></div></div>
     : <PlaceContext.Provider value="window"><Blocks nodes={layout.body} scope={scope} /></PlaceContext.Provider>;
   const footer = <PlaceContext.Provider value="foot">{foot.map(button => <NodeView key={layout.foot.indexOf(button)} node={button} scope={scope} />)}</PlaceContext.Provider>;
-  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} onClose={onClose} />;
+  return <RowWindow title={title} row={row} from={from} head={head} body={body} foot={refused !== null ? null : footer} buttons={refused !== null ? 0 : foot.length} loading={loading} onClose={onClose} />;
 }
 
 function TabsBlock({ tabs, scope, at }: { tabs: PageNode[]; scope: Scope; at: PageResolver }) {

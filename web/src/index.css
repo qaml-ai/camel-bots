@@ -2043,8 +2043,11 @@
     .dash-dim.is-stacked { background: transparent; }
     body:has(.dash-modal) .dash-window { opacity: 0; }
     /* Open, its top stays where centring put it (window.tsx, `holdHead`): data that lands later grows it downward, as
-       far as the 7.5% of the screen under it, and never moves its head up under the pointer. */
+       far as the 7.5% of the screen under it, and never moves its head up under the pointer. While its first data
+       loads it is at least 640px tall (85% of a shorter screen), so it opens about where it will stay; one that turns
+       out shorter shrinks from the bottom. */
     .dash-window[data-held] { margin-top: var(--dash-window-top); margin-bottom: auto; max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top))); }
+    .dash-window.is-loading { min-height: min(85dvh, 640px); }
   }
   /* A phone: the whole screen, the app's phone header with the back arrow at the top, no cross, the footer above the
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */

@@ -138,7 +138,9 @@ function focusOn(target: HTMLElement) {
  * lands after that: centred, it would grow from its middle and its head would jump up under the pointer (169px for a
  * member's record at 1440, round 1 critic R3). So once it is open its top stays where centring put it, and what lands
  * grows it downward, as far as the screen's margin under it (index.css, `data-held`); past that its body scrolls. A
- * new size of the screen centres it again. Returns what stops it.
+ * window whose data is still coming opens at least 640px tall (`is-loading`, index.css), so that top is about where a
+ * window with its data in would have it, and one that turns out shorter shrinks from the bottom. A new size of the
+ * screen centres it again. Returns what stops it.
  */
 export function holdHead(box: Pick<HTMLElement, "dataset" | "style" | "offsetTop">, view: Pick<Window, "getComputedStyle" | "addEventListener" | "removeEventListener"> = window): () => void {
   const place = () => {
@@ -155,6 +157,25 @@ export function holdHead(box: Pick<HTMLElement, "dataset" | "style" | "offsetTop
   return () => view.removeEventListener("resize", place);
 }
 
+/** The most a held window is lifted once its data is in (`liftToFit`): a move too small to see. */
+export const LIFT_MOST = 24;
+
+/**
+ * Once a held window's data is all in, it is lifted by what it lacks of the height it wants (all its content, at most
+ * 85% of the screen), when that is `LIFT_MOST` or less: "almost fits" becomes "fits" (a case window 7px short, a
+ * record on a 768px screen). More than that and its body scrolls, its head where it was (polish critic). Returns the
+ * pixels it was lifted by.
+ */
+export function liftToFit(box: Pick<HTMLElement, "dataset" | "style" | "offsetHeight" | "querySelector">, view: Pick<Window, "innerHeight"> = window): number {
+  const body = box.querySelector<HTMLElement>(".dash-window-body");
+  const top = parseFloat(box.style.getPropertyValue("--dash-window-top"));
+  if (!body || box.dataset.held === undefined || !Number.isFinite(top)) return 0;
+  const lacks = Math.min(body.scrollHeight - body.clientHeight, view.innerHeight * 0.85 - box.offsetHeight);
+  if (!(lacks > 0 && lacks <= LIFT_MOST)) return 0;
+  box.style.setProperty("--dash-window-top", `${top - lacks}px`);
+  return lacks;
+}
+
 /**
  * The window itself (spec 6.4, 14.3): the same overlay as the confirm window, 600px wide and at most 85% of the
  * screen's height, its head staying put while the body scrolls (a line shows under the head once the body has
@@ -167,8 +188,10 @@ export function holdHead(box: Pick<HTMLElement, "dataset" | "style" | "offsetTop
  * (`backTo`: the list's first row, or its title, when the row has left the list).
  * There is one dim behind it and any confirm over it: on a computer this window is hidden while a confirm is open.
  */
-export function RowWindow({ title, row, from, head, body, foot, buttons, onClose }: {
-  title: string; row: unknown; from: HTMLElement | null; head: ReactNode; body: ReactNode; foot: ReactNode; buttons: number; onClose: () => void;
+export function RowWindow({ title, row, from, head, body, foot, buttons, loading = false, onClose }: {
+  title: string; row: unknown; from: HTMLElement | null; head: ReactNode; body: ReactNode; foot: ReactNode; buttons: number;
+  /** Some of what it shows is still coming: while its first data loads it is at least 640px tall (index.css). */
+  loading?: boolean; onClose: () => void;
 }) {
   const { t } = usePageHost();
   const [scrolled, setScrolled] = useState(false);
@@ -182,6 +205,17 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
     unhold.current = element ? holdHead(element) : null;
   }, []);
   useEffect(() => () => unhold.current?.(), []);
+  // Its first load only: data fetched again later (after an action) keeps the size it has.
+  const [firstLoad, setFirstLoad] = useState(loading);
+  if (firstLoad && !loading) setFirstLoad(false);
+  // As its first data lands, a few pixels short are made up (`liftToFit`). A window whose data was in as it opened was
+  // centred whole.
+  const fitted = useRef(!loading);
+  useLayoutEffect(() => {
+    if (firstLoad || fitted.current || !box.current) return;
+    fitted.current = true;
+    liftToFit(box.current);
+  }, [firstLoad]);
   // Where the focus can go back to, found as the window opens, while its row is still in its list.
   const home = useRef<Home>({ row: null, list: null, name: null });
   useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
@@ -189,7 +223,7 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/70" />
       <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
-        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled")}
+        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         // Escape is not this window's when it comes from something outside it. A confirm or a drop-down opened over it
         // has the focus as soon as it shows, but the dialog makes it the top window only after the next paint: until then

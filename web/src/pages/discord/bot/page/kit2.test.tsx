@@ -4,7 +4,7 @@ import { prunePage, type PageNode, type PageTree } from "@shared/pages";
 import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
 import { KIT, rowKeys } from "./render";
 import { bidiParts, html, lit, ready, treeOf } from "./test-host";
-import { holdHead, windowLayout, windowsOf } from "./window";
+import { holdHead, LIFT_MOST, liftToFit, windowLayout, windowsOf } from "./window";
 
 /** Kit 2 as the page draws it (docs/design/pages.md, Kit 2): `when`, tiles, the info box, facts, rows, windows, the reload line. */
 
@@ -378,6 +378,38 @@ describe("a Window (6.4)", () => {
     expect(rule).toContain("margin-top: var(--dash-window-top)");
     expect(rule).toContain("margin-bottom: auto");
     expect(rule).toContain("max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top)))");
+    // While its first data loads, at least 640px tall (85% of a shorter screen), on a computer only.
+    const block = wide.slice(0, wide.indexOf("\n  }\n"));
+    expect(block).toContain(".dash-window.is-loading { min-height: min(85dvh, 640px); }");
+  });
+  it("is lifted once its data is in by what it lacks of the height it wants, when that is 24px or less", () => {
+    // A held window: its top, its height as laid out, and its body's words past the bottom.
+    const held = (top: number, height: number, over: number) => {
+      const props = new Map([["--dash-window-top", `${top}px`]]);
+      const body = { scrollHeight: 400 + over, clientHeight: 400 };
+      const box = {
+        dataset: { held: "" } as DOMStringMap, offsetHeight: height,
+        style: { getPropertyValue: (k: string) => props.get(k) ?? "", setProperty: (k: string, v: string) => { props.set(k, v); } } as unknown as CSSStyleDeclaration,
+        querySelector: (selector: string) => (selector === ".dash-window-body" ? body : null),
+      } as unknown as HTMLElement;
+      return { box, top: () => props.get("--dash-window-top") };
+    };
+    const lift = (top: number, height: number, over: number, screen = 1000) => { const one = held(top, height, over); return { by: liftToFit(one.box, { innerHeight: screen } as Window), top: one.top() }; };
+    // A case window 7px short of its content at 1440×1000: lifted 7px, so it fits.
+    expect(lift(384, 541, 7)).toEqual({ by: 7, top: "377px" });
+    // A record far past what fits: its body scrolls, its head stays.
+    expect(lift(180, 745, 105)).toEqual({ by: 0, top: "180px" });
+    // A record on a 768px screen, 6.4px short of 85%: lifted to its full height, not by all its rows.
+    const laptop = lift(64, 646.4, 200, 768);
+    expect(laptop.by).toBeCloseTo(6.4);
+    expect(parseFloat(laptop.top!)).toBeCloseTo(57.6);
+    // Nothing past the bottom (a short window, shrunk from the bottom): nothing moves.
+    expect(lift(180, 548, 0)).toEqual({ by: 0, top: "180px" });
+    // Not held (a phone's whole screen): nothing.
+    const phone = held(0, 844, 300);
+    delete phone.box.dataset.held;
+    expect(liftToFit(phone.box, { innerHeight: 844 } as Window)).toBe(0);
+    expect(LIFT_MOST).toBe(24);
   });
 });
 
