@@ -10,7 +10,7 @@ import type { PageMentions } from "../pages";
  */
 
 export const KIT3_ACCESS: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> } = {
-  data: { kit3_overview: "member", kit3_charts: "member", kit3_events: "member", kit3_faq: "member", kit3_log: "guildAdmin", kit3_messages: "member", kit3_posts: "member" },
+  data: { kit3_overview: "member", kit3_charts: "member", kit3_events: "member", kit3_faq: "member", kit3_log: "guildAdmin", kit3_messages: "member", kit3_posts: "member", kit3_shop: "member", kit3_giveaways: "member" },
   methods: { kit3_signup: "member" },
 };
 const KIT3_DATA = new Set(Object.keys(KIT3_ACCESS.data));
@@ -27,7 +27,8 @@ const text = (words: string, p: Record<string, unknown> = {}) => n("Text", p, [l
 
 const SERVER_TREE: PageTree = {
   v: 1, kit: 3, id: "kit3-server", title: lit("Server") as PageTree["title"], access: "member", refresh: "live",
-  data: [{ name: "kit3_overview", args: {} }, { name: "kit3_charts", args: {} }, { name: "kit3_events", args: {} }, { name: "kit3_faq", args: {} }, { name: "kit3_log", args: {} }],
+  data: [{ name: "kit3_overview", args: {} }, { name: "kit3_charts", args: {} }, { name: "kit3_events", args: {} }, { name: "kit3_faq", args: {} }, { name: "kit3_log", args: {} },
+    { name: "kit3_shop", args: {} }, { name: "kit3_giveaways", args: {} }],
   methods: ["kit3_signup"], configKeys: [], sourceHash: "mock-kit3-server",
   root: n("Page", { title: lit("Server") }, [
     n("Section", {}, [
@@ -50,6 +51,27 @@ const SERVER_TREE: PageTree = {
         n("Button", { action: lit("kit3_signup"), label: lit("Sign up"), args: { args: { night: row("id") } }, unless: row("full") }),
       ]) }),
     ]),
+    // A List alone in a Section with columns: its rows as cards, three across (the shop the builder probe wrote).
+    n("Section", { columns: lit(3) }, [
+      n("List", { of: data(5, "items") }, undefined, { row: n("Section", { title: row("title") }, [
+        n("Text", {}, [row("description")]),
+        n("Text", { size: lit("lg") }, [row("price_line")]),
+        n("Tag", { text: row("stock_line"), tone: row("tone") }),
+        n("Button", { action: lit("kit3_signup"), label: lit("Buy"), args: { args: { item: row("id") } }, when: row("stock") }),
+      ]) }),
+    ]),
+    // Titled rows that open a window start at the row's left edge, and end on a chevron when they show no Button.
+    n("Section", { title: lit("Running giveaways"), icon: lit("gift") }, [
+      n("List", { of: data(6, "rows"), opens: lit("giveaway"), empty: lit("Nothing is running right now.") }, undefined, { row: n("Section", { title: row("prize") }, [
+        n("Text", { format: lit("relative") }, [row("ends_at")]),
+        n("Text", {}, [row("entries_line")]),
+        n("Button", { action: lit("kit3_signup"), label: lit("End now"), tone: lit("danger"), args: { args: { night: row("id") } }, when: row("can_end"), confirm: lit("End this giveaway now?") }),
+      ]) }),
+    ]),
+    n("Window", { id: lit("giveaway"), title: lit("Giveaway") }, undefined, { row: n("Section", {}, [
+      n("Text", { title: lit(true) }, [row("prize")]),
+      n("Text", {}, [row("entries_line")]),
+    ]) }),
     n("Section", { title: lit("Server rules"), fold: lit(true), icon: lit("scroll-text"), description: lit("What everyone agreed to when they joined.") }, [
       text("1. Be kind. No slurs, no harassment, no hate."),
       text("2. Keep spoilers in #spoilers, marked with ||bars||."),
@@ -208,6 +230,15 @@ export function kit3Data(name: string, viewer: string, now = Date.now()): { valu
     case "kit3_events": return { value: events(now) };
     case "kit3_faq": return { value: { rows: FAQ_ROWS } };
     case "kit3_log": return { value: log(now) };
+    case "kit3_shop": return { value: { items: [
+      { id: "s1", title: "Custom role colour", description: "Pick any colour for your name for 30 days.", price_line: "2,500 coins", stock_line: "In stock", tone: "success", stock: 12 },
+      { id: "s2", title: "Extra character slot", description: "Keep one more character sheet with the bot.", price_line: "5,000 coins", stock_line: "3 left", tone: "warning", stock: 3 },
+      { id: "s3", title: "Name a tavern", description: "Your name on the tavern in the next campaign.", price_line: "12,000 coins", stock_line: "Sold out", tone: "muted", stock: 0 },
+    ] } };
+    case "kit3_giveaways": return { value: { rows: [
+      { id: "g1", prize: "Discord Nitro (1 year)", ends_at: now + 2 * DAY, entries_line: "2 winners, 812 entered", can_end: true },
+      { id: "g2", prize: "$25 Steam gift card", ends_at: now + 5 * HOUR, entries_line: "1 winner, 204 entered", can_end: false },
+    ] } };
     case "kit3_messages": return { value: messages(now), mentions: mentionsFor(viewer) };
     case "kit3_posts": return { value: posts(now), mentions: mentionsFor(viewer) };
     default: throw new Error(`No kit 3 data named "${name}"`);

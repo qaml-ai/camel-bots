@@ -42,6 +42,8 @@ for (const width of [1920, 1440, 1100, 390]) {
     await part(page.locator(".dash-card").filter({ has: page.getByRole("img", { name: "Messages by channel" }) }), "stacked");
     await part(page.locator(".dash-card").filter({ has: page.getByRole("img", { name: "Members, last 30 days" }) }), "line");
     await part(page.locator(".dash-stack").filter({ hasText: "Game nights this week" }), "cards");
+    await part(page.locator(".dash-stack").filter({ hasText: "Name a tavern" }), "shop");
+    await part(page.locator(".dash-card").filter({ hasText: "Running giveaways" }), "giveaways");
     await part(page.locator(".dash-fold").filter({ hasText: "Server rules" }), "fold-rules");
     await part(page.locator(".dash-card").filter({ hasText: "Questions people ask" }), "faq");
     // Pointing at a slice: its number and share in the middle.
