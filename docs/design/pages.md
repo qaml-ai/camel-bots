@@ -853,7 +853,9 @@ refuses one in a Form or Button whose method has `access: "member"`. The lists c
 use, which check manager rights, and a new member search, `GET /api/servers/:guild/bots/:bot/members?q=` (a name, or an id to name a member already
 picked); a preview
 uses the test server's. Then the server checks what comes back, before the method runs: it finds the method's picker
-fields in the version's trees (one field name has one type across a bot's pages, which `compilePages` enforces), and a
+fields in the version's trees (a picker, date or duration Field, or one with `multiple`, has one type under its name across a bot's pages, and no
+`args` of that method may use its name: `compilePages` refuses both, so the server never checks an arg as a Field;
+plain text, number, boolean and select Fields may differ, as before), and a
 channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
 picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
 values among its choices (of their own type: a choice `1` is the number 1, not "1"), dates well formed. A member
