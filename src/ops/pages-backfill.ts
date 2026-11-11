@@ -6,6 +6,8 @@ import { clip } from "./events.ts";
 
 /** ANNOUNCEMENT_SQL waits for this key's done marker before offering the dashboards window. */
 export const PAGES_BACKFILL_KEY = "bot_pages_backfill";
+/** How many rounds a bot whose saved code can't be read is tried. */
+export const BACKFILL_ROUNDS = 3;
 
 interface Progress {
   claim?: string;
@@ -13,6 +15,10 @@ interface Progress {
   cursor?: string;
   passed?: boolean;
   retry: string[];
+  /** Rounds that ended with bots still to retry. */
+  rounds?: number;
+  /** Bots still unreadable after BACKFILL_ROUNDS rounds: left without page_made_at. */
+  gaveUp?: string[];
   read: number;
   pages: number;
   done?: string;
@@ -79,7 +85,15 @@ export async function backfillPages(db: Db, bots: Pick<Bots, "files">, options: 
       if (!(await save())) return { state: "busy" };
     }
     progress.passed = true;
-    if (progress.retry.length) return { state: "pending" };
+    // A bot whose saved code can't be read after three rounds is left unknown, so one missing project can't hold the
+    // announcement back for everyone. Its owner may see the window though a page of theirs is saved.
+    if (progress.retry.length) {
+      progress.rounds = (progress.rounds ?? 0) + 1;
+      if (progress.rounds < BACKFILL_ROUNDS) return { state: "pending" };
+      progress.gaveUp = progress.retry;
+      progress.retry = [];
+      console.error(JSON.stringify({ type: "bot_pages_backfill_gave_up", bots: progress.gaveUp.length }));
+    }
     progress.done = new Date().toISOString();
     if (!(await save(true))) return { state: "busy" };
     console.log(JSON.stringify({ type: "bot_pages_backfill_done", read: progress.read, pages: progress.pages }));

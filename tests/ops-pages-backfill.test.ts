@@ -66,6 +66,28 @@ test("saved pages: a claim excludes another node, a drain resumes, and a stale c
   assert.deepEqual(calls, ["a", "a", "b"]);
 });
 
+test("a bot that can't be read in three rounds is given up on, so the backfill still finishes", async t => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('pages', 'Pages')");
+  for (const bot of ["gone", "ok"]) await db.query("insert into app_bots (bot, owner, saved_at) values ($1, 'pages', $2)", [bot, saved]);
+  const errors = t.mock.method(console, "error", () => {});
+  const bots = { async files(bot: string) {
+    if (bot === "gone") throw new Error("no such project");
+    return [{ path: "ui/index.tsx", size: 1 }];
+  } };
+  assert.deepEqual(await backfillPages(db, bots, { delayMs: 0 }), { state: "pending" });
+  assert.deepEqual(await backfillPages(db, bots, { delayMs: 0 }), { state: "pending" });
+  assert.deepEqual(await backfillPages(db, bots, { delayMs: 0 }), { state: "done" });
+  const progress = JSON.parse((await db.query("select value from ops_state where key = $1", [PAGES_BACKFILL_KEY])).rows[0].value);
+  assert.deepEqual(progress.gaveUp, ["gone"]);
+  assert.deepEqual(progress.retry, []);
+  assert.ok(progress.done);
+  assert.ok(errors.mock.calls.some(call => /bot_pages_backfill_gave_up/.test(String(call.arguments[0]))));
+  const rows = (await db.query("select bot, page_made_at from app_bots order by bot")).rows;
+  assert.deepEqual(rows.map(row => [row.bot, row.page_made_at?.toISOString() ?? null]), [["gone", null], ["ok", saved]]);
+});
+
 test("a concurrent save is retried, not assigned the earlier snapshot's date", async t => {
   const { pool } = await testDatabase();
   const db = pool();
