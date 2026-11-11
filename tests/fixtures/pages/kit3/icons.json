@@ -1,0 +1,87 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "icons",
+  "title": {
+    "lit": "Server overview"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "stats",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Server overview"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Stat",
+        "p": {
+          "label": {
+            "lit": "Members"
+          },
+          "value": {
+            "data": 0,
+            "path": [
+              "members"
+            ]
+          },
+          "icon": {
+            "lit": "users"
+          }
+        }
+      },
+      {
+        "t": "Progress",
+        "p": {
+          "value": {
+            "data": 0,
+            "path": [
+              "points"
+            ]
+          },
+          "max": {
+            "lit": 1000
+          },
+          "icon": {
+            "lit": "trophy"
+          }
+        }
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Safety"
+          },
+          "icon": {
+            "lit": "shield-check"
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "All checks passed."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

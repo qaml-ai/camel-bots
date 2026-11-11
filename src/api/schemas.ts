@@ -28,6 +28,7 @@ export const ApiErrorBody = z.object({
     retryAfter: z.number().int().optional().describe("A 429: whole seconds until asking again works (also the Retry-After header)"),
     addUrl: z.string().optional().describe("not_added: Discord's screen that adds the bot's app to that server"),
     profile: z.object({ platform: z.enum(CREATOR_PLATFORMS), handle: z.string(), url: z.string() }).optional(),
+    field: z.string().optional().describe("field_invalid: the name of the page Field whose value was refused"),
   }),
 }).meta({ id: "Error" });
 
@@ -683,7 +684,9 @@ export const ConfigChannel = z.object({
 export const ConfigRole = z.object({ id: snowflake, name: z.string(), color: z.number().int().describe("0: no colour") }).meta({ id: "ConfigRole" });
 export const ConfigChannels = z.object({ channels: z.array(ConfigChannel) }).meta({ id: "ConfigChannels" });
 export const ConfigRoles = z.object({ roles: z.array(ConfigRole) }).meta({ id: "ConfigRoles" });
-export const ConfigTargets = z.object({ channels: z.array(ConfigChannel), roles: z.array(ConfigRole) }).meta({ id: "ConfigTargets" });
+export const ConfigMember = z.object({ id: snowflake, name: z.string(), username: z.string(), avatar: z.string().nullable() }).meta({ id: "ConfigMember" });
+export const ConfigMembers = z.object({ members: z.array(ConfigMember).max(25) }).meta({ id: "ConfigMembers" });
+export const ConfigTargets = z.object({ channels: z.array(ConfigChannel), roles: z.array(ConfigRole), members: z.array(ConfigMember) }).meta({ id: "ConfigTargets" });
 export const BotSecret = z.object({
   hosts: z.array(z.string()).nullable(),
   inBody: z.boolean(),

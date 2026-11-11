@@ -335,9 +335,10 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
     assert.deepEqual(await shown("?kit=2", as), { ...plain, kit: 2 });
   }
   // The response checks above guard the line's placement; pruning already copies the stored nodes.
-  // A future kit also tells a tab on kit 2 to reload.
+  // A kit 2 tab draws its own line for a newer kit. The server only tells tabs from before kits.
   pages = compiled.map(tree => ({ ...tree, kit: 3 }));
-  assert.deepEqual((await shown("?kit=2")).root.c, [line, ...plain.root.c!]);
+  assert.deepEqual((await shown("?kit=1")).root.c, [line, ...plain.root.c!]);
+  assert.deepEqual(await shown("?kit=2"), { ...plain, kit: 3 });
   assert.deepEqual(await shown("?kit=3"), { ...plain, kit: 3 });
   // A kit of 1 is the first kit: nothing to reload for.
   pages = compiled.map(tree => ({ ...tree, kit: 1 }));

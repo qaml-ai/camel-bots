@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "donut",
+  "title": {
+    "lit": "Entries"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "entries",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Entries"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Chart",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "kind": {
+            "lit": "donut"
+          },
+          "x": {
+            "lit": "name"
+          },
+          "y": {
+            "lit": "count"
+          },
+          "label": {
+            "lit": "Entries by prize"
+          },
+          "format": {
+            "lit": "number"
+          }
+        }
+      }
+    ]
+  }
+}

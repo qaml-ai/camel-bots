@@ -1229,6 +1229,61 @@
         }
       }
     },
+    "/api/servers/{guildId}/bots/{botId}/members": {
+      "get": {
+        "summary": "Find people in the server through the bot's Discord app. At most 25; the same words in the same server are answered again from a copy for 10 seconds. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls); 404 pages_off when pages are off",
+        "operationId": "getApiServersBy_guildIdBotsBy_botIdMembers",
+        "parameters": [
+          {
+            "name": "guildId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "botId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigMembers"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/servers/{guildId}/bots/{botId}/settings": {
       "get": {
         "summary": "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable",
@@ -2698,7 +2753,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The kit the asking tab draws (2). Without it, a page that needs a newer kit starts with a Text line asking to reload the tab"
+            "description": "The kit the asking tab draws (3). A tab from before kits (kit 1 or none) gets a Text line asking to reload when the page needs a newer kit. Tabs on kit 2 or later draw their own line"
           }
         ],
         "responses": {
@@ -2778,7 +2833,7 @@
     },
     "/api/bots/{id}/pages/call": {
       "post": {
-        "summary": "Page method with fresh authorization and transactional call-id dedupe",
+        "summary": "Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about, and each Discord request a channel or role check sends, costs one more of the page budget's 300 a minute (429 page_rate_limited). 503 page_unavailable when Discord can't answer the check quickly",
         "operationId": "postApiBotsBy_idPagesCall",
         "parameters": [
           {
@@ -3210,7 +3265,7 @@
     },
     "/api/bots/{id}/config/preview-targets": {
       "get": {
-        "summary": "The test server's channels and roles (made-up, or the copied server's), for the Preview settings' pickers. Owner only",
+        "summary": "The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only",
         "operationId": "getApiBotsBy_idConfigPreviewtargets",
         "parameters": [
           {
@@ -6358,6 +6413,10 @@
                   "handle",
                   "url"
                 ]
+              },
+              "field": {
+                "description": "field_invalid: the name of the page Field whose value was refused",
+                "type": "string"
               }
             },
             "required": [
@@ -13047,6 +13106,46 @@
           "roles"
         ]
       },
+      "ConfigMember": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^\\d{15,21}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "avatar": {
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "username",
+          "avatar"
+        ]
+      },
+      "ConfigMembers": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "maxItems": 25,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigMember"
+            }
+          }
+        },
+        "required": [
+          "members"
+        ]
+      },
       "ConfigTargets": {
         "type": "object",
         "properties": {
@@ -13061,11 +13160,18 @@
             "items": {
               "$ref": "#/components/schemas/ConfigRole"
             }
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigMember"
+            }
           }
         },
         "required": [
           "channels",
-          "roles"
+          "roles",
+          "members"
         ]
       },
       "BotSecret": {
@@ -15734,7 +15840,46 @@
                   true
                 ]
               },
-              "value": {}
+              "value": {},
+              "mentions": {
+                "description": "Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null.",
+                "type": "object",
+                "properties": {
+                  "users": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "roles": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "color": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "color"
+                      ]
+                    }
+                  },
+                  "channels": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "nullable": true,
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             },
             "required": [
               "ok",

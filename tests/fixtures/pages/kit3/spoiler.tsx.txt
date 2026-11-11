@@ -1,0 +1,14 @@
+import { Page, List, Person, Text, bot } from "@camel/ui";
+
+export default (
+  <Page title="Flagged" access="guildAdmin">
+    <List of={bot.data("flagged")} empty="Nothing flagged">
+      {(row) => (
+        <Person name={row.name} avatar={row.avatar} time={row.at} />
+      )}
+    </List>
+    <List of={bot.data("hidden")}>
+      {(row) => <Text quote spoiler>{row.words}</Text>}
+    </List>
+  </Page>
+);

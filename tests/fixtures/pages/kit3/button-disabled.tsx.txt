@@ -1,0 +1,14 @@
+import { Page, List, Section, Text, Button, bot } from "@camel/ui";
+
+export default (
+  <Page title="Giveaways" access="member">
+    <List of={bot.data("giveaways")} columns={2} empty="No giveaways">
+      {(row) => (
+        <Section title={row.prize}>
+          <Text tone="muted">{row.entries_label}</Text>
+          <Button action={bot.method("enter")} label="Enter giveaway" args={{ id: row.id }} disabled={row.full} />
+        </Section>
+      )}
+    </List>
+  </Page>
+);

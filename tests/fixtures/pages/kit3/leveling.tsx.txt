@@ -1,0 +1,27 @@
+import { Page, Chart, List, Progress, Section, Stat, Table, Text, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Levels" access="guildAdmin">
+    <Section columns={3}>
+      <Stat label="Members earning points" value={bot.data("summary").members} icon="users" format="number" />
+      <Stat label="Points this week" value={bot.data("summary").points} icon="zap" format="number" unit="XP" />
+      <Progress label="Community goal" value={bot.data("summary").points} max={bot.data("summary").goal} icon="trophy" tone="success" format="number" unit="XP" />
+    </Section>
+    <Section title="Points this week">
+      <Chart of={bot.data("pointsByDay")} kind="bar" x="day" y={["chat", "reactions", "voice"]}
+        names={{ chat: "Chat XP", reactions: "Reaction XP", voice: "Voice XP" }} stacked format="number" />
+    </Section>
+    <Section title="Leaderboard" icon="medal">
+      <Table of={bot.data("leaders")} numbered empty="No points yet" columns={[
+        { key: "name", label: "Member", avatar: "avatar" }, { key: "level", label: "Level", format: "number" },
+        { key: "points", label: "Next level", progress: "nextLevel", unit: "XP" }
+      ]} />
+    </Section>
+    <Section title="Level rewards">
+      <List of={bot.data("rewards")} columns={3}>
+        {(row) => <Section title={row.name}><Stat label="Level needed" value={row.level} /><Text>{row.description}</Text></Section>}
+      </List>
+    </Section>
+    <Section title="How points work" fold><Text>Chat, react and join voice to earn points. Staff can help with missing points.</Text></Section>
+  </Page>
+);

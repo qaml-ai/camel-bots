@@ -1,0 +1,9 @@
+import { Page, List, Message, bot } from "@camel/ui";
+
+export default (
+  <Page title="Scheduled posts" access="guildAdmin">
+    <List of={bot.data("posts")} empty="Nothing scheduled">
+      {(row) => <Message of={row.message} time={row.at} />}
+    </List>
+  </Page>
+);

@@ -1,0 +1,8 @@
+import { Page, Chart, bot } from "@camel/ui";
+
+export default (
+  <Page title="Moderation">
+    <Chart of={bot.data("days")} kind="bar" x="day" y={["warns", "mutes", "bans"]}
+      names={{ warns: "Warnings", mutes: "Mutes", bans: "Bans" }} label="Actions this week" />
+  </Page>
+);

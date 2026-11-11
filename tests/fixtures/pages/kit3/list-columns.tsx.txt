@@ -1,0 +1,11 @@
+import { Page, List, Section, Text, Window, bot } from "@camel/ui";
+
+export default (
+  <Page title="Shop" access="member">
+    <List of={bot.data("items").rows} columns={3} paged search="Find an item" opens="item"
+      filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Roles", value: "role" }] }]}>
+      {(row) => <Section title={row.name}><Text>{row.description}</Text></Section>}
+    </List>
+    <Window id="item" title="Item">{(row) => <Text title>{row.name}</Text>}</Window>
+  </Page>
+);

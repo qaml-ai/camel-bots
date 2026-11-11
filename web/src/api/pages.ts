@@ -77,6 +77,8 @@ export interface PageError {
   message: string;
   runId?: string;
   retryAfterMs?: number;
+  /** A call's `field_invalid` (kit 3): the field its words are about, when the server names one. */
+  field?: string;
 }
 export const pageErrorSchema = z.object({
   status: z.number(), code: z.string(), message: z.string(), runId: z.string().optional(), retryAfterMs: z.number().optional(),
@@ -87,9 +89,27 @@ export interface PageDataRequest extends PageScope {
   version: number;
   fetches: Array<{ name: string; args: Record<string, unknown> }>;
 }
-export type PageDataResult = { ok: true; value: unknown } | { ok: false; error: PageError };
+
+/**
+ * Kit 3 (spec 6): the names a Message's mentions show, which the server looks up for the ids in what a fetch answered
+ * (`<@id>`, `<@&id>`, `<#id>`), never taken from the bot's data. A channel is `null` when this viewer can't see it
+ * (Discord's "No Access"). An id with no entry is one the server couldn't name (Discord's "@unknown-user").
+ */
+export interface PageMentions {
+  users?: Record<string, string>;
+  roles?: Record<string, { name: string; color: number }>;
+  channels?: Record<string, string | null>;
+}
+/** A malformed part is dropped, never the answer: names are extra, the data is what counts. */
+export const pageMentionsSchema = z.object({
+  users: z.record(z.string(), z.string()).optional().catch(undefined),
+  roles: z.record(z.string(), z.object({ name: z.string(), color: z.number() })).optional().catch(undefined),
+  channels: z.record(z.string(), z.string().nullable()).optional().catch(undefined),
+});
+
+export type PageDataResult = { ok: true; value: unknown; mentions?: PageMentions } | { ok: false; error: PageError };
 export const pageDataResultSchema = z.union([
-  z.object({ ok: z.literal(true), value: z.unknown() }),
+  z.object({ ok: z.literal(true), value: z.unknown(), mentions: pageMentionsSchema.optional().catch(undefined) }),
   z.object({ ok: z.literal(false), error: pageErrorSchema }),
 ]);
 
@@ -106,8 +126,9 @@ export type PageCallResponse = z.infer<typeof pageCallResponseSchema>;
 /** A failed request, as the page shows it. */
 export function pageErrorOf(error: unknown): PageError {
   if (typeof error === "object" && error !== null && "status" in error && "code" in error) {
-    const e = error as { status: number; code: string; message?: string; retryAfter?: number; runId?: string };
-    return { status: e.status, code: e.code, message: e.message ?? "", ...(e.runId ? { runId: e.runId } : {}), ...(typeof e.retryAfter === "number" ? { retryAfterMs: e.retryAfter * 1000 } : {}) };
+    const e = error as { status: number; code: string; message?: string; retryAfter?: number; runId?: string; field?: string };
+    return { status: e.status, code: e.code, message: e.message ?? "", ...(e.runId ? { runId: e.runId } : {}), ...(typeof e.retryAfter === "number" ? { retryAfterMs: e.retryAfter * 1000 } : {}),
+      ...(typeof e.field === "string" && e.field ? { field: e.field } : {}) };
   }
   return { status: 0, code: "network", message: error instanceof Error ? error.message : "" };
 }

@@ -1,0 +1,141 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "fold-rows",
+  "title": {
+    "lit": "Frequently asked questions"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "faq",
+      "args": {}
+    },
+    {
+      "name": "topics",
+      "args": {}
+    },
+    {
+      "name": "answer",
+      "args": {
+        "id": {
+          "row": [
+            "id"
+          ]
+        }
+      }
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Frequently asked questions"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "empty": {
+            "lit": "No questions yet"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {
+            "title": {
+              "row": [
+                "question"
+              ]
+            },
+            "fold": {
+              "lit": true
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "answer"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          },
+          "opens": {
+            "lit": "topic"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "topic"
+          },
+          "title": {
+            "lit": "Topic"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {
+            "title": {
+              "row": [
+                "name"
+              ]
+            },
+            "fold": {
+              "lit": true
+            }
+          },
+          "c": [
+            {
+              "t": "Message",
+              "p": {
+                "of": {
+                  "data": 2,
+                  "path": []
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -4,7 +4,7 @@ import { BotConfig, configGuild, configGuilds, configGuildsAmong, installedBots,
 import type { Db } from "../db.ts";
 import type { BotConfigView, ConfigPatch, ConfigSchema } from "../shared/bot-config.ts";
 import type { Auth, Session } from "./auth.ts";
-import type { Bots, ConfigChannel, ConfigRole } from "./bots.ts";
+import type { Bots, ConfigChannel, ConfigRole, ConfigMember } from "./bots.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
 import { botAccess } from "./sharing.ts";
@@ -37,7 +37,7 @@ function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | und
 }
 
 /** What channel and role settings need of Bots: the listings (as the bot's app sees them) and the save-time check. */
-export type ConfigTargets = Pick<Bots, "configChannels" | "configRoles" | "checkLiveConfigTargets">;
+export type ConfigTargets = Pick<Bots, "configChannels" | "configRoles" | "configMembers" | "checkLiveConfigTargets">;
 
 export class GuildAccess {
   private readonly db: Db;
@@ -113,6 +113,13 @@ export class GuildAccess {
   /** `guild`'s roles a role setting of `bot` may offer (no @everyone, no managed roles), as `channels`. */
   async roles(session: Session, guild: string, bot: string): Promise<{ roles: ConfigRole[] }> {
     return { roles: await (await this.pickerAccess(session, guild, bot)).configRoles(guild, bot) };
+  }
+
+  /** People in the server, with the same access check as the settings' channel picker. */
+  async members(session: Session, guild: string, bot: string, q: string): Promise<{ members: ConfigMember[] }> {
+    const targets = await this.pickerAccess(session, guild, bot);
+    if (q.length < 1 || q.length > 100) throw badRequest("Type 1 to 100 characters to find someone.");
+    return { members: await targets.configMembers(guild, bot, q) };
   }
 
   /**

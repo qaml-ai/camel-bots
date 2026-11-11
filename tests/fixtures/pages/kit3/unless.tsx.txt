@@ -1,0 +1,15 @@
+import { Page, List, Section, Text, Button, Field, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Entries" access="member">
+    <Text when={!config.closed}>Entries are open.</Text>
+    <Text when={!bot.data("status").ready}>Waiting for the next giveaway.</Text>
+    <List of={bot.data("giveaways")}>
+      {(row) => <Section title={row.prize}>
+        <Button action={bot.method("enter")} label="Enter" args={{ id: row.id }} when={!row.entered} confirm="Enter this giveaway?">
+          <Field name="note" label="Note" type="text" when={!row.note_hidden} />
+        </Button>
+      </Section>}
+    </List>
+  </Page>
+);

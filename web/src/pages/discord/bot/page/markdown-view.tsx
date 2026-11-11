@@ -1,0 +1,235 @@
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
+import { Hash, Lock } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { chatTime, clockOf, dateFormat, imageUrl, relativeFormat } from "./format";
+import { usePageHost } from "./host";
+import { parseInline, parseMarkdown, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
+import { useMentions } from "./mentions";
+import { TIP } from "./tip";
+
+/**
+ * Discord's markdown drawn (docs/design/pages.md, Kit 3; spec 6), from markdown.ts's tree into React elements: every
+ * word a text child, no HTML. Links are link-coloured words with no href (a page still holds no web address); the
+ * address is the words' tip. Mentions are Discord's pills, named by the server (mentions.tsx). The look is the
+ * `dash-dcm-*` rules in index.css.
+ */
+
+export { chatTime, clockOf };
+
+/** A time as Discord writes `<t:unix:style>`, in the viewer's own language and time zone. Formatters are cached (format.ts). */
+export function discordTimestamp(at: number, style: MdTimeStyle, locale: string, now = Date.now()): string {
+  const date = new Date(at);
+  const format = (options: Intl.DateTimeFormatOptions) => dateFormat(locale, options).format(date);
+  const time = (seconds: boolean) => clockOf(locale, seconds).format(date);
+  switch (style) {
+    case "t": return time(false);
+    case "T": return time(true);
+    case "d": return format({ year: "numeric", month: "2-digit", day: "2-digit" });
+    case "D": return format({ year: "numeric", month: "long", day: "numeric" });
+    case "F": return `${format({ weekday: "long", year: "numeric", month: "long", day: "numeric" })} ${time(false)}`;
+    case "R": return relativeTime(at, now, locale);
+    default: return `${format({ year: "numeric", month: "long", day: "numeric" })} ${time(false)}`;
+  }
+}
+
+/** "in 2 hours", "3 days ago": the largest unit that says it, at the points Discord moves from one to the next. */
+export function relativeTime(at: number, now: number, locale: string): string {
+  const diff = at - now, abs = Math.abs(diff) / 1000;
+  const rtf = relativeFormat(locale, "always");
+  const units: Array<[Intl.RelativeTimeFormatUnit, number, number]> = [["second", 1, 45], ["minute", 60, 45 * 60], ["hour", 3600, 22 * 3600], ["day", 86400, 26 * 86400], ["month", 30.44 * 86400, 320 * 86400]];
+  for (const [unit, size, below] of units) if (abs < below) return rtf.format(Math.round(diff / 1000 / size) || 0, unit);
+  return rtf.format(Math.round(diff / 1000 / (365.25 * 86400)), "year");
+}
+
+/**
+ * An emoji in words: a flag, a keycap, or a picture character shown as one (with U+FE0F, or one drawn as a picture by
+ * default), with its skin tone and its joined parts. "©" and "™" stay words.
+ */
+const EMOJI = /\p{Regional_Indicator}{2}|[#*0-9]️?⃣|\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?(?:‍\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier})?)*/gu;
+const isShownAsEmoji = (sequence: string) => sequence.length > 1 || /\p{Emoji_Presentation}/u.test(sequence);
+
+/** Words with their emoji a little larger than the letters, as Discord draws them. */
+function Words({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  let from = 0;
+  for (const m of text.matchAll(EMOJI)) {
+    if (!isShownAsEmoji(m[0])) continue;
+    const at = m.index ?? 0;
+    if (at > from) out.push(text.slice(from, at));
+    out.push(<span key={at} className="dash-dcm-uemoji">{m[0]}</span>);
+    from = at + m[0].length;
+  }
+  if (!out.length) return <>{text}</>;
+  if (from < text.length) out.push(text.slice(from));
+  return <>{out}</>;
+}
+
+/** Whether these blocks are only emoji (and spaces), 30 at most: Discord draws them large. */
+export function isOnlyEmoji(blocks: readonly MdBlock[]): boolean {
+  if (blocks.length !== 1 || blocks[0]!.k !== "p") return false;
+  let count = 0;
+  for (const node of blocks[0]!.c) {
+    if (node.k === "emoji") { count++; continue; }
+    if (node.k !== "text") return false;
+    const rest = node.v.replace(EMOJI, sequence => (isShownAsEmoji(sequence) ? (count++, "") : sequence));
+    if (rest.trim()) return false;
+  }
+  return count > 0 && count <= 30;
+}
+
+/**
+ * `||words||`, and a page's `<Text spoiler>`: hidden until pressed (or Enter or Space), then shown for good in this
+ * view, as in Discord. A screen reader hears "Spoiler" until then, and the words after.
+ */
+export function Spoiler({ children }: { children: ReactNode }) {
+  const { t } = usePageHost();
+  const [shown, setShown] = useState(false);
+  const revealed = useRevealFocus<HTMLSpanElement>(shown);
+  if (shown) return <span ref={revealed.ref} tabIndex={-1} className="dash-dcm-spoiler is-shown dash-focus">{children}</span>;
+  const show = (event: { currentTarget: HTMLElement }) => { revealed.held(event.currentTarget); setShown(true); };
+  const key = (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); show(event); } };
+  return <span role="button" tabIndex={0} aria-label={t("Spoiler")} className="dash-dcm-spoiler dash-focus" onClick={event => { event.stopPropagation(); show(event); }} onKeyDown={key}>
+    <span aria-hidden="true" className="dash-dcm-spoiler-in">{children}</span>
+  </span>;
+}
+
+/**
+ * Where the focus goes when a spoiler opens (code review 7): onto the words it showed, so the keyboard and a screen
+ * reader stay where they were, never dropped to the page. Only when the spoiler had the focus as it opened.
+ */
+export function useRevealFocus<T extends HTMLElement>(shown: boolean) {
+  const ref = useRef<T>(null);
+  const had = useRef(false);
+  useEffect(() => {
+    if (shown && had.current) { had.current = false; ref.current?.focus({ preventScroll: true }); }
+  }, [shown]);
+  return { ref, held: (from: HTMLElement) => { had.current = from === document.activeElement || from.contains(document.activeElement); } };
+}
+
+/**
+ * A tip mounted only once it is wanted (security review b2, finding 2): a page of messages holds hundreds of time chips,
+ * and a tooltip each would cost more than the chips. The first pointer or focus mounts it, open.
+ */
+function LazyTip({ text, children }: { text: string; children: ReactElement<{ onPointerEnter?: () => void; onFocus?: () => void }> }) {
+  const [wanted, setWanted] = useState(false);
+  if (!wanted) return <span className="contents" onPointerEnter={() => setWanted(true)} onFocus={() => setWanted(true)}>{children}</span>;
+  return <Tooltip defaultOpen disableHoverableContent>
+    <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <TooltipContent side="bottom" sideOffset={6} collisionPadding={8} arrow={false} className={TIP}>{text}</TooltipContent>
+  </Tooltip>;
+}
+
+/** The `#rrggbb` of a Discord colour number; null for none (0, or not a colour). */
+export const colorOf = (value: unknown): string | null =>
+  typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0xffffff ? `#${value.toString(16).padStart(6, "0")}` : null;
+
+/** A name the server sent, without an "@" it may already have; null when it isn't words. */
+const bare = (name: unknown) => (typeof name === "string" && name ? name.replace(/^@/, "") : null);
+
+/**
+ * A mention, as Discord's pill: a person or a role by the server's name for it, a channel by its name or Discord's "No
+ * Access" for one this viewer can't see. One the server couldn't name reads as Discord shows it ("@unknown-user").
+ */
+function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "channel" | "everyone" | "here" | "command" }> }) {
+  const { t } = usePageHost();
+  const mentions = useMentions();
+  switch (node.k) {
+    case "user": {
+      const name = bare(mentions.users?.[node.id]);
+      return <span className="dash-dcm-mention">@<bdi>{name ?? t("unknown-user")}</bdi></span>;
+    }
+    case "role": {
+      const role = mentions.roles?.[node.id];
+      const name = bare(role?.name);
+      if (!role || !name) return <span className="dash-dcm-mention">@<bdi>{t("deleted-role")}</bdi></span>;
+      const color = colorOf(role.color);
+      return <span className={cn("dash-dcm-mention", color && "is-role")} style={color ? { "--role": color } as CSSProperties : undefined}>@<bdi>{name}</bdi></span>;
+    }
+    case "channel": {
+      const name = mentions.channels?.[node.id];
+      if (typeof name !== "string") return <span className="dash-dcm-mention is-locked"><Lock aria-hidden="true" className="dash-dcm-mention-icon" />{t("No Access")}</span>;
+      return <span className="dash-dcm-mention"><Hash aria-hidden="true" className="dash-dcm-mention-icon" /><bdi>{name}</bdi></span>;
+    }
+    case "command": return <span className="dash-dcm-mention">/<bdi>{node.name}</bdi></span>;
+    case "everyone": return <span className="dash-dcm-mention">@everyone</span>;
+    case "here": return <span className="dash-dcm-mention">@here</span>;
+  }
+}
+
+/** `<t:unix:style>`: the time in the viewer's words, on a faint chip, the whole date and time in its tip. */
+function TimeChip({ at, style }: { at: number; style: MdTimeStyle }) {
+  const { locale } = usePageHost();
+  const now = Date.now();
+  return <LazyTip text={discordTimestamp(at, "F", locale, now)}><time className="dash-dcm-stamp-chip" dateTime={new Date(at).toISOString()}>{discordTimestamp(at, style, locale, now)}</time></LazyTip>;
+}
+
+/** A server emoji (`<:name:id>`), from Discord's own emoji address through the image proxy; its name where it can't load. */
+export function CustomEmoji({ name, id, animated, className }: { name: string; id: string; animated: boolean; className?: string }) {
+  const { imageHost } = usePageHost();
+  const [broken, setBroken] = useState(false);
+  const url = imageUrl(`https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=96`, imageHost);
+  if (!url || broken) return <>{`:${name}:`}</>;
+  return <img src={url} alt={`:${name}:`} draggable={false} loading="lazy" decoding="async" referrerPolicy="no-referrer" className={cn("dash-dcm-emoji", className)} onError={() => setBroken(true)} />;
+}
+
+function Inline({ nodes }: { nodes: readonly MdInline[] }) {
+  return <>{nodes.map((node, index) => <Fragment key={index}>{inline(node)}</Fragment>)}</>;
+}
+function inline(node: MdInline): ReactNode {
+  switch (node.k) {
+    case "text": return <Words text={node.v} />;
+    case "b": return <strong className="dash-dcm-b"><Inline nodes={node.c} /></strong>;
+    case "i": return <em className="dash-dcm-i"><Inline nodes={node.c} /></em>;
+    case "u": return <u className="dash-dcm-u"><Inline nodes={node.c} /></u>;
+    case "s": return <s className="dash-dcm-s"><Inline nodes={node.c} /></s>;
+    case "spoiler": return <Spoiler><Inline nodes={node.c} /></Spoiler>;
+    case "code": return <code className="dash-dcm-code">{node.v}</code>;
+    // The address is the words' tip, an attribute; it is never a link's href.
+    case "link": return <span className="dash-dcm-link" title={node.url}><Inline nodes={node.c} /></span>;
+    case "emoji": return <CustomEmoji name={node.name} id={node.id} animated={node.animated} />;
+    case "time": return <TimeChip at={node.at} style={node.style} />;
+    default: return <Mention node={node} />;
+  }
+}
+
+function Blocks({ blocks }: { blocks: readonly MdBlock[] }) {
+  return <>{blocks.map((block, index) => <Fragment key={index}>{blockOf(block)}</Fragment>)}</>;
+}
+function blockOf(block: MdBlock): ReactNode {
+  switch (block.k) {
+    case "p": {
+      // A line break at the very end of a block draws no line of its own, but Discord shows that empty line.
+      const last = block.c.at(-1);
+      return <div className="dash-dcm-p"><Inline nodes={block.c} />{last?.k === "text" && last.v.endsWith("\n") ? "\n" : null}</div>;
+    }
+    case "h": {
+      const H = (["h1", "h2", "h3"] as const)[block.level - 1]!;
+      return <H className={`dash-dcm-h dash-dcm-h${block.level}`}><Inline nodes={block.c} /></H>;
+    }
+    case "sub": return <small className="dash-dcm-sub"><Inline nodes={block.c} /></small>;
+    case "quote": return <div className="dash-dcm-quote"><span aria-hidden="true" className="dash-dcm-quote-bar" /><blockquote><Blocks blocks={block.c} /></blockquote></div>;
+    case "pre": return <pre className="dash-dcm-pre"><code>{block.v}</code></pre>;
+    case "list": {
+      const items = block.items.map((item, index) => <li key={index}><Blocks blocks={item} /></li>);
+      return block.ordered
+        ? <ol className="dash-dcm-list" start={block.start} style={{ "--digits": String(block.start + block.items.length - 1).length } as CSSProperties}>{items}</ol>
+        : <ul className="dash-dcm-list">{items}</ul>;
+    }
+  }
+}
+
+/** One line of marks with no blocks: an embed's title, a field's name. */
+export function InlineMarkdown({ source }: { source: string }) {
+  return <Inline nodes={parseInline(source.replace(/\r?\n/g, " "))} />;
+}
+
+/**
+ * Some Discord markdown, drawn. `size`: a message's own words and a layout's text are 16px; an embed's description and
+ * fields 14px. `jumbo`: a message whose words are only emoji draws them large, as Discord does (its content only).
+ */
+export function Markdown({ source, size = "message", jumbo, className }: { source: string; size?: "message" | "embed"; jumbo?: boolean; className?: string }) {
+  const blocks = parseMarkdown(source);
+  if (!blocks.length) return null;
+  return <div className={cn("dash-dcm-md", size === "embed" && "is-small", jumbo && isOnlyEmoji(blocks) && "is-jumbo", className)}><Blocks blocks={blocks} /></div>;
+}

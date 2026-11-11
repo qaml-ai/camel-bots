@@ -1,4 +1,4 @@
-import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema } from "./types";
+import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
@@ -19,7 +19,7 @@ import {
 
 const enc = encodeURIComponent;
 /** A pages route's query: the build, the server when there is one, and who it is looked at as when that is not the owner. */
-// Every page request says which kit this build draws (`kit=2`), so a tab from before kits can be told to reload.
+// Every page request says which kit this build draws (`kit=` and PAGE_KIT), so a tab from before kits can be told to reload.
 const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}&${PAGE_KIT_QUERY}`;
 /**
  * Where a bot's pages are asked for, and what goes with them: by its id, or a public bot's by its code. The code's
@@ -35,11 +35,12 @@ async function request(method: string, path: string, body?: unknown, signal?: Ab
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
-    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown } };
+    const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown; field?: unknown } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
     // A 429 says when to ask again: in its body, or (from a proxy) only its Retry-After header.
     const retryAfter = typeof error?.retryAfter === "number" ? error.retryAfter : Number(response.headers.get("retry-after")) || undefined;
-    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile);
+    // A page call's field_invalid may name the field it is about (kit 3).
+    throw new ApiError(response.status, error?.code ?? `http_${response.status}`, error?.message ?? "Something went wrong. Try again.", retryAfter, error?.profile, error && "field" in error ? error.field : undefined);
   }
   return response;
 }
@@ -331,6 +332,7 @@ export const realApi: Api = {
   serverBotChannels: async (guildId, botId) => (await json(configChannelsSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/channels`)).channels,
   serverBotRoles: async (guildId, botId) => (await json(configRolesSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/roles`)).roles,
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
+  serverBotMembers: async (guildId, botId, q) => (await json(serverMembersSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/members?q=${enc(q)}`)).members,
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),

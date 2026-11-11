@@ -1,0 +1,9 @@
+import { Page, Progress, Section, Stat, Text, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Server overview" access="guildAdmin">
+    <Stat label="Members" value={bot.data("stats").members} icon="users" />
+    <Progress value={bot.data("stats").points} max={1000} icon="trophy" />
+    <Section title="Safety" icon="shield-check"><Text>All checks passed.</Text></Section>
+  </Page>
+);

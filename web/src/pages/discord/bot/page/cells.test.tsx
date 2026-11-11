@@ -72,11 +72,12 @@ describe("Person", () => {
     expect(out).toContain("dash-avatar is-waiting");
     expect(out).not.toContain("<img");
   });
-  it("draws the first letter on a colour with no picture, or one that is not Discord's", () => {
+  it("loads Discord's default avatar, in its colour, with no picture or one that is not Discord's; never initials", () => {
     for (const avatar of [lit(null), lit("https://evil.example/a.png"), lit("data:image/png;base64,AAAA")]) {
       const out = person({ name: lit("noor"), avatar });
-      expect(out).toMatch(/class="dash-pic dash-avatar"[^>]*>N<\/span>/);
-      expect(out).toContain("--tint:var(--");
+      expect(out).toContain("dash-avatar is-waiting");
+      expect(out).toMatch(/--tint:#(5865f2|757e8a|3ba55c|faa61a|ed4245|eb459e)/);
+      expect(out).not.toMatch(/dash-avatar[^>]*>N</);
       expect(out).not.toContain("evil.example");
     }
   });

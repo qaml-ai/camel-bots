@@ -2101,27 +2101,43 @@ declare module "@camel/ui" {
   export type Value = import("camel-bots").Json;
   export interface Element { readonly component: string }
   export type Content = Element | Element[];
-  /** `when={value}` hides a part while the value is false, 0, empty or missing. It is for looks: the handler still checks. Every part takes it but Page, Tab and Window. */
+  /** `when={value}` hides a part while the value is false, 0, empty or missing; `when={!value}` (written `unless` in the tree) while it isn't. Not both on one part. It is for looks: the handler still checks. Every part takes it but Page, Tab and Window. */
   export interface Shown { when?: Value }
+  /** A small icon beside a Stat's, Progress's or titled Section's words: one of these names, never a web address. */
+  export type Icon = "users" | "user" | "user-plus" | "user-minus" | "user-check" | "message-square" | "messages-square" | "hash" | "at-sign" | "shield" | "shield-check" | "shield-alert" | "ban" | "gavel" | "ticket" | "coins" | "wallet" | "gem" | "gift" | "party-popper" | "trophy" | "medal" | "crown" | "star" | "heart" | "flame" | "zap" | "sparkles" | "target" | "clock" | "calendar" | "timer" | "hourglass" | "trending-up" | "trending-down" | "activity" | "server" | "gamepad-2" | "dice-5" | "swords" | "music" | "mic" | "bell" | "megaphone" | "mail" | "book-open" | "scroll-text" | "circle-help" | "info" | "circle-check" | "triangle-alert" | "lock" | "flag" | "settings" | "bot" | "globe";
   /** `order={10}` sorts a bot's pages: low first, pages with no order after them. */
   export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; children?: Content }
-  /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. */
-  export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3; tone?: "danger" | "warning"; fact?: true; children?: Content }
-  /** `quote` is for someone's words. `title` is the title of a Window or of a Button's window, written first in it. */
-  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format; quote?: true; title?: true; children?: Value | Value[] }
-  export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value }
-  /** `avatar`, `tag`, `channel` and `message` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord. One kind per column. */
-  export interface Column { key: string; label: string; format?: Format; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string }
+  /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. `fold` (with a `title`) is closed until clicked, and what it reads loads then: rules, FAQs, long logs. `icon` goes before the title. */
+  export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3; tone?: "danger" | "warning"; fact?: true; fold?: true; icon?: Icon; children?: Content }
+  /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. */
+  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format; quote?: true; spoiler?: true; title?: true; children?: Value | Value[] }
+  /** `unit` is words after the value ("2,500 coins"), not with a date or duration format. `icon` goes before the label. */
+  export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: string }
+  /** A bar: `value` of `max` (100 when left out), the label over it on the left and "1,240 / 2,000" on the right, `hint` under it. `tone` may come from data, as a Tag's. */
+  export interface ProgressProps extends Shown { value: Value; max?: Value; label?: Value; hint?: Value; tone?: Value; format?: Format; icon?: Icon; unit?: string }
+  /** What the bot will post, drawn as Discord draws it: `of` is what `ctx.discord.send` takes (words, content with embeds and rows, or a layout). Build it in the data handler with the same code that posts it. Links show as words; buttons do nothing. `time` is when it is posted (a date from data or the row); without it, now. */
+  export interface MessageProps extends Shown { of: Value; time?: Value }
+  /** `avatar`, `tag`, `channel`, `message` and `progress` each name another field of the row: a picture beside the name, the tone of a label, the ids of a link into Discord, the most for a small bar of `key`. One kind per column. `unit` is words after the value. */
+  export interface Column { key: string; label: string; format?: Format; align?: "start" | "end"; avatar?: string; tag?: string; channel?: string; message?: string; progress?: string; unit?: string }
   /** A pick list over a Table or List. The handler gets the picked choice's value in `args` under `name`. It starts on the first choice. */
   export interface Filter { name: string; label: string; choices: Array<{ label: string; value: string | number }> }
   /** `paged` needs `of={bot.data("x").rows}`: the handler gets `page` (from 1) and `limit` in `args` and returns `{ rows, total }`. `search` is the box's grey hint: the handler gets `q`. `opens` is a Window's id. */
   export interface TableProps extends Shown { of: Value; columns: Column[]; numbered?: boolean; empty?: string; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; children?: (row: any) => Element }
-  export interface ListProps extends Shown { of: Value; empty?: string; limit?: number; paged?: true; search?: string; filters?: Filter[]; opens?: string; children: (row: any) => Element }
-  export interface ChartProps extends Shown { of: Value; kind: "line" | "bar"; x: string; y: string | string[]; label?: string; format?: Format }
+  /** `columns` draws the rows as cards in a grid of 2 or 3 (a shop, giveaways). */
+  export interface ListProps extends Shown { of: Value; empty?: string; limit?: number; columns?: 2 | 3; paged?: true; search?: string; filters?: Filter[]; opens?: string; children: (row: any) => Element }
+  /** A donut takes one `y` and names its slices by `x`. `stacked` bars take 2 to 4 `y`. `names` gives each `y` its words in the legend: `{ warns: "Warnings" }`. */
+  export interface ChartProps extends Shown { of: Value; kind: "line" | "bar" | "donut"; x: string; y: string | string[]; names?: Record<string, string>; label?: string; format?: Format; stacked?: true }
   export interface FormProps extends Shown { action: string; submit?: string; confirm?: string; args?: Record<string, Value>; children?: Content }
-  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select"; default?: Value; choices?: Array<{ label: string; value: string | number }>; min?: number; max?: number; multiline?: boolean; required?: boolean }
-  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. */
-  export interface ButtonProps extends Shown { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; children?: Content }
+  /**
+   * What the method gets: text, a number, true or false, a choice's value; `date` "2026-11-12"; `datetime` a UTC ISO time
+   * ("2026-11-12T15:00:00.000Z"), picked in the person's own time zone; `duration` whole milliseconds; `channel`, `role`,
+   * `member` a Discord id, checked by the server to be in this server. Channel, role and member pickers are for a
+   * method with `access: "guildAdmin"` or "owner". `multiple` (select, channel, role, member) sends a list, at most `max`
+   * (25). `channelTypes` narrows a channel picker.
+   */
+  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration"; default?: Value; choices?: Array<{ label: string; value: string | number }>; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category">; multiline?: boolean; required?: boolean }
+  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. `disabled={row.full}` keeps it in its place, faded, unpressable; the method still checks. A method that returns `{ done: "Words." }` has them shown to whoever pressed. */
+  export interface ButtonProps extends Shown { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; disabled?: Value; children?: Content }
   export interface TabsProps extends Shown { children?: Content }
   export interface TabProps { title: string; children?: Content }
   export interface ImageProps extends Shown { src: Value; alt: string; width?: number; height?: number }
@@ -2138,6 +2154,8 @@ declare module "@camel/ui" {
   export function Section(props: SectionProps): Element;
   export function Text(props: TextProps): Element;
   export function Stat(props: StatProps): Element;
+  export function Progress(props: ProgressProps): Element;
+  export function Message(props: MessageProps): Element;
   export function Table(props: TableProps): Element;
   export function List(props: ListProps): Element;
   export function Chart(props: ChartProps): Element;

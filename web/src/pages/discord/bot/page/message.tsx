@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Avatar, DiscordLinkView, PersonTime } from "./cells";
 import { formatPageValue, plain } from "./format";
 import { dataIndexes, useFetchRow, usePageHost } from "./host";
+import { Spoiler } from "./markdown-view";
 import { isCut, Tip } from "./tip";
 
 /**
@@ -49,7 +50,7 @@ const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode
 export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
 
 /** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
-const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined);
+const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined || part.p?.unless !== undefined);
 
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
@@ -139,8 +140,12 @@ function MetaItem({ node, row }: { node: PageNode; row?: unknown }) {
   }
   if (!textOf(node, at, locale)) return null;
   const p = resolveProps(node, at);
-  return <span className={cn("dash-meta-i", p.tone === "success" && "is-success", p.tone === "warning" && "is-warning", p.tone === "danger" && "is-danger")}><span>{textParts(node.c, at, formatOf(p), locale)}</span></span>;
+  const words = textParts(node.c, at, formatOf(p), locale);
+  return <span className={cn("dash-meta-i", p.tone === "success" && "is-success", p.tone === "warning" && "is-warning", p.tone === "danger" && "is-danger")}><span>{isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words}</span></span>;
 }
+
+/** Kit 3: `<Text spoiler>`, its words hidden until pressed (markdown-view.tsx). */
+export const isSpoiler = (node: PageNode) => node.t === "Text" && node.p?.spoiler !== undefined && "lit" in node.p.spoiler && node.p.spoiler.lit === true;
 
 /** Small parts that follow each other: one line, joined by " · ", wrapping. */
 export function MetaLine({ parts, row }: { parts: readonly PageNode[]; row?: unknown }) {
@@ -157,7 +162,7 @@ function Quote({ node, row, whole }: { node: PageNode; row?: unknown; whole?: bo
   if (!ready) return <span className="dash-skel dash-quote-skel" />;
   const words = textOf(node, at, locale);
   if (!words) return null;
-  return <blockquote dir="auto" className={cn("dash-quote", whole && "is-whole")}>{words}</blockquote>;
+  return <blockquote dir="auto" className={cn("dash-quote", whole && "is-whole")}>{isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words}</blockquote>;
 }
 
 /**
@@ -219,11 +224,11 @@ function Head({ person, row, opener }: { person: PageNode; row?: unknown; opener
 function Picture({ person, row }: { person: PageNode; row?: unknown }) {
   const { ready, at } = useWords(person, { row });
   const p = ready ? resolveProps(person, at) : {};
-  return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} className="dash-msg-avatar" /></div>;
+  return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} waiting={!ready} className="dash-msg-avatar" /></div>;
 }
 
 /** The chevron that ends a row that opens a window and shows no Button. */
-const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
+export const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
 
 /**
  * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons
@@ -264,7 +269,8 @@ export function PlainRow({ parts, written = parts, row, draw, opener, go }: { pa
   if (!tags.length && !opener) return <><div className="dash-row"><Flow parts={words} written={written} row={row} draw={draw} /></div>{end}</>;
   const rest = words.filter(part => part.t !== "Tag");
   const [first, ...after] = rest;
-  const lead = !first ? null : opener && first.t === "Text" && !isQuote(first) ? <OpenLead node={first} row={row} /> : <>
+  // A spoiler's words are a button of their own, so a row that opens a window gets a hidden button for the keyboard.
+  const lead = !first ? null : opener && first.t === "Text" && !isQuote(first) && !isSpoiler(first) ? <OpenLead node={first} row={row} /> : <>
     {isSmall(first) || isQuote(first) ? <Flow parts={[first]} written={written} row={row} draw={draw} /> : draw(first, key(first))}
     {opener ? <OpenHidden /> : null}
   </>;
