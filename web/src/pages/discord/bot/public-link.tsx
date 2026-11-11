@@ -193,11 +193,11 @@ function Block({ title, line, children }: { title: string; line: string; childre
 /** Before the link goes on: what turning it on means, in five lines. */
 function TurnOnDialog({ name, open, busy, onConfirm, onClose }: { name: string; open: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
   const { t } = useI18n();
-  // Who pays for AI there (founder, 2026-11-09): the bot's own free AI a day, shared by all its servers, then its owner's
+  // Who pays for AI there (founder, 2026-11-09): the owner's shared bots pool each day, then their
   // credits, as for a bot on its own app.
   const lines = [
     t("Anyone who manages a Discord server can add it with your link."),
-    t("AI it uses in other servers comes out of {name}'s free AI each day, shared with your servers. After that, it uses your credits.", { name }),
+    t("AI it uses in other servers comes out of your bots' shared free AI each day. After that, it uses your credits."),
     t("A popular bot can use up its free AI fast. What it does without AI costs nothing."),
     t("It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours."),
     t("Changes you publish go there too."),

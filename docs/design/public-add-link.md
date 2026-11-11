@@ -80,7 +80,7 @@ Afterwards the server's managers use what exists: `/camel remove`, server settin
 $1 of free AI a day, shared by all its servers, then its owner's credits, then refused, as a bot on its own app does
 today (docs/credits-handoff.md). So:
 
-- What it costs us is bounded as now: at most $1 of free AI a day per bot, however many servers it's in. Past that,
+- What it costs us is bounded as now: one 45-credit daily free AI pool per owner, however many bots or servers they have. Past that,
   the owner pays, at cost +75%.
 - The owner carries the risk of a popular bot. The turn-on dialog says so: AI in other servers comes from the same
   free AI, then their credits, and a popular bot can use it up fast. What a bot does without AI costs nothing.

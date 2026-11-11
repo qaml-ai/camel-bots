@@ -121,7 +121,7 @@ export function addCommand(bots: ChannelBots): CamelSubcommand {
       throw error;
     }
     const added = all
-      ? `${bot.name} hears every channel in this server now, new ones too: it reads every message it can see, and any AI it uses on them counts toward its daily AI budget. ` +
+      ? `${bot.name} hears every channel in this server now, new ones too: it reads every message it can see, and its AI uses its owner’s shared free AI, then their credits. ` +
         `Private channels it can't view stay private. Type / here to use its commands.`
       : `${bot.name} is in <#${place.channel}> now. Type / here to use its commands.`;
     // A bot that makes channels and threads, moderates or manages roles (its manifest's `channels`, `moderation` and

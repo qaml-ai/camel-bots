@@ -334,7 +334,7 @@ export class CamelRunAi implements Ai {
           on conflict (bot, day) do update set usd = bot_ai_spend.usd + excluded.usd,
             decide_usd = bot_ai_spend.decide_usd + excluded.decide_usd`, [bot, usd, decide ? usd : 0]);
       },
-      used: "This bot has used today's AI budget; it resets at midnight UTC",
+      used: "This bot's owner has used today's AI budget for their bots. It comes back at midnight UTC.",
     };
   }
 

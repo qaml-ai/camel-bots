@@ -16,7 +16,7 @@ The code is `src/app/creators.ts`, the numbers and DMs `src/shared/creators.ts`.
 3. **Review.** The team approves or declines on `/ops` (Creators tab) or with `scripts/ops.ts creator`. Each application
    emails the team, with the applicant's Discord profile. Nothing is approved by itself: approvals are what bound the
    program's cost. A decision can carry a note, the team's own words, which camelBot's DM quotes after its own.
-4. **Limits.** While a creator's limits run, they get 5 times the free AI for camel-builder and each bot,
+4. **Limits.** While a creator's limits run, they get 5 times the free AI for camel-builder and their shared bots pool,
    including the first two UTC days. `src/shared/free-tier.ts` supplies the multiplier and bases.
 5. **Weekly videos.** Approval records the application video and starts 7 days of higher limits. An approved creator
    adds a new video link and it waits for the team, like an application (founder, 2026-11-05: to give feedback each
@@ -152,7 +152,7 @@ link becomes the code's. The old link still works.
 | Limit | Value | Why this number |
 |---|---|---|
 | Who sees the offer | 3 active days and a published bot | Founder's "come back more than once". 444 people on 2026-11-02. Soft: anyone can apply at `/creators` |
-| Creator free AI | 5 times the free AI for camel-builder and each bot, including first days | The multiplier follows the current base amounts; never lowers a team-set budget |
+| Creator free AI | 5 times the free AI for camel-builder and their shared bots pool, including first days | The multiplier follows the current base amounts; never lowers a team-set budget |
 | Each new video (`weekDays`) | 7 days | One new video a week keeps the higher limits; videos do not stack |
 | Ending DM (`endingNoticeDays`) | 2 days before, every 15-minute round | Time to post the next video. Not sent while one waits |
 | Profiles (`maxProfiles` on applications) | 1 to 3 when applying; no cap after approval | Each later profile comes with a video for the team to review; one video waits at a time |
@@ -166,7 +166,7 @@ Credits use the existing budgets: viewers and invite rewards the 1,000,000-credi
 the 1,000,000-credit rewards budget. Past those they wait for the next month.
 
 Expected cost is about $10 to $60 a creator a month, what they'd use with the limit out of the way. The most one can cost
-is $150 a month for camel-builder plus $150 per bot used to its limit every day. Read the tab's `usd_per_maker` after a
+at the base limits is about $51.43 per 30 days for camel-builder plus $38.57 for the shared bots pool (first days and team overrides can raise it). Read the tab's `usd_per_maker` after a
 month: it is the number to compare.
 
 ## Where people see it

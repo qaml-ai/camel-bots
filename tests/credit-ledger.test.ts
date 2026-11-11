@@ -71,9 +71,9 @@ test("the ledger: balance, today's free pools with their reset, spend per hour p
   camelRun.charge("bo", "bot:b9", 70_000, now - HOUR, "response");
 
   const view = await ledger.view("ana", { now });
-  // The balance: 500 bought + 100 earned - 100 spent, less b1's paid AI past its free $1 (0.2 raw at +75% = 35 credits).
-  assert.equal(view.balance, 465);
-  assert.deepEqual(view.lots, [{ credits: 465, expiresAt: null, plan: false }], "credit that never expires: one lot");
+  // The balance: 500 bought + 100 earned - 100 spent, less b1's 35 paid credits and the deleted bot's 3.5, after their shared free pool.
+  assert.equal(view.balance, 461);
+  assert.deepEqual(view.lots, [{ credits: 461, expiresAt: null, plan: false }], "credit that never expires: one lot");
   assert.equal(view.expiring, null);
   // Pools: camel-builder, both bots by name, and the deleted bot's spend under its own name.
   assert.deepEqual(view.pools.map(pool => [pool.id, pool.name, pool.deleted]), [["builder", "camel-builder", false], ["bot:b1", "dice", false], ["bot:b2", "radio", false], ["bot:gone", "A deleted bot", true]]);
@@ -164,7 +164,7 @@ test("GET /api/credits: the signed-in person's own ledger; week by day; a bad ra
   assert.equal((await get("/api/credits")).status, 401);
   user = "ana";
   const day = await (await get("/api/credits")).json();
-  assert.equal(day.balance, 465);
+  assert.equal(day.balance, 461);
   assert.equal(day.spend.range, "day");
   const week = await (await get("/api/credits?range=week")).json();
   assert.equal(week.spend.range, "week");

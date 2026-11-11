@@ -84,8 +84,9 @@ test("a node's settings: the allowances from config, people's own bots' budgets,
   await db.query("insert into users (id, name, ai_daily_usd) values ('rich', 'Rich', 5), ('plain', 'Plain', null)");
   const credits = creditsOf({ builderDailyUsd: 50 });
   await credits.configure();
-  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "bot:*": 1_000_000, "decide:*": 250_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
-  assert.deepEqual(camelRun.endUser("rich").allowances, { "bot:*": 5_000_000 });
+  assert.deepEqual([camelRun.credits.settings.enabled, camelRun.credits.settings.allowances], [true, { builder: 50_000_000, "decide:*": 250_000, triage: 10_000_000, heal: 20_000_000, "*": 0 }]);
+  assert.deepEqual(camelRun.credits.settings.sharedAllowances, { "bot:*": 1_000_000 });
+  assert.deepEqual(camelRun.endUser("rich").sharedAllowances, { "bot:*": 5_000_000 });
   assert.deepEqual(camelRun.endUser("plain").allowances, {});
   // Given back everyone's (scripts/ops.ts budget <user> default).
   await db.query("update users set ai_daily_usd=null where id='rich'");
@@ -121,7 +122,7 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   assert.deepEqual(both.map(result => result.status).sort(), ["fulfilled", "rejected"]);
   const refused = both.find(result => result.status === "rejected") as PromiseRejectedResult;
   assert.equal(refused.reason.limit, "day");
-  assert.match(refused.reason.message, /^This bot has used today's AI budget; it resets at midnight UTC$/);
+  assert.match(refused.reason.message, /^This bot's owner has used today's AI budget for their bots\. It comes back at midnight UTC\.$/);
   const day = () => camelRun.endUser("ana").spent["bot:on-bot"];
   assert.equal(day(), 1_000_000, "charged to the line, never past it");
   // Recorded for the dashboard all the same.
@@ -132,18 +133,12 @@ test("ctx.ai: the owner's bot bucket, camelRun's day; two calls at once are refu
   await creditResumed(db, "ana");
   const fallback = new CamelRunAi({ db, url: camelRun.url, apiKey: camelRun.apiKey, dailyUsd: 1, fallbackModel: "other/model" });
   const asked = camelRun.runs.length;
-  await assert.rejects(quiet(() => fallback.run("on-bot", { prompt: "more" })), /This bot has used today's AI budget/);
+  await assert.rejects(quiet(() => fallback.run("on-bot", { prompt: "more" })), /This bot's owner has used today's AI budget/);
   assert.equal(camelRun.runs.length, asked + 1);
-  // Another bot of the same owner has its own day.
+  // Another bot of the same owner has no separate free amount. Image and text calls share the exhausted pool.
   camelRun.credits.runMs = 0;
-  assert.deepEqual(await ai.run("other-bot", { prompt: "hi" }), { text: "answered: hi" });
-  assert.equal(camelRun.endUser("ana").spent["bot:other-bot"], 600_000);
-
-  // Images: the bucket named, and refused in the same words once the day is used.
-  const image = await ai.image("other-bot", { prompt: "a camel" });
-  assert.ok(image.data.byteLength > 0);
-  assert.deepEqual([camelRun.images.at(-1).subject, camelRun.images.at(-1).bucket], ["ana", "bot:other-bot"]);
-  await assert.rejects(quiet(() => ai.image("on-bot", { prompt: "a camel" })), { message: dailyLimit(1), limit: "day" });
+  await assert.rejects(quiet(() => ai.run("other-bot", { prompt: "hi" })), { message: dailyLimit(1), limit: "day" });
+  await assert.rejects(quiet(() => ai.image("other-bot", { prompt: "a camel" })), { message: dailyLimit(1), limit: "day" });
 
   // A bot with nobody owning it is its own end user.
   await ai.run("orphan-bot", { prompt: "hi" });
@@ -200,7 +195,7 @@ test("ctx.decide: camelRun's decisions on its own allowance, then the bot's wall
   // The day used ($1): refused before anything is asked, in ctx.ai's words.
   await ai.decide("mod-bot", { state: "x", questions });
   await ai.decide("mod-bot", { state: "x", questions });
-  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot has used today's AI budget; it resets at midnight UTC$/);
+  await assert.rejects(quiet(() => ai.decide("mod-bot", { state: "x", questions })), /This bot's owner has used today's AI budget for their bots\. It comes back at midnight UTC\.$/);
   assert.equal(camelRun.endUser("dee").spent["bot:mod-bot"], 1_000_000);
 
   // A preview's: its owner's camel-builder bucket, its own row, never the bot's day.
@@ -361,7 +356,8 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   });
   // Configured as it started (in the background).
   await node.creditsConfigured;
-  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "bot:*": Math.round(FREE_TIER.botDailyUsd * 1_000_000), "decide:*": 250_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.allowances, { builder: 10_000_000, "decide:*": 250_000, triage: 100_000_000, heal: 20_000_000, "*": 0 });
+  assert.deepEqual(fake.credits.settings.sharedAllowances, { "bot:*": Math.round(FREE_TIER.botDailyUsd * 1_000_000) });
 
   const cookie = await signIn(node.url, "eve");
   const call = async (method: string, path: string, json?: unknown, headers: Record<string, string> = { cookie }) => {
@@ -415,7 +411,7 @@ test("a node: camel-builder's agent spends from the person's builder bucket, ref
   assert.deepEqual([view.body.source, view.body.bots.map((bot: any) => [bot.id, bot.spentTodayUsd]), view.body.credit.balanceUsd, view.body.credit.ownUsd], ["camelRun", [["eve-bot", 0.25]], 0, null]);
   const set = await call("POST", "/ops/budget", { user: user.id, usd: 3, author: "test" }, ops);
   assert.equal(set.status, 200, JSON.stringify(set.body));
-  assert.deepEqual([fake.endUser(user.id).allowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);
+  assert.deepEqual([fake.endUser(user.id).sharedAllowances, set.body.ownUsd, set.body.credit.ownUsd], [{ "bot:*": 3_000_000 }, 3, 3]);
   // camelRun refusing it changes nothing here either (down: the SDK retries a lone 503).
   fake.down("PATCH", /^\/v1\/end-users\//, 503);
   const failed = await call("POST", "/ops/budget", { user: user.id, usd: 4, author: "test" }, ops);

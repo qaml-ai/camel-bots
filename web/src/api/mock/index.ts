@@ -8,7 +8,7 @@ import { startAddOnIds } from "@shared/create-flow-steps";
 import { mockCreatorMe, mockCreatorCodeCheck, mockApplyCreator, mockAddCreatorVideo, mockWithdrawCreator, mockOpsCreator } from "./creators";
 import { mockRewards, mockRedeemCode } from "./rewards";
 import { mockCredits } from "./credits";
-import { mockCreditsToday } from "./usage";
+import { mockBuilderBudget, mockCreditsToday } from "./usage";
 import { mockReferrals, mockReferralInvite, mockReferralsMode } from "./referrals";
 import { knownNameRefusal, newNameRefusal } from "@shared/known-names";
 import { labelProblem } from "@shared/version-label";
@@ -971,8 +971,7 @@ export const mockApi: Api = {
   },
   async botPage(id, page, scope) {
     await latency();
-    // This build says which kit it draws (`kit=2`, as real.ts sends it).
-    return mockPages.page(id, page, scope, pageViewer(id, scope), true);
+    return mockPages.page(id, page, scope, pageViewer(id, scope));
   },
   async botPageData(id, request) {
     await latency();
@@ -1181,9 +1180,8 @@ export const mockApi: Api = {
   },
   async builderBudget() {
     await latency();
-    // ?mockBudget=<fraction of the day's free AI used>: 0.85 is the low bar, 1 the out bar.
     const fraction = new URLSearchParams(window.location.search).get("mockBudget");
-    return fraction === null ? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: (Number(fraction) || 0) * FREE_TIER.builderDailyUsd, previewsUsd: 0 };
+    return fraction === null ? mockBuilderBudget(window.location.search) ?? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: (Number(fraction) || 0) * FREE_TIER.builderDailyUsd, previewsUsd: 0 };
   },
   async stopWorker() {
     await latency();

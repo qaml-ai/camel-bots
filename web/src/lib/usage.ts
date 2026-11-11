@@ -2,19 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { CreditLedger, CreditsToday } from "@/api/types";
 import { resetsIn, timeLeft } from "./credit-ledger";
 
-/**
- * Today's usage as every surface shows it (the rail's rings and hover cards, the account menu, Settings' Credits and
- * usage, the bars above camel-builder's box, a bot's page): one pure reading of GET /api/credits/today, so they always
- * agree. camel-builder and each bot get their own free AI each UTC day; after it, a pool spends the person's one shared
- * balance (soonest-expiring credits first, then bought and older earned credits), with no daily cap.
- *
- * - free: free AI left (blue ring: left of free).
- * - credits ("On your credits"): no free AI left, credits held. The gold ring around it fills to the forecast: full
- *   when the credits should last until the reset, less when they run out before it. The same on every pool.
- * - out ("Out of credits"): no free AI left and no credits. A red ring, and the time until the reset.
- *
- * An unread balance, or a pool without a row, has no state: missing data never reads as zero.
- */
+/** One reading of today's independent builder allowance, shared bots pool and purchased/earned balance. */
 
 export type UsageState = "free" | "credits" | "out";
 
@@ -33,7 +21,7 @@ export interface Usage {
   balance: number;
   /** Free AI left, 0 to 1: the blue ring. */
   free: number;
-  /** The gold ring while on credits, 0 to 1: the forecast's share (1 when it isn't known). */
+  /** Forecast fraction for text; gold rings are always full. */
   fraction: number;
   /** Whether the credits should last until the reset at today's pace; null when not known. */
   lasts: boolean | null;
@@ -67,11 +55,9 @@ export function usageOf(row: UsageRow | null | undefined, day: Pick<CreditsToday
 /** A pool's usage from /api/credits/today ("builder", "bot:<id>"); null when it's not known. */
 export function poolUsage(today: CreditsToday | null | undefined, pool: string, now = Date.now(), locale = "en"): Usage | null {
   if (!today) return null;
-  return usageOf(today.pools.find((row) => row.pool === pool), today, now, locale);
+  const row = today.pools.find((row) => row.pool === pool);
+  return usageOf(row, row && row.leftCredits > 0 ? { ...today, forecast: null } : today, now, locale);
 }
-
-/** A bot's pool. */
-export const botPool = (id: string) => `bot:${id}`;
 
 const clamp = (value: number) => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0);
 
@@ -81,21 +67,24 @@ export function whole(value: number, locale = "en"): string {
   return new Intl.NumberFormat(locale).format(Object.is(rounded, -0) ? 0 : rounded);
 }
 
-/**
- * The account menu's tiles: camel-builder, then the two bots that used the most today (free AI and credits; ties by
- * name). `rest`: the other bots with a row, and whether all of them still have free AI.
- */
-export function menuPools<B extends { id: string; name: string }>(today: Pick<CreditsToday, "pools">, bots: readonly B[]): { builder: UsageRow | null; bots: Array<{ bot: B; row: UsageRow }>; rest: number; restFree: boolean } {
-  const rows = new Map(today.pools.map((row) => [row.pool, row]));
-  const used = (row: UsageRow) => Math.max(0, row.usedCredits) + Math.max(0, row.paidCredits);
-  const known = bots.flatMap((bot) => {
-    const row = rows.get(botPool(bot.id));
-    return row ? [{ bot, row }] : [];
-  });
-  known.sort((a, b) => used(b.row) - used(a.row) || a.bot.name.localeCompare(b.bot.name));
-  const shown = known.slice(0, 2);
-  const rest = known.slice(2);
-  return { builder: rows.get("builder") ?? null, bots: shown, rest: rest.length, restFree: rest.every((entry) => entry.row.leftCredits > 0) };
+/** The pool alone owns the bots' status; individual bots only report their own spend. */
+export function botsUsage(today: CreditsToday | null | undefined, now = Date.now(), locale = "en"): Usage | null {
+  if (!today?.botsPool) return null;
+  const forecast = today.botsForecast;
+  return usageOf({ ...today.botsPool, paidCredits: today.bots.reduce((sum, bot) => sum + bot.paidCredits, 0) }, {
+    balance: today.balance, resetsAt: today.resetsAt,
+    forecast: forecast ? { fraction: 1, lastsUntilReset: forecast.lastsUntilReset, runsOutAt: forecast.repliesStopAt } : null,
+  }, now, locale);
+}
+
+export const showUsageRing = (usage: Usage | null): usage is Usage => !!usage && (usage.state !== "free" || usage.free <= 0.25);
+export const showTimeWarning = (usage: Usage | null) => !!usage && showUsageRing(usage) && usage.state !== "out" && usage.lasts === false && !!usage.runsOutIn;
+
+export function mostUsedBots<B extends { id: string; name: string }>(today: Pick<CreditsToday, "bots">, bots: readonly B[]) {
+  return bots.flatMap(bot => {
+    const row = today.bots.find(row => row.bot === bot.id);
+    return row ? [{ bot, row, used: row.freeCredits + row.paidCredits }] : [];
+  }).sort((a, b) => b.used - a.used || a.bot.name.localeCompare(b.bot.name));
 }
 
 /** The bars above camel-builder's box about credits (only while some are held: the free AI bars take balance 0). */

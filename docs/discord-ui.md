@@ -16,9 +16,30 @@ Facts below were checked against `main` at `cc5e868`, with later corrections not
 
 ## Design decisions
 
+### Shared bots AI (2026-11-11)
+
+All of a person's bots share one daily free AI amount. The round lucide Zap item under camel-builder owns their
+status. No ring above one quarter left; a draining blue arc on a dim blue track at a quarter or less; one full gold
+ring on credits; red when out. camel-builder follows the same one-ring rule. A pill always means time: amber with a
+warning when replies stop before the refill at today's pace, red with a clock until free AI returns when out.
+Bot icons keep their green dots and have no rings or time pills. Only non-draft bots that spent AI in the last seven
+UTC days get a small crossed-out bolt when the pool and credits are out.
+
+Desktop hover opens the 344px card, with a bold answer, status chip, free/credits bar, top two spenders, See every bot,
+next step and refill time. Buy credits is a quiet link while plenty is left and a button when low, on credits or out.
+Click opens Credits with Your bots expanded. Below 768px a tap opens the same card in a bottom sheet. The card uses
+actual pool totals once and each bot's own spend; it never adds the repeated bucket pool snapshots.
+
+Credits Today has camel-builder then Your bots, expanded to each bot's free and paid use. The account menu has two
+tiles. Each bot page shows its own use and its share of the pool, with no ring on the bot picture. Lots and expiry
+presentation is unchanged. The mock states are `?mock=pool&mockUsage=moment1|moment2|moment3|moment4|no-credits|out`.
+Missed-reply counts from the approved mock are not shown: current refusal logs mix retries, voice reservations and
+stopped runs, and cannot reliably count missed replies. The out card still explains that non-AI features work.
+
+
 Heuristic: keep Discord's look, plain words, show only what the moment needs, and drop anything that's only there for show.
 
-- **One side nav.** The rail holds camel-builder (top), your bots, **+** for a new bot, and at the bottom **Get help** (a ?, just above your avatar) and your avatar (the account menu).
+- **One side nav.** The rail holds camel-builder (top), the bots' AI bolt when you have a bot, your bots, **+** for a new bot, and at the bottom **Get help** (a ?, just above your avatar) and your avatar (the account menu).
 - **One ongoing chat with camel-builder.** You talk about a bot by @mentioning it. camel-builder changes and tries bots; it never publishes them.
 - **The right side follows the bot being discussed.** It's that bot's private test channel (`#try-mochi`) beside the chat. With no bots it shows camel-builder's intro.
 - **Its header is one row**: "[🎲 mochi ▾] ● Live in #dice-tower · Unpublished changes [Dashboard]".

@@ -63,6 +63,9 @@ test("the rail, the account menu and the test channel's buttons ring for the key
 
   await page.keyboard.press("Tab");
   await expectRing(rail(page).getByRole("link", { name: /^camel-builder/ }));
+  // The bots' shared free AI (the bolt) sits between camel-builder and the bots.
+  await page.keyboard.press("Tab");
+  await expectRing(rail(page).getByRole("link", { name: "Your bots' AI" }));
   await page.keyboard.press("Tab");
   await expectRing(rail(page).getByRole("link", { name: /^mochi,/ }));
 

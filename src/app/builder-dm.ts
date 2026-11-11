@@ -1150,7 +1150,7 @@ export class BuilderDm {
         ...(tool === "remove_app" ? [app?.bot ? `-# @${app.bot} moves to Camel's app, in no server: its code, versions and data stay.` : `-# It stops counting toward your ${MAX_APPS_PER_OWNER} apps.`] : []),
         ...(tool === "uninstall" && typeof args.channel === "string" && /^\d{15,21}$/.test(args.channel) ? [`-# From <#${args.channel}>: it stops reading and answering there.`] : []),
         ...(tool === "uninstall" && args.channel === "all" ? ["-# From every channel of that server: it leaves the server."] : []),
-        ...(tool === "add_all_channels" ? ["-# It reads every message in every channel it can view there, channels made later too, and any AI it uses on them counts toward its daily AI budget."] : []),
+        ...(tool === "add_all_channels" ? ["-# It reads every message in every channel it can view there, channels made later too, and its AI uses its owner’s shared free AI, then their credits."] : []),
       ];
       return {
         content: lines.join("\n"),

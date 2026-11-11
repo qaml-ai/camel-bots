@@ -25,6 +25,7 @@ await pgLite.exec(`
   create table bot_credit_out(subject text);
 `);
 await pgLite.exec(readFileSync(new URL("../migrations/202611102040_free_tier_and_referral_messages.sql", import.meta.url), "utf8"));
+await pgLite.exec(readFileSync(new URL("../migrations/202611111707_shared_bot_pool.sql", import.meta.url), "utf8"));
 const query = async (sql: string, params?: unknown[]) => {
   const result = await pgLite.query<Record<string, any>>(sql, params);
   return { ...result, rowCount: result.affectedRows || result.rows.length };
@@ -45,16 +46,18 @@ async function rule(id: string, now: Date) {
 function fixture() {
   let now = made, status = 200;
   let error: Error | undefined;
-  const writes: { owner: string; allowances: Record<string, number | null> }[] = [];
+  const puts: any[] = [];
+  const writes: { owner: string; allowances: Record<string, number | null>; sharedAllowances: Record<string, number | null> }[] = [];
   const credits = new EndUserCredits({ db, builderDailyUsd: FREE_TIER.builderDailyUsd, botDailyUsd: FREE_TIER.botDailyUsd,
     triageDailyUsd: 10, camelRun: { url: "https://camelrun.test", apiKey: "fake", fetch: async (input, init) => {
       const path = new URL(String(input)).pathname;
+      if (init?.method === "PUT") puts.push(JSON.parse(String(init.body)));
       if (init?.method === "PATCH") writes.push({ owner: decodeURIComponent(path.split("/").at(-1)!), ...JSON.parse(String(init.body)) });
       if (error) throw error;
       return Response.json(path === "/v1/end-user-settings" ? { enabled: true, updatedAt: 1 } : {}, { status, headers: status === 429 ? { "retry-after": "600" } : {} });
     } } });
   const round = new FreeTierAllowances(credits, undefined, () => now);
-  return { credits, round, writes, time: (value: Date) => { now = value; }, status: (value: number) => { status = value; },
+  return { credits, round, writes, puts, time: (value: Date) => { now = value; }, status: (value: number) => { status = value; },
     error: (value: Error | undefined) => { error = value; } };
 }
 
@@ -62,7 +65,7 @@ test("free tier is raw cost: 60/100 builder, 45 bot, five times for creators; un
   assert.equal(creditsOfCostUsd(FREE_TIER.builderDailyUsd), 60);
   assert.equal(Math.round(creditsOfCostUsd(FREE_TIER.firstDaysDailyUsd)), 100);
   assert.equal(Math.round(creditsOfCostUsd(FREE_TIER.botDailyUsd)), 45);
-  assert.deepEqual(fixture().credits.allowances(), { builder: 342857, "bot:*": 257143, "decide:*": 250000, triage: 10000000, heal: 20000000, "*": 0 });
+  assert.deepEqual(fixture().credits.allowances(), { builder: 342857, "decide:*": 250000, triage: 10000000, heal: 20000000, "*": 0 });
 });
 
 test("one SQL rule follows UTC days, creators, pending video holds and team budgets", async () => {
@@ -91,15 +94,15 @@ test("one SQL rule follows UTC days, creators, pending video holds and team budg
 test("round applies missed accounts, makes no repeated writes, clears on day three, and retries lost answers", async () => {
   const f = fixture(); await person(); await person("old", new Date("2026-11-01Z"));
   await f.round.round();
-  assert.deepEqual(f.writes, [{ owner: "a", allowances: { builder: 571429, "bot:*": null } }]);
-  await f.round.round(); assert.equal(f.writes.length, 1);
+  assert.deepEqual(f.writes, [{ owner: "a", allowances: { builder: 571429, "bot:*": null }, sharedAllowances: { "bot:*": null } }, { owner: "old", allowances: { builder: null, "bot:*": null }, sharedAllowances: { "bot:*": null } }]);
+  await f.round.round(); assert.equal(f.writes.length, 2);
   f.time(third); f.status(500); await f.round.round();
   assert.equal((await query("select dirty from credit_allowances where user_id='a'")).rows[0].dirty, true);
   f.status(200); f.time(new Date(third.getTime() + FREE_TIER_ROUND_MS)); await f.round.round();
   assert.deepEqual(f.writes.at(-1)?.allowances, { builder: null, "bot:*": null });
   const row = (await query("select * from credit_allowances where user_id='a'")).rows[0];
   assert.equal(Number(row.builder), 342857); assert.equal(row.dirty, false);
-  await f.round.round(); assert.equal(f.writes.length, 3);
+  await f.round.round(); assert.equal(f.writes.length, 4);
 });
 
 test("an ambiguous first-days write is cleared even if the person ages out before the first successful answer", async () => {
@@ -113,13 +116,13 @@ test("round re-applies creator starts and ends, startup re-applies creators and 
   const f = fixture(); await person(); await f.round.round();
   await query("insert into creators(user_id,status,active_until) values('a','approved',$1)", [third]);
   await f.round.round();
-  assert.deepEqual(f.writes.at(-1)?.allowances, { builder: 2857143, "bot:*": 1285714 });
+  assert.deepEqual(f.writes.at(-1)?.allowances, { builder: 2857143, "bot:*": null });
   f.time(third); await f.round.round();
   assert.deepEqual(f.writes.at(-1)?.allowances, { builder: null, "bot:*": null });
   await query("update creators set active_until=now()+interval '7 days', limits_on=true");
   await person("team", new Date("2026-11-01Z")); await query("update users set ai_daily_usd=8 where id='team'");
   await f.credits.configure();
-  assert.equal(f.writes.at(-1)?.owner, "team"); assert.equal(f.writes.at(-1)?.allowances["bot:*"], 8000000);
+  assert.equal(f.writes.at(-1)?.owner, "team"); assert.equal(f.writes.at(-1)?.sharedAllowances["bot:*"], 8000000);
 });
 
 test("round caps writes at 200 and stops on 429/503 with Retry-After honored", async () => {
@@ -213,4 +216,42 @@ test("Discord account creation calls the same override hook, once", async () => 
   assert.equal((await builder.discordUser({ id: "discord", username: "new" })).created, true);
   await builder.discordUser({ id: "discord", username: "new" });
   assert.deepEqual(created, ["discord"]);
+});
+
+test("the tenant PUT replaces both maps together and never shares builder or decisions", async () => {
+  const f = fixture();
+  await f.credits.configure();
+  const writes = f.puts;
+  assert.deepEqual(writes[0].sharedAllowances, { "bot:*": 257143 });
+  assert.equal(Object.hasOwn(writes[0].allowances, "bot:*"), false);
+  assert.equal(writes[0].allowances["*"], 0);
+  assert.equal(Object.hasOwn(writes[0].sharedAllowances, "*"), false);
+});
+
+test("unchanged amounts written before the shared-pool switch are applied once, 200 a round", async () => {
+  const f = fixture(); f.time(third);
+  for (let i = 0; i < 201; i++) {
+    await person(`old-${String(i).padStart(3, "0")}`);
+  }
+  await query(`insert into credit_allowances(user_id,builder,bot,dirty,applied_at)
+    select id,$1,$2,false,$3 from users`, [microUsd(FREE_TIER.builderDailyUsd), microUsd(FREE_TIER.botDailyUsd), made]);
+  await f.round.round();
+  assert.equal(f.writes.length, 200);
+  for (const write of f.writes) assert.deepEqual(write, { owner: write.owner, allowances: { builder: null, "bot:*": null }, sharedAllowances: { "bot:*": null } });
+  await f.round.round(); assert.equal(f.writes.length, 201);
+  await f.round.round(); assert.equal(f.writes.length, 201);
+  assert.equal((await query("select count(*)::int as n from credit_allowances where pool_version=1")).rows[0].n, 201);
+});
+
+test("the one-time pool migration includes uncovered creators, then respects their rollout", async () => {
+  const f = fixture();
+  await person("creator", new Date("2026-11-01Z"));
+  await query("insert into creators(user_id,status,active_until) values('creator','approved',$1)", [new Date("2026-12-01Z")]);
+  f.credits.options.creatorCovered = () => false;
+  await f.round.round();
+  assert.deepEqual(f.writes[0], { owner: "creator", allowances: { builder: microUsd(FREE_TIER.builderDailyUsd * 5), "bot:*": null }, sharedAllowances: { "bot:*": microUsd(FREE_TIER.botDailyUsd * 5) } });
+  assert.equal((await query("select pool_version from credit_allowances where user_id='creator'")).rows[0].pool_version, 1);
+  await query("update creators set active_until='2026-11-01Z'");
+  await f.round.round();
+  assert.equal(f.writes.length, 1);
 });

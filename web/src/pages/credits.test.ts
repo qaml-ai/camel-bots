@@ -47,7 +47,7 @@ const ledger: CreditLedger = {
 };
 const NOW = Date.parse("2026-11-03T19:00:00Z");
 const today = (patch: Partial<CreditsToday> = {}): CreditsToday => ({
-  day: "2026-11-03", resetsAt: "2026-11-04T00:00:00.000Z", balance: 1588, pools: [], pace: 30, forecast: { fraction: 1, lastsUntilReset: true, runsOutAt: null }, low: false, ...patch,
+  day: "2026-11-03", resetsAt: "2026-11-04T00:00:00.000Z", balance: 1588, pools: [], botsPool: { freeCredits: 175, usedCredits: 175, leftCredits: 0, heldCredits: 0 }, bots: [{ bot: "b1", freeCredits: 175, paidCredits: 42, usesAi: true }], botsForecast: { poolRunsOutAt: new Date(NOW).toISOString(), repliesStopAt: null, lastsUntilReset: true }, pace: 30, forecast: { fraction: 1, lastsUntilReset: true, runsOutAt: null }, low: false, ...patch,
 });
 const render = (value: CreditLedger, day: CreditsToday | null = null) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() },
   createElement(CreditsView, { ledger: value, today: day, older: [], onOlder: () => {}, now: NOW })))
@@ -56,12 +56,10 @@ const render = (value: CreditLedger, day: CreditsToday | null = null) => renderT
 test("the balance by lot, each pool's free AI today (the one on credits open), the last 7 days and the history", () => {
   const html = render(ledger, today());
   for (const text of [
-    "The standard free AI is 60 credits a day for camel-builder and 45 for each bot. After that, they use your credits.",
+    "The standard free AI is 60 credits a day for camel-builder and 45 shared by all your bots. After that, they use your credits.",
     "1,588", "Shared by all your bots", "camelBot Plus", "940", "Used after free AI. Ends Dec 1.", "Bought", "648", "Used last. Never expire.",
     "DM me when my credits run low", "A DM from camelBot when your credits won't last until free AI resets.",
-    "Resets in 5h", "camel-builder", "96 of 175 left", "79 used", "0 of 175 left.", "42 from your credits.", "217 used",
-    "Used today", "Voice calls", "AI replies", "217 in all. The first 175 were free. Then 42 came from your credits. At today's pace, your credits should last until the reset.",
-    "Decisions (ctx.decide) get their own 44 credits of free AI a day. 37 left.",
+    "AI today", "Resets in 5h", "camel-builder", "96 of 175 left", "79 used", "0 of 175 left", "175 free, then 42 from your credits.", "217 used", "Your bots",
     "Last 7 days", "From your credits", "660", "310 from your credits",
     "Nov 2", "AI past your credits, not charged", " · camelBot Plus: 1250 credits", "+1,250", "Expired", " · Plan credits expired", "−212", "Spent", "−100", "Show older",
   ]) expect(html).toContain(text);
@@ -69,15 +67,17 @@ test("the balance by lot, each pool's free AI today (the one on credits open), t
   expect(html).not.toContain("Images");
   expect(html).not.toContain("A deleted bot");
   expect(html).not.toContain("What used them");
+  expect(html).not.toContain("Free AI back in");
+  expect(html).not.toContain("Free AI refills in");
   // The open row is the one on credits; the others are closed.
   expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
 });
 
 test("at today's pace the credits run out before the reset; out of them, the row says so", () => {
-  expect(render(ledger, today({ balance: 120, forecast: { fraction: 0.38, lastsUntilReset: false, runsOutAt: "2026-11-03T21:18:00.000Z" }, low: true })))
-    .toContain("At today's pace, your credits run out in about 2h.");
-  const out = render({ ...ledger, balance: 0, lots: [] });
-  expect(out).toContain("Out of credits.");
+  expect(render(ledger, today({ balance: 120, forecast: { fraction: 0.38, lastsUntilReset: false, runsOutAt: "2026-11-03T21:18:00.000Z" }, low: true, botsForecast: { poolRunsOutAt: new Date(NOW).toISOString(), repliesStopAt: "2026-11-03T21:18:00.000Z", lastsUntilReset: false } })))
+    .toContain("AI replies stop in about 2h.");
+  const out = render({ ...ledger, balance: 0, lots: [] }, today({ balance: 0, botsForecast: { poolRunsOutAt: new Date(NOW).toISOString(), repliesStopAt: new Date(NOW).toISOString(), lastsUntilReset: false } }));
+  expect(out).toContain("Out of credits");
   expect(out).not.toContain("At today's pace");
 });
 
@@ -97,4 +97,22 @@ test("a camelRun without lots, an unread balance or day, and nothing yet: each s
   expect(html).not.toContain("Ends");
   expect(html).not.toContain("Last 7 days");
   expect(render({ ...ledger, balance: -40 })).toContain("You owe these from a refund. Your next purchase pays them first.");
+});
+
+for (const balance of [180, 0]) test(`the bots row warns while free AI remains, with ${balance} credits`, () => {
+  const html = render(ledger, today({
+    balance, botsPool: { freeCredits: 45, usedCredits: 39, leftCredits: 6, heldCredits: 0 },
+    bots: [{ bot: "b1", freeCredits: 39, paidCredits: 0, usesAi: true }],
+    botsForecast: { poolRunsOutAt: "2026-11-03T19:09:00.000Z", repliesStopAt: balance ? "2026-11-03T23:30:00.000Z" : "2026-11-03T19:09:00.000Z", lastsUntilReset: false },
+  }));
+  expect(html).toContain(balance ? "AI replies stop in about 5h." : "AI replies stop in about 9m.");
+  expect(html).toContain("Resets in 5h");
+  expect(html).not.toContain("Free AI refills in");
+  expect(html).toContain('data-slot="usage-middle" class="text-dc-subtle max-md:col-start-3 max-md:row-start-2">All free</span>');
+  if (balance) {
+    expect(html).toContain("Free AI is gone in about 9m, then your 180 credits run out too.");
+    expect(html).toContain("That leaves about 30m with no AI replies before free AI is back.");
+  }
+  expect(html.match(/>Buy credits</g)).toHaveLength(2); // Balance and the shared pool row.
+  expect(html.match(/>39 used</g)).toHaveLength(2); // Pool and bot have the same unit.
 });

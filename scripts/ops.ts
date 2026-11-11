@@ -20,7 +20,7 @@
 //   scripts/ops.ts builder <user> [--content --reason "<why>"] [--turns 15] [--messages 60]   recent camel-builder turns (messages only
 //                                              with --content, which is recorded); --turns shows more (latest first), --messages reads
 //                                              more history (10-300 entries) for them to come from
-//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' daily AI budget (each bot's; src/shared/free-tier.ts
+//   scripts/ops.ts budget <user> [<usd>|default] [--as <name>]   their bots' shared daily AI pool ( src/shared/free-tier.ts
 //                                              unless we gave them their own) and today's spend; with <usd>, give them
 //                                              their own ($50 at most), from their bots' next AI call; default: everyone's.
 //                                              camelRun's count, their balance and ledger
@@ -428,7 +428,7 @@ const commands: Record<string, () => Promise<void> | void> = {
   },
   async budget() {
     const [user, amount] = rest;
-    if (!user) die("usage: scripts/ops.ts budget <user id|name> [<usd a day for each bot>|default] [--as <name>]");
+    if (!user) die("usage: scripts/ops.ts budget <user id|name> [<usd a day shared by their bots>|default] [--as <name>]");
     let usd: number | null | undefined;
     if (amount === "default") usd = null;
     else if (amount !== undefined) {
@@ -443,11 +443,11 @@ const commands: Record<string, () => Promise<void> | void> = {
     kv({
       user: `${body.user.name} (${body.user.id})`,
       // A creator's amount is raised above both while their limits run: not everyone's, and not their own.
-      "AI a day": `${dollars(body.dailyUsd)} for each bot (${body.ownUsd !== null && body.dailyUsd === body.ownUsd ? `their own; everyone's is ${dollars(body.defaultUsd)}`
+      "AI a day": `${dollars(body.dailyUsd)} shared by their bots (${body.ownUsd !== null && body.dailyUsd === body.ownUsd ? `their own; everyone's is ${dollars(body.defaultUsd)}`
         : body.dailyUsd === body.defaultUsd ? "everyone's" : `a creator's; everyone's is ${dollars(body.defaultUsd)}`})`,
     });
     // The day is camelRun's (its end-user credits); this app's records when camelRun could not be read.
-    if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} for each bot, day ${body.credit.day}` });
+    if (body.credit) kv({ "camelRun credit": `balance $${body.credit.balanceUsd}, own allowance ${dollars(body.credit.ownUsd)} shared by their bots, day ${body.credit.day}` });
     if (body.creditError) kv({ "camelRun credit": `not read: ${body.creditError}` });
     table(`bots: AI spent today (UTC${body.source === "camelRun" ? ", camelRun's count" : ""})`, body.bots.map((bot: any) => ({ bot: bot.name ?? bot.id, id: bot.id, spent: `$${bot.spentTodayUsd}` })));
     if (body.ledger?.length) table("camelRun ledger (latest)", body.ledger.map((entry: any) => ({ at: entry.at, kind: entry.kind, call: entry.call ?? "", bucket: entry.bucket ?? "", raw: `$${entry.rawUsd}`, allowance: `$${entry.allowanceUsd}`, paid: `$${entry.amountUsd}` })));

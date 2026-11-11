@@ -6,7 +6,7 @@
  * - Paid credits: the balance, and its lots (camelRun's `lots` on the end user, soonest-expiring first: the plan's
  *   month before packs), with the soonest expiry said ("300 plan credits expire on Dec 1"). A camelRun without lots
  *   shows the balance alone.
- * - Today: each free pool (camel-builder, each bot, each bot's decisions), what it has used and what is left, and when
+ * - Today: camel-builder and the shared bots pool, plus each bot's own spend, what it has used and what is left, and when
  *   it comes back (00:00 UTC).
  * - Spend: per pool and resource (agent turns, ctx.ai, images, voice, decisions, camel-builder), per hour over the last
  *   day or per day over the last week, as camelRun sums its usage (GET /v1/end-users/{id}/usage), never one row per
@@ -24,7 +24,7 @@ import type { EndUser, EndUserLedgerEntry } from "@camelai/run";
 import { BUILDER_BUCKET, botBucket, decideBucket, type EndUserCredits } from "./credits.ts";
 import { CREDIT_MICRO_USD } from "./credit-skus.ts";
 import { creditsOfCostUsd } from "../shared/paywall.ts";
-import { creditsForecast, type CreditsForecast } from "../shared/credits-forecast.ts";
+import { creditsForecast, botsForecast, type BotsForecast, type CreditsForecast } from "../shared/credits-forecast.ts";
 
 /** The web app's Credits page: where the Discord DMs that speak of credits send people. */
 export const creditsPageUrl = (publicUrl: string) => new URL("/credits", publicUrl).toString();
@@ -50,6 +50,9 @@ export interface CreditsToday {
   resetsAt: string;
   balance: number | null;
   pools: Omit<TodayPool, "decide">[];
+  botsPool: { freeCredits: number; usedCredits: number; leftCredits: number; heldCredits: number } | null;
+  bots: Array<{ bot: string; freeCredits: number; paidCredits: number; usesAi: boolean }>;
+  botsForecast: BotsForecast | null;
   pace: number | null;
   forecast: CreditsForecast | null;
   low: boolean;
@@ -79,7 +82,7 @@ function freeOf(user: EndUser, bucket: string) {
   if (!day) return null;
   const left = freeCredits(day.allowanceLeft);
   const total = freeCredits(day.allowance);
-  return { freeCredits: total, usedCredits: Math.max(0, Math.round((total - left) * 100) / 100), leftCredits: left, paidCredits: paidCredits(day.paidSpent) };
+  return { freeCredits: total, usedCredits: bucket.startsWith("bot:") ? freeCredits(day.allowanceSpent) : Math.max(0, Math.round((total - left) * 100) / 100), leftCredits: left, paidCredits: paidCredits(day.paidSpent) };
 }
 
 /** What an entry the person's credit moved by is, from the key camel-bots posted it under (src/app/purchases.ts, rewards, referrals, made-with-off). */
@@ -175,25 +178,54 @@ export class CreditLedger {
     const resetsAt = iso(midnight + 86_400_000);
     const from = Math.max(Math.floor((now - 2 * 3_600_000) / 3_600_000) * 3_600_000, midnight);
     const { bots } = await this.owned(owner, false);
-    const buckets = bucketsOf(bots);
-    const [user, usage] = await Promise.all([
-      this.credits.get(owner, buckets).catch(() => null),
+    const buckets = [BUILDER_BUCKET, ...bots.map(bot => botBucket(bot.bot))];
+    const [user, usage, active] = await Promise.all([
+      this.todayBuckets(owner, buckets, day).catch(() => null),
       this.credits.camelRun.endUserUsage(owner, { from, to: now, step: "hour" }).catch(() => null),
+      this.db.query<{ bot: string }>(`select distinct s.bot from bot_ai_spend s join app_bots b using(bot)
+        where b.owner=$1 and s.day >= $2::date - 6 and s.day <= $2::date and s.usd > 0`, [owner, day]),
     ]);
     // Missing data is unread, never a zero balance or a reassuring forecast.
-    if (!user || user.today.day !== day) return { day, resetsAt, balance: null, pools: [], pace: null, forecast: null, low: false };
+    if (!user || user.today.day !== day) return { day, resetsAt, balance: null, pools: [], botsPool: null, bots: [], botsForecast: null, pace: null, forecast: null, low: false };
     const pools: CreditsToday["pools"] = [];
     for (const pool of buckets) {
       if (pool !== BUILDER_BUCKET && !pool.startsWith("bot:")) continue;
       const free = freeOf(user, pool);
       if (free) pools.push({ pool, ...free });
     }
+    // Read the shared pool once. Bucket allowance/allowanceLeft repeat this pool; never sum them.
+    const shared = (user.today as typeof user.today & { pools?: Array<{ key: string; allowance: number; allowanceSpent: number; allowanceLeft: number; held: number }> }).pools?.find(pool => pool.key === "bot:*");
+    const botsPool = shared ? { freeCredits: freeCredits(shared.allowance), usedCredits: freeCredits(shared.allowanceSpent), leftCredits: freeCredits(shared.allowanceLeft), heldCredits: freeCredits(shared.held) } : null;
+    const activeBots = new Set(active.rows.map(row => row.bot));
+    const botRows = bots.flatMap(bot => {
+      const bucket = user.today.buckets.find(row => row.bucket === botBucket(bot.bot));
+      return bucket ? [{ bot: bot.bot, freeCredits: freeCredits(bucket.allowanceSpent), paidCredits: paidCredits(bucket.paidSpent), usesAi: activeBots.has(bot.bot) }] : [];
+    });
+    const common = { day, resetsAt, botsPool, bots: botRows };
     const balance = Math.floor(user.balance / CREDIT_MICRO_USD);
-    if (!usage) return { day, resetsAt, balance, pools, pace: null, forecast: null, low: false };
+    if (!usage) return { ...common, balance, pools, botsForecast: null, pace: null, forecast: null, low: false };
     const paid = usage.rows.reduce((sum, row) => sum + row.paid, 0);
     const pace = paidCredits(paid) / Math.max((now - from) / 3_600_000, 1 / 6);
     const forecast = creditsForecast(balance, pace, midnight + 86_400_000, now);
-    return { day, resetsAt, balance, pools, pace, forecast, low: balance > 0 && forecast !== null && !forecast.lastsUntilReset };
+    const hours = Math.max((now - from) / 3_600_000, 1 / 6);
+    const botPace = freeCredits(usage.rows.filter(row => row.bucket?.startsWith("bot:")).reduce((sum, row) => sum + row.raw, 0)) / hours;
+    const otherPaidPace = paidCredits(usage.rows.filter(row => !row.bucket?.startsWith("bot:")).reduce((sum, row) => sum + row.paid, 0)) / hours;
+    const prediction = botsPool ? botsForecast(botsPool.leftCredits, Math.max(0, user.available / CREDIT_MICRO_USD), botPace, otherPaidPace, midnight + 86_400_000, now) : null;
+    return { ...common, balance, pools, botsForecast: prediction, pace, forecast, low: balance > 0 && forecast !== null && !forecast.lastsUntilReset };
+  }
+
+  /** camelRun accepts 50 requested buckets. Include idle bots too, and retain one pool snapshot across batches. */
+  private async todayBuckets(owner: string, buckets: string[], day: string): Promise<EndUser | null> {
+    const batches: EndUser[] = [];
+    for (let offset = 0; offset < buckets.length; offset += MAX_BUCKETS) {
+      const user = await this.credits.get(owner, buckets.slice(offset, offset + MAX_BUCKETS));
+      if (user.today.day !== day) return null;
+      batches.push(user);
+    }
+    const first = batches[0];
+    // Responses can also include spent buckets that were not requested. Count each bucket only once.
+    const own = new Map(batches.flatMap(user => user.today.buckets).map(bucket => [bucket.bucket, bucket]));
+    return { ...first, today: { ...first.today, buckets: [...own.values()] } };
   }
 
   /** The newest credit addition, whatever its source. An unread ledger throws so callers can wait. */

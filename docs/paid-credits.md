@@ -5,8 +5,8 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
 
 ## What people get
 
-- **Free, every UTC day**: $1 of camel-builder AI (about 20 messages) and $1 of AI for each bot (`ctx.ai`, agents,
-  voice calls; about 5 minutes of a voice call). Free spend always comes first, before any paid credit, Plus included.
+- **Free, every UTC day**: 60 credits of camel-builder AI (100 on the first two UTC days) and 45 shared by all
+  the person's bots (`ctx.ai`, agents, voice calls). Creators get 5 times both amounts. Free spend always comes first, before any paid credit, Plus included.
 - **A warning before camel-builder's free AI runs out**: under $0.20 left and no credits, once a UTC day per person
   (`builder_agents.free_low_day`), a footnote on a DM's answer. The web app says it with the bar above the message box, below. Only a message:
   nothing is limited, and the model isn't told.
@@ -27,8 +27,7 @@ founder on 2026-10-28; the numbers behind it are in the "Why" section.
   No AI call takes a Plus lot or any of the balance while its bucket still
   has free AI today. The one gap is calls running
   at the same moment: while one holds the last of the free amount, another is held against the balance, and if the first
-  then costs less than it held, a few cents of free AI stay unspent for later calls. It is at most one call's cost. Each bucket has its own free
-  amount (camel-builder, each bot, and `ctx.decide`), so a bot whose free AI is used spends credits even while
+  then costs less than it held, a few cents of free AI stay unspent for later calls. It is at most one call's cost. camel-builder and `ctx.decide` have independent free amounts; all bot buckets share one pool. Bots whose pool is used spend credits even while
   camel-builder still has free AI. Checked in camelRun's code (`split`, `settleUsage` and `moveLots` in
   src/end-user-credits.ts) and in `ctx.decide`'s fall-through (src/app/ai.ts). Not AI: the 100-credit "Made with
   camelAI" spend takes straight from the balance, the soonest-expiring lot first, with no free amount in front of it.
@@ -53,7 +52,7 @@ GET `/api/credits/today` supplies the shared-balance forecast for the usage ring
 It caches each owner for 30 seconds; `?fresh=1` bypasses and refreshes that cache after a purchase. If only the usage
 read fails, balance and pools remain available, with no pace, forecast or low-credit warning.
 
-People read AI as credits everywhere: the test channel's "AI today: 12 of 60 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so $1 of raw cost reads as 175 credits and a credit always buys the same AI. The daily amounts come from `src/shared/free-tier.ts`: builder 60, first two UTC days 100, each bot 45. Creators get 5 times the free AI.
+People read AI as credits everywhere: the test channel's "AI today: 12 of 60 credits", a run's "AI 3 credits", what camel-builder says, the referral rewards. Only the store's prices are in dollars, and the team's dashboard. AI at raw cost reads at what the same AI takes from a balance (`creditsOfCostUsd`, src/shared/paywall.ts: raw cost x 100 x 1.75), so $1 of raw cost reads as 175 credits and a credit always buys the same AI. The daily amounts come from `src/shared/free-tier.ts`: builder 60, first two UTC days 100, all bots share 45. Creators get 5 times the free AI.
 
 ## Pricing, in camelRun
 
@@ -61,7 +60,8 @@ camelRun's end-user credits do the accounting (camelRun docs/guides/end-user-cre
 
 | Setting | Value | What it does |
 |---|---|---|
-| `allowances` | `builder`: 60 credits ($0.342857 raw), `bot:*`: 45 ($0.257143 raw), `decide:*`: $0.25 raw | `src/shared/free-tier.ts`; builder 100 on the first two UTC days via per-person override, creators 5 times the free AI; decide still uses `DECIDE_DAILY_USD` |
+| `allowances` | `builder`: 60 credits ($0.342857 raw), `decide:*`: $0.25 raw | `src/shared/free-tier.ts`; builder 100 on the first two UTC days via per-person override, creators 5 times the free AI; decide still uses `DECIDE_DAILY_USD` |
+| `sharedAllowances` | `bot:*`: 45 credits ($0.257143 raw) | One pool per person, shared by every bot; never use `*` |
 | `markupBps` | 7500 | paid spend is charged at cost +75% |
 | `dailyLimit` | `null` | no cap; sent so it clears the old 500 |
 | `bucketLimits` | `*` and `decide:*`: 0, `builder` and `bot:*`: $1,000,000, camelRun's highest, in effect none | only camel-builder and bots spend paid credit; triage, self-healing and anything unnamed never do |
@@ -172,9 +172,9 @@ when out, and “You've used most of today's free AI” when low. Purchases happ
 any tax. With `REFERRALS=on`, the free-AI builder DM and the owner notice DM add:
 "Or invite a friend with `/camel invite` and you both get 100 credits."
 
-A bot that used its free AI tells its owner once that day: at 99% of its free amount, or past half of it when our records
-show camelRun refused it for the day (a voice call ended for the budget, an agent turn, a failed event), since
-camelRun holds a call's input before making it (docs/operations/owner-notices.md).
+When the sum of an owner's bots uses the shared pool, the owner gets one notice that UTC day. It excludes
+decision spend, follows creator/team pool amounts and the existing quiet periods, and uses different words with
+and without credits (docs/operations/owner-notices.md).
 
 If Discord refuses a message's buy buttons (a 4xx, as while a SKU is unpublished), it goes once more without them,
 with the store's link in its words: camelBot's DMs and the owner notice's DM are never left unsent.

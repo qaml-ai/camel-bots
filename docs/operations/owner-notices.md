@@ -279,37 +279,26 @@ Neither repeats; there is no digest.
   held for quiet hours) with one message of each kind, and says when they're off; `scripts/email-preview.ts` renders
   both emails.
 
-## A bot that used its free AI today (paid credits)
+## Your bots used today's free AI (paid credits)
 
-Only while paid credits are on (`CREDIT_SKUS` set: docs/paid-credits.md; `OwnerNotices` `paidCredits`). Off, there is no
-such notice and `scripts/ops.ts notices` doesn't list them. Code: `deliverFreeAi`, `dueFreeAi`, `freeAiNotice`.
+Only while paid credits are on (`CREDIT_SKUS`): `deliverFreeAi`, `dueFreeAi`, `freeAiNotice`.
 
-- **When**: the bot's AI spend today (`bot_ai_spend`: ctx.ai, its agents and voice calls, what camelRun billed from the
-  bot's bucket) reached 99% of its free amount (`FREE_AI_LIMITS.usedShare`): the code-defined 45 credits, or the
-  owner's own (`users.ai_daily_usd`, `scripts/ops.ts budget`). camelRun refuses or cuts the bot's AI there unless its
-  owner holds credits, so this is the day used up whichever way it showed: a `ctx.ai` error, an agent's turn stopped
-  (`budget`), a voice call ending (`budget`). The spend record is one place for all of them; the failures aren't (a bot
-  that catches its `ctx.ai` error records none). camelRun holds a call's input and some of its answer before making
-  it, so a bot can be refused short of the line (at 95%, say): past half its free amount
-  (`FREE_AI_LIMITS.refusedShare`), a record of a refusal today counts too (`REFUSED_TODAY_SQL`): a voice call ended
-  for the budget (`voice_sessions_ended`), an agent turn that ended on the day's budget (`bot_agent_turns`, not its
-  own turn's budget), or an event that failed with the day's words (`bot_events`).
-- **Who isn't told**: an owner who holds credits (their bots go on with them; `PaidCredits.wallet`, read once a round
-  per owner): a `skipped` row with `holds credits` settles the bot for the day. An owner whose credits can't be read
-  waits for a later round. An owner who turned the notices off ("Tell me when a bot has a problem") gets a `skipped`
-  row with `opted out`.
-- **What it says**: "@dice used today's free AI. It comes back at midnight UTC. Credits keep it going: they're used
-  after the free AI, by all your bots and camel-builder." The DM (from camelBot) has Discord's premium buttons for the
-  three packs and the plan under it (`buyRow`); the email (subject "@dice used today's free AI") has Buy credits, the
-  store's link (`https://discord.com/application-directory/<app>/store`). Both end with the opt-out. If Discord refuses
-  the DM's buttons (a 4xx, as while a SKU is unpublished), the DM goes once more without them, in the email's words
-  with the store's link (`buy_buttons_refused` in the logs).
-- **How often**: once a bot a UTC day, one DM and one email, one try each: `permission_notices` with kind
-  `free_ai_used` and the UTC day (`YYYY-MM-DD`) as its incident, claimed `pending` first. It waits on any notice to its
-  owner in the last 6 hours (the problem notices, and another bot's free-AI notice), and after an app-offline,
-  moderation-breaker or placement notice. It never holds up a problem notice: Missing Permissions, hidden channels,
-  paused schedules, not-added channels and placement reminders don't count it in their 6 hours. It goes last in the
-  round but for the tips.
+- **When**: sum the owner's bots' `bot_ai_spend.usd - decide_usd` for today UTC, compared in raw micro-USD with
+  `dailyAllowanceSql`: the shared 45-credit pool, creator 5×, or the team-set pool. A single bot's refusal or hold
+  does not mean the pool is exhausted. No per-bot near-exhaustion heuristic remains.
+- **How often**: once per owner per UTC day. The existing `permission_notices` rows keep a representative bot for
+  the ledger, but selection and the claim under the owner's row lock check `user_id`, `free_ai_used` and the day.
+  Changing the representative bot cannot send another notice. Each channel is claimed pending before delivery.
+- **Who waits**: an unread wallet retries later. Opted-out owners get skipped rows. The existing six-hour quiet
+  periods for owner, placement, breaker and other bot notices still apply. Free-AI notices never delay problem
+  notices. Holding credits now sends the transition notice, instead of skipping it.
+- **Words**, first line in both channels: **Your bots used today's free AI.**
+  With credits: `They're on your credits now.`
+  Without credits: `AI replies are off until it comes back in {time}, or until you buy credits.`
+  Time is until midnight UTC. The existing premium buy buttons remain on the DM; email has Buy credits linking to
+  the store. Both keep the credit-ledger link and opt-out. If Discord refuses the buy buttons, retry once without
+  them, with the store link. Referral invitation copy stays in DMs when enabled.
+
 
 ## Credits running low (opt-in)
 

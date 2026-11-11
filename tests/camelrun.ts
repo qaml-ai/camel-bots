@@ -154,7 +154,7 @@ export function promptRefusal(body: any): { status: number; code: string; error:
 
 /** An end user, as the fake's end-user credits keep them: micro-USD, today's spend and holds by bucket. */
 export interface FakeEndUser {
-  id: string; balance: number; allowances: Record<string, number>; dailyLimit: number | null;
+  id: string; balance: number; allowances: Record<string, number>; sharedAllowances: Record<string, number>; dailyLimit: number | null;
   spent: Record<string, number>; held: Record<string, number>; ledger: Array<Record<string, any>>;
   /** Lots that expire (camelRun's end_user_lots): a grant with expiresAt, or one marked (POST .../lots); the rest of the balance never expires. */
   lots: Array<{ key: string; amount: number; remaining: number; expiresAt: number; createdAt: number }>;
@@ -180,7 +180,7 @@ export function realtimeVoiceRefusal(body: any): { error: string } | null {
   return OPENAI_REALTIME_VOICES.includes(realtime.voice) ? null : { error: `realtime.voice must be one of openai's: ${OPENAI_REALTIME_VOICES.join(", ")}` };
 }
 
-export async function fakeCamelRun(options: { apiKey?: string } = {}) {
+export async function fakeCamelRun(options: { apiKey?: string; listen?: boolean } = {}) {
   const apiKey = options.apiKey ?? "camelrun-key";
   const calls: FakeCall[] = [];
   /** End users camelRun would not know as a prompt's payer (`endUser`): tests add to it. */
@@ -216,13 +216,13 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   const toolCalls: FakeToolCall[] = [];
   /** End-user credits: the tenant's settings, its end users by id, and how long a metered stateless run holds its credit. */
   const credits = {
-    settings: { enabled: false, allowances: {} as Record<string, number>, bucketLimits: {} as Record<string, number>, dailyLimit: null as number | null, markupBps: 0, lowBalance: null as number | null, updatedAt: null as number | null },
+    settings: { enabled: false, allowances: {} as Record<string, number>, sharedAllowances: {} as Record<string, number>, bucketLimits: {} as Record<string, number>, dailyLimit: null as number | null, markupBps: 0, lowBalance: null as number | null, updatedAt: null as number | null },
     users: new Map<string, FakeEndUser>(),
     runMs: 0,
   };
   const endUser = (id: string): FakeEndUser => {
     let user = credits.users.get(id);
-    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [], days: new Map(), lots: [] });
+    if (!user) credits.users.set(id, user = { id, balance: 0, allowances: {}, sharedAllowances: {}, dailyLimit: null, spent: {}, held: {}, ledger: [], days: new Map(), lots: [] });
     expireLots(user);
     return user;
   };
@@ -268,17 +268,39 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
   /** The tenant's entries by key (camelRun keys them per tenant): whose, what kind, how much they moved, and the entry. */
   const entries = new Map<string, { endUser: string; kind: string; moved: number; reference: string | undefined; entry: Record<string, any> }>();
+  const keyFor = (map: Record<string, number>, bucket: string) => Object.hasOwn(map, bucket) ? bucket
+    : Object.keys(map).filter(key => key !== "*" && key.endsWith("*") && bucket.startsWith(key.slice(0, -1))).sort((a, b) => b.length - a.length)[0]
+      ?? (Object.hasOwn(map, "*") ? "*" : undefined);
+  const sharedOf = (user: FakeEndUser) => ({ ...credits.settings.sharedAllowances, ...user.sharedAllowances });
   const allowanceOf = (user: FakeEndUser, bucket: string) => {
-    const merged: Record<string, number> = { ...credits.settings.allowances, ...user.allowances };
-    if (Object.hasOwn(merged, bucket)) return merged[bucket]!;
-    const prefix = Object.keys(merged).filter(key => key !== "*" && key.endsWith("*") && bucket.startsWith(key.slice(0, -1))).sort((a, b) => b.length - a.length)[0];
-    return prefix ? merged[prefix]! : merged["*"] ?? 0;
+    const merged = { ...credits.settings.allowances, ...user.allowances };
+    const key = keyFor(merged, bucket);
+    return key === undefined ? 0 : merged[key]!;
   };
-  /** A bucket's day as camelRun says it: its allowance and what it spent (raw), and what the balance paid (charged, with the markup). */
+  const ownSpend = (user: FakeEndUser, bucket: string) => {
+    const recorded = user.days.get(new Date().toISOString().slice(0, 10))?.buckets.get(bucket);
+    // Tests can seed raw spend directly. Recorded charges retain their original free/paid split when policy changes.
+    const recordedRaw = recorded ? recorded.freeRaw + recorded.paidCharged / (1 + credits.settings.markupBps / 10_000) : null;
+    if (recorded && recordedRaw !== null && Math.abs(recordedRaw - (user.spent[bucket] ?? 0)) <= 1) return { allowanceSpent: recorded.freeRaw, paidSpent: recorded.paidCharged };
+    const shared = sharedOf(user), key = keyFor(shared, bucket);
+    const allowance = key === undefined ? allowanceOf(user, bucket) : shared[key]!;
+    const spent = user.spent[bucket] ?? 0;
+    return { allowanceSpent: Math.min(allowance, spent), paidSpent: Math.round(Math.max(0, spent - allowance) * (10_000 + credits.settings.markupBps) / 10_000) };
+  };
+  const poolDay = (user: FakeEndUser, key: string) => {
+    const shared = sharedOf(user);
+    const members = [...new Set([...Object.keys(user.spent), ...Object.keys(user.held)])].filter(bucket => keyFor(shared, bucket) === key);
+    const allowance = shared[key]!;
+    const allowanceSpent = members.reduce((sum, bucket) => sum + ownSpend(user, bucket).allowanceSpent, 0);
+    const held = members.reduce((sum, bucket) => sum + (user.held[bucket] ?? 0), 0);
+    return { key, allowance, allowanceSpent, held, allowanceLeft: Math.max(0, allowance - allowanceSpent - held) };
+  };
   const bucketDay = (user: FakeEndUser, bucket: string) => {
-    const allowance = allowanceOf(user, bucket);
-    const allowanceSpent = Math.min(allowance, user.spent[bucket] ?? 0);
-    return { bucket, allowance, allowanceSpent, paidSpent: Math.round(Math.max(0, (user.spent[bucket] ?? 0) - allowance) * (10_000 + credits.settings.markupBps) / 10_000), held: user.held[bucket] ?? 0, allowanceLeft: Math.max(0, allowance - (user.spent[bucket] ?? 0) - (user.held[bucket] ?? 0)) };
+    const key = keyFor(sharedOf(user), bucket);
+    const pool = key === undefined ? null : poolDay(user, key);
+    const allowance = pool?.allowance ?? allowanceOf(user, bucket);
+    const spent = ownSpend(user, bucket), held = user.held[bucket] ?? 0;
+    return { bucket, ...spent, held, allowance, allowanceLeft: pool?.allowanceLeft ?? Math.max(0, allowance - spent.allowanceSpent - held), pool };
   };
   const lotsView = (user: FakeEndUser) => {
     const live = user.lots.filter(lot => lot.remaining > 0).sort((a, b) => a.expiresAt - b.expiresAt);
@@ -287,8 +309,8 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
   };
   const endUserView = (user: FakeEndUser, buckets: string[]) => ({
     id: user.id, enabled: credits.settings.enabled, balance: user.balance, held: 0, available: Math.max(0, user.balance), dailyLimit: user.dailyLimit ?? credits.settings.dailyLimit, lots: lotsView(user),
-    markupBps: credits.settings.markupBps, overrides: { allowances: user.allowances, dailyLimit: user.dailyLimit },
-    today: { day: new Date().toISOString().slice(0, 10), paidSpent: [...(user.days.get(new Date().toISOString().slice(0, 10))?.buckets.values() ?? [])].reduce((sum, spent) => sum + spent.paidCharged, 0), buckets: buckets.map(bucket => bucketDay(user, bucket)) },
+    markupBps: credits.settings.markupBps, overrides: { allowances: user.allowances, sharedAllowances: user.sharedAllowances, dailyLimit: user.dailyLimit },
+    today: { day: new Date().toISOString().slice(0, 10), paidSpent: [...(user.days.get(new Date().toISOString().slice(0, 10))?.buckets.values() ?? [])].reduce((sum, spent) => sum + spent.paidCharged, 0), pools: Object.keys(sharedOf(user)).sort().map(key => poolDay(user, key)), buckets: [...new Set([...buckets, ...Object.keys(user.spent)])].map(bucket => bucketDay(user, bucket)) },
   });
   /** What the subject's bucket can still hold now (allowance left, then balance), or null when credits are off or there is no subject. */
   const creditLeft = (subject: unknown, bucket: string): number | null => {
@@ -446,7 +468,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (path === "/v1/me") return [200, { tenant: TENANT, via: "key", defaultModel: "anthropic/claude-sonnet-5" }];
     if (path === "/v1/end-user-settings" && method === "GET") return [200, credits.settings];
     if (path === "/v1/end-user-settings" && method === "PUT") {
-      for (const key of ["enabled", "allowances", "bucketLimits", "dailyLimit", "markupBps", "lowBalance"] as const) if (body?.[key] !== undefined) (credits.settings as any)[key] = body[key];
+      for (const key of ["enabled", "allowances", "sharedAllowances", "bucketLimits", "dailyLimit", "markupBps", "lowBalance"] as const) if (body?.[key] !== undefined) (credits.settings as any)[key] = body[key];
       credits.settings.updatedAt = Date.now();
       return [200, credits.settings];
     }
@@ -546,6 +568,7 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     if (endUserPath && method === "PATCH" && !endUserPath[2]) {
       const user = endUser(decodeURIComponent(endUserPath[1]!));
       for (const [key, value] of Object.entries(body?.allowances ?? {})) { if (value === null) delete user.allowances[key]; else user.allowances[key] = value as number; }
+      for (const [key, value] of Object.entries(body?.sharedAllowances ?? {})) { if (value === null) delete user.sharedAllowances[key]; else user.sharedAllowances[key] = value as number; }
       if (body?.dailyLimit !== undefined) user.dailyLimit = body.dailyLimit;
       return [200, endUserView(user, [])];
     }
@@ -993,12 +1016,28 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
       send(500, { error: (error as Error).message, code: "runtime_error" });
     }
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  if (options.listen !== false) await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const url = options.listen === false ? "https://camelrun.test" : `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // Fetch-only tests exercise the same routes and accounting without opening a socket.
+  const localFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, init), address = new URL(request.url);
+    const raw = Buffer.from(await request.arrayBuffer());
+    const body = raw.length && request.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(raw.toString()) : null;
+    const req = { method: request.method, url: address.pathname + address.search, headers: Object.fromEntries(request.headers) } as IncomingMessage;
+    calls.push({ method: req.method!, path: req.url!, headers: req.headers, body, text: raw.toString() });
+    try {
+      const answer = await route(req, raw, body);
+      if (Array.isArray(answer)) return Response.json(answer[1], { status: answer[0] });
+      return new Response(new Uint8Array(answer.content), { status: answer.partial ? 206 : 200, headers: { "content-type": answer.contentType ?? "text/plain", "x-file-version": String(answer.version) } });
+    } catch (error) {
+      if (error instanceof Refused) return Response.json({ error: error.message, code: error.code }, { status: error.status });
+      throw error;
+    }
+  };
   // Signs identity tokens for tool calls; its keys are served at /.well-known/ through `fetch`.
   const signer = await testRuntime({ url });
   const fetchVia = ((input: RequestInfo | URL, init?: RequestInit) =>
-    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? signer.fetch(input as never, init) : fetch(input, init)) as typeof fetch;
+    new URL(input instanceof Request ? input.url : String(input)).pathname.startsWith("/.well-known/") ? signer.fetch(input as never, init) : (options.listen === false ? localFetch : fetch)(input, init)) as typeof fetch;
   const headersOf = (headers: Headers) => Object.fromEntries([...headers]);
   /** A tool server whose every request and answer is recorded: what camelRun sends tools, and what it hands the model. */
   const recorded = (handler: (request: Request) => Promise<Response>) => async (request: Request) => {
@@ -1135,6 +1174,6 @@ export async function fakeCamelRun(options: { apiKey?: string } = {}) {
     saw: (text: string) =>
       calls.some(call => call.text.includes(text) || call.path.includes(text) || JSON.stringify(call.headers).includes(text)) ||
       toolCalls.some(call => call.request.includes(text) || call.response.includes(text) || JSON.stringify(call.headers).includes(text)),
-    close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }),
+    close: () => options.listen === false ? Promise.resolve() : new Promise(resolve => { server.closeAllConnections(); server.close(resolve); }),
   };
 }

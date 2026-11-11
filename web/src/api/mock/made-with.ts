@@ -1,3 +1,4 @@
+import { poolWalletMode } from "./usage";
 import { CREDIT_PRODUCTS } from "@shared/paywall";
 import { ApiError, type MadeWith, type MeResponse } from "../types";
 
@@ -9,7 +10,7 @@ import { ApiError, type MadeWith, type MeResponse } from "../types";
  * places when it starts; here they fill as bots are switched off.) Unset: off, as a server without CREDIT_SKUS (no
  * switch, 503 credits_unavailable).
  */
-const mode = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("mockCredits");
+const mode = typeof window === "undefined" ? null : poolWalletMode(window.location.search);
 const STORE = "https://discord.com/application-directory/1000000000000000001/store";
 const COST = 100;
 const DAYS = 30;

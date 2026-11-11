@@ -110,7 +110,7 @@ const ABUSE_REASONS = new Set(["mass_damage", "fake_accounts", "steals_logins", 
 const RULES: Array<[FailureClass, (reason: string, error: string) => boolean]> = [
   [{ class: "not_fixable", kind: "host" }, reason => reason === "host"],
   [{ class: "not_fixable", kind: "discord_permissions" }, (_, error) => /\(50013\)|Missing Permissions|lacks the .{1,60} permission/.test(error)],
-  [{ class: "not_fixable", kind: "ai_budget" }, (_, error) => /used today's AI budget|daily AI budget/i.test(error)],
+  [{ class: "not_fixable", kind: "ai_budget" }, (_, error) => /used today's (?:AI budget|free AI)|daily AI budget/i.test(error)],
   [{ class: "not_fixable", kind: "content_filter" }, (_, error) => /\bcontent_filter\b/.test(error) || providerRefusal(error)],
   [{ class: "not_fixable", kind: "rate_limited" }, (_, error) => /rate.?limit/i.test(error)],
   [{ class: "not_fixable", kind: "discord_timeout" }, (_, error) => /Discord .{0,200} timed out after \d+ ?ms/.test(error)],

@@ -105,8 +105,8 @@ test("ctx.ai, images, transcription and decide: refused here in camelRun's words
   // decide: its own allowance (used up here) is still asked, once a day; the bot's wallet is not.
   await assert.rejects(quiet(() => ai.decide("b2", { state: { text: "x" }, questions: { ok: { type: "noul" } } } as never)), used);
   assert.deepEqual([camelRun.images.length, camelRun.runs.length, camelRun.decisions.length], [images + 1, runs, decisions + 1]);
-  // Another bot of the same owner has its own day.
-  assert.deepEqual(await ai.run("b1", { prompt: "hi" }), { text: "answered: hi" });
+  // Another bot of the same owner shares the pool: refused too, in the same words.
+  await assert.rejects(quiet(() => ai.run("b1", { prompt: "hi" })), used);
 
   // Credits bought: the bot spends again at once (camelRun takes it, from the balance).
   await credits.grant("ana", { amount: 5_000_000, key: "backoff-test-pack" });

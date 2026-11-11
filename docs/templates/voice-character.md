@@ -537,8 +537,8 @@ outbox is read.
   web search. Not in the figures above (an estimate).
 - **A listen-only bot** (`TALKS = false`) pays transcription alone, $0.0045 a minute of speech.
 
-The default free AI is 45 credits a day per bot ($0.257143 raw, `src/shared/free-tier.ts`), shared by every server
-it's in and by its text replies. At the measured hourly costs above, that is about 7 minutes with a Settings voice
+The default free AI is 45 credits a day per owner ($0.257143 raw, `src/shared/free-tier.ts`), shared by all
+their bots, servers, voice calls and text replies. At the measured hourly costs above, that is about 7 minutes with a Settings voice
 or 2–3 minutes with a character voice, before other AI use. Bought or earned credits pay for calls after that.
 
 | A day | 100 members | 5,000 members | 50,000 members |
@@ -654,7 +654,7 @@ against $0.05), see what's left of the budget, or split the budget per server.
   disconnect. The call record catches up on the next speech (another channel means a new call record).
 - **People move to another channel.** It never follows by itself and leaves the empty one after a minute; it joins the
   new one when someone else comes in, or on `voice join`.
-- **Many servers.** One call a server, any number of servers, one 45-credit free amount for all. Persona and voice are the same
+- **Many servers.** One call a server, any number of servers, one owner’s 45-credit free pool for all their bots. Persona and voice are the same
   everywhere; **What it should know**, notes, ignore lists and call notes are per server.
 - **Hard names.** Short or common names are misheard or said by accident (“Max”, “Will”, “Bob”). `names` take a
   nickname of two syllables or more, and names of five letters or more also match near misses. Never a word people say

@@ -10,7 +10,7 @@ import { api, ApiError, collaborates, type Bot } from "@/api";
 import { errorText, useBot, useCheck, useCreditsToday, useEvents, useMe, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CommunityCard } from "@/components/discord/community-card";
-import { UsageRing } from "@/components/discord/usage-ring";
+import { BotUsageTile } from "@/components/discord/usage-card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -22,7 +22,7 @@ import { statusLine } from "@/lib/status";
 import { ago } from "@/lib/time";
 import { picksHere } from "@/lib/errors";
 import { faceOf } from "@/lib/rail";
-import { botPool, poolUsage, whole } from "@/lib/usage";
+import { botsUsage } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 import { AddToDiscord, type Returned } from "../../bot/add/add-to-discord";
 import { useLive } from "../../bot/dashboard/use-live";
@@ -136,10 +136,12 @@ function Page({ bot }: { bot: Bot }) {
   const statusRef = useRef<HTMLParagraphElement>(null);
   const onFixed = useCallback(() => statusRef.current?.focus(), []);
   const uses = usesToday(bot, events);
-  // On its credits or out of them (lib/usage.ts): its ring, and a line in its status. Otherwise nothing new.
+  // AI-using bots share the pool status; every bot keeps its own use today.
   const me = useMe().data;
-  const usage = poolUsage(useCreditsToday(!!me?.credits).data, botPool(bot.id), Date.now(), locale);
-  const ringed = usage && usage.state !== "free" ? usage : null;
+  const today = useCreditsToday(!!me?.credits).data;
+  const usage = botsUsage(today, Date.now(), locale);
+  const usesAi = bot.status !== "draft" && today?.bots.some(row => row.bot === bot.id && row.usesAi);
+  const poolStatus = usage && usesAi && usage.state !== "free" ? usage : null;
   // Versions only matter from the second one. Share is its owner's: only they turn its link on, and an editor adds it
   // with the header's Add to Discord.
   const owner = !collaborates(bot);
@@ -165,15 +167,9 @@ function Page({ bot }: { bot: Bot }) {
       {/* 16px from the edges on a phone, as Discord's own screens. */}
       <main className="mx-auto flex w-full max-w-[860px] flex-col gap-4 px-4 pt-4 pb-16 sm:px-6 sm:pt-6">
         <div className="flex flex-wrap items-center gap-4">
-          {/* The ring is drawn around the picture's 64px, not beside it, so nothing moves when today's usage arrives. */}
+          {/* The bot keeps its picture and live status; the rail bolt owns the pool ring. */}
           <div className="relative size-16 flex-none">
-            {ringed ? (
-              <UsageRing usage={ringed} avatar={64} gap={2} thickness={3} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-                <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
-              </UsageRing>
-            ) : (
-              <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
-            )}
+            <BotPicture {...faceOf(bot)} className="size-16 text-[64px]" />
           </div>
           <div className="grid min-w-60 flex-1 gap-1">
             <h2 className="text-2xl font-bold text-dc-strong">{bot.name}</h2>
@@ -184,13 +180,13 @@ function Page({ bot }: { bot: Bot }) {
                 {status.text}
               </span>
               {status.changes ? <span className="rounded-full bg-brand/18 px-2 py-px text-xs font-semibold whitespace-nowrap text-dc-blurple-text">{status.changes}</span> : null}
-              {ringed?.state === "credits" ? (
+              {poolStatus?.state === "credits" ? (
                 <span className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap text-gold">
                   <Coins aria-hidden className="size-3.5" />
-                  {t("On your credits. {paid} used today.", { paid: whole(ringed.row.paidCredits, locale) })}
+                  {t("On your credits")}
                 </span>
-              ) : ringed?.state === "out" ? (
-                <span className="font-semibold whitespace-nowrap text-dc-red-soft">{t("Out of credits. Resets in {time}.", { time: ringed.resetsIn })}</span>
+              ) : poolStatus?.state === "out" ? (
+                <span className="font-semibold whitespace-nowrap text-dc-red-soft">{t("Out of credits. No AI replies.")}</span>
               ) : null}
               {bot.lastActivityAt ? <span className="whitespace-nowrap"><T source={"Last used"} /> {ago(bot.lastActivityAt, Date.now(), locale)}</span> : null}
             </p>
@@ -224,14 +220,15 @@ function Page({ bot }: { bot: Bot }) {
         />
         <CommunityCard bot={bot} />
         {/* Once it's been used, as "Last used" says: never because of what it ignored. */}
-        {bot.lastActivityAt ? (
-          <div className="grid gap-3 md:grid-cols-3">
+        {bot.lastActivityAt || today?.botsPool ? (
+          <div className="grid gap-3 md:grid-cols-2">
             <div className="grid gap-0.5 rounded-xl border bg-card px-4 py-3">
               <span className="text-xs text-muted-foreground"><T source={"Last 24 hours"} /></span>
               <b className="text-lg font-bold text-dc-strong">
                 {uses} {uses === 1 ? translateMessage("use") : translateMessage("uses")}
               </b>
             </div>
+            {today ? <BotUsageTile bot={bot} today={today} /> : null}
           </div>
         ) : null}
         <Tabs value={shown} onValueChange={(value) => press(value as Section)} className="gap-4">

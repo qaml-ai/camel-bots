@@ -78,7 +78,7 @@ test("paid on, camelRun gets the markup, no daily limit and bucket limits; with 
   const calls = camelRun.calls.length;
   await creditsOf().configure();
   const put = camelRun.calls.slice(calls).find(call => call.method === "PUT" && call.path === "/v1/end-user-settings")!;
-  assert.deepEqual(Object.keys(put.body).sort(), ["allowances", "enabled"]);
+  assert.deepEqual(Object.keys(put.body).sort(), ["allowances", "enabled", "sharedAllowances"]);
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [0, 5_000_000, {}]);
   await credits.configure();
   assert.deepEqual([settings.markupBps, settings.dailyLimit, settings.bucketLimits], [7_500, null, { "*": 0, builder: 1_000_000_000_000, "bot:*": 1_000_000_000_000, "decide:*": 0 }]);

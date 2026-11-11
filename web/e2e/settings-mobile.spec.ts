@@ -100,7 +100,7 @@ test("phone: Settings and every section fit at 390px without horizontal scroll",
   for (const name of ["My account", "Credits and usage", "Notifications", "Language"]) {
     await list(page).getByRole("link", { name: new RegExp(`^${name}`) }).tap();
     await expect(title(page, name)).toBeVisible();
-    if (name === "Credits and usage") await expect(settings(page).getByRole("button", { name: "Buy credits" })).toBeVisible();
+    if (name === "Credits and usage") await expect(settings(page).getByRole("button", { name: "Buy credits" }).first()).toBeVisible();
     await noSideScroll(page);
     await settings(page).getByRole("button", { name: "Back to settings", exact: true }).tap();
     await expect(title(page, "Settings")).toBeVisible();

@@ -17,7 +17,7 @@ function setup(botCount = 1) {
   const usages: Array<{ owner: string; from: number; to: number; step: string }> = [];
   const bots = Array.from({ length: botCount }, (_, i) => ({ bot: `b${i}`, name: `Bot ${i}` }));
   const db = { query: async (sql: string) => {
-    assert.ok(sql.includes("from app_bots"), "today only needs the owned bots query");
+    assert.ok(sql.includes("from app_bots") || sql.includes("bot_ai_spend"));
     return { rows: bots };
   } } as unknown as CreditLedger["db"];
   const credits = {
@@ -25,7 +25,7 @@ function setup(botCount = 1) {
       gets.push({ owner, buckets });
       if (failGet) throw new Error("wallet unavailable");
       return { balance, today: { day: new Date(clock).toISOString().slice(0, 10), buckets: buckets.map(bucket => ({
-        bucket, allowance: 1_000_000, allowanceLeft: bucket === "builder" ? 300_000 : 0, paidSpent: bucket === "builder" ? 0 : 420_000,
+        bucket, allowance: 1_000_000, allowanceSpent: 1_000_000, allowanceLeft: bucket === "builder" ? 300_000 : 0, paidSpent: bucket === "builder" ? 0 : 420_000,
       })) } };
     },
     camelRun: { endUserUsage: async (owner: string, range: { from: number; to: number; step: string }) => {
@@ -48,9 +48,10 @@ test("today's pools exclude decisions, but the paid pace counts every bucket", a
       { pool: "builder", freeCredits: 175, usedCredits: 122.5, leftCredits: 52.5, paidCredits: 0 },
       { pool: "bot:b0", freeCredits: 175, usedCredits: 175, leftCredits: 0, paidCredits: 42 },
     ],
+    botsPool: null, bots: [{ bot: "b0", freeCredits: 175, paidCredits: 42, usesAi: true }], botsForecast: null,
     pace: 52, forecast: { fraction: 120 / (52 * 5.5), lastsUntilReset: false, runsOutAt: new Date(NOW + 120 / 52 * HOUR).toISOString() }, low: true,
   });
-  assert.deepEqual(gets, [{ owner: "ana", buckets: ["builder", "bot:b0", decideBucket("b0")] }]);
+  assert.deepEqual(gets, [{ owner: "ana", buckets: ["builder", "bot:b0"] }]);
   assert.deepEqual(usages, [{ owner: "ana", from: Date.parse("2026-11-04T16:00:00Z"), to: NOW, step: "hour" }]);
 });
 
@@ -96,18 +97,20 @@ test("the cache stops at midnight; the paid window starts there with at least te
   assert.equal(early.pace, 130 / (1 / 6));
 });
 
-test("today uses the ledger's 50-bucket slice and drops the oldest cached owner above 5,000", async () => {
-  const { ledger, gets } = setup(30);
+test("today includes every bot in batches of 50 and drops the oldest cached owner above 5,000", async () => {
+  const { ledger, gets } = setup(60);
   const view = await ledger.today("first", NOW);
   assert.equal(gets[0].buckets.length, 50);
-  assert.equal(view.pools.length, 26);
-  assert.equal(view.pools.at(-1)!.pool, "bot:b24");
+  assert.equal(gets[1].buckets.length, 11);
+  assert.equal(view.bots.length, 60);
+  assert.equal(view.pools.length, 61);
+  assert.equal(view.pools.at(-1)!.pool, "bot:b59");
   for (let i = 0; i < 5_000; i++) await ledger.today(`other${i}`, NOW);
   const count = gets.length;
   await ledger.today("other0", NOW);
   assert.equal(gets.length, count, "the second-oldest entry is still cached");
   await ledger.today("first", NOW);
-  assert.equal(gets.length, count + 1);
+  assert.equal(gets.length, count + 2);
 });
 
 test("a failed wallet read or a stale UTC day leaves today's snapshot unread", async () => {
@@ -115,14 +118,14 @@ test("a failed wallet read or a stale UTC day leaves today's snapshot unread", a
     const fake = setup();
     fake.fail(wallet, usage);
     const view = await fake.ledger.today("ana", NOW);
-    assert.deepEqual(view, { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: null, pools: [], pace: null, forecast: null, low: false });
+    assert.deepEqual(view, { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: null, pools: [], botsPool: null, bots: [], botsForecast: null, pace: null, forecast: null, low: false });
     assert.equal(await fake.ledger.today("ana", NOW + 1_000), view, "failed reads are cached too");
     fake.fail(false, false);
     assert.equal((await fake.ledger.today("ana", NOW + 30_000)).balance, 120);
   }
   const fake = setup();
   fake.clock(NOW - 86_400_000);
-  assert.deepEqual(await fake.ledger.today("ana", NOW), { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: null, pools: [], pace: null, forecast: null, low: false }, "yesterday's pools are never today's free AI");
+  assert.deepEqual(await fake.ledger.today("ana", NOW), { day: "2026-11-04", resetsAt: "2026-11-05T00:00:00.000Z", balance: null, pools: [], botsPool: null, bots: [], botsForecast: null, pace: null, forecast: null, low: false }, "yesterday's pools are never today's free AI");
 });
 
 test("a failed usage read keeps the wallet and pools, without a forecast or low warning", async () => {
@@ -203,4 +206,20 @@ test("the latest grant read uses camelRun's ledger, restricted to the newest gra
   assert.equal(await ledger.latestGrantAt("ana"), NOW);
   unreadable = true;
   await assert.rejects(ledger.latestGrantAt("ana"), /ledger unavailable/);
+});
+
+test("the shared snapshot is counted once; bot spend is its own, the recent-AI flag is per bot, and free AI precedes credits in the forecast", async () => {
+  const db = { query: async (sql: string) => ({ rows: sql.includes("bot_ai_spend") ? [{ bot: "a" }] : [{ bot: "a", name: "A" }, { bot: "b", name: "B" }] }) } as unknown as CreditLedger["db"];
+  const pool = { key: "bot:*", allowance: 250_000, allowanceSpent: 100_000, held: 50_000, allowanceLeft: 100_000 };
+  const credits = {
+    get: async () => ({ balance: 350_000, available: 350_000, today: { day: new Date(NOW).toISOString().slice(0,10), pools: [pool], buckets: [
+      { bucket: "builder", allowance: 1_000_000, allowanceSpent: 0, paidSpent: 0, allowanceLeft: 1_000_000 },
+      ...["a", "b"].map(bot => ({ bucket: `bot:${bot}`, allowance: pool.allowance, allowanceLeft: pool.allowanceLeft, allowanceSpent: 50_000, paidSpent: bot === "a" ? 10_000 : 0, pool })),
+    ] } }),
+    camelRun: { endUserUsage: async () => ({ rows: [{ bucket: "bot:a", raw: 250_000, paid: 0 }, { bucket: "decide:a", raw: 9_000_000, paid: 0 }] }) },
+  } as unknown as EndUserCredits;
+  const today = await new CreditLedger({ db, credits }).today("owner", NOW);
+  assert.deepEqual(today.botsPool, { freeCredits: 43.75, usedCredits: 17.5, leftCredits: 17.5, heldCredits: 8.75 });
+  assert.deepEqual(today.bots, [{ bot: "a", freeCredits: 8.75, paidCredits: 1, usesAi: true }, { bot: "b", freeCredits: 8.75, paidCredits: 0, usesAi: false }]);
+  assert.deepEqual(today.botsForecast, { poolRunsOutAt: new Date(NOW + HOUR).toISOString(), repliesStopAt: new Date(NOW + 3 * HOUR).toISOString(), lastsUntilReset: false });
 });

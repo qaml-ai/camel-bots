@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { creditsForecast } from "../src/shared/credits-forecast.ts";
+import { creditsForecast, botsForecast } from "../src/shared/credits-forecast.ts";
 
 const now = Date.parse("2026-11-04T18:00:00Z");
 const reset = Date.parse("2026-11-05T00:00:00Z");
@@ -33,4 +33,22 @@ test("a balance short of the need has its share and estimated run-out time", () 
   assert.deepEqual(creditsForecast(120, 52, reset, now), {
     fraction: 120 / 312, lastsUntilReset: false, runsOutAt: new Date(now + 120 / 52 * HOUR).toISOString(),
   });
+});
+
+
+test("bots use the free pool before credits, while other paid work also drains the wallet", () => {
+  assert.deepEqual(botsForecast(10, 60, 10, 0, reset, now), {
+    poolRunsOutAt: new Date(now + HOUR).toISOString(), repliesStopAt: null, lastsUntilReset: true,
+  });
+  assert.deepEqual(botsForecast(10, 60, 10, 10, reset, now), {
+    poolRunsOutAt: new Date(now + HOUR).toISOString(), repliesStopAt: new Date(now + 3.5 * HOUR).toISOString(), lastsUntilReset: false,
+  });
+  assert.deepEqual(botsForecast(10, 0, 10, 0, reset, now), {
+    poolRunsOutAt: new Date(now + HOUR).toISOString(), repliesStopAt: new Date(now + HOUR).toISOString(), lastsUntilReset: false,
+  });
+});
+
+test("bots that use no AI keep their free pool; used-up pool and wallet are out now", () => {
+  assert.deepEqual(botsForecast(45, 0, 0, 100, reset, now), { poolRunsOutAt: null, repliesStopAt: null, lastsUntilReset: true });
+  assert.deepEqual(botsForecast(0, 0, 0, 0, reset, now), { poolRunsOutAt: new Date(now).toISOString(), repliesStopAt: new Date(now).toISOString(), lastsUntilReset: false });
 });

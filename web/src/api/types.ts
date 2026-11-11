@@ -1495,7 +1495,7 @@ export type CreditResource = NonNullable<CreditLedger["spend"]>["rows"][number][
 export type CreditHistoryKind = CreditLedger["history"]["rows"][number]["kind"];
 
 /**
- * GET /api/credits/today (the server's S.CreditsToday): today's free AI for camel-builder and each bot, the shared
+ * GET /api/credits/today (the server's S.CreditsToday): today's free AI for camel-builder and the bots pool, the shared
  * balance, the pace it's being spent at and whether it lasts until the reset. The rail, the account menu, the chat's
  * bars and a bot's page read it. `balance` null: the wallet couldn't be read. A pool with no row: not known.
  */
@@ -1504,6 +1504,9 @@ export const creditsTodaySchema = z.object({
   resetsAt: z.string(),
   balance: z.number().int().nullable(),
   pools: z.array(z.object({ pool: z.string(), freeCredits: z.number(), leftCredits: z.number(), usedCredits: z.number(), paidCredits: z.number() })),
+  botsPool: z.object({ freeCredits: z.number(), usedCredits: z.number(), leftCredits: z.number(), heldCredits: z.number() }).nullable().default(null),
+  bots: z.array(z.object({ bot: z.string(), freeCredits: z.number(), paidCredits: z.number(), usesAi: z.boolean() })).default([]),
+  botsForecast: z.object({ poolRunsOutAt: z.string().nullable(), repliesStopAt: z.string().nullable(), lastsUntilReset: z.boolean() }).nullable().default(null),
   pace: z.number().nullable(),
   forecast: z.object({ fraction: z.number(), lastsUntilReset: z.boolean(), runsOutAt: z.string().nullable() }).nullable(),
   low: z.boolean(),

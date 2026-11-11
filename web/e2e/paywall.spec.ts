@@ -47,7 +47,7 @@ test("a refused send opens it once; after that the failed message offers it", as
 test("the low bar at 85% dismisses for the day; the out bar at 100% stays", async ({ page }) => {
   await open(page, "&mockBudget=0.85");
   await mochi(page);
-  const low = page.getByRole("status").filter({ hasText: "About 1 message of today's free AI left." });
+  const low = page.getByRole("status").filter({ hasText: /About \d+ messages? of today's free AI left\./ });
   await expect(low).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
   await low.getByRole("button", { name: "Dismiss" }).click();
@@ -107,7 +107,7 @@ test("credits running low: a bar with Buy credits, a DM for next time, and × fo
 test("camel-builder's free AI nearly used, with credits held: it says the credits take over", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&mockCredits=1590&mockUsage=nearly");
   await mochi(page);
-  const bar = page.getByRole("status").filter({ hasText: "10 of camel-builder's free AI left today. Then it uses your credits." });
+  const bar = page.getByRole("status").filter({ hasText: "12 of camel-builder's free AI left today. Then it uses your credits." });
   await expect(bar).toBeVisible();
   await expect(bar.getByRole("button", { name: "Buy credits" })).toHaveCount(0);
   await bar.getByRole("button", { name: "Dismiss" }).click();
