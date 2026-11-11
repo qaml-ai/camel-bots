@@ -561,9 +561,9 @@ export class Auth {
   }
 
   /** What happened with an announcement above `user`'s chat (POST /api/me/announcement): kept the first time only. */
-  async announcement(user: string, announcement: Announcement, action: AnnouncementAction): Promise<void> {
-    if (announcement === CREATOR_ANNOUNCEMENT && !this.config.creators?.covered(user)) return;
-    await recordAnnouncement(this.config.db, user, announcement, action);
+  async announcement(user: string, announcement: Announcement, action: AnnouncementAction): Promise<boolean> {
+    if (announcement === CREATOR_ANNOUNCEMENT && !this.config.creators?.covered(user)) return false;
+    return recordAnnouncement(this.config.db, user, announcement, action);
   }
 
   /** What happened in the signed-in person's paywall, with the kind of browser. */

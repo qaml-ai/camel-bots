@@ -70,7 +70,7 @@ export const meSchema = z
      */
     communityCard: z.object({ botId: z.string(), bucket: z.enum(COMMUNITY_BUCKETS) }).nullable().optional().catch(null),
     /**
-     * The announcements above the chat's message box they get now (lib/announcement.ts), first first. Ids this page
+     * The announcements in the chat they get now (lib/announcement.ts), first first. Ids this page
      * doesn't know (a later node's) are left out; a node from before them sends none.
      */
     announcements: z.array(z.string()).optional().catch([]),

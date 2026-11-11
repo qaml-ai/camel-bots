@@ -404,7 +404,7 @@ test("creator announcements are first, only for eligible people without a row, a
   const two = await person({ days: 2, live: true }); assert.equal((await announcements(db, two)).includes(CREATOR_ANNOUNCEMENT), false);
   await f.apply(); assert.equal((await announcements(db, f.user)).includes(CREATOR_ANNOUNCEMENT), false);
   await f.service.decline(f.user, { author: "Miguel" }); assert.equal((await announcements(db, f.user)).includes(CREATOR_ANNOUNCEMENT), false);
-  const facts = { liveBot: true, voiceBot: false, creatorOffer: true, closed: [] };
+  const facts = { liveBot: true, voiceBot: false, ownPage: false, webBefore: false, shown: [], creatorOffer: true, closed: [] };
   assert.equal(announcementsFor(facts, Date.parse("2027-03-01T00:00:00Z")).includes(CREATOR_ANNOUNCEMENT), false);
 });
 

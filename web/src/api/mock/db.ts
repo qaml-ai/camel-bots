@@ -7,7 +7,7 @@ import { mockMadeWith } from "./made-with";
 import { usesInLastDay } from "@/lib/activity";
 import { DEFAULT_VOICE } from "@shared/voices";
 import { MAX_APPS } from "@/lib/app-setup";
-import { CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
+import { CREATOR_ANNOUNCEMENT, DASHBOARDS_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT, type Announcement } from "@shared/announcements";
 
 /** The mock server's state, kept in sessionStorage so reloads (and the fake Discord redirect) keep it. */
 
@@ -117,9 +117,9 @@ export interface MockState {
    */
   community?: { bucket: "shown" | "holdout"; botId: string | null; closed?: "joined" | "dismissed"; actions: string[] };
   /**
-   * An announcement above the chat's message box (`?mockAnnouncement=voice`): the server says this account gets it (it
+   * An announcement in the chat (`?mockAnnouncement=voice|invite|dashboards`): the server says this account gets it (it
    * stands for having a live bot and none that uses voice), until Try it or × closes it, or it ends. `actions`: what the
-   * page told the server, every time (the server keeps each once).
+   * page told the server. A window leaves the audience as soon as shown is in actions.
    */
   announcement?: { id: Announcement; closed?: "tried" | "dismissed"; actions: string[] };
   /**
@@ -669,6 +669,11 @@ export function load(): MockState {
     state.announcement = { id: VOICE_ANNOUNCEMENT, actions: [] };
     save(state);
   }
+  // The seeded chat shows penny, whose dashboard has only the generated Settings page and its start card.
+  if (params.get("mockAnnouncement") === "dashboards" && state.announcement?.id !== DASHBOARDS_ANNOUNCEMENT) {
+    state.announcement = { id: DASHBOARDS_ANNOUNCEMENT, actions: [] };
+    save(state);
+  }
   // `?mockAnnouncement=invite`: the invite announcement, for an account with a live bot.
   if (params.get("mockAnnouncement") === "invite") {
     state.announcement = { id: INVITE_ANNOUNCEMENT, actions: [] };
@@ -709,6 +714,15 @@ export function load(): MockState {
 
 function loadState(params: URLSearchParams): MockState {
   const scenario = params.get("mock");
+  // Keep the window's once-shown rule on an ordinary reload, including the original seeded URL.
+  if (params.get("mockAnnouncement") === "dashboards") {
+    try {
+      const stored = JSON.parse(window.sessionStorage.getItem(KEY) ?? "null") as MockState | null;
+      if (stored?.announcement?.id === DASHBOARDS_ANNOUNCEMENT) return stored;
+    } catch {
+      // Storage is off or corrupt: seed below.
+    }
+  }
   if (scenario) {
     const state = seedState(scenario);
     // `?mockTeam`: a reply from the camel team to a report, waiting in the chat; `?mockTeam=help`, to a help request.

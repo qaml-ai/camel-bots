@@ -1,3 +1,4 @@
+import { announcementRunning } from "@shared/announcements";
 import { FREE_TIER } from "@shared/free-tier";
 import { configValueProblem, configValuesTooLarge, isPickerField, isServerField, layerValueProblem, pickedIds, resolveConfigLayers, type ConfigOverrides, type ConfigPatch, type ConfigSchema, type BotConfigView } from "@shared/bot-config";
 import { mockSharing } from "./sharing";
@@ -541,10 +542,13 @@ export const mockApi: Api = {
   },
   async announcement(id, action) {
     await latency();
-    if (state.announcement?.id !== id) return;
+    if (state.announcement?.id !== id || state.announcement.closed || !announcementRunning(id, Date.now())
+      || state.announcement.actions.includes(action)) return { recorded: false };
+    if (action !== "shown" && !state.announcement.actions.includes("shown")) state.announcement.actions.push("shown");
     state.announcement.actions.push(action);
     if (!state.announcement.closed && action !== "shown") state.announcement.closed = action;
     save(state);
+    return { recorded: true };
   },
   async booted() {
     await latency();

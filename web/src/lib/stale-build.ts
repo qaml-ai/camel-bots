@@ -49,15 +49,41 @@ export function reloadForNewBuild(storage: Pick<Storage, "getItem" | "setItem"> 
   return true;
 }
 
+// Vite dispatches preloadError before an import rejects. Some browsers omit the failing chunk's URL.
+let optionalLoads = 0;
+const optionalFailures = new WeakSet<object>();
+export async function optionalImport<T>(load: () => Promise<T>): Promise<T> {
+  optionalLoads++;
+  try {
+    return await load();
+  } catch (error) {
+    if (error && typeof error === "object") optionalFailures.add(error);
+    throw error;
+  } finally {
+    optionalLoads--;
+  }
+}
+
 /** Vite's event for a code file that didn't load: reload instead of failing the page. */
 export function reloadOnStaleBuild() {
   window.addEventListener("vite:preloadError", (event) => {
+    // This window is optional. Its gate declines on failure and preserves the chat and its draft.
+    const error = (event as Event & { payload?: unknown }).payload;
+    const message = error instanceof Error ? error.message : String(error ?? "");
+    const url = message.match(/(?:https?:\/\/|\/)[^\s"'<>]+\.(?:m?js|css)(?:[?#][^\s"'<>]*)?/i)?.[0];
+    if (url && /\/dashboards-window[-.]/.test(url)) return;
     let storage: Storage | null = null;
     try {
       storage = window.sessionStorage;
     } catch {
       // Storage off.
     }
-    if (reloadForNewBuild(storage, loadAfresh)) event.preventDefault();
+    if (!url && optionalLoads) {
+      // Without a URL, let the importing gate identify its rejection first.
+      globalThis.setTimeout(() => {
+        if (error && typeof error === "object" && optionalFailures.has(error)) return;
+        reloadForNewBuild(storage, loadAfresh);
+      }, 0);
+    } else if (reloadForNewBuild(storage, loadAfresh)) event.preventDefault();
   });
 }
