@@ -1662,7 +1662,8 @@ test("picker access follows the method, including Button windows and row templat
     assert.equal(found.code, "picker_access");
     assert.equal(found.part, "Field");
     assert.match(found.message, /access: "guildAdmin"/);
-    assert.match(found.message, /type="text"/);
+    // The way out for members says the method checks what came back: a text Field is never checked by the server.
+    assert.match(found.message, /check in the method that what came back belongs to call\.guild\.id/);
     // Page access does not grant rights to a public method.
     assert.equal(problem(source.replace('title="Test"', 'title="Test" access="owner"'), { methods: { save: { access: "member" } } }).code, "picker_access");
     for (const access of ["owner", "guildAdmin", undefined] as const) compiled(source, { methods: { save: { access } } });

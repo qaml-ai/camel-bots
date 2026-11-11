@@ -1036,7 +1036,7 @@ class Compiler {
     if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given, node, rows);
     if (name === "Field") this.checkField(node, at, given);
     if (name === "Field" && method && this.context.methods?.[method]?.access === "member" && PICKER_TYPES.includes(String(this.literalProp(node, "type")))) {
-      this.fail(opening, "picker_access", `A picker lists the server, so bot.method("${method}") cannot have access "member". Give the method { access: "guildAdmin" }, or ask with <Field name="id" label="Discord id" type="text" />.`);
+      this.fail(opening, "picker_access", `A picker lists the server's channels, roles or people, so it is only for admins, and bot.method("${method}") has access "member". Give the method { access: "guildAdmin" }. For members, ask with a select whose choices you write out, or a text Field, and check in the method that what came back belongs to call.guild.id before using it.`);
     }
     if (given.has("unit") && UNIT_FORMATS.includes(this.literalProp(node, "format") ?? null)) {
       this.fail(at.get("unit")!, "unit_format", 'unit goes with a number. Leave format out, or write format="number" unit="coins".');
