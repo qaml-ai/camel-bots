@@ -105,7 +105,7 @@ function wordProblems(words: string): string[] {
   if (words.trim().split(/(?<=[.?!])\s+/).some(sentence => !/[\p{L}\p{N}]/u.test(sentence))) problems.push("an empty sentence");
   return problems;
 }
-const answerText = (run: Run) => (run.outcome.result as { text?: string } | null | undefined)?.text ?? "";
+const answerText = (run: Run) => (run.outcome.result as { done?: string } | null | undefined)?.done ?? "";
 
 type Act<T> = (rig: TemplateRig, seeded: T) => Promise<Run | Run[]>;
 interface Twin<T> { start?: () => Promise<TemplateRig>; seed: (rig: TemplateRig) => Promise<T>; card: Act<T>; page: Act<T>; except?: ReadonlyArray<keyof Effects> }
@@ -620,7 +620,7 @@ test("Allow appeals on the page undoes Stop their appeals: a later appeal is tak
 
     const allowed = await method(rig, "allow_appeals", { member: IDS.cy });
     ok(allowed);
-    assert.deepEqual(allowed.outcome.result, { text: "They can appeal again." });
+    assert.deepEqual(allowed.outcome.result, { done: "They can appeal again." });
     assert.equal(noAppeals(rig, IDS.cy), 0);
     const [kept] = rig.query("select kind, status, by_id, by_name, user_name from moderation_cases where guild_id = ? and user_id = ? order by case_id desc limit 1", GUILD, IDS.cy);
     assert.deepEqual(kept, { kind: "allowappeals", status: "right", by_id: IDS.ada, by_name: "Ada", user_name: "Cy" });

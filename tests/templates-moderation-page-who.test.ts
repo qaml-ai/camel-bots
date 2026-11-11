@@ -220,19 +220,19 @@ test("the bot's owner, who owns the server: reads every part of the page with ev
     assert.equal(answered(await as("data", "person", { member: w.lee.id })).can_allow, true);
     assert.equal(answered(await as("data", "case", { case: w.kimBan })).can_undo, true);
 
-    assert.deepEqual(answered(await as("method", "answer", { case: w.removal, answer: "right" })), { text: "Thanks. The bot will keep doing this." });
+    assert.deepEqual(answered(await as("method", "answer", { case: w.removal, answer: "right" })), { done: "Thanks. The bot will keep doing this." });
     const unbanned = await as("method", "undo", { case: w.kimBan });
-    assert.deepEqual(answered(unbanned), { text: "Undone. They're unbanned." });
+    assert.deepEqual(answered(unbanned), { done: "Undone. They're unbanned." });
     assert.deepEqual(calls(unbanned, "unban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.kim.id]]);
-    assert.deepEqual(answered(await as("method", "unstrike", { case: w.leeWarn })), { text: "Done." });
+    assert.deepEqual(answered(await as("method", "unstrike", { case: w.leeWarn })), { done: "Done." });
     const banned = await as("method", "act", { member: w.ivy.id, what: "ban" });
-    assert.deepEqual(answered(banned), { text: "Done." });
+    assert.deepEqual(answered(banned), { done: "Done." });
     assert.deepEqual(calls(banned, "ban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.ivy.id]]);
     const accepted = await as("method", "appeal", { case: w.joBan, answer: "accept" });
-    assert.deepEqual(answered(accepted), { text: "Accepted. They'll see it when they press Check my appeal." });
+    assert.deepEqual(answered(accepted), { done: "Accepted. They'll see it when they press Check my appeal." });
     assert.deepEqual(calls(accepted, "unban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.jo.id]]);
-    assert.deepEqual(answered(await as("method", "allow_appeals", { member: w.lee.id })), { text: "They can appeal again." });
-    assert.deepEqual(answered(await as("method", "raid", { raid: String(w.raidId), what: "ban" })), { text: "Done." });
+    assert.deepEqual(answered(await as("method", "allow_appeals", { member: w.lee.id })), { done: "They can appeal again." });
+    assert.deepEqual(answered(await as("method", "raid", { raid: String(w.raidId), what: "ban" })), { done: "Done." });
 
     assert.deepEqual([w.removal, w.kimBan, w.joBan].map(id => statusOf(rig, id)), ["right", "undone", "accepted"]);
     assert.deepEqual(rig.query("select cleared from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, w.leeWarn), [{ cleared: 1 }]);
@@ -284,9 +284,9 @@ test("Manage Server without Ban Members (Bo): told they need Ban Members to ban,
     assert.equal(stateOf(rig), before, "nothing was kept");
     assert.deepEqual(jobs(rig, "raidban"), []);
 
-    assert.deepEqual(answered(await as("method", "answer", { case: w.removal, answer: "right" })), { text: "Thanks. The bot will keep doing this." });
+    assert.deepEqual(answered(await as("method", "answer", { case: w.removal, answer: "right" })), { done: "Thanks. The bot will keep doing this." });
     assert.equal(statusOf(rig, w.removal), "right");
-    assert.deepEqual(answered(await as("method", "act", { member: w.hal.id, what: "note", note: "watch the links" })), { text: "Note added." });
+    assert.deepEqual(answered(await as("method", "act", { member: w.hal.id, what: "note", note: "watch the links" })), { done: "Note added." });
     assert.deepEqual(rig.query("select by_id, reason from moderation_cases where guild_id = ? and user_id = ? and kind = 'note'", GUILD_A, w.hal.id), [{ by_id: IDS.bo, reason: "watch the links" }]);
   } finally { rig.close(); }
 });
@@ -468,7 +468,7 @@ test("from the second server, every method given the first server's ids is refus
   assert.equal(stateOf(rig), before, "server A's rows are as they were");
 
   const noted = await flo("method", "act", { member: w.hal.id, what: "note", note: "seen in server B" });
-  assert.deepEqual(answered(noted), { text: "Note added." });
+  assert.deepEqual(answered(noted), { done: "Note added." });
   assert.deepEqual(touches(noted, marks), []);
   assert.deepEqual(rig.query("select guild_id, by_id from moderation_cases where user_id = ? and kind = 'note'", w.hal.id), [{ guild_id: GUILD_B, by_id: PAGE_PEOPLE.otherServer.user.id }]);
   assert.equal(stateOf(rig), before, "the note is B's");

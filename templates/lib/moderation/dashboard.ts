@@ -269,11 +269,11 @@ function appealLines(c: Case, name: string, appeal: Appeal, now: number) {
   return { accept_line: acceptLine(c, name, appeal.gone, now), keep_line: PAGE.keepLine(name, appeal.gone) };
 }
 
-/** Pass through only words that work away from Discord. */
+/** Pass through only words that work away from Discord: a no is refused in them, a yes answers them as `done`. */
 function pageWords(who: PageCaller, fn: string, result: Result, permission = "Ban Members") {
-  const text = resultWords(fn, result, permission);
-  if (!result.ok) who.refuse(text);
-  return { text };
+  const words = resultWords(fn, result, permission);
+  if (!result.ok) who.refuse(words);
+  return { done: words };
 }
 
 async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
@@ -644,7 +644,7 @@ const caseRow = object({
 }, ["id", "case_id"]);
 const personFlags = fields(boolean, "can_warn can_timeout can_kick can_ban can_allow");
 const caseFlags = fields(boolean, "has_message can_right can_undo can_answer can_accept can_stop");
-const method = (input: JsonSchema, run: typeof answer) => ({ needs, input, output: object({ text: string }), run });
+const method = (input: JsonSchema, run: typeof answer) => ({ needs, input, output: object({ done: string }), run });
 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
   data: {

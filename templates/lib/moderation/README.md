@@ -97,7 +97,7 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   but false when accepting would unban and the viewer lacks Ban Members.
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
-Done answers `{ text }`:
+Done answers `{ done }`, the words to show after the press:
 
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff. The card's Right
   call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
