@@ -148,7 +148,7 @@ test("public texts normalize Unicode and whitespace without treating markup or a
 test("text cleanup creates its segmenter on first use and reuses it", async () => {
   const OriginalSegmenter = Intl.Segmenter;
   let created = 0;
-  Intl.Segmenter = class extends OriginalSegmenter {
+  (Intl as { Segmenter: unknown }).Segmenter = class extends OriginalSegmenter {
     constructor(...args: ConstructorParameters<typeof Intl.Segmenter>) {
       super(...args);
       created++;
@@ -162,7 +162,7 @@ test("text cleanup creates its segmenter on first use and reuses it", async () =
     assert.equal(clean("plain text"), "plain text");
     assert.equal(created, 1);
   } finally {
-    Intl.Segmenter = OriginalSegmenter;
+    (Intl as { Segmenter: unknown }).Segmenter = OriginalSegmenter;
   }
 });
 
