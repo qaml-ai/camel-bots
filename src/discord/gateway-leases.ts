@@ -17,8 +17,9 @@
  *
  * A unit this node runs that isn't in `hold` or `give` is lost (another session took it: this node's heartbeat lapsed),
  * and its caller closes it without saving a session. A drain `leave`s first, so the others stop preferring it, hands
- * every connection off, then `releaseAll`. A crashed node's units are taken once its heartbeat expires (30 s), and those
- * identify afresh: what was sent meanwhile on them is lost, as it was with one gateway node.
+ * every connection off, then `releaseAll`; a plan after the leave holds what the node still holds and takes nothing. A
+ * crashed node's units are taken once its heartbeat expires (30 s), and those identify afresh: what was sent meanwhile
+ * on them is lost, as it was with one gateway node.
  */
 
 import { createHash } from "node:crypto";
@@ -90,8 +91,17 @@ export class GatewayLeases {
     const { db, node } = this.#options;
     const hold = new Set<string>();
     const give = new Set<string>();
-    if (this.#left) return { hold, give };
     const session = this.#options.session();
+    if (this.#left) {
+      // Left (a drain): it runs what it holds until the drain hands each unit off, and takes and gives nothing. Leaving
+      // them out of `hold` would say they were lost, which its caller closes for good with nothing saved: until
+      // 2026-11-11 a reconcile that planned just after the leave did that to every own app of the draining node.
+      const { rows } = await db.query<{ unit: string }>(
+        `select l.unit from gateway_leases l where starts_with(l.unit, $1) and l.session = $2 and ${LIVE}`, [prefix, session]);
+      const wanted = new Set(units);
+      for (const { unit } of rows) if (wanted.has(unit)) hold.add(unit);
+      return { hold, give };
+    }
     // Under the session it has now: a node that fenced rejoins under its new one.
     await db.query(`insert into gateway_members (node, session) values ($1, $2)
       on conflict (node) do update set session = excluded.session`, [node, session]);
