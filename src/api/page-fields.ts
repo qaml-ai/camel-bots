@@ -11,12 +11,21 @@ export interface PagePickerField {
   /** duration only: the Field's limits in whole milliseconds. */
   min?: number;
   maxMs?: number;
+  /**
+   * false: the method takes this field (it is in the version's trees), but none of the Forms or Buttons this caller can
+   * see offers it (`offeredFields`), so it takes nothing from them.
+   */
+  offered?: false;
 }
 const literal = (prop?: PageProp) => prop && "lit" in prop ? prop.lit : undefined;
 const strings = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : undefined;
 export const serverPicker = (field: PagePickerField) => ["channel", "role", "member"].includes(field.type);
 
-/** Read the full build. A hidden page or window still declares what a method accepts. */
+/**
+ * A method's checked fields in `trees`, each merged across the Forms and Buttons for it: what any of them would take.
+ * Read the full build to know which arguments are checked (a hidden page or window still declares them), and the
+ * caller's pruned pages for what they may send (`offeredFields`).
+ */
 export function pagePickerFields(trees: readonly PageTree[], method: string): PagePickerField[] {
   const fields = new Map<string, PagePickerField>();
   const visit = (node: PageNode, action?: string) => {
@@ -40,6 +49,11 @@ export function pagePickerFields(trees: readonly PageTree[], method: string): Pa
         field.max = Math.max(before.max, field.max);
         if (field.type === "channel") field.channelTypes = before.channelTypes && field.channelTypes ? [...new Set([...before.channelTypes, ...field.channelTypes])] : undefined;
         if (field.type === "select") field.choices = [...new Set([...(before.choices ?? []), ...(field.choices ?? [])])];
+        // The widest range: a bound only when every form has one.
+        if (field.type === "duration") {
+          if (before.min === undefined || field.min === undefined) delete field.min; else field.min = Math.min(before.min, field.min);
+          if (before.maxMs === undefined || field.maxMs === undefined) delete field.maxMs; else field.maxMs = Math.max(before.maxMs, field.maxMs);
+        }
       }
       fields.set(name, field);
     }
@@ -48,6 +62,16 @@ export function pagePickerFields(trees: readonly PageTree[], method: string): Pa
   };
   for (const tree of trees) visit(tree.root);
   return [...fields.values()];
+}
+
+/**
+ * A call's checked fields as this caller may fill them: which arguments are checked comes from the version's full trees
+ * (`all`), what each takes only from the Forms and Buttons on the caller's own pages (`visible`, pruned for their rights),
+ * so a choice, a channel kind or a range only an admin's form offers is not a member's to send.
+ */
+export function offeredFields(all: readonly PageTree[], visible: readonly PageTree[], method: string): PagePickerField[] {
+  const offered = new Map(pagePickerFields(visible, method).map(field => [field.name, field]));
+  return pagePickerFields(all, method).map(field => offered.get(field.name) ?? { ...field, offered: false });
 }
 
 export interface PagePickerTargets {
@@ -59,6 +83,8 @@ const realDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
 export function pagePickerProblem(field: PagePickerField, value: unknown, targets: PagePickerTargets = {}): string | null {
+  if (field.offered === false) return field.type === "duration" ? "Enter a length of time." : field.type === "date" ? "Pick a date."
+    : field.type === "datetime" ? "Pick a date and time." : "Pick from the list.";
   if (field.type === "duration") return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     && (field.min === undefined || value >= field.min) && (field.maxMs === undefined || value <= field.maxMs) ? null : "Enter a length of time.";
   if (field.type === "date") return typeof value === "string" && realDate(value) ? null : "Pick a date.";
