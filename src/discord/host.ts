@@ -115,6 +115,12 @@ export interface DiscordHostOptions {
   ownApp?: boolean;
   directory: BotDirectory;
   limiter: SendLimiter;
+  /**
+   * This host's actions may fill the bot's action window (`limiter`) only up to `most`; past it they are refused, as
+   * the limit `name` (limitHit). A page's member lookups (Dispatcher.pageMember) get half of the window, so whatever
+   * pages ask, the bot's own events keep the other half. Unset: the whole window.
+   */
+  share?: { most: number; name: string };
   /** The event being handled: `reply` answers it, and its channel is open to the bot. */
   event: BotEvent;
   /**
@@ -344,6 +350,7 @@ export class DiscordBotHost implements DiscordHost {
   readonly #ownApp: boolean;
   readonly #directory: BotDirectory;
   readonly #limiter: SendLimiter;
+  readonly #share: { most: number; name: string } | null;
   readonly #event: BotEvent;
   readonly #bot: string;
   readonly #maxActions: number;
@@ -415,6 +422,7 @@ export class DiscordBotHost implements DiscordHost {
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
     this.#limiter = options.limiter;
+    this.#share = options.share ?? null;
     this.#event = options.event;
     this.#bot = options.event.bot;
     this.#maxActions = options.maxActionsPerEvent ?? 200;
@@ -586,7 +594,13 @@ export class DiscordBotHost implements DiscordHost {
     return await this.#budgetOrigin() ? `${this.#bot}:public` : this.#bot;
   }
 
-  async #actionRoom(): Promise<void> { this.#limiter.take(await this.#rateKey()); }
+  async #actionRoom(): Promise<void> {
+    const key = await this.#rateKey();
+    if (!this.#share) return this.#limiter.take(key);
+    if (this.#limiter.tryTake(key, this.#share.most)) return;
+    limitHit(this.#share.name, this.#bot, null, this.#share.most);
+    throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+  }
 
   // Count immediately before capturing the action's nonce/key, with no await between them.
   #take(): void {

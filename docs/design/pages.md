@@ -804,9 +804,25 @@ uses the test server's. Then the server checks what comes back, before the metho
 fields in the version's trees (one field name has one type across a bot's pages, which `compilePages` enforces), and a
 channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
 picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
-values among its choices, dates well formed. A member sending a picker field gets 403. A bad value is 400
+values among its choices (of their own type: a choice `1` is the number 1, not "1"), dates well formed. A member
+sending a picker field gets 403. A bad value is 400
 `field_invalid` with words for the person and the field's `name` (`field` in the error), so the words show
-under that field. An old tab's text box is checked the same way.
+under that field. An old tab's text box is checked the same way. When Discord says the bot's app has left the server,
+the check is 400 `field_invalid` with no field, "The bot isn't in this server any more.", shown over the buttons (a
+409 would have the page offer a reload).
+
+People cost a Discord lookup each, so a call names at most 25 people across all its member fields (more is
+`field_invalid` on the field that passed 25, "Pick at most 25 people.", and `limit_hit` `page_picked_people`), and
+each is looked up once. Someone this viewer's page found in this server in the last minute (the 100-name lookup that
+`format="user"` and mentions share) counts as found; each one asked of Discord costs one more of the viewer's page
+budget (300 a minute, 60 at once, per viewer and bot), charged before any is asked. The member search is charged one a
+search from that same budget, and asks Discord through the bot's app alone, without listing the server's channels.
+
+Every page lookup of a person (names, mentions, member picks) goes through the bot's Discord host, so it counts in the
+bot's action window on the node that serves the page: 200 actions per 10 s, one window for all its public servers
+(`<bot>:public`) and one for the rest. A page lookup is taken only while that window is under half full
+(`PAGE_LOOKUP_SHARE`; past it `limit_hit` `page_lookups`, the name stays an id and a pick asks to try again shortly),
+so however many people use pages at once, the bot's own events always have at least 100 actions per 10 s.
 
 ### Message
 
@@ -817,7 +833,11 @@ which do nothing; layouts. Links are link-colored words with no address behind t
 and `attachment://` files are grey placeholders. Mentions are Discord's pills, with names the server adds to the data
 answer (`mentions`), never names from the bot's data: users from the same 100-name lookup as `format="user"`, roles
 from the server's roles, channels for admins, and for members only channels the whole server can see ("No Access"
-otherwise).
+otherwise). The whole server sees a channel when the @everyone role (its id is the server's) has Administrator, or has
+View Channel in its server permissions with no @everyone overwrite on the channel or its category denying it, or when
+the channel's own @everyone overwrite allows it (as Discord computes; a category's deny counts too, which is stricter).
+A server that opens channels only to a "Verified" role so shows them as "No Access" to members. When the roles or
+overwrites can't be read, no channel is seen.
 
 ### Every problem at once
 

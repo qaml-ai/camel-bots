@@ -6,7 +6,8 @@ export interface PagePickerField {
   multiple: boolean;
   max: number;
   channelTypes?: string[];
-  choices?: string[];
+  /** select only: its choices' values, text or numbers as the page sends them. */
+  choices?: Array<string | number>;
   /** duration only: the Field's limits in whole milliseconds. */
   min?: number;
   maxMs?: number;
@@ -31,7 +32,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string): Pa
         max: typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(25, Math.floor(max))) : 25,
         ...(type === "duration" ? { ...(typeof literal(node.p?.min) === "number" ? { min: literal(node.p?.min) as number } : {}), ...(typeof max === "number" ? { maxMs: max } : {}) } : {}),
         ...(type === "channel" ? { channelTypes: strings(literal(node.p?.channelTypes)) } : {}),
-        ...(type === "select" ? { choices: Array.isArray(choices) ? choices.flatMap(choice => choice && typeof choice === "object" && !Array.isArray(choice) && typeof choice.value === "string" ? [choice.value] : []) : [] } : {}),
+        ...(type === "select" ? { choices: Array.isArray(choices) ? choices.flatMap(choice => choice && typeof choice === "object" && !Array.isArray(choice) && (typeof choice.value === "string" || typeof choice.value === "number") ? [choice.value] : []) : [] } : {}),
       };
       const before = fields.get(name);
       // The compiler keeps type and multiple alike. Accept a choice offered by any form for this method.
@@ -71,8 +72,9 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
     if (new Set(value).size !== value.length) return "Pick each only once.";
   }
   for (const entry of field.multiple ? value as unknown[] : [value]) {
+    // A choice's own value, of its own type: 1 is not "1".
+    if (field.type === "select") { if (!(field.choices as unknown[] | undefined)?.includes(entry)) return wrong; continue; }
     if (typeof entry !== "string" || serverPicker(field) && !/^\d{15,21}$/.test(entry)) return wrong;
-    if (field.type === "select" && !field.choices?.includes(entry)) return wrong;
     if (field.type === "channel" && targets.channels && !targets.channels.some(channel => channel.id === entry && (!field.channelTypes || field.channelTypes.includes(channel.kind)))) return wrong;
     if (field.type === "role" && targets.roles && !targets.roles.some(role => role.id === entry)) return wrong;
     if (field.type === "member" && targets.members && !targets.members.has(entry)) return wrong;

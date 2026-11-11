@@ -31,7 +31,13 @@ function refuseLiveAs(scope: Scope) {
   if (scope.as && !scope.preview) throw badRequest("as only works with preview=true");
 }
 
-/** Per viewer and bot, token bucket: 300/minute, burst 60. Idle entries expire; no per-bot limit. */
+/** The most people one call's member fields may name together: each is a Discord lookup (`present`). */
+export const PAGE_PICKED_PEOPLE = 25;
+
+/**
+ * Per viewer and bot, token bucket: 300/minute, burst 60. Idle entries expire; no per-bot limit. Page reads and calls,
+ * the member search pickers use, and each person a call's member fields ask Discord about take from it.
+ */
 export class PageGuard {
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
   take(bot: string, user: string, count = 1, now = Date.now()) {
@@ -194,21 +200,22 @@ export class PageRoutes {
       if (loaded.rights === "member" && fields.some(serverPicker)) throw new ApiError(403, "page_forbidden", "You no longer have access.");
       const refuse = (problem: string | null, field: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), { field }); };
       for (const field of fields) refuse(pagePickerProblem(field, args[field.name]), field.name);
+      // The people the call names, across all its member fields, each asked about once: at most PAGE_PICKED_PEOPLE.
+      const picked = new Set<string>();
+      for (const field of fields) if (field.type === "member") {
+        for (const id of field.multiple ? args[field.name] as string[] : [args[field.name] as string]) picked.add(id);
+        if (picked.size > PAGE_PICKED_PEOPLE) {
+          limitHit("page_picked_people", bot, null, PAGE_PICKED_PEOPLE);
+          refuse(`Pick at most ${PAGE_PICKED_PEOPLE} people.`, field.name);
+        }
+      }
       const targets: PagePickerTargets = scope.preview && fields.some(serverPicker) ? {
         ...await this.bots.previewConfigTargets(session.user.id, bot), members: new Set(people.map(person => person.id)),
       } : {};
       for (const field of fields) {
-        if (field.type === "channel") targets.channels ??= await this.bots.configChannels(loaded.guild.id, bot, true);
-        if (field.type === "role") targets.roles ??= await this.bots.configRoles(loaded.guild.id, bot, true);
-        if (field.type === "member" && !scope.preview) {
-          targets.members ??= new Set();
-          for (const id of field.multiple ? args[field.name] as string[] : [args[field.name] as string]) {
-            let found: string | null;
-            try { found = await member(id); }
-            catch { throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly."); }
-            if (found !== null) (targets.members as Set<string>).add(id);
-          }
-        }
+        if (field.type === "channel") targets.channels ??= await serverList(() => this.bots.configChannels(loaded.guild.id, bot, true));
+        if (field.type === "role") targets.roles ??= await serverList(() => this.bots.configRoles(loaded.guild.id, bot, true));
+        if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member);
         refuse(pagePickerProblem(field, args[field.name], targets), field.name);
       }
     }
@@ -264,6 +271,35 @@ export class PageRoutes {
     return { value, ...(Object.keys(mentions).length ? { mentions } : {}) };
   }
 
+  /**
+   * Which of `ids` are in the server, for a call's member fields. Someone the page found in the last minute (`names`,
+   * from this viewer's own lookups in this server) counts as found; the rest are asked of Discord one by one, each
+   * charged to the viewer before any is asked. Discord failing fails the call, never passes it. What is asked is kept in
+   * `names` too, within its 100.
+   */
+  private async present(bot: string, user: string, ids: ReadonlySet<string>, names: PageUserNames, member: (id: string) => Promise<string | null>): Promise<Set<string>> {
+    const found = new Set<string>(), ask: string[] = [];
+    for (const id of ids) {
+      if ((names.has(id) ? await names.get(id)! : "").startsWith("@")) found.add(id);
+      else ask.push(id);
+    }
+    if (ask.length) this.guard.take(bot, user, ask.length);
+    for (const id of ask) {
+      let name: string | null;
+      try { name = await member(id); }
+      catch { throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly."); }
+      if (name !== null) found.add(id);
+      if (!names.has(id) && names.size < 100) names.set(id, Promise.resolve(name ? `@${name}` : id));
+    }
+    return found;
+  }
+
+  /** The member search pickers use (GuildAccess.members), charged to the viewer like a page call, before its checks. */
+  async members(session: Session, guild: string, bot: string, q: string) {
+    this.guard.take(bot, session.user.id);
+    return this.access.members(session, guild, bot, q);
+  }
+
   async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
     // Here too, so the request answers 400 and not one error for each fetch.
     refuseLiveAs(input);
@@ -282,7 +318,21 @@ export class PageRoutes {
   async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
     session = { ...session };
     this.guard.take(bot, session.user.id);
-    return { ok: true, result: (await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id)).value };
+    return { ok: true, result: (await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id, this.userNames(session, bot, input, input.version))).value };
+  }
+}
+
+/**
+ * A picker check's fresh list of the server's channels or roles. Discord saying the bot's app is no longer there is
+ * words for the person (a 409 would have the page offer a reload, which changes nothing); another 409 is a failure to
+ * check. Anything else passes as it came.
+ */
+async function serverList<T>(read: () => Promise<T>): Promise<T> {
+  try { return await read(); }
+  catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    if (error.code === "app_not_installed") throw new ApiError(400, "field_invalid", "The bot isn't in this server any more.");
+    throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly.", undefined, 5);
   }
 }
 

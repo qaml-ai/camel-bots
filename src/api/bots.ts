@@ -3091,6 +3091,14 @@ export class Bots {
     finally { if (this.listings.get(key) === listing) this.listings.delete(key); }
   }
 
+  /** The REST client of the bot's app (its own app's when it has one, else the shared one), with nothing asked of Discord. */
+  private async appRest(bot: string): Promise<{ rest: DiscordRest; app: string | null }> {
+    const app = (await this.deps.admin.directory.bot(bot))?.app;
+    if (!app) return { rest: this.deps.rest, app: null };
+    try { return { rest: (await this.deps.admin.apps!.client(app)).rest, app }; }
+    catch (error) { throw this.conflict(error); }
+  }
+
   private async listGuildChannels(guild: string, app: string | undefined) {
     let rest = this.deps.rest, client: AppClient | undefined;
     if (app) {
@@ -3116,7 +3124,7 @@ export class Bots {
     const voice = channels.filter(channel => channel.type === 2 || channel.type === 13);
     // Every kind a channel setting may offer (forums, media, categories too): the same view check decides what it sees.
     const kinds = channels.filter(channel => Object.hasOwn(PICKER_KINDS, channel.type));
-    const { hidden, unsure } = await unviewable(guild, rest, client?.botUserId, kinds);
+    const { hidden, unsure, roles } = await unviewable(guild, rest, client?.botUserId, kinds);
     // Under their categories in Discord's order (uncategorized ones first).
     const order = (channel: { position?: number; parent_id?: string | null }) => [channel.parent_id ? (categories.get(channel.parent_id)?.position ?? 0) + 1 : 0, channel.position ?? 0];
     const sorted = (list: RawGuildChannel[]) => list.filter(channel => !hidden.has(channel.id))
@@ -3124,10 +3132,9 @@ export class Bots {
     const named = (channel: RawGuildChannel) => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null });
     const listed = (list: RawGuildChannel[]) => sorted(list).map(named);
     // A setting's channels fail closed: one whose view check couldn't be made isn't offered, nor accepted at save.
-    const all: ConfigChannel[] = sorted(kinds).filter(channel => !unsure.has(channel.id)).map(channel => ({ ...named(channel), kind: PICKER_KINDS[channel.type]!,
-      ...(channel.permission_overwrites ? { everyoneCanView: !channel.permission_overwrites.some(entry => entry.id === guild && (BigInt(entry.deny) & Permissions.VIEW_CHANNEL) !== 0n) } : {}),
-    }));
-    return { channels: listed(text), voice: listed(voice), all, viewChecked: unsure.size === 0, hidden, rest, app: app ?? null };
+    const all = sorted(kinds).filter(channel => !unsure.has(channel.id)).map(channel => ({ ...named(channel), kind: PICKER_KINDS[channel.type]!,
+      everyone: everyoneOverwrites(guild, channel, channel.parent_id ? categories.get(channel.parent_id) ?? null : undefined) }));
+    return { channels: listed(text), voice: listed(voice), all, viewChecked: unsure.size === 0, hidden, rest, app: app ?? null, roles };
   }
 
   /**
@@ -3139,8 +3146,16 @@ export class Bots {
   async configChannels(guild: string, bot: string, fresh = false): Promise<ConfigChannel[]> {
     return this.labels("channels", guild, bot, fresh, async () => {
       const listing = await this.guildChannels(guild, bot);
+      // Which channels the whole server sees (a mention's name for plain members): @everyone's own permissions, from the
+      // roles the view check read, else read now. When Discord doesn't say, no channel is (everyoneCanView left out).
+      const roles = listing.roles ?? await listing.rest.get<RawRole[]>(`/guilds/${guild}/roles`).catch(() => null);
+      const base = roles?.find(role => role.id === guild);
+      const value = listing.all.map(({ everyone, ...channel }): ConfigChannel => {
+        const seen = everyoneSees(base, everyone);
+        return seen === undefined ? channel : { ...channel, everyoneCanView: seen };
+      });
       // A listing whose view check failed isn't kept: the next read asks again.
-      return { value: listing.all, keep: listing.viewChecked };
+      return { value, keep: listing.viewChecked };
     });
   }
 
@@ -3160,7 +3175,7 @@ export class Bots {
 
   /** Search Guild Members needs no GUILD_MEMBERS intent. List Guild Members does. */
   async configMembers(guild: string, bot: string, q: string): Promise<ConfigMember[]> {
-    const { rest, app } = await this.guildChannels(guild, bot);
+    const { rest, app } = await this.appRest(bot);
     type Member = { nick?: string | null; avatar?: string | null; user: { id: string; username: string; global_name?: string | null; avatar?: string | null } };
     let members: Member[];
     try {
@@ -3409,8 +3424,35 @@ const PICKER_KINDS: Record<number, ConfigChannelKind> = { 0: "text", 2: "voice",
 export const CONFIG_LABELS_MS = 30_000;
 export interface ConfigChannel {
   id: string; name: string; kind: ConfigChannelKind; category: string | null;
-  /** Internal only. Missing overwrites cannot establish that every member may see a mention's name. */
+  /** Internal only: everyone in the server sees it (everyoneSees). Missing when that can't be told: no one does. */
   everyoneCanView?: boolean;
+}
+
+/**
+ * What @everyone's overwrites make of a channel, as Discord applies them: "allowed" when the channel's own allows View
+ * Channel, "denied" when it denies it, or (stricter than Discord, which reads the channel's alone) its category's does and
+ * the channel doesn't allow it back, else "base": @everyone's own server permissions decide. Undefined when an
+ * overwrite list is missing, or the category wasn't listed or came hidden (`category` null).
+ */
+export function everyoneOverwrites(guild: string, channel: { permission_overwrites?: RawOverwrite[] }, category?: RawGuildChannel | null): "allowed" | "denied" | "base" | undefined {
+  if (!channel.permission_overwrites || category === null || (category && (isObfuscated(category) || !category.permission_overwrites))) return undefined;
+  const view = (entry: RawOverwrite | undefined, side: "allow" | "deny") => entry !== undefined && (BigInt(entry[side]) & Permissions.VIEW_CHANNEL) !== 0n;
+  const own = channel.permission_overwrites.find(entry => entry.id === guild);
+  if (view(own, "allow")) return "allowed";
+  if (view(own, "deny") || view(category?.permission_overwrites?.find(entry => entry.id === guild), "deny")) return "denied";
+  return "base";
+}
+
+/**
+ * Whether everyone in the server sees a channel: @everyone's role (`base`, the role whose id is the server's) has
+ * Administrator, or View Channel with no @everyone overwrite denying it, or the channel's overwrite allows it. Role and
+ * member overwrites don't count: this is the @everyone role's view. Undefined when either is unknown.
+ */
+export function everyoneSees(base: RawRole | undefined, everyone: ReturnType<typeof everyoneOverwrites>): boolean | undefined {
+  if (!base || everyone === undefined) return undefined;
+  const permissions = BigInt(base.permissions ?? "0");
+  if (permissions & Permissions.ADMINISTRATOR) return true;
+  return everyone === "allowed" || everyone === "base" && (permissions & Permissions.VIEW_CHANNEL) !== 0n;
 }
 export interface ConfigRole { id: string; name: string; color: number }
 export interface ConfigMember { id: string; name: string; username: string; avatar: string | null }
@@ -3438,21 +3480,21 @@ interface RawGuildChannel {
  * on it leaves them out of the list, and none are left to find. A channel sent obfuscated counts too. When the roles
  * can't be read, nothing is left out (as Discord listed them).
  */
-async function unviewable(guild: string, rest: DiscordRest, botUserId: string | undefined, channels: RawGuildChannel[]): Promise<{ hidden: Set<string>; unsure: Set<string> }> {
+async function unviewable(guild: string, rest: DiscordRest, botUserId: string | undefined, channels: RawGuildChannel[]): Promise<{ hidden: Set<string>; unsure: Set<string>; roles: RawRole[] | null }> {
   const hidden = new Set(channels.filter(isObfuscated).map(channel => channel.id));
   const closed = channels.filter(channel => !hidden.has(channel.id) && (channel.permission_overwrites ?? []).some(entry => BigInt(entry.deny) & Permissions.VIEW_CHANNEL));
-  if (!closed.length) return { hidden, unsure: new Set() };
+  if (!closed.length) return { hidden, unsure: new Set(), roles: null };
   try {
     const self = botUserId ?? (await rest.get<{ id: string }>("/users/@me")).id;
     const [roles, member] = await Promise.all([rest.get<RawRole[]>(`/guilds/${guild}/roles`), rest.get<{ roles: string[] }>(`/guilds/${guild}/members/${self}`)]);
     for (const channel of closed) {
       if (!(channelPermissions(guild, roles, { id: self, roles: member.roles }, channel.permission_overwrites ?? []) & Permissions.VIEW_CHANNEL)) hidden.add(channel.id);
     }
-    return { hidden, unsure: new Set() };
+    return { hidden, unsure: new Set(), roles };
   } catch (error) {
     console.error(JSON.stringify({ type: "channels_view_check_failed", guild, error: error instanceof DiscordApiError ? `${error.status} ${error.code ?? ""}`.trim() : (error as Error).name }));
     // Installing keeps them (as Discord listed them); settings' pickers and save checks leave them out (`unsure`).
-    return { hidden, unsure: new Set(closed.map(channel => channel.id)) };
+    return { hidden, unsure: new Set(closed.map(channel => channel.id)), roles: null };
   }
 }
 

@@ -95,3 +95,11 @@ test("a duration is whole milliseconds, within the Field's min and max, and a me
   for (const bad of [999, 60001, -1, 1500.5, "5000", null, NaN]) assert.equal(pagePickerProblem(found[0], bad), "Enter a length of time.");
   assert.equal(pagePickerProblem(picker("duration"), 0), null);
 });
+
+test("a select multiple takes its choices' own values, numbers as numbers", () => {
+  const found = pagePickerFields([tree([form("save", [field("levels", "select", { multiple: { lit: true }, choices: { lit: [{ label: "One", value: 1 }, { label: "Two", value: 2 }, { label: "Max", value: "max" }] } })])])], "save");
+  assert.deepEqual(found[0].choices, [1, 2, "max"]);
+  for (const value of [[1], [2, 1], [1, "max"], []]) assert.equal(pagePickerProblem(found[0], value), null, JSON.stringify(value));
+  for (const value of [["1"], [3], [1.5], ["Max"], [null], [true]]) assert.equal(pagePickerProblem(found[0], value), "Pick from the list.", JSON.stringify(value));
+  assert.equal(pagePickerProblem(found[0], [1, 1]), "Pick each only once.");
+});
