@@ -4,7 +4,7 @@ import { Popover } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { DashSelect } from "./dash-select";
 import {
-  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, DURATION_UNITS, durationAmount, durationValue, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel,
+  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, DURATION_CHARS, DURATION_UNITS, durationAmount, durationValue, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel,
   nextHalfHour, parseClock, parseDay, parseTypedClock, readDuration, sameDay, splitWall, unitWord, weekdayNames, weekStart, zonedParts, zoneShort,
   type Clock, type Day, type DurationUnit,
 } from "./dates";
@@ -81,10 +81,12 @@ function Calendar({ picked, today, locale, required, onPick, onClose }: { picked
   const names = useMemo(() => weekdayNames(locale, first), [locale, first]);
   const longNames = useMemo(() => weekdayNames(locale, first, "long"), [locale, first]);
   const weeks = monthGrid(focus.y, focus.m, first);
-  // The day with the keyboard's focus has it in the page too, after every move (the opening is the popover's).
-  const opened = useRef(false);
+  // The day with the keyboard's focus has it in the page too, after a move by the grid's own keys (the opening is the
+  // popover's). Previous month, Next month and Today keep the focus where it is, so a second Enter goes on again.
+  const moved = useRef(false);
   useLayoutEffect(() => {
-    if (!opened.current) { opened.current = true; return; }
+    if (!moved.current) return;
+    moved.current = false;
     grid.current?.querySelector<HTMLButtonElement>(`[data-day="${dayText(focus)}"]`)?.focus();
   }, [focus]);
   const keys = (event: KeyboardEvent<HTMLTableElement>) => {
@@ -98,7 +100,7 @@ function Calendar({ picked, today, locale, required, onPick, onClose }: { picked
     const rtl = grid.current ? getComputedStyle(grid.current).direction === "rtl" : false;
     const key = rtl && event.key === "ArrowLeft" ? "ArrowRight" : rtl && event.key === "ArrowRight" ? "ArrowLeft" : event.key;
     const next = step[key];
-    if (next) { event.preventDefault(); setFocus(next()); }
+    if (next) { event.preventDefault(); moved.current = true; setFocus(next()); }
     else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
   };
   const month = monthLabel(focus.y, focus.m, locale);
@@ -171,7 +173,7 @@ export function DurationField({ id, label, value, busy, invalid, describedBy, on
   const n = durationAmount(amount);
   const units = unit === "second" ? ["second" as const, ...DURATION_UNITS] : DURATION_UNITS;
   return <div className="dash-when dash-dur">
-    <input id={id} type="text" inputMode="decimal" className="dash-input dash-dur-amount" autoComplete="off" spellCheck={false} value={amount} readOnly={busy}
+    <input id={id} type="text" inputMode="decimal" className="dash-input dash-dur-amount" maxLength={DURATION_CHARS} autoComplete="off" spellCheck={false} value={amount} readOnly={busy}
       aria-invalid={invalid || undefined} aria-describedby={describedBy}
       onChange={event => onChange(durationValue(event.target.value, unit))}
       onKeyDown={event => { if (onEnter && event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); onEnter(); } }} />

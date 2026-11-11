@@ -1,20 +1,26 @@
-import { describe, expect, it } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageNode } from "@shared/pages";
 import { pageErrorOf } from "@/api/pages";
 import { ApiError } from "@/api/types";
 import { GIVEAWAYS_TREE, kit3Book, kit3Call, kit3Data, searchKit3People, setKit3Lists, KIT3_PEOPLE } from "@/api/mock/pages-kit3-forms";
 import { pastedId, pastedOf } from "../config-pickers";
-import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, pressEnded, problemOf, windowArgs } from "./actions";
+import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, pressEnded, problemOf, windowArgs, Words } from "./actions";
 import {
-  addMonths, clockLabel, dayFrom, durationMs, durationOf, monthGrid, nextHalfHour, parseDay, parseTypedClock, readDuration, splitWall, unitWord, utcIso, wallFrom, weekStart,
+  addMonths, clockLabel, dayFrom, durationAmount, durationMs, durationOf, monthGrid, nextHalfHour, parseDay, parseTypedClock, readDuration, splitWall, unitWord, utcIso, wallFrom, weekStart,
   zonedParts, zonedToUtc, zoneName, zoneShort,
 } from "./dates";
+import { memberQuery } from "./field-pick";
 import { doneWords, type PickList } from "./host";
 import { searchPeople } from "./pick";
 import { progressCount, progressOf } from "./progress";
 import { html, lit, ready, treeOf } from "./test-host";
 
 /** Kit 3 (docs/design/pages.md, kit 3 §1 and §2): picker fields, dates, durations, and progress bars. */
+
+const toastSuccess = vi.hoisted(() => vi.fn());
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", async original => ({ ...(await original<typeof import("sonner")>()), toast: { success: toastSuccess, error: toastError } }));
 
 const say = (source: string, values: Record<string, string | number> = {}) => source.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
 const field = (p: Record<string, unknown>): PageNode => ({ t: "Field", p: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, lit(v)])) });
@@ -350,21 +356,62 @@ describe("done words (docs/design/pages.md, Done words)", () => {
     expect([...doneWords({ done: "😀".repeat(201) })!]).toHaveLength(200);
     for (const none of [undefined, null, "Banned", ["done"], { done: 3 }, { done: "  " }, { ok: true, message: "shown?" }]) expect(doneWords(none)).toBeUndefined();
   });
-  it("show by the button that was pressed, and only while it is there; a no still says no", () => {
+  beforeEach(() => { toastSuccess.mockClear(); toastError.mockClear(); });
+  it("go in the page's toast, in the success look at the bottom in the middle, titled with the bot's name; nothing is drawn by the button", () => {
     const host = { t: say, isOwner: true, botName: "mochi" };
-    const done: string[] = [], said: string[] = [];
-    pressEnded({ outcome: "ok", done: "Banned. Told them by DM." }, true, host, words => said.push(words), words => done.push(words));
-    pressEnded({ outcome: "ok", done: "Gone." }, false, host, words => said.push(words), words => done.push(words));
-    pressEnded({ outcome: "ok" }, true, host, words => said.push(words), words => done.push(words));
-    pressEnded({ outcome: "refused", words: "You need Ban Members." }, true, host, words => said.push(words), words => done.push(words));
-    expect(done).toEqual(["Banned. Told them by DM."]);
+    let checks = 0;
+    const said: string[] = [];
+    pressEnded({ outcome: "ok", done: "Banned. Told them by DM." }, true, host, words => said.push(words), () => checks++);
+    expect(toastSuccess).toHaveBeenCalledWith("mochi says", { description: "Banned. Told them by DM.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    // Whoever pressed is told even when the button has gone (its row left the list); only the check needs the button.
+    pressEnded({ outcome: "ok", done: "Gone." }, false, host, words => said.push(words), () => checks++);
+    expect(toastSuccess).toHaveBeenLastCalledWith("mochi says", { description: "Gone.", position: "bottom-center", classNames: { icon: "text-dc-green-text" } });
+    // A method that says nothing: no toast and no check, as before kit 3.
+    pressEnded({ outcome: "ok" }, true, host, words => said.push(words), () => checks++);
+    expect(toastSuccess).toHaveBeenCalledTimes(2);
+    expect(checks).toBe(1);
+    // A no still says no, by the button.
+    pressEnded({ outcome: "refused", words: "You need Ban Members." }, true, host, words => said.push(words), () => checks++);
     expect(said).toEqual(["You need Ban Members."]);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+  it("leave the button its size: its check takes the words' place, and the words stay its name", () => {
+    const shown = renderToStaticMarkup(<Words busy={false} done>Save</Words>);
+    expect(shown).toContain('<span class="opacity-0">Save</span>');
+    expect(shown).toContain("dash-btn-done");
+    expect(renderToStaticMarkup(<Words busy={false}>Save</Words>)).toBe("<span>Save</span>");
+    // While a call runs, the dots, not the check.
+    expect(renderToStaticMarkup(<Words busy done>Save</Words>)).not.toContain("dash-btn-done");
   });
   it("come back from the mock's methods", () => {
     setKit3Lists(() => ({ channels: [], roles: [{ id: R1, name: "Mods", color: 0 }], members: KIT3_PEOPLE }));
     const scope = { guild: "900000000000000002", preview: false };
     expect(doneWords(kit3Call(kit3Book(0), "giveaway_give_role", { role: R1, user: KIT3_PEOPLE[0]!.id }, "guildAdmin", scope))).toBe("Gave them the role.");
     expect(doneWords(kit3Call(kit3Book(0), "giveaway_hosts_save", { hosts: [KIT3_PEOPLE[0]!.id, KIT3_PEOPLE[1]!.id] }, "guildAdmin", scope))).toBe("Saved. 2 hosts can run giveaways.");
+  });
+});
+
+describe("the member search (code review item 8)", () => {
+  it("asks for a name without the \"@\" Discord people type, and for a pasted mention or id as the id", () => {
+    expect(memberQuery("@ada")).toBe("ada");
+    expect(memberQuery("  @@Ada Lovelace ")).toBe("Ada Lovelace");
+    expect(memberQuery("@")).toBe("");
+    expect(memberQuery("<@!123456789012345678>")).toBe("123456789012345678");
+    expect(memberQuery("<@123456789012345678>")).toBe("123456789012345678");
+    expect(memberQuery("123456789012345678")).toBe("123456789012345678");
+    expect(memberQuery("ada@home")).toBe("ada@home");
+  });
+});
+
+describe("a length of time's amount (security re-review b2, item 4)", () => {
+  it("is read in a time linear in its length, and only a few digits long", () => {
+    expect(durationAmount("3")).toBe(3);
+    expect(durationAmount("1,5")).toBe(1.5);
+    expect(durationAmount(".5")).toBe(0.5);
+    for (const bad of ["", "1.", "1.2.3", "-1", "1e3", "x", "1".repeat(17)]) expect(durationAmount(bad), bad).toBeNull();
+    const started = performance.now();
+    expect(durationAmount("1".repeat(100_000) + "x")).toBeNull();
+    expect(performance.now() - started).toBeLessThan(50);
   });
 });
 

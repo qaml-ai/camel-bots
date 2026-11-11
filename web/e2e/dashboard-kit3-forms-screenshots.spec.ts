@@ -17,6 +17,16 @@ const openChips = async (field: Locator) => {
   const box = await field.boundingBox();
   await field.click({ position: { x: box!.width - 20, y: box!.height / 2 } });
 };
+/** A method's done words: the toast at the bottom in the middle, in the success look, and the check on the button pressed. */
+const doneShown = async (page: Page, button: Locator, words: string) => {
+  const toast = page.locator('[data-sonner-toast][data-type="success"]', { hasText: words });
+  await expect(toast).toBeVisible();
+  await expect(toast).toHaveAttribute("data-y-position", "bottom");
+  await expect(toast).toHaveAttribute("data-x-position", "center");
+  await expect(button.locator(".dash-btn-done")).toBeVisible();
+};
+/** No toast left from before, so each picture shows its own. */
+const toastsGone = (page: Page) => expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
 /** Its opening zoom done, so it is where it stays. */
 const still = (of: Locator) => of.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(one => one.finished.catch(() => null)))).then(() => undefined);
 
@@ -83,11 +93,16 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await still(page.locator(".dash-cal"));
       await shot("09-calendar-page");
       await page.keyboard.press("Escape");
-      // Saved: the method's done words under the form's button, in green.
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.locator(".dash-done")).toBeVisible();
-      await page.locator(".dash-done").scrollIntoViewIfNeeded();
+      // Saved: the method's done words in the toast, a check on the form's button, and the field shows who was saved.
+      const save = page.getByRole("button", { name: "Save", exact: true });
+      const saveBox = await save.boundingBox();
+      await save.click();
+      await doneShown(page, save, "Saved. 3 hosts can run giveaways.");
+      expect((await save.boundingBox())!.width).toBe(saveBox!.width);
+      await expect(page.locator(".dash-chip")).toHaveCount(3);
       await shot("22-done-form");
+      await expect(save.locator(".dash-btn-done")).toHaveCount(0, { timeout: 4000 });
+      await toastsGone(page);
 
       // The window: empty, then each picker open, then filled in.
       await page.getByRole("button", { name: words.start }).first().scrollIntoViewIfNeeded();
@@ -107,7 +122,13 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await page.keyboard.press("ArrowDown");
       await expect(page.locator(".dash-cal-day:focus")).toHaveCount(1);
       await shot("12-calendar-keys");
-      await page.getByRole("button", { name: words.next }).click();
+      // Next month by the keyboard keeps the focus on it, so a second Enter goes on a month and picks nothing.
+      await page.getByRole("button", { name: words.next }).focus();
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".dash-cal")).toBeVisible();
+      await expect(page.getByRole("button", { name: words.next })).toBeFocused();
+      await page.getByRole("button", { name: lang === "en" ? "Previous month" : lang === "fr" ? "Mois précédent" : "前の月" }).click();
       await page.locator(".dash-cal-day:not(.is-other)", { hasText: /^14$/ }).click();
       const time = dialog.getByRole("combobox", { name: words.ends });
       await time.click();
@@ -136,19 +157,20 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await dialog.getByRole("button", { name: words.start }).click();
       await expect(dialog.locator(".dash-error")).toBeVisible();
       await shot("18-window-problem");
-      // Sent: the window closes, and the method's done words show by the button that opened it.
+      // Sent: the window closes, the method's done words show in the toast, and the button that opened it shows the check.
       await dialog.getByLabel("Prize").fill("Nitro for a year");
       await dialog.getByRole("button", { name: words.start }).click();
       await expect(dialog).toBeHidden();
-      await expect(page.locator(".dash-note-tip.is-done")).toBeVisible();
+      await doneShown(page, page.getByRole("button", { name: words.start }).first(), "Started. Nitro for a year is up for grabs.");
       await shot("19-done-window");
+      await toastsGone(page);
       // A row's form in the table: the small size, and its done words by its button.
       const act = page.locator("td.dash-table-act").first();
       await act.scrollIntoViewIfNeeded();
       await act.getByRole("combobox").click();
       await page.getByRole("option", { name: /VIP/ }).click();
       await act.getByRole("button").last().click();
-      await expect(page.locator(".dash-note-tip.is-done")).toBeVisible();
+      await doneShown(page, act.getByRole("button").last(), "Gave them the role.");
       await shot("23-done-row");
     });
   }

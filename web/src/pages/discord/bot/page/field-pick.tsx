@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { channelChoices, roleTargets, type PickerTarget } from "../config-pickers";
+import { channelChoices, pastedOf, roleTargets, type PickerTarget } from "../config-pickers";
 import { usePageHost, type PickKind, type PickList } from "./host";
 import { Pick } from "./pick";
 
@@ -29,6 +29,13 @@ export interface PickSpec {
 const NO_LIST: PickList = { loading: false, error: null };
 /** A member search waits this long after the last key, so a name typed fast is one search. */
 const SEARCH_WAIT_MS = 250;
+/**
+ * What the member search asks the server for: a pasted mention or id as the id (it answers that one person), else the
+ * name without the "@" Discord people type before one (Discord's search matches names from their start).
+ */
+export function memberQuery(typed: string): string {
+  return pastedOf(typed, "member") ?? typed.trim().replace(/^@+/, "").trim();
+}
 
 export function PickerField({ spec, id, value, busy, invalid, describedBy, onChange }: {
   spec: PickSpec; id: string; value: readonly string[]; busy: boolean; invalid?: boolean; describedBy?: string; onChange: (next: string[]) => void;
@@ -49,9 +56,13 @@ export function PickerField({ spec, id, value, busy, invalid, describedBy, onCha
   const query = (typed: string) => {
     if (kind !== "member" || !list.search) return;
     if (timer.current) clearTimeout(timer.current);
-    if (!typed.trim()) { setQ(""); return; }
-    timer.current = setTimeout(() => setQ(typed), SEARCH_WAIT_MS);
+    const asked = memberQuery(typed);
+    if (!asked) { setQ(""); return; }
+    timer.current = setTimeout(() => setQ(asked), SEARCH_WAIT_MS);
   };
+  // A page that can't ask for lists (a public dashboard's) has no host hook: the picker only offers the paste, with
+  // no "Couldn't load" before it.
+  const listless = !host.usePickList;
   const words = kind === "channel" ? {
     loading: t("Loading channels…"), nothing: t("No channels the bot can see."), search: t("Search channels"), paste: t("Channel ID"), unknown: t("Unknown channel"),
     pasteLead: t("Or paste a channel ID or #mention."), pasteProblem: t("Paste a channel ID or #mention."),
@@ -68,7 +79,7 @@ export function PickerField({ spec, id, value, busy, invalid, describedBy, onCha
   return <Pick id={id} look={kind} many={many} max={many ? spec.limit : undefined} showMax={spec.limited} label={spec.label} value={value} onChange={onChange}
     known={known} loading={list.loading} error={list.error} search={list.search} onQuery={query} named={named} naming={list.naming} onRetry={list.retry}
     none={!many && !spec.required ? t("None") : undefined} placeholder={placeholder} closed={many ? "chips" : "settings"}
-    words={{ ...words, outside: t("Join this server in Discord to see the list."), down: t("Couldn't load the list.") }}
+    words={{ ...words, ...(listless ? { pasteLead: words.pasteProblem } : {}), outside: t("Join this server in Discord to see the list."), down: listless ? "" : t("Couldn't load the list.") }}
     invalid={invalid} describedBy={describedBy} busy={busy} pasteKind={kind} inForm t={t} />;
 }
 

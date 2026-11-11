@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, CircleAlert, CircleCheck } from "lucide-react";
+import { Check, ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
@@ -66,30 +66,45 @@ function toastProblem(problem: Problem | null) {
 }
 
 /**
+ * A method's done words (kit 3, docs/design/pages.md "Done words"): in the page's toast, where a failed method's words
+ * go, in the success look, at the bottom in the middle as Discord's are. Titled "{bot} says" with the words under it,
+ * as the bot's no is in a toast, so they never read as the app's own (spec 9.2). Plain text; the toaster tells a screen
+ * reader politely (its list is `aria-live="polite"`, what `role="status"` is). Nothing is drawn over the page.
+ */
+/** The toast's check in Discord's green: the app's toasts are otherwise one colour. */
+const DONE_TOAST = { icon: "text-dc-green-text" };
+export function doneToast(words: string, host: Pick<PageHost, "t" | "botName">) {
+  toast.success(host.t("{bot} says", { bot: host.botName }), { description: words, position: "bottom-center", classNames: DONE_TOAST });
+}
+
+/**
+ * A button's check for a moment after a press whose method said what it did, as Discord's "Copied" is: 2 seconds.
+ * Marked again, it starts its 2 seconds over.
+ */
+function useDoneMark() {
+  const [mark, setMark] = useState(0);
+  useEffect(() => {
+    if (mark === 0) return;
+    const timer = setTimeout(() => setMark(0), 2000);
+    return () => clearTimeout(timer);
+  }, [mark]);
+  return { on: mark !== 0, show: () => setMark(old => old + 1), clear: () => setMark(0) };
+}
+
+/**
  * How a press of a button with no window ends: nothing when it worked; the bot's no in a note by the button
  * (`note`); a failure, ours, as a toast. A no whose button has gone meanwhile (`here` false: its row left the list,
  * its window or tab closed) is the one toast the bot gets, titled "{bot} says" with the bot's words under it, so they
  * never read as the app's own (spec 9.2), not even from a bot named like us (security round two, item 3).
  */
-export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void, done?: (words: string) => void) {
+export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void, done?: () => void) {
   if (!result) return;
-  // Kit 3: the method's done words, by the button that was pressed; none for a button that has gone.
-  if (result.outcome === "ok") { if (result.done && here) done?.(result.done); return; }
+  // Kit 3: the method's done words in the toast, to whoever pressed, and a check on the button while it is there.
+  if (result.outcome === "ok") { if (result.done) { doneToast(result.done, host); if (here) done?.(); } return; }
   if (result.outcome === "invalid") { if (here) note(result.words); else toastProblem(problemOf(result, host)); return; }
   if (result.outcome !== "refused") toastProblem(problemOf(result, host));
   else if (here) note(result.words);
   else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words });
-}
-
-/**
- * A method's done words in place (kit 3, docs/design/pages.md "Done words"): under a form's button, where its no would
- * be, with Discord's green check. Plain text, told politely to a screen reader.
- */
-function DoneLine({ words, className }: { words: string; className?: string }) {
-  return <div role="status" className={cn("dash-done", className)}>
-    <CircleCheck aria-hidden="true" />
-    <p className="dash-refuse-text">{words}</p>
-  </div>;
 }
 
 /**
@@ -236,14 +251,18 @@ const RED_WORDS = `${GREY} text-dc-red-soft`;
 /**
  * A button's words. While its call runs they give way to Discord's three dots: the button keeps its fill, its width
  * and its name, so nothing beside it moves. The button is marked busy, not disabled, so it does not turn grey. The
- * button itself has to be `relative`.
+ * button itself has to be `relative`. Kit 3: `done`, a check takes their place for a moment the same way (the
+ * button turns green with DONE_FILL), and the words stay its name for a screen reader.
  */
-export function Words({ busy, children }: { busy: boolean; children: string }) {
+export function Words({ busy, done = false, children }: { busy: boolean; done?: boolean; children: string }) {
   return <>
-    <span className={busy ? "opacity-0" : undefined}>{children}</span>
-    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span> : null}
+    <span className={busy || done ? "opacity-0" : undefined}>{children}</span>
+    {busy ? <span className="absolute inset-0 grid place-items-center"><Dots /></span>
+      : done ? <span className="dash-btn-done absolute inset-0 grid place-items-center"><Check aria-hidden="true" /></span> : null}
   </>;
 }
+/** A button's fill while it shows its check (kit 3): Discord's green, white words, a filled button's edge, at any tone. */
+export const DONE_FILL = "border border-white/8 bg-dc-green text-white hover:bg-dc-green";
 
 const kidsOf = (node: PageNode | undefined): PageNode[] => (node?.c ?? []).filter(isPageNode);
 
@@ -264,27 +283,29 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   const host = usePageHost();
   const action = useAction(method);
   const [asking, setAsking] = useState<{ at: PageResolver; args: Record<string, unknown>; label: string; confirm: string; tone: "default" | "danger" } | null>(null);
-  // What the last press said by the button: the bot's no, or (kit 3) its done words. The next press takes it away.
-  const [note, setNote] = useState<Note | null>(null);
+  // What the last press said by the button: the bot's no. The next press takes it away.
+  const [note, setNote] = useState<string | null>(null);
+  const mark = useDoneMark();
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const asks = Boolean(confirm) || kidsOf(node).length > 0;
   const click = () => {
     setNote(null);
     if (action.busy) return;
+    mark.clear();
     if (asks) { setAsking({ at: at ?? {}, args, label, confirm: confirm ?? "", tone }); return; }
-    void action.run(args).then(result => pressEnded(result, here.current, host, words => setNote({ words }), words => setNote({ words, done: true })));
+    void action.run(args).then(result => pressEnded(result, here.current, host, setNote, mark.show));
   };
-  // A window that worked closes, and its done words show by the button.
+  // A window that worked closes; its done words go in the toast, and the button it gives the focus back to shows the check.
   const closed = (result?: CallResult) => {
     setAsking(null);
-    if (result?.outcome === "ok" && result.done && here.current) setNote({ words: result.done, done: true });
+    if (result?.outcome === "ok" && result.done) { doneToast(result.done, host); if (here.current) mark.show(); }
   };
   const red = tone === "danger", calm = place === "row" || place === "foot";
   const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
-    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none")}
+    className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)}
     aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
-    <Words busy={action.busy}>{label}</Words>
+    <Words busy={action.busy} done={mark.on}>{label}</Words>
   </Button>;
   return <>
     <PressNote note={note} onClose={() => setNote(null)}>{button}</PressNote>
@@ -292,16 +313,12 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   </>;
 }
 
-/** What a button says after a press: the bot's no (red), or the method's done words (`done`, green). */
-interface Note { words: string; done?: true }
-
 /**
  * A note that opens from a button after a press, in the look of the app's tips: the bot's no for a button with no
- * window, in red words; or (kit 3) the method's done words, with a green check, after any press that worked (a
- * window's, once it has closed). It closes on the next press, a press anywhere else, or after 8 seconds. It never
- * takes the focus.
+ * window, in red words. It closes on the next press, a press anywhere else, or after 8 seconds. It never takes the
+ * focus.
  */
-function PressNote({ note, onClose, children }: { note: Note | null; onClose: () => void; children: ReactNode }) {
+function PressNote({ note, onClose, children }: { note: string | null; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     if (note === null) return;
     const timer = setTimeout(onClose, 8000);
@@ -310,12 +327,9 @@ function PressNote({ note, onClose, children }: { note: Note | null; onClose: ()
   return <PopoverPrimitive.Root open={note !== null} onOpenChange={open => { if (!open) onClose(); }}>
     <PopoverPrimitive.Anchor asChild>{children}</PopoverPrimitive.Anchor>
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content side="bottom" align="start" sideOffset={6} collisionPadding={8} className={cn("dash-note-tip", note?.done && "is-done")} role={note?.done ? "status" : "alert"}
-        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
-        // Focus moving is no press: a window that closes gives the focus back to its button as the note opens.
-        onFocusOutside={event => event.preventDefault()}>
-        {note?.done ? <CircleCheck aria-hidden="true" /> : null}
-        {note?.words}
+      <PopoverPrimitive.Content side="bottom" align="start" sideOffset={6} collisionPadding={8} className="dash-note-tip" role="alert"
+        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
+        {note}
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   </PopoverPrimitive.Root>;
@@ -721,13 +735,13 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const host = usePageHost();
   const { t } = host;
   const fields = fieldsOf(node, at);
-  const initial = Object.fromEntries(fields.map(field => [field.name, field.initial]));
-  const [values, setValues] = useState<Record<string, FieldValue>>(initial);
+  // Only what was changed here: a field nobody touched shows its default as it is now, so a default read from the
+  // page's data follows the data (kit 3: "who hosts" shows who was saved).
+  const [values, setValues] = useState<Record<string, FieldValue>>({});
   /** What is wrong with each field, by its name. Filled when the form is sent, cleared for a field as it changes. */
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<string | null>(null);
-  // Kit 3: the method's done words after a press that worked, where its no would be, until the next press.
-  const [done, setDone] = useState<string | null>(null);
+  const mark = useDoneMark();
   const [asking, setAsking] = useState(false);
   const method = typeof props.action === "string" ? props.action : "";
   const action = useAction(method);
@@ -737,12 +751,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   /** Sends the form; false when a call of it was already running, so this press did nothing. */
   const run = async (): Promise<boolean> => {
     setRefused(null);
-    setDone(null);
+    mark.clear();
     const result = await action.run(formArgs(fields, values, props.args));
     if (result === null) return false;
     // The values stay if the call fails, so nothing typed is lost.
     const wrong = invalidField(result, fields);
-    if (result.outcome === "ok") { setValues(initial); if (result.done) setDone(result.done); }
+    // A form that worked goes back to its defaults as they are now, the page's data fetched again before the call
+    // answers: a default from the data (who hosts) shows what was just saved. Kit 3: done words in the toast, a check.
+    if (result.outcome === "ok") { setValues({}); if (result.done) { doneToast(result.done, host); mark.show(); } }
     else if (wrong !== null && result.outcome === "invalid") {
       // The server's words about one field go under it, as ours do.
       setProblems({ [wrong]: result.words });
@@ -805,14 +821,10 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       </div>;
     })}
     {/* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */}
-    {/* In a row, the done words are a note by the button, as a row's Button has them: the row keeps its line. */}
-    <PressNote note={place === "row" && done !== null ? { words: done, done: true } : null} onClose={() => setDone(null)}>
-      <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, place !== "row" && "dash-form-send", action.busy && "pointer-events-none")} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
-        <Words busy={action.busy}>{submitLabel}</Words>
-      </Button>
-    </PressNote>
+    <Button type="submit" size="default" variant={place === "row" ? "grey" : "blurple"} className={cn(BTN, place === "row" ? GREY : FILLED, place !== "row" && "dash-form-send", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
+      <Words busy={action.busy} done={mark.on}>{submitLabel}</Words>
+    </Button>
     {refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null}
-    {done !== null && place !== "row" ? <DoneLine words={done} className="dash-form-problem" /> : null}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}
   </form>;
 }
