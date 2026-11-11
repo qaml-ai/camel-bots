@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { authorize, type MockWindow } from "./mock-discord";
 
 /** The Discord-style UI's bot page: its header, the notices with their fixes, and Activity. */
@@ -1060,4 +1060,130 @@ test("kit 2: keyboard only, a row's window, a confirm on top, and focus back eac
   await page.keyboard.press("Escape");
   await expect(window).toHaveCount(0);
   await expect(opener).toBeFocused();
+});
+
+/** Every method call that reached the mock, a repeated call id included (mock/pages.ts `countPageCall`). */
+const pageCalls = (page: Page) => page.evaluate(() => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.pageCall ?? 0);
+/**
+ * Two presses in one go, the second before React has drawn anything of the first: whether the button said it was busy
+ * by then. It never has, so only a guard set at once (not React's state) can stop the second.
+ */
+const pressTwice = (button: Locator) => button.evaluate(el => {
+  (el as HTMLElement).click();
+  const busy = el.getAttribute("aria-busy");
+  (el as HTMLElement).click();
+  return busy;
+});
+/** A row of the open tab's list, while a window over it hides it from the accessibility tree. */
+const listRows = (page: Page) => page.locator(".dash-tab-panel .dash-list > li");
+
+test("kit 2: after an action a list on its second page stays there and shows the change", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "History" }).click();
+  const history = page.getByRole("tabpanel", { name: "History" });
+  await history.getByRole("button", { name: "Next" }).click();
+  await expect(history.getByText("Showing 11–20 of 1,240")).toBeVisible();
+  const row = history.getByRole("listitem").filter({ hasText: "Case 1230" });
+  await expect(row).toContainText("Message removed");
+  await expect(row).not.toContainText("Undone");
+  await row.locator(".dash-open").click();
+  const window = page.getByRole("dialog", { name: "Case" });
+  await expect(window.getByRole("heading", { name: "Removed by warden" })).toBeVisible();
+  await window.getByRole("button", { name: "Undo", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Undo this?" });
+  await confirm.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  // The window's own fetch ran again: the case says it was undone, and Undo has gone.
+  await expect(window.getByText("Undone by Rowan just now.")).toBeVisible();
+  await expect(window.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
+  await window.getByRole("button", { name: "Close window" }).click();
+  await expect(window).toHaveCount(0);
+  // The list fetched its page again, the second, and the row there has changed.
+  await expect(history.getByText("Showing 11–20 of 1,240")).toBeVisible();
+  await expect(history.getByRole("button", { name: "Page 2", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(row).toContainText("Undone");
+});
+
+test("kit 2: a row's window stays open, with its head, when the row leaves its list", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  await expect(appeals.getByRole("listitem")).toHaveCount(3);
+  await appeals.getByRole("listitem").filter({ hasText: "Case 1226" }).locator(".dash-open").click();
+  const window = page.getByRole("dialog", { name: "Case" });
+  const head = window.getByRole("heading", { name: "Banned by Rowan" });
+  await expect(head).toBeVisible();
+  await window.getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await confirm.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  // Under the window the list has fetched again, without the answered appeal.
+  await expect(listRows(page)).toHaveCount(2);
+  await expect(listRows(page).filter({ hasText: "Case 1226" })).toHaveCount(0);
+  // The window is still the case's, with its head; its own data says the appeal is answered.
+  await expect(window).toBeVisible();
+  await expect(head).toBeVisible();
+  await expect(window.getByRole("button", { name: "Accept", exact: true })).toHaveCount(0);
+  await expect(window.getByText("Accepted by Rowan just now.").first()).toBeVisible();
+  await window.getByRole("button", { name: "Close window" }).click();
+  await expect(window).toHaveCount(0);
+  await expect(appeals.getByRole("listitem")).toHaveCount(2);
+});
+
+test("kit 2: a row's Button asks in its own window and does not open the row's", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const row = appeals.getByRole("listitem").filter({ hasText: "Case 1226" });
+  const window = page.getByRole("dialog", { name: "Case" });
+  await row.getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await expect(confirm).toBeVisible();
+  await expect(window).toHaveCount(0);
+  // Presses inside the confirm reach the row through React's portal, and still open nothing.
+  await confirm.getByRole("textbox", { name: "A note for them" }).click();
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(window).toHaveCount(0);
+  // The rest of the row does open it.
+  await row.getByText("I was banned after sharing the trade link.").click();
+  await expect(window).toBeVisible();
+  await expect(window.getByRole("heading", { name: "Banned by Rowan" })).toBeVisible();
+});
+
+test("kit 2: two presses at once send one call, from a Button with no window and from a Button's window", async ({ page }) => {
+  await moderation(page);
+  const open = page.locator(".dash-stat").filter({ hasText: "Needs a look" }).locator(".dash-stat-value");
+  await expect(open).toHaveText("12");
+  // A Button with no window calls at once.
+  let before = await pageCalls(page);
+  expect(await pressTwice(page.getByRole("tabpanel", { name: "Needs a look" }).getByRole("button", { name: "Right call", exact: true }).first())).toBeNull();
+  await expect(open).toHaveText("11");
+  expect(await pageCalls(page)).toBe(before + 1);
+  // A Button's window calls from its action.
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  await expect(appeals.getByRole("listitem")).toHaveCount(3);
+  await appeals.getByRole("listitem").filter({ hasText: "Case 1226" }).getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  before = await pageCalls(page);
+  expect(await pressTwice(confirm.getByRole("button", { name: "Accept", exact: true }))).toBeNull();
+  await expect(confirm).toHaveCount(0);
+  await expect(appeals.getByRole("listitem")).toHaveCount(2);
+  expect(await pageCalls(page)).toBe(before + 1);
+});
+
+test("two presses at once on a Form send one call: its button opens one confirm, and the confirm's action calls once", async ({ page }) => {
+  await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&page=tickets");
+  const close = page.getByRole("button", { name: "Close ticket", exact: true });
+  await expect(close).toHaveCount(3);
+  const before = await pageCalls(page);
+  expect(await pressTwice(close.first())).toBeNull();
+  const confirm = page.getByRole("alertdialog", { name: "Close ticket" });
+  await expect(confirm).toHaveCount(1);
+  expect(await pageCalls(page)).toBe(before);
+  expect(await pressTwice(confirm.getByRole("button", { name: "Close ticket", exact: true }))).toBeNull();
+  await expect(confirm).toHaveCount(0);
+  await expect(close).toHaveCount(2);
+  expect(await pageCalls(page)).toBe(before + 1);
 });

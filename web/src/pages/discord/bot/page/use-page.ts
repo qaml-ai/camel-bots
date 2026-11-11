@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PageTree } from "@shared/pages";
 import { api } from "@/api";
 import { keys } from "@/api/queries";
-import { pageErrorOf, viewedAs, type BotPageView, type PageError, type PageScope } from "@/api/pages";
+import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
 import { fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost } from "./host";
 
@@ -12,6 +12,18 @@ class PageFailure extends Error {
   constructor(readonly error: PageError) { super(error.message); }
 }
 const errorOf = (error: unknown): PageError => (error instanceof PageFailure ? error.error : pageErrorOf(error));
+
+/** One of a page's fetches, asked alone: its value, or what the server answered instead, thrown (as the query's error). */
+export async function fetchPageData(botId: string, request: PageDataRequest): Promise<unknown> {
+  const [result] = await api.botPageData(botId, request);
+  if (!result) throw new PageFailure({ status: 500, code: "no_result", message: "" });
+  if (!result.ok) throw new PageFailure(result.error);
+  return result.value;
+}
+/** "Too many updates": a data query tries once more by itself, and only then (use-page.test.ts). */
+export const pageDataRetry = (count: number, error: unknown) => count < 1 && errorOf(error).status === 429;
+/** It waits as long as the server says, at most a minute. */
+export const pageDataRetryDelay = (_count: number, error: unknown) => Math.min(60_000, errorOf(error).retryAfterMs ?? 1000);
 
 /** One page of a bot, in a server or the preview. */
 export function usePageView(botId: string, page: string | null, scope: PageScope, enabled: boolean) {
@@ -54,17 +66,12 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
         queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
-        queryFn: async () => {
-          const [result] = await api.botPageData(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args: args ?? {} }] });
-          if (!result) throw new PageFailure({ status: 500, code: "no_result", message: "" });
-          if (!result.ok) throw new PageFailure(result.error);
-          return result.value;
-        },
+        queryFn: () => fetchPageData(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args: args ?? {} }] }),
         // A row field the fetch needs is missing: it is not sent, and what reads it shows "—".
         enabled: args !== null,
         // "Too many updates": wait as long as the server says, then try once more by itself.
-        retry: (count: number, error: unknown) => count < 1 && errorOf(error).status === 429,
-        retryDelay: (_count: number, error: unknown) => Math.min(60_000, errorOf(error).retryAfterMs ?? 1000),
+        retry: pageDataRetry,
+        retryDelay: pageDataRetryDelay,
         staleTime: 5_000,
         refetchOnWindowFocus: false,
         ...(options.keep ? { gcTime: 60_000 } : {}),

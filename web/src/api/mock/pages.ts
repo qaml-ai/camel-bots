@@ -163,6 +163,17 @@ function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer:
   }
 }
 
+/**
+ * For tests: every method call that reaches the mock, a repeated call id included (`window.mockCalls.pageCall`, as
+ * db.ts counts others). A repeat changes nothing here, so only this count shows that one went out.
+ */
+function countPageCall() {
+  const page = globalThis.window as unknown as { mockCalls?: Record<string, number> } | undefined;
+  if (!page) return;
+  const calls = (page.mockCalls ??= {});
+  calls.pageCall = (calls.pageCall ?? 0) + 1;
+}
+
 function checkVersion(scope: PageScope, version: number) {
   if (version !== versionOf(scope.preview)) throw new ApiError(409, "version_changed", "This page was updated. Reload");
 }
@@ -211,6 +222,7 @@ export const mockPages = {
     });
   },
   call(bot: string, request: PageCallRequest, viewer: PageViewer = "owner"): PageCallResponse {
+    countPageCall();
     checkDraft(request.preview);
     checkVersion(request, request.version);
     if (viewer === "member" && !isKit2Method(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
