@@ -340,6 +340,11 @@ const COLUMNS: Check = value => {
       return refusal("column_align", `a column's align is one of ${list(ALIGNS)}, not ${show(column.align)}. Write { key: "points", label: "Points", align: "end" }.`);
     }
   }
+  // Only kit 3's progress columns are counted: a Table without them has no new limit.
+  const bars = value.filter(entry => (entry as Record<string, PageLiteral>).progress !== undefined).length;
+  if (bars > PAGE_LIMITS.progressColumns) {
+    return refusal("progress_columns", `a Table has ${PAGE_LIMITS.progressColumns} progress columns at most, not ${bars}. Show the others as numbers, like { key: "wins", label: "Wins", unit: "wins" }, or put them in a second Table.`);
+  }
   return null;
 };
 

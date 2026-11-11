@@ -133,7 +133,9 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     }
   }, [botId, guild, preview, as, code, version, client]);
 
-  const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids), [botId, guild, preview]);
+  // Who the page's member pickers have chosen, named through one queue for the whole page load.
+  const naming = useMemo(() => new MemberNaming(), []);
+  const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids, naming), [botId, guild, preview, naming]);
   // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
   // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers).
   const usePickList = code ? undefined : pickSource;
@@ -144,12 +146,49 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList]);
 }
 
+/** The most chosen people one page load names, and how many of them it asks about at once (`MemberNaming`). */
+export const PAGE_NAMED_PEOPLE = 50, PAGE_NAMING_AT_ONCE = 4;
+
+/**
+ * Who a page's member pickers have chosen (kit 3). Each chosen person is one member lookup, and a Form of many member
+ * fields, or one in each of a list's rows, could ask thousands at once and use up the viewer's page budget (security
+ * review b3, finding 3). So one page load names at most PAGE_NAMED_PEOPLE people, the first its pickers show, each once,
+ * PAGE_NAMING_AT_ONCE at a time. Anyone past them shows as "Unknown member", as someone nobody could name does; a
+ * person picked from the search is named by it.
+ */
+export class MemberNaming {
+  private readonly named = new Set<string>();
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
+  /** The most lookups it has had under way at once: for tests. */
+  peak = 0;
+  constructor(readonly most = PAGE_NAMED_PEOPLE, readonly atOnce = PAGE_NAMING_AT_ONCE) {}
+  /** Which of `ids` are named: those let in before, then new ones while there is room. */
+  admit(ids: readonly string[]): string[] {
+    return ids.filter(id => {
+      if (this.named.has(id)) return true;
+      if (this.named.size >= this.most) return false;
+      this.named.add(id);
+      return true;
+    });
+  }
+  /** One lookup, when its turn comes: `atOnce` at most, the others in the order they asked. */
+  async run<T>(lookup: () => Promise<T>): Promise<T> {
+    // One that ends hands its place to the next waiting, so no newcomer slips in between.
+    if (this.running < this.atOnce) this.running++;
+    else await new Promise<void>(resolve => this.waiting.push(resolve));
+    this.peak = Math.max(this.peak, this.running);
+    try { return await lookup(); }
+    finally { const next = this.waiting.shift(); if (next) next(); else this.running--; }
+  }
+}
+
 /**
  * A picker field's list (kit 3), through the routes Settings' pickers use: live, the server's channels and roles (one
  * fetch each for the whole page, shared with Settings) and the member search for what is typed; in the preview, the
- * test server's, people included, all in one. Kept 30 seconds; not asked again on its own.
+ * test server's, people included, all in one. Kept 30 seconds; not asked again on its own. `naming`: the page's.
  */
-function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string, ids: readonly string[]): PickList {
+function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string, ids: readonly string[], naming: MemberNaming): PickList {
   const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
   const typed = q.trim().slice(0, 100);
   const live = !preview && guild !== null;
@@ -157,10 +196,11 @@ function usePickSource(botId: string, guild: string | null, preview: boolean, ki
   const channels = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "channels"), queryFn: () => api.serverBotChannels(guild!, botId), enabled: live && kind === "channel", ...options });
   const roles = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "roles"), queryFn: () => api.serverBotRoles(guild!, botId), enabled: live && kind === "role", ...options });
   const members = useQuery({ queryKey: keys.serverMembers(botId, guild ?? "", typed), queryFn: () => api.serverBotMembers(guild!, botId, typed), enabled: live && kind === "member" && typed !== "", placeholderData: keepPreviousData, ...options });
-  // Who the chosen people are: the search takes an id and answers that one person, or nobody. Asked once per id.
+  // Who the chosen people are: the search takes an id and answers that one person, or nobody. Asked once per id, and
+  // only for the people the page names (`naming`), a few at a time.
   const looked = useQueries({
-    queries: (live && kind === "member" ? ids.filter(id => /^\d{17,20}$/.test(id)) : []).map(id => ({
-      queryKey: keys.serverMembers(botId, guild ?? "", id), queryFn: () => api.serverBotMembers(guild!, botId, id), staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false,
+    queries: (live && kind === "member" ? naming.admit(ids.filter(id => /^\d{17,20}$/.test(id))) : []).map(id => ({
+      queryKey: keys.serverMembers(botId, guild ?? "", id), queryFn: () => naming.run(() => api.serverBotMembers(guild!, botId, id)), staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false,
     })),
   });
   if (preview) return { channels: previewed.data?.channels, roles: previewed.data?.roles, members: previewed.data ? previewed.data.members ?? [] : undefined, loading: previewed.isPending, error: previewed.error, retry: () => void previewed.refetch() };

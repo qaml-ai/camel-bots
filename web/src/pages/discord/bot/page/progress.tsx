@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import type { PageFormat } from "@shared/pages";
 import { cn } from "@/lib/utils";
 import { toneOf, type TagTone } from "./cells";
-import { durationText, plain } from "./format";
+import { durationText, numberFormat, plain } from "./format";
 import { PageIcon } from "./icons";
 
 /**
@@ -33,14 +33,20 @@ export function progressOf(value: unknown, max: unknown): ProgressMath {
 }
 
 /**
+ * The bar's two number formats, the cached ones (format.ts): a Table of progress columns draws thousands of cells, and
+ * building a format for each held a viewer's tab (security review b3, finding 1).
+ */
+const COUNT: Intl.NumberFormatOptions = { maximumFractionDigits: 2 }, PERCENT: Intl.NumberFormatOptions = { style: "percent", maximumFractionDigits: 0 };
+
+/**
  * The numbers as the bar writes them: "1,240 / 2,000" (a percent format writes the share alone, "62%"; a duration
  * format both as lengths of time, "2h 5m / 4h"). "—" for a value that isn't a number.
  */
 export function progressCount(math: ProgressMath, format: PageFormat | undefined, locale: string): string {
   if (math.value === null) return "—";
-  if (format === "percent") return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(math.share);
+  if (format === "percent") return numberFormat(locale, PERCENT).format(math.share);
   if (format === "duration") return `${durationText(math.value)} / ${durationText(math.max)}`;
-  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+  const number = numberFormat(locale, COUNT);
   return `${number.format(math.value)} / ${number.format(math.max)}`;
 }
 
@@ -48,7 +54,7 @@ export function progressCount(math: ProgressMath, format: PageFormat | undefined
 function spoken(math: ProgressMath, format: PageFormat | undefined, locale: string, unit: string | undefined, t: Translate): string {
   if (math.value === null) return "—";
   if (format === "percent") return progressCount(math, format, locale);
-  const each = (n: number) => (format === "duration" ? durationText(n) : new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(n));
+  const each = (n: number) => (format === "duration" ? durationText(n) : numberFormat(locale, COUNT).format(n));
   const words = t("{value} of {max}", { value: each(math.value), max: each(math.max) });
   return unit ? `${words} ${unit}` : words;
 }

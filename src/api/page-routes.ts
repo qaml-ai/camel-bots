@@ -40,7 +40,10 @@ function refuseLiveAs(scope: Scope) {
 
 /** The most people one call's member fields may name together: each is a Discord lookup (`present`). */
 export const PAGE_PICKED_PEOPLE = 25;
-/** How many of an answer's mentioned people are looked up at once (each a lookup through the bot's host, as `present`'s). */
+/**
+ * How many mentioned people one request's answers look up at once (each a lookup through the bot's host, as
+ * `present`'s): a data request of 30 fetches shares them (security review A3, finding 3).
+ */
 export const PAGE_MENTION_LOOKUPS = 8;
 
 /**
@@ -181,13 +184,14 @@ export class PageRoutes {
   async list(session: Session, bot: string, scope: Scope) {
     this.guard.take(bot, session.user.id);
     const { pages, build } = await this.load(session, bot, scope);
+    const turn = turns(PAGE_MENTION_LOOKUPS);
     return Promise.all(pages.map(async tree => {
       const data: unknown[] = [];
       if ("data" in tree.title) {
         const fetch = tree.data[tree.title.data];
         const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
         this.guard.take(bot, session.user.id);
-        data[tree.title.data] = (await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version))).value;
+        data[tree.title.data] = (await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version), turn)).value;
       }
       // `sourceHash` is the tree's own, from the one build above: a reader can tell which pages changed without opening each.
       return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—"), access: tree.access,
@@ -220,7 +224,8 @@ export class PageRoutes {
       ...(scope.preview && "warnings" in build ? { warnings: build.warnings } : {}) };
   }
 
-  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map()): Promise<{ value: unknown; mentions?: PageMentions }> {
+  /** `turn`: the request's mention lookups, PAGE_MENTION_LOOKUPS at once across all its fetches. */
+  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map(), turn = turns(PAGE_MENTION_LOOKUPS)): Promise<{ value: unknown; mentions?: PageMentions }> {
     const loaded = await this.load(session, bot, scope);
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
@@ -246,6 +251,8 @@ export class PageRoutes {
     const people = previewPagePeople(session.user);
     const member = async (id: string) => (await this.bots.pageMember(event, loaded.build.manifest, id))
       ?? (scope.preview ? people.find(person => person.id === id)?.name ?? null : null);
+    // Each Discord request a channel or role list's read sends is charged to this viewer (`pickerList` says when one is sent).
+    const spend = () => this.guard.charge(bot, session.user.id);
     if (op === "method") {
       // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
       const fields = offeredFields(loaded.build.pages ?? [], loaded.pages, name).filter(field => Object.hasOwn(args, field.name));
@@ -266,8 +273,6 @@ export class PageRoutes {
       } : {};
       // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
       const named = (type: "channel" | "role") => fields.filter(field => field.type === type).flatMap(field => field.multiple ? args[field.name] as string[] : [args[field.name] as string]);
-      // Each Discord request a list's read sends is charged to this viewer (`pickerList` says when one is sent).
-      const spend = () => this.guard.charge(bot, session.user.id);
       for (const field of fields) {
         const empty = field.multiple && !(args[field.name] as unknown[]).length;
         if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(loaded.guild.id, bot, named("channel"), spend));
@@ -301,8 +306,8 @@ export class PageRoutes {
     const value = await formatPageUsers(loaded.pages, name, raw, names, member);
     const ids = pageMentionIds(raw, pageMessagePaths(loaded.pages, name));
     const mentions: PageMentions = {};
-    // Every lookup is started (and kept in `names`, within its 100) before any is waited for, PAGE_MENTION_LOOKUPS at a time.
-    const turn = turns(PAGE_MENTION_LOOKUPS);
+    // Every lookup is started (and kept in `names`, within its 100) before any is waited for, the request's
+    // PAGE_MENTION_LOOKUPS at a time.
     for (const id of ids.users) {
       if (names.has(id) || names.size >= 100) continue;
       names.set(id, turn(() => member(id)).then(name => name ? `@${name}` : id).catch(() => id));
@@ -313,15 +318,18 @@ export class PageRoutes {
     }
     const preview = scope.preview && (ids.roles.size || ids.channels.size)
       ? await this.bots.previewConfigTargets(session.user.id, bot).catch(() => null) : null;
+    // Read as a picker check reads them (security review A3, finding 1): the pickers' copy, Discord asked again at most
+    // once in PICKER_REREAD_MS per server for ids it lacks, short waits, each request charged to this viewer. Discord
+    // failing leaves the names out: the fetch still answers.
     if (ids.roles.size) {
-      const roles = scope.preview ? preview?.roles ?? [] : await this.bots.configRoles(loaded.guild.id, bot).catch(() => []);
+      const roles = scope.preview ? preview?.roles ?? [] : await this.bots.pickerRoles(loaded.guild.id, bot, [...ids.roles], spend).catch(() => []);
       for (const id of ids.roles) {
         const role = roles.find(role => role.id === id);
         if (role) (mentions.roles ??= {})[id] = { name: role.name, color: role.color };
       }
     }
     if (ids.channels.size) {
-      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.configChannels(loaded.guild.id, bot).catch(() => []);
+      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.pickerChannels(loaded.guild.id, bot, [...ids.channels], spend).catch(() => []);
       for (const id of ids.channels) {
         const channel = channels.find(channel => channel.id === id);
         (mentions.channels ??= {})[id] = channel && (loaded.level !== "member" || channel.everyoneCanView === true) ? channel.name : null;
@@ -367,9 +375,9 @@ export class PageRoutes {
     refuseLiveAs(input);
     this.guard.take(bot, session.user.id, Math.max(1, input.fetches.length));
     if (!input.fetches.length) return [];
-    const names = this.userNames(session, bot, input, input.version);
+    const names = this.userNames(session, bot, input, input.version), turn = turns(PAGE_MENTION_LOOKUPS);
     return Promise.all(input.fetches.map(async fetch => {
-      try { return { ok: true as const, ...await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names) }; }
+      try { return { ok: true as const, ...await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names, turn) }; }
       catch (error) {
         if (!(error instanceof ApiError)) throw error;
         return { ok: false as const, error: { status: error.status, code: error.code, message: error.message,

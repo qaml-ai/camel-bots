@@ -827,7 +827,7 @@ per page because the compiler named one problem at a time.
 | `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |
 | `Stat`, `Progress`, titled `Section` | `icon` | One of `PAGE_ICONS` (lucide names in `src/shared/pages/tree.ts`), never a URL. Old tab: no icon. |
 | `Stat`, `Progress`, Table column | `unit` | Words after the value: "2,500 coins". Old tab: the value alone. |
-| Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. Old tab: `key` as text. |
+| Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. At most 4 in a Table (`PAGE_LIMITS.progressColumns`: each is a bar in every row). Old tab: `key` as text. |
 | `List` | `columns: 2\|3` | Rows drawn as cards in a grid (shops, giveaways). One column in a narrow window. Old tab: one column. |
 | every part `when` takes | `unless: V` | Written `when={!row.x}`: hides the part while the value is true. Old tab: the part always shows. |
 
@@ -886,7 +886,10 @@ budget (300 a minute, 60 at once, per viewer and bot), charged before any is ask
 search from that same budget, and asks Discord through the bot's app alone, without listing the server's channels. The
 same words in the same server are answered again from a 10-second copy (per bot app and server, so every bot on the
 shared app shares it). The budget is per bot, so a stranger who adds several public bots to their own server has that
-budget for each of them. The search is off, 404, when pages are.
+budget for each of them. The search is off, 404, when pages are. A member picker names the people already chosen (a
+default, or a pick from before) with that search, by id: one page load names at most 50 of them, 4 at a time through
+one queue for the page (`MemberNaming` in `web/src/pages/discord/bot/page/use-page.ts`); anyone past them shows as
+"Unknown member", as someone nobody could name does.
 
 Every page lookup of a person (names, mentions, member picks) goes through the bot's Discord host, so it counts in the
 bot's action window on the node that serves the page: 200 actions per 10 s, one window for all its public servers
@@ -910,7 +913,12 @@ otherwise). The whole server sees a channel when the @everyone role (its id is t
 View Channel in its server permissions with no @everyone overwrite on the channel or its category denying it, or when
 the channel's own @everyone overwrite allows it (as Discord computes; a category's deny counts too, which is stricter).
 A server that opens channels only to a "Verified" role so shows them as "No Access" to members. When the roles or
-overwrites can't be read, no channel is seen. In a preview, the test server's channels are everyone's, except those
+overwrites can't be read, no channel is seen. Channels and roles are read as a picker check reads them (the 30-second
+copy, Discord asked again at most once every 5 seconds per server, short waits, each request charged to the viewer);
+when Discord fails, the fetch still answers, without those names. A data request's fetches look up their mentioned
+people 8 at a time between them (`PAGE_MENTION_LOOKUPS`). A page draws at most 40 Messages whole (`MESSAGE_BUDGET`),
+counted in the page's order across the whole page, a list's template once for each row its `limit` lets it draw (50
+when it has none); past that a Message shows its head and first line until pressed. In a preview, the test server's channels are everyone's, except those
 of a copied server that its @everyone can't see (worked out the same way from the copy).
 
 ### Every problem at once

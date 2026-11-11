@@ -345,14 +345,29 @@ function hangOf(text: string): string | undefined {
 /**
  * How many Messages a page draws whole (security review b2, finding 2): a List of 200 rows can hold Messages in its
  * template, and drawing hundreds of full messages would hold a viewer's tab. Past this many, counted in the page's
- * order (a template's Messages once for each row), a Message is folded to its head and a line, opened on a press.
+ * order across the whole page (a template's Messages once for each row its list may draw), a Message is folded to its
+ * head and a line, opened on a press.
  */
 export const MESSAGE_BUDGET = 40;
 type MessageRank = { at: number; perRow: number };
 const MessageRanksContext = createContext<ReadonlyMap<PageNode, MessageRank>>(new Map());
 /** The row of the List a part is drawn in: 0 outside one. */
 const RowIndexContext = createContext(0);
-/** Each Message's place in the page's order, and how many Messages its List's template holds (counted for each row). */
+/**
+ * The most rows a Table or List draws, as it draws them (`limitOf`, `controlsOf`): its `limit`, which the compiler
+ * writes as a number (a paged list's always), else 50; one that isn't a number counts as the most a list may hold.
+ */
+function rowsMost(node: PageNode): number {
+  if (node.p?.limit === undefined) return PAGE_LIMITS.rowsDefault;
+  const limit = litOf(node.p?.limit);
+  return typeof limit === "number" && Number.isFinite(limit) ? Math.min(PAGE_LIMITS.rows, Math.max(1, Math.floor(limit))) : PAGE_LIMITS.rows;
+}
+/**
+ * Each Message's place in the page's order, and how many Messages its List's template holds (counted for each row).
+ * A template's rows take their places before what follows the list (security review b3, finding 2): its first row's
+ * Messages are walked, and the places of the rest of the rows its list may draw are kept for them. So the budget is
+ * the whole page's, however many lists share it. The compiler refuses a list inside a template.
+ */
 function rankMessages(root: PageNode): Map<PageNode, MessageRank> {
   const out = new Map<PageNode, MessageRank>();
   let next = 0;
@@ -361,7 +376,12 @@ function rankMessages(root: PageNode): Map<PageNode, MessageRank> {
     if (!node) return;
     if (isMessageNode(node)) out.set(node, { at: next++, perRow });
     for (const kid of kidsOf(node)) walk(kid, perRow);
-    if (node.row) walk(node.row, node.t === "Window" ? perRow : Math.max(perRow, count(node.row)));
+    if (!node.row) return;
+    // A Window's content is drawn once, for the row it was opened from.
+    if (node.t === "Window") { walk(node.row, perRow); return; }
+    const each = count(node.row);
+    walk(node.row, Math.max(perRow, each));
+    next += (rowsMost(node) - 1) * each;
   };
   walk(root, 0);
   return out;

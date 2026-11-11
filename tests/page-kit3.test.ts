@@ -491,6 +491,55 @@ test("a Message's people are looked up together, a few at a time, within the 100
   assert.equal(state.lookups.length, 30);
 });
 
+test("one data request's fetches share its mention lookups, a few at a time between them (security review A3, finding 3)", async () => {
+  const { state, bots, read } = serving();
+  const ids = people(30);
+  let running = 0, most = 0;
+  bots.pageMember = async (_event, _manifest, id) => {
+    most = Math.max(most, ++running);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    running--; state.lookups.push(id);
+    return `Person ${id}`;
+  };
+  state.pages = [tree({ t: "Page", c: [message({ data: 0, path: [] })] })];
+  // Three fetches of the same data, ten people each.
+  bots.runPage = async (_bot: string, _user: string, _build: unknown, event: any) => {
+    state.events.push(event);
+    return { ok: true, result: { content: ids.slice(event.args.n * 10, event.args.n * 10 + 10).map(id => `<@${id}>`).join(" ") } };
+  };
+  const answers = (await read({ fetches: [0, 1, 2].map(n => ({ name: "messages", args: { n } })) })).body;
+  for (const [n, answer] of answers.entries()) assert.equal(answer.mentions.users[ids[n * 10 + 9]], `Person ${ids[n * 10 + 9]}`);
+  assert.equal(most, PAGE_MENTION_LOOKUPS, "not 8 for each fetch");
+  assert.equal(state.lookups.length, 30);
+});
+
+test("Message mentions name channels and roles from the picker check's reads, charged to the viewer, and a failure leaves the names out (security review A3, finding 1)", async () => {
+  const { state, read } = serving();
+  state.pages = [tree({ t: "Page", c: [message({ data: 0, path: [] })] })];
+  state.result = { content: `<@&${R}> <#${C}> <#${PRIVATE}>` };
+  state.rights = "member";
+  assert.deepEqual((await read()).body[0].mentions, { roles: { [R]: { name: "Helpers", color: 0x123456 } }, channels: { [C]: "general", [PRIVATE]: null } });
+  assert.deepEqual(state.checked, [["roles", [R]], ["channels", [C, PRIVATE]]], "the mention ids, looked up as a picker check looks them up");
+  // Discord failing (a rate limit, the app gone, no answer) fails no fetch: the names it couldn't read are left out.
+  for (const failure of ["roles", "channels rate"]) {
+    state.failure = failure;
+    const answer = (await read()).body[0];
+    assert.ok(answer.ok, failure);
+    assert.deepEqual(answer.mentions, failure === "roles" ? { channels: { [C]: "general", [PRIVATE]: null } } : { roles: { [R]: { name: "Helpers", color: 0x123456 } }, channels: { [C]: null, [PRIVATE]: null } });
+  }
+  state.failure = ""; state.conflict = "app_not_installed";
+  const gone = (await read()).body[0];
+  assert.ok(gone.ok);
+  assert.deepEqual(gone.mentions, { channels: { [C]: null, [PRIVATE]: null } });
+  // Each Discord request the reads send costs this viewer one of the page budget: 20 a read here, so the third request waits.
+  const fresh = serving();
+  fresh.state.pages = state.pages; fresh.state.result = state.result; fresh.state.requestsPerList = 20;
+  assert.equal((await fresh.read()).status, 200);
+  assert.equal((await fresh.read()).status, 200);
+  const limited = await fresh.read();
+  assert.deepEqual([limited.status, limited.body.error.code], [429, "page_rate_limited"]);
+});
+
 test("preview pickers leave out an owner without a Discord id, and members see a test channel's name unless the copied server hides it", async () => {
   const OWNER = "pw_1a2b3c4d5e6f7a8b", CATEGORY = "200000000000000040", INSIDE = "200000000000000041", OPENED = "200000000000000042";
   const overwrite = (allow: string[], deny: string[]) => ({ role: G, allow, deny });

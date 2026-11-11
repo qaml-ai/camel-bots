@@ -415,6 +415,34 @@ describe("round 2: a page's messages, avatars, times", () => {
     expect(out).toContain("on top");
     expect(out.match(/class="dash-dcm-folded"/g)).toHaveLength(6);
   });
+  /** How many of a page's Messages are drawn whole and how many folded. */
+  const counted = (out: string) => {
+    const folded = out.match(/class="dash-dcm-folded"/g)?.length ?? 0;
+    return { folded, whole: (out.match(/class="dash-dcm"/g)?.length ?? 0) - folded };
+  };
+  it("counts the budget across the page: 40 Lists sharing one answer draw 40 messages in full, not 40 each (security review b3, finding 2)", () => {
+    // Each its own node, as a tree read from JSON has them.
+    const list = () => node("List", { of: data(0), limit: lit(8) }, undefined, { row: node("Message", { of: row("m") }) });
+    const out = html({ tree: tree(Array.from({ length: 40 }, list), 1), data: { 0: ready(Array.from({ length: 8 }, (_, i) => ({ m: `msg ${i}` }))) } });
+    expect(counted(out)).toEqual({ whole: 40, folded: 280 });
+    // With no limit a list may draw 50 rows, and they are counted: the first list's 8 are whole, the rest folded.
+    const unlimited = () => node("List", { of: data(0) }, undefined, { row: node("Message", { of: row("m") }) });
+    expect(counted(html({ tree: tree([unlimited(), unlimited()], 1), data: { 0: ready(Array.from({ length: 8 }, (_, i) => ({ m: `msg ${i}` }))) } })))
+      .toEqual({ whole: 8, folded: 8 });
+  });
+  it("counts a List's rows before the Messages after it: a 200-row List then 39 Messages draws 40 in full", () => {
+    const after = Array.from({ length: 39 }, (_, i) => node("Message", { of: data(1, `m${i}`) }));
+    const rows = (n: number) => ready(Array.from({ length: n }, (_, i) => ({ m: `msg ${i}` })));
+    const values = ready(Object.fromEntries(after.map((_, i) => [`m${i}`, `msg ${1000 + i}`])));
+    const long = node("List", { of: data(0), limit: lit(200) }, undefined, { row: node("Message", { of: row("m") }) });
+    expect(counted(html({ tree: tree([long, ...after], 2), data: { 0: rows(200), 1: values } }))).toEqual({ whole: 40, folded: 199 });
+    // A List of at most 10 rows keeps 10 places: 30 of the Messages after it are whole.
+    const short = node("List", { of: data(0), limit: lit(10) }, undefined, { row: node("Message", { of: row("m") }) });
+    const out = html({ tree: tree([short, ...after], 2), data: { 0: rows(10), 1: values } });
+    expect(counted(out)).toEqual({ whole: 40, folded: 9 });
+    expect(out).toContain('dash-dcm-folded-words">msg 1030<');
+    expect(out).not.toContain('dash-dcm-folded-words">msg 1029<');
+  });
   it("draws a fold whose title comes from data and turns empty and back: a fold with words, a plain Section without", () => {
     // Its part shows by data 1, so what the page asks for says whether the fold's inside was read.
     const fold = node("Section", { title: data(0, "title"), fold: lit(true) }, [text("the answer inside", { when: data(1, "on") })]);

@@ -2183,6 +2183,23 @@ test("units are fixed words on Stat, Progress and numeric or progress columns", 
   for (const kind of ["avatar", "tag", "channel", "message"]) assert.equal(problem(column(`${kind}: "field", unit: "XP"`)).code, "column_unit");
 });
 
+test("a Table has 4 progress columns at most, and other columns as many as before", () => {
+  const table = (columns: string[]) => page(`<Table of={bot.data("rows")} columns={[${columns.join(", ")}]} />`);
+  const bar = (i: number) => `{ key: "points${i}", label: "Goal ${i}", progress: "goal${i}" }`;
+  const plain = (i: number) => `{ key: "wins${i}", label: "Wins ${i}" }`;
+  const four = compiled(table([0, 1, 2, 3].map(bar)));
+  assert.equal(four.tree.kit, 3);
+  onlyKnownShapes(four.tree);
+  // Plain columns beside them don't count, nor do kit 1 and 2 columns in a Table with no bars.
+  assert.ok(compiled(table([...[0, 1, 2, 3].map(bar), ...Array.from({ length: 30 }, (_, i) => plain(i))])).ok);
+  assert.ok(compiled(table(Array.from({ length: 60 }, (_, i) => i % 2 ? plain(i) : `{ key: "name${i}", label: "Who", avatar: "face" }`))).ok);
+  const found = problem(table([0, 1, 2, 3, 4].map(bar)));
+  assert.deepEqual([found.code, found.part, found.prop], ["progress_columns", "Table", "columns"]);
+  assert.equal(found.message, 'a Table has 4 progress columns at most, not 5. Show the others as numbers, like { key: "wins", label: "Wins", unit: "wins" }, or put them in a second Table.');
+  // The same key in each column is still one bar a column.
+  assert.equal(problem(table(Array.from({ length: 400 }, () => `{ key: "a", label: "", progress: "b" }`))).code, "progress_columns");
+});
+
 test("unchecked output warns once per data item and names at most five fields", () => {
   const source = page(`${["a", "b", "c", "d", "e", "f", "a"].map(field => `<Text>{bot.data("stats").${field}}</Text>`).join("")}
     <List of={bot.data("stats").rows}>{(row) => <Text>{row.name}</Text>}</List>
