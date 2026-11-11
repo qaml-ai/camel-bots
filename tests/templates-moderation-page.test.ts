@@ -461,6 +461,18 @@ test("a name with bidi controls (U+202E turns what follows around) goes into eac
   assert.deepEqual(lines.filter(line => BIDI.test(line)), []);
 });
 
+// Security round two, ruling 30: what the member wrote in the appeal and staff's note go through the rows' cleanText.
+test("the case window's appeal and the note in its answer line come without control characters, as every row's text", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+  insertCase(rig, { case_id: 1, user_id: IDS.bo, user_name: "Bo", kind: "warn", by_id: IDS.ada, by_name: "Ada", strikes: 1, status: "kept", handled_by: IDS.ada, reason: "rude", at: now - HOUR,
+    appeal: JSON.stringify({ what: "I\u0007 was\u001b[2J kind", why: "\u0000please", at: now, dm: "", gone: false, answer: "kept", note: "Ask\u0008 first.\u007f" }) });
+  const detail = await read(rig, "case", { case: 1 });
+  assert.deepEqual([detail.appeal_what, detail.appeal_why, detail.answer_line], ["I was[2J kind", "please", "Kept by you. Their note: Ask first."]);
+  assert.equal(Object.values(detail).filter(value => typeof value === "string" && CONTROL.test(value)).length, 0);
+});
+
 test("the can_* flags follow the card's kind: removal and urgent Right call and Undo, Unsure Remove it and It's fine and no Undo, safety I'm on it and It was a joke, held Protect minors Delete it and Undo, a staff ban Undo, a case with no card nothing", options, async () => {
   const { rig } = await board();
   const open = await read(rig, "cases", { view: "open", limit: 25 });

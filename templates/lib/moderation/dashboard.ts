@@ -610,9 +610,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   }
   if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent", c.user_id);
   if (appeal) {
-    row.appeal_what = appeal.what;
-    if (appeal.why) row.appeal_why = appeal.why;
-    if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, appeal.note ?? "");
+    // The member's words and staff's note, without control characters, as every row's text.
+    row.appeal_what = cleanText(appeal.what);
+    if (cleanText(appeal.why)) row.appeal_why = cleanText(appeal.why);
+    if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, cleanText(appeal.note ?? ""));
     if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.standing, reach.back([c])));
   }
   if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c));
