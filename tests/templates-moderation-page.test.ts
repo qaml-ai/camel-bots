@@ -361,6 +361,15 @@ test("the overview in a raid: every raid field; Ban 3 accounts? for three spam a
   }
 });
 
+test("the page's Ban the spam accounts sends the count its window shows, beside the raid it is for (security round one, ruling 6)", options, async () => {
+  const { page } = await compiled();
+  const ban = [...nodes(page.root)].find(node => node.t === "Button" && lit(node.p?.label) === "Ban the spam accounts")!;
+  const args = (ban.p!.args as unknown as { args: Record<string, PageValue> }).args;
+  assert.deepEqual(Object.keys(args).sort(), ["accounts", "raid", "what"]);
+  assert.equal(shown(args.what!), "ban");
+  assert.deepEqual(args.accounts, JSON.parse(JSON.stringify(args.raid).replace('"raid_id"', '"accounts"')), "the overview's raid.accounts, the number its title counts");
+});
+
 test("the help line names /mod rules when the bot has a second module", options, async () => {
   const rig = await rigWith(["moderation", "leveling"]);
   opened.push(rig);

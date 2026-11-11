@@ -593,6 +593,38 @@ test("Ban the spam accounts on the page does what the raid card's Ban (and its B
   assert.deepEqual(bans.map(job => [job.data.user, job.data.by]), people.joiners.slice(0, 3).map(user => [user.id, "Ada"]));
 });
 
+// Security round one, ruling 6: "Ban 3 accounts?" bans those 3, whoever was caught after the window opened.
+test("Ban the spam accounts bans as many as its window counted, the first caught first, and says how many were caught since; the next press bans those", options, async () => {
+  const rig = await rigWith();
+  try {
+    const raid = await raidOn(rig, raiders());
+    decideWith(rig, {});
+    const overview = await rig.pageAs("owner", "data", "moderation_overview");
+    ok(overview);
+    const shown = (overview.outcome.result as { raid: { accounts: number; ban_title: string } }).raid;
+    assert.deepEqual([shown.accounts, shown.ban_title], [3, "Ban 3 accounts?"], "the window opens on three");
+    // Two more spam accounts are caught while it is open.
+    const [row] = rig.query<{ raiders: string }>("select raiders from moderation_raids where guild_id = ? and raid_id = ?", GUILD, raid);
+    const first = JSON.parse(row!.raiders) as string[], later = [newAccount(1, "K1").id, newAccount(1, "K2").id];
+    rig.exec("update moderation_raids set raiders = ? where guild_id = ? and raid_id = ?", JSON.stringify([...first, ...later]), GUILD, raid);
+
+    const pressed = await method(rig, "raid", { raid: String(raid), what: "ban", accounts: shown.accounts });
+    ok(pressed);
+    assert.deepEqual(pressed.outcome.result, { done: "Banning 3 accounts. 2 more joined since." });
+    const queued = () => rig.query<{ data: string }>("select data from core_queue where module = 'moderation' and kind = 'raidban' order by id").map(job => (JSON.parse(job.data) as { user: string }).user);
+    assert.deepEqual(queued(), first, "the three the window counted");
+    const again = await rig.pageAs("owner", "data", "moderation_overview");
+    ok(again);
+    assert.equal((again.outcome.result as { raid: { accounts: number } }).raid.accounts, 2, "the two caught since are left");
+
+    // A count past those left (an old window) bans those left, and no one twice.
+    const next = await method(rig, "raid", { raid: String(raid), what: "ban", accounts: 5 });
+    ok(next);
+    assert.deepEqual(next.outcome.result, { done: "Banning 2 accounts." });
+    assert.deepEqual(queued(), [...first, ...later]);
+  } finally { rig.close(); }
+});
+
 test("Time out on the page for a member whose only case is an open Unsure flag leaves the flag open, as the spec says (the Unsure card's Time out makes it a right call)", options, async () => {
   const id = snowflake(), lee = newAccount(200, "Lee");
   const { card, page, seeded } = await sameAsCard({

@@ -19,7 +19,7 @@ export default (
           <Button action={bot.method("moderation_raid")} label="It's not a raid"
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "not" }} />
           <Button action={bot.method("moderation_raid")} label="Ban the spam accounts" tone="danger"
-            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban" }}
+            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban", accounts: bot.data("moderation_overview").raid.accounts }}
             when={bot.data("moderation_overview").raid.can_ban} confirm="Their messages from the last day are deleted too.">
             <Text title>{bot.data("moderation_overview").raid.ban_title}</Text>
           </Button>

@@ -274,15 +274,20 @@ async function raidersLeft(ctx: Ctx, core: ModCore, guild: string, by: Actor, id
   return left.length ? { counts, raiders, left } : refuse("handled", RAID_TEXT.alreadyBanning);
 }
 
-/** Ban a raid's spam accounts (the card's Ban, once it's confirmed): queued, and the raid card counts them as they go. */
-export async function banRaiders(ctx: Ctx, core: ModCore, guild: string, by: Actor, id: number): Promise<Result<{ banning: number }>> {
+/**
+ * Ban a raid's spam accounts (the card's Ban, once it's confirmed): queued, and the raid card counts them as they go.
+ * `most`: no more than its question counted (the page's window), the first caught first; those caught since wait for
+ * the next press. There is no refusal for them: in a live raid more keep coming.
+ */
+export async function banRaiders(ctx: Ctx, core: ModCore, guild: string, by: Actor, id: number, most = Infinity): Promise<Result<{ banning: number }>> {
   const found = await raidersLeft(ctx, core, guild, by, id);
   if ("ok" in found) return found;
   const { counts, raiders, left } = found;
-  counts.ban = raiders.length;
+  const banning = left.slice(0, most);
+  counts.ban = (counts.ban || 0) + banning.length;
   await saveRaid(ctx, core, guild, id, counts, raiders);
-  await core.queue.add(guild, "raidban", left.map(user => ({ user, raid: id, by: by.name })), "moderation");
-  return { ok: true, text: `Banning ${left.length}. The raid card counts them as they go.`, banning: left.length };
+  await core.queue.add(guild, "raidban", banning.map(user => ({ user, raid: id, by: by.name })), "moderation");
+  return { ok: true, text: `Banning ${banning.length}. The raid card counts them as they go.`, banning: banning.length };
 }
 
 /** The raid card's buttons: End raid mode, Not a raid, and Ban (which asks first: Ban them, or Cancel). */

@@ -232,7 +232,7 @@ test("the bot's owner, who owns the server: reads every part of the page with ev
     assert.deepEqual(answered(accepted), { done: "Accepted. They'll see it when they press Check my appeal." });
     assert.deepEqual(calls(accepted, "unban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.jo.id]]);
     assert.deepEqual(answered(await as("method", "allow_appeals", { member: w.lee.id })), { done: "They can appeal again." });
-    assert.deepEqual(answered(await as("method", "raid", { raid: String(w.raidId), what: "ban" })), { done: "Done." });
+    assert.deepEqual(answered(await as("method", "raid", { raid: String(w.raidId), what: "ban" })), { done: `Banning ${overview.raid.accounts} accounts.` }, "an old tab's Ban, with no count: all of them");
 
     assert.deepEqual([w.removal, w.kimBan, w.joBan].map(id => statusOf(rig, id)), ["right", "undone", "accepted"]);
     assert.deepEqual(rig.query("select cleared from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, w.leeWarn), [{ cleared: 1 }]);
@@ -507,7 +507,7 @@ const INPUTS: Record<string, string[]> = {
   moderation_overview: [], moderation_cases: ["by", "limit", "member", "page", "q", "view", "what", "when"], moderation_people: ["limit", "page", "q", "who"],
   moderation_person: ["member"], moderation_case: ["case"], moderation_answer: ["answer", "case", "strike"], moderation_undo: ["case"],
   moderation_unstrike: ["case"], moderation_act: ["delete", "length", "member", "note", "reason", "what"], moderation_appeal: ["answer", "case", "note"],
-  moderation_allow_appeals: ["member"], moderation_raid: ["raid", "what"],
+  moderation_allow_appeals: ["member"], moderation_raid: ["accounts", "raid", "what"],
 };
 /** Names that would claim who is calling or where (compose's own list and more). */
 const IDENTITY = /^(guild|server|user|actor|caller|viewer|rights|preview|permissions?|owner|manager|admin(istrator)?)(_?id)?$/i;
@@ -636,6 +636,7 @@ test("method arguments a page could never send: camel's schema turns some away, 
       ["act", { member: first, what: "purge" }], ["act", { member: first, what: "ban", delete: "year" }], ["act", { member: "1".repeat(21), what: "kick" }],
       ["act", { member: first, what: "timeout", length: "2h" }], ["act", { member: first }], ["act", { member: 5, what: "kick" }],
       ["raid", { raid: "1".repeat(21), what: "end" }], ["raid", { raid: "1", what: "stop" }], ["raid", { raid: 1, what: "end" }], ["raid", { raid: "1" }],
+      ["raid", { raid: "1", what: "ban", accounts: 0 }], ["raid", { raid: "1", what: "ban", accounts: 1.5 }], ["raid", { raid: "1", what: "ban", accounts: "3" }],
       ["allow_appeals", { member: 12345 }], ["allow_appeals", {}],
     ] as Array<[string, Args]>) turnedAway(await as("method", short, args), ARGS);
     for (const [short, args] of [

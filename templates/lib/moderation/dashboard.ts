@@ -658,10 +658,15 @@ async function allow(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
 
 async function raid(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const id = memberArg(args.raid, who), action = choice(args.what, ["end", "not", "ban"] as const, who);
+  // Ban's window counted these (an old tab sends none: all of them); a whole number from 1, as a case's is.
+  const accounts = args.accounts === undefined ? Infinity : caseArg(args.accounts, who);
   const row = await latestRaid(ctx, who.guild.id, true);
   if (!row || row.raid_id !== Number(id)) who.refuse(PAGE.raidOver);
-  return action === "ban" ? pageWords(who, "banRaiders", await banRaiders(ctx, core, who.guild.id, who.user, row.raid_id))
-    : pageWords(who, "endRaid", await endRaid(ctx, core, who.guild.id, who.user, row.raid_id, action === "not"));
+  if (action !== "ban") return pageWords(who, "endRaid", await endRaid(ctx, core, who.guild.id, who.user, row.raid_id, action === "not"));
+  const left = (JSON.parse(row.raiders) as string[]).length - ((JSON.parse(row.counts) as { ban?: number }).ban || 0);
+  const result = await banRaiders(ctx, core, who.guild.id, who.user, row.raid_id, accounts);
+  if (!result.ok) return pageWords(who, "banRaiders", result);
+  return { done: PAGE.raidBanning(result.banning, Math.max(0, left - result.banning)) };
 }
 
 // Closed schemas list every field the page reads, including each view's optional fields.
@@ -707,6 +712,6 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
     act: method(object({ member, what: oneOf("warn", "timeout", "kick", "ban", "note"), reason: string, note: string,
       length: oneOf("10m", "1h", "1d", "1w", "28d", "forever", "7d", "30d"), delete: oneOf("none", "hour", "day", "week") }, ["member", "what"]), act),
     appeal: method(object({ case: caseId, answer: oneOf("accept", "keep", "stop"), note: string }, ["case", "answer"]), appeal),
-    allow_appeals: method(memberInput, allow), raid: method(object({ raid: member, what: oneOf("end", "not", "ban") }), raid),
+    allow_appeals: method(memberInput, allow), raid: method(object({ raid: member, what: oneOf("end", "not", "ban"), accounts: { type: "integer", minimum: 1 } }, ["raid", "what"]), raid),
   },
 };

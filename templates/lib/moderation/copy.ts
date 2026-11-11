@@ -329,6 +329,8 @@ export const PAGE = {
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
   raidDone: (done: string) => `${done}.`,
   banTitle: (n: number) => `Ban ${plural(n, "account")}?`,
+  /** Ban's answer: the accounts its window counted, queued, and those caught since, left for the next press. */
+  raidBanning: (n: number, since: number) => `Banning ${plural(n, "account")}.${since ? ` ${since} more joined since.` : ""}`,
   justStrike: "Just a strike",
   warn: (n: number, step: string) => `That will be strike ${n}.${step ? ` It sets off a ${step}.` : ""}`,
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
