@@ -3526,5 +3526,19 @@
   "After that, no AI replies until free AI is back.": "After that, no AI replies until free AI is back.",
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "Free AI is gone in about {freeTime}, then your {n} credits run out too.",
   "That leaves about {gap} with no AI replies before free AI is back.": "That leaves about {gap} with no AI replies before free AI is back.",
-  "No credits left.": "No credits left."
+  "No credits left.": "No credits left.",
+  "Your bots can have dashboards now": "Your bots can have dashboards now",
+  "Ask camel-builder for a page with stats, leaderboards and settings.": "Ask camel-builder for a page with stats, leaderboards and settings.",
+  "It shows up next to your test channel.": "It shows up next to your test channel.",
+  "Show me": "Show me",
+  "Make me a leaderboard page": "Make me a leaderboard page",
+  "Done. Your leaderboard is ready.": "Done. Your leaderboard is ready.",
+  "Leaderboard": "Leaderboard",
+  "Messages this week": "Messages this week",
+  "vs. last week": "vs. last week",
+  "Messages per day": "Messages per day",
+  "Messages": "Messages",
+  "mika": "mika",
+  "juniper": "juniper",
+  "theo": "theo"
 }

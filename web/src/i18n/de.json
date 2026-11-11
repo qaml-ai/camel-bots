@@ -3526,5 +3526,19 @@
   "After that, no AI replies until free AI is back.": "Danach keine KI-Antworten, bis die kostenlose KI zurück ist.",
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "Die kostenlose KI ist in etwa {freeTime} aufgebraucht, danach auch deine {n} Credits.",
   "That leaves about {gap} with no AI replies before free AI is back.": "Dann gibt es etwa {gap} lang keine KI-Antworten, bis die kostenlose KI zurück ist.",
-  "No credits left.": "Keine Credits mehr."
+  "No credits left.": "Keine Credits mehr.",
+  "Your bots can have dashboards now": "Deine Bots können jetzt Dashboards haben",
+  "Ask camel-builder for a page with stats, leaderboards and settings.": "Bitte camel-builder um eine Seite mit Statistiken, Bestenlisten und Einstellungen.",
+  "It shows up next to your test channel.": "Sie erscheint neben deinem Testkanal.",
+  "Show me": "Zeig es mir",
+  "Make me a leaderboard page": "Mach mir eine Seite mit einer Bestenliste",
+  "Done. Your leaderboard is ready.": "Fertig. Deine Bestenliste steht.",
+  "Leaderboard": "Bestenliste",
+  "Messages this week": "Nachrichten diese Woche",
+  "vs. last week": "ggü. Vorwoche",
+  "Messages per day": "Nachrichten pro Tag",
+  "Messages": "Nachrichten",
+  "mika": "lena",
+  "juniper": "jonas",
+  "theo": "finn"
 }

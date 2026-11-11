@@ -3526,5 +3526,19 @@
   "After that, no AI replies until free AI is back.": "उसके बाद मुफ़्त AI लौटने तक कोई AI जवाब नहीं।",
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "मुफ़्त AI करीब {freeTime} में खत्म हो जाएगा, फिर आपके {n} क्रेडिट भी खत्म हो जाएँगे।",
   "That leaves about {gap} with no AI replies before free AI is back.": "इससे मुफ़्त AI लौटने से पहले करीब {gap} तक कोई AI जवाब नहीं होगा।",
-  "No credits left.": "कोई क्रेडिट नहीं बचा।"
+  "No credits left.": "कोई क्रेडिट नहीं बचा।",
+  "Your bots can have dashboards now": "अब आपके bots के डैशबोर्ड हो सकते हैं",
+  "Ask camel-builder for a page with stats, leaderboards and settings.": "camel-builder से stats, leaderboard और सेटिंग वाला पेज बनवाएँ।",
+  "It shows up next to your test channel.": "यह आपके परीक्षण channel के बगल में दिखता है।",
+  "Show me": "दिखाएँ",
+  "Make me a leaderboard page": "मेरे लिए एक leaderboard पेज बनाओ",
+  "Done. Your leaderboard is ready.": "हो गया। आपका leaderboard तैयार है।",
+  "Leaderboard": "लीडरबोर्ड",
+  "Messages this week": "इस हफ़्ते के संदेश",
+  "vs. last week": "पिछले हफ़्ते से",
+  "Messages per day": "हर दिन के संदेश",
+  "Messages": "संदेश",
+  "mika": "aarav",
+  "juniper": "priya",
+  "theo": "kabir"
 }

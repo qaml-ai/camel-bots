@@ -1,0 +1,70 @@
+/*
+ * The dashboards window's art (dashboards-art.tsx): a product shot of the builder chat and a dashboard page, drawn by
+ * the app's own parts at their real size inside `.dart-scene`, which is scaled to fit and cropped at the bottom.
+ * Imported by the art alone, so it loads with the window's chunk. Colours are the theme's tokens only.
+ * Every move is in dashboards-art.tsx (one clock); what is written here is the last frame.
+ */
+.dart {
+  position: relative;
+  /* Shorter on a short screen: the scene is cropped more, never squeezed. */
+  height: clamp(180px, 40dvh, 336px);
+  overflow: hidden;
+  isolation: isolate;
+  /* Japanese wraps between phrases, not inside a word. */
+  word-break: auto-phrase;
+  background:
+    radial-gradient(120% 130% at 0% 0%, color-mix(in oklab, var(--brand) 42%, transparent) 0%, transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, color-mix(in oklab, var(--brand) 18%, transparent) 0%, transparent 70%),
+    color-mix(in oklab, var(--brand) 12%, var(--popover));
+}
+/* The cropped edge melts into the window's words. */
+.dart::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  height: 36px;
+  background: linear-gradient(to bottom, color-mix(in oklab, var(--popover) 0%, transparent), var(--popover));
+  pointer-events: none;
+}
+.dart-scene {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+/* The app, as it looks: the chat and the preview window's page, one window with rounded top corners. */
+.dart-window {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--background);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand) 22%, transparent), 0 16px 48px rgb(0 0 0 / 0.32);
+  color: var(--foreground);
+}
+.dart.is-stack { height: clamp(180px, 46dvh, 390px); }
+.dart.is-wide .dart-window { grid-template-columns: 200px 500px; min-height: 520px; }
+.dart.is-wide .dart-chat { border-right: 1px solid var(--border); }
+.dart.is-stack .dart-window { width: 480px; min-height: 680px; align-content: start; }
+.dart.is-stack .dart-chat { border-bottom: 1px solid var(--border); }
+
+/* The chat: camel-builder's messages at Discord's chat scale (chat-log.tsx `Message`). */
+.dart-chat { min-width: 0; padding: 0 0 17px; font-size: 16px; }
+.dart-msg { display: grid; grid-template-columns: 72px minmax(0, 1fr); margin-top: 17px; padding-right: 16px; }
+.dart-msg-pic { display: flex; justify-content: center; padding-top: 2px; }
+.dart-who { overflow: hidden; color: var(--dc-strong); font-weight: 500; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+.dart-words { position: relative; color: var(--dc-text); line-height: 1.375; overflow-wrap: anywhere; }
+/* camel-builder typing, where its answer comes. Gone by the last frame. */
+.dart-dots { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 4px; height: 22px; opacity: 0; }
+.dart-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dc-muted); }
+
+/* The page: the dashboard's own parts in two columns, the table's as wide as its numbers need. */
+.dart-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; }
+.dart-cols { display: grid; grid-template-columns: 248px minmax(0, 1fr); align-items: start; gap: 16px; }
+.dart-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* A tile's hint line holding a trend tag: the tag, then the words. */
+.dart-hint { display: flex; align-items: center; gap: 6px; }
+.dart-hint > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
