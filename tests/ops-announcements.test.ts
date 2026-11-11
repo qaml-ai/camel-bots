@@ -30,7 +30,7 @@ test("announcement readout counts people, excludes the team, and measures each s
   const dash = rows.find(row => row.announcement === DASHBOARDS_ANNOUNCEMENT)!;
   assert.deepEqual({ ...dash, first_shown: undefined, last_shown: undefined }, {
     announcement: DASHBOARDS_ANNOUNCEMENT, shown: 5, tried: 1, dismissed: 1, open: 3,
-    first_shown: undefined, last_shown: undefined, made_page_7d: 2, made_page_7d_pct: 40, full_window: 4,
+    first_shown: undefined, last_shown: undefined, made_page_7d: 2, made_page_7d_full: 1, made_page_7d_pct: 25, full_window: 4,
   });
   assert.equal(dash.first_shown.toISOString(), "2026-10-01T00:00:00.000Z");
   assert.ok(dash.last_shown > dash.first_shown);
@@ -40,11 +40,13 @@ test("announcement readout counts people, excludes the team, and measures each s
   assert.equal(voice.open, 0);
   assert.equal(voice.made_page_7d, null);
   assert.equal(voice.made_page_7d_pct, null);
+  assert.equal(voice.made_page_7d_full, null);
   assert.equal(voice.full_window, null);
   const included = (await announcements(db, ["team"], true)).find(row => row.announcement === DASHBOARDS_ANNOUNCEMENT)!;
   assert.equal(included.shown, 6);
   assert.equal(included.made_page_7d, 3);
-  assert.equal(included.made_page_7d_pct, 50);
+  assert.equal(included.made_page_7d_full, 2);
+  assert.equal(included.made_page_7d_pct, 40);
   assert.equal(included.full_window, 5);
 
   // The tool and the operator endpoint read the same rows. /api/ops/:tool uses the tool's schema too.
@@ -64,4 +66,17 @@ test("announcement readout counts people, excludes the team, and measures each s
 test("announcements with no rows have no readout", async () => {
   const { pool } = await testDatabase();
   assert.deepEqual(await announcements(pool(), []), []);
+});
+
+test("a partial week has no adoption percentage yet", async () => {
+  const { pool } = await testDatabase();
+  const db = pool();
+  await db.query("insert into users (id, name) values ('recent', 'Recent')");
+  await db.query("insert into user_announcements (user_id, announcement) values ('recent', $1)", [DASHBOARDS_ANNOUNCEMENT]);
+  await db.query("insert into app_bots (bot, owner, page_made_at) values ('template', 'recent', now())");
+  const [row] = await announcements(db, []);
+  assert.equal(row.made_page_7d, 1);
+  assert.equal(row.made_page_7d_full, 0);
+  assert.equal(row.full_window, 0);
+  assert.equal(row.made_page_7d_pct, null);
 });

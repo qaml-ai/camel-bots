@@ -22,11 +22,11 @@ const enc = encodeURIComponent;
 // Every page request says which kit this build draws (`kit=2`), so a tab from before kits can be told to reload.
 const pageQuery = (scope: PageScope) => `preview=${scope.preview}${scope.guild ? `&guild=${enc(scope.guild)}` : ""}${viewedAs(scope.as) ? `&as=${viewedAs(scope.as)}` : ""}&${PAGE_KIT_QUERY}`;
 
-async function request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+async function request(method: string, path: string, body?: unknown, signal?: AbortSignal, keepalive = false): Promise<Response> {
   const headers: Record<string, string> = {};
   if (method !== "GET") headers["X-Requested-With"] = "fetch";
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal });
+  const response = await fetch(path, { method, headers, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body), signal, keepalive });
   if (!response.ok) {
     const value = (await response.json().catch(() => ({}))) as { error?: string | { code?: string; message?: string; retryAfter?: number; profile?: unknown } };
     const error = typeof value.error === "object" ? value.error : { message: value.error };
@@ -88,7 +88,8 @@ export const realApi: Api = {
     await request("POST", "/api/me/community-card", { action });
   },
   async announcement(announcement, action) {
-    await request("POST", "/api/me/announcement", { announcement, action });
+    const response = await request("POST", "/api/me/announcement", { announcement, action }, undefined, action !== "shown");
+    return z.object({ recorded: z.boolean() }).parse(await response.json());
   },
   requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),
   confirmEmailCode: (code) => json(meSchema, "POST", "/api/me/email/confirm", { code }),

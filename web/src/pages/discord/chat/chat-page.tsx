@@ -272,7 +272,7 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
     <div className="flex h-dvh min-w-0">
       <AnnouncementWindow me={me} bots={list} panel={panel} newest={newest}
         botsLoaded={!!bots.data} historyRead={snapshot.loaded} builderPending={builder.isPending} status={snapshot.status}
-        copyServer={!!copyServer} templateWaiting={!!pendingStart && !deliveredStart} />
+        copyServer={!!copyServer} templateWaiting={!!pendingStart && !deliveredStart} waitingCard={!!waiting} />
       <div data-chat-status={snapshot.status} className="flex min-w-0 flex-[1_1_0] flex-col">
         <header className="flex h-[52px] flex-none items-center gap-2.5 border-b pr-3 pl-4">
           <CamelAvatar className="size-6" />

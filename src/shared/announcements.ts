@@ -46,6 +46,8 @@ export interface AnnouncementFacts {
   voiceBot: boolean;
   /** A bot of theirs has had a ui/ file, in its saved code or draft. */
   ownPage: boolean;
+  /** The one-time saved-page backfill finished. */
+  pagesKnown?: boolean;
   /** The signed-in web app first loaded at least 12 hours ago. */
   webBefore: boolean;
   /** Every announcement with a user_announcements row, whether closed or not. */
@@ -54,7 +56,7 @@ export interface AnnouncementFacts {
 }
 /** Each announcement's audience, before shown/closed and the end date are checked. */
 const AUDIENCE: Record<Announcement, (facts: AnnouncementFacts) => boolean> = {
-  [DASHBOARDS_ANNOUNCEMENT]: (facts) => facts.liveBot && !facts.ownPage && facts.webBefore,
+  [DASHBOARDS_ANNOUNCEMENT]: (facts) => facts.pagesKnown === true && facts.liveBot && !facts.ownPage && facts.webBefore,
   [CREATOR_ANNOUNCEMENT]: (facts) => facts.creatorOffer === true,
   [INVITE_ANNOUNCEMENT]: (facts) => facts.liveBot,
   [VOICE_ANNOUNCEMENT]: (facts) => facts.liveBot && !facts.voiceBot,

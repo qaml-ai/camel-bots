@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { BotManifest } from "../src/types.ts";
 import { Bots, sourceHash } from "../src/api/bots.ts";
 import type { Drafts } from "../src/api/drafts.ts";
-import { compilePages } from "../src/api/pages.ts";
+import { compilePages, isGeneratedPage } from "../src/api/pages.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { Versions } from "../src/app/versions.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -93,6 +93,13 @@ const pageMadeMigration = readFileSync(new URL("../migrations/202611111940_bot_p
 test("the first-page migration excludes exactly the compiler's generated Settings page", () => {
   const generated = compilePages({}, {} as BotManifest).pages[0];
   assert.equal(generated.id, "index");
+  const old = compilePages({ "ui/index.tsx": 'import { Page, Settings } from "@camel/ui"; export default (<Page title="Settings"><Settings /></Page>);' }, {} as BotManifest).pages[0];
+  assert.equal(old.sourceHash, "ea66914f68905f22", "generated source from 09ff4a79");
+  assert.ok(pageMadeMigration.includes(`('index', '${old.sourceHash}')`));
+  assert.equal(isGeneratedPage(old), true);
+  assert.equal(isGeneratedPage(generated), true);
+  assert.equal(isGeneratedPage({ ...old, id: "settings" }), false);
+  assert.equal(isGeneratedPage({ ...old, sourceHash: "own" }), false);
   assert.ok(pageMadeMigration.includes(`('index', '${generated.sourceHash}')`), "GENERATED_PAGE changed; review how the backfill recognizes it");
 });
 
@@ -107,12 +114,14 @@ test("the first-page backfill takes the earliest own page, leaving generated and
   await version("backfill-own", 1, [generated], "2026-11-08T00:00:00Z");
   await version("backfill-own", 2, [{ ...generated, sourceHash: "own-page" }], "2026-11-09T00:00:00Z");
   await version("backfill-own", 3, [{ ...generated, sourceHash: "later-page" }], "2026-11-10T00:00:00Z");
+  await version("backfill-generated", 2, [{ ...generated, sourceHash: "ea66914f68905f22" }], "2026-11-08T00:01:00Z");
   await version("backfill-generated", 1, [generated], "2026-11-08T00:00:00Z");
   await version("backfill-legacy", 1, null, "2026-11-08T00:00:00Z");
   await version("backfill-kept", 1, [{ ...generated, sourceHash: "own" }], "2026-11-09T00:00:00Z");
   await version("backfill-renamed", 1, [{ ...generated, id: "settings" }], "2026-11-10T00:00:00Z");
   await db.query("update app_bots set page_made_at = '2026-11-08T12:00:00Z' where bot = 'backfill-kept'");
-  await db.query(pageMadeMigration.slice(pageMadeMigration.indexOf("update app_bots")));
+  await db.query("begin;" + pageMadeMigration.slice(pageMadeMigration.indexOf("create temp table"), pageMadeMigration.indexOf("alter table"))
+    + pageMadeMigration.slice(pageMadeMigration.indexOf("update app_bots")) + "commit;");
   const { rows } = await db.query("select bot, page_made_at from app_bots where owner = 'page-backfill' order by bot");
   assert.deepEqual(rows.map(row => [row.bot, row.page_made_at?.toISOString() ?? null]), [
     ["backfill-generated", null], ["backfill-kept", "2026-11-08T12:00:00.000Z"], ["backfill-legacy", null],

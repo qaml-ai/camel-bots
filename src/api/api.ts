@@ -1195,8 +1195,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("POST", "/api/me/announcement", async (request, _params, context) => {
     const { user } = signedIn(context);
     const { announcement, action } = await body(request, S.AnnouncementEvent);
-    await auth.announcement(user.id, announcement, action);
-    return new Response(null, { status: 204 });
+    const recorded = await auth.announcement(user.id, announcement, action);
+    return ok(S.AnnouncementRecorded, { recorded });
   });
   route("POST", "/api/me/paywall", async (request, _params, context) => {
     const { user } = signedIn(context);
@@ -1921,8 +1921,8 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
     summary: "What happened with the camelAI community card (the signed-in user's communityCard), for its A/B test: each action is kept the first time only, with the server's bucket; shown and the closes only in the shown bucket. join_clicked and dismissed close it for good. 204",
   },
   {
-    method: "POST", path: "/api/me/announcement", body: S.AnnouncementEvent, status: 204,
-    summary: "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. 204",
+    method: "POST", path: "/api/me/announcement", body: S.AnnouncementEvent, response: S.AnnouncementRecorded,
+    summary: "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. Returns recorded: whether this action was recorded now. A window opens only after shown returns recorded: true",
   },
   { method: "POST", path: "/api/me/paywall", body: S.PaywallEvent, response: S.Ok, summary: "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product" },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },

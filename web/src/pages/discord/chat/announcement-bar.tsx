@@ -11,7 +11,6 @@ import { creditsBar, useClosedBars } from "@/lib/usage";
 import { CreditsUsageBar, UsageBar } from "./usage-bar";
 import type { LiveBarState } from "@/lib/live-bar";
 import { cn } from "@/lib/utils";
-import { announcementRunning, isWindowAnnouncement } from "@shared/announcements";
 import { closeAnnouncement, closedHere, tell, useAnnouncementWindow } from "@/lib/announcement-state";
 import { chatUi, fillBox, focusComposer } from "./chat-store";
 import { LiveBar, useLiveBar } from "./live-bar";
@@ -45,7 +44,7 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   const credits = creditsBar(today, useClosedBars(me?.id));
   const window = useAnnouncementWindow();
   const now = Date.now();
-  const windowLoad = window.shown || !!me?.announcements.some(id => isWindowAnnouncement(id) && announcementRunning(id, now) && !closedHere.has(id));
+  const windowLoad = window.decision !== "declined";
   const bar = boxBar({ live, me, usage, credits, closed: closedHere, windowLoad, now });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
   if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} />;

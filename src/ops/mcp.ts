@@ -485,8 +485,10 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
     description: "Announcement results kept in user_announcements, outside the team unless team is true. One row per announcement with rows: " +
       "announcement, shown (people with a row), tried, dismissed, open (neither), first_shown and last_shown. " +
       "For dashboards-2026-11: made_page_7d (people shown who own a bot whose first page was made from shown_at until seven days later), " +
-      "made_page_7d_pct (of everyone shown), and full_window (people shown at least seven days ago). Those fields are null for other announcements. " +
-      "Recent people count so far; wait seven days for their full window. Deleted bots no longer count as having made a page.",
+      "full_window (people shown at least seven days ago), made_page_7d_full (made_page_7d among full_window people), " +
+      "and made_page_7d_pct (made_page_7d_full / full_window, null while none). Those fields are null for other announcements. " +
+      "A page counts once per person, on bots they own. Starting a template whose code has ui/ files counts then: it gives them a page. " +
+      "Recent people count so far in made_page_7d. Deleted bots no longer count as having made a page.",
     input: z.object({
       team: z.union([z.boolean(), z.enum(["true", "false"]).transform(value => value === "true")]).default(false)
         .describe("Include the team's accounts"),

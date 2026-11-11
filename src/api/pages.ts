@@ -46,6 +46,7 @@ export function sortPages(pages: readonly PageTree[]): PageTree[] {
 let generatedHash: string | undefined;
 /** Whether a page is the generated Settings page, not one the bot's code has: a stored release's too, by its source. */
 export function isGeneratedPage(tree: Pick<PageTree, "id" | "sourceHash">): boolean {
+  // The generated source before access="guildAdmin" (2026-11-08, 09ff4a79) is in stored releases too.
   generatedHash ??= compilePages({}, {} as BotManifest).pages[0]?.sourceHash;
-  return tree.id === "index" && tree.sourceHash === generatedHash;
+  return tree.id === "index" && (tree.sourceHash === generatedHash || tree.sourceHash === "ea66914f68905f22");
 }

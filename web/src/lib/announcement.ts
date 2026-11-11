@@ -98,9 +98,11 @@ export function windowMoment(input: {
   botsLoaded: boolean;
   historyRead: boolean;
   builderPending: boolean;
-  chunkLoaded: boolean;
   status: string;
   request: boolean;
+  waitingCard: boolean;
+  boxFilled: boolean;
+  kickoff: boolean;
   copyServer: boolean;
   templateWaiting: boolean;
   trying: boolean;
@@ -113,8 +115,8 @@ export function windowMoment(input: {
 }): boolean {
   const text = input.draft.text.trim();
   const untouched = !text || (!!input.draft.generated && text === input.draft.generated.trim());
-  return input.eligible && input.botsLoaded && input.historyRead && !input.builderPending && input.chunkLoaded
+  return input.eligible && input.botsLoaded && input.historyRead && !input.builderPending
     && input.status !== "submitted" && input.status !== "streaming"
-    && !input.request && !input.copyServer && !input.templateWaiting && !input.trying && !input.paywall
+    && !input.request && !input.waitingCard && !input.boxFilled && !input.kickoff && !input.copyServer && !input.templateWaiting && !input.trying && !input.paywall
     && input.termsAgreed && !input.termsChanged && untouched && input.visible && !input.dialog;
 }

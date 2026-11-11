@@ -111,7 +111,7 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
   assert.deepEqual(await announced(ana), []);
   await bot("ana", "bot_ana_draft");
   assert.deepEqual(await announced(ana), []);
-  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "shown")).status, 200);
   assert.deepEqual(await row("ana"), []);
 
   // A live bot (that doesn't listen in voice): it's theirs, on GET and PATCH /api/me.
@@ -120,17 +120,17 @@ test("for a builder with a live bot: shown, then ×, each kept once, and gone fo
   assert.deepEqual((await call(ana, "PATCH", "/api/me", { notifyOffline: true })).body.announcements, [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
 
   // Shown twice (two tabs): one row, one event.
-  assert.equal((await send(ana, "shown")).status, 204);
-  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "shown")).status, 200);
+  assert.equal((await send(ana, "shown")).status, 200);
   assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: null, closed_at: false }]);
   assert.deepEqual(await events("ana", 1), [{ kind: "announcement_shown", detail }]);
   // Still theirs until it's closed.
   assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
 
   // ×: closed for good, on every device (it's the server's); Try it after it changes nothing.
-  assert.equal((await send(ana, "dismissed")).status, 204);
-  assert.equal((await send(ana, "tried")).status, 204);
-  assert.equal((await send(ana, "shown")).status, 204);
+  assert.equal((await send(ana, "dismissed")).status, 200);
+  assert.equal((await send(ana, "tried")).status, 200);
+  assert.equal((await send(ana, "shown")).status, 200);
   assert.deepEqual(await announced(ana), [INVITE_ANNOUNCEMENT]);
   assert.deepEqual(await row("ana"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "dismissed", closed_at: true }]);
   await events("ana", 2);
@@ -143,7 +143,7 @@ test("Try it closes it for good; first, before shown arrived, it records shown t
   const bo = await signIn("bo");
   await bot("bo", "bot_bo", {});
   assert.deepEqual(await announced(bo), [INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT]);
-  assert.equal((await send(bo, "tried")).status, 204);
+  assert.equal((await send(bo, "tried")).status, 200);
   assert.deepEqual(await row("bo"), [{ announcement: VOICE_ANNOUNCEMENT, shown: true, closed: "tried", closed_at: true }]);
   assert.deepEqual(await events("bo", 2), [{ kind: "announcement_shown", detail }, { kind: "announcement_tried", detail }]);
   // shown arriving after it changes nothing.
@@ -165,7 +165,7 @@ test("not for a builder whose bot listens in voice already (its live version's m
   await bot("cy", "bot_cy_voice", { listen: true, speak: true, autoJoin: true });
   assert.deepEqual(await announced(cy), [INVITE_ANNOUNCEMENT]);
   // Nothing is recorded for someone it isn't for.
-  assert.equal((await send(cy, "shown")).status, 204);
+  assert.equal((await send(cy, "shown")).status, 200);
   assert.deepEqual(await row("cy"), []);
   // Its live version stopped listening (a newer one released without `listen`): it's theirs again.
   await db.query("insert into bot_versions (bot, version, script, manifest) values ('bot_cy_voice', 2, '', '{}')");
@@ -178,7 +178,7 @@ test("the invite announcement closes across devices and records its actions, inc
   const di = await signIn("di");
   await bot("di", "bot_di_voice", { listen: true });
   assert.deepEqual(await announced(di), [INVITE_ANNOUNCEMENT]);
-  assert.equal((await send(di, "tried", INVITE_ANNOUNCEMENT)).status, 204);
+  assert.equal((await send(di, "tried", INVITE_ANNOUNCEMENT)).status, 200);
   assert.deepEqual(await announced(di), []);
   await send(di, "shown", INVITE_ANNOUNCEMENT);
   assert.deepEqual(await events("di", 2), [
@@ -199,9 +199,9 @@ test("paywall ops events keep the signed-in person, trigger and optional product
 
 test("dashboards: returning builders with a live bot, no own page, and no prior showing", () => {
   const now = Date.parse("2026-11-12T12:00:00Z");
-  const facts = { liveBot: true, voiceBot: false, ownPage: false, webBefore: true, shown: [], closed: [] };
+  const facts = { liveBot: true, voiceBot: false, ownPage: false, webBefore: true, pagesKnown: true, shown: [], closed: [] };
   assert.equal(announcementsFor(facts, now)[0], DASHBOARDS_ANNOUNCEMENT);
-  for (const change of [{ liveBot: false }, { ownPage: true }, { webBefore: false }, { shown: [DASHBOARDS_ANNOUNCEMENT] }, { closed: [DASHBOARDS_ANNOUNCEMENT] }]) {
+  for (const change of [{ pagesKnown: false }, { pagesKnown: undefined }, { liveBot: false }, { ownPage: true }, { webBefore: false }, { shown: [DASHBOARDS_ANNOUNCEMENT] }, { closed: [DASHBOARDS_ANNOUNCEMENT] }]) {
     assert.equal(announcementsFor({ ...facts, ...change }, now).includes(DASHBOARDS_ANNOUNCEMENT), false);
   }
   assert.equal(announcementsFor(facts, DASHBOARDS_ANNOUNCEMENT_ENDS - 1).includes(DASHBOARDS_ANNOUNCEMENT), true);
@@ -223,19 +223,25 @@ test("the window shows once, then keeps its button after leaving the audience", 
   await db.query("update users set app_booted_at = now() - interval '11 hours' where id = $1", [USERS.eve.id]);
   assert.equal(await hasWindow(), false);
   await db.query("update users set app_booted_at = now() - interval '13 hours' where id = $1", [USERS.eve.id]);
+  assert.equal(await hasWindow(), false, "saved pages are still unknown");
+  await db.query("insert into ops_state (key, value) values ('bot_pages_backfill', '{}')");
+  assert.equal(await hasWindow(), false, "progress alone does not release the window");
+  await db.query("update ops_state set value = '{\"done\": \"2026-11-11\"}' where key = 'bot_pages_backfill'");
   assert.equal(await hasWindow(), true);
   await db.query("update app_bots set page_made_at = now() where bot = 'bot_eve_draft'");
   assert.equal(await hasWindow(), false, "an own page on any owned bot, even a draft");
   await db.query("update app_bots set page_made_at = null where bot = 'bot_eve_draft'");
   assert.equal((await call(eve, "PATCH", "/api/me", { notifyOffline: true })).body.announcements[0], DASHBOARDS_ANNOUNCEMENT);
-  await send(eve, "shown", DASHBOARDS_ANNOUNCEMENT);
-  await send(eve, "shown", DASHBOARDS_ANNOUNCEMENT);
+  const claims = await Promise.all([send(eve, "shown", DASHBOARDS_ANNOUNCEMENT), send(eve, "shown", DASHBOARDS_ANNOUNCEMENT)]);
+  assert.deepEqual(claims.map(result => result.status), [200, 200]);
+  assert.deepEqual(claims.map(result => result.body.recorded).sort(), [false, true]);
+  assert.deepEqual((await send(eve, "shown", DASHBOARDS_ANNOUNCEMENT)).body, { recorded: false });
   assert.equal(await hasWindow(), false);
   assert.deepEqual(await row("eve"), [{ announcement: DASHBOARDS_ANNOUNCEMENT, shown: true, closed: null, closed_at: false }]);
   // Even a page made while it is open doesn't lose the button's result.
   await db.query("update app_bots set page_made_at = now() where bot = 'bot_eve_live'");
-  await send(eve, "tried", DASHBOARDS_ANNOUNCEMENT);
-  await send(eve, "tried", DASHBOARDS_ANNOUNCEMENT);
+  assert.deepEqual((await send(eve, "tried", DASHBOARDS_ANNOUNCEMENT)).body, { recorded: true });
+  assert.deepEqual((await send(eve, "tried", DASHBOARDS_ANNOUNCEMENT)).body, { recorded: false });
   await send(eve, "dismissed", DASHBOARDS_ANNOUNCEMENT);
   assert.equal((await row("eve"))[0].closed, "tried");
   assert.deepEqual(await events("eve", 2), [

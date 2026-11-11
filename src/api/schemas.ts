@@ -93,8 +93,9 @@ export const PaywallEvent = z.object({
 }).meta({ id: "PaywallEvent" });
 export const AnnouncementEvent = z.object({
   announcement: z.enum(ANNOUNCEMENTS).describe("Which announcement (eligible now, or a shown window still running)"),
-  action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar or window showed; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed"),
+  action: z.enum(ANNOUNCEMENT_ACTIONS).describe("shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed"),
 }).meta({ id: "AnnouncementEvent" });
+export const AnnouncementRecorded = z.object({ recorded: z.boolean() }).meta({ id: "AnnouncementRecorded" });
 export const FrontDoorEvent = z.object({
   event: z.enum(FRONT_DOOR_EVENTS).describe("view: bots.camelai.com/ showed signed out (the sign-in page); sign_in: its Sign in with Discord was pressed"),
   source: z.enum(FRONT_DOOR_SOURCES).describe("How the visit came: ref (with a ?ref= the server keeps), referrer (from another site's page), direct (neither), retry (back from a sign-in that didn't finish)"),

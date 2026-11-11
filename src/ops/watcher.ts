@@ -1,3 +1,5 @@
+import { backfillPages } from "./pages-backfill.ts";
+import type { Bots } from "../api/bots.ts";
 import { STORAGE_TOTALS_SQL } from "./storage-totals.ts";
 import type { Db } from "../db.ts";
 import { monthTotal, type CamelRun, type UsageDay } from "../app/camelrun.ts";
@@ -1730,6 +1732,8 @@ export interface WatcherOptions {
   ownership: Ownership;
   mail?: WatcherMail;
   camelRun?: CamelRun;
+  /** Saved file lists from camelRun, for the once-ever page backfill. */
+  bots?: Pick<Bots, "files">;
   publicUrl?: string;
   /** This node, in the backfill's claim and event. */
   node?: string;
@@ -1771,7 +1775,7 @@ export class OpsWatcher {
   private prunedAt = 0;
   private forgotAt = 0;
   /**
-   * The backfills from camelRun's histories, in turn: builder_daily's (backfillBuilderHistory), then camel-builder's spend
+   * The backfills from camelRun, in turn: saved pages, builder_daily's (backfillBuilderHistory), then camel-builder's spend
    * (backfillBuilderSpend). The one running, and how many are over on this node.
    */
   private backfill?: Promise<void>;
@@ -1886,19 +1890,20 @@ export class OpsWatcher {
   }
 
   /**
-   * Once ever, by the lease holder: builder_daily's days before capture, then camel-builder's spend before it was read
-   * (src/ops/spend.ts), from camelRun's histories. In the background (minutes, a person a second), never holding up the
+   * Once ever, by the lease holder: saved pages, builder_daily's days before capture, then camel-builder's spend before
+   * it was read (src/ops/spend.ts), from camelRun. In the background (one bot or person a second), never holding up the
    * checks. Each is over once it is done, here or before; asked again next round while people are left to try again,
    * while another node runs it (which may die), and after a failure.
    */
   private startBackfill() {
-    const { camelRun, db } = this.options;
+    const { camelRun, db, bots } = this.options;
     if (!camelRun || this.backfill) return;
     const options = { signal: this.stopping.signal, node: this.options.node ?? null };
-    const passes: Array<[failed: string, run: () => Promise<BackfillResult>]> = [
+    const passes: Array<[failed: string, run: () => Promise<Pick<BackfillResult, "state">>]> = [
       ["builder_backfill_failed", () => backfillBuilderHistory(db, camelRun, options)],
       ["builder_spend_backfill_failed", () => backfillBuilderSpend(db, camelRun, options)],
     ];
+    if (bots) passes.unshift(["bot_pages_backfill_failed", () => backfillPages(db, bots, options)]);
     const next = passes[this.backfilled];
     if (!next) return;
     const [failed, run] = next;

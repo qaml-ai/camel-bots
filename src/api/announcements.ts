@@ -12,7 +12,7 @@ import { announcementRunning, announcementsFor, isWindowAnnouncement, type Annou
 
 /**
  * What announcementsFor needs, as a select's columns on `users`: `announcement_live_bot` (a bot of theirs has a
- * version), voice use, own pages, prior web visits and shown/closed announcements. Each is an index lookup
+ * version), voice use, own pages, the saved-page backfill, prior web visits and shown/closed announcements. Each is an index lookup
  * (app_bots_owner or a primary key); the first web visit is on the users row already.
  * MCP consent can create sessions through Auth too. They have no origin column; logout deletes them and expired
  * rows aren't pruned today. app_booted_at instead records the first signed-in web app load (/api/me/booted), kept
@@ -24,15 +24,16 @@ export const ANNOUNCEMENT_SQL = `
   exists (select 1 from app_bots b join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
     where b.owner = users.id and v.manifest @> '{"listen": true}') as announcement_voice_bot,
   exists (select 1 from app_bots b where b.owner = users.id and b.page_made_at is not null) as announcement_own_page,
+  exists (select 1 from ops_state where key = 'bot_pages_backfill' and value::jsonb->>'done' is not null) as announcement_pages_known,
   coalesce(users.app_booted_at < now() - interval '12 hours', false) as announcement_web_before,
   array(select a.announcement from user_announcements a where a.user_id = users.id) as announcements_shown,
   array(select a.announcement from user_announcements a where a.user_id = users.id and a.closed is not null) as announcements_closed`;
 
 /** The announcements for a `users` row selected with ANNOUNCEMENT_SQL. */
-export function announcementsOf(row: { announcement_creator_offer?: boolean; announcement_live_bot?: boolean; announcement_voice_bot?: boolean; announcement_own_page?: boolean; announcement_web_before?: boolean; announcements_shown?: string[]; announcements_closed?: string[] } | undefined, now = Date.now()): Announcement[] {
+export function announcementsOf(row: { announcement_creator_offer?: boolean; announcement_live_bot?: boolean; announcement_voice_bot?: boolean; announcement_own_page?: boolean; announcement_pages_known?: boolean; announcement_web_before?: boolean; announcements_shown?: string[]; announcements_closed?: string[] } | undefined, now = Date.now()): Announcement[] {
   if (!row) return [];
   return announcementsFor({ creatorOffer: !!row.announcement_creator_offer, liveBot: !!row.announcement_live_bot, voiceBot: !!row.announcement_voice_bot,
-    ownPage: !!row.announcement_own_page, webBefore: !!row.announcement_web_before, shown: row.announcements_shown ?? [], closed: row.announcements_closed ?? [] }, now);
+    ownPage: !!row.announcement_own_page, pagesKnown: !!row.announcement_pages_known, webBefore: !!row.announcement_web_before, shown: row.announcements_shown ?? [], closed: row.announcements_closed ?? [] }, now);
 }
 
 /** The announcements `user` gets now, from the database. */

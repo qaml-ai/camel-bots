@@ -1264,7 +1264,9 @@ export async function announcements(db: Db, team: string[], includeTeam = false)
       count(*) filter (where closed is null)::int as open,
       min(shown_at) as first_shown, max(shown_at) as last_shown,
       case when announcement = $3 then count(*) filter (where made_page)::int end as made_page_7d,
-      case when announcement = $3 then round(100.0 * count(*) filter (where made_page) / count(*), 1)::float8 end as made_page_7d_pct,
+      case when announcement = $3 then count(*) filter (where made_page and shown_at <= now() - interval '7 days')::int end as made_page_7d_full,
+      case when announcement = $3 then round(100.0 * count(*) filter (where made_page and shown_at <= now() - interval '7 days')
+        / nullif(count(*) filter (where shown_at <= now() - interval '7 days'), 0), 1)::float8 end as made_page_7d_pct,
       case when announcement = $3 then count(*) filter (where shown_at <= now() - interval '7 days')::int end as full_window
     from shown group by announcement order by announcement`, [team, includeTeam, DASHBOARDS_ANNOUNCEMENT]);
   return rows;

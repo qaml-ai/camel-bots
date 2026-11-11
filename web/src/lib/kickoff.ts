@@ -24,6 +24,15 @@ export function sessionStore(): Storage | null {
   }
 }
 
+/** Any listed bot still has a kickoff to send or confirm. Even an empty saved key keeps the window out. */
+export function pendingKickoff(bots: readonly { id: string }[], storage: Pick<Storage, "getItem"> | null): boolean {
+  try {
+    return bots.some(bot => storage?.getItem(KICKOFF_KEY(bot.id)) != null || storage?.getItem(KICKOFF_SENDING_KEY(bot.id)) != null);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * How a kickoff went: `sent`; `none` (nothing to send, or it's in the chat already); `waiting` (one on its way, from
  * before a reload); `failed` (kept, to try again the next time the chat opens); `too-long` (the server refused it for

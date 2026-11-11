@@ -26,7 +26,7 @@ export function closeAnnouncement(client: QueryClient, announcement: Announcemen
 }
 
 // The page load owns this, not the chat mount. A shown window stays open through /api/me updates and remounts.
-let windowState = { shown: false, open: false };
+let windowState: { decision: "pending" | "waiting" | "declined" | "shown"; shown: boolean; open: boolean } = { decision: "pending", shown: false, open: false };
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -38,4 +38,25 @@ export function setAnnouncementWindow(patch: Partial<typeof windowState>) {
   if (Object.entries(patch).every(([key, value]) => windowState[key as keyof typeof windowState] === value)) return;
   windowState = { ...windowState, ...patch };
   for (const listener of listeners) listener();
+}
+
+/** The first settled chat owns the decision, even when ineligible or busy. No later mount or refetch retries it. */
+export async function considerAnnouncementWindow(calm: () => boolean, prepare: () => Promise<unknown>, claim: () => Promise<{ recorded: boolean }>) {
+  if (windowState.decision !== "pending") return;
+  setAnnouncementWindow({ decision: "waiting" });
+  try {
+    if (calm()) {
+      await prepare();
+      if (calm()) {
+        const result = await claim();
+        if (result?.recorded === true && calm()) {
+          setAnnouncementWindow({ decision: "shown", shown: true, open: true });
+          return;
+        }
+      }
+    }
+  } catch {
+    // A missing chunk, an old node or a lost answer must never open the window.
+  }
+  setAnnouncementWindow({ decision: "declined" });
 }
