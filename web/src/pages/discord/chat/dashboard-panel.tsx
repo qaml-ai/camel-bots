@@ -12,7 +12,7 @@ import { useI18n } from "@/i18n";
 import { faceOf } from "@/lib/rail";
 import { cn } from "@/lib/utils";
 import { DashboardFrame } from "../bot/page/frame";
-import type { PageHost } from "../bot/page/host";
+import { fetchArgs, type DataState, type FetchOptions, type PageHost } from "../bot/page/host";
 import { LoadError } from "../bot/page/page-tab";
 import { PageView } from "../bot/page/render";
 import { PageLoading, PageSettings } from "../bot/page/surface";
@@ -380,16 +380,39 @@ function useAsk(builder: Builder, onSent: () => void) {
 }
 
 /**
- * The page's host, noting every answer its parts get as they get it: what tells an empty table column. The parts ask
- * for their own data (so only what is on screen is fetched); this listens in and asks for nothing itself.
+ * The answers an empty table column is told from (emptyColumns): those fetched with the args the page was written
+ * with. One data index is also fetched other ways: each page, search and filter of a list, and in a Window for the row
+ * it was opened on. Those answers hold some of the rows only (a page two, one member's record, a search with no
+ * matches), so a column empty there is not one the bot's data lacks, and one it lacks would go unseen while a search
+ * finds nothing. An answer kept on screen while the next one loads (`stale`) can be another one's, and a fetch that was
+ * not sent (its row has no such field) answered nothing.
  */
-function useWatched(base: PageHost, note: (index: number, value: unknown) => void): PageHost {
+export function writtenAnswers(host: Pick<PageHost, "tree" | "config">, indexes: readonly number[], options: FetchOptions, states: ReadonlyMap<number, DataState>): Array<[number, unknown]> {
+  const out: Array<[number, unknown]> = [];
+  for (const index of indexes) {
+    const state = states.get(index);
+    if (state?.status !== "ready" || state.stale) continue;
+    const fetch = host.tree.data[index];
+    const written = fetchArgs(fetch, { config: host.config });
+    if (written === null) continue;
+    const sent = fetchArgs(fetch, { config: host.config, row: options.row }, options.args?.get(index));
+    if (JSON.stringify(sent) === JSON.stringify(written)) out.push([index, state.value]);
+  }
+  return out;
+}
+
+/**
+ * The page's host, noting the answers its parts get as they get them (writtenAnswers): what tells an empty table
+ * column. The parts ask for their own data (so only what is on screen is fetched), with their own options (a Window's
+ * row, a list's page and search); this passes those on, listens in, and asks for nothing itself.
+ */
+export function useWatched(base: PageHost, note: (index: number, value: unknown) => void): PageHost {
   return useMemo<PageHost>(() => ({
     ...base,
-    useData: (indexes) => {
-      const out = base.useData(indexes);
+    useData: (indexes, options) => {
+      const out = base.useData(indexes, options);
       useEffect(() => {
-        for (const [index, state] of out.states) if (state.status === "ready") note(index, state.value);
+        for (const [index, value] of writtenAnswers(base, indexes, options ?? {}, out.states)) note(index, value);
       });
       return out;
     },
