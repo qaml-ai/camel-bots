@@ -858,7 +858,9 @@ picker offers, a member someone in the server, a list without repeats and no lon
 values among its choices (of their own type: a choice `1` is the number 1, not "1"), dates well formed. A member
 sending a picker field gets 403. A bad value is 400
 `field_invalid` with words for the person and the field's `name` (`field` in the error), so the words show
-under that field. An old tab's text box is checked the same way. When Discord says the bot's app has left the server,
+under that field. An old tab's text box is checked the same way. On a bot's public dashboard (`/api/public-bots/:code/pages`), where the
+page knows the bot only by its code, a picker can't load its list and takes a pasted id or mention; the server checks
+it the same way. When Discord says the bot's app has left the server,
 the check is 400 `field_invalid` with no field, "The bot isn't in this server any more.", shown over the buttons (a
 409 would have the page offer a reload).
 
