@@ -1,0 +1,667 @@
+// Moderation's dashboard reads and actions. Reads stay in this server and change nothing; actions call the same
+// plain functions as the cards, which check the person again. copy.ts keeps the page's words.
+import type { Ctx, JsonSchema } from "camel-bots";
+import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
+import { PAGE, RAID_TEXT, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
+import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID } from "./config.ts";
+import { getCase, ruleNameOf, type Case, type CardNotes } from "./cases.ts";
+import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
+import { activeStrikes, parseSteps, stepFor, type Step } from "./strikes.ts";
+import { accountMadeAt } from "./checks.ts";
+import { answerFlag, removeFlagged, undoCase, actOnMember } from "./buttons.ts";
+import { addNote, removeStrike, type StaffAction } from "./commands.ts";
+import { answerAppeal, stopAppeals, allowAppeals } from "./appeals.ts";
+import { endRaid, banRaiders } from "./raid.ts";
+import { isId, type Result } from "./staff.ts";
+import type { ModCore, ModSettings, SETTINGS } from "./settings.ts";
+
+const MINUTE = 60_000, DAY = 86_400_000;
+const needs = ["manageServer"] as const;
+const cut = fitText;
+const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+type Args = Record<string, unknown>;
+type Row = Record<string, string | number | boolean>;
+type Appeal = { what: string; why: string; at: number; gone: boolean; ticket?: number; ticketChannel?: string; answer?: string; note?: string };
+type RaidRow = { raid_id: number; started_at: number; signs: string; counts: string; raiders: string; state: string };
+const notesOf = (c: Case) => JSON.parse(c.notes || "{}") as Partial<CardNotes>;
+const cardKind = (c: Case) => notesOf(c).kind;
+const appealOf = (c: Case): Appeal | null => c.appeal ? JSON.parse(c.appeal) as Appeal : null;
+const inTicket = (appeal: Appeal) => Boolean(appeal.ticket && appeal.ticketChannel);
+const ruleOf = (server: Server, c: Case) => server.rules.find(rule => rule.id === c.rule_id);
+const ruleName = (server: Server, c: Case) => ruleOf(server, c)?.name ?? ruleNameOf(c);
+const fieldOf = (c: Case, name: string) => notesOf(c).embed?.fields?.find(field => field.name === name)?.value ?? "";
+const settingsCommand = (ctx: Ctx) => `/${ctx.commandPrefix ? `${ctx.commandPrefix} ` : ""}settings`;
+const counts = (c: Case, settings: ModSettings, now: number) => c.strikes > 0 && c.cleared === 0 && !["undone", "accepted"].includes(c.status) && c.at > now - settings.strikesLast;
+const plain = (text: string) => text.replace(/\\([\\`*_~|])/g, "$1").replace(/\*\*|__|~~|`|\|\|/g, "").trim();
+
+/** Staff cases keep a few reasons in Discord's notation. */
+function reasonOf(c: Case): string {
+  if (c.kind === "unstrike" && /^#\d+$/.test(c.reason)) return PAGE.fromCase(c.reason.slice(1));
+  return c.kind === "purge" ? c.reason.replace(/ in <#\d+>$/, "") : c.reason;
+}
+
+function next(steps: readonly Step[], strikes: number): string {
+  const step = stepFor(strikes + 1, steps);
+  return step ? PAGE.upper(stepWords(step)) : PAGE.justStrike;
+}
+
+function warnLine(steps: readonly Step[], strikes: number): string {
+  const n = strikes + 1, step = stepFor(n, steps);
+  return PAGE.warn(n, step ? stepWords(step) : "");
+}
+
+function unstrikeLine(steps: readonly Step[], strikes: number, removed: number): string {
+  const step = stepFor(strikes - removed + 1, steps);
+  return PAGE.unstrike(step ? stepWords(step) : "");
+}
+
+function caseWords(c: Case, rule: string, length: string): { what: string; headline: string; by: string; case_line: string } {
+  const who = c.by_name ? PAGE.staffName(c.by_name) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
+  let what: string, headline: string;
+  if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [PAGE.removedFor(rule), PAGE.removedByBot];
+  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.unsureAbout(rule) : PAGE.flaggedFor(rule), PAGE.flaggedByBot];
+  else {
+    what = PAGE.what[c.kind] ?? PAGE.staffAction;
+    if (c.kind === "timeout" && c.timed_out_until) what = PAGE.withLength(what, lengthWords(Math.round((c.timed_out_until - c.at) / MINUTE) * MINUTE));
+    else if (c.kind === "ban" && length) what = PAGE.withLength(what, length);
+    else if (c.kind === "note") what = PAGE.noteFrom(who);
+    headline = PAGE.withName(PAGE.headline[c.kind] ?? PAGE.staffActionBy, who);
+  }
+  return { what, headline, by: PAGE.by(who), case_line: PAGE.caseLine(c.case_id) };
+}
+
+function stands(c: Case, who: string, safety: boolean): string {
+  const name = PAGE.upper(who);
+  switch (c.status) {
+    case "open": return PAGE.stands.open;
+    case "right": return c.by_id ? PAGE.stands.still : c.handled_by ? PAGE.stands.right(name) : PAGE.stands.marked;
+    case "dismissed": return safety ? PAGE.stands.joke(name) : PAGE.stands.fine(name);
+    case "onit": return PAGE.stands.onit(name);
+    case "undone": return PAGE.stands.undone(who);
+    case "accepted": return PAGE.stands.accepted(name);
+    case "kept": return PAGE.stands.kept(name);
+    default: return PAGE.stands.still;
+  }
+}
+
+function undoParts(c: Case, now: number): string[] {
+  const notes = notesOf(c);
+  return [
+    c.kind === "remove" && c.text !== "" && c.rule_id !== "minors" && c.at >= now - CASE_TEXT_DAYS * DAY ? PAGE.undo.message : "",
+    c.strikes > 0 && !c.cleared ? PAGE.undo.strikes(c.strikes) : "",
+    c.timed_out_until > now ? PAGE.undo.timeout : "", notes.ban ? PAGE.undo.ban : "",
+  ].filter(Boolean);
+}
+
+function undoLine(c: Case, name: string, rule: Rule | undefined, settings: ModSettings, now: number): string {
+  const notes = notesOf(c);
+  if (notes.kind === "staff") {
+    if (c.kind === "ban") return PAGE.unbannedInvite;
+    if (c.kind === "timeout") return PAGE.timeoutLifted;
+    if (c.kind === "warn") return [PAGE.strikeOff, c.timed_out_until > now ? PAGE.timeoutLifted : "", notes.ban ? PAGE.banLifted : ""].filter(Boolean).join(" ");
+  }
+  const parts = undoParts(c, now);
+  const lines = parts.length ? [PAGE.sentence(joinList(parts))] : [];
+  if (settings.dm && (c.kind === "remove" || c.kind === "urgent")) lines.push(PAGE.sorry(name));
+  if (!c.by_id && rule?.kind === "ai" && !NEVER_LEARNS.includes(rule.id)) lines.push(PAGE.learns);
+  return lines.join(" ") || PAGE.nothingChanges;
+}
+
+function removeLine(rule: Rule | undefined, server: Server, name: string, steps: readonly Step[], active: number): { gives_strike: boolean; remove_line: string } {
+  const only = { gives_strike: false, remove_line: PAGE.onlyMessage };
+  if (!rule) return only;
+  if (rule.id === "minors" || rule.response === "timeout") return { gives_strike: false, remove_line: PAGE.removeTimeout(name, lengthWords(rule.id === "minors" ? rule.timeoutFor || RAID.timeoutMs : rule.timeoutFor)) };
+  if (rule.response === "delete") return only;
+  if (rule.kind === "ai" && gentleUntil(server) > 0 && !GENTLE.strikes) return { gives_strike: false, remove_line: PAGE.gentleRemoval };
+  const k = rule.response === "strike2" ? 2 : 1, n = active + k, step = stepFor(n, steps);
+  const then = step ? step.kind === "timeout" ? PAGE.thenTimeout(stepWords(step)) : step.kind === "kick" ? PAGE.thenKick : PAGE.thenBan : "";
+  return { gives_strike: true, remove_line: PAGE.withStrikes(k, name, n, then) };
+}
+
+function acceptLine(c: Case, name: string, gone: boolean, now: number): string {
+  let line = "";
+  if (c.kind === "ban") line = PAGE.accept.ban;
+  else if (c.kind === "kick") line = PAGE.accept.kick;
+  else if (c.kind === "timeout") line = PAGE.timeoutLifted;
+  else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > now ? PAGE.accept.timeoutToo : ""].filter(Boolean).join(" ");
+  else if (!c.by_id) {
+    const parts = undoParts(c, now);
+    line = parts.length ? PAGE.sentence(joinList(parts)) : PAGE.accept.takenBack;
+  }
+  return [line, PAGE.keepLine(name, gone)].filter(Boolean).join(" ");
+}
+
+function resultWords(fn: string, result: Result, permission: string): string {
+  let text = result.text.replace(/ That member/g, " them");
+  if (fn === "answerAppeal" && result.ok) text = text.replace(/ by <@!?\d+>/g, "");
+  const clean = text.trim() !== "" && !/<@|<#|<t:|card|button|\//i.test(text);
+  if (result.ok) return clean ? text : PAGE.done;
+  switch (result.why) {
+    case "staff": return PAGE.refusal.staff;
+    case "permission": return PAGE.refusal.permission(permission);
+    case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
+    case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning : PAGE.handled;
+    case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
+    case "target": return fn === "actOnMember" ? clean ? text : PAGE.refusal.target : PAGE.reload;
+    case "bot": return fn === "actOnMember" ? clean ? text : PAGE.refusal.bot : PAGE.reload;
+    case "limit": return clean ? text : PAGE.refusal.limit;
+    case "discord": return clean ? text : PAGE.refusal.discord;
+    default: return PAGE.reload;
+  }
+}
+
+function pageOf(args: Args, most: number) {
+  const whole = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 1;
+  const page = whole(args.page) ? args.page as number : 1;
+  const limit = Math.min(whole(args.limit) ? args.limit as number : 10, most);
+  return { limit, offset: (page - 1) * limit };
+}
+
+function choice<T extends string>(value: unknown, choices: readonly T[], who: PageCaller, fallback?: T): T {
+  if (value === undefined && fallback !== undefined) return fallback;
+  if (typeof value !== "string" || !choices.includes(value as T)) who.refuse(PAGE.reload);
+  return value as T;
+}
+
+function textArg(value: unknown, who: PageCaller): string {
+  if (value === undefined) return "";
+  if (typeof value !== "string") who.refuse(PAGE.reload);
+  return value;
+}
+
+function memberArg(value: unknown, who: PageCaller): string {
+  if (typeof value !== "string" || !isId(value)) who.refuse(PAGE.reload);
+  return value;
+}
+
+function caseArg(value: unknown, who: PageCaller): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) who.refuse(PAGE.reload);
+  return value;
+}
+
+const search = (args: Args, who: PageCaller) => textArg(args.q, who).trim().slice(0, 100);
+const like = (q: string) => `%${q.replace(/[\\%_]/g, char => `\\${char}`)}%`;
+
+/** A flag asks only when needed, and a failed permission read stays false for this call. */
+function viewer(who: PageCaller) {
+  let staff: Promise<boolean> | undefined;
+  const held = new Map<string, Promise<boolean>>();
+  const isStaff = () => staff ??= who.can("manageServer").catch(() => false);
+  return {
+    staff: isStaff,
+    may(p: "ban" | "kick" | "timeout") {
+      if (!held.has(p)) held.set(p, isStaff().then(ok => ok && who.can("manageServer", p)).catch(() => false));
+      return held.get(p)!;
+    },
+  };
+}
+
+function avatarOf(id: string, stored: string): string {
+  return stored.startsWith("https://cdn.discordapp.com/") ? stored
+    : `https://cdn.discordapp.com/embed/avatars/${isId(id) ? Number((BigInt(id) >> 22n) % 6n) : 0}.png`;
+}
+
+async function namesOf(ctx: Ctx, guild: string, cases: Case[]): Promise<(c: Case) => string> {
+  const ids = [...new Set(cases.filter(c => !c.user_name).map(c => c.user_id))];
+  const found = ids.length ? await ctx.sql.query<{ user_id: string; user_name: string }>(
+    "select user_id, user_name, max(case_id) as newest from moderation_cases where guild_id = ? and user_id in (select value from json_each(?)) and user_name != '' group by user_id", guild, JSON.stringify(ids)) : [];
+  const names = new Map(found.map(row => [row.user_id, row.user_name]));
+  return c => c.user_name || names.get(c.user_id) || "Member";
+}
+
+function channelsOf(ctx: Ctx, guild: string) {
+  let channels: Promise<Map<string, string> | null> | undefined;
+  return async (id: string, missing = "deleted-channel") => {
+    channels ??= ctx.discord.listChannels(guild).then(rows => new Map(rows.map(row => [row.id, row.name]))).catch(() => null);
+    const found = await channels;
+    return found ? found.get(id) ?? missing : "channel";
+  };
+}
+
+async function handledName(ctx: Ctx, core: ModCore, who: PageCaller, c: Case): Promise<string> {
+  if (c.handled_by === who.user.id) return "you";
+  if (!c.handled_by) return "a moderator";
+  const member = await core.member(who.guild.id, c.handled_by).catch(() => null);
+  if (member?.name) return member.name;
+  const [row] = await ctx.sql.query<{ by_name: string }>(
+    "select by_name from moderation_cases where guild_id = ? and by_id = ? and by_name != '' order by case_id desc limit 1", who.guild.id, c.handled_by);
+  return row?.by_name || "a moderator";
+}
+
+async function midnight(core: ModCore, guild: string, now: number): Promise<number> {
+  const zone = await core.timezone(guild);
+  const [year, month, day] = localDate(now, zone).split("-").map(Number);
+  return zonedTime({ year: year!, month: month!, day: day!, hour: 0, minute: 0 }, zone);
+}
+
+async function latestRaid(ctx: Ctx, guild: string, running = false): Promise<RaidRow | undefined> {
+  const [row] = await ctx.sql.query<RaidRow>(
+    "select raid_id, started_at, signs, counts, raiders, state from moderation_raids where guild_id = ? and (? = 0 or state = 'on') order by raid_id desc limit 1", guild, running ? 1 : 0);
+  return row;
+}
+
+async function stopped(ctx: Ctx, guild: string, member: string): Promise<boolean> {
+  const [row] = await ctx.sql.query<{ no_appeals: number }>("select no_appeals from moderation_members where guild_id = ? and user_id = ?", guild, member);
+  return row?.no_appeals === 1;
+}
+
+function messageUp(c: Case): boolean {
+  const kind = cardKind(c), title = notesOf(c).embed?.title ?? "";
+  return kind === "safety" || ((kind === "unsure" || kind === "minorsHeld") && !/^(Deleted|Removed) ·/.test(title));
+}
+
+function statusTag(c: Case): Row {
+  if (c.status === "undone") return { tag: PAGE.tag.undone, tone: "default" };
+  const appeal = appealOf(c);
+  if (appeal && !appeal.answer) return { tag: PAGE.tag.appealed, tone: "warning" };
+  if (c.status === "accepted") return { tag: PAGE.tag.accepted, tone: "success" };
+  return c.status === "kept" ? { tag: PAGE.tag.kept, tone: "default" } : {};
+}
+
+function appealLines(c: Case, name: string, appeal: Appeal, now: number) {
+  return { accept_line: acceptLine(c, name, appeal.gone, now), keep_line: PAGE.keepLine(name, appeal.gone) };
+}
+
+/** Pass through only words that work away from Discord. */
+function pageWords(who: PageCaller, fn: string, result: Result, permission = "Ban Members") {
+  const text = resultWords(fn, result, permission);
+  if (!result.ok) who.refuse(text);
+  return { text };
+}
+
+async function overview(_args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const guild = who.guild.id, now = Date.now(), settings = await core.settings(guild);
+  const since = await midnight(core, guild, now);
+  // Keep the open condition identical here and in the open list and its count.
+  const [row] = await ctx.sql.query<{ open: number; removed: number; undone: number; people: number }>(
+    `select coalesce(sum(status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety')), 0) as open,
+       coalesce(sum(by_id = '' and at >= ? and kind in ('remove','urgent')), 0) as removed,
+       coalesce(sum(by_id = '' and at >= ? and status = 'undone'), 0) as undone,
+       (select count(*) from (select user_id from moderation_cases where guild_id = ? and strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? group by user_id)) as people
+     from moderation_cases where guild_id = ?`, since, since, guild, now - settings.strikesLast, guild);
+  const raid = await latestRaid(ctx, guild);
+  let active;
+  if (raid?.state === "on") {
+    const counts = JSON.parse(raid.counts) as { deleted: number; timedOut: number; held: number; banned: number; ban: number };
+    const accounts = (JSON.parse(raid.raiders) as string[]).length - counts.ban;
+    active = {
+      raid_id: String(raid.raid_id), accounts,
+      started_line: PAGE.raidStarted(agoWords(now - raid.started_at), raid.signs.split("\n").filter(Boolean).join(" ")),
+      done_line: PAGE.raidDone(RAID_TEXT.done(counts.deleted, counts.timedOut, counts.held, counts.banned, counts.ban)),
+      ban_title: PAGE.banTitle(accounts), can_ban: accounts > 0 && await viewer(who).may("ban"),
+    };
+  }
+  return { ...(row ?? { open: 0, removed: 0, undone: 0, people: 0 }), help_line: PAGE.help(`/${core.command("rules", "mod")}`, settingsCommand(ctx)), ...(active ? { raid: active } : {}) };
+}
+
+/** The list and its count share every condition and bound value. */
+async function caseFilters(args: Args, who: PageCaller, core: ModCore, now: number) {
+  const view = choice(args.view, ["open", "appeals", "all", "member"] as const, who);
+  const what = choice(args.what, ["all", "warn", "timeout", "kick", "ban", "remove", "note"] as const, who, "all");
+  const by = choice(args.by, ["all", "bot", "staff"] as const, who, "all");
+  const when = choice(args.when, ["all", "today", "7d", "30d"] as const, who, "all");
+  const q = search(args, who), member = textArg(args.member, who);
+  if (member.length > 20) who.refuse(PAGE.reload);
+  const values: Array<string | number | null> = [who.guild.id];
+  if (view === "member") values.push(memberArg(member, who));
+  if (view === "all") {
+    const kinds = { warn: ["warn"], timeout: ["timeout", "discord-timeout"], kick: ["kick", "discord-kick"], ban: ["ban", "discord-ban"], remove: ["remove", "urgent"], note: ["note"] };
+    const kind = what === "all" ? "[]" : JSON.stringify(kinds[what]), botOnly = what === "remove" ? 1 : 0;
+    const since = when === "all" ? 0 : when === "today" ? await midnight(core, who.guild.id, now) : now - (when === "7d" ? 7 : 30) * DAY;
+    // Today includes midnight; only rolling windows exclude the cutoff.
+    const strict = when === "7d" || when === "30d" ? 1 : 0;
+    const digits = /^\d+$/.test(q);
+    values.push(kind, kind, botOnly, by, by, by, since, strict, since, q, digits ? q : -1, digits ? q : null, like(q));
+  }
+  return { view, values };
+}
+
+type View = {
+  who: PageCaller; ctx: Ctx; core: ModCore; server: Server; settings: ModSettings; now: number;
+  viewer: ReturnType<typeof viewer>; name(c: Case): string; channel: ReturnType<typeof channelsOf>;
+};
+const identity = (c: Case, view: View): Row => ({ id: c.case_id, case_id: c.case_id, user_id: c.user_id, name: view.name(c), avatar: avatarOf(c.user_id, c.user_avatar), at: c.at });
+
+async function strikesOf(ctx: Ctx, guild: string, ids: string[], settings: ModSettings, now: number): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  const rows = await ctx.sql.query<{ user_id: string; n: number }>(
+    "select user_id, sum(strikes) as n from moderation_cases where guild_id = ? and user_id in (select value from json_each(?)) and strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? group by user_id", guild, JSON.stringify(ids), now - settings.strikesLast);
+  return new Map(rows.map(row => [row.user_id, row.n]));
+}
+
+async function openRows(cases: Case[], view: View): Promise<Row[]> {
+  const { ctx, who, settings, server, now } = view, guild = who.guild.id;
+  const ids = JSON.stringify([...new Set(cases.map(c => c.user_id))]);
+  const flagged = await ctx.sql.query<{ user_id: string; n: number }>(
+    "select user_id, count(distinct message_id) as n from moderation_cases where guild_id = ? and user_id in (select value from json_each(?)) and at > ? and by_id = '' and kind in ('remove','unsure','urgent') group by user_id", guild, ids, now - 30 * DAY);
+  const flags = new Map(flagged.map(row => [row.user_id, row.n]));
+  const texts = [...new Set(cases.map(c => c.text).filter(Boolean))];
+  const same = texts.length ? await ctx.sql.query<{ text: string; n: number }>(
+    "select text, count(distinct user_id) as n from moderation_cases where guild_id = ? and status = 'open' and text in (select value from json_each(?)) group by text", guild, JSON.stringify(texts)) : [];
+  const repeats = new Map(same.map(row => [row.text, row.n]));
+  const staff = cases.some(c => ["removal", "urgent", "unsure", "safety", "minorsHeld"].includes(cardKind(c) ?? "")) && await view.viewer.staff();
+  const strikes = await strikesOf(ctx, guild, staff ? [...new Set(cases.filter(c => cardKind(c) === "unsure").map(c => c.user_id))] : [], settings, now);
+  const steps = parseSteps(settings.steps).steps;
+  const rows: Row[] = [];
+  for (const c of cases) {
+    const name = view.name(c), kind = cardKind(c), deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·");
+    const shown = kind ?? (c.kind === "remove" ? "removal" : c.kind);
+    const urgent = shown === "urgent" || shown === "minorsHeld";
+    const row: Row = {
+      ...identity(c, view), username: c.user_id,
+      tag: urgent ? PAGE.tag.urgent : shown === "unsure" ? PAGE.tag.unsure : shown === "safety" ? PAGE.tag.checkOn : PAGE.tag.removed,
+      tone: urgent ? "danger" : shown === "unsure" || shown === "safety" ? "warning" : "default",
+      ...(c.text ? { text: cut(cleanText(c.text), 500) } : { gone_line: PAGE.textGone }), rule: ruleName(server, c),
+      channel_id: c.channel_id, channel_name: await view.channel(c.channel_id),
+      can_right: staff && (kind === "removal" || kind === "urgent"),
+      can_undo: staff && (kind === "removal" || kind === "urgent" || kind === "minorsHeld"),
+      can_remove: staff && kind === "unsure", can_fine: staff && kind === "unsure",
+      can_onit: staff && kind === "safety", can_joke: staff && kind === "safety", can_delete: staff && kind === "minorsHeld" && !deleted,
+    };
+    if (c.message_id && messageUp(c)) row.message_id = c.message_id;
+    if (c.score > 0) row.ai_line = PAGE.ai(Math.round(c.score * 100));
+    const n = flags.get(c.user_id) ?? 0, same = repeats.get(c.text) ?? 0;
+    if (n >= 2) row.times_line = PAGE.times(name, n);
+    const note = shown === "safety" ? PAGE.safety : kind === "minorsHeld" ? deleted ? PAGE.heldGone : PAGE.held
+      : same >= 2 ? PAGE.sameText(same) : shown === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
+    if (note) row.note_line = note;
+    if (row.can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now);
+    if (row.can_remove) Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
+    if (row.can_delete) row.delete_line = PAGE.deleteLine(name);
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function appealRows(cases: Case[], view: View): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (const c of cases) {
+    const appeal = appealOf(c)!, name = view.name(c), ticket = inTicket(appeal);
+    const can_answer = !ticket && await view.viewer.staff();
+    rows.push({
+      ...identity(c, view), headline: caseWords(c, ruleName(view.server, c), fieldOf(c, "Length")).headline,
+      case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: PAGE.short[c.kind] ?? PAGE.tag.removed,
+      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer,
+      ...(can_answer ? appealLines(c, name, appeal, view.now) : {}),
+      ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
+    });
+  }
+  return rows;
+}
+
+async function recordRows(cases: Case[], view: View): Promise<Row[]> {
+  const { who, ctx, settings, now } = view;
+  const staff = cases.some(c => counts(c, settings, now)) && await view.viewer.staff();
+  const active = staff ? await activeStrikes(ctx, who.guild.id, cases[0]!.user_id, settings.strikesLast, now) : 0;
+  const steps = parseSteps(settings.steps).steps;
+  return cases.map(c => {
+    const rule = ruleName(view.server, c), words = caseWords(c, rule, fieldOf(c, "Length"));
+    const reason = c.by_id || c.kind === "note" ? reasonOf(c) : rule, counted = staff && counts(c, settings, now);
+    return { id: c.case_id, case_id: c.case_id, at: c.at, what: words.what, by: words.by, case_line: words.case_line,
+      ...statusTag(c), ...(reason ? { reason: cut(cleanText(reason), 500) } : {}), counts: counted,
+      ...(counted ? { unstrike_line: unstrikeLine(steps, active, c.strikes) } : {}) };
+  });
+}
+
+async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const now = Date.now(), query = await caseFilters(args, who, core, now);
+  const { limit, offset } = pageOf(args, query.view === "all" ? 50 : 25);
+  let found: Case[], count: { n: number } | undefined;
+  if (query.view === "open") {
+    found = await ctx.sql.query<Case>(
+      `select * from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety')
+       order by case kind when 'urgent' then 0 when 'safety' then 1 else 2 end, case_id asc limit ? offset ?`, ...query.values, limit, offset);
+    [count] = await ctx.sql.query<{ n: number }>(
+      "select count(*) as n from moderation_cases where guild_id = ? and status = 'open' and by_id = '' and kind in ('remove','unsure','urgent','safety')", ...query.values);
+  } else if (query.view === "appeals") {
+    found = await ctx.sql.query<Case>(
+      `select * from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null
+       order by json_extract(appeal, '$.at'), case_id limit ? offset ?`, ...query.values, limit, offset);
+    [count] = await ctx.sql.query<{ n: number }>(
+      "select count(*) as n from moderation_cases where guild_id = ? and appeal != '' and json_extract(appeal, '$.answer') is null", ...query.values);
+  } else if (query.view === "member") {
+    found = await ctx.sql.query<Case>("select * from moderation_cases where guild_id = ? and user_id = ? order by case_id desc limit ? offset ?", ...query.values, limit, offset);
+    [count] = await ctx.sql.query<{ n: number }>("select count(*) as n from moderation_cases where guild_id = ? and user_id = ?", ...query.values);
+  } else {
+    found = await ctx.sql.query<Case>(
+      `select * from moderation_cases where guild_id = ? and (? = '[]' or kind in (select value from json_each(?))) and (? = 0 or by_id = '')
+       and (? = 'all' or (? = 'bot' and by_id = '') or (? = 'staff' and by_id != '')) and at >= ? and (? = 0 or at > ?)
+       and (? = '' or case_id = ? or user_id = ? or user_name like ? escape '\\' collate nocase) order by case_id desc limit ? offset ?`, ...query.values, limit, offset);
+    [count] = await ctx.sql.query<{ n: number }>(
+      `select count(*) as n from moderation_cases where guild_id = ? and (? = '[]' or kind in (select value from json_each(?))) and (? = 0 or by_id = '')
+       and (? = 'all' or (? = 'bot' and by_id = '') or (? = 'staff' and by_id != '')) and at >= ? and (? = 0 or at > ?)
+       and (? = '' or case_id = ? or user_id = ? or user_name like ? escape '\\' collate nocase)`, ...query.values);
+  }
+  const total = count?.n ?? 0;
+  if (!found.length) return { rows: [], total };
+  const server = await readServer(ctx, who.guild.id), settings = await core.settings(who.guild.id);
+  const view: View = { who, ctx, core, server, settings, now, viewer: viewer(who),
+    name: query.view === "member" ? c => c.user_name || "Member" : await namesOf(ctx, who.guild.id, found), channel: channelsOf(ctx, who.guild.id) };
+  const rows = query.view === "open" ? await openRows(found, view) : query.view === "appeals" ? await appealRows(found, view)
+    : query.view === "member" ? await recordRows(found, view)
+      : found.map(c => ({ ...identity(c, view), ...caseWords(c, ruleName(server, c), fieldOf(c, "Length")), ...statusTag(c) }));
+  return { rows, total };
+}
+
+async function people(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const show = choice(args.who, ["strikes", "all"] as const, who, "strikes"), q = search(args, who);
+  const { limit, offset } = pageOf(args, 100), guild = who.guild.id, settings = await core.settings(guild);
+  const since = Date.now() - settings.strikesLast;
+  // The left join keeps the total even when the requested page is past the last person.
+  const found = await ctx.sql.query<{ user_id: string | null; strikes: number; last_at: number; cases: number; total: number }>(
+    `with people as (
+       select user_id, coalesce(sum(case when strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? then strikes else 0 end), 0) as strikes,
+         max(at) as last_at, count(*) as cases, count(*) over () as total
+       from moderation_cases where guild_id = ? and user_id != ''
+         and (? = '' or user_id in (select user_id from moderation_cases where guild_id = ? and (user_id = ? or user_name like ? escape '\\' collate nocase))) group by user_id
+       having ? = 'all' or sum(case when strikes > 0 and cleared = 0 and status not in ('undone','accepted') and at > ? then strikes else 0 end) > 0
+     ) select page.user_id, page.strikes, page.last_at, page.cases, totals.total
+       from (select coalesce(max(total), 0) as total from people) totals
+       left join (select * from people order by strikes desc, last_at desc, user_id limit ? offset ?) page on 1 = 1
+       order by page.strikes desc, page.last_at desc, page.user_id`, since, guild, q, guild, q, like(q), show, since, limit, offset);
+  const listed = found.filter((row): row is typeof row & { user_id: string } => row.user_id !== null);
+  const names = listed.length ? await ctx.sql.query<{ user_id: string; name: string; avatar: string }>(
+    `select distinct user_id,
+       first_value(user_name) over (partition by user_id order by (user_name = ''), case_id desc) as name,
+       first_value(user_avatar) over (partition by user_id order by (user_avatar = ''), case_id desc) as avatar
+     from moderation_cases where guild_id = ? and user_id in (select value from json_each(?))`, guild, JSON.stringify(listed.map(row => row.user_id))) : [];
+  const named = new Map(names.map(row => [row.user_id, row])), steps = parseSteps(settings.steps).steps;
+  return { rows: listed.map(row => ({ id: row.user_id, user_id: row.user_id, username: row.user_id,
+    name: named.get(row.user_id)?.name || "Member", avatar: avatarOf(row.user_id, named.get(row.user_id)?.avatar ?? ""),
+    strikes: row.strikes, next: next(steps, row.strikes), last_at: row.last_at, cases: row.cases })), total: found[0]?.total ?? 0 };
+}
+
+async function absentLine(ctx: Ctx, guild: string, member: string, now: number): Promise<string> {
+  const [timer] = await ctx.sql.query<{ due: number }>(
+    "select due from core_timers where guild = ? and module = 'moderation' and kind = 'unban' and key = ?", guild, member);
+  if (timer) return PAGE.bannedFor(leftWords(timer.due - now));
+  const [c] = await ctx.sql.query<Case>(
+    "select * from moderation_cases where guild_id = ? and user_id = ? and kind in ('ban','discord-ban','unban','discord-unban') order by case_id desc limit 1", guild, member);
+  return c && (c.kind === "ban" || c.kind === "discord-ban") && !["undone", "accepted"].includes(c.status) && !fieldOf(c, "Length") ? PAGE.banned : PAGE.notIn;
+}
+
+async function person(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const member = memberArg(args.member, who), guild = who.guild.id, now = Date.now();
+  const settings = await core.settings(guild), steps = parseSteps(settings.steps).steps;
+  const found = await core.member(guild, member), strikes = await activeStrikes(ctx, guild, member, settings.strikesLast, now);
+  const view = viewer(who);
+  const may = async (verb: string) => core.mayActOn(guild, who.user.id, member, verb).then(why => why === null).catch(() => false);
+  const botMay = async (verb: string) => core.botMayActOn(guild, member, verb).then(why => why === null).catch(() => false);
+  const now_line = !found ? await absentLine(ctx, guild, member, now)
+    : (found.timedOutUntil ?? 0) > now ? PAGE.timedOutFor(leftWords(found.timedOutUntil! - now)) : "";
+  return {
+    account_at: accountMadeAt(member), ...(found ? { joined_at: found.joinedAt } : {}), strikes, next: next(steps, strikes),
+    warn_line: warnLine(steps, strikes), told_line: settings.dm ? PAGE.toldOn : PAGE.toldOff(settingsCommand(ctx)),
+    ...(now_line ? { now_line } : {}),
+    can_warn: await view.may("timeout") && await may("warn"),
+    can_timeout: Boolean(found) && await view.may("timeout") && await may("time out"),
+    can_kick: Boolean(found) && await view.may("kick") && await may("kick") && await botMay("kick"),
+    can_ban: await view.may("ban") && await may("ban") && await botMay("ban"),
+    can_allow: await view.staff() && await stopped(ctx, guild, member),
+  };
+}
+
+async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore): Promise<Row> {
+  const id = caseArg(args.case, who), c = await getCase(ctx, who.guild.id, id);
+  if (!c) who.refuse(PAGE.caseGone);
+  const guild = who.guild.id, now = Date.now(), kind = cardKind(c), appeal = appealOf(c);
+  const server = await readServer(ctx, guild), settings = await core.settings(guild), view = viewer(who);
+  const name = (await namesOf(ctx, guild, [c]))(c), handled = await handledName(ctx, core, who, c);
+  const removal = kind === "removal" || kind === "urgent";
+  const can_right = removal && c.status === "open" && await view.staff();
+  const undoable = ((removal || kind === "minorsHeld") && c.status === "open") || (kind === "staff" && c.status === "right");
+  const can_undo = undoable && await view.staff() && (kind !== "staff" || c.kind !== "ban" || await view.may("ban"));
+  const can_answer = Boolean(appeal && !appeal.answer && !inTicket(appeal)) && await view.staff();
+  const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
+  const row: Row = { has_message, can_right, can_undo, can_answer,
+    can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
+    stands_line: stands(c, handled, kind === "safety") };
+  if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : { gone_line: PAGE.textGone });
+  const files = JSON.parse(c.files || "[]") as string[];
+  if (files.length) row.files_line = PAGE.files(files.length);
+  if (!c.by_id) {
+    row.rule = ruleName(server, c);
+    const why = [plain(c.reason), plain(fieldOf(c, "Why"))].filter(Boolean).join(" ");
+    if (why) row.why_line = why;
+  }
+  if ((c.by_id || c.kind === "note") && c.reason) row.reason = reasonOf(c);
+  if (c.channel_id) {
+    row.channel_id = c.channel_id;
+    row.channel_name = await channelsOf(ctx, guild)(c.channel_id);
+    if (c.message_id && messageUp(c)) row.message_id = c.message_id;
+  }
+  if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent", c.user_id);
+  if (appeal) {
+    row.appeal_what = appeal.what;
+    if (appeal.why) row.appeal_why = appeal.why;
+    if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, appeal.note ?? "");
+    if (can_answer) Object.assign(row, appealLines(c, name, appeal, now));
+  }
+  if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now);
+  return row;
+}
+
+async function answer(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const id = caseArg(args.case, who), answer = choice(args.answer, ["right", "fine", "remove", "onit", "joke", "delete"] as const, who);
+  if (args.strike !== undefined && typeof args.strike !== "boolean") who.refuse(PAGE.reload);
+  if (!await getCase(ctx, who.guild.id, id)) who.refuse(PAGE.caseGone);
+  const remove = answer === "remove" || answer === "delete";
+  const result = remove ? await removeFlagged(ctx, core, who.guild.id, who.user, id, answer === "delete" || args.strike === false)
+    : await answerFlag(ctx, core, who.guild.id, who.user, id, answer);
+  return pageWords(who, remove ? "removeFlagged" : "answerFlag", result);
+}
+
+async function undo(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const id = caseArg(args.case, who), c = await getCase(ctx, who.guild.id, id);
+  if (!c) who.refuse(PAGE.caseGone);
+  if (c.status === "undone") who.refuse(PAGE.alreadyUndone);
+  const kind = cardKind(c);
+  if (((kind === "removal" || kind === "urgent" || kind === "minorsHeld") && c.status !== "open") || (kind === "staff" && c.status !== "right")) who.refuse(PAGE.handled);
+  return pageWords(who, "undoCase", await undoCase(ctx, core, who.guild.id, who.user, id));
+}
+
+async function unstrike(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const id = caseArg(args.case, who), c = await getCase(ctx, who.guild.id, id);
+  if (!c || c.strikes <= 0) who.refuse(PAGE.strikeGone);
+  if (!counts(c, await core.settings(who.guild.id), Date.now())) who.refuse(PAGE.strikeDone);
+  return pageWords(who, "removeStrike", await removeStrike(ctx, core, who.guild.id, who.user, c.user_id, id));
+}
+
+async function act(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const member = memberArg(args.member, who), action = choice(args.what, ["warn", "timeout", "kick", "ban", "note"] as const, who);
+  const reason = textArg(args.reason, who).trim(), note = textArg(args.note, who).trim();
+  if (action === "warn" && !reason) who.refuse(PAGE.writeReason);
+  if (action === "note" && !note) who.refuse(PAGE.writeNote);
+  if (args.length !== undefined) choice(args.length, ["10m", "1h", "1d", "1w", "28d", "forever", "7d", "30d"], who);
+  if (args.delete !== undefined) choice(args.delete, ["none", "hour", "day", "week"], who);
+  if (action === "note") return pageWords(who, "addNote", await addNote(ctx, core, who.guild.id, who.user, member, note));
+  const what: StaffAction = { action, reason };
+  if (action === "timeout") {
+    const length = choice(args.length, ["10m", "1h", "1d", "1w", "28d"] as const, who, "1h");
+    what.ms = { "10m": 600_000, "1h": 3_600_000, "1d": DAY, "1w": 7 * DAY, "28d": 28 * DAY }[length];
+  } else if (action === "ban") {
+    const length = choice(args.length, ["forever", "1d", "7d", "30d"] as const, who, "forever");
+    const deleted = choice(args.delete, ["none", "hour", "day", "week"] as const, who, "day");
+    what.banFor = { forever: 0, "1d": DAY, "7d": 7 * DAY, "30d": 30 * DAY }[length];
+    what.deleteSeconds = { none: 0, hour: 3600, day: 86400, week: 604800 }[deleted];
+  }
+  // Their name and picture from their newest case that has them; no card is behind a page's action, so no flag.
+  const [named] = await ctx.sql.query<{ name: string; avatar: string }>(
+    "select user_name as name, user_avatar as avatar from moderation_cases where guild_id = ? and user_id = ? and user_name != '' order by case_id desc limit 1", who.guild.id, member);
+  const permission = action === "ban" ? "Ban Members" : action === "kick" ? "Kick Members" : "Timeout Members";
+  return pageWords(who, "actOnMember", await actOnMember(ctx, core, who.guild.id, who.user, member, what, 0, named), permission);
+}
+
+async function appeal(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const id = caseArg(args.case, who), answer = choice(args.answer, ["accept", "keep", "stop"] as const, who);
+  const note = textArg(args.note, who), c = await getCase(ctx, who.guild.id, id), appeal = c && appealOf(c);
+  if (!c || !appeal) who.refuse(PAGE.appealGone);
+  if (answer === "stop") {
+    if (await stopped(ctx, who.guild.id, c.user_id)) who.refuse(PAGE.alreadyStopped);
+    return pageWords(who, "stopAppeals", await stopAppeals(ctx, core, who.guild.id, who.user, c.user_id));
+  }
+  if (appeal.answer) who.refuse(PAGE.handled);
+  if (inTicket(appeal)) who.refuse(PAGE.inTicket);
+  return pageWords(who, "answerAppeal", await answerAppeal(ctx, core, who.guild.id, who.user, id, answer === "accept", note));
+}
+
+async function allow(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const member = memberArg(args.member, who);
+  if (!await stopped(ctx, who.guild.id, member)) who.refuse(PAGE.notStopped);
+  return pageWords(who, "allowAppeals", await allowAppeals(ctx, core, who.guild.id, who.user, member));
+}
+
+async function raid(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
+  const id = memberArg(args.raid, who), action = choice(args.what, ["end", "not", "ban"] as const, who);
+  const row = await latestRaid(ctx, who.guild.id, true);
+  if (!row || row.raid_id !== Number(id)) who.refuse(PAGE.raidOver);
+  return action === "ban" ? pageWords(who, "banRaiders", await banRaiders(ctx, core, who.guild.id, who.user, row.raid_id))
+    : pageWords(who, "endRaid", await endRaid(ctx, core, who.guild.id, who.user, row.raid_id, action === "not"));
+}
+
+// Closed schemas list every field the page reads, including each view's optional fields.
+const string: JsonSchema = { type: "string" }, integer: JsonSchema = { type: "integer" }, number: JsonSchema = { type: "number" }, boolean: JsonSchema = { type: "boolean" };
+const fields = (schema: JsonSchema, names: string): Record<string, JsonSchema> => Object.fromEntries(names.split(" ").map(name => [name, schema]));
+const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema => ({ type: "object", properties, required, additionalProperties: false });
+const oneOf = (...choices: string[]): JsonSchema => ({ type: "string", enum: choices });
+const member: JsonSchema = { type: "string", maxLength: 20 }, caseId: JsonSchema = { type: "integer", minimum: 1 };
+const paging = { page: integer, limit: integer, q: string };
+const caseInput = object({ case: caseId }), memberInput = object({ member });
+const listOutput = (row: JsonSchema) => object({ rows: { type: "array", items: row }, total: integer });
+const emptyList = { rows: [], total: 0 };
+const caseRow = object({
+  ...fields(integer, "id case_id"), ...fields(number, "at appeal_at"),
+  ...fields(string, "user_id name avatar username tag tone text gone_line rule channel_id channel_name message_id ai_line times_line note_line undo_line remove_line delete_line headline case_line appeal what accept_line keep_line ticket_id ticket_name by reason unstrike_line"),
+  ...fields(boolean, "can_right can_undo can_remove can_fine can_onit can_joke can_delete gives_strike can_answer counts"),
+}, ["id", "case_id"]);
+const personFlags = fields(boolean, "can_warn can_timeout can_kick can_ban can_allow");
+const caseFlags = fields(boolean, "has_message can_right can_undo can_answer can_stop");
+const method = (input: JsonSchema, run: typeof answer) => ({ needs, input, output: object({ text: string }), run });
+
+export const dashboardUi: ModuleUi<typeof SETTINGS> = {
+  data: {
+    overview: { needs, run: overview, empty: { open: 0, removed: 0, undone: 0, people: 0 },
+      output: object({ ...fields(integer, "open removed undone people"), help_line: string,
+        raid: object({ ...fields(string, "raid_id started_line done_line ban_title"), accounts: integer, can_ban: boolean }),
+      }, ["open", "removed", "undone", "people"]) },
+    cases: { needs, run: cases, empty: emptyList, output: listOutput(caseRow),
+      input: object({ ...paging, view: oneOf("open", "appeals", "all", "member"), what: oneOf("all", "warn", "timeout", "kick", "ban", "remove", "note"),
+        by: oneOf("all", "bot", "staff"), when: oneOf("all", "today", "7d", "30d"), member }, ["view"]) },
+    people: { needs, run: people, empty: emptyList, input: object({ ...paging, who: oneOf("strikes", "all") }, []),
+      output: listOutput(object({ ...fields(string, "id user_id name avatar username next"), ...fields(integer, "strikes cases"), last_at: number })) },
+    person: { needs, run: person, input: memberInput,
+      empty: { strikes: 0, can_warn: false, can_timeout: false, can_kick: false, can_ban: false, can_allow: false },
+      output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line") }, ["strikes", ...Object.keys(personFlags)]) },
+    case: { needs, run: caseDetail, input: caseInput,
+      empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_stop: false },
+      output: object({ ...caseFlags, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line undo_line accept_line keep_line") }, Object.keys(caseFlags)) },
+  },
+  methods: {
+    answer: method(object({ case: caseId, answer: oneOf("right", "fine", "remove", "onit", "joke", "delete"), strike: boolean }, ["case", "answer"]), answer),
+    undo: method(caseInput, undo), unstrike: method(caseInput, unstrike),
+    act: method(object({ member, what: oneOf("warn", "timeout", "kick", "ban", "note"), reason: string, note: string,
+      length: oneOf("10m", "1h", "1d", "1w", "28d", "forever", "7d", "30d"), delete: oneOf("none", "hour", "day", "week") }, ["member", "what"]), act),
+    appeal: method(object({ case: caseId, answer: oneOf("accept", "keep", "stop"), note: string }, ["case", "answer"]), appeal),
+    allow_appeals: method(memberInput, allow), raid: method(object({ raid: member, what: oneOf("end", "not", "ban") }), raid),
+  },
+};

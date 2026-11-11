@@ -21,6 +21,7 @@ import { panelText } from "./status.ts";
 import { sweep } from "./sweep.ts";
 import { removeMember, auditReason } from "./act.ts";
 import { activeStrikes } from "./strikes.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const UNUSED = "This button isn't used any more.";
 const reason = { id: "reason", label: "Reason (they'll see it)", style: "short", required: false, max: 300 } as const;
@@ -70,6 +71,7 @@ export default defineModule({
   staff: true,
   timezone: true,
   manifest: MANIFEST,
+  ui: dashboardUi,
 
   // A filter reads every person's message on purpose, those addressed to other camel bots (forOtherBot) too, and
   // returns STOP for one it deleted so later modules (leveling) don't count it.

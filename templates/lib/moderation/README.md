@@ -42,8 +42,8 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
    turned on), so staff then have one fewer for their own.
 2. **Blocked words**: `BLOCKED_WORDS` in `config.ts` for every server; per server, /settings (This server's blocked
    words, Words never blocked).
-3. **"Ban at 3 strikes"**: the default of `steps` in `settings.ts` ("2 = 1h, 3 = ban"). Per server: /settings, or the
-   Strikes page in `/mod rules`.
+3. **"Ban at 3 strikes"**: the default of `steps` in `settings.ts` ("2 = 10m, 3 = 1h, 4 = 1d, 5 = 7d"); ban at 3 is
+   `3 = ban` there. Per server: /settings, or the Strikes page in `/mod rules`.
 4. **No note in the channel, or no DM**: the defaults of `notice` and `dm` in `settings.ts`. With the note off, a
    warning (the first time of a rule that forgives it) or a rule that only deletes (repeats, files) tells the member
    nothing: a DM is only sent with a strike or a timeout.
@@ -67,6 +67,60 @@ they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "s
     `staff.ts`. Each takes the server, the person acting and ids, checks that person itself (staff, their own Discord
     permission, the roles, camel's cap) and returns done or the refusal a card gives. Don't write to the tables
     around them.
+
+## Dashboard (`page.tsx`, `dashboard.ts`, words in `PAGE` in `copy.ts`)
+
+`page.tsx` is a bot's `ui/moderation.tsx`. Server managers open it (`access="guildAdmin"`, and every handler needs
+`manageServer`). From the top: four tiles (Needs a look, Removed today, Undone today, People with strikes), four tabs,
+and a foot line (`help_line`, which names the commands to change rules and settings in Discord).
+
+- **Needs a look**: the raid block (only while a raid runs), then the open flags, urgent first. **People**: members
+  with strikes, or anyone with a record. **Appeals**: waiting appeals. **History**: every case, with filters.
+- **Member** window (a click on a person): dates, strikes, their record, Add a note, and Allow appeals, Warn, Time out,
+  Kick, Ban. **Case** window (a click on a case or appeal): the message, rule, why, appeal, and the answers.
+
+Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, never null):
+
+- `moderation_overview`: no args. `open removed undone people`, `help_line`, `raid` (`raid_id started_line done_line
+  accounts ban_title can_ban`, only while it runs). The tiles, foot line and raid block.
+- `moderation_cases`: `view` (open, appeals, all, member), `page`, `limit`, `q`, `what`, `by`, `when` (all), `member`
+  (member). `rows` (every field of every view, each `can_*` true only for staff and only when it applies) and `total`.
+  Needs a look is `open`, Appeals `appeals`, History `all`, a member's record `member`.
+- `moderation_people`: `page`, `limit`, `q`, `who` (strikes, all). `rows` (`strikes next last_at cases`) and `total`.
+  People tab.
+- `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, and `can_warn
+  can_timeout can_kick can_ban` (also the roles and the bot's) and `can_allow`. Member window.
+- `moderation_case`: `case`. The whole text, `rule`, `channel_*`, `stands_line`, `why_line`, `reason`, `report_line`,
+  the appeal and its answer, `undo_line`, `accept_line`, `keep_line`, and `can_right can_undo can_answer can_stop`.
+  Case window.
+
+Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
+Done answers `{ text }`:
+
+- `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff. The card's Right
+  call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
+- `moderation_undo`: `case`. Staff; undoing a staff ban needs Ban Members. The card's Undo.
+- `moderation_unstrike`: `case`. Staff. History's Remove a strike.
+- `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
+  and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only. `/mod warn`,
+  `timeout`, `kick`, `ban`, the card's forms, History's Add a note.
+- `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting an appeal of a ban needs Ban
+  Members. The card's Accept, Keep it, Stop their appeals.
+- `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
+  recorded as a case (`allowappeals`, "Appeals allowed again by").
+- `moderation_raid`: `raid`, `what` (end, not, ban). Staff; ban needs Ban Members. The raid card's End raid mode, It's
+  not a raid, Ban.
+
+Safe to change: the page's layout and its fixed words (keep each true for every case it shows on), which tabs show
+and their order, page sizes (`most` in `pageOf` bounds each list so a result stays under 64,000 characters), and the
+words in `PAGE`.
+
+Not safe to change, as bots keep old copies of the page: a released handler's name, args and fields (add-only: new
+names, optional args and fields are free; `released-ui.json` and `tests/templates-pages-copy.test.ts` guard it);
+`needs` (only grows); the checks inside each method (staff, the action's own permission, the role order, the case's
+state read fresh); `guild_id = ?` on every read; `pageOf` as the one place page and limit are read; data stays
+read-only (no write, no send). A refusal goes through `who.refuse` with page words (`PAGE`), never a card's text, which
+can hold mentions and slash commands. A safety fix never touches a handler.
 
 ## camel's limits
 

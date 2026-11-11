@@ -197,9 +197,9 @@ const fits = (n: number | undefined, most = Infinity) => n === undefined || (Num
  * Act on a member as staff: a card's Time out, Kick and Ban forms (and a strike or an unban, which Discord has as
  * commands). The actor needs the action's own Discord permission; staffAct then checks the roles and camel's cap.
  * `flag`: the case whose card it was asked from, when it is this member's: their name and picture go on the new case,
- * and an Unsure one counts as a right call.
+ * and an Unsure one counts as a right call. `named`: their name and picture when no card is behind it (a page).
  */
-export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, what: StaffAction, flag = 0): Promise<Result<{ case: number }>> {
+export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, what: StaffAction, flag = 0, named?: { name: string; avatar: string }): Promise<Result<{ case: number }>> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   const settings = await core.settings(guild);
@@ -210,7 +210,8 @@ export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor:
   if (!isId(member) || !fits(what.ms, MAX_TIMEOUT) || !fits(what.deleteSeconds, 604_800) || !fits(what.banFor)) return refuse("nothing", "");
   const found = flag ? await getCase(ctx, guild, flag) : null;
   const c = found?.user_id === member ? found : null;
-  const target = { id: member, name: c?.user_name || "That member", ...(c?.user_avatar ? { avatar: c.user_avatar } : {}) };
+  const avatar = c?.user_avatar || named?.avatar;
+  const target = { id: member, name: c?.user_name || named?.name || "That member", ...(avatar ? { avatar } : {}) };
   const result = await staffAct(ctx, core, server, settings, actor, target, { ...what, reason: formText(what.reason, 300) });
   // On an Unsure card, acting on the member counts as a right call, once it was done: a refusal leaves the flag open.
   if (result.ok && c?.kind === "unsure" && (await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) {
