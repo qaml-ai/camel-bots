@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Pencil, Shield } from "lucide-react";
+import { Check, ChevronDown, LogOut, Pencil, Shield } from "lucide-react";
 import { Dialog, DropdownMenu } from "radix-ui";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useI18n } from "@/i18n";
@@ -42,6 +42,11 @@ export type DashboardFrameProps = {
   viewer?: FramePerson | null;
   /** The owner's "Edit": opens the chat with camel-builder. Missing: no Edit. */
   onEdit?: () => void;
+  /**
+   * "Sign out", for someone who came from the bot's public page: an icon after the viewer in the side list, a row of
+   * the viewer's sheet when narrow. Missing: none.
+   */
+  onSignOut?: () => void;
   /** After the page list, set apart from it: the builder's "Add a page". */
   tabsEnd?: ReactNode;
   /** One line above the page: "Test data. Only you see this." */
@@ -92,7 +97,7 @@ export function DashboardFrame(props: DashboardFrameProps) {
   return <TooltipProvider delayDuration={300}><Frame {...props} /></TooltipProvider>;
 }
 
-function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
+function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer, viewer, onEdit, onSignOut, tabsEnd, note, pagesOnTop, className, children }: DashboardFrameProps) {
   const { t } = useI18n();
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const nav = useRef<HTMLElement>(null);
@@ -138,7 +143,8 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
       // A lone group of pages for everyone has no heading: there is no other group to tell it from. A lone "For
       // admins" or "Only you" still says who can open it.
       .map((group, _, all) => all.length === 1 && group.key === "member" ? { ...group, heading: null } : group)
-    : [{ key: "all", heading: null, pages }];
+    // No pages at all: no group, so what ends the list (tabsEnd) comes first, with no rule above it.
+    : pages.length ? [{ key: "all", heading: null, pages }] : [];
   const made = (extra: string) => <a className={cn("dash-made dash-focus", extra)} href={MADE_WITH_URL} target="_blank" rel="noreferrer">{t("Made with camelAI")}</a>;
   // A page's tip: its whole name while that is cut short, and "Admins only" where the shield stands for those words
   // (the side list has the heading). index.css says which side it opens on: beside a list row, under a tab.
@@ -165,8 +171,8 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
           </div>
         </div>
         <ServerControl servers={servers} server={server} onServer={onServer} />
-        {viewer ? onEdit
-          ? <ViewerMenu viewer={viewer} botName={bot.name} container={root} onEdit={onEdit} />
+        {viewer ? onEdit || onSignOut
+          ? <ViewerMenu viewer={viewer} botName={bot.name} container={root} onEdit={onEdit} onSignOut={onSignOut} />
           : <span className="dash-viewer-pic"><Person viewer={viewer} /></span> : null}
       </div>
       <nav ref={nav} className="dash-pages" aria-label={t("Pages")}>
@@ -192,6 +198,9 @@ function Frame({ bot, pages, page, onPage, servers = [], server = null, onServer
           <Tip text={name => isCut(name) ? { main: viewer.name, side: "top" } : null}><div className="dash-viewer-name">{viewer.name}</div></Tip>
           {viewer.role ? <div className="dash-viewer-role">{viewer.role}</div> : null}
         </div>
+        {onSignOut ? <Tip text={() => ({ main: t("Sign out"), side: "top" })}>
+          <button type="button" className="dash-signout dash-focus" aria-label={t("Sign out")} onClick={onSignOut}><LogOut aria-hidden="true" /></button>
+        </Tip> : null}
       </div> : null}
       <div className="dash-main">
         <div className="dash-content">
@@ -267,7 +276,7 @@ function ServerControl({ servers, server, onServer }: { servers: readonly FrameS
 }
 
 /** Narrow: the viewer's picture opens a sheet from the bottom of the frame with what they can do. */
-function ViewerMenu({ viewer, botName, container, onEdit }: { viewer: FramePerson; botName: string; container: HTMLElement | null; onEdit: () => void }) {
+function ViewerMenu({ viewer, botName, container, onEdit, onSignOut }: { viewer: FramePerson; botName: string; container: HTMLElement | null; onEdit?: () => void; onSignOut?: () => void }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const run = (action: () => void) => () => { setOpen(false); action(); };
@@ -285,7 +294,8 @@ function ViewerMenu({ viewer, botName, container, onEdit }: { viewer: FramePerso
           </div>
         </div>
         <div className="dash-sheet-list">
-          <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onEdit)}><Pencil aria-hidden="true" /><span className="min-w-0 truncate">{t("Edit {name}", { name: botName })}</span></button>
+          {onEdit ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onEdit)}><Pencil aria-hidden="true" /><span className="min-w-0 truncate">{t("Edit {name}", { name: botName })}</span></button> : null}
+          {onSignOut ? <button type="button" className="dash-sheet-row dash-focus-in" onClick={run(onSignOut)}><LogOut aria-hidden="true" /><span className="min-w-0 truncate">{t("Sign out")}</span></button> : null}
         </div>
       </Dialog.Content>
     </Dialog.Portal>

@@ -869,7 +869,10 @@ export const PublicBotLook = z.object({
   name: z.string(), avatarEmoji: z.string().nullable(), avatarColor: z.string().nullable(), picture: z.string().nullable(),
   about: z.string().nullable(), commands: z.array(z.object({ name: z.string(), description: z.string() })), asks: z.array(z.string()),
 });
-export const PublicBot = z.object({ code: z.string(), ownApp: z.boolean(), addUrl: z.string(), bot: PublicBotLook }).meta({ id: "PublicBot" });
+export const PublicBot = z.object({ code: z.string(), ownApp: z.boolean(), addUrl: z.string(), bot: PublicBotLook, dashboard: z.boolean().optional() }).meta({ id: "PublicBot" });
+export const PublicDashboard = z.object({ owner: z.boolean(), botId: z.string().nullable(), servers: z.array(z.object({
+  id: z.string(), name: z.string(), iconUrl: z.string().nullable(), rights: z.enum(["manager", "member"]),
+})) }).meta({ id: "PublicDashboard" });
 export const PublicTextKind = z.enum(PUBLIC_TEXT_KINDS);
 export const LegalFacts = z.object({ storage: z.enum(["bot", "server"]), sharedData: z.boolean(), messages: z.enum(["none", "all", "addressed"]),
   dms: z.boolean(), history: z.boolean(), members: z.boolean(), presence: z.boolean(), listen: z.boolean(), recordVoice: z.boolean(),

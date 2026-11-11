@@ -14,6 +14,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { DiscordLayout } from "@/components/discord/shell";
 import { RequireMe } from "@/pages/require-me";
+import { PublicLoading } from "@/pages/public-shell";
 import { CreateFlow } from "@/pages/discord/create/create-flow";
 import { StartFromTemplate } from "@/pages/discord/create/start-template";
 import { StartFromIdea } from "@/pages/discord/create/start-idea";
@@ -375,6 +376,33 @@ const publicPrivacy = createRoute({
   },
 });
 
+// Its dashboard, for people in a server with it: signed out, its own card to sign in from; signed in, the servers they
+// share with it (`server`) and the page open (`page`). The bot's id is never in the address.
+const PublicDashboardPage = lazy(() => import("@/pages/public-dashboard-page").then((module) => ({ default: module.PublicDashboardPage })));
+const PublicDashboardSignIn = lazy(() => import("@/pages/public-dashboard-page").then((module) => ({ default: module.PublicDashboardSignIn })));
+const publicDashboard = createRoute({
+  getParentRoute: () => root,
+  path: "/b/$code/dashboard",
+  validateSearch: z.object({
+    server: z.string().regex(/^\d{15,21}$/).optional().catch(undefined),
+    page: z.string().max(100).optional().catch(undefined),
+  }),
+  component: function PublicDashboard() {
+    const { code } = publicDashboard.useParams();
+    // Never a blank screen (a sign-in comes back to a whole new page): the strip around the card's shape.
+    const waiting = <PublicLoading code={code} />;
+    return (
+      <RequireMe pending={waiting} signedOut={<Suspense fallback={waiting}><PublicDashboardSignIn code={code} /></Suspense>}>
+        {(me) => (
+          <Suspense fallback={waiting}>
+            <PublicDashboardPage code={code} me={me} />
+          </Suspense>
+        )}
+      </RequireMe>
+    );
+  },
+});
+
 // The team's dashboard (OPS_MCP_USERS only): not in the app's navigation, only its address and the team's account menu.
 const OpsPage = lazy(() => import("@/pages/ops/ops-page").then((module) => ({ default: module.OpsPage })));
 const ops = createRoute({
@@ -492,7 +520,7 @@ const referralLanding = createRoute({
 });
 
 export const router = createRouter({
-  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, ops]),
+  routeTree: root.addChildren(api.mode === "mock" ? [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, publicDashboard, ops, mockInstall, mockAppInstall, mockCamelInstall] : [freeCredits, creditsPage, settings, creators, referrals, referralLanding, index, create, botRoute, botDashboardRoute, ownApp, clientSecret, tokenRequest, joinBot, publicBot, publicTerms, publicPrivacy, publicDashboard, ops]),
   defaultPreload: "intent",
   // Given by RouterProvider (main.tsx).
   context: { queryClient: undefined! },

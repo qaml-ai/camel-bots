@@ -19,6 +19,12 @@ const legal = "whitespace-nowrap text-dc-link underline underline-offset-2 hover
 export function focusSignInNext() {
   focusNext = true;
 }
+/** For a page with a sign-in button of its own: whether it takes the focus now (focusSignInNext), once. */
+export function takeSignInFocus(): boolean {
+  const take = focusNext;
+  focusNext = false;
+  return take;
+}
 
 /**
  * This page load's front door visit: how it came once its view is counted (lib/front-door.ts), null when it isn't a
@@ -97,12 +103,16 @@ export function SignedOut({ notice, hint, front = false }: { notice?: string; hi
   );
 }
 
-/** The same sign-in button and Terms agreement on the front door and invite landing. */
-export function DiscordSignIn({ buttonRef, onClick }: { buttonRef?: Ref<HTMLButtonElement>; onClick: () => void }) {
+/**
+ * The same sign-in button and Terms agreement on the front door and invite landing. `buttonClassName` and
+ * `termsClassName` fit them to another card (a public bot's dashboard: a full-width button); `label`, the button's
+ * words there ("Sign in again").
+ */
+export function DiscordSignIn({ buttonRef, onClick, buttonClassName, termsClassName, label }: { buttonRef?: Ref<HTMLButtonElement>; onClick: () => void; buttonClassName?: string; termsClassName?: string; label?: string }) {
   const { t } = useI18n();
   return <>
-    <Button ref={buttonRef} variant="blurple" size="sm" className="px-3.5" onClick={onClick}>{t("Sign in with Discord")}</Button>
-    <p className="max-w-sm text-[13px] text-foreground">
+    <Button ref={buttonRef} variant="blurple" size="sm" className={buttonClassName ?? "px-3.5"} onClick={onClick}>{label ?? t("Sign in with Discord")}</Button>
+    <p className={termsClassName ?? "max-w-sm text-[13px] text-foreground"}>
       {t("By signing in, you agree to our")} {" "}
       <a href={TERMS_URL} target="_blank" rel="noreferrer" className={legal}>{t("Terms")}</a>{" "}
       {t("and")} {" "}<a href={PRIVACY_URL} target="_blank" rel="noreferrer" className={legal}>{t("Privacy Policy")}</a>.

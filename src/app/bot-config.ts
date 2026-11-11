@@ -27,6 +27,24 @@ export async function configGuilds(sql: Pick<Sql, "query">, bot: string, lock = 
   return rows;
 }
 
+/** One installation, with the same app-presence and name rules as configGuilds. */
+export async function configGuild(sql: Pick<Sql, "query">, bot: string, guild: string): Promise<{ id: string; name: string } | null> {
+  const { rows } = await sql.query<{ id: string; name: string }>(`select b.guild as id, coalesce(a.name, g.name, b.guild) as name
+    from ${INSTALLED_FROM}
+    where b.bot = $1 and ${INSTALLED} and b.guild = $2
+    order by name, b.guild`, [bot, guild]);
+  return rows[0] ?? null;
+}
+
+/** Only installations in the person's Discord list, in configGuilds order. */
+export async function configGuildsAmong(sql: Pick<Sql, "query">, bot: string, guildIds: string[]): Promise<Array<{ id: string; name: string }>> {
+  const { rows } = await sql.query<{ id: string; name: string }>(`select b.guild as id, coalesce(a.name, g.name, b.guild) as name
+    from ${INSTALLED_FROM}
+    where b.bot = $1 and ${INSTALLED} and b.guild = any($2)
+    order by name, b.guild`, [bot, guildIds]);
+  return rows;
+}
+
 /** The bots currently installed in `guild` (configGuilds' rule, from the server's side), with their owners. */
 export async function installedBots(sql: Pick<Sql, "query">, guild: string): Promise<Array<{ bot: string; owner: string; guildName: string }>> {
   const { rows } = await sql.query<{ bot: string; owner: string; guildName: string }>(`select distinct on (b.bot) b.bot, o.owner, coalesce(a.name, g.name, b.guild) as "guildName"

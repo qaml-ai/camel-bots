@@ -4,8 +4,8 @@ import { Check, ChevronDown, FileText, Flag, Link2Off, Shield, TriangleAlert } f
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@/api";
-import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicReportReason, type PublicTextKind } from "@/api/types";
-import { errorText } from "@/api/queries";
+import { PUBLIC_REPORT_REASONS, type PublicBot, type PublicDashboard, type PublicReportReason, type PublicTextKind } from "@/api/types";
+import { errorText, useMe } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
 import { modalHead } from "@/components/discord/modal-x";
@@ -94,15 +94,35 @@ export function PublicBotPage({ code }: { code: string }) {
   );
 }
 
-/** One calm card a little above the middle: the link that stopped working, or the page that didn't load. */
-export function Gate({ titleRef, icon, title, note, children }: { titleRef: Ref<HTMLHeadingElement>; icon: ReactNode; title: string; note: ReactNode; children: ReactNode }) {
+/**
+ * One calm card a little above the middle: the link that stopped working, or the page that didn't load: `icon`, the
+ * heading `title` and its `note`. With `bot` it is the bot's own card, in About-Private's shape: its colour on the
+ * banner, its picture, its name with the APP tag as the heading, then `title` as one line with its small `icon`, then
+ * the `note` (if any).
+ */
+export function Gate({ titleRef, icon, bot, title, note, children }: { titleRef: Ref<HTMLHeadingElement>; icon?: ReactNode; bot?: PublicBot["bot"]; title: ReactNode; note?: ReactNode; children: ReactNode }) {
+  const { t } = useI18n();
+  const tint = bot ? tintOf(bot) : null;
   return (
     <main className="ab-gate-wrap">
-      <section className="ab-card ab-gate">
+      <section className="ab-card ab-gate" style={tint ? ({ "--ab-tint": tint } as CSSProperties) : undefined}>
         <div aria-hidden className="ab-gate-banner" />
-        <span aria-hidden className="ab-gate-pic">{icon}</span>
-        <h1 ref={titleRef} tabIndex={-1} className="ab-gate-title">{title}</h1>
-        <p className="ab-gate-note">{note}</p>
+        {bot ? (
+          <>
+            <span aria-hidden className="ab-gate-pic ab-gate-bot">
+              <BotPicture picture={bot.picture} emoji={bot.avatarEmoji ?? "🤖"} color={tint ?? "var(--brand)"} className="size-full text-[1.2em]" />
+            </span>
+            {/* The tag is only a look: the heading is the name. */}
+            <h1 ref={titleRef} tabIndex={-1} className="ab-gate-name">{bot.name}<span aria-hidden className="ab-app-tag">{t("APP")}</span></h1>
+            <p className="ab-gate-status">{icon}{title}</p>
+          </>
+        ) : (
+          <>
+            <span aria-hidden className="ab-gate-pic">{icon}</span>
+            <h1 ref={titleRef} tabIndex={-1} className="ab-gate-title">{title}</h1>
+          </>
+        )}
+        {note ? <p className="ab-gate-note">{note}</p> : null}
         {children}
       </section>
     </main>
@@ -161,9 +181,24 @@ function aboutOf(about: string | null) {
   return text || null;
 }
 
+/** Whether someone has a page to open: they own the bot, or share a server with it. */
+export const hasPagesToOpen = (shared: PublicDashboard | undefined) => !!shared && (shared.owner || shared.servers.length > 0);
+
 function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HTMLHeadingElement>; onReport: () => void }) {
   const { t } = useI18n();
   const { bot } = data;
+  // The dashboard line shows only to a signed-in person with a page to open (until members of link-added servers get
+  // pages, "Open your dashboard" would lead to "No pages for you here yet"). It reads the dashboard page's own query,
+  // so pressing it opens at once. Signed out, loading or any error: no line and nothing said here. No read is made
+  // without a session (useMe is null then, with no redirect). P7b brings the line back for signed-out visitors.
+  const me = useMe();
+  const viewer = me.data?.id;
+  const shared = useQuery({
+    queryKey: ["public-bots", data.code, "dashboard", viewer],
+    queryFn: () => api.publicDashboard(data.code),
+    retry: false, refetchOnWindowFocus: false, enabled: data.dashboard && !!viewer,
+  });
+  const offerDashboard = data.dashboard && !!viewer && hasPagesToOpen(shared.data);
   // What it asks for beyond reading and sending in its channels, by capability (src/discord/public-consent.ts).
   const words: Record<string, string> = {
     moderation: t("Ban, kick and time out members"), roles: t("Give and take roles"), channels: t("Make channels and threads"),
@@ -213,11 +248,27 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
             {/* Its maker's words, or ours in the quiet style: the two never look alike. */}
             {about ? <p className="ab-desc">{about}</p> : <p className="ab-desc ab-desc-none">{t("A Discord bot made with camelBots.")}</p>}
             {/* On Camel's app, Discord's screen names camelBot and asks for a channel; its own app is a Discord app like any other. */}
+            {/* It starts with who it's for: whoever adds it. */}
             <p className="ab-quiet">
               {data.ownApp
-                ? t("Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.", { name: bot.name })
-                : t("Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.", { name: bot.name })}
+                ? t("To add {name}, you need the Manage Server permission. Discord will show {name}'s own name. It works in every channel it can see.", { name: bot.name })
+                : t("To add {name}, you need the Manage Server permission. Discord will show the name camelBot. That's normal, {name} runs on it. Then you pick a channel.", { name: bot.name })}
             </p>
+            {/*
+              People already in a server with it open its dashboard: a quiet line apart from the note on adding it, and on a
+              phone the question over a grey button (About-Phone), so a member knows which button is theirs. One shows at a time.
+            */}
+            {offerDashboard ? (
+              <>
+                <p className="ab-quiet ab-dash-line">{withLink(t("In a server with {name}? {link}.", KEEP), bot.name, <Link to="/b/$code/dashboard" params={{ code: data.code }} className="ab-link ab-focus">{t("Open your dashboard")}</Link>)}</p>
+                <div className="ab-dash-btn">
+                  <p className="ab-dash-ask">{t("In a server with {name}?", { name: bot.name })}</p>
+                  <Button asChild variant="grey" size="lg" className="w-full">
+                    <Link to="/b/$code/dashboard" params={{ code: data.code }}>{t("Open your dashboard")}</Link>
+                  </Button>
+                </div>
+              </>
+            ) : null}
           </div>
         </section>
 
@@ -313,6 +364,24 @@ function withCommand(sentence: string) {
       {before}
       <span className="rounded-[3px] bg-dc-mention px-[3px] font-medium whitespace-nowrap text-dc-mention-text">/camel remove</span>
       {after}
+    </>
+  );
+}
+
+/** The sentence's own `{name}` and `{link}`, kept as they are by t(), for withLink. */
+const KEEP = { name: "{name}", link: "{link}" };
+/**
+ * A sentence with `{name}` and `{link}` in it: the link where `{link}` is. It is split before the name goes in, so a
+ * name with "{link}" in it is only words.
+ */
+function withLink(sentence: string, name: string, link: ReactNode) {
+  const [before = "", after = ""] = sentence.split("{link}");
+  const named = (part: string) => part.replace(/\{name\}/g, () => name);
+  return (
+    <>
+      {named(before)}
+      {link}
+      {named(after)}
     </>
   );
 }

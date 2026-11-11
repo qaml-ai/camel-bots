@@ -5,8 +5,9 @@
  */
 export function signInRef(search: string): string | null {
   const ref = new URLSearchParams(search).get("ref");
-  return ref !== null && /^[A-Za-z0-9._-]{1,64}$/.test(ref) ? ref : null;
+  return ref !== null && keptRef(ref) ? ref : null;
 }
+const keptRef = (ref: string) => /^[A-Za-z0-9._-]{1,64}$/.test(ref);
 
 /**
  * Where signing in comes back to: the page the person was on (its path and query, without the last sign-in's error),
@@ -29,10 +30,12 @@ export function signInReturn(at: { pathname: string; search: string }): string {
 /**
  * The sign-in link that comes back to `at` (signInReturn), with the page's source (signInRef), which becomes the
  * account's `signup_ref` when this sign-in makes it. `agree`: the Terms' version the person agrees to by signing in
- * (the sign-in page's button, under its line saying so), which the server records once the sign-in finishes.
+ * (the sign-in page's button, under its line saying so), which the server records once the sign-in finishes. `ref`:
+ * the page's own source in place of the address's (a public bot's dashboard says `dash-<code>`), when the server would
+ * keep it; one it wouldn't keep leaves the address's.
  */
-export function signInUrl(at: { pathname: string; search: string }, { agree, referral }: { agree?: string; referral?: string } = {}): string {
-  const next = referral ? "/?referred=1" : signInReturn(at), ref = signInRef(at.search);
+export function signInUrl(at: { pathname: string; search: string }, { agree, referral, ref: given }: { agree?: string; referral?: string; ref?: string } = {}): string {
+  const next = referral ? "/?referred=1" : signInReturn(at), ref = given && keptRef(given) ? given : signInRef(at.search);
   const query = [
     ...(referral ? [`referral=${encodeURIComponent(referral)}`] : []),
     ...(next === "/" ? [] : [`next=${encodeURIComponent(next)}`]),

@@ -36,7 +36,18 @@ export const ui = {
 const page = `import { Page, Text, Button, Section, Settings, bot, config } from "@camel/ui";
 export default (<Page title="Shared" access="member"><Text>{bot.data("rows")}</Text><Section><Text>{bot.data("secret")}{config.secret}</Text><Text>{bot.data("admin")}</Text><Button action={bot.method("add")} label="Add"/><Settings/></Section><Button action={bot.method("join")} label="Join"/></Page>);`;
 
+// Reads reuse a session's Discord server list for 30 s (PageRoutes). These tests change who the viewer is and what they
+// may do between requests, so each request starts after that window.
+let skew = 0;
+const realNow = Date.now;
+const lapse = () => { skew += 31_000; };
+function skewedClock(t: { after: (fn: () => void) => void }) {
+  Date.now = () => realNow() + skew;
+  t.after(() => { Date.now = realNow; });
+}
+
 test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fresh permissions", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+  skewedClock(t);
   const rest = await new FakeRest().start();
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
@@ -71,6 +82,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
     return authorize(event, waitMs);
   };
   const request = async (path: string, input?: unknown) => {
+    lapse();
     const res = (await api(new Request(`https://example.test/api/bots/pages/pages${path}`, input ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(input) } : {})))!;
     return { status: res.status, value: await res.json() as any };
   };
@@ -461,6 +473,7 @@ export default (<Page title={bot.data("season").name} access="member"><Text>{bot
 };
 
 test("HTTP pages: what a handler said stays with the bot's people, and who may look at a preview as someone else", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+  skewedClock(t);
   const rest = await new FakeRest().start();
   rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
   const { pool } = await testDatabase();
@@ -487,6 +500,7 @@ test("HTTP pages: what a handler said stays with the bot's people, and who may l
     discord: async () => who === STRANGER ? [] : [{ id: G, name: "Server", permissions: manager ? "32" : "0" }] };
   const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: new GuildAccess({ db: node.db, auth: auth as any }) } as any);
   const request = async (path: string, input?: unknown) => {
+    lapse();
     const res = (await api(new Request(`https://example.test/api/bots/pages/pages${path}`, input ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(input) } : {})))!;
     return { status: res.status, value: await res.json() as any };
   };

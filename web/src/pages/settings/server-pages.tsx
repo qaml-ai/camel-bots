@@ -51,15 +51,16 @@ function ServerSurface({ guild, bot, view, reload, onChanged }: { guild: string;
 
 /**
  * A Settings node uses the manager APIs, including for a bot owner in this server surface. The rows are the dashboard's
- * own. `onSaved`: the page is read again after a save, so what it shows of a setting elsewhere follows.
+ * own. `onSaved`: the page is read again after a save, so what it shows of a setting elsewhere follows. A server
+ * manager's dashboard from the bot's public page (pages/public-dashboard-page.tsx) uses it too.
  */
-function ServerSettingsForm({ guild, bot, fields, onChanged, onSaved }: { guild: string; bot: string; fields?: readonly string[]; onChanged: () => void; onSaved: () => void }) {
+export function ServerSettingsForm({ guild, bot, fields, onChanged, onSaved }: { guild: string; bot: string; fields?: readonly string[]; onChanged?: () => void; onSaved: () => void }) {
   const { t } = useI18n();
   // The block tells the page's guard what it has unsaved, and the screen hears that something changed.
   const report = useUnsavedReport();
   const onStateChange = useCallback((dirty: boolean) => {
     report(dirty);
-    onChanged();
+    onChanged?.();
   }, [report, onChanged]);
   const cacheKey = keys.serverSettings(guild, bot);
   const settings = useQuery({ queryKey: cacheKey, queryFn: () => api.serverBotSettings(guild, bot), retry: false, refetchOnWindowFocus: false });

@@ -45,6 +45,17 @@ describe("signing in comes back to the page it started from", () => {
     expect(signInUrl({ pathname: "/", search: "" }, { agree: "" })).toBe("/auth/discord");
   });
 
+  it("from a public bot's dashboard, comes back to it and says so in place of the address's source", () => {
+    expect(signInUrl({ pathname: "/b/k3j9x0qz2m/dashboard", search: "" }, { agree: "2026-10-19", ref: "dash-k3j9x0qz2m" }))
+      .toBe("/auth/discord?next=%2Fb%2Fk3j9x0qz2m%2Fdashboard&ref=dash-k3j9x0qz2m&agree=2026-10-19");
+    // The server and the page open come back too; the address's own source gives way.
+    expect(signInUrl({ pathname: "/b/demo/dashboard", search: "?server=900000000000000002&ref=discord-roll" }, { ref: "dash-demo" }))
+      .toBe("/auth/discord?next=%2Fb%2Fdemo%2Fdashboard%3Fserver%3D900000000000000002&ref=dash-demo");
+    // One the server wouldn't keep is left out, and the address's stands.
+    expect(signInUrl({ pathname: "/b/x/dashboard", search: "?ref=nav-login" }, { ref: "dash-<b>" })).toBe("/auth/discord?next=%2Fb%2Fx%2Fdashboard&ref=nav-login");
+    expect(signInUrl({ pathname: "/b/x/dashboard", search: "" }, { ref: "" })).toBe("/auth/discord?next=%2Fb%2Fx%2Fdashboard");
+  });
+
   it("never leaves the app", () => {
     expect(signInUrl({ pathname: "//evil.example/x", search: "" })).toBe("/auth/discord");
     expect(signInUrl({ pathname: "/\\evil.example", search: "" })).toBe("/auth/discord");

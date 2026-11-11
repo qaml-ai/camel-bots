@@ -3363,7 +3363,6 @@
   "Only new accounts can use it, in their first {days} days. They get {credits} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.": "使えるのは新しいアカウントだけで、作成から{days}日以内です。camel-builderに最初のメッセージを送ると、無料クレジットを{credits}もらえます。無料クレジットのページで入力するか、あなたのリンクを使います。",
   "3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits when they send their first message to camel-builder.": "3〜20文字の英数字です。新しい人はこれを入力するか、{link}にアクセスして、camel-builderに最初のメッセージを送ると無料クレジットを{credits}もらえます。",
   "Sign up and send your first message to get {credits} free credits to make a Discord bot. Just describe what it should do.": "登録して最初のメッセージを送ると、無料クレジットを{credits}もらえて、Discordボットを作れます。やってほしいことを説明するだけです。",
-  "Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.": "Discordには{name}自身の名前が表示されます。「サーバー管理」権限が必要です。見えるすべてのチャンネルで動きます。",
   "It's free for your server. To take it out, remove it in Server Settings, under Integrations, like any other app.": "あなたのサーバーでは無料で使えます。削除するには、ほかのアプリと同じように、サーバー設定の「連携サービス」から外してください。",
   "Try again in a moment.": "少ししてからもう一度お試しください。",
   "About this page": "このページについて",
@@ -3526,5 +3525,18 @@
   "After that, no AI replies until free AI is back.": "その後は、無料AIが戻るまでAIの返信はありません。",
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "無料AIは約{freeTime}でなくなり、その後{n}クレジットもなくなります。",
   "That leaves about {gap} with no AI replies before free AI is back.": "無料AIが戻るまで、約{gap}AIの返信がない時間ができます。",
-  "No credits left.": "クレジットは残っていません。"
+  "No credits left.": "クレジットは残っていません。",
+  "In a server with {name}? {link}.": "{name}が入っているサーバーにいますか？{link}。",
+  "Open your dashboard": "ダッシュボードを開く",
+  "{name}'s dashboard": "{name}のダッシュボード",
+  "Couldn't check your servers": "あなたのサーバーを確認できませんでした",
+  "No pages for you here yet": "ここにはまだあなた向けのページがありません",
+  "{name} has nothing for you here yet.": "{name}には、ここにまだあなた向けのものがありません。",
+  "To add {name}, you need the Manage Server permission. Discord will show the name camelBot. That's normal, {name} runs on it. Then you pick a channel.": "{name}を追加するには「サーバー管理」権限が必要です。DiscordにはcamelBotという名前が表示されます。{name}はcamelBotで動いているので、これで正常です。その後チャンネルを選びます。",
+  "To add {name}, you need the Manage Server permission. Discord will show {name}'s own name. It works in every channel it can see.": "{name}を追加するには「サーバー管理」権限が必要です。Discordには{name}自身の名前が表示されます。見えるすべてのチャンネルで動きます。",
+  "In a server with {name}?": "{name}が入っているサーバーにいますか？",
+  "Sign in to see {name}'s pages for your server.": "ログインすると、あなたのサーバーでの{name}のページを見られます。",
+  "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "{user}としてログインしています。別のDiscordアカウントがある場合は、ログアウトしてそちらで試してください。",
+  "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "見えるのは、あなたのDiscordの名前と画像、メールアドレス、参加しているサーバーだけです。あなたのメッセージを読んだり、あなたとして投稿したりはできません。",
+  "Sign in again": "もう一度ログイン"
 }

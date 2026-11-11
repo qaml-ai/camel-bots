@@ -22,7 +22,15 @@ export interface PageScope {
    * It only ever hides things. The live routes answer 400 to it.
    */
   as?: PageAs;
+  /**
+   * A public bot's code (`/b/<code>/dashboard`): the pages are asked for by it (`/api/public-bots/:code/pages…`), never
+   * by the bot's id, which a member of its server doesn't get. Live only: no preview, no `as`. Whatever bot id is given
+   * with it is only the cache's name for the bot (`public:<code>`).
+   */
+  code?: string;
 }
+/** The name a public bot's pages go by in the cache and the page hooks, for the bot id nobody there has. */
+export const publicPagesId = (code: string) => `public:${code}`;
 /** Who the owner looks at their preview as. "owner" is the same as leaving it out. */
 export type PageAs = "owner" | "admin" | "member";
 /** `as` the way it is sent and kept in the cache: left out for the owner's own view. The one place that says so. */
