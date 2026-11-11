@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
-import { components, IDS, TemplateRig, textOf, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
+import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
   A, ALERTS, B, BO, C, calls, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
   replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
@@ -728,7 +728,7 @@ test("Allow appeals on the page undoes Stop their appeals: a later appeal is tak
     assert.equal(noAppeals(rig, IDS.cy), 1);
     ok(await rig.command("mod warn", { member: IDS.cy, reason: "again" }));
     const second = lastCase(rig, IDS.cy);
-    assert.equal(textOf(calls(await appealFrom(rig, second, CY), "dm").at(-1)?.args[1]), "Test server isn't taking appeals from you.", "stopped");
+    assert.equal((calls(await appealFrom(rig, second, CY), "dm").at(-1)?.args[1] as { content: string }).content, "Test server isn't taking appeals from you.", "stopped");
     assert.equal(appealOf(rig, second), null);
 
     const allowed = await method(rig, "allow_appeals", { member: IDS.cy });
@@ -740,7 +740,7 @@ test("Allow appeals on the page undoes Stop their appeals: a later appeal is tak
 
     const again = await appealFrom(rig, second, CY);
     ok(again);
-    assert.equal(textOf(calls(again, "dm").at(-1)?.args[1]), "Your appeal is with the staff of **Test server**. You'll hear back here.");
+    assert.equal((calls(again, "dm").at(-1)?.args[1] as { content: string }).content, "Your appeal is with the staff of **Test server**. You'll hear back here.");
     assert.ok(appealOf(rig, second), "their appeal is kept");
   } finally { rig.close(); }
 });

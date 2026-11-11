@@ -164,6 +164,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const answered: Appeal = { ...appeal, answer: accept ? "accepted" : "kept", note, ...(done?.unbanned ? { unbanned: true } : {}) };
   await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
+  await appealStatus(ctx, guild, caseId, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift));
   let told = APPEAL.toldCheck;
   if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift))) ? APPEAL.toldDm : APPEAL.toldNot;
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
