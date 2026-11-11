@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { isPageNode, type PageNode } from "@shared/pages";
 import type { PageMentions } from "@/api/pages";
@@ -134,10 +134,33 @@ function focusOn(target: HTMLElement) {
 }
 
 /**
+ * Keeps a row's window where it opened. It is centred by its margins at the height it has as it opens, and its data
+ * lands after that: centred, it would grow from its middle and its head would jump up under the pointer (169px for a
+ * member's record at 1440, round 1 critic R3). So once it is open its top stays where centring put it, and what lands
+ * grows it downward, as far as the screen's margin under it (index.css, `data-held`); past that its body scrolls. A
+ * new size of the screen centres it again. Returns what stops it.
+ */
+export function holdHead(box: Pick<HTMLElement, "dataset" | "style" | "offsetTop">, view: Pick<Window, "getComputedStyle" | "addEventListener" | "removeEventListener"> = window): () => void {
+  const place = () => {
+    // Centred again, for the screen as it is now: where its top is then is where it stays. The margin as laid out, to
+    // the fraction of a pixel; a browser that answers it otherwise ("auto") has its top in whole pixels.
+    delete box.dataset.held;
+    box.style.removeProperty("--dash-window-top");
+    const margin = view.getComputedStyle(box as HTMLElement).marginTop;
+    box.style.setProperty("--dash-window-top", /^\d+(\.\d+)?px$/.test(margin) ? margin : `${box.offsetTop}px`);
+    box.dataset.held = "";
+  };
+  place();
+  view.addEventListener("resize", place);
+  return () => view.removeEventListener("resize", place);
+}
+
+/**
  * The window itself (spec 6.4, 14.3): the same overlay as the confirm window, 600px wide and at most 85% of the
  * screen's height, its head staying put while the body scrolls (a line shows under the head once the body has
- * scrolled), its footer of buttons at the bottom, packed right. Not a side panel. On a phone it is the whole screen
- * with the app's phone header (a back arrow and the window's name), no cross, the footer above the phone's own bar.
+ * scrolled), its footer of buttons at the bottom, packed right. Not a side panel. It opens centred, and its top stays
+ * there while it is open (`holdHead`). On a phone it is the whole screen with the app's phone header (a back arrow and
+ * the window's name), no cross, the footer above the phone's own bar.
  *
  * Escape, the cross and a press outside close it, but only when nothing is open over it: a confirm opened from it is
  * the top window, and closes first. Focus goes into the window as it opens and back to the row's button as it closes
@@ -149,14 +172,23 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
 }) {
   const { t } = usePageHost();
   const [scrolled, setScrolled] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement | null>(null);
+  // Where it opened, it stays while its data lands (`holdHead`). The dialog draws it in its portal a moment after this
+  // component, so it is held from its own ref.
+  const unhold = useRef<(() => void) | null>(null);
+  const held = useCallback((element: HTMLDivElement | null) => {
+    box.current = element;
+    unhold.current?.();
+    unhold.current = element ? holdHead(element) : null;
+  }, []);
+  useEffect(() => () => unhold.current?.(), []);
   // Where the focus can go back to, found as the window opens, while its row is still in its list.
   const home = useRef<Home>({ row: null, list: null, name: null });
   useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/70" />
-      <DialogPrimitive.Content ref={box} aria-describedby={undefined} tabIndex={-1}
+      <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
         className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         // Escape is not this window's when it comes from something outside it. A confirm or a drop-down opened over it

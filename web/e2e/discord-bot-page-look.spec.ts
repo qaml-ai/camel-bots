@@ -249,6 +249,11 @@ test("a window's tile shows its whole value on a phone, and a page's tile too: i
 
 test("a window of an odd height still draws its edge and its lines one pixel sharp", async ({ page }) => {
   await moderation(page, 1440, 620);
+  // Opened once, so its data is in when it opens again: a window keeps the top it opened at while its data lands
+  // (window.tsx, holdHead), and this one opens at its full height, centred.
+  await tovsCase(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Case" })).toHaveCount(0);
   const window = await tovsCase(page);
   await window.locator(".dash-window-body").hover();
   await page.mouse.wheel(0, 160);

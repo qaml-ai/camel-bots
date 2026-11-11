@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { prunePage, type PageNode, type PageTree } from "@shared/pages";
 import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
 import { KIT, rowKeys } from "./render";
 import { bidiParts, html, lit, ready, treeOf } from "./test-host";
-import { windowLayout, windowsOf } from "./window";
+import { holdHead, windowLayout, windowsOf } from "./window";
 
 /** Kit 2 as the page draws it (docs/design/pages.md, Kit 2): `when`, tiles, the info box, facts, rows, windows, the reload line. */
 
@@ -289,6 +290,45 @@ describe("a Window (6.4)", () => {
     const kept = prunePage(page(partly), "member", access)!;
     expect(windowsOf(kept.root).has("w")).toBe(true);
     expect(html({ tree: kept, data: { 0: ready([{ name: "mika", id: "1" }]) } })).toContain("dash-open");
+  });
+  it("keeps its top where it opened while its data lands, so it grows downward; a new screen size centres it again", () => {
+    // A window on a screen, laid out as index.css lays it: centred by its margins, at most 85% of the screen, until
+    // it is held; then its top is the one it was held at.
+    const screen = { height: 1000, content: 512 };
+    const props = new Map<string, string>();
+    const box = { dataset: {} as DOMStringMap, style: { setProperty: (k: string, v: string) => { props.set(k, v); }, removeProperty: (k: string) => { props.delete(k); return ""; } } as unknown as CSSStyleDeclaration, offsetTop: 0 };
+    const listeners = new Set<() => void>();
+    const view = {
+      getComputedStyle: () => ({ marginTop: box.dataset.held !== undefined ? props.get("--dash-window-top")! : `${(screen.height - Math.min(screen.content, screen.height * 0.85)) / 2}px` }) as CSSStyleDeclaration,
+      addEventListener: (_: string, go: () => void) => { listeners.add(go); },
+      removeEventListener: (_: string, go: () => void) => { listeners.delete(go); },
+    } as unknown as Window;
+    const top = () => (box.dataset.held !== undefined ? props.get("--dash-window-top") : "centred");
+    const stop = holdHead(box, view);
+    // Opened while its record loads (512px): centred, 244px down, and held there.
+    expect(top()).toBe("244px");
+    // The record lands (850px): the head does not move.
+    screen.content = 850;
+    expect(top()).toBe("244px");
+    // The screen gets shorter: centred again for it, at its height now.
+    screen.height = 900;
+    for (const go of listeners) go();
+    expect(top()).toBe("67.5px");
+    // Closed: nothing listens any more.
+    stop();
+    expect(listeners.size).toBe(0);
+    // A browser that answers the margin as written ("auto"): its top in whole pixels, as laid out.
+    const odd = { ...box, dataset: {} as DOMStringMap, offsetTop: 312 };
+    holdHead(odd, { ...view, getComputedStyle: () => ({ marginTop: "auto" }) as unknown as CSSStyleDeclaration } as unknown as Window)();
+    expect(props.get("--dash-window-top")).toBe("312px");
+  });
+  it("is held only on a computer, under its own top, never past the screen's margin under it", () => {
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    const wide = css.slice(css.indexOf("@media (min-width: 560px) {\n    .dash-dim.is-stacked"));
+    const rule = /\.dash-window\[data-held\] \{([^}]*)\}/.exec(wide.slice(0, wide.indexOf("\n  }\n")))?.[1] ?? "";
+    expect(rule).toContain("margin-top: var(--dash-window-top)");
+    expect(rule).toContain("margin-bottom: auto");
+    expect(rule).toContain("max-height: min(85dvh, calc(92.5dvh - var(--dash-window-top)))");
   });
 });
 
