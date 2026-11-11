@@ -10,7 +10,7 @@ import { BREAKER } from "./config.ts";
 import { CARD, DM, REPLY, agoWords, lengthWords, nextStepSentence, quoted, timeoutWords } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
-import { auditReason, deleteMessages, deletesNow, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
+import { auditReason, deleteMessages, deletesNow, orNull, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
 import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, timeoutStillOn, unbans, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
@@ -61,7 +61,6 @@ export async function command(event: CommandEvent, ctx: Ctx, core: ModCore): Pro
   const resolved = event.resolved?.users?.[id];
   const target: Person = { id, name: resolved?.name ?? "That member", ...(resolved?.avatar ? { avatar: resolved.avatar } : {}) };
   if (event.name === "history") return void (await ctx.reply(await historyCard(ctx, server, settings, target, 0)));
-  if (resolved?.bot && event.name === "warn") return void (await ctx.reply(privately("Bots don't get strikes.")));
   const reason = typeof event.options.reason === "string" ? event.options.reason.trim() : "";
   let what: StaffAction;
   if (event.name === "timeout") {
@@ -81,6 +80,8 @@ export async function command(event: CommandEvent, ctx: Ctx, core: ModCore): Pro
  */
 export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, actor: Actor, target: Person, what: StaffAction): Promise<Result<{ case: number }>> {
   const guild = server.guild, mention = userMention(target.id), verb = VERBS[what.action];
+  // A strike's step would kick or ban them: /mod warn, a card and the page share this one check.
+  if (what.action === "warn" && (await orNull(core.member(guild, target.id)))?.bot) return refuse("target", REPLY.botStrikes);
   if (what.action !== "unban") {
     const refused = await core.mayActOn(guild, actor.id, target.id, verb);
     if (refused) return refuse("target", refused);

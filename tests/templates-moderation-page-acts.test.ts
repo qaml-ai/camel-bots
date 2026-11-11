@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
+  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
   replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -302,6 +302,31 @@ test("Undo on the page does what a removal card's Undo does: every removal on th
   assert.ok((page.queued as Array<{ kind: string }>).some(job => job.kind === "dm"), "a sorry DM queued");
   assert.ok(nudgeOf(page, "respect") > 0);
   assert.ok(page.cards.length >= 1);
+});
+
+// Security round one, ruling 5: a strike's step would kick or ban the bot it was given to.
+test("Warn refuses a bot in the command's words, on the page and with /mod warn (one check, in staffAct), and keeps no case; a person is warned as before", options, async () => {
+  const rig = await rigWith();
+  const bot = newAccount(300, "Helper bot"), real = host.fetchMember!;
+  host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+    const member = (await real.apply(this, args)) as Record<string, unknown> | null;
+    return member && args[1] === bot.id ? { ...member, bot: true } : member;
+  };
+  try {
+    decideWith(rig, {});
+    const before = cases(rig);
+    const page = await method(rig, "act", { member: bot.id, what: "warn", reason: "spam" });
+    refused(page, "Bots don't get strikes.");
+    const command = await rig.command("mod warn", { member: bot.id, reason: "spam" });
+    assert.equal(replyText(command), "Bots don't get strikes.");
+    for (const run of [page, command]) assert.deepEqual(actsOf(run), []);
+    assert.deepEqual(cases(rig), before, "no strike kept");
+    ok(await method(rig, "act", { member: IDS.bo, what: "warn", reason: "spam" }));
+    assert.deepEqual(cases(rig, IDS.bo).map(row => row.kind), ["warn"]);
+  } finally {
+    host.fetchMember = real;
+    rig.close();
+  }
 });
 
 // Security round one, ruling 4: Remove it runs the rule's response on the member, so the presser's role order counts.

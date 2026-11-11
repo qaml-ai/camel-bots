@@ -238,6 +238,7 @@ export const REPLY = {
   badLength: "Write a time like 10m, 2h or 1d, up to 28 days. 0 lifts a timeout.",
   botRefused: (verb: string, name: string, permission: string) => `Discord won't let the bot ${verb} ${name}. Its role must be above theirs (Server Settings > Roles), and it needs ${permission}.`,
   noted: "Note added.",
+  botStrikes: "Bots don't get strikes.",
   serverOnly: "Moderation is per server. Use this in one.",
 };
 
