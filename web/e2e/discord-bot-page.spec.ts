@@ -1051,6 +1051,8 @@ test("kit 2: keyboard only, a row's window, a confirm on top, and focus back eac
   await page.keyboard.press("Enter");
   const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
   await expect(confirm).toBeVisible();
+  // Its first field has the focus.
+  await expect(confirm.getByRole("textbox", { name: "A note for them" })).toBeFocused();
   // Escape closes the top window only, and focus goes back to the button that opened it.
   await page.keyboard.press("Escape");
   await expect(confirm).toHaveCount(0);
@@ -1060,6 +1062,60 @@ test("kit 2: keyboard only, a row's window, a confirm on top, and focus back eac
   await page.keyboard.press("Escape");
   await expect(window).toHaveCount(0);
   await expect(opener).toBeFocused();
+});
+
+/**
+ * Counts the confirm windows that open from now on: one that opens and closes at once leaves no other trace. The
+ * dialog puts each one straight into the page's body.
+ */
+const countConfirms = (page: Page) => page.evaluate(() => {
+  const seen = window as unknown as { confirms: number };
+  seen.confirms = 0;
+  new MutationObserver(records => {
+    for (const record of records) for (const node of record.addedNodes) if (node instanceof Element && node.matches('[role="alertdialog"]')) seen.confirms++;
+  }).observe(document.body, { childList: true });
+});
+const confirmsOpened = (page: Page) => page.evaluate(() => (window as unknown as { confirms: number }).confirms);
+
+test("kit 2: Escape the moment a confirm opens over a row's window closes the confirm alone", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const opener = appeals.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Accept" }) }).first().locator(".dash-open");
+  await opener.click();
+  const record = page.getByRole("dialog", { name: "Case" });
+  const accept = record.getByRole("button", { name: "Accept", exact: true });
+  await accept.focus();
+  // A fast keyboard: the dialog makes a new window the top one only after the next paint, and this Escape comes first.
+  await countConfirms(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  expect(await confirmsOpened(page)).toBe(1);
+  await expect(record).toBeVisible();
+  await expect(accept).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(record).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test("a confirm on a page closes on Escape, the moment it opens too, and focus goes back to its button", async ({ page }) => {
+  await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&page=tickets");
+  const close = page.getByRole("button", { name: "Close ticket", exact: true }).first();
+  const confirm = page.getByRole("alertdialog", { name: "Close ticket" });
+  await close.focus();
+  await page.keyboard.press("Enter");
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(close).toBeFocused();
+  await countConfirms(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  expect(await confirmsOpened(page)).toBe(1);
+  await expect(close).toBeFocused();
+  await expect(page.getByRole("button", { name: "Close ticket", exact: true })).toHaveCount(3);
 });
 
 /** Every method call that reached the mock, a repeated call id included (mock/pages.ts `countPageCall`). */

@@ -97,8 +97,16 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
       <DialogPrimitive.Content ref={box} aria-describedby={undefined} tabIndex={-1}
         className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
+        // Escape is not this window's when it comes from something outside it. A confirm or a drop-down opened over it
+        // has the focus as soon as it shows, but the dialog makes it the top window only after the next paint: until then
+        // Escape still comes here, and closing this window would close both (the confirm closes itself then, actions.tsx).
+        // From the page's body (nothing has the focus, say the button that had it has gone) it is still this window's.
         // Escape in a search box with words in it empties the box (controls.tsx); the window stays.
-        onEscapeKeyDown={event => { const at = event.target; if (at instanceof HTMLInputElement && at.type === "search" && at.value) event.preventDefault(); }}
+        onEscapeKeyDown={event => {
+          const at = event.target;
+          const outside = at instanceof Element && at !== document.body && !box.current?.contains(at);
+          if (outside || (at instanceof HTMLInputElement && at.type === "search" && at.value)) event.preventDefault();
+        }}
         onCloseAutoFocus={event => {
           if (!from?.isConnected) return;
           event.preventDefault();

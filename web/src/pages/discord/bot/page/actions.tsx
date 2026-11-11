@@ -120,17 +120,23 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
   const stacked = useContext(InWindowContext);
   const leave = () => { if (!busy) onCancel(); };
   const opener = useRef<Element | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // The last Escape the dialog gave this window. It gives Escape to the top window, but makes a new one the top only
+  // after the next paint: until then Escape goes to what was open under it (a row's window, which leaves it alone,
+  // window.tsx), or nowhere. An Escape from inside this window that the dialog did not give it closes it here.
+  const given = useRef<Event | null>(null);
   return <AlertDialog open onOpenChange={open => { if (!open) leave(); }}>
     <AlertDialogPortal>
       <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
-      <AlertDialogPrimitive.Content className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+      <AlertDialogPrimitive.Content ref={box} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
         // Read before the dialog moves focus to Cancel (ours runs first). With fields, the first one has it.
         onOpenAutoFocus={event => {
           opener.current = document.activeElement;
           const field = first?.();
           if (field) { event.preventDefault(); field.focus(); }
         }}
-        onEscapeKeyDown={event => { if (busy) event.preventDefault(); }}
+        onEscapeKeyDown={event => { given.current = event; if (busy) event.preventDefault(); }}
+        onKeyDown={event => { if (event.key === "Escape" && given.current !== event.nativeEvent && event.target instanceof Node && box.current?.contains(event.target)) leave(); }}
         onCloseAutoFocus={event => {
           const from = opener.current;
           if (!(from instanceof HTMLElement) || from === document.body || !from.isConnected) return;
