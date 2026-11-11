@@ -96,6 +96,7 @@ export const realApi: Api = {
   },
   async announcement(announcement, action) {
     const response = await request("POST", "/api/me/announcement", { announcement, action }, undefined, action !== "shown");
+    if (response.status === 204) return { recorded: false };
     return z.object({ recorded: z.boolean() }).parse(await response.json());
   },
   requestEmailCode: (address) => json(emailCodeSentSchema, "POST", "/api/me/email/code", { address }),

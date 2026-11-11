@@ -70,15 +70,16 @@ export function reloadOnStaleBuild() {
     // This window is optional. Its gate declines on failure and preserves the chat and its draft.
     const error = (event as Event & { payload?: unknown }).payload;
     const message = error instanceof Error ? error.message : String(error ?? "");
-    if (/\/dashboards-window[-.]/.test(message)) return;
+    const url = message.match(/(?:https?:\/\/|\/)[^\s"'<>]+\.(?:m?js|css)(?:[?#][^\s"'<>]*)?/i)?.[0];
+    if (url && /\/dashboards-window[-.]/.test(url)) return;
     let storage: Storage | null = null;
     try {
       storage = window.sessionStorage;
     } catch {
       // Storage off.
     }
-    if (optionalLoads) {
-      // Let the importing gate identify its rejection first, including failures of its shared dependencies.
+    if (!url && optionalLoads) {
+      // Without a URL, let the importing gate identify its rejection first.
       globalThis.setTimeout(() => {
         if (error && typeof error === "object" && optionalFailures.has(error)) return;
         reloadForNewBuild(storage, loadAfresh);

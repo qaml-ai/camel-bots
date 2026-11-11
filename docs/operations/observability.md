@@ -342,8 +342,11 @@ reads `Bots.files` from camelRun for bots saved since 2026-11-08 with no `page_m
 `page_made_at` to that saved code's `saved_at`, so an old draft page cannot count as announcement adoption later.
 It reads sequentially, one bot a second, before the history backfills. `ops_state.bot_pages_backfill` keeps its claim,
 cursor, counts and retry list across drains; a stale claim can be taken after an hour. Failed reads log
-`bot_pages_backfill_bot_failed` and retry next pass, without giving up. `bot_pages_backfill_done` logs the totals.
-The dashboards announcement waits for this key's `done` marker (one primary-key lookup in `/api/me`). Until then
+`bot_pages_backfill_bot_failed` and retry next pass. A bot unreadable for three rounds with successful reads around
+it is given up on, logged as `bot_pages_backfill_gave_up`, and listed in `gaveUp`. A round with no successful reads
+does not count, so a camelRun outage cannot exhaust the retries. `bot_pages_backfill_done` logs the totals.
+Completion writes the progress and a separate `ops_state` row keyed `bot_pages_backfill_done` in one transaction.
+The dashboards announcement waits for that row (one primary-key lookup in `/api/me`, without parsing JSON). Until then
 nobody is offered the window. Released pages are backfilled by the migration, excluding both generated Settings sources.
 
 **The spend backfill.** Once, after `builder_daily`'s backfill and the same way (claimed in `ops_state`

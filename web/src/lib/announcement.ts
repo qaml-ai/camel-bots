@@ -97,6 +97,7 @@ export function windowMoment(input: {
   eligible: boolean;
   botsLoaded: boolean;
   historyRead: boolean;
+  connected: boolean;
   builderPending: boolean;
   status: string;
   request: boolean;
@@ -115,7 +116,8 @@ export function windowMoment(input: {
 }): boolean {
   const text = input.draft.text.trim();
   const untouched = !text || (!!input.draft.generated && text === input.draft.generated.trim());
-  return input.eligible && input.botsLoaded && input.historyRead && !input.builderPending
+  return input.eligible && input.botsLoaded && input.historyRead && input.connected && !input.builderPending
+    && input.status !== "connecting" && input.status !== "error"
     && input.status !== "submitted" && input.status !== "streaming"
     && !input.request && !input.waitingCard && !input.boxFilled && !input.kickoff && !input.copyServer && !input.templateWaiting && !input.trying && !input.paywall
     && input.termsAgreed && !input.termsChanged && untouched && input.visible && !input.dialog;

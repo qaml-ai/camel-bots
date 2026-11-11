@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as pause } from "node:timers/promises";
 import type { Bots } from "../api/bots.ts";
-import { transaction, type Db } from "../db.ts";
+import { transaction, type Db, type Sql } from "../db.ts";
 import { clip } from "./events.ts";
 
-/** ANNOUNCEMENT_SQL waits for this key's done marker before offering the dashboards window. */
+/** Saved-page backfill progress, kept across drains. */
 export const PAGES_BACKFILL_KEY = "bot_pages_backfill";
-/** How many rounds a bot whose saved code can't be read is tried. */
+/** ANNOUNCEMENT_SQL checks only for this row before offering the dashboards window. */
+export const PAGES_BACKFILL_DONE_KEY = "bot_pages_backfill_done";
+/** How many rounds with successful reads a bot whose saved code can't be read is tried. */
 export const BACKFILL_ROUNDS = 3;
 
 interface Progress {
@@ -15,7 +17,9 @@ interface Progress {
   cursor?: string;
   passed?: boolean;
   retry: string[];
-  /** Rounds that ended with bots still to retry. */
+  /** Successful reads in this round, kept when a drain interrupts it. */
+  roundRead?: number;
+  /** Rounds with successful reads that ended with bots still to retry. */
   rounds?: number;
   /** Bots still unreadable after BACKFILL_ROUNDS rounds: left without page_made_at. */
   gaveUp?: string[];
@@ -26,8 +30,8 @@ interface Progress {
 
 /**
  * Once ever, on the watcher's lease holder: saved pages from before this deploy have no page_made_at. Read their
- * saved file lists from camelRun, one bot a second. Keep progress across drains and retry failures next round;
- * never give up and open the announcement while someone's old page is unknown.
+ * saved file lists from camelRun, one bot a second. Keep progress across drains and retry failures next round.
+ * Give up after three rounds with successful reads; a round where every read fails does not count.
  */
 export async function backfillPages(db: Db, bots: Pick<Bots, "files">, options: { signal?: AbortSignal; node?: string | null; delayMs?: number } = {}): Promise<{ state: "done" | "busy" | "pending" | "stopped" }> {
   const claimed = await transaction<{ state: "done" | "busy" } | { token: string; progress: Progress }>(db, async sql => {
@@ -35,7 +39,11 @@ export async function backfillPages(db: Db, bots: Pick<Bots, "files">, options: 
       [PAGES_BACKFILL_KEY, JSON.stringify({ retry: [], read: 0, pages: 0 })]);
     const { rows: [row] } = await sql.query("select value, updated_at > now() - interval '1 hour' as fresh from ops_state where key = $1 for update", [PAGES_BACKFILL_KEY]);
     const progress = JSON.parse(row.value) as Progress;
-    if (progress.done) return { state: "done" as const };
+    if (progress.done) {
+      // A node from the previous build may have finished without the separate marker.
+      await sql.query("insert into ops_state (key, value) values ($1, $2) on conflict do nothing", [PAGES_BACKFILL_DONE_KEY, progress.done]);
+      return { state: "done" as const };
+    }
     if (progress.claim && row.fresh) return { state: "busy" as const };
     const token = randomUUID();
     progress.claim = token;
@@ -46,9 +54,15 @@ export async function backfillPages(db: Db, bots: Pick<Bots, "files">, options: 
   if (!("token" in claimed)) return claimed;
   const { token, progress } = claimed;
   const save = async (release = false) => {
-    const { rowCount } = await db.query("update ops_state set value = $3, updated_at = now() where key = $1 and value::jsonb->>'claim' = $2",
-      [PAGES_BACKFILL_KEY, token, JSON.stringify({ ...progress, ...(release ? { claim: undefined } : {}) })]);
-    return !!rowCount;
+    const write = async (sql: Db | Sql) => {
+      const { rowCount } = await sql.query("update ops_state set value = $3, updated_at = now() where key = $1 and value::jsonb->>'claim' = $2",
+        [PAGES_BACKFILL_KEY, token, JSON.stringify({ ...progress, ...(release ? { claim: undefined } : {}) })]);
+      if (rowCount && progress.done) {
+        await sql.query("insert into ops_state (key, value) values ($1, $2) on conflict do nothing", [PAGES_BACKFILL_DONE_KEY, progress.done]);
+      }
+      return !!rowCount;
+    };
+    return progress.done ? transaction(db, write) : write(db);
   };
   try {
     const { rows } = await db.query<{ bot: string; saved_at: string }>(`
@@ -76,6 +90,7 @@ export async function backfillPages(db: Db, bots: Pick<Bots, "files">, options: 
           return rowCount ?? 0;
         });
         progress.read++;
+        progress.roundRead = (progress.roundRead ?? 0) + 1;
         progress.retry = progress.retry.filter(bot => bot !== row.bot);
       } catch (error) {
         if (!progress.retry.includes(row.bot)) progress.retry.push(row.bot);
@@ -85,11 +100,14 @@ export async function backfillPages(db: Db, bots: Pick<Bots, "files">, options: 
       if (!(await save())) return { state: "busy" };
     }
     progress.passed = true;
-    // A bot whose saved code can't be read after three rounds is left unknown, so one missing project can't hold the
-    // announcement back for everyone. Its owner may see the window though a page of theirs is saved.
+    // Only count rounds with successful reads: an outage must not make us give up on everyone's saved pages.
+    const readThisRound = progress.roundRead ?? 0;
+    progress.roundRead = 0;
     if (progress.retry.length) {
+      if (!readThisRound) return { state: "pending" };
       progress.rounds = (progress.rounds ?? 0) + 1;
       if (progress.rounds < BACKFILL_ROUNDS) return { state: "pending" };
+      // These bots are left unknown. Their owners may see the window though a page of theirs is saved.
       progress.gaveUp = progress.retry;
       progress.retry = [];
       console.error(JSON.stringify({ type: "bot_pages_backfill_gave_up", bots: progress.gaveUp.length }));

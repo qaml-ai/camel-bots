@@ -11,6 +11,7 @@ import { fakeCamelRun } from "./camelrun.ts";
 import { FakeRest, ed25519 } from "./discord/fakes.ts";
 import { callback, sessionOf, startSignIn } from "./signin.ts";
 import { tempDir, testDatabase } from "./storage-helpers.ts";
+import { PAGES_BACKFILL_KEY, PAGES_BACKFILL_DONE_KEY } from "../src/ops/pages-backfill.ts";
 
 const BEFORE_END = Date.parse("2026-10-20T12:00:00Z");
 
@@ -224,9 +225,13 @@ test("the window shows once, then keeps its button after leaving the audience", 
   assert.equal(await hasWindow(), false);
   await db.query("update users set app_booted_at = now() - interval '13 hours' where id = $1", [USERS.eve.id]);
   assert.equal(await hasWindow(), false, "saved pages are still unknown");
-  await db.query("insert into ops_state (key, value) values ('bot_pages_backfill', '{}')");
+  await db.query("insert into ops_state (key, value) values ($1, '{}')", [PAGES_BACKFILL_KEY]);
   assert.equal(await hasWindow(), false, "progress alone does not release the window");
-  await db.query("update ops_state set value = '{\"done\": \"2026-11-11\"}' where key = 'bot_pages_backfill'");
+  await db.query("update ops_state set value = '{\"done\": \"2026-11-11\"}' where key = $1", [PAGES_BACKFILL_KEY]);
+  assert.equal(await hasWindow(), false, "the JSON done field is not the marker");
+  await db.query("update ops_state set value = 'not JSON' where key = $1", [PAGES_BACKFILL_KEY]);
+  assert.equal(await hasWindow(), false, "the progress value is never parsed");
+  await db.query("insert into ops_state (key, value) values ($1, 'done')", [PAGES_BACKFILL_DONE_KEY]);
   assert.equal(await hasWindow(), true);
   await db.query("update app_bots set page_made_at = now() where bot = 'bot_eve_draft'");
   assert.equal(await hasWindow(), false, "an own page on any owned bot, even a draft");

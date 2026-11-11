@@ -40,16 +40,29 @@ export function setAnnouncementWindow(patch: Partial<typeof windowState>) {
   for (const listener of listeners) listener();
 }
 
+/** A stalled chunk or request must give the announcement bars their turn. */
+async function withinTenSeconds<T>(work: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work(), new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Announcement timed out")), 10_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** The first settled chat owns the decision, even when ineligible or busy. No later mount or refetch retries it. */
 export async function considerAnnouncementWindow(calm: () => boolean, prepare: () => Promise<unknown>, claim: () => Promise<{ recorded: boolean }>) {
   if (windowState.decision !== "pending") return;
   setAnnouncementWindow({ decision: "waiting" });
   try {
     if (calm()) {
-      await prepare();
+      await withinTenSeconds(prepare);
       if (calm()) {
-        const result = await claim();
-        if (result?.recorded === true && calm()) {
+        const result = await withinTenSeconds(claim);
+        // The server counted this showing. Keep it even if the chat got busy or unmounted during the claim.
+        if (result?.recorded === true) {
           setAnnouncementWindow({ decision: "shown", shown: true, open: true });
           return;
         }

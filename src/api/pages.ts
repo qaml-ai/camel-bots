@@ -53,10 +53,11 @@ export function sortPages(pages: readonly PageTree[]): PageTree[] {
   return [...pages].sort((a, b) => rank(a) === rank(b) ? `ui/${a.id}.tsx`.localeCompare(`ui/${b.id}.tsx`) : rank(a) < rank(b) ? -1 : 1);
 }
 
+/** Generated Settings sources already stored in releases, before and after access="guildAdmin". */
+export const GENERATED_PAGE_HASHES: readonly string[] = ["ea66914f68905f22", "be10f038197b9ee9"];
 let generatedHash: string | undefined;
 /** Whether a page is the generated Settings page, not one the bot's code has: a stored release's too, by its source. */
 export function isGeneratedPage(tree: Pick<PageTree, "id" | "sourceHash">): boolean {
-  // The generated source before access="guildAdmin" (2026-11-08, 09ff4a79) is in stored releases too.
   generatedHash ??= compilePages({}, {} as BotManifest).pages[0]?.sourceHash;
-  return tree.id === "index" && (tree.sourceHash === generatedHash || tree.sourceHash === "ea66914f68905f22");
+  return tree.id === "index" && (tree.sourceHash === generatedHash || GENERATED_PAGE_HASHES.includes(tree.sourceHash));
 }

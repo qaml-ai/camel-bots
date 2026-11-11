@@ -92,7 +92,7 @@ describe("window announcements", () => {
 
 describe("windowMoment", () => {
   const calm: Parameters<typeof windowMoment>[0] = {
-    eligible: true, botsLoaded: true, historyRead: true, builderPending: false, status: "ready",
+    eligible: true, botsLoaded: true, historyRead: true, connected: true, builderPending: false, status: "ready",
     request: false, waitingCard: false, boxFilled: false, kickoff: false, copyServer: false, templateWaiting: false, trying: false, paywall: false,
     termsAgreed: true, termsChanged: false, draft: { text: "" }, visible: true, dialog: false,
   };
@@ -101,14 +101,14 @@ describe("windowMoment", () => {
     expect(windowMoment({ ...calm, draft: { text: "  " } })).toBe(true);
     expect(windowMoment({ ...calm, draft: { text: "@penny ", generated: "@penny " } })).toBe(true);
   });
-  for (const key of ["eligible", "botsLoaded", "historyRead", "termsAgreed", "visible"] as const) {
+  for (const key of ["eligible", "botsLoaded", "historyRead", "connected", "termsAgreed", "visible"] as const) {
     it(`waits for ${key}`, () => expect(windowMoment({ ...calm, [key]: false })).toBe(false));
   }
   for (const key of ["builderPending", "request", "waitingCard", "boxFilled", "kickoff", "copyServer", "templateWaiting", "trying", "paywall", "termsChanged", "dialog"] as const) {
     it(`doesn't interrupt ${key}`, () => expect(windowMoment({ ...calm, [key]: true })).toBe(false));
   }
-  for (const status of ["submitted", "streaming"]) {
-    it(`doesn't interrupt a ${status} reply`, () => expect(windowMoment({ ...calm, status })).toBe(false));
+  for (const status of ["connecting", "error", "submitted", "streaming"]) {
+    it(`doesn't interrupt a chat with status ${status}`, () => expect(windowMoment({ ...calm, status })).toBe(false));
   }
   it("leaves typed words and mentions alone, including changed app text", () => {
     for (const draft of [{ text: "hello" }, { text: "@penny" }, { text: "@penny add stats", generated: "@penny " }]) {

@@ -1,6 +1,7 @@
 import { CREATOR_OFFER_SQL } from "../app/creator-sql.ts";
 import type { Db } from "../db.ts";
 import { opsEvent } from "../ops/events.ts";
+import { PAGES_BACKFILL_DONE_KEY } from "../ops/pages-backfill.ts";
 import { announcementRunning, announcementsFor, isWindowAnnouncement, type Announcement, type AnnouncementAction } from "../shared/announcements.ts";
 
 /**
@@ -24,7 +25,7 @@ export const ANNOUNCEMENT_SQL = `
   exists (select 1 from app_bots b join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
     where b.owner = users.id and v.manifest @> '{"listen": true}') as announcement_voice_bot,
   exists (select 1 from app_bots b where b.owner = users.id and b.page_made_at is not null) as announcement_own_page,
-  exists (select 1 from ops_state where key = 'bot_pages_backfill' and value::jsonb->>'done' is not null) as announcement_pages_known,
+  exists (select 1 from ops_state where key = '${PAGES_BACKFILL_DONE_KEY}') as announcement_pages_known,
   coalesce(users.app_booted_at < now() - interval '12 hours', false) as announcement_web_before,
   array(select a.announcement from user_announcements a where a.user_id = users.id) as announcements_shown,
   array(select a.announcement from user_announcements a where a.user_id = users.id and a.closed is not null) as announcements_closed`;

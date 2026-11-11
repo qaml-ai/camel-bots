@@ -17,13 +17,14 @@ const load = () => chunk ??= optionalImport(() => import("./dashboards-window"))
 const DashboardsWindow = lazy(load);
 
 /** Only eligible people load the window. Its once-per-load state lives outside the chat's mounts. */
-export function AnnouncementWindow({ me, bots, panel, newest, botsLoaded, historyRead, builderPending, status, copyServer, templateWaiting, waitingCard }: {
+export function AnnouncementWindow({ me, bots, panel, newest, botsLoaded, historyRead, connected, builderPending, status, copyServer, templateWaiting, waitingCard }: {
   me: Me;
   bots: readonly Bot[];
   panel: Bot | null;
   newest: string | null;
   botsLoaded: boolean;
   historyRead: boolean;
+  connected: boolean;
   builderPending: boolean;
   status: string;
   copyServer: boolean;
@@ -31,7 +32,7 @@ export function AnnouncementWindow({ me, bots, panel, newest, botsLoaded, histor
   waitingCard: boolean;
 }) {
   const client = useQueryClient();
-  const window = useAnnouncementWindow();
+  const announcement = useAnnouncementWindow();
   const ui = useChatUi();
   const paywall = usePaywall();
   const mounted = useRef(false);
@@ -42,29 +43,33 @@ export function AnnouncementWindow({ me, bots, panel, newest, botsLoaded, histor
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const eligible = me.announcements.includes(DASHBOARDS_ANNOUNCEMENT)
-    && announcementRunning(DASHBOARDS_ANNOUNCEMENT, Date.now()) && !closedHere.has(DASHBOARDS_ANNOUNCEMENT);
-  const moment = { eligible, botsLoaded, historyRead, builderPending, status, waitingCard,
+  const deciding = announcement.decision === "pending" || announcement.decision === "waiting";
+  const moment = deciding ? {
+    eligible: me.announcements.includes(DASHBOARDS_ANNOUNCEMENT)
+      && announcementRunning(DASHBOARDS_ANNOUNCEMENT, Date.now()) && !closedHere.has(DASHBOARDS_ANNOUNCEMENT),
+    botsLoaded, historyRead, connected, builderPending, status, waitingCard,
     request: requested.current, boxFilled: ui.cue.tick !== mountCue.current, kickoff: pendingKickoff(bots, sessionStore()),
     copyServer: copyServer || !!ui.serverPicker, templateWaiting,
     trying: ui.trying, paywall: !!paywall.trigger, termsAgreed: me.termsAgreed, termsChanged: me.termsChanged,
-    draft: ui.draft };
+    draft: ui.draft } : null;
   const latest = useRef({ moment, bots });
   latest.current = { moment, bots };
   // Settling never waits for eligibility or the optional chunk: this load gets exactly one decision.
   const settled = botsLoaded && historyRead && !builderPending;
   useEffect(() => {
-    if (!settled) return;
+    if (!settled || announcementWindow().decision !== "pending") return;
     const calm = () => {
+      const moment = latest.current.moment;
+      if (!mounted.current || !moment) return false;
       const current = chatUi();
       const running = announcementRunning(DASHBOARDS_ANNOUNCEMENT, Date.now());
-      return mounted.current && windowMoment({ ...latest.current.moment,
-        eligible: latest.current.moment.eligible && running && !closedHere.has(DASHBOARDS_ANNOUNCEMENT),
+      return windowMoment({ ...moment,
+        eligible: moment.eligible && running && !closedHere.has(DASHBOARDS_ANNOUNCEMENT),
         request: requested.current || !!current.request, draft: current.draft,
         boxFilled: current.cue.tick !== mountCue.current,
         kickoff: pendingKickoff(latest.current.bots, sessionStore()),
         trying: current.trying && (globalThis.matchMedia?.("(max-width: 899.98px)").matches ?? false),
-        copyServer: latest.current.moment.copyServer || !!current.serverPicker,
+        copyServer: moment.copyServer || !!current.serverPicker,
         visible: document.visibilityState === "visible",
         dialog: !!document.querySelector('[role="dialog"],[role="alertdialog"]'),
       });
@@ -80,9 +85,9 @@ export function AnnouncementWindow({ me, bots, panel, newest, botsLoaded, histor
     closeAnnouncement(client, DASHBOARDS_ANNOUNCEMENT, action);
     if (action === "tried" && panel) openDashboard(panel.id, null, newest, bots);
   };
-  return window.shown ? (
+  return announcement.shown ? (
     <Suspense fallback={null}>
-      <DashboardsWindow open={window.open} me={me} bot={panel} onTry={() => close("tried")} onDismiss={() => close("dismissed")} />
+      <DashboardsWindow open={announcement.open} me={me} bot={panel} onTry={() => close("tried")} onDismiss={() => close("dismissed")} />
     </Suspense>
   ) : null;
 }

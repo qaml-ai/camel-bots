@@ -42,9 +42,9 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   // With credits held: whether they'll last, and camel-builder's free AI nearly used (closed for the day by ×).
   const today = useCreditsToday(!!me?.credits).data;
   const credits = creditsBar(today, useClosedBars(me?.id));
-  const window = useAnnouncementWindow();
+  const announcement = useAnnouncementWindow();
   const now = Date.now();
-  const windowLoad = window.decision !== "declined";
+  const windowLoad = announcement.decision !== "declined";
   const bar = boxBar({ live, me, usage, credits, closed: closedHere, windowLoad, now });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
   if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} />;

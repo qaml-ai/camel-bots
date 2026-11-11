@@ -64,14 +64,41 @@ it("leaves an optional dashboards chunk failure for its gate, without preventing
     expect(replace).not.toHaveBeenCalled();
     expect(failed("chat-page").defaultPrevented).toBe(true);
     expect(replace).toHaveBeenCalledTimes(1);
-    let release!: () => void;
-    const pending = optionalImport(() => new Promise<void>(resolve => { release = resolve; }));
-    failed("another-page");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("reloads a named required chunk immediately while the optional window loads; only unnamed failures wait", async () => {
+  vi.useFakeTimers();
+  const events = new EventTarget();
+  const replace = vi.fn();
+  vi.stubGlobal("window", {
+    addEventListener: events.addEventListener.bind(events),
+    sessionStorage: { getItem: () => null, setItem: vi.fn() },
+    location: { href: "https://bots.example/", replace },
+  });
+  let release!: () => void;
+  const pending = optionalImport(() => new Promise<void>(resolve => { release = resolve; }));
+  try {
+    reloadOnStaleBuild();
+    const required = new Event("vite:preloadError", { cancelable: true });
+    Object.assign(required, { payload: new TypeError("Failed to fetch dynamically imported module: https://bots.example/assets/chat-page-abc.js") });
+    events.dispatchEvent(required);
+    expect(required.defaultPrevented).toBe(true);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    const unnamed = new Event("vite:preloadError", { cancelable: true });
+    Object.assign(unnamed, { payload: new TypeError("Importing a module script failed.") });
+    events.dispatchEvent(unnamed);
+    expect(unnamed.defaultPrevented).toBe(false);
+    expect(replace).toHaveBeenCalledTimes(1);
     await vi.runAllTimersAsync();
-    expect(replace).toHaveBeenCalledTimes(2); // A simultaneous required import still gets recovery.
+    expect(replace).toHaveBeenCalledTimes(2);
+  } finally {
     release();
     await pending;
-  } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
