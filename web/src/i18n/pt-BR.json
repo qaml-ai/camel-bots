@@ -3139,6 +3139,8 @@
   "Anyone who manages a Discord server can add it with your link.": "Qualquer pessoa que gerencia um servidor do Discord pode adicioná-lo com seu link.",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "Ele usa seus segredos, como chaves de API, lá também. Qualquer custo ou limite dessas chaves é sua responsabilidade.",
   "Changes you publish go there too.": "As mudanças que você publicar também valem lá.",
+  "Anyone in those servers can use its member pages.": "Qualquer pessoa desses servidores pode usar as páginas de membros dele.",
+  "Their admins also get its admin pages and settings.": "Os admins deles também ficam com as páginas de admin e as configurações.",
   "You can take it out of any server, or turn the link off.": "Você pode removê-lo de qualquer servidor ou desativar o link.",
   "Let anyone add {name}?": "Permitir que qualquer pessoa adicione {name}?",
   "Turn off {name}'s link?": "Desativar o link de {name}?",

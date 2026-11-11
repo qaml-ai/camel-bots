@@ -3139,6 +3139,8 @@
   "Anyone who manages a Discord server can add it with your link.": "Discordサーバーを管理している人なら、誰でもあなたのリンクで追加できます。",
   "It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours.": "そこでもAPIキーなどのシークレットを使います。そのキーの費用や利用制限は、あなたの負担になります。",
   "Changes you publish go there too.": "公開した変更は、ほかのサーバーにも反映されます。",
+  "Anyone in those servers can use its member pages.": "それらのサーバーにいる人は誰でも、メンバー向けページを使えます。",
+  "Their admins also get its admin pages and settings.": "そのサーバーの管理者は、管理者向けページと設定も使えます。",
   "You can take it out of any server, or turn the link off.": "どのサーバーからでも削除でき、リンクを無効にすることもできます。",
   "Let anyone add {name}?": "誰でも{name}を追加できるようにしますか？",
   "Turn off {name}'s link?": "{name}のリンクを無効にしますか？",

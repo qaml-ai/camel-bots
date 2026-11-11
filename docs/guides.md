@@ -644,6 +644,7 @@ Use `ctx.secrets` for credentials and bot storage for documents (text: 8,000 cha
 <!-- index: server-data: storage for every new bot and template -->
 
 Every new bot, including templates, keeps `storage: "server"` in the manifest. Then `ctx.sql` and `ctx.kv` are the event's own server's database: tables need no guild column, and one server never sees another's rows. `ctx.shared.sql` and `ctx.shared.kv` are the bot-wide database, only for what must cross servers (a global leaderboard, data that follows a user, licence keys). Events with no server (DMs, webhooks, feeds) get the shared database as `ctx.sql`. A schedule or alarm set during a server's event runs in that server's database. No transaction spans both.
+What a page reads from `ctx.shared` shows to members of every server the bot is in, the same as in its commands.
 Create tables in `manifest.migrations` (SQL strings, oldest first), not in handlers: each server's database gets them before its next event. The shared database's tables go in `sharedMigrations`; events with no server see only those. To change a table add a migration; never edit a released one.
 Never switch an existing bot's storage mode without a reviewed data migration: its old data would stay behind. Template modules use their own append-only migration runner per database; never flatten module migrations into one manifest list. `preview_data` takes `server` to read one server's database.
 

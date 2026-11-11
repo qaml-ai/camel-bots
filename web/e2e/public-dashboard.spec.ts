@@ -71,6 +71,18 @@ test("Signed out: the bot's card, what we see of them above the Terms line, and 
     .toBe(`/auth/discord?next=${encodeURIComponent("/b/demo/dashboard?fast")}&ref=dash-demo&agree=${encodeURIComponent(TERMS_VERSION)}`);
 });
 
+test("A member of a server that added it through its link: the About line, then a member page with no Settings and no bot id", async ({ page }) => {
+  await page.goto(`/b/demo?mock=seeded&fast&mockPublicViewer=other-member`);
+  await expect(page.getByText("In a server with mochi? Open your dashboard.", { exact: true })).toBeVisible();
+  await page.goto(signedIn("&mockPublicViewer=other-member"));
+  await expect(server(page)).toHaveText(/^CCCozy Corner$/);
+  await expect(page.getByText("Member", { exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Manage" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
+  await expect(page.getByLabel("Greeting")).toHaveCount(0);
+  expect(await page.content()).not.toContain("bot_mochi");
+});
+
 test("A member: their one server's name with no menu, the pages for everyone without a heading, no Edit, and no bot id", async ({ page }) => {
   await page.goto(signedIn());
   const nav = pages(page);
