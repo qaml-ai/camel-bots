@@ -3411,7 +3411,6 @@
   "Only new accounts can use it, in their first {days} days. They get {credits} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.": "Nur neue Konten können ihn nutzen, in ihren ersten {days} Tagen. Sie bekommen {credits} kostenlose Credits, wenn sie ihre erste Nachricht an camel-builder schicken. Sie geben ihn auf der Seite für kostenlose Credits ein oder nutzen deinen Link.",
   "3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits when they send their first message to camel-builder.": "3 bis 20 Buchstaben und Zahlen. Neue Leute geben ihn ein oder gehen auf {link} und bekommen {credits} kostenlose Credits, wenn sie ihre erste Nachricht an camel-builder schicken.",
   "Sign up and send your first message to get {credits} free credits to make a Discord bot. Just describe what it should do.": "Registriere dich und schick deine erste Nachricht, um {credits} kostenlose Credits für deinen Discord-Bot zu bekommen. Beschreibe einfach, was er tun soll.",
-  "Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.": "Discord zeigt den eigenen Namen von {name} an. Du brauchst die Berechtigung „Server verwalten“. Er funktioniert in jedem Kanal, den er sehen kann.",
   "It's free for your server. To take it out, remove it in Server Settings, under Integrations, like any other app.": "Für deinen Server ist er kostenlos. Zum Entfernen nimm ihn in den Servereinstellungen unter „Integrationen“ heraus, wie jede andere App.",
   "Try again in a moment.": "Versuch es gleich noch einmal.",
   "About this page": "Über diese Seite",
@@ -3574,5 +3573,18 @@
   "After that, no AI replies until free AI is back.": "Danach keine KI-Antworten, bis die kostenlose KI zurück ist.",
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "Die kostenlose KI ist in etwa {freeTime} aufgebraucht, danach auch deine {n} Credits.",
   "That leaves about {gap} with no AI replies before free AI is back.": "Dann gibt es etwa {gap} lang keine KI-Antworten, bis die kostenlose KI zurück ist.",
-  "No credits left.": "Keine Credits mehr."
+  "No credits left.": "Keine Credits mehr.",
+  "In a server with {name}? {link}.": "In einem Server mit {name}? {link}.",
+  "Open your dashboard": "Öffne dein Dashboard",
+  "{name}'s dashboard": "Dashboard von {name}",
+  "Couldn't check your servers": "Deine Server konnten nicht geprüft werden",
+  "No pages for you here yet": "Hier gibt es noch keine Seiten für dich",
+  "{name} has nothing for you here yet.": "{name} hat hier noch nichts für dich.",
+  "To add {name}, you need the Manage Server permission. Discord will show the name camelBot. That's normal, {name} runs on it. Then you pick a channel.": "Um {name} hinzuzufügen, brauchst du die Berechtigung „Server verwalten“. Discord zeigt den Namen camelBot an. Das ist normal, denn {name} läuft darauf. Danach wählst du einen Kanal.",
+  "To add {name}, you need the Manage Server permission. Discord will show {name}'s own name. It works in every channel it can see.": "Um {name} hinzuzufügen, brauchst du die Berechtigung „Server verwalten“. Discord zeigt den eigenen Namen von {name} an. Er funktioniert in jedem Kanal, den er sehen kann.",
+  "In a server with {name}?": "In einem Server mit {name}?",
+  "Sign in to see {name}'s pages for your server.": "Melde dich an, um die Seiten von {name} für deinen Server zu sehen.",
+  "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "Du bist als {user} angemeldet. Wenn du ein anderes Discord-Konto hast, melde dich ab und versuch es damit.",
+  "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "Wir sehen deinen Discord-Namen, dein Bild, deine E-Mail-Adresse und in welchen Servern du bist. Wir können deine Nachrichten nicht lesen und nicht in deinem Namen posten.",
+  "Sign in again": "Erneut anmelden"
 }

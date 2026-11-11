@@ -540,7 +540,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable */
+        /** One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable */
         get: operations["getApiServersBy_guildIdBotsBy_botIdSettings"];
         put?: never;
         post?: never;
@@ -964,6 +964,91 @@ export interface paths {
         put?: never;
         /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about costs one more of the page budget's 300 a minute (429 page_rate_limited) */
         post: operations["postApiBotsBy_idPagesCall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Signed-in viewer's shared servers for a public bot's dashboard; bot id only for owners, editors and managers */
+        get: operations["getApiPublicbotsBy_codeDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Accessible released pages through a public code; no preview or view-as */
+        get: operations["getApiPublicbotsBy_codePages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A released page pruned for the signed-in viewer through a public code */
+        get: operations["getApiPublicbotsBy_codePagesBy_page"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Read-only page data through a public code; no preview or view-as */
+        post: operations["postApiPublicbotsBy_codePagesData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/public-bots/{code}/pages/call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Page method through a public code with fresh authorization and call-id dedupe */
+        post: operations["postApiPublicbotsBy_codePagesCall"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4428,6 +4513,18 @@ export interface components {
                 }[];
                 asks: string[];
             };
+            dashboard?: boolean;
+        };
+        PublicDashboard: {
+            owner: boolean;
+            botId: string | null;
+            servers: {
+                id: string;
+                name: string;
+                iconUrl: string | null;
+                /** @enum {string} */
+                rights: "manager" | "member";
+            }[];
         };
         PublicBotText: {
             code: string;
@@ -4501,6 +4598,29 @@ export interface components {
             args: {
                 [key: string]: unknown;
             };
+        };
+        PublicPageDataInput: {
+            guild: string | null;
+            version: number;
+            fetches: {
+                name: string;
+                args: {
+                    [key: string]: unknown;
+                };
+            }[];
+            preview?: boolean;
+            as?: unknown;
+        };
+        PublicPageCallInput: {
+            guild: string | null;
+            version: number;
+            id: string;
+            method: string;
+            args: {
+                [key: string]: unknown;
+            };
+            preview?: boolean;
+            as?: unknown;
         };
         PageSummary: {
             id: string;
@@ -6820,6 +6940,176 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PageCallInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageCallResult"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codeDashboard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicDashboard"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codePages: {
+        parameters: {
+            query?: {
+                /** @description Installed server id */
+                guild?: string;
+            };
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageSummary"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getApiPublicbotsBy_codePagesBy_page: {
+        parameters: {
+            query?: {
+                /** @description Installed server id */
+                guild?: string;
+            };
+            header?: never;
+            path: {
+                code: string;
+                page: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageView"];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiPublicbotsBy_codePagesData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicPageDataInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageDataResult"][];
+                };
+            };
+            /** @description An error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    postApiPublicbotsBy_codePagesCall: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicPageCallInput"];
             };
         };
         responses: {

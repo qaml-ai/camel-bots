@@ -64,7 +64,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   const { t, locale } = useI18n();
   const client = useQueryClient();
   const { tree, version, config } = view;
-  const { guild, preview } = scope;
+  // `code`: a public bot's pages, asked for by its code (`botId` is then only its name in the cache).
+  const { guild, preview, code } = scope;
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
   const as = viewedAs(scope.as);
   const { isOwner, renderSettings, reload, reportMissing, botName } = extra;
@@ -82,7 +83,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
         queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
-        queryFn: () => fetchPageAnswer(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args: args ?? {} }] }),
+        queryFn: () => fetchPageAnswer(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, fetches: [{ name, args: args ?? {} }] }),
         // A row field the fetch needs is missing: it is not sent, and what reads it shows "—".
         enabled: args !== null,
         // "Too many updates": wait as long as the server says, then try once more by itself.
@@ -112,11 +113,11 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
-  }, [botId, tree, config, guild, preview, as, version]);
+  }, [botId, tree, config, guild, preview, as, code, version]);
 
   const call = useCallback<PageHost["call"]>(async (method, args, id) => {
     try {
-      const answer = await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), version, id, method, args });
+      const answer = await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, id, method, args });
       await client.invalidateQueries({ queryKey: keys.pageData(botId) });
       // Kit 3: the method's own words for what it did (`{ done: "…" }`), shown where it was pressed. Nothing else.
       const done = doneWords(answer.result);
@@ -130,7 +131,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       if (failure.code === "field_invalid" && failure.message.trim()) return { outcome: "invalid", words: failure.message, ...(failure.field ? { field: failure.field } : {}) };
       return { outcome: failure.status === 0 || failure.code === "outcome_unknown" ? "unknown" : "failed", error: failure };
     }
-  }, [botId, guild, preview, as, version, client]);
+  }, [botId, guild, preview, as, code, version, client]);
 
   const usePickList = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids), [botId, guild, preview]);
 

@@ -88,7 +88,7 @@ test("On its own app: the Privacy Policy and About page say what's true there", 
 
   await page.getByRole("link", { name: "Back to juniper" }).click();
   await expect(page.getByRole("heading", { name: "juniper", level: 1 })).toBeVisible();
-  await expect(page.getByText("Discord will show juniper's own name. You need the Manage Server permission. It works in every channel it can see.")).toBeVisible();
+  await expect(page.getByText("To add juniper, you need the Manage Server permission. Discord will show juniper's own name. It works in every channel it can see.")).toBeVisible();
   await expect(page.getByText("To take it out, remove it in Server Settings, under Integrations, like any other app.", { exact: false })).toBeVisible();
   await expect(page.getByText("Discord will show the name camelBot")).toHaveCount(0);
   await expect(page.getByText("/camel remove")).toHaveCount(0);

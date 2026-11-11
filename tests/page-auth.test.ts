@@ -4,6 +4,132 @@ import { Auth } from "../src/api/auth.ts";
 import { Bots } from "../src/api/bots.ts";
 import { PageRoutes, pageKit } from "../src/api/page-routes.ts";
 import { ApiError } from "../src/api/http.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
+
+for (const method of ["pageRights", "authorize"] as const) test(`${method} does not reveal an installation, including when Discord fails; owners and editors retain 404`, async t => {
+  const guild = "100000000000000001", absent = "100000000000000002";
+  let asks = 0, installedReads = 0, publicReads = 0, manager = false, discordError: ApiError | null = null;
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const access = new GuildAccess({
+    db: { query: async (sql: string, values: string[]) => {
+      if (sql.includes("select o.owner")) {
+        assert.match(sql, /exists\(select 1 from bot_public_servers where bot = \$1 and guild = \$2\) as other/);
+        assert.match(sql, /from \(select 1\) x left join app_bots/);
+        publicReads++;
+        return { rows: [{ owner: values[0] === "missing" ? null : "owner", other: false }] };
+      }
+      if (sql.includes("select b.guild")) {
+        installedReads++;
+        assert.match(sql, /b.guild = \$2/);
+        return { rows: values[1] === guild ? [{ id: guild, name: "Server" }] : [] };
+      }
+      if (sql.includes("bot_collaborators")) return { rows: values[1] === "missing" ? [] : [{ owner: "owner", shared: true, collaborator: values[0] === "editor" }] };
+      assert.fail(`Unexpected query: ${sql}`);
+    } } as any,
+    auth: { accessToken: async () => "fake", discord: async (_token: string, path: string) => {
+      assert.equal(path, "/users/@me/guilds");
+      asks++;
+      if (discordError) throw discordError;
+      return manager ? [{ id: guild, permissions: "32" }, { id: absent, permissions: "32" }] : [];
+    } } as any,
+  });
+  const denied = async (bot: string, guild: string, user = "stranger") => {
+    const before = publicReads;
+    let result: { status: number; code: string; message: string } | undefined;
+    await assert.rejects(access[method]({ id: user, user: { id: user, name: user, avatarUrl: null } }, bot, guild), error => {
+      assert.ok(error instanceof ApiError);
+      result = { status: error.status, code: error.code, message: error.message };
+      return true;
+    });
+    assert.equal(publicReads, before + 1, "the public-server lookup runs once, including for absent bots and installations");
+    return result!;
+  };
+  const expected = method === "pageRights"
+    ? { status: 403, code: "page_forbidden", message: "You no longer have access" }
+    : { status: 403, code: "not_a_manager", message: "You can't open this in that server." };
+  assert.deepEqual(await denied("bot", guild), expected);
+  assert.equal(asks, 1);
+  assert.deepEqual(await denied("bot", absent), expected);
+  assert.equal(asks, 2, "an absent installation makes the same Discord call");
+  assert.deepEqual(await denied("missing", guild), expected);
+  assert.equal(asks, 3);
+  for (const status of [401, 429, 503]) {
+    now += 31_000;
+    discordError = new ApiError(status, "discord_error", "Discord refused", undefined, 7);
+    asks = 0;
+    const before = installedReads;
+    const expected = { status, code: discordError.code, message: discordError.message };
+    assert.deepEqual(await denied("bot", guild), expected);
+    assert.equal(asks, 1);
+    assert.deepEqual(await denied("bot", absent), expected);
+    assert.equal(asks, 1, "the same failure covers installed and absent servers");
+    assert.deepEqual(await denied("missing", guild), expected);
+    assert.equal(asks, 1);
+    assert.equal(installedReads, before, "Discord failures happen before any installation lookup");
+    for (const user of ["owner", "editor"]) {
+      assert.deepEqual(await denied("bot", absent, user), { status: 404, code: "not_found", message: "No such bot in that server" });
+      const allowed = await access[method]({ id: user, user: { id: user, name: user, avatarUrl: null } }, "bot", guild);
+      assert.equal("actor" in allowed ? allowed.actor.rights : allowed.rights, "owner");
+    }
+    assert.equal(asks, 1, "owners and editors skip Discord in owner servers, present or absent");
+  }
+  now += 31_000;
+  discordError = null; manager = true;
+  const managerAbsent = method === "authorize" ? { status: 404, code: "not_found", message: "No such bot in that server" } : expected;
+  assert.deepEqual(await denied("bot", absent), managerAbsent);
+  assert.deepEqual(await denied("missing", guild), managerAbsent);
+});
+
+test("member and manager lookups share only failures, including access-token failures, with bounded expiry", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const session = { id: "session", user: { id: "user", name: "User", avatarUrl: null } };
+  const guilds = [{ id: "100000000000000001", name: "Server", icon: null, permissions: "32" }];
+  for (const source of ["discord", "accessToken"] as const) {
+    for (const [status, retryAfter, seconds] of [[401, 7, 30], [429, 10, 10], [503, 7, 7], [429, undefined, 5], [503, undefined, 5], [429, 120, 60], [503, 120, 60]] as const) {
+      const failure = new ApiError(status, "discord_unavailable", "Offline", undefined, retryAfter);
+      let failing = true, tokens = 0, asks = 0;
+      const access = new GuildAccess({ db: {} as any, auth: {
+        accessToken: async () => { tokens++; if (failing && source === "accessToken") throw failure; return "fake"; },
+        discord: async () => { asks++; if (failing) throw failure; return guilds; },
+      } as any });
+      const rejectBoth = async () => {
+        for (const method of ["memberGuilds", "managedGuilds"] as const) for (const requireDiscord of [false, true]) {
+          await assert.rejects(access[method](session, { requireDiscord }), error => error === failure);
+        }
+      };
+      await rejectBoth();
+      assert.equal(tokens, 1); assert.equal(asks, source === "discord" ? 1 : 0);
+      now += seconds * 1000 - 1;
+      await rejectBoth();
+      assert.equal(tokens, 1, "cached failures skip token refresh too");
+      assert.equal(asks, source === "discord" ? 1 : 0);
+      now++;
+      await rejectBoth();
+      assert.equal(tokens, 2); assert.equal(asks, source === "discord" ? 2 : 0);
+      failing = false;
+      assert.deepEqual(await access.memberGuilds({ ...session, id: "other-session" }), guilds);
+      await rejectBoth();
+      now += seconds * 1000;
+      for (const method of ["memberGuilds", "managedGuilds"] as const) assert.deepEqual(await access[method](session), guilds);
+      assert.equal(tokens, 5, "sessions are separate and successful answers are not cached");
+      assert.equal(asks, source === "discord" ? 5 : 3);
+    }
+  }
+});
+
+test("empty page data requests spend one token and never create a name cache entry", async t => {
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const routes = new PageRoutes({ setPageAuthorizer() {} } as any, {} as any);
+  const session = { id: "session", user: { id: "viewer", name: "Viewer", avatarUrl: null } };
+  const input = { guild: null, preview: false, version: 1, fetches: [] };
+  await assert.rejects(routes.data(session, "bot", { ...input, as: "member" }), (error: any) => error.status === 400);
+  for (let i = 0; i < 60; i++) assert.deepEqual(await routes.data(session, "bot", input), []);
+  assert.equal((routes as any).names.size, 0);
+  await assert.rejects(routes.data(session, "bot", input), (error: any) => error.status === 429 && error.code === "page_rate_limited");
+});
 
 test("concurrent session access shares a rotating refresh and retries after failure", async () => {
   let stored: string;

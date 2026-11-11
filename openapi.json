@@ -1279,7 +1279,7 @@
     },
     "/api/servers/{guildId}/bots/{botId}/settings": {
       "get": {
-        "summary": "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner or the server's managers; 404 when the bot isn't installed there, 403 not_a_manager, 503 discord_unavailable",
+        "summary": "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable",
         "operationId": "getApiServersBy_guildIdBotsBy_botIdSettings",
         "parameters": [
           {
@@ -2844,6 +2844,248 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PageCallInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageCallResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/dashboard": {
+      "get": {
+        "summary": "Signed-in viewer's shared servers for a public bot's dashboard; bot id only for owners, editors and managers",
+        "operationId": "getApiPublicbotsBy_codeDashboard",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicDashboard"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages": {
+      "get": {
+        "summary": "Accessible released pages through a public code; no preview or view-as",
+        "operationId": "getApiPublicbotsBy_codePages",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Installed server id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageSummary"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages/{page}": {
+      "get": {
+        "summary": "A released page pruned for the signed-in viewer through a public code",
+        "operationId": "getApiPublicbotsBy_codePagesBy_page",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guild",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Installed server id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages/data": {
+      "post": {
+        "summary": "Read-only page data through a public code; no preview or view-as",
+        "operationId": "postApiPublicbotsBy_codePagesData",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicPageDataInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PageDataResult"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/pages/call": {
+      "post": {
+        "summary": "Page method through a public code with fresh authorization and call-id dedupe",
+        "operationId": "postApiPublicbotsBy_codePagesCall",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicPageCallInput"
               }
             }
           }
@@ -15066,6 +15308,9 @@
               "commands",
               "asks"
             ]
+          },
+          "dashboard": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -15073,6 +15318,54 @@
           "ownApp",
           "addUrl",
           "bot"
+        ]
+      },
+      "PublicDashboard": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "boolean"
+          },
+          "botId": {
+            "nullable": true,
+            "type": "string"
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "iconUrl": {
+                  "nullable": true,
+                  "type": "string"
+                },
+                "rights": {
+                  "type": "string",
+                  "enum": [
+                    "manager",
+                    "member"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "iconUrl",
+                "rights"
+              ]
+            }
+          }
+        },
+        "required": [
+          "owner",
+          "botId",
+          "servers"
         ]
       },
       "PublicBotText": {
@@ -15368,6 +15661,87 @@
         "required": [
           "guild",
           "preview",
+          "version",
+          "id",
+          "method",
+          "args"
+        ]
+      },
+      "PublicPageDataInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "fetches": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              },
+              "required": [
+                "name",
+                "args"
+              ]
+            }
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {}
+        },
+        "required": [
+          "guild",
+          "version",
+          "fetches"
+        ]
+      },
+      "PublicPageCallInput": {
+        "type": "object",
+        "properties": {
+          "guild": {
+            "nullable": true,
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{8,80}$"
+          },
+          "method": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "preview": {
+            "type": "boolean"
+          },
+          "as": {}
+        },
+        "required": [
+          "guild",
           "version",
           "id",
           "method",

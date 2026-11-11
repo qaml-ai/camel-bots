@@ -16,7 +16,7 @@ import { flowStepSql, SIGNUP_SOURCE_SQL, TEAM_SQL } from "./queries.ts";
 
 /** Why a new account that built nothing stopped, as a code (`stoppedAt`); `built` for one that built. */
 export const STOPPED = [
-  "built", "create_flow", "discord_dm", "mcp_left", "mcp_denied", "mcp_unfinished", "mcp_unused", "install",
+  "built", "create_flow", "discord_dm", "mcp_left", "mcp_denied", "mcp_unfinished", "mcp_unused", "install", "dashboard",
   "app_no_step", "app_failed", "other_browser", "app_never", "unknown",
 ] as const;
 export type Stopped = (typeof STOPPED)[number];
@@ -88,9 +88,9 @@ export const browserWords = (device: unknown, inApp: unknown) => {
  * error's message, which stays in the detail). In order: it built; made in camelBot's DMs (by its source, or a first
  * sign-in on the website that didn't make it), and whether they came to the website later; made for an MCP client
  * (left on its Connect page, pressed Deny, allowed but the connection never finished, or connected and not used yet):
- * never worded as a web sign-up's; the create flow's furthest step; signed in from an install link; the web app started
- * but the create flow never said so; it failed to start; the sign-in came back in another browser and the app never
- * started; it never started; unknown (an account from before this was recorded).
+ * never worded as a web sign-up's; signed in from a dashboard link; the create flow's furthest step; signed in from
+ * an install link; the web app started but the create flow never said so; it failed to start; the sign-in came back
+ * in another browser and the app never started; it never started; unknown (an account from before this was recorded).
  */
 export function stoppedAt(after: AfterSignup): { code: Stopped; text: string } {
   const { signin, boot } = after;
@@ -111,6 +111,7 @@ export function stoppedAt(after: AfterSignup): { code: Stopped; text: string } {
     if (!after.mcpConnected) return { code: "mcp_unfinished", text: `allowed ${client}, but it never finished connecting${then}` };
     return { code: "mcp_unused", text: `connected ${client} and hasn't asked it for anything yet${then}` };
   }
+  if (signin?.to === "dashboard") return { code: "dashboard", text: "signed in from a bot's dashboard link and has not built anything" };
   if (step) return { code: "create_flow", text: `stopped at the create flow's ${step} step` };
   if (signin?.to === "install" && !booted) return { code: "install", text: "signed in from a bot's install link and never opened the web app" };
   const failed = after.appError ? `${ours(after.appError.stage, APP_ERROR_STAGES)} ${ours(after.appError.reason, APP_ERROR_REASONS)}` : null;

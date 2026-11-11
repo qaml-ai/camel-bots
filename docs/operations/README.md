@@ -504,3 +504,13 @@ aws logs start-query --region us-west-2 --log-group-name /ecs/camel-bots \
 
 The watcher's findings, `scripts/ops.ts errors` and the `ops_events` table already count most of these. Go to the
 logs for detail they don't keep, or for anything older than their windows.
+
+
+### Bot managers
+
+Every bot has a persistent manager, created on its first `work_on_bot` brief. The builder coordinates the person,
+settings and releases; its `/bot` mount is read-only and its save/use_template calls are refused. Managers write,
+check, preview and save draft code. Sharing controls who can send briefs, not whether a manager is used. Unsharing
+revokes former collaborators and their pending/running work while preserving the owner's manager and history.
+Existing builder mounts are reconciled read-only at startup and on setup/open/brief submission. Existing worker
+jobs may finish; manager dispatch waits for them. This is unconditional and does not change the configured model.

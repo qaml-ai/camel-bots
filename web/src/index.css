@@ -544,6 +544,9 @@
     margin-top: -8px;
     background: var(--input);
   }
+  /* With no pages before it, nothing to set it apart from. */
+  .dash-pages-row > .dash-nav-end:first-child { margin-left: 0; padding-left: 0; }
+  .dash-pages-row > .dash-nav-end:first-child::before { display: none; }
   .dash-made { color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
   .dash-made:hover { color: var(--foreground); text-decoration: underline; }
   .dash-made-side, .dash-viewer { display: none; }
@@ -598,6 +601,20 @@
   .dash-viewer-id { flex: 1 1 0; min-width: 0; }
   .dash-viewer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 18px; font-weight: 600; }
   .dash-viewer-role { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  /* Sign out after the viewer (Dash-Member): a quiet 32px icon at the row's end. Narrow, it is a row of the sheet. */
+  .dash-signout {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    color: var(--dc-subtle);
+    cursor: pointer;
+  }
+  .dash-signout:hover { background: var(--dc-tile); color: var(--dc-strong); }
+  .dash-signout svg { width: 18px; height: 18px; }
   @container dash-wide (min-width: 900px) {
     .dash-app {
       grid-template-columns: 248px minmax(0, 1fr);
@@ -2711,7 +2728,7 @@
   .ab-hero-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "pic pic" "name cta" "desc desc" "quiet quiet";
+    grid-template-areas: "pic pic" "name cta" "desc desc" "quiet quiet" "dash dash";
     column-gap: 24px;
     padding: 0 24px 24px;
   }
@@ -2728,6 +2745,12 @@
   .ab-desc.ab-desc-none { font-size: 14px; line-height: 20px; color: var(--muted-foreground); }
   /* It holds the name: a 32-letter one with no break in it wraps, and its marks stay inside. */
   .ab-quiet { grid-area: quiet; max-width: 720px; margin-top: 12px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: pretty; overflow-wrap: anywhere; overflow: clip; }
+  /* The way to its dashboard, for people in a server with it: a second quiet line with a link; compact, a grey
+   * button under the rest (About-Phone). Only one of the two shows. */
+  .ab-dash-line { grid-area: dash; margin-top: 12px; }
+  .ab-dash-btn { display: none; }
+  /* Compact, over the button: the question that says who it's for. */
+  .ab-dash-ask { margin-bottom: 8px; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dc-text); overflow-wrap: anywhere; overflow: clip; }
 
   /* ---- Under the card: the main part and the side column */
   .ab-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; margin-top: 24px; }
@@ -2781,8 +2804,19 @@
     display: grid; place-items: center; width: 80px; height: 80px; margin-top: -44px; border-radius: 50%;
     background: var(--secondary); color: var(--dc-subtle); box-shadow: 0 0 0 6px var(--card);
   }
-  .ab-gate-title { margin-top: 14px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--dc-strong); text-wrap: balance; outline: none; }
-  .ab-gate-note { margin-top: 4px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: balance; }
+  .ab-gate-title { margin-top: 14px; font-size: 20px; line-height: 26px; font-weight: 600; color: var(--dc-strong); text-wrap: balance; overflow-wrap: anywhere; outline: none; }
+  .ab-gate-note { margin-top: 4px; font-size: 14px; line-height: 20px; color: var(--muted-foreground); text-wrap: balance; overflow-wrap: anywhere; }
+  /* The bot's own card (About-Private): its picture in its colour, its name with the APP tag. */
+  .ab-gate-bot { overflow: hidden; background: none; font-size: 80px; }
+  /* Its name with the APP tag (inline, so a name that wraps has the tag after its last word), then one line of what
+   * this is with its small icon, as About-Private draws them. */
+  .ab-gate-name { margin-top: 14px; font-size: 24px; line-height: 30px; font-weight: 700; letter-spacing: -0.01em; color: var(--dc-strong); text-wrap: balance; overflow-wrap: anywhere; outline: none; }
+  .ab-gate-name .ab-app-tag { display: inline-block; margin-left: 8px; vertical-align: 4px; }
+  .ab-gate-status { margin-top: 24px; font-size: 16px; line-height: 20px; font-weight: 600; color: var(--dc-strong); text-wrap: balance; overflow-wrap: anywhere; }
+  .ab-gate-status > svg { display: inline-block; width: 14px; height: 14px; margin: -2px 6px 0 0; vertical-align: middle; color: var(--muted-foreground); }
+  /* Its Terms line under a full-width Sign in, and a quiet second button. */
+  .ab-gate-terms { max-width: 360px; margin-top: 12px; font-size: 13px; line-height: 18px; color: var(--muted-foreground); text-wrap: balance; }
+  .ab-gate-quiet { margin-top: 8px; }
 
   /* ---- Loading: the card's shape, quiet */
   .ab-skel { border-radius: 4px; background: var(--dc-tile); }
@@ -2840,13 +2874,15 @@
   @container ab (max-width: 600px) {
     .ab-col { width: calc(100% - 32px); padding: 16px 0 32px; }
     .ab-banner { height: 96px; }
-    .ab-hero-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pic" "name" "desc" "cta" "quiet"; padding: 0 16px 16px; }
+    .ab-hero-body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pic" "name" "desc" "cta" "quiet" "dash"; padding: 0 16px 16px; }
     .ab-pic { width: 80px; height: 80px; margin-top: -40px; font-size: 80px; }
     .ab-name, .ab-name h1 { font-size: 24px; line-height: 30px; }
     .ab-desc { line-height: 22px; }
     .ab-cta, .ab-cta-skel { width: 100%; margin-top: 16px; }
     .ab-more { min-height: 40px; margin: -11px 12px -1px; }
     .ab-quiet { margin-top: 8px; font-size: 13px; line-height: 18px; }
+    .ab-dash-line { display: none; }
+    .ab-dash-btn { grid-area: dash; display: block; margin-top: 16px; }
     .ab-grid { gap: 24px; }
     .ab-side { display: flex; }
     .ab-links { margin: -10px 0; }

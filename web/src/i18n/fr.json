@@ -3411,7 +3411,6 @@
   "Only new accounts can use it, in their first {days} days. They get {credits} free credits when they send their first message to camel-builder. They type it on the free credits page, or use your link.": "Seuls les nouveaux comptes peuvent l’utiliser, pendant leurs {days} premiers jours. Ils reçoivent {credits} crédits gratuits quand ils envoient leur premier message à camel-builder. Ils le saisissent sur la page des crédits gratuits, ou utilisent votre lien.",
   "3 to 20 letters and numbers. New people type it, or go to {link}, and get {credits} free credits when they send their first message to camel-builder.": "De 3 à 20 lettres et chiffres. Les nouvelles personnes le saisissent, ou vont sur {link}, et reçoivent {credits} crédits gratuits quand elles envoient leur premier message à camel-builder.",
   "Sign up and send your first message to get {credits} free credits to make a Discord bot. Just describe what it should do.": "Inscrivez-vous et envoyez votre premier message pour recevoir {credits} crédits gratuits et créer un bot Discord. Décrivez simplement ce qu’il doit faire.",
-  "Discord will show {name}'s own name. You need the Manage Server permission. It works in every channel it can see.": "Discord affichera le nom de {name} lui-même. Il vous faut la permission Gérer le serveur. Il fonctionne dans tous les salons qu’il peut voir.",
   "It's free for your server. To take it out, remove it in Server Settings, under Integrations, like any other app.": "C’est gratuit pour votre serveur. Pour le retirer, supprimez-le dans Paramètres du serveur, sous Intégrations, comme toute autre application.",
   "Try again in a moment.": "Réessayez dans un instant.",
   "About this page": "À propos de cette page",
@@ -3574,5 +3573,18 @@
   "After that, no AI replies until free AI is back.": "Ensuite, pas de réponses de l’IA jusqu’au retour de l’IA gratuite.",
   "Free AI is gone in about {freeTime}, then your {n} credits run out too.": "L’IA gratuite s’épuise dans environ {freeTime}, puis vos {n} crédits s’épuisent aussi.",
   "That leaves about {gap} with no AI replies before free AI is back.": "Cela laisse environ {gap} sans réponses de l’IA avant le retour de l’IA gratuite.",
-  "No credits left.": "Plus aucun crédit."
+  "No credits left.": "Plus aucun crédit.",
+  "In a server with {name}? {link}.": "Vous êtes sur un serveur avec {name} ? {link}.",
+  "Open your dashboard": "Ouvrez votre tableau de bord",
+  "{name}'s dashboard": "Tableau de bord de {name}",
+  "Couldn't check your servers": "Impossible de vérifier vos serveurs",
+  "No pages for you here yet": "Pas encore de pages pour vous ici",
+  "{name} has nothing for you here yet.": "{name} n’a encore rien pour vous ici.",
+  "To add {name}, you need the Manage Server permission. Discord will show the name camelBot. That's normal, {name} runs on it. Then you pick a channel.": "Pour ajouter {name}, il vous faut la permission Gérer le serveur. Discord affichera le nom camelBot. C’est normal, {name} tourne dessus. Ensuite, vous choisissez un salon.",
+  "To add {name}, you need the Manage Server permission. Discord will show {name}'s own name. It works in every channel it can see.": "Pour ajouter {name}, il vous faut la permission Gérer le serveur. Discord affichera le nom de {name} lui-même. Il fonctionne dans tous les salons qu’il peut voir.",
+  "In a server with {name}?": "Vous êtes sur un serveur avec {name} ?",
+  "Sign in to see {name}'s pages for your server.": "Connectez-vous pour voir les pages de {name} pour votre serveur.",
+  "You're signed in as {user}. If you have another Discord account, sign out and try that one.": "Vous êtes connecté en tant que {user}. Si vous avez un autre compte Discord, déconnectez-vous et essayez avec celui-là.",
+  "We see your Discord name, picture, email and which servers you're in. We can't read your messages or post as you.": "Nous voyons votre nom, votre photo et votre e-mail Discord, et les serveurs dont vous faites partie. Nous ne pouvons pas lire vos messages ni publier à votre place.",
+  "Sign in again": "Se reconnecter"
 }

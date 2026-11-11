@@ -8,7 +8,7 @@ import { recordChange } from "./bot-changes.ts";
  * Shared bots: an owner invites editors by Discord username. Each link works once, for that signed-in username;
  * the first join shares the bot. Editors are collaborators in the code. A shared bot has one manager agent
  * (src/api/bot-managers.ts), the only writer of its draft: each person's camel-builder sends it their changes as briefs.
- * A bot nobody shared is as it always was: only its owner, and their camel-builder writes its code.
+ * An unshared bot has the same manager, with only its owner able to send briefs.
  *
  * Who may do what (botAccess, read from the tables as they are now on every check):
  * - the owner and collaborators: ask for changes (briefs), preview, release and roll back, change the bot's settings,
@@ -95,9 +95,9 @@ const ended = () => notFound("This invite has ended. Ask whoever sent it for a n
  * manager agent's runs). Each is called after the change committed; a failure is logged, never the request's.
  */
 export interface SharingHooks {
-  /** The bot was shared: its owner's camel-builder no longer writes its draft. */
+  /** The bot was shared: reconcile its owner's read-only draft mount. */
   shared?(bot: string, owner: string): Promise<void>;
-  /** The bot was unshared: these collaborators left it, its manager agent stops, and its owner's camel-builder writes it again. */
+  /** The bot was unshared: these collaborators and their briefs lose access; its owner keeps the manager. */
   unshared?(bot: string, owner: string, removed: readonly string[]): Promise<void>;
   /** One person left the bot (removed, or they left). */
   removed?(bot: string, person: string): Promise<void>;
@@ -165,8 +165,8 @@ export class Sharing {
   }
 
   /**
-   * Unshare the bot (its owner): its collaborators leave, pending invites are revoked and its manager agent stops.
-   * Its owner's camel-builder writes its code again. Its draft, saved code and versions stay as they are.
+   * Unshare the bot (its owner): its collaborators leave and pending invites are revoked; its manager stays.
+   * Its draft, saved code and versions stay as they are.
    * `no_editors`: the startup reconcile, only if it is still shared without editors when the bot lock is taken.
    */
   async unshare(person: string, bot: string, why?: "no_editors"): Promise<SharingView> {
@@ -321,8 +321,8 @@ export class Sharing {
 
   /** Remove a collaborator: the owner removes anyone, a collaborator only themselves (leaving). */
   async remove(person: string, bot: string, who: string): Promise<void> {
-    // The last editor leaving unshares the bot, as the first one joining shared it: its owner's camel-builder writes it
-    // again and its manager agent stops. Pending invites stay; the next join shares it again.
+    // The last editor leaving unshares the bot, as the first one joining shared it: only its owner may send new briefs
+    // to the same manager. Pending invites stay; the next join shares it again.
     const { owner, unshared } = await transaction(this.db, async sql => {
       await sql.query("select bot from app_bots where bot = $1 for update", [bot]);
       const access = await this.access(person, bot, sql);
