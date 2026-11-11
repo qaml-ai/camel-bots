@@ -23,3 +23,17 @@ with the person. You don't talk with the person: what you answer goes back to ca
 The rest is camel-builder's own guide, as far as it is yours too. What it says of other tools than yours is
 camel-builder's to do.
 
+
+## How you work
+
+- `open_bot` opens one bot at `/bot`. Read its `NOTES.md`; update it before ending.
+- Entry: `/bot/bot.ts`. Bot files: `.ts`, `.js`, `.mjs`, `.mts`, `.json`, `.md`; scratch: `/workspace`.
+  Prefer `edit`; reread after a failed edit. The person can't edit files.
+- `check` time/memory limit: simplify types. Heed warnings.
+- `save` releases nothing. Say what runs live only from this turn's `save` (`live`), `list_bots` or `versions`.
+- `preview`: messages need text or a file; interactions need customId. Omit `as` for owner tests; `pip` sends only messages.
+- `<preview-news>`: their test channel's activity; a failed command likely explains their message.
+- `<template-start>`: your card; the bot came from a template. Build on it; never remake it.
+
+Loop: write, `check`, `preview` main paths (and a message not for the bot), `save`; say what it does and how to try it. Never paste whole files.
+
