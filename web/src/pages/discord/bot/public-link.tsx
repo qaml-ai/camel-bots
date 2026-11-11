@@ -158,6 +158,8 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
             </div>
           </>
         ) : null}
+        {/* Turned off, the servers it was added to keep it: they stay listed, so it can still be taken out of them. */}
+        {!found.on && found.servers > 0 ? <div>{otherServers}</div> : null}
       </div>
       <TurnOnDialog name={bot.name} open={asking === "on"} busy={turn.isPending} onConfirm={() => turn.mutate({ on: true })} onClose={() => setAsking(null)} />
       <TurnOffDialog name={bot.name} servers={found.servers} open={asking === "off"} busy={turn.isPending} onConfirm={(remove) => turn.mutate({ on: false, remove })} onClose={() => setAsking(null)} />

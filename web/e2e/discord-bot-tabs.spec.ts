@@ -269,7 +269,7 @@ test("Channels: a second click on × takes it out of that channel only", async (
   await expect(panel.getByRole("button", { name: "Add to a channel" })).toBeFocused();
 });
 
-test("Channels: a server someone else added it to with its link is no row, only a line that leads to Settings", async ({ page }) => {
+test("Channels: a server someone else added it to with its link is no row, only a line that leads to Share", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=other-server&fast");
   await expect(page.getByRole("tab", { name: "Channels" })).toBeVisible();
   // One channel of its own (#dice-tower), and Night Owls, where someone else added it: first in its list.
@@ -301,7 +301,7 @@ test("Channels: a server someone else added it to with its link is no row, only 
   await expect(others).toBeVisible();
   await others.getByRole("link", { name: "Open Share" }).click();
   await expect(page.getByRole("tab", { name: "Share" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("tabpanel").getByRole("button", { name: "In 1 other server" })).toBeVisible();
+  await expect(page.getByRole("tabpanel").getByRole("heading", { name: "Let people use mochi" })).toBeVisible();
 });
 
 test("Channels: \"Open Share\" works every time, since a press on a tab takes the tab out of the address", async ({ page }) => {
