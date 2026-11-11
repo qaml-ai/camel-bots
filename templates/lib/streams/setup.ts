@@ -23,7 +23,7 @@ export async function setupView(ctx: Ctx, core: StreamsCore, guild: string): Pro
   const made = await joinRole(ctx, guild);
   if (made && roles.length) await core.problem(guild, "notify-role", roleHazard(roles.find(role => role.id === made), namesOf(roles)));
   // The module's open problems, as /settings shows them (core keeps them; core has no read for them yet).
-  const problems = await ctx.sql.query<{ detail: string }>("select detail from core_problems where guild = ? and module = ? order by at desc limit 3", guild, core.id);
+  const problems = await ctx.shared.sql.query<{ detail: string }>("select detail from core_problems where guild = ? and module = ? order by at desc limit 3", guild, core.id);
   return setupCard({
     rows: await serverRows(ctx, guild), channel: settings.channel, memberChannel: settings.memberChannel, pingRole: settings.pingRole,
     memberAdds: settings.memberAdds, problems: problems.map(problem => problem.detail), names: namesOf(roles), everyone: PING_EVERYONE,
@@ -159,7 +159,7 @@ async function addLink(ctx: Ctx, core: StreamsCore, form: Form, text: string, de
 
 /** A YouTube channel's name as another server's row has it (the bot watches it already). */
 async function knownName(ctx: Ctx, key: string): Promise<string | null> {
-  const [row] = await ctx.sql.query<{ name: string }>("select name from streams_channels where platform = 'youtube' and key = ? and name <> key limit 1", key);
+  const [row] = await ctx.shared.sql.query<{ name: string }>("select name from streams_channels where platform = 'youtube' and key = ? and name <> key limit 1", key);
   return row?.name ?? null;
 }
 

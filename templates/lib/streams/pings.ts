@@ -18,17 +18,17 @@ export async function readRoles(ctx: Ctx, guild: string): Promise<GuildRole[]> {
 
 export const namesOf = (roles: readonly GuildRole[]) => new Map(roles.map(role => [role.id, role.name]));
 
-/** The role Make a ping role made in a server (`ctx.kv`): the only one 🔔 Notify me gives out. */
+/** The role Make a ping role made in a server (`ctx.shared.kv`): the only one 🔔 Notify me gives out. */
 const joinKey = (guild: string) => `streams:join:${guild}`;
 
 /** The role Make a ping role made here, or null (no such button was pressed, or before this version). */
 export async function joinRole(ctx: Ctx, guild: string): Promise<string | null> {
-  return (await ctx.kv.get<string>(joinKey(guild))) ?? null;
+  return (await ctx.shared.kv.get<string>(joinKey(guild))) ?? null;
 }
 
 /** Keep the role Make a ping role made, so Notify me knows the one role it may give. */
 export async function saveJoinRole(ctx: Ctx, guild: string, role: string): Promise<void> {
-  await ctx.kv.set(joinKey(guild), role);
+  await ctx.shared.kv.set(joinKey(guild), role);
 }
 
 /**

@@ -47,6 +47,7 @@ const HELP_COMMAND: Command = { name: "help", description: "What this bot can do
 /** The one manifest schedule behind every module's `sweep`: hourly. A sweep cut short goes on from a core timer. */
 const SWEEP = { name: "core:sweep", every: "17 * * * *" } as const;
 const SWEEP_REST = "sweep";
+const SERVER_SWEEP = "server-sweep";
 /** A busy timer (Discord or camel said wait) runs again this much later. */
 const BUSY_RETRY_MS = 30_000;
 /** A timer whose handler throws runs again (30 s, 1, 2, 4 minutes later), this many runs in all, then shows a problem. */
@@ -82,13 +83,13 @@ const FLAGS = [
 type Route = { module: AnyModule; declared: Command; registered: Command };
 const routeKey = (group: string | undefined, name: string) => `${group ?? ""} ${name}`;
 
-export function compose(modules: readonly AnyModule[]): Composed {
+export function compose(modules: readonly AnyModule[], options: { storage?: "server" | "bot" } = {}): Composed {
   checkIds(modules);
   // The bot's own code (`custom`) doesn't count: adding a command of its own leaves a template's names as they were.
   const flat = flatNames(modules);
   const all: readonly AnyModule[] = [coreModule(modules, flat), ...modules];
   const routes = commandRoutes(all, flat);
-  return { manifest: mergeManifests(all, routes), handlers: handlersFor(all, routes), tools: toolsFor(all), ui: uiFor(all) };
+  return { manifest: { ...mergeManifests(all, routes), ...options }, handlers: handlersFor(all, routes, options.storage === "server"), tools: toolsFor(all, options.storage === "server"), ui: uiFor(all) };
 }
 
 function checkIds(modules: readonly AnyModule[]) {
@@ -114,6 +115,7 @@ function coreModule(modules: readonly AnyModule[], flat: boolean): AnyModule {
   return {
     id: "core", title: "General", description: "Settings for the whole bot.",
     migrations: CORE_MIGRATIONS,
+    sharedMigrations: CORE_MIGRATIONS,
     settings: {
       ...(staff ? { staffRoles: { kind: "roles", label: "Staff roles", help: "Who may use staff buttons (claim a ticket, review an application). The server's owner always may." } } : {}),
       ...(zone ? { timezone: { kind: "timezone", label: "Time zone", default: "UTC", help: "The server's time: daily posts, \"today\", events and sessions follow it." } } : {}),
@@ -221,9 +223,18 @@ function webhookOwner(all: readonly AnyModule[], name: string): AnyModule | unde
 }
 
 /** Start an event: its scope, and every module's tables brought up to date. */
-async function begin(all: readonly AnyModule[], ctx: Ctx): Promise<Scope> {
-  const scope = newScope(ctx, all);
+async function begin(all: readonly AnyModule[], ctx: Ctx, event: unknown, serverStorage: boolean): Promise<Scope> {
+  const guild = guildOf(event) || null;
+  const scope = newScope(ctx, all, guild, serverStorage);
   await applyMigrations(scope);
+  if (serverStorage) await applyMigrations(scope, true);
+  if (serverStorage && guild && all.some(module => module.sweep)) {
+    const [armed] = await scope.ctx.sql.query("select value from core_state where name = 'server_sweep'");
+    if (!armed) {
+      await setTimer(scope, "core", { guild, kind: SERVER_SWEEP, key: "hourly", when: 3_600_000 });
+      await scope.ctx.sql.exec("insert into core_state (name, value) values ('server_sweep', '1')");
+    }
+  }
   return scope;
 }
 
@@ -253,7 +264,7 @@ async function answer(ctx: Ctx, module: AnyModule, what: string, run: () => unkn
   }
 }
 
-function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot {
+function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>, serverStorage: boolean): Bot {
   const having = (name: HandlerName) => all.filter(module => typeof module[name] === "function");
   const scheduleOwner = (name: string) => all.find(module => module.manifest?.schedules?.some(entry => entry.name === name));
   // A command's form: by its name and the group its submit carries (none on a form opened before submits had it).
@@ -270,7 +281,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   };
 
   handlers.command = async (event, raw) => {
-    const scope = await begin(all, raw);
+    const scope = await begin(all, raw, event, serverStorage);
     const ctx = scope.ctx;
     const route = routeOf(event);
     const module = route?.module;
@@ -291,7 +302,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   };
 
   handlers.interaction = async (event, raw) => {
-    const scope = await begin(all, raw);
+    const scope = await begin(all, raw, event, serverStorage);
     const ctx = scope.ctx;
     const prefix = event.customId.split(":")[0];
     if (prefix === "core") {
@@ -311,7 +322,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   };
 
   handlers.schedule = async (event, raw) => {
-    const scope = await begin(all, raw);
+    const scope = await begin(all, raw, event, serverStorage);
     const ctx = scope.ctx;
     if (event.name === TIMER_ALARM) {
       await runTimers(scope, event, (module, timer) => runTimer(scope, module, timer));
@@ -331,7 +342,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
 
   if (all.some(module => typeof module.webhook === "function")) {
     handlers.webhook = async (event, raw) => {
-      const scope = await begin(all, raw);
+      const scope = await begin(all, raw, event, serverStorage);
       const ctx = scope.ctx;
       const module = webhookOwner(all, event.name);
       if (!module?.webhook || scope.broken.has(module.id)) {
@@ -345,7 +356,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
   const listening = having("message");
   if (listening.length) {
     handlers.message = async (event, raw) => {
-      const scope = await begin(all, raw);
+      const scope = await begin(all, raw, event, serverStorage);
       const ctx = scope.ctx;
       for (const module of listening) {
         if (scope.broken.has(module.id)) continue;
@@ -358,7 +369,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
 
   if (having("agent").length) {
     handlers.agent = async (event, raw) => {
-      const scope = await begin(all, raw);
+      const scope = await begin(all, raw, event, serverStorage);
       const ctx = scope.ctx;
       const module = all.find(found => found.manifest?.agents?.[event.agent.name] && found.agent);
       if (!module || scope.broken.has(module.id)) return;
@@ -370,7 +381,7 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
     const modules = having(name);
     if (!modules.length) continue;
     (handlers as Record<string, unknown>)[name] = async (event: unknown, raw: Ctx) => {
-      const scope = await begin(all, raw);
+      const scope = await begin(all, raw, event, serverStorage);
       const ctx = scope.ctx;
       for (const module of modules) {
         if (!scope.broken.has(module.id)) await isolated(scope, module, name, guildOf(event), () => call(module, name, event, ctx, coreFor(scope, module)));
@@ -383,7 +394,11 @@ function handlersFor(all: readonly AnyModule[], routes: Map<string, Route>): Bot
 /** A due timer: core's own (the queue's drain, raid mode's end, the sweep's rest), or its module's `timer` handler. */
 async function runTimer(scope: Scope, module: AnyModule, timer: Timer): Promise<void> {
   if (module.id === "core") {
-    if (timer.kind === DRAIN.kind) await drainQueue(scope, (owner, job) => runJob(scope, owner, job));
+    if (timer.kind === SERVER_SWEEP) {
+      await runSweep(scope, scope.modules.filter(module => module.sweep).map(module => module.id), await firstSweepToday(scope));
+      await setTimer(scope, "core", { guild: timer.guild, kind: SERVER_SWEEP, key: "hourly", when: 3_600_000 });
+    }
+    else if (timer.kind === DRAIN.kind) await drainQueue(scope, (owner, job) => runJob(scope, owner, job));
     else if (timer.kind === RAID_TIMER) await raidTimer(scope, timer);
     else if (timer.kind === SWEEP_REST) {
       const rest = timer.data as { left?: string[]; daily?: boolean } | null;
@@ -440,7 +455,7 @@ async function runSweep(scope: Scope, ids: readonly string[], daily: boolean): P
   const sweep: Sweep = { at: Date.now(), daily };
   for (const [index, id] of ids.entries()) {
     if (index > 0 && runOver(scope, 6_000)) {
-      await setTimer(scope, "core", { guild: "", kind: SWEEP_REST, key: "rest", when: 1_000, data: { left: ids.slice(index), daily } });
+      await setTimer(scope, "core", { guild: scope.guild ?? "", kind: SWEEP_REST, key: "rest", when: 1_000, data: { left: ids.slice(index), daily } });
       return;
     }
     const module = scope.modules.find(found => found.id === id);
@@ -456,7 +471,7 @@ async function brokenAnswer(ctx: Ctx, module: AnyModule): Promise<Error> {
 }
 
 /** Every module's tools, each run as its own event with its module's core. */
-function toolsFor(all: readonly AnyModule[]): Tools {
+function toolsFor(all: readonly AnyModule[], serverStorage: boolean): Tools {
   const tools: Tools = {};
   for (const module of all) {
     for (const [name, tool] of Object.entries(module.tools ?? {})) {
@@ -467,7 +482,7 @@ function toolsFor(all: readonly AnyModule[]): Tools {
         ...(tool.timeoutMs !== undefined ? { timeoutMs: tool.timeoutMs } : {}),
         ...(tool.cpuMs !== undefined ? { cpuMs: tool.cpuMs } : {}),
         async run(args, raw, toolCall) {
-          const scope = await begin(all, raw);
+          const scope = await begin(all, raw, toolCall, serverStorage);
           if (scope.broken.has(module.id)) throw new Error(`[${module.id}] its tables couldn't be updated (a migration failed: see the logs)`);
           return tool.run(args, scope.ctx, toolCall, coreFor(scope, module));
         },

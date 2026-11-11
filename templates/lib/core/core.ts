@@ -1,7 +1,7 @@
 // The `core` argument each handler gets: the helpers of settings.ts, post.ts, timers.ts, queue.ts, people.ts, bus.ts
 // and raid.ts, bound to its module and this event. Made once per module per event.
 import type { Scope } from "./scope.ts";
-import { callsLeft, timeLeft } from "./scope.ts";
+import { callsLeft, timeLeft, requireGuild } from "./scope.ts";
 import type { AnyModule, Core } from "./module.ts";
 import { readSettings, writeSetting } from "./settings.ts";
 import { clearProblem, post, saveProblem } from "./post.ts";
@@ -17,38 +17,39 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
   const made = s.cores.get(module.id);
   if (made) return made as Core<any>;
   const id = module.id;
+  const guild = (value: string) => { requireGuild(s, value); return value; };
   const core: Core<any> = {
     id,
-    settings: g => readSettings(s, module, g),
-    setSetting: (g, key, value) => writeSetting(s, module, g, key, value),
-    timezone: g => serverZone(s, g),
-    staffRoles: g => staffRoles(s, g),
-    setGeneral: (g, key, value) => setGeneral(s, module, g, key, value),
-    post: (to, message) => post(s, id, to, message),
-    problem: (g, purpose, text) => (text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
+    settings: g => readSettings(s, module, guild(g)),
+    setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
+    timezone: g => serverZone(s, guild(g)),
+    staffRoles: g => staffRoles(s, guild(g)),
+    setGeneral: (g, key, value) => setGeneral(s, module, guild(g), key, value),
+    post: (to, message) => (guild(to.guild), post(s, id, to, message)),
+    problem: (g, purpose, text) => (guild(g), text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
     timers: {
-      set: timer => setTimer(s, id, timer),
-      cancel: timer => cancelTimer(s, id, timer),
+      set: timer => (guild(timer.guild), setTimer(s, id, timer)),
+      cancel: timer => (guild(timer.guild), cancelTimer(s, id, timer)),
     },
     queue: {
-      add: (g, kind, items, lane) => addJobs(s, id, g, kind, items, lane),
-      pending: (g, kind) => pendingJobs(s, id, g, kind),
+      add: (g, kind, items, lane) => addJobs(s, id, guild(g), kind, items, lane),
+      pending: (g, kind) => pendingJobs(s, id, guild(g), kind),
     },
     emit: (name, data) => emit(s, id, name, data) as Promise<never[]>,
     module: (other: string) => api(s, other) as never,
     has: other => s.modules.some(found => found.id === other) && !s.broken.has(other),
     raid: {
-      get: g => getRaid(s, g),
-      start: (g, options) => startRaid(s, id, g, options),
-      end: (g, by) => endRaid(s, id, g, by),
+      get: g => getRaid(s, guild(g)),
+      start: (g, options) => startRaid(s, id, guild(g), options),
+      end: (g, by) => endRaid(s, id, guild(g), by),
     },
     timeLeft: () => timeLeft(s),
     callsLeft: () => callsLeft(s),
-    isStaff: (g, user, roles) => isStaff(s, g, user, roles),
-    cooldown: (g, user, name, ms) => cooldown(s, id, g, user, name, ms),
-    member: (g, user, options) => member(s, g, user, options?.fresh === true),
-    mayActOn: (g, actor, target, verb) => mayActOn(s, g, actor, target, verb),
-    botMayActOn: (g, target, verb) => botMayActOn(s, g, target, verb),
+    isStaff: (g, user, roles) => isStaff(s, guild(g), user, roles),
+    cooldown: (g, user, name, ms) => cooldown(s, id, guild(g), user, name, ms),
+    member: (g, user, options) => member(s, guild(g), user, options?.fresh === true),
+    mayActOn: (g, actor, target, verb) => mayActOn(s, guild(g), actor, target, verb),
+    botMayActOn: (g, target, verb) => botMayActOn(s, guild(g), target, verb),
     command: (name, group) => commandText(s.modules, module, name, group, s.ctx.commandPrefix),
     log: (...values) => console.log(`[${id}]`, ...values),
   };

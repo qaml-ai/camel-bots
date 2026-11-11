@@ -1,6 +1,6 @@
 // Stream alerts' table, and every query on it: one row per server and channel followed (Twitch login or YouTube channel
 // id), with its own destination and ping role, and its current or last stream and alert. A change to a row is made on
-// the row object, then saved whole with `saveRow` (one statement). ctx.kv keeps the rest (youtube.ts, members.ts).
+// the row object, then saved whole with `saveRow` (one statement). ctx.shared.kv keeps the rest (youtube.ts, members.ts).
 import type { Ctx } from "camel-bots";
 
 export const MIGRATIONS = [
@@ -49,7 +49,7 @@ export function pageOf(platform: Platform, key: string): string {
 
 /** Write a row as it is now (new or changed). */
 export async function saveRow(ctx: Ctx, row: Channel): Promise<void> {
-  await ctx.sql.exec(
+  await ctx.shared.sql.exec(
     `insert into streams_channels (guild_id, platform, key, ext_id, name, url, avatar, source, member_id, post_channel, ping_role, message, state,
       added_by, added_at, live, stream_id, started_at, ended_at, back_at, title, game, checked_at, alert_id, alert_channel, alert_line,
       last_ping_at, burst_at, burst_n, burst_message, skipped, shorts) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -67,17 +67,17 @@ export async function saveRow(ctx: Ctx, row: Channel): Promise<void> {
 }
 
 export async function getRow(ctx: Ctx, guild: string, platform: Platform, key: string): Promise<Channel | null> {
-  const [row] = await ctx.sql.query<Channel>("select * from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key);
+  const [row] = await ctx.shared.sql.query<Channel>("select * from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key);
   return row ?? null;
 }
 
 export async function deleteRow(ctx: Ctx, guild: string, platform: Platform, key: string): Promise<void> {
-  await ctx.sql.exec("delete from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key);
+  await ctx.shared.sql.exec("delete from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key);
 }
 
 /** Every server's row for a channel (a Twitch one also by its Twitch id, which a rename keeps), blocked ones aside. */
 export async function rowsFor(ctx: Ctx, platform: Platform, key: string, extId?: string): Promise<Channel[]> {
-  return ctx.sql.query<Channel>(
+  return ctx.shared.sql.query<Channel>(
     "select * from streams_channels where platform = ? and (key = ? or ext_id = ?) and state <> 'blocked' order by guild_id",
     platform, key, extId ?? key,
   );
@@ -85,48 +85,48 @@ export async function rowsFor(ctx: Ctx, platform: Platform, key: string, extId?:
 
 /** A server's rows: its own channels first, then members', each by name. */
 export async function serverRows(ctx: Ctx, guild: string): Promise<Channel[]> {
-  return ctx.sql.query<Channel>(
+  return ctx.shared.sql.query<Channel>(
     "select * from streams_channels where guild_id = ? order by source = 'member', state = 'blocked', platform desc, name collate nocase", guild);
 }
 
 /** Whether any server still follows a channel (so the bot keeps hearing it). */
 export async function anyFollow(ctx: Ctx, platform: Platform, key: string): Promise<boolean> {
-  const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = ? and key = ? and state <> 'blocked'", platform, key);
+  const [row] = await ctx.shared.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = ? and key = ? and state <> 'blocked'", platform, key);
   return (row?.n ?? 0) > 0;
 }
 
 /** A server's own channels (staff's and FEATURED's) and its members' linked ones, against LIMITS. */
 export async function counts(ctx: Ctx, guild: string): Promise<{ server: number; members: number }> {
-  const [row] = await ctx.sql.query<{ server: number; members: number }>(
+  const [row] = await ctx.shared.sql.query<{ server: number; members: number }>(
     "select coalesce(sum(source <> 'member' and state <> 'blocked'), 0) as server, coalesce(sum(source = 'member' and state = 'on'), 0) as members from streams_channels where guild_id = ?", guild);
   return row ?? { server: 0, members: 0 };
 }
 
 /** Whether any server following a YouTube channel posts its Shorts (so the bot watches its Shorts feed). */
 export async function anyShorts(ctx: Ctx, key: string): Promise<boolean> {
-  const [row] = await ctx.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = 'youtube' and key = ? and state = 'on' and shorts = 1", key);
+  const [row] = await ctx.shared.sql.query<{ n: number }>("select count(*) as n from streams_channels where platform = 'youtube' and key = ? and state = 'on' and shorts = 1", key);
   return (row?.n ?? 0) > 0;
 }
 
 /** A member's linked channel here, or the blocked row of one staff removed. */
 export async function memberRow(ctx: Ctx, guild: string, user: string): Promise<Channel | null> {
-  const [row] = await ctx.sql.query<Channel>("select * from streams_channels where guild_id = ? and member_id = ? order by state = 'blocked' desc limit 1", guild, user);
+  const [row] = await ctx.shared.sql.query<Channel>("select * from streams_channels where guild_id = ? and member_id = ? order by state = 'blocked' desc limit 1", guild, user);
   return row ?? null;
 }
 
 /** The ping roles channels here have of their own. */
 export async function channelPingRoles(ctx: Ctx, guild: string): Promise<string[]> {
-  const rows = await ctx.sql.query<{ ping_role: string }>("select distinct ping_role from streams_channels where guild_id = ? and ping_role is not null", guild);
+  const rows = await ctx.shared.sql.query<{ ping_role: string }>("select distinct ping_role from streams_channels where guild_id = ? and ping_role is not null", guild);
   return rows.map(row => row.ping_role);
 }
 
 /** Live rows (every server) not read for a while: the hourly safety net's. */
 export async function staleLive(ctx: Ctx, before: number): Promise<Channel[]> {
-  return ctx.sql.query<Channel>("select * from streams_channels where live = 1 and platform = 'twitch' and coalesce(checked_at, 0) < ? order by checked_at limit 300", before);
+  return ctx.shared.sql.query<Channel>("select * from streams_channels where live = 1 and platform = 'twitch' and coalesce(checked_at, 0) < ? order by checked_at limit 300", before);
 }
 
 /** The keys followed of a platform, every server (blocked ones aside). */
 export async function followedKeys(ctx: Ctx, platform: Platform): Promise<string[]> {
-  const rows = await ctx.sql.query<{ key: string }>("select distinct key from streams_channels where platform = ? and state <> 'blocked'", platform);
+  const rows = await ctx.shared.sql.query<{ key: string }>("select distinct key from streams_channels where platform = ? and state <> 'blocked'", platform);
   return rows.map(row => row.key);
 }

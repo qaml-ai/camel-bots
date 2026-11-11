@@ -81,13 +81,20 @@ export async function saveProblem(scope: Scope, guild: string, module: string, p
 
 export async function clearProblem(scope: Scope, guild: string, module: string, purpose: string) {
   await scope.ctx.sql.exec("delete from core_problems where guild = ? and module = ? and purpose = ?", guild, module, purpose);
+  if (scope.serverStorage && scope.guild !== null) {
+    await scope.ctx.shared.sql.exec("delete from core_problems where guild = ? and module = ? and purpose = ?", guild, module, purpose);
+  }
 }
 
 /** A server's problems, of one module or all, newest first. */
 export async function listProblems(scope: Scope, guild: string, module?: string): Promise<ProblemRow[]> {
-  return module === undefined
-    ? scope.ctx.sql.query<ProblemRow>("select module, purpose, channel_id, failures, kind, detail, at from core_problems where guild = ? order by at desc limit 50", guild)
-    : scope.ctx.sql.query<ProblemRow>("select module, purpose, channel_id, failures, kind, detail, at from core_problems where guild = ? and module = ? order by at desc limit 10", guild, module);
+  const read = (sql: Scope["ctx"]["sql"]) => module === undefined
+    ? sql.query<ProblemRow>("select module, purpose, channel_id, failures, kind, detail, at from core_problems where guild = ? order by at desc limit 50", guild)
+    : sql.query<ProblemRow>("select module, purpose, channel_id, failures, kind, detail, at from core_problems where guild = ? and module = ? order by at desc limit 10", guild, module);
+  const rows = await read(scope.ctx.sql);
+  if (!scope.serverStorage || scope.guild === null) return rows;
+  const shared = await read(scope.ctx.shared.sql);
+  return [...rows, ...shared].sort((a, b) => b.at - a.at).slice(0, module === undefined ? 50 : 10);
 }
 
 /**

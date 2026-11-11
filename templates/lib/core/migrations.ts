@@ -9,8 +9,8 @@ type Applied = { module: string; count: number; checksum: string };
 const CREATE = "create table if not exists core_migrations (module text primary key not null, count integer not null, checksum text not null)";
 
 /** Bring every module's tables up to date. A module whose migration fails is `broken` for this event (logged). */
-export async function applyMigrations(scope: Scope): Promise<void> {
-  const { sql } = scope.ctx;
+export async function applyMigrations(scope: Scope, shared = false): Promise<void> {
+  const sql = shared ? scope.ctx.shared.sql : scope.ctx.sql;
   let rows: Applied[];
   try {
     rows = await sql.query<Applied>("select module, count, checksum from core_migrations");
@@ -21,12 +21,13 @@ export async function applyMigrations(scope: Scope): Promise<void> {
   }
   const applied = new Map(rows.map(row => [row.module, row]));
   for (const module of scope.modules) {
-    const list = module.migrations ?? [];
-    const row = applied.get(module.id);
+    const list = (shared ? module.sharedMigrations : module.migrations) ?? [];
+    const id = shared ? `shared:${module.id}` : module.id;
+    const row = applied.get(id);
     const done = Math.min(row?.count ?? 0, list.length);
     if (row && checksum(list.slice(0, done)) !== row.checksum) {
       console.warn(`[${module.id}] a migration that already ran was changed or removed: the database keeps the old one. Add a new migration instead of editing one.`);
-      await record(scope, module.id, done, list);
+      await record(sql, id, done, list);
     }
     if (done >= list.length) continue;
     let count = done;
@@ -43,12 +44,12 @@ export async function applyMigrations(scope: Scope): Promise<void> {
       }
       count++;
     }
-    if (count > done) await record(scope, module.id, count, list);
+    if (count > done) await record(sql, id, count, list);
   }
 }
 
-async function record(scope: Scope, module: string, count: number, list: readonly string[]): Promise<void> {
-  await scope.ctx.sql.exec(
+async function record(sql: Scope["ctx"]["sql"], module: string, count: number, list: readonly string[]): Promise<void> {
+  await sql.exec(
     "insert into core_migrations (module, count, checksum) values (?, ?, ?) on conflict (module) do update set count = excluded.count, checksum = excluded.checksum",
     module, count, checksum(list.slice(0, count)),
   );

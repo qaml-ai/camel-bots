@@ -24,7 +24,11 @@ async function stored(scope: Scope, guild: string): Promise<Stored> {
 
 /** A module's settings in a server: each one stored, or its default. */
 export async function readSettings<S extends Settings>(scope: Scope, module: AnyModule, guild: string): Promise<SettingValues<S>> {
-  const mine = (await stored(scope, guild))[module.id] ?? {};
+  let mine = (await stored(scope, guild))[module.id] ?? {};
+  if (scope.serverStorage && scope.guild === null && module.sharedSettings) {
+    const [row] = await scope.ctx.shared.sql.query<{ value: string }>("select value from core_settings where guild = ? and module = ?", guild, module.id);
+    mine = row ? JSON.parse(row.value) : {};
+  }
   const values: Record<string, unknown> = {};
   for (const [key, setting] of Object.entries(module.settings ?? {}) as Array<[string, Setting]>) {
     values[key] = cleanValue(setting, mine[key]) ?? defaultValue(setting);
@@ -34,6 +38,10 @@ export async function readSettings<S extends Settings>(scope: Scope, module: Any
 
 /** A row of core's own kept with a server's settings (raid mode's), read with them: null when there is none. */
 export async function readRow(scope: Scope, guild: string, name: string): Promise<Record<string, Json> | null> {
+  if (scope.serverStorage && scope.guild === null && name === "core") {
+    const [row] = await scope.ctx.shared.sql.query<{ value: string }>("select value from core_settings where guild = ? and module = ?", guild, name);
+    return row ? JSON.parse(row.value) : null;
+  }
   return (await stored(scope, guild))[name] ?? null;
 }
 
@@ -42,6 +50,12 @@ export async function writeRow(scope: Scope, guild: string, name: string, value:
     "insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value",
     guild, name, JSON.stringify(value),
   );
+  if (scope.serverStorage && (name === "core" || scope.modules.some(module => module.id === name && module.sharedSettings))) {
+    await scope.ctx.shared.sql.exec(
+      "insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value",
+      guild, name, JSON.stringify(name === "core" ? { timezone: (value as Record<string, unknown>).timezone } : value),
+    );
+  }
   (await stored(scope, guild))[name] = JSON.parse(JSON.stringify(value)) as Record<string, Json>;
 }
 
@@ -53,10 +67,7 @@ export async function writeSetting(scope: Scope, module: AnyModule, guild: strin
   if (clean === undefined) throw new Error(`${setting.label}: that value doesn't fit (${describeKind(setting)})`);
   const all = await stored(scope, guild);
   const mine = { ...(all[module.id] ?? {}), [key]: clean };
-  await scope.ctx.sql.exec(
-    "insert into core_settings (guild, module, value) values (?, ?, ?) on conflict (guild, module) do update set value = excluded.value",
-    guild, module.id, JSON.stringify(mine),
-  );
+  await writeRow(scope, guild, module.id, mine);
   all[module.id] = mine;
 }
 

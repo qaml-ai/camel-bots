@@ -269,6 +269,10 @@ export interface Module<S extends Settings = Settings> {
   manifest?: Manifest;
   /** SQL run once each, in order, never edited after release: add a new one to change a table. */
   migrations?: readonly string[];
+  /** Deliberate cross-server state for global events, migrated separately in ctx.shared.sql. */
+  sharedMigrations?: readonly string[];
+  /** Public delivery settings mirrored for this module's global events. */
+  sharedSettings?: boolean;
   settings?: S;
   /** It checks staff with core.isStaff: /settings then shows the server's staff roles (General page). */
   staff?: boolean;

@@ -72,7 +72,7 @@ const same = (a: string, b: string) => a.replace(/\r\n/g, "\n").trim() === b.rep
 const COMPOSES = /\bcompose\s*\(\s*\[/;
 
 /** Whether a bot's bot.ts is the starter a new bot gets (or it has none): then it is made from templates whole. */
-export const isStarter = (files: Readonly<Record<string, string>>, starter: string) => !Object.hasOwn(files, "bot.ts") || same(files["bot.ts"]!, starter);
+export const isStarter = (files: Readonly<Record<string, string>>, starter: string) => !Object.hasOwn(files, "bot.ts") || same(files["bot.ts"]!, starter) || same(files["bot.ts"]!, starter.replace('  storage: "server",\n', ""));
 
 /** The template ids asked for, as written: trimmed, lowercase, once each. */
 export const templateIds = (ids: readonly string[]) => [...new Set(ids.map(id => id.trim().toLowerCase()).filter(Boolean))];

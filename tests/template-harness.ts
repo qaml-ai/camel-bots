@@ -314,6 +314,7 @@ export class TemplateRig {
     return "items" in request ? { results: request.items.map(answer) } : answer(request);
   };
   private readonly db: LocalDatabase;
+  private readonly serverDbs = new Map<string, LocalDatabase>();
   private readonly dir: string;
   private readonly sent = new Set<string>();
   private readonly layouts = new Set<string>();
@@ -344,6 +345,7 @@ export class TemplateRig {
 
   close() {
     this.db.close();
+    for (const db of this.serverDbs.values()) db.close();
     rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -492,9 +494,9 @@ export class TemplateRig {
   }
 
   /** A manifest schedule firing (core's hourly sweep, `core:sweep`, say), whatever its time. */
-  schedule(name: string): Promise<Run> {
+  schedule(name: string, guild: string | null = IDS.guildA): Promise<Run> {
     const now = Date.now();
-    return this.run({ kind: "schedule", bot: BOT, name, at: now, guild: null, channel: null, user: null, scheduledAt: now, firedAt: now } as BotEvent);
+    return this.run({ kind: "schedule", bot: BOT, name, at: now, guild, channel: null, user: null, scheduledAt: now, firedAt: now } as BotEvent);
   }
 
   /** A POST to one of the bot's webhooks (its `webhook` handler), with a text body. */
@@ -550,22 +552,40 @@ export class TemplateRig {
     return this.run({ kind: "schedule", bot: BOT, name, at: Date.now(), guild: null, channel: null, user: null, once: true, scheduledAt: when, firedAt: Date.now() } as BotEvent);
   }
 
+  private store(guild: string | null): LocalDatabase {
+    if (this.version.manifest.storage !== "server" || !guild) return this.db;
+    let db = this.serverDbs.get(guild);
+    if (!db) {
+      db = new LocalDatabase(join(this.dir, `server-${guild}.sqlite`), DEFAULT_LIMITS);
+      db.restore({ rows: [] });
+      this.serverDbs.set(guild, db);
+    }
+    return db;
+  }
+
+  /** Read one server's database, or the deliberate shared store with null. */
+  queryIn<T = SqlRow>(guild: string | null, sql: string, ...params: SqlValue[]): T[] {
+    const db = this.store(guild);
+    db.begin();
+    try { return db.query(sql, params) as T[]; } finally { db.abort(); }
+  }
+
   /** Read the bot's database between events. */
   query<T = SqlRow>(sql: string, ...params: SqlValue[]): T[] {
-    this.db.begin();
-    try { return this.db.query(sql, params) as T[]; } finally { this.db.abort(); }
+    return this.queryIn<T>(IDS.guildA, sql, ...params);
   }
 
   /** Change the bot's database between events (a test moving time on). */
   exec(sql: string, ...params: SqlValue[]): void {
-    this.db.begin();
-    this.db.exec(sql, params);
-    this.commit();
+    const db = this.store(IDS.guildA);
+    db.begin();
+    db.exec(sql, params);
+    this.commit(db);
   }
 
-  private commit() {
-    const prepared = this.db.prepareCommit();
-    if (prepared) this.db.finishCommit({ seq: prepared.seq, hash: prepared.hash });
+  private commit(db: LocalDatabase) {
+    const prepared = db.prepareCommit();
+    if (prepared) db.finishCommit({ seq: prepared.seq, hash: prepared.hash });
   }
 
   /** The last reply's or send's message ids (to click on its components). */
@@ -643,7 +663,8 @@ export class TemplateRig {
     });
     const agentSends = this.agentSends, inVoice = this.inVoice, inCalls = this.calls;
     let turns = this.agentSends.length;
-    const db = this.db;
+    const db = this.store(event.guild);
+    const shared = this.db;
     const alarms = this.alarms;
     const host: BotHost = {
       commandPrefix: async () => this.commandPrefix,
@@ -657,6 +678,13 @@ export class TemplateRig {
         commit: async depth => db.commitTransaction(depth),
         rollback: async depth => db.rollbackTransaction(depth),
       },
+      shared: { sql: {
+        exec: async (statement, params) => { sql.push(statement); return shared.exec(statement, params); },
+        query: async (statement, params) => { sql.push(statement); return shared.query(statement, params); },
+        begin: async () => shared.beginTransaction(),
+        commit: async depth => shared.commitTransaction(depth),
+        rollback: async depth => shared.rollbackTransaction(depth),
+      } },
       // Nothing here reaches the network: a fetch answers 404, and is kept for a test to read (`fetches`).
       fetch: async (url, init) => { this.fetches.push({ url, method: init?.method ?? "GET" }); return { status: 404, headers: {}, body: "" }; },
       ...(this.roblox ? { roblox: this.roblox } : {}),
@@ -708,12 +736,13 @@ export class TemplateRig {
       // The outcome has the event's logs.
       log: () => {},
     };
-    // A page's data reads only, as on the live host: its database is opened read-only, and nothing is committed.
+    // Both stores enforce read-only page data calls, just as the live host does.
     const readOnly = event.kind === "page" && event.op === "data";
     db.begin(readOnly);
+    if (shared !== db) shared.begin(readOnly);
     const outcome = await runEvent({ version: this.version, event, host, pool: this.pool });
-    if (outcome.ok && !readOnly) this.commit();
-    else db.abort();
+    if (outcome.ok && !readOnly) { this.commit(db); if (shared !== db) this.commit(shared); }
+    else { db.abort(); if (shared !== db) shared.abort(); }
     for (const action of recording.actions) {
       if (action.type === "reply" || action.type === "send") {
         this.sent.add(action.id);

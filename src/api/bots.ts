@@ -177,6 +177,7 @@ export const TEMPLATE = `// This bot's code: an ES module with its manifest (sla
 import type { Bot, Manifest } from "camel-bots";
 
 export const manifest = {
+  storage: "server",
   commands: [{ name: "hello", description: "Say hello" }],
 } satisfies Manifest;
 
@@ -319,6 +320,8 @@ const USER_INSTALL_SHARED = "userInstall: \"Add to my apps\" is only for a bot o
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
+/** Recognize already-created starters after the default storage change. */
+export const LEGACY_TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE.replace('  storage: "server",\n', "") });
 
 /** A draft's code: its files but its notes and its pages (the pages' trees are compiled from them, and the bundle and
  * typecheck never see JSX). */
@@ -1144,7 +1147,7 @@ export class Bots {
     // Its own row first: should anything after fail for good, the bot is its owner's to see and delete, and no profile
     // holds an app without an owner.
     const columns: Record<string, unknown> = {
-      bot, owner: user, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
+      bot, owner: user, server_storage_required: true, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
       ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
     };
     await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
@@ -1676,10 +1679,14 @@ export class Bots {
    * changes nothing: `saved` false.
    */
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
+    const built = await this.bundle(bot, files);
+    if (!built.ok) throw badRequest(built.problems.map(problem => problem.message).join("; "));
     const hash = sourceHash(files);
     const { rowCount } = await this.deps.db.query(`
-      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now()
-      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash]);
+      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
+        server_storage_required = server_storage_required or $5
+      where bot = $1 and (saved_seq is null or saved_seq <= $3)
+        and (not server_storage_required or $5)`, [bot, snapshot.id, snapshot.seq, hash, built.manifest.storage === "server"]);
     const saved = !!rowCount;
     // Its sources' hash, as bot_versions.source_hash has it once released: never the code.
     if (saved) await recordChange(this.deps.db, bot, by, "code_saved", { hash: hash.slice(0, 12), files: Object.keys(files).length });
@@ -1703,6 +1710,8 @@ export class Bots {
     try {
       const files = sources ?? await this.saved(bot);
       const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
+      const storageProblem = bot && await this.storageProblem(bot, bundled.manifest);
+      if (storageProblem) return { ok: false, problems: [{ file: ENTRY, message: storageProblem }] };
       const compiled = compilePages(files, bundled.manifest);
       const warnings = [...compiled.warnings, ...uiWarnings(bundled.manifest.ui)];
       if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings };
@@ -1711,6 +1720,17 @@ export class Bots {
       if (error instanceof BundleError) return { ok: false, problems: error.problems };
       throw error;
     }
+  }
+
+  /** Once a bot uses separate server databases, saving or rolling back must not join them again. */
+  private async storageProblem(bot: string, manifest: BotManifest): Promise<string | null> {
+    if (manifest.storage === "server") return null;
+    const { rows: [state] } = await this.deps.db.query(`select server_storage_required or exists (
+      select 1 from bot_versions where bot = $1 and manifest ->> 'storage' = 'server'
+    ) as required from app_bots where bot = $1`, [bot]);
+    return state?.required
+      ? 'Keep storage: "server" in the manifest so each server keeps its own data. Use ctx.shared for intentionally shared data.'
+      : null;
   }
 
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
@@ -1730,7 +1750,7 @@ export class Bots {
    */
   async check(bot: string, draft?: Draft) {
     const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
-    const checked = await this.checkDraft(files);
+    const checked = await this.checkDraft(files, bot);
     const storageProblem = checked.manifest && await publicStorageProblem(this.deps.db, bot, checked.manifest);
     if (storageProblem) return { ...checked, ok: false, problems: [...checked.problems, { message: storageProblem }] };
     const warnings = [...(checked.warnings ?? []), ...await this.botWarnings(bot, checked, files.files)];
@@ -1803,9 +1823,9 @@ export class Bots {
   }
 
   /** check, of a draft's files. */
-  async checkDraft(draft: Draft) {
+  async checkDraft(draft: Draft, bot = "") {
     const sources = codeOf(draft.files);
-    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
+    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft.files);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
@@ -2592,7 +2612,7 @@ export class Bots {
     const after = files ?? (await this.deps.drafts.saved(bot)).files;
     const reason = healDiffReason(diffFiles(codeOf(before), codeOf(after)));
     if (reason) return reason;
-    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] });
+    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] }, bot);
     return checked.ok ? null : "The heal check failed";
   }
 
@@ -2741,7 +2761,7 @@ export class Bots {
   private async publish(bot: string, version: number, healBase?: number) {
     const target = await this.deps.versions.get(bot, version);
     if (target) {
-      const problem = await publicStorageProblem(this.deps.db, bot, target.manifest);
+      const problem = await this.storageProblem(bot, target.manifest) ?? await publicStorageProblem(this.deps.db, bot, target.manifest);
       if (problem) throw new ApiError(422, "needs_server_storage", problem);
     }
     try { await this.deps.release(bot, version, healBase); }

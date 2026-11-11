@@ -46,7 +46,7 @@ export async function later(core: StreamsCore, guild: string, payload: Payload, 
 /** One server's part, alone: its writes undone if it throws, the error shown on that server's /settings. */
 export async function inServer(ctx: Ctx, core: StreamsCore, guild: string, payload: Payload, part: () => Promise<void>): Promise<void> {
   try {
-    await ctx.sql.transaction(part);
+    await ctx.shared.sql.transaction(part);
   } catch (error) {
     if (isBusy(error)) return later(core, guild, payload, 30_000);
     core.log(`${payload.action} in ${guild} failed: ${errorText(error)}`);
@@ -74,7 +74,7 @@ const featured = (platform: Platform, key: string) => FEATURED.find(entry => ent
  */
 export async function seedFeatured(ctx: Ctx, guild: string): Promise<void> {
   if (!FEATURED.length) return;
-  const seeded = (await ctx.kv.get<string[]>(`streams:seeded:${guild}`)) ?? [];
+  const seeded = (await ctx.shared.kv.get<string[]>(`streams:seeded:${guild}`)) ?? [];
   const missing = FEATURED.filter(entry => !seeded.includes(`${entry.platform}:${entry.id}`));
   if (!missing.length) return;
   for (const entry of missing) {
@@ -82,7 +82,7 @@ export async function seedFeatured(ctx: Ctx, guild: string): Promise<void> {
     if (await getRow(ctx, guild, entry.platform, key)) continue;
     await saveRow(ctx, newRow(guild, entry.platform, key, { source: "config", message: entry.message ?? null }));
   }
-  await ctx.kv.set(`streams:seeded:${guild}`, [...seeded, ...missing.map(entry => `${entry.platform}:${entry.id}`)]);
+  await ctx.shared.kv.set(`streams:seeded:${guild}`, [...seeded, ...missing.map(entry => `${entry.platform}:${entry.id}`)]);
 }
 
 /** A FEATURED channel no server has yet: its rows in the bot's only server (a bot in several can't tell which). */
