@@ -523,7 +523,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find people in the server through the bot's Discord app. At most 25. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls) */
+        /** Find people in the server through the bot's Discord app. At most 25; the same words in the same server are answered again from a copy for 10 seconds. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls); 404 pages_off when pages are off */
         get: operations["getApiServersBy_guildIdBotsBy_botIdMembers"];
         put?: never;
         post?: never;
@@ -962,7 +962,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about costs one more of the page budget's 300 a minute (429 page_rate_limited) */
+        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about, and each Discord request a channel or role check sends, costs one more of the page budget's 300 a minute (429 page_rate_limited). 503 page_unavailable when Discord can't answer the check quickly */
         post: operations["postApiBotsBy_idPagesCall"];
         delete?: never;
         options?: never;
@@ -1097,7 +1097,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner, Alex and Sam. Owner only */
+        /** The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only */
         get: operations["getApiBotsBy_idConfigPreviewtargets"];
         put?: never;
         post?: never;

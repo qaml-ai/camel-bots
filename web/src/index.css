@@ -888,35 +888,39 @@
   .dash-table td.dash-num { font-size: 14px; line-height: 20px; }
   .dash-table .dash-table-act { text-align: right; white-space: normal; }
   .dash-card > .dash-table-wrap:first-child thead th { border-top: 0; }
-  /* More of the table is off to the right: its edge fades over 32px, as the page tabs' row does. */
+  /* More of the table is off to the right: its edge fades out over 48px, at rest too (render.tsx measures it as the
+     table is drawn and as it changes size), so a word or a control cut at the edge reads as going on. */
   .dash-table-wrap[data-more] {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
   }
-  /* Its thin bar: 6px and round, over the last row's foot, while the table is pointed at or scrolling. Its thumb can be
-     dragged. It shows only on a table that scrolls. */
-  .dash-table-bar { position: sticky; left: 0; z-index: 2; display: none; height: 10px; margin-top: -10px; pointer-events: none; }
+  /* Its thin bar, in its own 12px under the last row: 6px and round, faint at rest so a table that scrolls says so,
+     clear while pointed at or scrolling. Its thumb can be dragged. It shows only on a table that scrolls. */
+  .dash-table-bar { position: sticky; left: 0; z-index: 2; display: none; height: 12px; pointer-events: none; }
   .dash-table-wrap:is([data-more], [data-scrolled]) > .dash-table-bar { display: block; }
   .dash-table-thumb {
     position: absolute;
-    bottom: 2px;
+    bottom: 3px;
     height: 6px;
     border-radius: 3px;
     background: color-mix(in srgb, var(--foreground) 32%, transparent);
-    opacity: 0;
+    opacity: 0.5;
     transition: opacity 0.2s;
     pointer-events: auto;
     cursor: grab;
   }
   .dash-table-wrap:is(:hover, [data-scrolling]) > .dash-table-bar > .dash-table-thumb { opacity: 1; }
   @media (hover: none) {
-    .dash-table-wrap:hover:not([data-scrolling]) > .dash-table-bar > .dash-table-thumb { opacity: 0; }
+    .dash-table-wrap:hover:not([data-scrolling]) > .dash-table-bar > .dash-table-thumb { opacity: 0.5; }
   }
-  /* The pinned first column (the row's number scrolls with the rest). Hovered, its fill is the row's, made opaque. */
+  /* The pinned first column, with the row's number before it, pinned too, so the number stays and the column keeps
+     the card's 16px. Hovered, its fill is the row's, made opaque. */
   .dash-table .dash-pin { position: sticky; left: 0; z-index: 1; background: var(--dash-pin-bg); }
+  .dash-table .dash-rank.dash-pin + .dash-pin { left: var(--dash-pin-left, var(--dash-rank)); }
   .dash-table tbody tr:hover td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  /* Scrolled, more is off to the left, under the pinned column: a hairline and a soft shadow mark its edge. */
   .dash-table-wrap[data-scrolled] .dash-pin-end { box-shadow: inset -1px 0 0 var(--border); }
-  .dash-table-wrap[data-scrolled] .dash-pin-end::before { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 10px; background: linear-gradient(to right, rgb(0 0 0 / 32%), transparent); pointer-events: none; }
+  .dash-table-wrap[data-scrolled] .dash-pin-end::before { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 16px; background: linear-gradient(to right, rgb(0 0 0 / 36%), transparent); pointer-events: none; }
   /* The pinned cell holds the row's own button, so the keyboard's ring goes round it, and the row is lit. */
   .dash-table tr.is-opens:has(.dash-open:focus-visible) td:not(.dash-pin) { background: rgb(255 255 255 / 3%); }
   .dash-table tr.is-opens:has(.dash-open:focus-visible) td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
@@ -943,8 +947,8 @@
   .dash-table-act > .dash-form-flat input.dash-input { padding-block: 5px; }
   .dash-table-act > .dash-form-flat .dash-pick { padding-block: 5px; }
   .dash-table-act > .dash-form-flat > .dash-btn { min-height: 32px; height: 32px; }
-  /* What a press said (the bot's no, the done words) follows the button on the row's line: the row stays one line. */
-  .dash-table-act > .dash-form-flat > :is(.dash-done, .dash-refuse) { flex: none; width: max-content; max-width: 240px; align-self: center; text-align: left; white-space: normal; overflow-wrap: break-word; }
+  /* The bot's no follows the button on the row's line: the row stays one line. */
+  .dash-table-act > .dash-form-flat > .dash-refuse { flex: none; width: max-content; max-width: 240px; align-self: center; text-align: left; white-space: normal; overflow-wrap: break-word; }
   @media (pointer: coarse) {
     .dash-table-act > .dash-form-flat :is(.dash-input, .dash-select) { min-height: 40px; }
     .dash-table-act > .dash-form-flat > .dash-btn { min-height: 40px; height: 40px; }
@@ -2104,6 +2108,8 @@
   /* A person in a list or a field: the picture, the name, the username in grey after it (Discord's member search). */
   .dash-pick-value:has(> .dash-pick-face) { gap: 8px; }
   .dash-pick-face { flex: none; font-size: 10px; }
+  /* Someone nobody can name: Discord's plain grey picture, beside the muted "Unknown member". */
+  .dash-avatar.dash-pick-face.is-unknown { background: var(--dc-faint); color: var(--dc-strong); }
   .dash-pick-user { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground); font-size: 14px; line-height: 18px; }
   .dash-pick .dash-pick-user { font-size: 14px; }
   .dash-pick-line.is-person { min-height: 40px; padding-block: 8px; }
@@ -2213,9 +2219,9 @@
   .dash-time-input::placeholder { color: var(--muted-foreground); opacity: 1; }
   /* As wide as the time's box (120px at least), lined up with its right edge (field-date.tsx). */
   .dash-time-menu { width: max(120px, var(--radix-popover-trigger-width)); max-height: min(272px, var(--radix-popover-content-available-height)); }
-  /* A length of time: its amount, and its unit's select beside it. */
-  .dash-dur > .dash-dur-amount { flex: 1 1 0; min-width: 0; }
-  .dash-dur > .dash-dur-unit { flex: 0 0 168px; min-width: 0; }
+  /* A length of time: its amount in a box for a few digits, and its unit's select beside it, as Discord's timeout has. */
+  .dash-dur > .dash-dur-amount { flex: 0 0 96px; min-width: 0; }
+  .dash-dur > .dash-dur-unit { flex: 0 1 168px; min-width: 0; }
   .dash-time-menu .dash-pick-name { font-variant-numeric: tabular-nums; }
   /* The calendar: a month in a menu's look, 40px cells with the day's 34px inside (room for the keyboard's ring). */
   .dash-cal {
@@ -2250,13 +2256,17 @@
   }
   .dash-cal-day:hover { background: var(--accent); color: var(--dc-strong); }
   .dash-cal-day.is-other { color: var(--dc-faint); }
-  .dash-cal-day.is-today { color: var(--dc-blurple-text); font-weight: 700; }
+  /* Today: bold, with a dot of the brand colour under it, so it is told apart from the day picked (filled with the
+     brand colour) and from the keyboard's ring. */
+  .dash-cal-day.is-today { position: relative; color: var(--dc-strong); font-weight: 700; }
+  .dash-cal-day.is-today::after { content: ""; position: absolute; bottom: 3px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: var(--brand); }
+  .dash-cal-day.is-today.is-on::after { background: var(--brand-foreground); }
   .dash-cal-day.is-on, .dash-cal-day.is-on:hover { background: var(--brand); color: var(--brand-foreground); }
   .dash-cal-day:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
   .dash-cal-day.is-on:focus-visible { outline-color: var(--dc-strong); }
   .dash-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 2px 0; border-top: 1px solid var(--dc-window-border); }
-  .dash-cal-link { position: relative; min-height: 28px; padding: 0 6px; border-radius: 4px; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
-  .dash-cal-link:hover { color: var(--dc-strong); text-decoration: underline; text-underline-offset: 4px; }
+  .dash-cal-link { position: relative; min-height: 28px; padding: 0 6px; border-radius: 4px; color: var(--dc-link); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
+  .dash-cal-link:hover { text-decoration: underline; text-underline-offset: 4px; }
   @media (pointer: coarse) {
     .dash-cal-link::after { content: ""; position: absolute; inset: -6px -4px; }
   }
@@ -2294,11 +2304,10 @@
   .dash-progress-cell { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; vertical-align: middle; }
   .dash-progress-track.is-small { flex: none; width: 96px; height: 6px; border-radius: 3px; }
   .dash-table td.dash-progress-col { white-space: nowrap; }
-  /* A method's done words (actions.tsx): where its no would be, with Discord's green check. */
-  .dash-done { display: flex; align-items: flex-start; gap: 8px; min-width: 0; color: var(--dc-green-text); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
-  .dash-done > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
-  .dash-note-tip.is-done { display: flex; align-items: flex-start; gap: 8px; color: var(--dc-green-text); }
-  .dash-note-tip.is-done > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+  /* A method's done words go in the toast (actions.tsx); the button pressed shows a check for a moment in its place,
+     on Discord's green, as Discord's "Copied" does. The button keeps its size: the words stay under the check, unseen. */
+  .dash-btn-done > svg { width: 18px; height: 18px; stroke-width: 2.75; }
+  .dash-btn:has(> .dash-btn-done) { transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease; }
   /* A page form's own button: the window's size (40px, 16px sides), Discord's for a form's main action. */
   .dash-form:not(.dash-form-flat) > .dash-form-send { min-height: 40px; padding-inline: 16px; }
   /* ---- Kit 3: charts, fold, icons, message (docs/design/pages.md, Kit 3). Surfaces inside a message are tints of

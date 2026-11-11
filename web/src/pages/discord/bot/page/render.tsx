@@ -963,7 +963,7 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
     <table role="table" className={cn("dash-table", isPeople(columns, opens) && "is-people", opens && "is-opens")}>
       <thead role="rowgroup">
         <tr role="row">
-          {numbered ? <th role="columnheader" scope="col" className="dash-rank">#</th> : null}
+          {numbered ? <th role="columnheader" scope="col" className="dash-rank dash-pin">#</th> : null}
           {columns.map((column, at) => <th key={column.key} role="columnheader" scope="col" className={cn(pin(at), column.align === "end" && "dash-num", column.tag && "dash-tag-col", column.progress && "dash-progress-col") || undefined}>{column.label}</th>)}
           {node.row ? <th role="columnheader" scope="col" className="dash-table-act"><span className="sr-only">{t("Actions")}</span></th>
             : opens ? <th role="columnheader" scope="col" className="dash-table-go"><span className="sr-only">{t("Open")}</span></th> : null}
@@ -982,7 +982,8 @@ const scrollTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 /**
  * A table scrolled sideways shows where its pinned column ends (`data-scrolled`), one with more off to the right fades
  * at its right edge (`data-more`), and its thumb follows the scroll (`data-scrolling` for a moment after each scroll,
- * index.css). Read on every scroll, and when the table or its card changes size.
+ * index.css). Read as it is drawn, on every scroll, and when the table or its card changes size, so the fade is there
+ * at rest. The row's number is pinned with the first column: that column sits just after it (`--dash-pin-left`).
  */
 export function markScrolled(wrap: HTMLElement, scrolled = false) {
   const at = Math.abs(wrap.scrollLeft);
@@ -993,6 +994,9 @@ export function markScrolled(wrap: HTMLElement, scrolled = false) {
   };
   mark("scrolled", at > 1);
   mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1);
+  const rank = wrap.querySelector<HTMLElement>(":scope > table > thead th.dash-rank");
+  const left = rank ? `${rank.offsetWidth}px` : "";
+  if (wrap.style.getPropertyValue("--dash-pin-left") !== left) wrap.style.setProperty("--dash-pin-left", left);
   const thumb = wrap.querySelector<HTMLElement>(":scope > .dash-table-bar > .dash-table-thumb");
   if (thumb && wrap.scrollWidth > 0) {
     thumb.style.width = `${(wrap.clientWidth / wrap.scrollWidth) * 100}%`;
@@ -1022,11 +1026,14 @@ function useScrollMarks(at: RefObject<HTMLElement | null>) {
     const wrap = at.current;
     if (!wrap) return;
     markScrolled(wrap);
-    if (typeof ResizeObserver === "undefined") return;
+    // Once more after the first paint and once the fonts are in: the words' widths can change the table's.
+    const frame = requestAnimationFrame(() => markScrolled(wrap));
+    void document.fonts?.ready.then(() => markScrolled(wrap));
+    if (typeof ResizeObserver === "undefined") return () => cancelAnimationFrame(frame);
     const observer = new ResizeObserver(() => markScrolled(wrap));
     observer.observe(wrap);
     if (wrap.firstElementChild) observer.observe(wrap.firstElementChild);
-    return () => observer.disconnect();
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); };
   }, [at]);
 }
 function TableRow({ node, row, index, columns, numbered, opens, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string }) {
@@ -1038,7 +1045,7 @@ function TableRow({ node, row, index, columns, numbered, opens, locale }: { node
   const acts = useShown(node.row ? [node.row] : [], row).length > 0;
   const go = opens !== null && !acts;
   return <tr role="row" className={cn(opens && "is-opens")} onClick={press}>
-    {numbered ? <td role="cell" data-label="#" className="dash-rank">{index + 1}</td> : null}
+    {numbered ? <td role="cell" data-label="#" className="dash-rank dash-pin">{index + 1}</td> : null}
     {columns.map((column, at) => {
       return <td key={column.key} role="cell" data-label={column.label} className={cn(at === 0 && "dash-pin dash-pin-end", column.align === "end" && "dash-num", column.format === "number" && "tabular-nums dash-count-cell", column.tag && "dash-tag-col", column.progress && "dash-progress-col",
         column.avatar && "dash-person-cell") || undefined}>

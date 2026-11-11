@@ -219,10 +219,16 @@ export function readDuration(value: string): { amount: string; unit: DurationUni
   const [amount = "", unit = "minute"] = value.split("|");
   return { amount, unit: (BIG_FIRST as readonly string[]).includes(unit) ? unit as DurationUnit : "minute" };
 }
-/** The amount as a number ("1,5" too); null when it isn't one, or is below 0. */
+/** The most characters an amount is read from: a length of time is a few digits. */
+export const DURATION_CHARS = 16;
+/**
+ * The amount as a number ("1,5" too); null when it isn't one, is below 0, or is longer than DURATION_CHARS. The pattern
+ * runs in a time linear in its length (security re-review b2, item 4).
+ */
 export function durationAmount(amount: string): number | null {
+  if (amount.length > DURATION_CHARS * 4) return null;
   const text = amount.trim().replace(",", ".");
-  if (!text || !/^\d*\.?\d+$/.test(text)) return null;
+  if (!text || text.length > DURATION_CHARS || !/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(text)) return null;
   return Number(text);
 }
 /** What the method gets: whole milliseconds; null when the amount can't be read. */

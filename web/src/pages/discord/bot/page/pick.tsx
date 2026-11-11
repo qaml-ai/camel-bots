@@ -73,6 +73,7 @@ export interface PickWords {
   nothing: string;
   /** The viewer isn't in the server (403 not_in_server), or the list didn't come: an id can be pasted instead. */
   outside: string;
+  /** Empty: there is no list to load here at all, only the paste. */
   down: string;
   /** A search the server runs, before anything is typed. */
   type?: string;
@@ -224,7 +225,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
       const unknown = <span className="dash-pick-gone">{words.unknown ?? entry}</span>;
       if (look === "channel") return <><Hash className="dash-pick-hash" aria-hidden="true" />{unknown}</>;
       if (look === "role") return <>{dot()}{unknown}</>;
-      if (look === "member") return <><Avatar name="?" src={null} size={where === "line" ? 24 : 20} className="dash-pick-face" />{unknown}</>;
+      if (look === "member") return <><Avatar name="?" src={null} size={where === "line" ? 24 : 20} className="dash-pick-face is-unknown" />{unknown}</>;
       return unknown;
     }
     if (look === "member") return <PersonName target={found} size={where === "line" ? 24 : 20} user={where !== "chip"} />;
@@ -333,8 +334,9 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
           ? waiting ? <p className="dash-pick-note" role="status">{words.loading}</p> : note
           : <div className="dash-pick-paste">
             {/* No list (not in that server, or Discord couldn't say): an id can still be pasted, and the server checks it. */}
-            <p className="dash-pick-note">{notInServer ? words.outside : words.down}
-              {!notInServer && onRetry ? <> <button type="button" className="dash-pick-retry dash-focus" onClick={onRetry}>{t("Try again")}</button></> : null}</p>
+            {/* A page that can't ask for lists at all (a public dashboard's) has `down` empty: it only offers the paste. */}
+            {notInServer || words.down ? <p className="dash-pick-note">{notInServer ? words.outside : words.down}
+              {!notInServer && onRetry ? <> <button type="button" className="dash-pick-retry dash-focus" onClick={onRetry}>{t("Try again")}</button></> : null}</p> : null}
             {words.pasteLead ? <p className="dash-pick-note is-lead">{words.pasteLead}</p> : null}
             <div className="dash-pick-paste-row">
               <input ref={paste} type="text" className="dash-input" autoComplete="off" aria-label={words.paste} placeholder={words.paste}

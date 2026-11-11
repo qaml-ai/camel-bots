@@ -133,7 +133,10 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     }
   }, [botId, guild, preview, as, code, version, client]);
 
-  const usePickList = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids), [botId, guild, preview]);
+  const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids), [botId, guild, preview]);
+  // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
+  // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers).
+  const usePickList = code ? undefined : pickSource;
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;

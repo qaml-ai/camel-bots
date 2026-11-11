@@ -80,7 +80,7 @@ export interface Kit3Book {
 export function kit3Book(now = Date.now()): Kit3Book {
   return {
     giveaway: { prize: "Nitro for a year", endsAt: now + 2 * DAY + 5 * HOUR, winners: 3, entries: 1240, goal: 2000, boosters: 18, boostersTotal: 20, ended: false },
-    hosts: [],
+    hosts: [KIT3_PEOPLE[1]!.id, KIT3_PEOPLE[7]!.id],
     levels: [[0, 52, 340, 500, 12_480], [1, 47, 910, 1200, 9_350], [6, 41, 120, 800, 7_210], [2, 38, 600, 650, 6_045], [9, 30, 45, 400, 4_980], [13, 22, 280, 300, 2_500], [17, 9, 12, 150, 640], [24, 3, 88, 100, 75]]
       .map(([index, level, xp, next, coins]) => {
         const who = KIT3_PEOPLE[index!]!;
@@ -95,7 +95,7 @@ export function kit3Data(book: Kit3Book, name: string): unknown {
   const g = book.giveaway;
   switch (name) {
     case "giveaway_now": return {
-      prize: g.prize, entries: g.entries, goal: g.goal, boosters: g.boosters, boosters_total: g.boostersTotal,
+      prize: g.prize, entries: g.entries, goal: g.goal, boosters: g.boosters, boosters_total: g.boostersTotal, hosts: [...book.hosts],
       ends_line: g.ended ? "Ended. The winners were told by DM." : `Ends ${when(g.endsAt)}.`,
       prize_line: `${g.winners} winners, picked when it ends.`,
     };
@@ -183,7 +183,7 @@ export const GIVEAWAYS_TREE: PageTree = {
     ]),
     node("Section", { title: lit("Hosts"), description: lit("Hosts can start and end giveaways.") }, [
       node("Form", { action: lit("giveaway_hosts_save"), submit: lit("Save") }, [
-        field({ name: "hosts", label: "Who hosts", type: "member", multiple: true, max: 5, default: [KIT3_PEOPLE[1]!.id, KIT3_PEOPLE[7]!.id] }),
+        field({ name: "hosts", label: "Who hosts", type: "member", multiple: true, max: 5, default: data(0, "hosts") }),
         field({ name: "draw_day", label: "Next draw", type: "date" }),
         field({ name: "cooldown", label: "Time between giveaways", type: "duration", default: 3 * DAY, min: HOUR }),
         field({ name: "winner_role", label: "Winners get", type: "role" }),

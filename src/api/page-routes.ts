@@ -1,5 +1,5 @@
 import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
-import { pageMentionIds, pageMessagePaths, pagePickerFields, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { offeredFields, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -40,6 +40,8 @@ function refuseLiveAs(scope: Scope) {
 
 /** The most people one call's member fields may name together: each is a Discord lookup (`present`). */
 export const PAGE_PICKED_PEOPLE = 25;
+/** How many of an answer's mentioned people are looked up at once (each a lookup through the bot's host, as `present`'s). */
+export const PAGE_MENTION_LOOKUPS = 8;
 
 /**
  * Per viewer and bot, token bucket: 300/minute, burst 60. Idle entries expire; no per-bot limit. Page reads and calls,
@@ -57,6 +59,16 @@ export class PageGuard {
     const retryAfterMs = Math.ceil((count - tokens) * 200);
     limitHit("page_viewer_calls", bot, user, 300);
     throw Object.assign(new ApiError(429, "page_rate_limited", "Too many updates; try again shortly", undefined, Math.ceil(retryAfterMs / 1000)), { retryAfterMs });
+  }
+  /**
+   * Charge what was already spent (a picker check's Discord request, as it is sent), never refusing it: the budget may
+   * go below nothing (at most a minute's worth), and the viewer's next read or call waits until it is back.
+   */
+  charge(bot: string, user: string, count = 1, now = Date.now()) {
+    const key = JSON.stringify([bot, user]);
+    const before = this.buckets.get(key) ?? { tokens: 60, at: now };
+    const tokens = Math.min(60, before.tokens + Math.max(0, now - before.at) / 200);
+    this.buckets.set(key, { tokens: Math.max(-300, tokens - count), at: now });
   }
 }
 
@@ -163,13 +175,7 @@ export class PageRoutes {
     const me = { id: session.user.id, name: session.user.name };
     const viewer = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
-    const access = {
-      data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
-      methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
-    };
-    const pages = sortPages(build.pages ?? compilePages({}, build.manifest).pages)
-      .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
-    return { build, rights, level, pages, viewer, guild: actor?.guild ?? build.guild };
+    return { build, rights, level, pages: viewerPages(build, level), viewer, guild: actor?.guild ?? build.guild };
   }
 
   async list(session: Session, bot: string, scope: Scope) {
@@ -223,8 +229,11 @@ export class PageRoutes {
     if (!scope.preview) {
       const current = await this.rights(session, bot, loaded.guild.id, op === "method");
       if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      const level = current.rights === "manager" ? "guildAdmin" : current.rights;
+      // What the viewer may see (and so send) follows the rights the call is made with.
+      if (level !== loaded.level) loaded.pages = viewerPages(loaded.build, level);
       loaded.rights = current.rights;
-      loaded.level = current.rights === "manager" ? "guildAdmin" : current.rights;
+      loaded.level = level;
     } else await this.bots.worked(session.user.id, bot);
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
       user: loaded.viewer, rights: loaded.rights,
@@ -238,7 +247,8 @@ export class PageRoutes {
     const member = async (id: string) => (await this.bots.pageMember(event, loaded.build.manifest, id))
       ?? (scope.preview ? people.find(person => person.id === id)?.name ?? null : null);
     if (op === "method") {
-      const fields = pagePickerFields(loaded.build.pages ?? [], name).filter(field => Object.hasOwn(args, field.name));
+      // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
+      const fields = offeredFields(loaded.build.pages ?? [], loaded.pages, name).filter(field => Object.hasOwn(args, field.name));
       if (loaded.rights === "member" && fields.some(serverPicker)) throw new ApiError(403, "page_forbidden", "You no longer have access.");
       const refuse = (problem: string | null, field: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), { field }); };
       for (const field of fields) refuse(pagePickerProblem(field, args[field.name]), field.name);
@@ -254,9 +264,14 @@ export class PageRoutes {
       const targets: PagePickerTargets = scope.preview && fields.some(serverPicker) ? {
         ...await this.bots.previewConfigTargets(session.user.id, bot), members: new Set(people.map(person => person.id)),
       } : {};
+      // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
+      const named = (type: "channel" | "role") => fields.filter(field => field.type === type).flatMap(field => field.multiple ? args[field.name] as string[] : [args[field.name] as string]);
+      // Each Discord request a list's read sends is charged to this viewer (`pickerList` says when one is sent).
+      const spend = () => this.guard.charge(bot, session.user.id);
       for (const field of fields) {
-        if (field.type === "channel") targets.channels ??= await serverList(() => this.bots.configChannels(loaded.guild.id, bot, true));
-        if (field.type === "role") targets.roles ??= await serverList(() => this.bots.configRoles(loaded.guild.id, bot, true));
+        const empty = field.multiple && !(args[field.name] as unknown[]).length;
+        if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(loaded.guild.id, bot, named("channel"), spend));
+        if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(loaded.guild.id, bot, named("role"), spend));
         if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member);
         refuse(pagePickerProblem(field, args[field.name], targets), field.name);
       }
@@ -286,12 +301,14 @@ export class PageRoutes {
     const value = await formatPageUsers(loaded.pages, name, raw, names, member);
     const ids = pageMentionIds(raw, pageMessagePaths(loaded.pages, name));
     const mentions: PageMentions = {};
+    // Every lookup is started (and kept in `names`, within its 100) before any is waited for, PAGE_MENTION_LOOKUPS at a time.
+    const turn = turns(PAGE_MENTION_LOOKUPS);
     for (const id of ids.users) {
-      if (!names.has(id)) {
-        if (names.size >= 100) continue;
-        names.set(id, member(id).then(name => name ? `@${name}` : id).catch(() => id));
-      }
-      const found = await names.get(id)!;
+      if (names.has(id) || names.size >= 100) continue;
+      names.set(id, turn(() => member(id)).then(name => name ? `@${name}` : id).catch(() => id));
+    }
+    for (const id of ids.users) {
+      const found = names.has(id) ? await names.get(id)! : id;
       if (found.startsWith("@")) (mentions.users ??= {})[id] = found.slice(1);
     }
     const preview = scope.preview && (ids.roles.size || ids.channels.size)
@@ -336,7 +353,10 @@ export class PageRoutes {
     return found;
   }
 
-  /** The member search pickers use (GuildAccess.members), charged to the viewer like a page call, before its checks. */
+  /**
+   * The member search pickers use (GuildAccess.members), charged to the viewer like a page call, before its checks. The
+   * same words in the same server are answered from Bots.configMembers' copy for MEMBER_SEARCH_MS.
+   */
   async members(session: Session, guild: string, bot: string, q: string) {
     this.guard.take(bot, session.user.id);
     return this.access.members(session, guild, bot, q);
@@ -363,17 +383,42 @@ export class PageRoutes {
   }
 }
 
+/** The pages a viewer at `level` may see of a build, pruned for it (docs/design/pages.md §3, "Pruning"), in order. */
+function viewerPages(build: { pages?: PageTree[]; manifest: import("../types.ts").BotManifest }, level: "owner" | "guildAdmin" | "member"): PageTree[] {
+  const access = {
+    data: Object.fromEntries(Object.entries(build.manifest.ui?.data ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
+    methods: Object.fromEntries(Object.entries(build.manifest.ui?.methods ?? {}).map(([name, spec]) => [name, spec.access ?? "owner"])),
+  };
+  return sortPages(build.pages ?? compilePages({}, build.manifest).pages)
+    .map(tree => prunePage(tree, level, access)).filter((tree): tree is PageTree => tree !== null);
+}
+
+/** Runs the calls it is given, at most `most` at once, the rest in the order given as each ends. */
+function turns(most: number) {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(call: () => Promise<T>): Promise<T> => {
+    // A call that ends hands its place to the next waiting one, so no newcomer slips in between.
+    if (running < most) running++;
+    else await new Promise<void>(resolve => waiting.push(resolve));
+    try { return await call(); }
+    finally { const next = waiting.shift(); if (next) next(); else running--; }
+  };
+}
+
 /**
- * A picker check's fresh list of the server's channels or roles. Discord saying the bot's app is no longer there is
- * words for the person (a 409 would have the page offer a reload, which changes nothing); another 409 is a failure to
- * check. Anything else passes as it came.
+ * A picker check's list of the server's channels or roles. Discord saying the bot's app is no longer there is words for
+ * the person (a 409 would have the page offer a reload, which changes nothing); another 409, Discord rate limiting or
+ * slow (past the check's short waits: PICKER_WAIT_MS, PICKER_READ_MS), is a failure to check, 503. Anything else (a
+ * Discord error, 502) passes as it came.
  */
 async function serverList<T>(read: () => Promise<T>): Promise<T> {
   try { return await read(); }
   catch (error) {
-    if (!(error instanceof ApiError) || error.status !== 409) throw error;
-    if (error.code === "app_not_installed") throw new ApiError(400, "field_invalid", "The bot isn't in this server any more.");
-    throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly.", undefined, 5);
+    if (!(error instanceof ApiError)) throw error;
+    if (error.status === 409 && error.code === "app_not_installed") throw new ApiError(400, "field_invalid", "The bot isn't in this server any more.");
+    if (error.status === 409 || error.code === "rate_limited" || error.code === "discord_unavailable") throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly.", undefined, 5);
+    throw error;
   }
 }
 
