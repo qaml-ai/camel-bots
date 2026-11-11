@@ -566,9 +566,9 @@ export class Auth {
     await recordAnnouncement(this.config.db, user, announcement, action);
   }
 
-  /** What happened in the signed-in person's paywall. */
-  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }): Promise<void> {
-    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product });
+  /** What happened in the signed-in person's paywall, with the kind of browser. */
+  async paywall(user: string, event: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }, request: Request): Promise<void> {
+    await opsEvent(this.config.db, `paywall_${event.action}`, user, { trigger: event.trigger, product: event.product, ...browserOf(request.headers.get("user-agent")) });
   }
 
   signinFailed(failure: SigninError) {

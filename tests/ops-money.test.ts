@@ -57,7 +57,7 @@ test("with nothing sold, every day is there with zeros; what hasn't been read ye
   assert.equal(summary.paid.margin_usd, null);
   assert.deepEqual(summary.plans, { active: 0, cancelling: 0, new: 0, renewed: 0, ended: 0 });
   assert.deepEqual(summary.made_with, { plan_people: 0, plan_bots: 0, paid_bots: 0 });
-  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [] } });
+  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 0, builder: 0, bots: 0, buttons: 0, bought: 0, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [], by_device: [], by_product: [] } });
   assert.equal(summary.keep_share, KEEP_SHARE);
 });
 
@@ -175,7 +175,7 @@ test("sales, refunds, plans, buyers, the line's bots and the funnel, from our re
   assert.equal(at(1).first_buyers, 0);
   assert.deepEqual(summary.plans, { active: 2, cancelling: 1, new: 2, renewed: 1, ended: 1 });
   assert.deepEqual(summary.made_with, { plan_people: 1, plan_bots: 2, paid_bots: 1 });
-  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 3, builder: 2, bots: 1, buttons: 1, bought: 2, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [] } });
+  assert.deepEqual(summary.funnel, { days: 14, within_days: 7, ran_out: 3, builder: 2, bots: 1, buttons: 1, bought: 2, paywall: { shown: 0, clicked: 0, invited: 0, bought: 0, by_trigger: [], by_device: [], by_product: [] } });
   assert.ok(summary.first_sale_at);
   assert.equal(summary.paid.margin_usd, null, "balances have not been read yet, even with sales");
   assert.equal(summary.ai_bill.usd, 70.5);
@@ -286,29 +286,45 @@ test("invite spend can exceed sales kept: margin uses money, and grants count ea
   assert.equal((await moneyReport(db, team, 1)).summary.paid.invite_credits, 900, "each side counts on its own grant's day");
 });
 
-test("the paywall funnel counts people and trigger events, first shown to purchase within seven days, without team or tests", async () => {
+test("the paywall funnel counts people, trigger events, devices and products within seven days, without team or tests", async () => {
   const buyer = "400000000000000101", late = "400000000000000102", tester = "400000000000000103", old = "400000000000000104";
   await pack("paywall-buyer", buyer, "pack500", 6);
   await pack("paywall-late", late, "pack500", 1);
   await pack("paywall-test", tester, "pack500", 1, { test: true });
   await pack("paywall-old", old, "pack500", 1);
-  for (const [owner, kind, trigger, back] of [
-    [buyer, "shown", "out", 12], [buyer, "shown", "out", 11], [buyer, "buy", "out", 7], [buyer, "buy", "menu", 7],
-    [late, "shown", "out", 13], [late, "shown", "menu", 2], [late, "buy", "low", 2], [late, "invite", "gift", 2], [late, "invite", "gift", 2],
-    [tester, "shown", "out", 2], [old, "shown", "out", 15],
-    [TEAM, "shown", "out", 2], [TEAM, "buy", "menu", 2], [TEAM, "invite", "gift", 2],
+  for (const [owner, kind, trigger, back, device, product] of [
+    [buyer, "shown", "out", 12, "phone"], [buyer, "shown", "out", 11, "phone"],
+    [buyer, "buy", "out", 7, "phone", "pack500"], [buyer, "buy", "out", 1, "phone", "pack500"], [buyer, "buy", "menu", 7, "phone", "pack1000"],
+    [late, "shown", "out", 13, "desktop"], [late, "shown", "menu", 2, "desktop"], [late, "buy", "low", 2, "desktop", "pack500"],
+    [late, "invite", "gift", 2, "desktop"], [late, "invite", "gift", 2, "desktop"],
+    [tester, "shown", "out", 2, "phone"], [tester, "buy", "out", 2, "phone", "pack500"],
+    [old, "shown", "out", 15, "tablet"], [old, "shown", "out", 2], [old, "buy", "menu", 2],
+    [TEAM, "shown", "out", 2, "tablet"], [TEAM, "buy", "menu", 2, "tablet", "pack2500"], [TEAM, "invite", "gift", 2, "tablet"],
     ["pw_paywall", "shown", "out", 2], [null, "shown", "out", 2],
   ] as const) {
-    await db.query(`insert into ops_events (kind, subject, detail, at) values ($1, $2, $3, ${ago(back)})`, [`paywall_${kind}`, owner, JSON.stringify({ trigger })]);
+    await db.query(`insert into ops_events (kind, subject, detail, at) values ($1, $2, $3, ${ago(back)})`, [`paywall_${kind}`, owner, JSON.stringify({ trigger, device, product })]);
   }
   const { summary } = await moneyReport(db, team, 1);
+  // Buyer and old bought after being shown; late bought too late for its first shown, but after its desktop click.
+  // Buyer's repeated phone click still counts once and keeps its first click's time. Tester has only a test purchase.
   assert.deepEqual(summary.funnel.paywall, {
-    shown: 3, clicked: 2, invited: 1, bought: 1,
+    shown: 4, clicked: 4, invited: 1, bought: 2,
     by_trigger: [
       { trigger: "gift", shown: 0, buy: 0, invite: 2 },
       { trigger: "low", shown: 0, buy: 1, invite: 0 },
-      { trigger: "menu", shown: 1, buy: 1, invite: 0 },
-      { trigger: "out", shown: 4, buy: 1, invite: 0 },
+      { trigger: "menu", shown: 1, buy: 2, invite: 0 },
+      { trigger: "out", shown: 5, buy: 3, invite: 0 },
+    ],
+    by_device: [
+      { device: null, shown: 1, clicked: 1, bought: 1 },
+      { device: "desktop", shown: 1, clicked: 1, bought: 1 },
+      { device: "phone", shown: 2, clicked: 2, bought: 1 },
+    ],
+    // Old's click names no product; buyer clicked pack1000 but bought pack500. Only buyer and late bought pack500.
+    by_product: [
+      { product: null, clicked: 1, bought: 0 },
+      { product: "pack1000", clicked: 1, bought: 0 },
+      { product: "pack500", clicked: 3, bought: 2 },
     ],
   });
 });
