@@ -1,4 +1,4 @@
-import { isPageNode, resolveValue, type PageNode } from "@shared/pages";
+import { isPageNode, resolveValue, type PageNode, type PageProp } from "@shared/pages";
 import { isSomething } from "./format";
 import { dataIndexOf, useFetchRow, usePageHost } from "./host";
 
@@ -8,14 +8,34 @@ import { dataIndexOf, useFetchRow, usePageHost } from "./host";
  * so a block that may not be there never flashes. A Section whose every part is hidden is hidden too (with a title or
  * without), so no heading stands over nothing and nothing leaves a gap. `when` is for looks, never a permission: the
  * method checks again.
+ *
+ * `unless` (kit 3, what `when={!value}` compiles to) is the other way round: the part hides while its value is
+ * something. While that value loads or fails the part is hidden too, as with `when`. A part has one or the other.
  */
 
 const kids = (node: PageNode) => (node.c ?? []).filter(isPageNode);
 
-/** The data the `when`s of these parts read, and of the parts of the Sections among them, at any depth. */
+/** The props that show or hide a part. They are read before the part is, so they are never its own data. */
+export const isCondition = (name: string) => name === "when" || name === "unless";
+
+/** A part's `when` or `unless`, and which it is. */
+export function conditionOf(node: PageNode): { prop: PageProp; unless: boolean } | null {
+  const when = node.p?.when, unless = node.p?.unless;
+  if (when !== undefined) return { prop: when, unless: false };
+  if (unless !== undefined) return { prop: unless, unless: true };
+  return null;
+}
+
+/** Whether a part says when it shows (`when` or `unless`), so it may not show. */
+export const isConditional = (node: PageNode) => conditionOf(node) !== null;
+
+/** Whether a resolved `when` (or `unless`) value shows its part. */
+export const conditionShows = (unless: boolean, value: unknown) => isSomething(value) !== unless;
+
+/** The data the `when`s and `unless`es of these parts read, and of the parts of the Sections among them, at any depth. */
 function whenIndexes(nodes: readonly PageNode[], into = new Set<number>()): Set<number> {
   for (const node of nodes) {
-    const index = dataIndexOf(node.p?.when);
+    const index = dataIndexOf(conditionOf(node)?.prop);
     if (index !== undefined) into.add(index);
     if (node.t === "Section") whenIndexes(kids(node), into);
   }
@@ -24,11 +44,11 @@ function whenIndexes(nodes: readonly PageNode[], into = new Set<number>()): Set<
 
 /** Whether a part is hidden, given the data its `when`s read (absent: not in yet, or failed). */
 export function isHidden(node: PageNode, at: { data: readonly unknown[]; ready: ReadonlySet<number>; config: Readonly<Record<string, unknown>>; row?: unknown }): boolean {
-  const when = node.p?.when;
-  if (when && !("args" in when)) {
-    const index = dataIndexOf(when);
+  const condition = conditionOf(node);
+  if (condition && !("args" in condition.prop)) {
+    const index = dataIndexOf(condition.prop);
     if (index !== undefined && !at.ready.has(index)) return true;
-    if (!isSomething(resolveValue(when, { data: at.data, config: at.config, row: at.row }))) return true;
+    if (!conditionShows(condition.unless, resolveValue(condition.prop, { data: at.data, config: at.config, row: at.row }))) return true;
   }
   if (node.t === "Section") {
     const parts = kids(node);

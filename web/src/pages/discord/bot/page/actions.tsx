@@ -303,7 +303,7 @@ export function fieldsOf(node: PageNode, at: PageResolver): FieldSpec[] {
     if (!isPageNode(child) || child.t !== "Field") continue;
     const p = resolveProps(child, at);
     if (typeof p.name !== "string") continue;
-    if (child.p?.when !== undefined && !isSomething(p.when)) continue;
+    if ((child.p?.when !== undefined && !isSomething(p.when)) || (child.p?.unless !== undefined && isSomething(p.unless))) continue;
     const type = p.type === "number" || p.type === "boolean" || p.type === "select" ? p.type : "text";
     const choices = Array.isArray(p.choices) ? p.choices.flatMap((choice: unknown) => choice && typeof choice === "object" && "value" in choice ? [{ label: plain((choice as { label?: unknown }).label ?? (choice as { value: unknown }).value), value: (choice as { value: unknown }).value }] : []) : [];
     const given = p.default;
@@ -525,7 +525,8 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   };
   // The title: its words and values, each value in a box of its own direction, once its data is in. Else the label.
   const title = titled && partState(titled, states) === "ready" ? textParts(titled.c, here, undefined, locale) : label;
-  const shows = (kid: PageNode) => kid.p?.when === undefined || "args" in kid.p.when || isSomething(resolveValue(kid.p.when, here));
+  const shows = (kid: PageNode) => (kid.p?.when === undefined || "args" in kid.p.when || isSomething(resolveValue(kid.p.when, here)))
+    && (kid.p?.unless === undefined || "args" in kid.p.unless || !isSomething(resolveValue(kid.p.unless, here)));
   const body = <>
     {texts.filter(shows).map((kid, index) => {
       const state = partState(kid, states);

@@ -3,6 +3,7 @@ import { ApiError } from "../types";
 import type { BotPageSummary, BotPageView, PageCallRequest, PageCallResponse, PageDataRequest, PageDataResult, PageScope } from "../pages";
 import { isKit2Data, isKit2Method, KIT2_ACCESS, kit2Book, kit2Call, kit2Data, type Kit2Book } from "./pages-kit2";
 import { KIT2_TREES, MODERATION_TREE } from "./pages-kit2-trees";
+import { isKit3Data, isKit3Method, KIT3_ACCESS, kit3Data, KIT3_TREES } from "./pages-kit3";
 import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
 
 /**
@@ -19,8 +20,8 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", followups_strikes: "guildAdmin", ...KIT2_ACCESS.data, ...KIT3_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", followup_strike: "guildAdmin", followup_ban: "guildAdmin", followup_clear: "guildAdmin", ...KIT2_ACCESS.methods, ...KIT3_ACCESS.methods },
 } as const;
 
 /**
@@ -29,14 +30,15 @@ const ITEM_ACCESS = {
  * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). Kept for the tab, so moving around the app
  * keeps them.
  */
-function kitPages(): "kit2" | "fixtures" | null {
+function kitPages(): "kit2" | "fixtures" | "kit3" | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
+  // Kit 3's pages (pages-kit3.ts): `?mockPages=kit3`.
+  const known = (mode: string | null) => (mode === "kit2" || mode === "fixtures" || mode === "kit3" ? mode : null);
   try {
     if (asked) globalThis.sessionStorage?.setItem("mockPages", asked);
-    const kept = asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null;
-    return kept === "kit2" || kept === "fixtures" ? kept : null;
+    return known(asked ?? globalThis.sessionStorage?.getItem("mockPages") ?? null);
   } catch {
-    return asked === "kit2" || asked === "fixtures" ? asked : null;
+    return known(asked);
   }
 }
 
@@ -144,7 +146,7 @@ const FOLLOW_UPS: PageTree = {
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
-  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : [];
+  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : kit === "kit3" ? [...KIT3_TREES] : [];
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -270,7 +272,12 @@ export const mockPages = {
     const book = bookOf(request.preview);
     return request.fetches.map((fetch): PageDataResult => {
       try {
-        if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        if (viewer === "member" && !["top", "week"].includes(fetch.name) && !isKit2Data(fetch.name) && !isKit3Data(fetch.name)) throw new ApiError(403, "forbidden", "You no longer have access");
+        // Kit 3: an answer with messages names the ids in them (`mentions`), as the server's does.
+        if (isKit3Data(fetch.name) && !failing(fetch.name)) {
+          const { value, mentions } = kit3Data(fetch.name, viewer);
+          return { ok: true, value, ...(mentions ? { mentions } : {}) };
+        }
         return { ok: true, value: structuredClone(dataOf(book, fetch.name, fetch.args, viewer)) };
       } catch (error) {
         const e = error instanceof ApiError ? error : new ApiError(500, "handler_error", String(error));
@@ -287,13 +294,14 @@ export const mockPages = {
     countPageCall();
     checkDraft(request.preview);
     checkVersion(request, request.version);
-    if (viewer === "member" && !isKit2Method(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
+    if (viewer === "member" && !isKit2Method(request.method) && !isKit3Method(request.method)) throw new ApiError(403, "forbidden", "You no longer have access");
     const book = bookOf(request.preview);
     const done = book.calls.get(request.id);
     if (done) return done;
     let result: unknown;
     // A kit 2 method that says no throws its words (400 refused) and keeps no answer: nothing changed.
     if (isKit2Method(request.method)) result = kit2Call(book.kit2, request.method, request.args, viewer);
+    else if (isKit3Method(request.method)) result = { ok: true };
     else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "resetWeek") {
       book.scores = [];
       result = { ok: true };

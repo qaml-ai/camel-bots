@@ -49,7 +49,7 @@ const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode
 export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
 
 /** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
-const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined);
+const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined || part.p?.unless !== undefined);
 
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
@@ -223,7 +223,7 @@ function Picture({ person, row }: { person: PageNode; row?: unknown }) {
 }
 
 /** The chevron that ends a row that opens a window and shows no Button. */
-const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
+export const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
 
 /**
  * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons

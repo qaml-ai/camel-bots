@@ -1,22 +1,35 @@
 import { useEffect, useRef, useState } from "react";
 import { PAGE_LIMITS, resolvePath, type PageFormat } from "@shared/pages";
+import { cn } from "@/lib/utils";
 import { formatPageValue, keyPath, plain } from "./format";
 
 /**
  * A Chart (docs/design/pages.md §1): a line or bar SVG drawn here, so there is no chart dependency. Colours are the
  * theme's tokens, so dark mode comes with them; it measures its own box and draws at that width, so it fits a phone
- * and the preview window alike.
+ * and the preview window alike. Kit 3: `stacked` bars (each bar the sum of its series, the first at the foot), and x
+ * labels that stay readable: dates written short in the viewer's language, a name too long for its bar cut with "…"
+ * (whole in its tip), and labels thinned evenly, first and last kept, only when even a cut one has no room.
  */
 
 const SERIES_COLORS = ["var(--brand)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)"] as const;
 /** At most this many points are drawn (docs/design/pages.md §1). */
 export const CHART_POINTS = 500;
-/** The least room for the numbers at the left, the height of the plot, the room for the labels under it. */
-const GUTTER = 36, PLOT = 144, BELOW = 24;
+/**
+ * The least room for the numbers at the left, the height of the plot (taller from 560px of width, so a full-size chart
+ * is about 240px), the room for the labels under it.
+ */
+const GUTTER = 36, PLOT = 144, TALL = 216, BELOW = 24;
+/** A chart's whole height at a width: what its loading shape and its empty state take too (index.css). */
+export const chartHeight = (width: number) => (width >= 560 ? TALL : PLOT) + BELOW;
+/** A line of more points than this draws no dot on each one: a dot shows where it is pointed at. */
+const DOTS = 30;
 /** About what one character of a chart's 12px numbers and names takes. */
 const CHAR = 7;
 /** The space kept clear at each side of the plot, and the three even steps up the side. */
 const INSET = 4, STEPS = 3;
+/** The fewest letters a cut name keeps before its "…"; with less room than that, labels are thinned instead. */
+const LEAST_CUT = 3;
+const DAY = 86_400_000;
 
 /**
  * One step up the side of a chart, so three of them reach past the largest value: 1, 2, 3, 4 or 5 times a power of
@@ -30,6 +43,71 @@ export function axisStep(max: number, whole = false): number {
   return whole ? Math.max(1, step) : step;
 }
 
+/** A chart's number: in the chart's format, or with the viewer's digit groups ("60,000") when it has none. */
+export function chartNumber(value: number, format: PageFormat | undefined, locale: string): string {
+  return format ? formatPageValue(value, format, locale) : new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+}
+
+/** About how wide some 12px words are: CJK characters take nearly twice a Latin letter. */
+export const textWidth = (text: string) => [...text].reduce((sum, char) => sum + ((char.codePointAt(0) ?? 0) >= 0x2e80 ? 12 : CHAR), 0);
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/**
+ * The x values' words: when every one is an ISO date or every one is epoch ms, short dates in the viewer's language
+ * ("Nov 12", "3:00 PM" within two days, "Nov 2025" for months, with the year when they cross one); each one's whole
+ * date for its tip. Anything else as written.
+ */
+export function xLabels(values: readonly unknown[], locale: string): { short: string[]; full: string[] } {
+  const iso = values.length > 0 && values.every(value => typeof value === "string" && ISO.test(value) && !Number.isNaN(Date.parse(value)));
+  const epoch = !iso && values.length > 0 && values.every(value => typeof value === "number" && value > 1e11 && value < 8.64e15);
+  if (!iso && !epoch) {
+    const words = values.map(value => (value === undefined || value === null ? "" : plain(value)));
+    return { short: words, full: words };
+  }
+  // A date with no time is that day where the viewer is, not midnight in London.
+  const dates = values.map(value => (typeof value === "string" && DATE_ONLY.test(value) ? new Date(`${value}T00:00:00`) : new Date(value as string | number)));
+  const times = dates.map(date => date.getTime());
+  const span = Math.max(...times) - Math.min(...times);
+  const midnights = dates.every(date => date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0);
+  const months = midnights && dates.length > 1 && dates.every(date => date.getDate() === 1) && span >= 55 * DAY;
+  const years = new Set(dates.map(date => date.getFullYear())).size > 1;
+  const clock = !midnights && span < 2 * DAY;
+  const short: Intl.DateTimeFormatOptions = clock ? { hour: "numeric", minute: "2-digit" }
+    : months ? { month: "short", ...(years ? { year: "numeric" } : {}) }
+      : { month: "short", day: "numeric", ...(years ? { year: "2-digit" } : {}) };
+  const full: Intl.DateTimeFormatOptions = midnights ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
+  const say = (options: Intl.DateTimeFormatOptions) => {
+    const format = new Intl.DateTimeFormat(locale, options);
+    return dates.map(date => format.format(date));
+  };
+  return { short: say(short), full: say(full) };
+}
+
+/**
+ * Which of `n` labels to write, `room` px apart, each needing `width` px: all when they fit, else evenly spaced from
+ * the first to the last, never two closer than one label's width.
+ */
+export function thinned(n: number, room: number, width: number): number[] {
+  if (n <= 0) return [];
+  const every = room > 0 ? Math.max(1, Math.ceil(width / room)) : n;
+  if (every === 1 || n === 1) return Array.from({ length: n }, (_, i) => i);
+  const count = Math.max(2, Math.floor((n - 1) / every) + 1);
+  return [...new Set(Array.from({ length: count }, (_, i) => Math.round((i * (n - 1)) / (count - 1))))];
+}
+
+/** Words cut to `width` px with "…"; as they are when they fit. */
+export function cutTo(text: string, width: number): string {
+  if (textWidth(text) <= width) return text;
+  let out = "";
+  for (const char of text) {
+    if (textWidth(`${out}${char}…`) > width) break;
+    out += char;
+  }
+  return `${out.trimEnd()}…`;
+}
+
 /** The numbers of a series, 0 where a row has none. */
 function seriesValues(rows: readonly unknown[], key: string): number[] {
   const path = keyPath(key);
@@ -40,17 +118,17 @@ function seriesValues(rows: readonly unknown[], key: string): number[] {
   });
 }
 
-function useWidth(): [React.RefObject<HTMLDivElement | null>, number] {
+export function useWidth(fallback = 560): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(560);
+  const [width, setWidth] = useState(fallback);
   useEffect(() => {
     const element = ref.current;
     if (!element || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(([entry]) => { if (entry && entry.contentRect.width > 0) setWidth(Math.floor(entry.contentRect.width)); });
     observer.observe(element);
-    setWidth(Math.max(1, Math.floor(element.getBoundingClientRect().width)) || 560);
+    setWidth(Math.max(1, Math.floor(element.getBoundingClientRect().width)) || fallback);
     return () => observer.disconnect();
-  }, []);
+  }, [fallback]);
   return [ref, width];
 }
 
@@ -59,40 +137,62 @@ function barPath(x: number, y: number, width: number, bottom: number): string {
   const r = Math.max(0, Math.min(3, width / 2, bottom - y));
   return `M${x},${bottom}V${y + r}Q${x},${y} ${x + r},${y}H${x + width - r}Q${x + width},${y} ${x + width},${y + r}V${bottom}Z`;
 }
+/** A square block: a stacked bar's part under its top one. */
+const blockPath = (x: number, y: number, width: number, bottom: number) => `M${x},${bottom}V${y}H${x + width}V${bottom}Z`;
 
-export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel }: {
+export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel, stacked = false, totalLabel = "Total", nameOf = (key: string) => key }: {
   rows: readonly unknown[]; kind: "line" | "bar"; x: string; y: string | readonly string[]; label?: string; format?: PageFormat; locale: string; fallbackLabel: string;
+  /** Kit 3: one bar a row, its series on top of each other. Only for bars of two series or more. */
+  stacked?: boolean;
+  /** The word for a stacked bar's sum in its tip. */
+  totalLabel?: string;
+  /** Kit 3: the words for a series (the Chart's `names`), else its field's name. */
+  nameOf?: (key: string) => string;
 }) {
   const [ref, width] = useWidth();
   const keys = (Array.isArray(y) ? y : [y]).filter((key): key is string => typeof key === "string").slice(0, PAGE_LIMITS.series);
+  const stack = stacked && kind === "bar" && keys.length > 1;
   const points = rows.slice(0, CHART_POINTS);
   const series = keys.map(key => seriesValues(points, key));
-  const all = series.flat();
-  const step = axisStep(Math.max(0, ...all), all.every(Number.isInteger));
+  const sums = stack ? points.map((_, i) => series.reduce((sum, values) => sum + Math.max(0, values[i]!), 0)) : [];
+  const all = stack ? sums : series.flat();
+  const step = axisStep(Math.max(0, ...all), series.flat().every(Number.isInteger));
   const top = step * STEPS;
   const w = Math.max(width, 160);
-  const show = (value: number) => formatPageValue(value, format, locale);
+  const plotH = chartHeight(w) - BELOW;
+  const show = (value: number) => chartNumber(value, format, locale);
   // The numbers up the side get the room their longest one needs, so "1,200" never runs out of the card's padding.
   const ticks = Array.from({ length: STEPS + 1 }, (_, k) => show(step * k));
-  const gutter = Math.max(GUTTER, Math.max(...ticks.map(text => text.length)) * CHAR + 14);
+  const gutter = Math.max(GUTTER, Math.max(...ticks.map(textWidth)) + 14);
   const left = gutter + INSET, plotW = Math.max(1, w - gutter - INSET * 2);
   const n = points.length;
   const slot = plotW / Math.max(n, 1);
   const xAt = (i: number) => left + (kind === "bar" ? (i + 0.5) * slot : n === 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const yAt = (v: number) => PLOT - (Math.max(0, Math.min(v, top)) / top) * PLOT;
-  const labels = points.map(row => plain(resolvePath(row, keyPath(x))));
-  // The labels along the bottom that fit side by side, always the first.
-  const longest = Math.max(1, ...labels.map(text => text.length));
-  const every = Math.max(1, Math.ceil((longest * CHAR + 8) / (kind === "bar" ? slot : plotW / Math.max(1, n - 1))));
-  const barSlot = (slot * 0.58) / Math.max(keys.length, 1);
+  const yAt = (v: number) => plotH - (Math.max(0, Math.min(v, top)) / top) * plotH;
+  const { short, full } = xLabels(points.map(row => resolvePath(row, keyPath(x))), locale);
+  const isDates = short !== full;
+  // The labels along the bottom. A bar's name gets its bar's room, cut with "…" when it is longer; dates and a line's
+  // points are thinned evenly instead, first and last kept, so no two labels ever touch.
+  const widest = Math.max(1, ...short.map(textWidth));
+  const room = kind === "bar" ? slot : plotW / Math.max(1, n - 1);
+  const space = kind === "bar" ? 8 : 12;
+  const cut = kind === "bar" && !isDates && widest + space > slot && slot - space >= textWidth("M".repeat(LEAST_CUT)) + CHAR;
+  const shown = new Set(cut ? short.map((_, i) => i) : thinned(n, room, widest + space));
+  const words = (i: number) => (cut ? cutTo(short[i]!, slot - 8) : short[i]!);
+  /** A label's middle, kept inside the chart's box. */
+  const labelX = (i: number) => {
+    const half = textWidth(words(i)) / 2;
+    return Math.min(Math.max(xAt(i), half), w - half);
+  };
+  const barSlot = stack ? slot * 0.58 : (slot * 0.58) / Math.max(keys.length, 1);
   const barW = Math.max(1, Math.min(40, barSlot));
   const name = label || fallbackLabel;
   // With one bar a slot and room over each bar for its number, a touch screen shows the numbers (nothing there can
   // point at a bar). index.css turns them on where there is no pointer.
-  const roomy = kind === "bar" && keys.length === 1 && slot >= Math.max(32, Math.max(0, ...all.map(value => show(value).length)) * CHAR + 6);
+  const roomy = kind === "bar" && (keys.length === 1 || stack) && slot >= Math.max(32, Math.max(0, ...all.map(value => textWidth(show(value)))) + 6);
   return <div className="dash-chart">
     <div ref={ref}>
-      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={PLOT + BELOW} viewBox={`0 0 ${w} ${PLOT + BELOW}`}>
+      <svg role="img" aria-label={name} className={roomy ? "is-roomy" : undefined} width={w} height={plotH + BELOW} viewBox={`0 0 ${w} ${plotH + BELOW}`}>
         {Array.from({ length: STEPS + 1 }, (_, k) => {
           const tick = step * k;
           return <g key={k}>
@@ -100,26 +200,53 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
             <text className="dash-chart-tick" x={gutter - 10} y={yAt(tick)} textAnchor="end" dominantBaseline="central">{ticks[k]}</text>
           </g>;
         })}
-        {labels.map((text, i) => i % every === 0 ? <text key={i} className="dash-chart-tick" x={xAt(i)} y={PLOT + 20} textAnchor="middle">{text}</text> : null)}
-        {kind === "bar"
-          ? series.map((values, s) => values.map((value, i) => {
-            const barX = xAt(i) - (barW * keys.length) / 2 + s * barW;
-            // Pointing anywhere in a bar's column shows its value, as on the boards. Side by side, only its own strip.
-            const reach = keys.length === 1 ? slot / 2 : barW / 2, mid = barX + barW / 2;
-            return <g key={`${s}-${i}`} className="dash-chart-bar">
-              <path d={`M${mid - reach},0H${mid + reach}V${PLOT}H${mid - reach}Z`} fill="transparent" />
-              <path data-series={s} d={barPath(barX, yAt(value), barW, PLOT)} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${show(value)}`}</title></path>
-              <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true">{show(value)}</text>
+        {short.map((_, i) => shown.has(i) ? <text key={i} className="dash-chart-tick" x={labelX(i)} y={plotH + 20} textAnchor="middle">
+          {words(i)}{words(i) !== full[i] ? <title>{full[i]}</title> : null}
+        </text> : null)}
+        {stack
+          ? points.map((_, i) => {
+            const barX = xAt(i) - barW / 2;
+            const last = series.reduce((found, values, s) => (values[i]! > 0 ? s : found), -1);
+            let below = 0;
+            const tip = [full[i], ...keys.map((key, s) => `${nameOf(key)}: ${show(series[s]![i]!)}`), `${totalLabel}: ${show(sums[i]!)}`].join("\n");
+            return <g key={i} className="dash-chart-bar">
+              <path d={`M${xAt(i) - slot / 2},0H${xAt(i) + slot / 2}V${plotH}H${xAt(i) - slot / 2}Z`} fill="transparent"><title>{tip}</title></path>
+              {series.map((values, s) => {
+                const value = Math.max(0, values[i]!);
+                if (!value) return null;
+                // Each part above another stands 1px clear of it, so the parts read apart.
+                const foot = yAt(below) - (below > 0 ? 1 : 0), head = yAt(below + value);
+                below += value;
+                if (foot - head < 0.5) return null;
+                return <path key={s} data-series={s} d={s === last ? barPath(barX, head, barW, foot) : blockPath(barX, head, barW, foot)} fill={SERIES_COLORS[s]}><title>{tip}</title></path>;
+              })}
+              <text className="dash-chart-value" x={barX + barW / 2} y={yAt(sums[i]!) - 6} textAnchor="middle" aria-hidden="true">{show(sums[i]!)}</text>
             </g>;
-          }))
-          : series.map((values, s) => <g key={s} data-series={s}>
-            <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={values.map((value, i) => `${xAt(i)},${yAt(value)}`).join(" ")} />
-            {values.map((value, i) => <circle key={i} cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]}><title>{`${labels[i]}: ${show(value)}`}</title></circle>)}
-          </g>)}
+          })
+          : kind === "bar"
+            ? series.map((values, s) => values.map((value, i) => {
+              const barX = xAt(i) - (barW * keys.length) / 2 + s * barW;
+              // Pointing anywhere in a bar's column shows its value, as on the boards. Side by side, only its own strip.
+              const reach = keys.length === 1 ? slot / 2 : barW / 2, mid = barX + barW / 2;
+              return <g key={`${s}-${i}`} className="dash-chart-bar">
+                <path d={`M${mid - reach},0H${mid + reach}V${plotH}H${mid - reach}Z`} fill="transparent" />
+                <path data-series={s} d={barPath(barX, yAt(value), barW, plotH)} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></path>
+                <text className="dash-chart-value" x={barX + barW / 2} y={yAt(value) - 6} textAnchor="middle" aria-hidden="true">{show(value)}</text>
+              </g>;
+            }))
+            : series.map((values, s) => {
+              const line = values.map((value, i) => `${xAt(i)},${yAt(value)}`).join(" ");
+              return <g key={s} data-series={s} className={cn(n > DOTS && "is-dense")}>
+                {/* One line alone gets a soft fill under it. */}
+                {keys.length === 1 && n > 1 ? <polygon className="dash-chart-area" points={`${xAt(0)},${plotH} ${line} ${xAt(n - 1)},${plotH}`} fill={SERIES_COLORS[s]} /> : null}
+                <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={line} />
+                {values.map((value, i) => <circle key={i} className="dash-chart-dot" cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></circle>)}
+              </g>;
+            })}
       </svg>
     </div>
     {keys.length > 1 ? <ul className="dash-chart-legend" style={{ marginLeft: gutter }}>
-      {keys.map((key, s) => <li key={`${s}-${key}`}><span aria-hidden="true" className="dash-chart-key" style={{ background: SERIES_COLORS[s] }} />{key}</li>)}
+      {keys.map((key, s) => <li key={`${s}-${key}`}><span aria-hidden="true" className="dash-chart-key" style={{ background: SERIES_COLORS[s] }} />{nameOf(key)}</li>)}
     </ul> : null}
   </div>;
 }

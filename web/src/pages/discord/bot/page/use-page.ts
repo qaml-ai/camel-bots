@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PageTree } from "@shared/pages";
 import { api } from "@/api";
 import { keys } from "@/api/queries";
-import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageScope } from "@/api/pages";
+import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageMentions, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
 import { fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost } from "./host";
 
@@ -13,12 +13,21 @@ class PageFailure extends Error {
 }
 const errorOf = (error: unknown): PageError => (error instanceof PageFailure ? error.error : pageErrorOf(error));
 
-/** One of a page's fetches, asked alone: its value, or what the server answered instead, thrown (as the query's error). */
-export async function fetchPageData(botId: string, request: PageDataRequest): Promise<unknown> {
+/**
+ * One of a page's fetches, asked alone: its value and (kit 3) the names the server sent for the ids in it, or what the
+ * server answered instead, thrown (as the query's error).
+ */
+export async function fetchPageAnswer(botId: string, request: PageDataRequest): Promise<PageAnswer> {
   const [result] = await api.botPageData(botId, request);
   if (!result) throw new PageFailure({ status: 500, code: "no_result", message: "" });
   if (!result.ok) throw new PageFailure(result.error);
-  return result.value;
+  return result.mentions ? { value: result.value, mentions: result.mentions } : { value: result.value };
+}
+/** A fetch's answer as the page keeps it. */
+export interface PageAnswer { value: unknown; mentions?: PageMentions }
+/** One of a page's fetches, asked alone: its value (fetchPageAnswer without the names). */
+export async function fetchPageData(botId: string, request: PageDataRequest): Promise<unknown> {
+  return (await fetchPageAnswer(botId, request)).value;
 }
 /** "Too many updates": a data query tries once more by itself, and only then (use-page.test.ts). */
 export const pageDataRetry = (count: number, error: unknown) => count < 1 && errorOf(error).status === 429;
@@ -49,6 +58,8 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   isOwner: boolean; renderSettings: (fields?: readonly string[]) => ReactNode; reload?: () => void; reportMissing?: (message: string) => void;
   /** The bot's name (`PageHost.botName`). */
   botName: string;
+  /** The bot's picture (`PageHost.botFace`), for a Message drawn as the bot sent it. */
+  botFace?: PageHost["botFace"];
 }): PageHost {
   const { t, locale } = useI18n();
   const client = useQueryClient();
@@ -57,6 +68,9 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
   const as = viewedAs(scope.as);
   const { isOwner, renderSettings, reload, reportMissing, botName } = extra;
+  // Kept by its parts, so a new object from the caller each render does not make a new host.
+  const { picture, emoji, color } = extra.botFace ?? {};
+  const botFace = useMemo(() => (picture || emoji ? { picture, emoji, color } : undefined), [picture, emoji, color]);
   // The lists' searches, filters and pages: this page's, until its version changes (its surface is keyed by it).
   const lists = useMemo(listStore, []);
 
@@ -68,7 +82,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
         queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
-        queryFn: () => fetchPageData(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args: args ?? {} }] }),
+        queryFn: () => fetchPageAnswer(botId, { guild, preview, ...(as ? { as } : {}), version, fetches: [{ name, args: args ?? {} }] }),
         // A row field the fetch needs is missing: it is not sent, and what reads it shows "—".
         enabled: args !== null,
         // "Too many updates": wait as long as the server says, then try once more by itself.
@@ -81,16 +95,20 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     // A list's last answer, kept here: a new search, filter or page is a new query (useQueries gives it an observer of
     // its own, with nothing kept), and until it answers the rows on screen stay, marked stale.
-    const kept = useRef(new Map<number, unknown>());
+    const kept = useRef(new Map<number, PageAnswer | undefined>());
     const states = new Map<number, DataState>();
+    /** An answer as a state: its value, and the names in it when the server sent any. */
+    const readyOf = (answer: PageAnswer | undefined, stale: boolean): DataState => ({
+      status: "ready", value: answer?.value, ...(stale ? { stale: true } : {}), ...(answer?.mentions ? { mentions: answer.mentions } : {}),
+    });
     results.forEach((result, i) => {
       const { index, args } = fetches[i]!;
       const answered = result.data !== undefined || result.isSuccess;
       if (options.keep && answered) kept.current.set(index, result.data);
       states.set(index, args === null ? { status: "ready", value: undefined }
-        : answered ? { status: "ready", value: result.data, ...(options.keep && result.isFetching ? { stale: true } : {}) }
+        : answered ? readyOf(result.data, Boolean(options.keep && result.isFetching))
           : result.isError ? { status: "error", error: errorOf(result.error) }
-            : options.keep && kept.current.has(index) ? { status: "ready", value: kept.current.get(index), stale: true } : { status: "loading" });
+            : options.keep && kept.current.has(index) ? readyOf(kept.current.get(index), true) : { status: "loading" });
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
@@ -112,6 +130,6 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
-  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing }),
-    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing]);
+  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing }),
+    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing]);
 }
