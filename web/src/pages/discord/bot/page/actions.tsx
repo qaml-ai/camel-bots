@@ -63,14 +63,14 @@ function toastProblem(problem: Problem | null) {
 /**
  * How a press of a button with no window ends: nothing when it worked; the bot's no in a note by the button
  * (`note`); a failure, ours, as a toast. A no whose button has gone meanwhile (`here` false: its row left the list,
- * its window or tab closed) is the one toast the bot gets, titled with its name, so its words never read as the app's
- * own (spec 9.2).
+ * its window or tab closed) is the one toast the bot gets, titled "{bot} says" with the bot's words under it, so they
+ * never read as the app's own (spec 9.2), not even from a bot named like us (security round two, item 3).
  */
 export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void) {
   if (!result || result.outcome === "ok") return;
   if (result.outcome !== "refused") toastProblem(problemOf(result, host));
   else if (here) note(result.words);
-  else toast.error(host.botName, { description: result.words });
+  else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words });
 }
 
 /**

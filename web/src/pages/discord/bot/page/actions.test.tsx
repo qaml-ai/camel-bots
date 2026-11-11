@@ -2,6 +2,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageNode, PageResolver } from "@shared/pages";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { formatMessage, locales } from "@/i18n";
+import de from "@/i18n/de.json";
+import en from "@/i18n/en.json";
+import es from "@/i18n/es.json";
+import fr from "@/i18n/fr.json";
+import hi from "@/i18n/hi.json";
+import ja from "@/i18n/ja.json";
+import ptBR from "@/i18n/pt-BR.json";
 import { cellsFit, fieldProblem, fieldsOf, formArgs, mayBeCells, pressEnded, useButtonWindow, windowArgs, windowParts } from "./actions";
 import { PageHostProvider } from "./host";
 import { bidiParts, lit, testHost, treeOf } from "./test-host";
@@ -154,7 +162,7 @@ describe("a Button's window (kit 2)", () => {
 });
 
 describe("how a press of a button with no window ends (spec 9.2)", () => {
-  const host = { t: (source: string) => source, isOwner: false, botName: "mochi" };
+  const host = { t: (source: string, values?: Record<string, string | number>) => formatMessage(source, values), isOwner: false, botName: "mochi" };
   const words = "Your Discord sign-in expired. Sign in again.";
   beforeEach(() => toastError.mockClear());
   it("says the bot's no in the note by the button while the button is there, and shows no toast", () => {
@@ -163,12 +171,23 @@ describe("how a press of a button with no window ends (spec 9.2)", () => {
     expect(notes).toEqual([words]);
     expect(toastError).not.toHaveBeenCalled();
   });
-  it("titles the toast with the bot's name, its words under it, when the button has gone", () => {
+  it("titles the toast \"{bot} says\", the bot's words under it, when the button has gone", () => {
     const notes: string[] = [];
     pressEnded({ outcome: "refused", words }, false, host, note => notes.push(note));
     expect(notes).toEqual([]);
     expect(toastError).toHaveBeenCalledTimes(1);
-    expect(toastError).toHaveBeenCalledWith("mochi", { description: words });
+    expect(toastError).toHaveBeenCalledWith("mochi says", { description: words });
+  });
+  it("says whose words they are in all seven languages, so a bot named like us never titles a toast alone (security round two, item 3)", () => {
+    const catalogs: Record<(typeof locales)[number], Record<string, string>> = { en, es, "pt-BR": ptBR, fr, de, ja, hi };
+    const titles = { en: "camelbots-help says", es: "camelbots-help dice", "pt-BR": "camelbots-help diz", fr: "camelbots-help dit", de: "camelbots-help sagt", ja: "camelbots-helpからのメッセージ", hi: "camelbots-help का कहना है" };
+    expect(Object.keys(catalogs).sort()).toEqual([...locales].sort());
+    for (const locale of locales) {
+      toastError.mockClear();
+      const said = { t: (source: string, values?: Record<string, string | number>) => formatMessage(source, values, catalogs[locale]), isOwner: false, botName: "camelbots-help" };
+      pressEnded({ outcome: "refused", words }, false, said, () => {});
+      expect(toastError, locale).toHaveBeenCalledWith(titles[locale], { description: words });
+    }
   });
   it("leaves a failure, ours, as it was: our words as the toast's title", () => {
     pressEnded({ outcome: "failed", error: { status: 500, code: "handler_error", message: "boom" } }, true, host, () => {});

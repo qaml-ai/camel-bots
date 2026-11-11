@@ -3315,6 +3315,7 @@
   "Next": "Próxima",
   "This page has parts this tab can't show yet. Reload the page.": "Esta página tem partes que esta aba ainda não consegue mostrar. Recarregue a página.",
   "{label}: {value}": "{label}: {value}",
+  "{bot} says": "{bot} diz",
   "The person who made {name} can see the messages it reads there.": "Quem criou {name} pode ver as mensagens que ele lê lá.",
   "Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.": "O Discord vai mostrar o nome camelBot. É normal, porque {name} roda nele. Você precisa da permissão Gerenciar servidor e depois escolhe um canal.",
   "Made with camelAI.": "Feito com camelAI.",

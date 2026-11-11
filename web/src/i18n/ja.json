@@ -3315,6 +3315,7 @@
   "Next": "次へ",
   "This page has parts this tab can't show yet. Reload the page.": "このページには、このタブではまだ表示できない部分があります。ページを再読み込みしてください。",
   "{label}: {value}": "{label}：{value}",
+  "{bot} says": "{bot}からのメッセージ",
   "The person who made {name} can see the messages it reads there.": "{name}を作った人は、そこでボットが読み取るメッセージを見ることができます。",
   "Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.": "DiscordにはcamelBotという名前が表示されます。{name}はcamelBotで動いているので、これで正常です。「サーバー管理」権限が必要で、その後チャンネルを選びます。",
   "Made with camelAI.": "camelAI で作成。",
