@@ -144,7 +144,7 @@ export default (
     <Window id="member" title="Member">
       {(row) => (
         <Section>
-          <Person name={row.name} avatar={row.avatar} detail={row.username} />
+          <Person name={row.name} avatar={row.avatar} />
           <Text when={bot.data("moderation_person", { member: row.user_id }).now_line}>{bot.data("moderation_person", { member: row.user_id }).now_line}</Text>
           <Section title="Account made" fact>
             <Text format="date">{bot.data("moderation_person", { member: row.user_id }).account_at}</Text>

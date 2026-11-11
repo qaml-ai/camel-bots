@@ -281,6 +281,9 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px",
   const [foot] = showing(page, "Text", "help_line");
   assert.ok(foot, "the foot line");
   assert.deepEqual([lit(foot.p?.size), lit(foot.p?.tone)], [undefined, "muted"], "look ruling 5");
+  const member = [...nodes(page.root)].find(node => node.t === "Window" && lit(node.p?.id) === "member")!;
+  const head = [...nodes(member.row!)].find(node => node.t === "Person")!;
+  assert.equal(head.p?.detail, undefined, "look ruling 7: the member's id shows once, as its User ID fact");
 });
 
 test("pruned for a member there is no page; for a manager and for the owner every fetch and method stays, and each list that opens a Window finds it, with something after its head", options, async () => {
