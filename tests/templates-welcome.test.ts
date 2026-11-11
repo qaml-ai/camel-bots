@@ -130,7 +130,8 @@ async function withConfig(ids: string[], change: Record<string, string>): Promis
 /** A bot of catalog modules and test modules of its own (lib/<id>/index.ts), composed after them. */
 async function withProbes(ids: string[], probes: Record<string, string>): Promise<Record<string, string>> {
   const { files, modules } = await assembleTemplate(ids);
-  const all: Record<string, string> = { ...files, "bot.ts": botTs([...modules, ...Object.keys(probes)]) };
+  // A module with a dashboard page (moderation's) needs bot.ts's ui export, as assembleTemplate writes it.
+  const all: Record<string, string> = { ...files, "bot.ts": botTs([...modules, ...Object.keys(probes)], Object.keys(files).some(path => path.startsWith("ui/"))) };
   for (const [id, code] of Object.entries(probes)) all[`lib/${id}/index.ts`] = code;
   return all;
 }
