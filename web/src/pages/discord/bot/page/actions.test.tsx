@@ -10,8 +10,9 @@ import fr from "@/i18n/fr.json";
 import hi from "@/i18n/hi.json";
 import ja from "@/i18n/ja.json";
 import ptBR from "@/i18n/pt-BR.json";
-import { cellsFit, fieldFirst, fieldProblem, fieldsOf, formArgs, mayBeCells, pressEnded, useButtonWindow, windowArgs, windowParts } from "./actions";
+import { cellsFit, fieldProblem, fieldsOf, formArgs, mayBeCells, pressEnded, useButtonWindow, windowArgs, windowParts } from "./actions";
 import { PageHostProvider } from "./host";
+import { fieldFirst } from "./room";
 import { bidiParts, lit, testHost, treeOf } from "./test-host";
 
 const toastError = vi.hoisted(() => vi.fn());

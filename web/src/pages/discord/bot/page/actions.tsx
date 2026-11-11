@@ -17,6 +17,7 @@ import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
 import { Spoiler } from "./markdown-view";
 import { isSpoiler, textParts } from "./message";
+import { fieldFirst } from "./room";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -139,14 +140,6 @@ function ProblemLine({ problem, className }: { problem: Problem; className?: str
  * button there is sized for a window.
  */
 export const InWindowContext = createContext(false);
-
-/**
- * Whether a window with fields opens with its first field focused: only with a mouse (a fine pointer). On a phone or a
- * tablet a field with the focus brings up the screen's keyboard over the window's words and buttons, which Discord's
- * own phone windows never do, so there it opens on Cancel, as a window without fields does (public-link.tsx's search
- * does the same). With no way to ask (an old browser, a test), a mouse.
- */
-export const fieldFirst = (media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)) => media?.("(pointer: fine)").matches ?? true;
 
 /**
  * The dashboard's one confirm window, to the measure of Discord's own (index.css): a title, a cross at the top right,
