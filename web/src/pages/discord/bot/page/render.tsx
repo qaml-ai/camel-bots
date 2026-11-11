@@ -99,7 +99,7 @@ function PageFailed({ reset }: { reset: () => void }) {
 function ReloadLine() {
   const { t } = usePageHost();
   return <div role="status" className="dash-reload">
-    <p className="dash-reload-text">{t("This page has parts this tab can't show yet. Reload the tab.")}</p>
+    <p className="dash-reload-text">{t("This page has parts this tab can't show yet. Reload the page.")}</p>
     <Button type="button" size="sm" variant="grey" className={cn(BTN, GREY)} onClick={() => window.location.reload()}>{t("Reload")}</Button>
   </div>;
 }

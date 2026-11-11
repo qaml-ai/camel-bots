@@ -3313,7 +3313,7 @@
   "Page {n}": "पेज {n}",
   "Page {n} of {pages}": "{pages} में से पेज {n}",
   "Next": "अगला",
-  "This page has parts this tab can't show yet. Reload the tab.": "इस पेज के कुछ हिस्से यह टैब अभी नहीं दिखा सकता। टैब दोबारा लोड करें।",
+  "This page has parts this tab can't show yet. Reload the page.": "इस पेज के कुछ हिस्से यह टैब अभी नहीं दिखा सकता। पेज दोबारा लोड करें।",
   "{label}: {value}": "{label}: {value}",
   "The person who made {name} can see the messages it reads there.": "{name} को बनाने वाला व्यक्ति वे मैसेज देख सकता है जो यह वहाँ पढ़ता है।",
   "Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.": "Discord पर camelBot नाम दिखेगा। यह सामान्य है, {name} उसी पर चलता है। आपको Manage Server अनुमति चाहिए, फिर आप एक चैनल चुनते हैं।",

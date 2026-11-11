@@ -3313,7 +3313,7 @@
   "Page {n}": "Seite {n}",
   "Page {n} of {pages}": "Seite {n} von {pages}",
   "Next": "Weiter",
-  "This page has parts this tab can't show yet. Reload the tab.": "Diese Seite hat Teile, die dieser Tab noch nicht zeigen kann. Lade den Tab neu.",
+  "This page has parts this tab can't show yet. Reload the page.": "Diese Seite hat Teile, die dieser Tab noch nicht zeigen kann. Lade die Seite neu.",
   "{label}: {value}": "{label}: {value}",
   "The person who made {name} can see the messages it reads there.": "Die Person, die {name} erstellt hat, kann die Nachrichten sehen, die er dort liest.",
   "Discord will show the name camelBot. That's normal, {name} runs on it. You need the Manage Server permission, then you pick a channel.": "Discord zeigt den Namen camelBot an. Das ist normal, denn {name} läuft darauf. Du brauchst die Berechtigung „Server verwalten“, danach wählst du einen Kanal.",

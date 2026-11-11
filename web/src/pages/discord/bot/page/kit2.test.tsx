@@ -294,8 +294,8 @@ describe("a Window (6.4)", () => {
 
 describe("the reload line (1.3)", () => {
   it("shows above a page that needs a newer kit than this tab's, and not on one it knows", () => {
-    expect(html({ tree: { ...tree([text("hi")]), kit: 3 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the tab.");
-    expect(html({ tree: { ...tree([text("hi")]), kit: 2 } })).not.toContain("Reload the tab");
+    expect(html({ tree: { ...tree([text("hi")]), kit: 3 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the page.");
+    expect(html({ tree: { ...tree([text("hi")]), kit: 2 } })).not.toContain("Reload the page");
   });
 });
 
