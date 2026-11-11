@@ -1,7 +1,7 @@
 import { ConfigSchemaSchema } from "../src/runtime/config-schema.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BotConfig, type ConfigActor } from "../src/app/bot-config.ts";
+import { BotConfig, configGuild, configGuilds, configGuildsAmong, type ConfigActor } from "../src/app/bot-config.ts";
 import { BotManifestSchema } from "../src/runtime/bundle.ts";
 import { canonicalTimeZone, COMMON_TIME_ZONES, configValueProblem, configVisible, formatDuration, parseDuration, resolveConfig, resolveConfigLayers, sameConfigValue, type ConfigSchema, type ConfigValues } from "../src/shared/bot-config.ts";
 import { testDatabase } from "./storage-helpers.ts";
@@ -14,6 +14,30 @@ const schema: ConfigSchema = {
   count: { type: "number", label: "Count", default: 2, min: 1, max: 10 },
   tone: { type: "select", label: "Tone", default: "warm", choices: [{ label: "Warm", value: "warm" }, { label: "Cool", value: "cool" }] },
 };
+
+test("single and selected installations equal configGuilds filtered, for shared and own apps", async () => {
+  const { pool } = await testDatabase(), db = pool();
+  const guilds = Array.from({ length: 30 }, (_, i) => String(100000000000000001n + BigInt(i)));
+  const absent = "100000000000000099", app = "500000000000000001";
+  await db.query("insert into users (id, name) values ('owner', 'Owner')");
+  await db.query(`insert into discord_apps (application_id, owner, bot_user_id, name, public_key, token, status)
+    values ($1, 'owner', '600000000000000001', 'Own app', 'test-key', 'test-token', 'ready')`, [app]);
+  await db.query("insert into discord_bots (bot, name, app) values ('shared', 'Shared bot', null), ('own', 'Own bot', $1)", [app]);
+  for (const [i, guild] of guilds.entries()) {
+    await db.query("insert into discord_bindings (bot, guild) values ('shared', $1), ('own', $1)", [guild]);
+    // Include missing presence rows, departed apps, and equal names in each app's own installation data.
+    if (i % 3 !== 2) await db.query("insert into discord_guilds (guild, name, installed) values ($1, $2, $3)", [guild, `Shared ${i % 4}`, i % 3 === 0]);
+    if (i % 3 !== 0) await db.query("insert into app_guilds (app, guild, name, installed) values ($1, $2, $3, $4)", [app, guild, `Own ${i % 4}`, i % 3 === 1]);
+  }
+  for (const bot of ["shared", "own", "missing"]) {
+    const all = await configGuilds(db, bot);
+    assert.equal(all.length, bot === "missing" ? 0 : 20);
+    for (const guild of [...guilds, absent]) assert.deepEqual(await configGuild(db, bot, guild), all.find(entry => entry.id === guild) ?? null);
+    for (const ids of [[], [absent], [guilds[0]], [guilds[7], guilds[2], guilds[7], absent, guilds[0]], [...guilds].reverse()]) {
+      assert.deepEqual(await configGuildsAmong(db, bot, ids), all.filter(entry => ids.includes(entry.id)));
+    }
+  }
+});
 
 test("manifest configuration validates defaults, choices, dependencies and transport bounds", () => {
   assert.deepEqual(BotManifestSchema.parse({ config: schema }).config, schema);

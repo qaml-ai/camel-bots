@@ -1,6 +1,7 @@
 import type { Api } from "../contract";
-import { ApiError, type Bot, type PublicLink, type PublicServer, type PublicTextKind } from "../types";
+import { ApiError, type Bot, type PublicDashboard, type PublicLink, type PublicServer, type PublicTextKind } from "../types";
 import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, publicTextChars } from "@shared/bot-legal";
+import { mockPages } from "./pages";
 
 /**
  * Links anyone can post (src/api/public-links.ts), kept in this tab. A released bot on Camel's app can turn its link
@@ -12,6 +13,13 @@ import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, p
  * `?mockPublicTexts=edited`: every bot's Terms of Service and Privacy Policy start as its owner wrote them (made-up
  * texts with headings, lists, an address, a web address and an email address; the Terms in Markdown, as an AI chat
  * writes it), not the ready-made ones.
+ *
+ * Its dashboard (`/b/<code>/dashboard`), signed in: `?mockPublicViewer=` says who is looking. `member` (the default):
+ * a plain member of Dice Goblins. `admin`: Dice Goblins' manager. `two`: a member of Cozy Corner and Dice Goblins'
+ * manager. `none`: in no server with it. `owner`: its owner (sent to their own dashboard). `fail`: Discord doesn't
+ * answer (503). `refused`: Discord refuses their sign-in (401); `password`: an account without Discord (403
+ * discord_required). `?mockPublicPages=off`: pages are off, so the About page has no line about a dashboard and the
+ * dashboard says it has nothing. The pages there are the bot's own (mock/pages.ts), asked for by the code.
  */
 type MockBot = Pick<Bot, "id" | "name" | "avatarEmoji" | "app" | "releasedVersion" | "sharing"> & { avatarColor?: string | null; picture?: string | null };
 interface MockLink { code: string; on: boolean; removed: Set<string>; servers: PublicServer[] }
@@ -67,8 +75,26 @@ function serversFor(count: number): PublicServer[] {
   }));
 }
 
-export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => MockBot[], search: string): Pick<Api, "publicLink" | "setPublicLink" | "newPublicLinkCode" | "publicServers" | "removePublicServer" | "publicBot" | "publicBotText" | "setPublicText" | "reportPublicBot"> {
+/** Who is looking at a public bot's dashboard (`?mockPublicViewer`), and the servers they share with it. */
+type Viewer = "member" | "admin" | "two" | "none" | "owner" | "fail" | "refused" | "password";
+const DICE_GOBLINS = { id: "900000000000000002", name: "Dice Goblins", iconUrl: null };
+const COZY_CORNER = { id: "900000000000000001", name: "Cozy Corner", iconUrl: null };
+const sharedWith = (viewer: Viewer): PublicDashboard["servers"] =>
+  viewer === "admin" ? [{ ...DICE_GOBLINS, rights: "manager" }]
+    : viewer === "two" ? [{ ...COZY_CORNER, rights: "member" }, { ...DICE_GOBLINS, rights: "manager" }]
+    : viewer === "member" ? [{ ...DICE_GOBLINS, rights: "member" }]
+    : [];
+
+/**
+ * `pagesAt`: for the page routes asked for by a code (PageScope.code), the bot they are for and who is looking in that
+ * server, or the server's refusals: the code's (404), pages off (404) and a server they don't share with it (403).
+ */
+export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => MockBot[], search: string, signedIn: () => boolean = () => true): Pick<Api, "publicLink" | "setPublicLink" | "newPublicLinkCode" | "publicServers" | "removePublicServer" | "publicBot" | "publicDashboard" | "publicBotText" | "setPublicText" | "reportPublicBot"> & {
+  pagesAt(code: string, guild: string | null): { bot: string; viewer: "guildAdmin" | "member" };
+} {
   const params = new URLSearchParams(search);
+  const viewer = (params.get("mockPublicViewer") ?? "member") as Viewer;
+  const pagesOff = params.get("mockPublicPages") === "off";
   const why = params.get("mockPublicWhy") as PublicLink["why"] | null;
   const available = params.get("mockPublicAvailable") !== "false";
   const startOn = params.get("mockPublic");
@@ -134,8 +160,10 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     }
     return bot;
   };
+  // As the server has it: pages on, and a released page a server's admin can open.
+  const hasDashboard = (bot: MockBot) => !pagesOff && mockPages.list(bot.id, "guildAdmin").length > 0;
   const publicView = (bot: MockBot, code: string) => ({
-    code, ownApp: !!bot.app, addUrl: `/b/${encodeURIComponent(code)}/add${bot.app ? "" : "?t=mock-page"}`,
+    code, ownApp: !!bot.app, dashboard: hasDashboard(bot), addUrl: `/b/${encodeURIComponent(code)}/add${bot.app ? "" : "?t=mock-page"}`,
     bot: { name: bot.name, avatarEmoji: bot.avatarEmoji, avatarColor: bot.avatarColor ?? null, picture: bot.picture ?? null,
       about: "Rolls dice, flips coins and keeps score for your game nights. Ask it for a random pick when nobody can decide.",
       commands: (madeUp !== null
@@ -195,6 +223,26 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
     async publicBot(code) {
       await latency();
       return publicView(publicBot(code), code);
+    },
+    async publicDashboard(code) {
+      await latency();
+      if (!signedIn()) throw new ApiError(401, "not_signed_in", "Sign in first.");
+      const bot = publicBot(code);
+      if (pagesOff) throw new ApiError(404, "pages_off", "Pages are disabled");
+      if (viewer === "fail") throw new ApiError(503, "discord_unavailable", "Discord didn't answer. Try again in a moment.", 5);
+      // Discord refused their sign-in: taken back in Discord, or an account that signed in without Discord.
+      if (viewer === "refused") throw new ApiError(401, "discord_unauthorized", "Sign in with Discord again");
+      if (viewer === "password") throw new ApiError(403, "discord_required", "This account signed in with a password: sign in with Discord to use your Discord servers");
+      if (viewer === "owner") return { owner: true, botId: bot.id, servers: [] };
+      const servers = sharedWith(viewer);
+      return { owner: false, botId: servers.some((server) => server.rights === "manager") ? bot.id : null, servers };
+    },
+    pagesAt(code, guild) {
+      const bot = publicBot(code);
+      if (pagesOff) throw new ApiError(404, "pages_off", "Pages are disabled");
+      const server = sharedWith(viewer).find((entry) => entry.id === guild);
+      if (!server) throw new ApiError(403, "page_forbidden", "You no longer have access");
+      return { bot: bot.id, viewer: server.rights === "manager" ? "guildAdmin" : "member" };
     },
     async publicBotText(code, kind) {
       await latency();
