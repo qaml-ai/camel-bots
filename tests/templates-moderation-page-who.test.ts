@@ -6,6 +6,8 @@
 // accounts). Nothing the page sends names the server or the person, and one server's ids reach nothing in the other.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { Permissions } from "../src/discord/api.ts";
+import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
   A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith, rowValue, send, setRow, skip, snowflake,
@@ -372,6 +374,48 @@ for (const [who, label] of [["staff", "staff without Manage Server (Dee: kick, b
 }
 
 // ── B.6 An editor who isn't in the server ──
+
+// Security round two, ruling 33: Discord leaves a timed-out member View Channel and Read Message History alone, and
+// the host's memberPermissions (src/discord/manage.ts) now says so, so the page's gate and the cards' checks see it.
+test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Members by role) is refused every method at the page's door and every staff button on a card, lifting his own timeout too; his permissions come back when it ends; the owner is unaffected", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), troll = newAccount(300, "Troll"), MODS = "100000000000000011";
+    const roles = [
+      { id: GUILD_A, permissions: String(Permissions.VIEW_CHANNEL | Permissions.SEND_MESSAGES | Permissions.READ_MESSAGE_HISTORY) },
+      { id: MODS, permissions: String(Permissions.MANAGE_GUILD | Permissions.BAN_MEMBERS | Permissions.KICK_MEMBERS | Permissions.MODERATE_MEMBERS) },
+    ];
+    // What the host answers for Mo, by the host's own function.
+    const hostSays = (timedOutUntil?: number) => memberPermissions({ id: GUILD_A, owner: IDS.ada }, roles, { id: mo.id, roles: [MODS], ...(timedOutUntil ? { timedOutUntil } : {}) }, null);
+    const key = `${GUILD_A}:${mo.id}`, asMo = (op: Op, short: string, args: Args = {}) => rig.page(op, name(short), args, { user: mo, rights: "manager" });
+    rig.inServer.set(key, hostSays());
+    rig.roles.set(mo.id, new Set([MODS]));
+    decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+    ok(await message(rig, "you're so dumb nobody wants you here", { user: troll }));
+    const removal = cases(rig, troll.id)[0]!;
+    decideWith(rig, {});
+    assert.equal(answered(await asMo("data", "person", { member: troll.id })).can_ban, true, "before: Mo may ban");
+
+    ok(await rig.command("mod timeout", { member: mo.id, duration: "1d", reason: "cool off" }));
+    const timeout = cases(rig, mo.id).at(-1)!.case_id;
+    rig.inServer.set(key, hostSays(Date.now() + 86_400_000));
+    assert.deepEqual(rig.inServer.get(key), ["view", "history"]);
+    const before = stateOf(rig);
+    for (const [short, args] of [["act", { member: troll.id, what: "ban" }], ["act", { member: troll.id, what: "warn", reason: "x" }], ["undo", { case: removal.case_id }],
+      ["undo", { case: timeout }], ["raid", { raid: "1", what: "end" }]] as Array<[string, Args]>) gated(await asMo("method", short, args), WORDS.manage);
+    const person = answered(await asMo("data", "person", { member: troll.id }));
+    assert.deepEqual([person.can_warn, person.can_timeout, person.can_kick, person.can_ban], [false, false, false, false], "the member window offers nothing");
+    const card = await rig.click(`moderation:ban:${troll.id}:${removal.case_id}`, { messageId: removal.card_id, channel: ALERTS, user: mo, modal: "moderation-ban", fields: { reason: "spam" } });
+    assert.match(replyText(card), /^Only staff can use these buttons\./);
+    assert.deepEqual(calls(card, "ban"), []);
+    assert.equal(stateOf(rig), before, "nothing done");
+
+    rig.inServer.set(key, hostSays(Date.now() - 1000));
+    assert.ok(rig.inServer.get(key)!.includes("ban"), "a timeout that ended takes nothing");
+    ok(await rig.pageAs("owner", "method", name("act"), { member: troll.id, what: "ban" }));
+    assert.deepEqual(cases(rig, troll.id).map(c => c.kind), ["remove", "ban"], "the owner bans");
+  } finally { rig.close(); }
+});
 
 test("an editor of the bot who isn't in the server (Eve: camel says owner, Discord says she isn't a member): reads every part with no action offered, and every method is refused because only people in the server can use it, before any SQL", options, async () => {
   const w = await world();
