@@ -21,6 +21,11 @@ const LOOK_MS = CASE_TEXT_DAYS * DAY;
 const needs = ["manageServer"] as const;
 const cut = fitText;
 const cleanText = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+/**
+ * A name without bidi controls (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F): the page isolates each value it
+ * shows, but a name inside a _line would turn the rest of that sentence around (staff read them before Undo).
+ */
+const bare = (name: string) => name.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
 type Args = Record<string, unknown>;
 type Row = Record<string, string | number | boolean>;
 type Appeal = { what: string; why: string; at: number; gone: boolean; ticket?: number; ticketChannel?: string; answer?: string; note?: string };
@@ -58,7 +63,7 @@ function unstrikeLine(steps: readonly Step[], strikes: number, removed: number):
 }
 
 function caseWords(c: Case, rule: string, length: string): { what: string; headline: string; by: string; case_line: string } {
-  const who = c.by_name ? PAGE.staffName(c.by_name) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
+  const who = c.by_name ? PAGE.staffName(bare(c.by_name)) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
   let what: string, headline: string;
   if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [PAGE.removedFor(rule), PAGE.removedByBot];
   else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.unsureAbout(rule) : PAGE.flaggedFor(rule), PAGE.flaggedByBot];
@@ -230,7 +235,7 @@ async function namesOf(ctx: Ctx, guild: string, cases: Case[]): Promise<(c: Case
   const found = ids.length ? await ctx.sql.query<{ user_id: string; user_name: string }>(
     "select user_id, user_name, max(case_id) as newest from moderation_cases where guild_id = ? and user_id in (select value from json_each(?)) and user_name != '' group by user_id", guild, JSON.stringify(ids)) : [];
   const names = new Map(found.map(row => [row.user_id, row.user_name]));
-  return c => c.user_name || names.get(c.user_id) || "Member";
+  return c => bare(c.user_name || names.get(c.user_id) || "") || "Member";
 }
 
 function channelsOf(ctx: Ctx, guild: string) {
@@ -246,10 +251,10 @@ async function handledName(ctx: Ctx, core: ModCore, who: PageCaller, c: Case): P
   if (c.handled_by === who.user.id) return "you";
   if (!c.handled_by) return "a moderator";
   const member = await core.member(who.guild.id, c.handled_by).catch(() => null);
-  if (member?.name) return member.name;
+  if (member?.name && bare(member.name)) return bare(member.name);
   const [row] = await ctx.sql.query<{ by_name: string }>(
     "select by_name from moderation_cases where guild_id = ? and by_id = ? and by_name != '' order by case_id desc limit 1", who.guild.id, c.handled_by);
-  return row?.by_name || "a moderator";
+  return bare(row?.by_name ?? "") || "a moderator";
 }
 
 async function midnight(core: ModCore, guild: string, now: number): Promise<number> {
@@ -489,7 +494,7 @@ async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   if (!found.length) return { rows: [], total };
   const server = await readServer(ctx, who.guild.id), settings = await core.settings(who.guild.id);
   const view: View = { who, ctx, core, server, settings, now, viewer: viewer(who),
-    name: query.view === "member" ? c => c.user_name || "Member" : await namesOf(ctx, who.guild.id, found), channel: channelsOf(ctx, who.guild.id) };
+    name: query.view === "member" ? c => bare(c.user_name) || "Member" : await namesOf(ctx, who.guild.id, found), channel: channelsOf(ctx, who.guild.id) };
   const rows = query.view === "open" ? await openRows(found, view) : query.view === "appeals" ? await appealRows(found, view)
     : query.view === "member" ? await recordRows(found, view)
       : found.map(c => ({ ...identity(c, view), ...caseWords(c, ruleName(server, c), fieldOf(c, "Length")), ...statusTag(c) }));

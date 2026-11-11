@@ -434,6 +434,21 @@ test("Needs a look holds the open cases of the last 30 days: a removal and an ur
   assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
 });
 
+test("a name with bidi controls (U+202E turns what follows around) goes into each line without them, so the sentences staff read before Undo read as written (security round one, ruling 17)", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), flipped = "\u202Eevil\u202C\u2066x\u2069\u200F", BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+  for (const id of [1, 2]) insertCase(rig, { case_id: id, user_id: IDS.bo, user_name: flipped, kind: "remove", rule_id: "words", strikes: 1, status: "open", channel_id: A,
+    message_id: `21000000000000020${id}`, text: BO_TEXT, at: now - id * HOUR, notes: JSON.stringify({ kind: "removal", embed: { title: "Removed · No blocked words", fields: [] } }) });
+  insertCase(rig, { case_id: 3, user_id: IDS.cy, user_name: "Cy", kind: "warn", by_id: ELI, by_name: flipped, strikes: 1, status: "right", reason: "rude", at: now });
+  const words = (answer: Answer) => Object.entries(answer).filter(([key]) => key.endsWith("_line") || ["name", "headline", "by"].includes(key)).map(([, value]) => String(value));
+  const open = await read(rig, "cases", { view: "open", limit: 25 });
+  const lines = [...open.rows.flatMap(words), ...words(await read(rig, "case", { case: 1 })), ...(await read(rig, "cases", { view: "all", limit: 50 })).rows.flatMap(words)];
+  assert.ok(lines.includes("evilx was flagged 2 times in 30 days."), lines.join(" | "));
+  assert.ok(lines.some(line => line.endsWith("evilx gets a DM that says sorry.")) && lines.includes("Strike from @evilx"), lines.join(" | "));
+  assert.deepEqual(lines.filter(line => BIDI.test(line)), []);
+});
+
 test("the can_* flags follow the card's kind: removal and urgent Right call and Undo, Unsure Remove it and It's fine and no Undo, safety I'm on it and It was a joke, held Protect minors Delete it and Undo, a staff ban Undo, a case with no card nothing", options, async () => {
   const { rig } = await board();
   const open = await read(rig, "cases", { view: "open", limit: 25 });
