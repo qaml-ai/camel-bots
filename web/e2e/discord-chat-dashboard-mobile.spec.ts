@@ -22,6 +22,31 @@ const noSideScroll = async (page: Page, inside?: Locator) => {
     .map(node => `${node.tagName.toLowerCase()}.${node.getAttribute("class") ?? ""}`))).toEqual([]);
 };
 
+/**
+ * Watches the unsaved bar from before the page loads: each time the bar says its line ("Save or reset your changes
+ * first.", put in anew for each press held back) it notes whether its box was red as it said it. The red lasts 1.4s
+ * from the last press, and a busy machine can spend that between a press and the test's next look, so the test reads
+ * this note, which stays.
+ */
+const watchBar = (page: Page) => page.addInitScript(() => {
+  const seen = window as unknown as { asks: boolean[] };
+  seen.asks = [];
+  // Called right after the line goes in, in the same task, so before anything the bar's timer does.
+  new MutationObserver(records => {
+    for (const node of records.flatMap(record => [...record.addedNodes])) {
+      const box = node instanceof Element && node.matches(".dash-save > [role=alert]") ? node.parentElement?.querySelector(".dash-save-box") : null;
+      if (!box) continue;
+      const probe = box.appendChild(document.createElement("i"));
+      probe.style.backgroundColor = "var(--destructive)";
+      const want = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      seen.asks.push(getComputedStyle(box).backgroundColor === want);
+    }
+  }).observe(document, { childList: true, subtree: true });
+});
+/** Each time the bar said its line so far, whether its box was red then (watchBar). */
+const asks = (page: Page) => page.evaluate(() => (window as unknown as { asks: boolean[] }).asks);
+
 test("phone: the preview window's two sides, the dashboard's things to fix, and back to the chat to ask", async ({ page }) => {
   await page.goto("/?mock=seeded&fast&pagesDraft=gaps");
   await expect(box(page)).toBeVisible();
@@ -94,6 +119,7 @@ test("phone: the preview window's two sides, the dashboard's things to fix, and 
 });
 
 test("phone: with unsaved settings the pencil waits for Save or Reset, since it gives the screen back to the chat", async ({ page }) => {
+  await watchBar(page);
   await page.goto("/?mock=seeded&fast");
   await expect(box(page)).toBeVisible();
   await box(page).tap();
@@ -111,8 +137,8 @@ test("phone: with unsaved settings the pencil waits for Save or Reset, since it 
   // The press does not happen: the window stays over the chat with the change in it, and the bar asks for attention.
   const pencil = mochi.getByRole("button", { name: "Ask camel-builder to change mochi" });
   await pencil.tap();
-  await expect(bar).toHaveAttribute("data-asked", "");
   await expect(mochi.getByRole("alert").filter({ hasText: "Save or reset your changes first." })).toHaveCount(1);
+  expect(await asks(page)).toEqual([true]);
   await expect(mochi).toBeVisible();
   await expect(enabled).toBeChecked({ checked: !was });
 

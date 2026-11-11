@@ -19,6 +19,31 @@ const tab = (page: Page, bot: string, title: string) => panel(page, bot).getByRo
 /** How a control draws its focus just now: its outline's style, and its shadow (a ring drawn as one). */
 const focusRing = (control: Locator) => control.evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).boxShadow]);
 
+/**
+ * Watches the unsaved bar from before the page loads: each time the bar says its line ("Save or reset your changes
+ * first.", put in anew for each press held back) it notes whether its box was red as it said it. The red lasts 1.4s
+ * from the last press, and a busy machine can spend that between a press and the test's next look, so the test reads
+ * this note, which stays.
+ */
+const watchBar = (page: Page) => page.addInitScript(() => {
+  const seen = window as unknown as { asks: boolean[] };
+  seen.asks = [];
+  // Called right after the line goes in, in the same task, so before anything the bar's timer does.
+  new MutationObserver(records => {
+    for (const node of records.flatMap(record => [...record.addedNodes])) {
+      const box = node instanceof Element && node.matches(".dash-save > [role=alert]") ? node.parentElement?.querySelector(".dash-save-box") : null;
+      if (!box) continue;
+      const probe = box.appendChild(document.createElement("i"));
+      probe.style.backgroundColor = "var(--destructive)";
+      const want = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      seen.asks.push(getComputedStyle(box).backgroundColor === want);
+    }
+  }).observe(document, { childList: true, subtree: true });
+});
+/** Each time the bar said its line so far, whether its box was red then (watchBar). */
+const asks = (page: Page) => page.evaluate(() => (window as unknown as { asks: boolean[] }).asks);
+
 const WARNING = 'ui/index.tsx: "rank" isn\'t a field of bot.data("top") (fields: user_id, points)';
 
 /** The chat, with `bot`'s preview window beside it. `mode`: the mock's switches (`&pagesDraft=gaps`). */
@@ -84,6 +109,7 @@ test("the preview window has two sides, and remembers the one picked for each bo
 });
 
 test("unsaved settings keep the Dashboard side: the channel waits for Save or Reset, and the bar says so", async ({ page }) => {
+  await watchBar(page);
   await open(page, "mochi");
   const mochi = panel(page, "mochi");
   await dashboardSide(page, "mochi").click();
@@ -98,8 +124,8 @@ test("unsaved settings keep the Dashboard side: the channel waits for Save or Re
 
   // The "# channel" side would take the page away: the press does not happen, and the bar asks for attention.
   await channelSide(page, "mochi").click();
-  await expect(box).toHaveAttribute("data-asked", "");
   await expect(said).toHaveCount(1);
+  expect(await asks(page)).toEqual([true]);
   await expect(dashboardSide(page, "mochi")).toHaveAttribute("aria-current", "page");
   await expect(enabled).toBeChecked({ checked: !was });
   // Another page of the dashboard, the same way.
@@ -116,6 +142,7 @@ test("unsaved settings keep the Dashboard side: the channel waits for Save or Re
 });
 
 test("unsaved settings: \"Manage\" waits for Save or Reset too, and the pencil still writes in the chat's box", async ({ page }) => {
+  await watchBar(page);
   await open(page, "mochi");
   const mochi = panel(page, "mochi");
   await dashboardSide(page, "mochi").click();
@@ -137,8 +164,8 @@ test("unsaved settings: \"Manage\" waits for Save or Reset too, and the pencil s
   // "Manage" would leave the chat for the bot's own page: the press does not happen, and the bar asks for attention.
   const manage = mochi.getByRole("link", { name: "Manage", exact: true });
   await manage.click();
-  await expect(box).toHaveAttribute("data-asked", "");
   await expect(said).toHaveCount(1);
+  expect(await asks(page)).toEqual([true]);
   await expect(page).not.toHaveURL(/\/bots\//);
   await expect(dashboardSide(page, "mochi")).toHaveAttribute("aria-current", "page");
   await expect(enabled).toBeChecked({ checked: !was });
