@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PageNode } from "@shared/pages";
 import { AvatarQueue, type AvatarAnswer } from "./avatar-queue";
@@ -90,6 +91,17 @@ describe("Person", () => {
     const out = person({ name: lit("mika"), time: lit(today.getTime()) });
     expect(out).toMatch(/<time[^>]*class="dash-stamp"[^>]*>Today at 3:12\sPM<\/time>/);
     expect(person({ name: lit("mika"), time: lit("soon") })).not.toContain("<time");
+  });
+  it("lets the time give way before the name, and only a name with its time after it: a table's name keeps its 200px", () => {
+    const today = new Date();
+    today.setHours(15, 12, 0, 0);
+    // The name and its time side by side, the time right after it (the rule reads `name + time`).
+    expect(person({ name: lit("mika"), time: lit(today.getTime()) })).toMatch(/class="dash-person-name"[^>]*>mika<\/bdi><time[^>]*class="dash-stamp"/);
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    expect(css).toContain(":is(.dash-person-line, .dash-msg-head) > :is(.dash-person-name, .dash-msg-name):has(+ .dash-stamp) { flex: none; max-width: 100%; }");
+    expect(css).toContain(":is(.dash-person-line, .dash-msg-head) > .dash-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }");
+    expect(css).toContain(".dash-table .dash-person-name { max-width: 200px; }");
+    expect(css).not.toMatch(/:is\(\.dash-person-line, \.dash-msg-head\) > :is\(\.dash-person-name, \.dash-msg-name\) \{/);
   });
 });
 
