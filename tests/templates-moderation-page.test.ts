@@ -377,6 +377,18 @@ test("Add a note says what is true for everyone who can open the page: the membe
   assert.deepEqual(run.calls.filter(call => ["dm", "send", "edit"].includes(call.method)), []);
 });
 
+// Security round one, ruling 24: the card and the page say one thing about notes.
+test("the card's Add a note form says what the page's does: \"They aren't told about notes.\"", options, async () => {
+  const { page } = await compiled();
+  const onPage = lit([...nodes(page.root)].find(node => node.t === "Button" && lit(node.p?.label) === "Add a note")!.p?.confirm);
+  const rig = await rigWith();
+  opened.push(rig);
+  const field = rig.version.manifest.modals?.["moderation-note"]?.fields.find(one => "id" in one && one.id === "note");
+  assert.ok(field && "id" in field, "the card's form has its Note field");
+  assert.equal(field.description, "They aren't told about notes.");
+  assert.equal(field.description, onPage);
+});
+
 test("the page's Ban the spam accounts sends the count its window shows, beside the raid it is for (security round one, ruling 6)", options, async () => {
   const { page } = await compiled();
   const ban = [...nodes(page.root)].find(node => node.t === "Button" && lit(node.p?.label) === "Ban the spam accounts")!;

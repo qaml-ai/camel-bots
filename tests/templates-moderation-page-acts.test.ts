@@ -385,6 +385,45 @@ test("A flood and a scam link merged on one card: each row says the other is on 
   } finally { rig.close(); }
 });
 
+// Security round one, ruling 25: a scam link's cleanup deletes the member's other messages of the last 10 minutes,
+// and Undo (and Accept) put those back too, so the lines say so while their words are still kept.
+test("A scam link's Undo and Accept lines count the other messages its cleanup deleted that can still go back, and the page's Undo puts back exactly those", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mika = newAccount(300, "Mika"), texts = ["anyone up for a match later", "gg everyone"];
+    decideWith(rig, {});
+    ok(await message(rig, texts[0]!, { user: mika, channel: A }));
+    ok(await message(rig, texts[1]!, { user: mika, channel: B }));
+    ok(await message(rig, "hey everyone, free nitro here https://dlscord-gift.com/claim", { user: mika, channel: C, id: snowflake() }));
+    const [link, ...more] = rig.query<{ case_id: number; rule_id: string; notes: string }>("select case_id, rule_id, notes from moderation_cases where guild_id = ? and user_id = ?", GUILD, mika.id);
+    assert.deepEqual([link?.rule_id, more.length], ["scam", 0], "one case: the scam link");
+    const swept = (JSON.parse(link!.notes) as { swept?: string[] }).swept ?? [];
+    assert.equal(swept.length, 2, "the cleanup deleted both other messages");
+    const sweptLine = (n: number) => `This also puts back ${n === 1 ? "1 more message" : `${n} more messages`} of theirs that the bot deleted with the scam link.`;
+    const undoLineNow = async () => String((await rowsOf(rig, { view: "open", limit: 25 })).find(row => row.case_id === link!.case_id)!.undo_line);
+
+    const line = await undoLineNow();
+    assert.ok(line.includes(sweptLine(2)), line);
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: link!.case_id });
+    ok(window);
+    assert.equal((window.outcome.result as { undo_line: string }).undo_line, line, "the case window says the same");
+    ok(await appealFrom(rig, link!.case_id, mika));
+    const appeal = (await rowsOf(rig, { view: "appeals", limit: 25 })).find(row => row.case_id === link!.case_id)!;
+    assert.ok(String(appeal.accept_line).includes(sweptLine(2)), String(appeal.accept_line));
+
+    // Once a message's words are gone (Keep message text for), it can't go back, and the lines stop counting it.
+    const [gone] = rig.query<{ text: string }>("select text from moderation_messages where guild_id = ? and message_id = ?", GUILD, swept[0]!);
+    rig.exec("delete from moderation_messages where guild_id = ? and message_id = ?", GUILD, swept[0]!);
+    const after = await undoLineNow();
+    assert.ok(after.includes(sweptLine(1)) && !after.includes(sweptLine(2)), after);
+
+    const undone = await method(rig, "undo", { case: link!.case_id });
+    ok(undone);
+    const back = texts.filter(text => undone.calls.some(call => call.method === "send" && JSON.stringify(call.args[1]).includes(text)));
+    assert.deepEqual(back, texts.filter(text => text !== gone!.text), "the one message still kept went back, as the line said");
+  } finally { rig.close(); }
+});
+
 test("Remove it on the page does what an Unsure card's Remove it does with Give a strike on, and its Delete only with it off", options, async () => {
   const rae = newAccount(200, "Rae"), tom = newAccount(200, "Tom"), ids = [snowflake(), snowflake()];
   const { page } = await sameAsCard({
