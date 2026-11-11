@@ -383,6 +383,8 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       tone: { form: "literal", check: oneOf("tone", TONES) }, size: { form: "literal", check: oneOf("size", SIZES) }, format: FORMAT_RULE,
       quote: { form: "bare", write: "<Text quote>", kit: 2 },
       title: { form: "bare", write: "<Text title>", kit: 2 },
+      // Kit 3: words hidden until pressed, as Discord's ||spoiler||. An old tab shows them.
+      spoiler: { form: "bare", write: "<Text spoiler>", kit: 3 },
     },
   },
   Stat: {
@@ -1369,7 +1371,7 @@ class Compiler {
       if (!scope) this.fail(at.get("title")!, "title_place", TITLE_PLACE);
       scope.titles.push(node);
     }
-    for (const prop of ["tone", "size", "format", "quote"]) {
+    for (const prop of ["tone", "size", "format", "quote", "spoiler"]) {
       if (given.has(prop)) this.fail(at.get(prop)!, "title_prop", `a title Text takes no ${prop}. The window styles its title. Take ${prop} out. Write <Text title>Details</Text>.`);
     }
   }

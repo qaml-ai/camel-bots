@@ -2109,8 +2109,8 @@ declare module "@camel/ui" {
   export interface PageProps { title: Value; access?: import("camel-bots").PageAccess; refresh?: "live" | "off"; order?: number; children?: Content }
   /** `tone` makes a notice box for Text and Buttons. `fact` (with a `title`) is a small label over one Text, Tag, DiscordLink or Person. `fold` (with a `title`) is closed until clicked, and what it reads loads then: rules, FAQs, long logs. `icon` goes before the title. */
   export interface SectionProps extends Shown { title?: Value; description?: Value; columns?: 1 | 2 | 3; tone?: "danger" | "warning"; fact?: true; fold?: true; icon?: Icon; children?: Content }
-  /** `quote` is for someone's words. `title` is the title of a Window or of a Button's window, written first in it. */
-  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format; quote?: true; title?: true; children?: Value | Value[] }
+  /** `quote` is for someone's words. `spoiler` hides the words until pressed. `title` is the title of a Window or of a Button's window, written first in it. */
+  export interface TextProps extends Shown { tone?: Tone; size?: "sm" | "md" | "lg"; format?: Format; quote?: true; spoiler?: true; title?: true; children?: Value | Value[] }
   /** `unit` is words after the value ("2,500 coins"), not with a date or duration format. `icon` goes before the label. */
   export interface StatProps extends Shown { label: Value; value: Value; format?: Format; hint?: Value; icon?: Icon; unit?: string }
   /** A bar: `value` of `max` (100 when left out), the label over it on the left and "1,240 / 2,000" on the right, `hint` under it. `tone` may come from data, as a Tag's. */
