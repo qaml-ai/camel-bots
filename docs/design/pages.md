@@ -902,6 +902,9 @@ neighbours are still checked. The names builders guess (Grid, Card, Alert, Progr
 are answered with what to write instead. Every problem has a `code` and the `part` (and `prop`) it was on, and a
 refused check or save records them as an ops event, without the message, the source or any value. That count is how we
 learn what builders reach for next.
+For an unknown tag or prop, the name written is kept when it looks like one (letters and digits, at most 32),
+else `other`: it is a name camel-builder chose in code, never a person's words or a value, and it is what says which
+parts to build next.
 
 The events are `ops_events` rows of kind `page_refused` (subject: the bot), kept 14 days, at most 60 a minute. They
 are recorded by camel-builder's check and by a release; a save refused with no check before it is not counted, since
