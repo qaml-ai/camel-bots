@@ -604,6 +604,9 @@ test("an open flag's case window has its row's buttons and lines: Unsure Remove 
     const row = open.find(found => found.case_id === id)!, detail = await read(rig, "case", { case: id });
     for (const field of ["can_remove", "can_fine", "can_onit", "can_joke", "can_delete", "remove_line", "gives_strike", "delete_line"]) assert.equal(detail[field], row[field], `case ${id}: ${field}`);
   }
+  // The window's Give a strike switch reads the row that opened it (a Field's when must): History's row has it.
+  const history = (await read(rig, "cases", { view: "all", limit: 50 })).rows.find((found: Answer) => found.case_id === 12);
+  assert.equal(history.gives_strike, open.find(found => found.case_id === 12)!.gives_strike);
   const second = await heldBoard();
   const held = (await read(second.rig, "cases", { view: "open", limit: 25 })).rows.find((found: Answer) => found.case_id === second.held);
   const detail = await read(second.rig, "case", { case: second.held });
@@ -722,7 +725,9 @@ test("History: every case of the server, newest first, each with its headline, w
   assert.deepEqual(answer.rows.filter((row: Answer) => /@/.test(`${row.headline} ${row.by}`)).map((row: Answer) => row.case_id), []);
   assert.deepEqual(answer, { total: 17, rows: words.map(([id, name, headline, what, by, tag]) => {
     const c = stored(rig, id);
-    return { id, case_id: id, user_id: c.user_id, name, avatar: avatarOf(c.user_id, c.user_avatar), at: c.at, headline, case_line: `Case ${id}`, what, by, ...(tag ? { tag: tag[0], tone: tag[1] } : {}) };
+    // Cy's open Unsure flag says whether its window's Remove it gives a strike (look ruling 10).
+    return { id, case_id: id, user_id: c.user_id, name, avatar: avatarOf(c.user_id, c.user_avatar), at: c.at, headline, case_line: `Case ${id}`, what, by, ...(tag ? { tag: tag[0], tone: tag[1] } : {}),
+      ...(id === 12 ? { gives_strike: true } : {}) };
   }) });
 });
 

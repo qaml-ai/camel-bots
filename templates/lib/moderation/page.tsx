@@ -279,7 +279,7 @@ export default (
             when={bot.data("moderation_case", { case: row.case_id }).can_remove} confirm="The message is deleted.">
             <Text title>Remove this message?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).remove_line}</Text>
-            <Field name="strike" label="Give a strike" type="boolean" default={true} when={bot.data("moderation_case", { case: row.case_id }).gives_strike} />
+            <Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
           </Button>
           <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "delete" }} label="Delete it" tone="danger"
             when={bot.data("moderation_case", { case: row.case_id }).can_delete} confirm="The message is deleted.">

@@ -528,6 +528,18 @@ async function recordRows(cases: Case[], view: View): Promise<Row[]> {
   });
 }
 
+/**
+ * History's rows. An Unsure flag still open says whether Remove it gives a strike (`gives_strike`, as its Needs a look
+ * row does): its case window's Give a strike switch reads it from the row, as a window's Field must. One read, no Discord.
+ */
+async function historyRows(cases: Case[], view: View): Promise<Row[]> {
+  const { ctx, who, server, settings, now } = view, unsure = (c: Case) => cardKind(c) === "unsure" && c.status === "open";
+  const strikes = await strikesOf(ctx, who.guild.id, [...new Set(cases.filter(unsure).map(c => c.user_id))], settings, now);
+  const steps = parseSteps(settings.steps).steps;
+  return cases.map(c => ({ ...identity(c, view), ...caseWords(c, fieldOf(c, "Length")), ...statusTag(c),
+    ...(unsure(c) ? { gives_strike: removeLine(ruleOf(server, c), server, view.name(c), steps, strikes.get(c.user_id) ?? 0).gives_strike } : {}) }));
+}
+
 async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const now = Date.now(), query = await caseFilters(args, who, core, now);
   const { limit, offset } = pageOf(args, query.view === "all" ? 50 : 25);
@@ -563,8 +575,7 @@ async function cases(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   const view: View = { who, ctx, core, server, settings, now, viewer: viewer(who),
     name: query.view === "member" ? c => bare(c.user_name) || "Member" : await namesOf(ctx, who.guild.id, found), channel: channelsOf(ctx, who.guild.id) };
   const rows = query.view === "open" ? await openRows(found, view) : query.view === "appeals" ? await appealRows(found, view)
-    : query.view === "member" ? await recordRows(found, view)
-      : found.map(c => ({ ...identity(c, view), ...caseWords(c, fieldOf(c, "Length")), ...statusTag(c) }));
+    : query.view === "member" ? await recordRows(found, view) : await historyRows(found, view);
   return { rows, total };
 }
 
