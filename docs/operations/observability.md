@@ -391,7 +391,8 @@ that same person already isn't asked.
   came from (`/new?…&ref=`, or `/?ref=` through the sign-in page's button, `/auth/discord?ref=`), or null. An
   existing account keeps the ref it signed up with, but the event has this sign-in's. How it went
   ([After a sign-up](#after-a-sign-up)): `to` (where it went: `app`, the web app; `mcp`, the MCP consent page;
-  `install`, a bot's install link), `started` (`page`, from a page of this site; `link`, from anywhere else),
+  `install`, a bot's install link; `dashboard`, a bot's dashboard from its public page),
+  `started` (`page`, from a page of this site; `link`, from anywhere else),
   `sameBrowser` (it came back to the browser it started in), `confirmed` (it didn't, and the person pressed Finish
   signing in there; false with `sameBrowser` false: that browser was signed in as them already), and the kind of
   browser that finished it (`device`, `inApp`) and that started it (`startDevice`, `startInApp`). Log line (stdout):
@@ -501,6 +502,7 @@ Where an account stopped (`stopped`, in this order): `built` (it messaged camel-
 another MCP client (its source, or a sign-in that went to the consent page; never worded as a web sign-up's)
 `mcp_left` (left the client's Connect page without choosing, which a grant-based source can't see), `mcp_denied`,
 `mcp_unfinished` (allowed, but the client never finished connecting) or `mcp_unused` (connected, nothing asked yet);
+`dashboard` (signed in from a bot's dashboard link and has not built anything),
 `create_flow` (the create flow's furthest step), `install` (signed in from an install link, never opened the web app),
 `app_no_step` (the web app started but the
 create flow never said so), `app_failed` (the web app said it couldn't start), `other_browser` (the sign-in came back

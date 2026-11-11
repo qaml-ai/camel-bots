@@ -16,7 +16,7 @@ import { wasIgnored } from "@/lib/activity";
 import { ALL_CHANNELS } from "@/lib/binding";
 import { nameFromApp, suggestIdentity, uniqueName } from "@/lib/naming";
 import { TERMS_VERSION } from "@/lib/legal";
-import { signInReturn } from "@/lib/sign-in";
+import { signInReturn, signInUrl } from "@/lib/sign-in";
 import type { Api, BuilderChat } from "../contract";
 import { ApiError, CAMEL_BOT, type Activity, type Bot, type BotChanges, type ConfigChannel, type ConfigRole, type ServerIdentity, type ServerProfile, type CheckResult, type EventOutcome, type LiveMessage, type LogLine, type PreviewAction, type PreviewRequest, type PreviewRun, type Version } from "../types";
 import { appInServer, mockApps, mockInstallApp } from "./apps";
@@ -108,6 +108,11 @@ import { BOOK_CLUB, botView, camelIn, CHANNELS, countCall, fast, fitsRequest, GU
 /** The API, imitated in the browser with realistic latency. `?mock=new|empty|seeded|needs-token|problems` picks a starting state. */
 
 const state = load();
+// `?mockSignedOut`: this page starts signed out, whatever the scenario (a public bot's dashboard asks to sign in).
+if (new URLSearchParams(window.location.search).has("mockSignedOut")) {
+  state.signedIn = false;
+  save(state);
+}
 const pageViewerMode = new URLSearchParams(window.location.search).get("mockPageViewer");
 for (const id of state.dmTokenRequests ?? []) waitInDm(id);
 /** Ideas from links (`/new?idea=<id>`): the server's bot_ideas. `mockIdea` adds one. */
@@ -470,7 +475,15 @@ let userChat: BuilderChat | null = null;
 
 const help = mockHelp(state, latency, () => mockMe(state, { ops: onTeam }), window.location.search);
 const sharing = mockSharing(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
-const publicLinks = mockPublicLinks(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
+const { pagesAt: publicPagesAt, ...publicLinks } = mockPublicLinks(latency, () => state.bots.map((entry) => entry.bot), window.location.search, () => state.signedIn);
+/**
+ * A public bot's pages, asked for by its code (PageScope.code): the bot's own pages as the person looking sees them in
+ * that server (mock/public-links.ts says who that is). Live only, as the server's code routes: preview or `as` is 400.
+ */
+function publicPages(code: string, scope: PageScope) {
+  if (scope.preview || scope.as) throw new ApiError(400, "invalid_request", "Public dashboards show what is live only");
+  return publicPagesAt(code, scope.guild);
+}
 const history = mockHistory(latency, () => state.bots.map((entry) => entry.bot), window.location.search);
 /**
  * `?mockTerms=fail`: the first I agree fails, as a server that couldn't be reached; `changed`, it's refused because the
@@ -551,11 +564,18 @@ export const mockApi: Api = {
     // The sign-in page's button: they agreed by signing in, as the server records it.
     if (options?.agree === TERMS_VERSION) state.termsAgreed = true;
     save(state);
-    // Back to the same page, without the scenario that would seed it signed out again (nor the switch that would ask
-    // what signing in just agreed to).
+    // The sign-in the real app would start (where it comes back to, its source), for tests, in sessionStorage.
+    try {
+      window.sessionStorage.setItem("camel-bots:mock:sign-in", signInUrl(window.location, options));
+    } catch {
+      // Without storage nothing is kept.
+    }
+    // Back to the same page, without the scenario that would seed it signed out again (nor the switches that would ask
+    // what signing in just agreed to, or sign it out again).
     const at = new URL(window.location.href);
     at.searchParams.delete("mock");
     at.searchParams.delete("mockTerms");
+    at.searchParams.delete("mockSignedOut");
     // A friend's invite waits for their first camel-builder message (src/app/referrals.ts), so it lands pending.
     window.location.assign(options?.referral ? "/?referred=1&mockReferrals=pending" : signInReturn(at));
   },
@@ -967,18 +987,32 @@ export const mockApi: Api = {
   },
   async botPages(id, scope) {
     await latency();
+    if (scope.code) {
+      const at = publicPages(scope.code, scope);
+      return mockPages.list(at.bot, at.viewer, false);
+    }
     return mockPages.list(id, pageViewer(id, scope), scope.preview);
   },
   async botPage(id, page, scope) {
     await latency();
+    // A public bot's pages, by its code: this build draws kit 2, as real.ts says (`kit=2`).
+    if (scope.code) {
+      const at = publicPages(scope.code, scope);
+      return mockPages.page(at.bot, page, scope, at.viewer, true);
+    }
     return mockPages.page(id, page, scope, pageViewer(id, scope));
   },
   async botPageData(id, request) {
     await latency();
+    if (request.code) return mockPages.data(request, publicPages(request.code, request).viewer);
     return mockPages.data(request, pageViewer(id, request));
   },
   async botPageCall(id, request) {
     await latency();
+    if (request.code) {
+      const at = publicPages(request.code, request);
+      return mockPages.call(at.bot, request, at.viewer);
+    }
     return mockPages.call(id, request, pageViewer(id, request));
   },
   async botConfig(id, preview = false, guild = null) {

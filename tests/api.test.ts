@@ -2388,7 +2388,44 @@ test("owner server configuration resolves each event guild, preserves access out
   assert.equal((await new BotConfig(db).snapshot(ownBot, "live", built.manifest.config, GUILD, true)).greeting, "hello");
 });
 
-test("server managers read and change one server's settings of a bot installed there, and nothing else; Discord is asked on every call", { skip, timeout: 60_000 }, async t => {
+test("released dashboards count generated settings only when a server field exists", { skip, timeout: 60_000 }, async t => {
+  const { node, db, call, create, ana, bo } = await appsNode(t);
+  const { compilePages, hasPageAt, isGeneratedPage } = await import("../src/api/pages.ts");
+  const { bundleBot } = await import("../src/runtime/index.ts");
+  const v8 = new V8Exec({ prespawn: 0 });
+  t.after(() => v8.close());
+  const bot = await create(ana, "dashboard"), publicCode = "dashboardsettings";
+  await node.directory.bind(bot, GUILD, [CHANNEL]);
+  await db.query('insert into bot_public_links (bot, code, "on", made_by) values ($1, $2, true, $3)', [bot, publicCode, USERS.ana.id]);
+  const cases = [
+    { name: "no ui or settings", config: {}, page: false, expected: false },
+    { name: "bot-only settings", config: { note: { type: "text", label: "Note", scope: "bot", default: "private" } }, page: false, expected: false },
+    { name: "server settings", config: { greeting: { type: "text", label: "Greeting", default: "hello" } }, page: false, expected: true },
+    { name: "real ui page", config: {}, page: true, expected: true },
+  ];
+  for (const entry of cases) {
+    const files: Record<string, string> = { "bot.ts": `export const manifest = { storage: "server", config: ${JSON.stringify(entry.config)} }; export default { async message() {} };` };
+    if (entry.page) files["ui/index.tsx"] = 'import { Page, Text } from "@camel/ui"; export default <Page title="Scores" access="member"><Text>Scores</Text></Page>;';
+    const built = await bundleBot({ "bot.ts": files["bot.ts"] }, "bot.ts", { pool: v8 });
+    const compiled = compilePages(files, built.manifest);
+    assert.deepEqual(compiled.problems, [], entry.name);
+    assert.equal(isGeneratedPage(compiled.pages[0]), !entry.page, entry.name);
+    for (const level of ["owner", "guildAdmin"] as const) {
+      assert.equal(hasPageAt(compiled.pages, built.manifest.ui, built.manifest.config, level), entry.expected, `${entry.name}: ${level}`);
+    }
+    await node.release(bot, (await node.versions.create(bot, built.script, built.manifest, { handlers: built.handlers, pages: compiled.pages })).version);
+    const publicBot = await call("", "GET", `/api/public-bots/${publicCode}`);
+    assert.equal(publicBot.status, 200, JSON.stringify(publicBot.body));
+    assert.equal(publicBot.body.dashboard, entry.expected, entry.name);
+    for (const cookie of [ana, bo]) {
+      const listed = await call(cookie, "GET", `/api/servers/${GUILD}/bots`);
+      assert.equal(listed.status, 200, JSON.stringify(listed.body));
+      assert.equal(listed.body.bots.find((entry: { id: string }) => entry.id === bot).hasPage, entry.expected, entry.name);
+    }
+  }
+});
+
+test("server managers read and change one server's settings of a bot installed there, and nothing else; only Discord failures are cached", { skip, timeout: 60_000 }, async t => {
   // Ana owns the bots and is in no server; Bo's rights in GUILD (and, below, OTHER_GUILD) are what Discord says now.
   let bo: { owner: boolean; permissions: bigint } | null = { owner: false, permissions: Permissions.ADMINISTRATOR };
   const { node, discord, call, create, ana, bo: boCookie, db } = await appsNode(t, { member: user => user === "ana" ? null : bo });
@@ -2472,9 +2509,19 @@ test("server managers read and change one server's settings of a bot installed t
   assert.equal(quiet.status, 200, JSON.stringify(quiet.body));
   assert.deepEqual(quiet.body, { guild: { id: QUIET_GUILD, name: "Quiet server" }, bots: [] });
 
-  // A bot not installed in this server is a 404 whoever asks; one in a server Bo doesn't manage is a 403.
-  assert.deepEqual(code(await call(boCookie, "GET", path(GUILD, away))), [404, "not_found"]);
-  assert.deepEqual(code(await call(boCookie, "GET", path(OTHER_GUILD, away))), [403, "not_a_manager"]);
+  // Managers and owners retain 404 for an absent installation. Strangers cannot tell it from missing rights.
+  const guildCalls = () => discord.requests.filter(request => request.path === "/users/@me/guilds").length;
+  const asksBefore = guildCalls();
+  const managedAbsent = await call(boCookie, "GET", path(GUILD, away));
+  assert.equal(guildCalls(), asksBefore + 1, "an absent installation still asks Discord");
+  assert.deepEqual([...code(managedAbsent), managedAbsent.body.error.message], [404, "not_found", "No such bot in that server"]);
+  const forbidden = await call(boCookie, "GET", path(OTHER_GUILD, away));
+  const absent = await call(boCookie, "GET", path("100000000000000010", away));
+  assert.equal(guildCalls(), asksBefore + 3);
+  assert.deepEqual([...code(absent), absent.body.error.message], [403, "not_a_manager", "You can't open this in that server."]);
+  assert.deepEqual(forbidden, absent);
+  assert.deepEqual(code(await call(ana, "GET", path(GUILD, away))), [404, "not_found"]);
+  assert.equal(guildCalls(), asksBefore + 3, "the owner skips Discord for an absent installation");
   assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${OTHER_GUILD}/bots`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", path("not-a-server", bot))), [400, "invalid_request"]);
   // A manager of another server only.
@@ -2495,16 +2542,21 @@ test("server managers read and change one server's settings of a bot installed t
 
   // Discord failing fails closed, with when to ask again; the owner needs no Discord answer.
   t.mock.method(console, "error", () => {});
+  const realNow = Date.now;
+  let clockOffset = 0, retryAfter = 0;
+  t.mock.method(Date, "now", () => realNow() + clockOffset);
   discordDown = true;
-  for (const [method, route] of [["GET", path(GUILD, bot)], ["PATCH", path(GUILD, bot)], ["GET", `/api/servers/${GUILD}/bots`]] as const) {
+  for (const [method, route] of [["GET", path(GUILD, bot)], ["GET", path(GUILD, away)], ["PATCH", path(GUILD, bot)], ["GET", `/api/servers/${GUILD}/bots`]] as const) {
     const down = await call(boCookie, method, route, method === "PATCH" ? { values: { greeting: "down" }, revision: 1, baseRevision: 0, schemaVersion: view.body.schemaVersion } : undefined);
     assert.deepEqual(code(down), [503, "discord_unavailable"], route);
     assert.ok(down.body.error.retryAfter > 0);
+    retryAfter = down.body.error.retryAfter;
   }
   assert.equal((await call(ana, "GET", path(GUILD, bot))).status, 200);
   discordDown = false;
+  clockOffset += (retryAfter + 1) * 1000;
 
-  // The bot leaves the server after the permission check and before the write: the lock-time recheck refuses it.
+  // The bot leaves while Discord answers: the installation check sees it leave and refuses the write.
   const current = await call(boCookie, "GET", path(GUILD, bot));
   onGuilds = async () => { await db.query("update discord_guilds set installed = false where guild = $1", [GUILD]); };
   const left = await call(boCookie, "PATCH", path(GUILD, bot), { values: { greeting: "gone" }, revision: current.body.revision, baseRevision: current.body.baseRevision, schemaVersion: current.body.schemaVersion });
@@ -2634,7 +2686,9 @@ test("channel and role settings: listing for the server's managers and its owner
   bo = null;
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
   bo = { owner: false, permissions: Permissions.MANAGE_GUILD };
-  assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots/bot_absent/channels`)), [404, "not_found"]);
+  for (const picker of ["channels", "roles"]) {
+    assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots/bot_absent/${picker}`)), [404, "not_found"]);
+  }
 
   // Save-time checks: the id is that server's, of a kind the setting takes, and one the bot can see or choose.
   for (const [values, why] of [
