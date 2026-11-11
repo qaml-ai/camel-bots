@@ -431,4 +431,9 @@ export const PAGE = {
   raidOver: "That raid is over.",
   handled: "Someone already handled this.",
   done: "Done.",
+  /** After "Done.", each part of it that didn't go. */
+  notDone: {
+    timeout: "They couldn't be timed out.", kick: "They couldn't be kicked.", ban: "They couldn't be banned.",
+    unban: "Their ban couldn't be lifted.", delete: "A message couldn't be deleted.", back: "A message couldn't be put back.",
+  },
 };

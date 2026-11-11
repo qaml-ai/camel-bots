@@ -151,13 +151,30 @@ function acceptLine(c: Case, name: string, gone: boolean, now: number, standing:
   return [line, PAGE.keepLine(name, gone)].filter(Boolean).join(" ");
 }
 
+/**
+ * The parts of a done answer that didn't go, as the plain functions word them (Discord's no after "Discord refused to …",
+ * or the module's own), each named in the page's words.
+ */
+const NOT_DONE: ReadonlyArray<readonly [RegExp, string]> = [
+  [/Discord refused to time out |Couldn't time them out\./, PAGE.notDone.timeout],
+  [/Discord refused to kick |I can't kick /, PAGE.notDone.kick],
+  [/Discord refused to ban |I can't ban /, PAGE.notDone.ban],
+  [/Discord refused to unban |They're still banned\./, PAGE.notDone.unban],
+  [/Discord refused to delete messages of /, PAGE.notDone.delete],
+  [/Couldn't put it back in /, PAGE.notDone.back],
+];
+
 function resultWords(fn: string, result: Result, permission: string): string {
   let text = result.text.replace(/ That member/g, " them");
   if (fn === "answerAppeal" && result.ok) text = text.replace(/ by <@!?\d+>/g, "");
   // The module's own sentences only: never Discord's or the host's words, which refusalOf keeps after "Discord refused
   // to …" (act.ts) and which can hold an address or database text.
   const clean = text.trim() !== "" && !/<@|<#|<t:|card|button|\//i.test(text) && !/Discord refused to /.test(text);
-  if (result.ok) return clean ? text : PAGE.done;
+  if (result.ok) {
+    if (clean) return text;
+    // Done, with a part that wasn't: that part is named, never hidden behind "Done.".
+    return [PAGE.done, ...NOT_DONE.filter(([found]) => found.test(text)).map(([, words]) => words)].join(" ");
+  }
   switch (result.why) {
     case "staff": return PAGE.refusal.staff;
     // The plain function's words name the permission it asked for (Ban Members to unban, Timeout Members to lift a timeout).

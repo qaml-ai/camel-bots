@@ -433,6 +433,25 @@ test("Remove it on the page does what an Unsure card's Remove it does with Give 
   assert.equal(page.cards.length, 2);
 });
 
+// Security round two, ruling 27: a done answer with a part Discord refused names that part, never "Done." alone.
+test("Remove it whose strike's timeout step Discord refuses with words the module doesn't know: the card says Discord's no, the page \"Done. They couldn't be timed out.\"", options, async () => {
+  const id = snowflake(), rae = newAccount(200, "Rae");
+  const refusal = "the gateway hung up mid-call (EPIPE)";
+  const { card, page, pageRuns } = await sameAsCard({
+    start: () => rigWith(["moderation"], { steps: "1 = 10m" }),
+    seed: async rig => {
+      const c = await unsureFlag(rig, rae, id);
+      rig.refusals.set("timeout", refusal);
+      return c;
+    },
+    card: (rig, c) => press(rig, `moderation:rm:${c}`, cardOf(rig, c)),
+    page: (rig, c) => method(rig, "answer", { case: c, answer: "remove" }),
+  });
+  assert.deepEqual(named(page, "timeout"), named(card, "timeout"), "the same refused timeout");
+  assert.equal(page.cases.filter(row => row.user_id === rae.id && row.kind === "remove").length, 1, "removed, with its strike");
+  assert.deepEqual(pageRuns.map(answerText), ["Done. They couldn't be timed out."]);
+});
+
 test("Delete it on the page does what a held Protect minors card's Delete it does: the message goes now, the case a right call, the rule never tuned", options, async () => {
   const id = snowflake(), cy = newAccount(200, "Kid");
   const { page, seeded } = await sameAsCard({
