@@ -494,18 +494,25 @@ function fitTiles(grid: HTMLElement) {
   }
 }
 
-/** Fits a row of tiles' numbers as it draws, when its width changes, and once the page's fonts are in. */
+/**
+ * Fits a row of tiles' numbers as it draws, whenever a tile's words change (each tile loads its own data and draws
+ * again by itself, not with the row), when the row's width changes, and once the page's fonts are in. A tile's words
+ * changing is seen before the browser paints them, so a number never shows cut for a moment. Fitting changes only
+ * sizes and classes, which these don't watch.
+ */
 function useFitTiles(grid: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const at = grid.current;
     if (!at) return;
-    fitTiles(at);
     let width = at.clientWidth, live = true;
-    void document.fonts?.ready.then(() => { if (live) fitTiles(at); });
-    if (typeof ResizeObserver === "undefined") return () => { live = false; };
-    const observer = new ResizeObserver(() => { if (at.clientWidth !== width) { width = at.clientWidth; fitTiles(at); } });
-    observer.observe(at);
-    return () => { live = false; observer.disconnect(); };
+    const fit = () => { if (live) fitTiles(at); };
+    fit();
+    void document.fonts?.ready.then(fit);
+    const words = typeof MutationObserver === "undefined" ? null : new MutationObserver(fit);
+    words?.observe(at, { childList: true, subtree: true, characterData: true });
+    const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { if (at.clientWidth !== width) { width = at.clientWidth; fit(); } });
+    sizes?.observe(at);
+    return () => { live = false; words?.disconnect(); sizes?.disconnect(); };
   });
 }
 

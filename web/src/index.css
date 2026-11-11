@@ -2656,7 +2656,8 @@
   /* Cards: a card's foot (its label and the button under it, or the last part alone) sits at its bottom, so the labels
      and buttons of a row of cards line up, a full night's faded button in the same place as the others' (round 2). */
   .dash-list.dash-cards > .dash-item > .dash-row > :last-child:not(:first-child):not(.dash-tag + *) { margin-top: auto; }
-  .dash-list.dash-cards > .dash-item > .dash-row > .dash-tag:not(:first-child):has(+ .dash-btns:last-child) { margin-top: auto; }
+  .dash-list.dash-cards .dash-row > .dash-tag:not(:first-child):has(+ .dash-btns:last-child) { margin-top: auto; }
+  .dash-list.dash-cards .dash-row > .dash-tag + .dash-btns:last-child { margin-top: 0; }
 
   /* A donut beside another chart: one column until each card has room for the legend beside the ring, so neither card
      stands half empty beside the other. The legend's shares in the counts' face, muted. */
