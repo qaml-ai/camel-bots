@@ -208,6 +208,7 @@ export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<vo
 // ── History ──
 
 const KIND_WORDS: Readonly<Record<string, string>> = {
+  allowappeals: "Appeals allowed again by",
   warn: "Strike from", timeout: "Timed out by", untimeout: "Timeout lifted by", kick: "Kicked by", ban: "Banned by", unban: "Unbanned by", note: "Note from", purge: "Messages purged by",
   unstrike: "Strike removed by", "discord-ban": "Banned in Discord by", "discord-kick": "Kicked in Discord by", "discord-timeout": "Timed out in Discord by", "discord-unban": "Unbanned in Discord by",
 };

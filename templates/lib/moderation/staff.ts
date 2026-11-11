@@ -4,7 +4,7 @@
 // did") and returns done, or a refusal in the words a card gives. The person's Discord permissions are read fresh on
 // every call and never passed in: being let onto a page is no permission to moderate.
 //   answerFlag, removeFlagged, undoCase, actOnMember (buttons.ts) · removeStrike, addNote (commands.ts)
-//   answerAppeal, stopAppeals (appeals.ts) · endRaid, banRaiders (raid.ts)
+//   answerAppeal, stopAppeals, allowAppeals (appeals.ts) · endRaid, banRaiders (raid.ts)
 import type { Ctx } from "camel-bots";
 import { fitText } from "../core/index.ts";
 import { CARD } from "./copy.ts";

@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, refusedWords, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -187,4 +187,17 @@ export async function stopAppeals(ctx: Ctx, core: ModCore, guild: string, by: Ac
   if (!isId(member)) return refuse("nothing", "");
   await ctx.sql.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", guild, member, Date.now());
   return { ok: true, text: "Their appeals will be refused from now on." };
+}
+
+/** Let a member appeal again, with a case saying who allowed it. */
+export async function allowAppeals(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string): Promise<Result> {
+  const stop = await notStaff(ctx, core, guild, actor.id);
+  if (stop) return stop;
+  if (!isId(member)) return refuse("nothing", "");
+  const { changes } = await ctx.sql.exec("update moderation_members set no_appeals = 0 where guild_id = ? and user_id = ? and no_appeals = 1", guild, member);
+  if (!changes) return refuse("nothing", "");
+  const [named] = await ctx.sql.query<{ user_name: string }>(
+    "select user_name from moderation_cases where guild_id = ? and user_id = ? and user_name != '' order by case_id desc limit 1", guild, member);
+  await newCase(ctx, guild, { user_id: member, user_name: named?.user_name ?? "", kind: "allowappeals", by_id: actor.id, by_name: actor.name, status: "right" });
+  return { ok: true, text: "They can appeal again." };
 }
