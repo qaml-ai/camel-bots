@@ -157,18 +157,21 @@ describe("Section and Stat", () => {
 
 describe("Table and List", () => {
   const columns = lit([{ key: "who.name", label: "Who", align: "end" }, { key: "n", label: "N", format: "number" }]);
-  it("draws labelled cells (the stacked card on a phone), numbered, with dotted keys", () => {
+  it("draws labelled cells, numbered, with dotted keys, the row's number and first column pinned", () => {
     const out = one(node("Table", { of: data(0), columns, numbered: lit(true) }), { 0: ready([{ who: { name: "Ann" }, n: 2000 }]) });
     expect(out).toContain('data-label="Who"');
     expect(out).toContain(">Ann<");
     expect(out).toContain(">2,000<");
     expect(out).toContain(">1<");
     expect(out).toContain('scope="col"');
-    // More than two columns fold under 560px of page width. Two stay a table, with the row's number or without.
+    expect(out).toContain('<td role="cell" data-label="#" class="dash-rank dash-pin">1</td>');
+    expect(out).toContain('<td role="cell" data-label="Who" class="dash-pin dash-pin-end dash-num">');
+    // A table is a table at every width (the founder's call, 2026-11-11): on a phone it scrolls sideways, never folds.
     expect(out).toContain('class="dash-table"');
-    expect(one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) })).toContain('class="dash-table"');
     const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
-    expect(one(node("Table", { of: data(0), columns: three }), { 0: ready([{ a: 1 }]) })).toContain("dash-table dash-table-fold");
+    const wide = one(node("Table", { of: data(0), columns: three }), { 0: ready([{ a: 1 }]) });
+    expect(wide).toContain('class="dash-table"');
+    expect(wide).not.toContain("fold");
   });
   it("shows a — for a cell whose key isn't in the row", () => {
     const out = one(node("Table", { of: data(0), columns }), { 0: ready([{ n: 1 }]) });
@@ -198,11 +201,11 @@ describe("Table and List", () => {
     expect(few.match(/class="dash-skel-end"/g)).toHaveLength(4);
     expect(few).not.toContain("is-fold");
     expect(loading({}).match(/class="dash-skel-row"/g)).toHaveLength(5);
-    // One that folds on a phone gets a line for each column there.
+    // A wider one loads the same way: a table is one line a row at every width.
     const three = lit([{ key: "a", label: "A" }, { key: "b", label: "B" }, { key: "c", label: "C" }]);
-    const fold = one(node("Table", { of: data(0), columns: three, limit: lit(2) }));
-    expect(fold).toContain("dash-table-loading is-fold");
-    expect(fold.match(/class="dash-skel-cell"/g)).toHaveLength(6);
+    const wide = one(node("Table", { of: data(0), columns: three, limit: lit(2) }));
+    expect(wide).toContain('class="dash-table-loading"');
+    expect(wide).not.toContain("dash-skel-cell");
   });
   it("loads a tile with a small line under its number at its full height", () => {
     const shapes = (p: PageNode["p"]) => one(node("Stat", { label: lit("L"), value: data(0, "x"), ...p })).match(/class="dash-skel"/g);

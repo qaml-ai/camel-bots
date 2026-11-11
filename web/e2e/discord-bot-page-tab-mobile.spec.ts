@@ -47,8 +47,9 @@ test("phone: the start card and the Settings row of a bot with no page of its ow
 test("phone: the leaderboard at full size fits at 375 px", async ({ page }) => {
   await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast");
   await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
-  // The row is a card: each cell carries its column's label.
-  await expect(page.locator('td[data-label="Player"]').first()).toBeVisible();
+  // A table is a table on a phone too: its heading row shows, and the first column is pinned.
+  await expect(page.getByRole("columnheader", { name: "Player" })).toBeVisible();
+  await expect(page.locator('td.dash-pin[data-label="Player"]').first()).toBeVisible();
   const chart = page.getByRole("img", { name: "Points per day" });
   await expect(chart).toBeVisible();
   expect(await fits(page)).toBe(true);

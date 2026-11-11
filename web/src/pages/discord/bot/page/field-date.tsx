@@ -1,0 +1,273 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Popover } from "radix-ui";
+import { formatDuration, parseDuration } from "@shared/bot-config";
+import { cn } from "@/lib/utils";
+import {
+  addDays, addMonths, clockLabel, clockText, dayLabel, dayLong, dayText, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel, nextHalfHour, parseClock, parseDay,
+  parseTypedClock, sameDay, splitWall, weekdayNames, weekStart, zonedParts, zonedToUtc, zoneName, type Clock, type Day,
+} from "./dates";
+import { usePageHost } from "./host";
+
+/**
+ * A page's `date` and `datetime` fields (kit 3), after Discord's Create Event window: the day in a field that opens a
+ * calendar, and beside it the time, typed or picked from a list of half hours. The person picks on their own clock; a
+ * small grey line under a `datetime` names their time zone. What the field holds: "YYYY-MM-DD" for a date, and for a
+ * datetime "YYYY-MM-DDTHH:MM" on that clock (either side empty while unpicked, "?" for a time that can't be read),
+ * which actions.tsx turns into UTC as it sends.
+ *
+ * The calendar is a grid for the keyboard: the arrows move a day or a week, Page Up and Page Down a month (with Shift a
+ * year), Home and End the week's ends, Enter or Space picks, Escape closes. Each day is named in full for a screen
+ * reader, today is marked as today and the picked day as picked.
+ */
+
+/** What the date's field and its calendar need. */
+interface DayProps {
+  id: string; labelId: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; required: boolean;
+  onChange: (next: string) => void;
+}
+
+export function DateField(props: DayProps) {
+  return <div className="dash-when is-day"><DayButton {...props} /></div>;
+}
+
+/** A pressed field shows no ring when its list closes and focus comes back to it (as the app's Select does). */
+const pointer = {
+  onPointerDown: (event: { currentTarget: HTMLElement }) => { event.currentTarget.dataset.pointer = ""; },
+  onKeyDown: (event: { currentTarget: HTMLElement }) => { delete event.currentTarget.dataset.pointer; },
+  onBlur: (event: { currentTarget: HTMLElement }) => { if (event.currentTarget.getAttribute("aria-expanded") !== "true") delete event.currentTarget.dataset.pointer; },
+};
+
+function DayButton({ id, labelId, value, busy, invalid, describedBy, required, onChange, zone }: DayProps & { zone?: string }) {
+  const { t, locale } = usePageHost();
+  const [open, setOpen] = useState(false);
+  const day = parseDay(value);
+  const valueId = `${id}-value`;
+  const today = zonedParts(Date.now(), zone ?? localZone()).day;
+  return <Popover.Root open={open} onOpenChange={next => { if (!next || !busy) setOpen(next); }}>
+    <Popover.Trigger asChild>
+      <button id={id} type="button" className="dash-input dash-pick dash-day dash-focus" aria-haspopup="dialog" aria-expanded={open} aria-labelledby={`${labelId} ${valueId}`}
+        aria-invalid={invalid || undefined} aria-disabled={busy || undefined} aria-describedby={describedBy} {...pointer}>
+        <span id={valueId} className="dash-pick-value">
+          {day ? <span className="dash-pick-name">{dayLabel(day, locale)}</span> : <span className="dash-pick-none">{t("Pick a date")}</span>}
+        </span>
+        <CalendarDays className="dash-pick-arrow" aria-hidden="true" />
+      </button>
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Content className="dash-cal" align="start" sideOffset={4} collisionPadding={8} aria-label={t("Choose a date")}
+        onOpenAutoFocus={event => event.preventDefault()}>
+        <Calendar picked={day} today={today} locale={locale} required={required}
+          onPick={next => { onChange(next ? dayText(next) : ""); setOpen(false); }} onClose={() => setOpen(false)} />
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
+}
+
+/** A month of days to pick from, opened on the picked day's month, else today's. */
+function Calendar({ picked, today, locale, required, onPick, onClose }: { picked: Day | null; today: Day; locale: string; required: boolean; onPick: (day: Day | null) => void; onClose: () => void }) {
+  const { t } = usePageHost();
+  const [focus, setFocus] = useState<Day>(picked ?? today);
+  const grid = useRef<HTMLTableElement>(null);
+  const headingId = useId();
+  const first = useMemo(() => weekStart(locale), [locale]);
+  const names = useMemo(() => weekdayNames(locale, first), [locale, first]);
+  const longNames = useMemo(() => weekdayNames(locale, first, "long"), [locale, first]);
+  const weeks = monthGrid(focus.y, focus.m, first);
+  // The day with the keyboard's focus has it in the page too: on opening, and after every move.
+  const moved = useRef(false);
+  useLayoutEffect(() => {
+    grid.current?.querySelector<HTMLButtonElement>(`[data-day="${dayText(focus)}"]`)?.focus({ preventScroll: !moved.current });
+    moved.current = true;
+  }, [focus]);
+  const keys = (event: KeyboardEvent<HTMLTableElement>) => {
+    const step: Record<string, () => Day> = {
+      ArrowLeft: () => addDays(focus, -1), ArrowRight: () => addDays(focus, 1), ArrowUp: () => addDays(focus, -7), ArrowDown: () => addDays(focus, 7),
+      PageUp: () => addMonths(focus, event.shiftKey ? -12 : -1), PageDown: () => addMonths(focus, event.shiftKey ? 12 : 1),
+      Home: () => addDays(focus, -((new Date(Date.UTC(focus.y, focus.m - 1, focus.d)).getUTCDay() - first + 7) % 7)),
+      End: () => addDays(focus, 6 - ((new Date(Date.UTC(focus.y, focus.m - 1, focus.d)).getUTCDay() - first + 7) % 7)),
+    };
+    // In a language written right to left, left is later.
+    const rtl = grid.current ? getComputedStyle(grid.current).direction === "rtl" : false;
+    const key = rtl && event.key === "ArrowLeft" ? "ArrowRight" : rtl && event.key === "ArrowRight" ? "ArrowLeft" : event.key;
+    const next = step[key];
+    if (next) { event.preventDefault(); setFocus(next()); }
+    else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
+  };
+  const month = monthLabel(focus.y, focus.m, locale);
+  return <div className="dash-cal-box">
+    <div className="dash-cal-head">
+      <button type="button" className="dash-cal-step dash-focus" aria-label={t("Previous month")} onClick={() => setFocus(addMonths(focus, -1))}><ChevronLeft aria-hidden="true" /></button>
+      <h3 id={headingId} className="dash-cal-month" aria-live="polite">{month}</h3>
+      <button type="button" className="dash-cal-step dash-focus" aria-label={t("Next month")} onClick={() => setFocus(addMonths(focus, 1))}><ChevronRight aria-hidden="true" /></button>
+    </div>
+    <table ref={grid} role="grid" className="dash-cal-grid" aria-labelledby={headingId} onKeyDown={keys}>
+      <thead>
+        <tr>{names.map((name, at) => <th key={at} scope="col" abbr={longNames[at]}><span aria-hidden="true">{name}</span><span className="sr-only">{longNames[at]}</span></th>)}</tr>
+      </thead>
+      <tbody>
+        {weeks.map((week, row) => <tr key={row}>
+          {week.map(day => {
+            const isPicked = sameDay(day, picked), isToday = sameDay(day, today), here = sameDay(day, focus);
+            return <td key={dayText(day)} aria-selected={isPicked}>
+              <button type="button" data-day={dayText(day)} tabIndex={here ? 0 : -1} aria-current={isToday ? "date" : undefined}
+                aria-label={isToday ? t("{day} (today)", { day: dayLong(day, locale) }) : dayLong(day, locale)}
+                className={cn("dash-cal-day", day.m !== focus.m && "is-other", isToday && "is-today", isPicked && "is-on")}
+                onClick={() => onPick(day)}>{day.d}</button>
+            </td>;
+          })}
+        </tr>)}
+      </tbody>
+    </table>
+    {/* A field that may be left empty can be emptied here, and any can go to today. */}
+    <div className="dash-cal-foot">
+      {!required && picked ? <button type="button" className="dash-cal-link dash-focus" onClick={() => onPick(null)}>{t("Clear date")}</button> : <span />}
+      <button type="button" className="dash-cal-link dash-focus" onClick={() => setFocus(today)}>{t("Today")}</button>
+    </div>
+  </div>;
+}
+
+/**
+ * `datetime`: the day and the time side by side, and the person's time zone under them. Picking a day with no time yet
+ * starts the time at the next half hour, as Discord's events do.
+ */
+export function DateTimeField({ id, labelId, label, value, busy, invalid, describedBy, required, onChange, zone = localZone() }: DayProps & { label: string; zone?: string }) {
+  const { t, locale } = usePageHost();
+  const { day, time } = splitWall(value);
+  const picked = parseDay(day), clock = parseClock(time);
+  const at = picked && clock ? zonedToUtc(picked, clock, zone) : Date.now();
+  const zoneId = `${id}-zone`;
+  const described = [describedBy, zoneId].filter(Boolean).join(" ");
+  // What a problem is about: the day when there is none, else the time when there is none, else both.
+  const dayBad = !!invalid && (!picked || !!clock), timeBad = !!invalid && !!picked;
+  return <div className="dash-when-wrap">
+    <div className="dash-when" role="group" aria-labelledby={labelId}>
+      <DayButton id={id} labelId={labelId} value={day} busy={busy} invalid={dayBad} describedBy={described} required={required} zone={zone}
+        onChange={next => onChange(next ? joinWall(next, time || clockText(nextHalfHour(Date.now(), zone))) : "")} />
+      <TimeBox id={`${id}-time`} label={t("{field}, time", { field: label })} value={time} busy={busy} invalid={timeBad} describedBy={described} locale={locale}
+        onChange={next => onChange(joinWall(day, next))} />
+    </div>
+    <p id={zoneId} className="dash-when-zone">{t("Shown in your time zone, {zone}.", { zone: zoneName(zone, locale, at) })}</p>
+  </div>;
+}
+
+/**
+ * `duration` (kit 3): a length of time typed the way people say it ("10m", "1h 30m", "2d"), as Settings' duration
+ * rows take it, with what it reads as in the small line under it. The method gets whole milliseconds.
+ */
+export function DurationField({ id, value, busy, invalid, describedBy, problemShown, onChange, onEnter }: {
+  id: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; problemShown: boolean; onChange: (next: string) => void; onEnter?: () => void;
+}) {
+  const { t } = usePageHost();
+  const read = parseDuration(value);
+  const readsId = `${id}-reads`;
+  return <>
+    <input id={id} type="text" className="dash-input" autoComplete="off" spellCheck={false} value={value} placeholder={t("Like 10m, 2h or 1d")} readOnly={busy}
+      aria-invalid={invalid || undefined} aria-describedby={[describedBy, value.trim() && !problemShown ? readsId : ""].filter(Boolean).join(" ") || undefined}
+      onChange={event => onChange(event.target.value)}
+      onKeyDown={event => { if (onEnter && event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); onEnter(); } }} />
+    {/* What it reads as, once something is typed; a problem takes the line's place. */}
+    {value.trim() && !problemShown ? <p id={readsId} className="dash-field-hint">{read === null ? t("Type a time like 30s, 10m, 2h or 1d.") : t("Reads as {duration}.", { duration: formatDuration(read) })}</p> : null}
+  </>;
+}
+
+/** The time a field shows for what it holds: the time in the person's words, nothing, or what they typed. */
+const shownTime = (value: string, locale: string) => {
+  const clock = parseClock(value);
+  return clock ? clockLabel(clock, locale) : "";
+};
+
+/**
+ * The time: a box to type in ("3:30 PM", "15h30", "15:30"), with a list of the day's half hours under it while it has
+ * the focus. The arrows move along the list, Enter takes the lit one (or what was typed), Escape closes the list.
+ * What can't be read as a time is kept as typed, and the field says so when it is sent.
+ */
+function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChange }: {
+  id: string; label: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; locale: string; onChange: (next: string) => void;
+}) {
+  const [text, setText] = useState(() => shownTime(value, locale));
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  // The arrows were used since the last key typed: Enter takes the lit line, else what was typed (6:45 stays 6:45).
+  const arrowed = useRef(false);
+  const listId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // What the field holds can change from outside (a day picked starts the time): the box follows it.
+  const held = useRef(value);
+  useEffect(() => {
+    if (value === held.current) return;
+    held.current = value;
+    if (value !== "?") setText(shownTime(value, locale));
+  }, [value, locale]);
+  const set = (next: string) => { held.current = next; onChange(next); };
+  const nearest = (clock: Clock | null) => (clock ? Math.min(HALF_HOURS.length - 1, Math.round((clock.h * 60 + clock.min) / 30)) : 18);
+  const openList = () => {
+    if (busy) return;
+    setOpen(true);
+    setActive(nearest(parseClock(value) ?? parseTypedClock(text, locale)));
+  };
+  useLayoutEffect(() => {
+    if (open && active >= 0) list.current?.querySelector(`#${CSS.escape(`${listId}-${active}`)}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, active, listId]);
+  const take = (clock: Clock) => { setText(clockLabel(clock, locale)); set(clockText(clock)); setOpen(false); };
+  const type = (typed: string) => {
+    if (busy) return;
+    arrowed.current = false;
+    setText(typed);
+    const clock = parseTypedClock(typed, locale);
+    set(!typed.trim() ? "" : clock ? clockText(clock) : "?");
+    if (clock) setActive(nearest(clock));
+    if (!open) setOpen(true);
+  };
+  const keys = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) return openList();
+      arrowed.current = true;
+      setActive(at => Math.max(0, Math.min(HALF_HOURS.length - 1, (at < 0 ? nearest(null) : at) + (event.key === "ArrowDown" ? 1 : -1))));
+    } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      if (!open) return;
+      // Taking a time is not sending the form: the window's Enter is for a closed list.
+      event.preventDefault();
+      event.stopPropagation();
+      const typed = parseTypedClock(text, locale);
+      if (typed && !arrowed.current) take(typed);
+      else if (active >= 0) take(HALF_HOURS[active]!);
+    } else if (event.key === "Escape" && open) { event.preventDefault(); event.stopPropagation(); setOpen(false); }
+    else if (event.key === "Tab") setOpen(false);
+  };
+  const leave = () => {
+    setOpen(false);
+    const clock = parseTypedClock(text, locale);
+    if (clock) { setText(clockLabel(clock, locale)); set(clockText(clock)); }
+  };
+  const activeId = open && active >= 0 ? `${listId}-${active}` : undefined;
+  return <Popover.Root open={open} onOpenChange={next => { if (!next) setOpen(false); }}>
+    <Popover.Anchor asChild>
+      <div className={cn("dash-input dash-time", invalid && "is-invalid")}>
+        <input ref={input} id={id} type="text" role="combobox" inputMode="text" autoComplete="off" spellCheck={false} className="dash-time-input" aria-label={label}
+          aria-autocomplete="list" aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={activeId} aria-invalid={invalid || undefined}
+          aria-describedby={describedBy} readOnly={busy} placeholder={clockLabel({ h: 12, min: 0 }, locale)} value={text}
+          onChange={event => type(event.target.value)} onKeyDown={keys} onClick={openList} onBlur={leave} />
+        <ChevronDown className="dash-pick-arrow" aria-hidden="true" onPointerDown={event => { event.preventDefault(); if (open) setOpen(false); else { input.current?.focus(); openList(); } }} />
+      </div>
+    </Popover.Anchor>
+    <Popover.Portal>
+      <Popover.Content className="dash-pick-menu dash-time-menu" align="start" sideOffset={4} collisionPadding={8}
+        onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
+        // The box is outside the list: pressing it again must not close what it opens.
+        onInteractOutside={event => { if (event.target instanceof Node && input.current?.parentElement?.contains(event.target)) event.preventDefault(); }}>
+        <div ref={list} id={listId} role="listbox" className="dash-pick-list" aria-label={label}>
+          {HALF_HOURS.map((clock, index) => {
+            const on = value === clockText(clock);
+            return <div key={index} id={`${listId}-${index}`} role="option" aria-selected={on} className="dash-pick-line" data-active={index === active || undefined}
+              onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()} onClick={() => take(clock)}>
+              <span className="dash-pick-value"><span className="dash-pick-name">{clockLabel(clock, locale)}</span></span>
+            </div>;
+          })}
+        </div>
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
+}

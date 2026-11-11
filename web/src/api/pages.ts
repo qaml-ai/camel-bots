@@ -69,6 +69,8 @@ export interface PageError {
   message: string;
   runId?: string;
   retryAfterMs?: number;
+  /** A call's `field_invalid` (kit 3): the field its words are about, when the server names one. */
+  field?: string;
 }
 export const pageErrorSchema = z.object({
   status: z.number(), code: z.string(), message: z.string(), runId: z.string().optional(), retryAfterMs: z.number().optional(),
@@ -98,8 +100,9 @@ export type PageCallResponse = z.infer<typeof pageCallResponseSchema>;
 /** A failed request, as the page shows it. */
 export function pageErrorOf(error: unknown): PageError {
   if (typeof error === "object" && error !== null && "status" in error && "code" in error) {
-    const e = error as { status: number; code: string; message?: string; retryAfter?: number; runId?: string };
-    return { status: e.status, code: e.code, message: e.message ?? "", ...(e.runId ? { runId: e.runId } : {}), ...(typeof e.retryAfter === "number" ? { retryAfterMs: e.retryAfter * 1000 } : {}) };
+    const e = error as { status: number; code: string; message?: string; retryAfter?: number; runId?: string; field?: string };
+    return { status: e.status, code: e.code, message: e.message ?? "", ...(e.runId ? { runId: e.runId } : {}), ...(typeof e.retryAfter === "number" ? { retryAfterMs: e.retryAfter * 1000 } : {}),
+      ...(typeof e.field === "string" && e.field ? { field: e.field } : {}) };
   }
   return { status: 0, code: "network", message: error instanceof Error ? error.message : "" };
 }

@@ -830,10 +830,24 @@
   .dash-card > :is(.dash-table-wrap, .dash-list):first-child { border-radius: 7px 7px 0 0; }
   .dash-card > :is(.dash-table-wrap, .dash-list):only-child { border-radius: 7px; }
 
-  /* Table. Under 560px a table of one or two columns stays a line a row; a wider one folds, each row a block
-     with every cell's column name beside it. */
-  .dash-table-wrap { position: relative; min-width: 0; overflow: hidden; }
-  .dash-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  /* Table (the founder's call, 2026-11-11): a real table at every width, its heading row on top. When its columns
+     don't fit its card (a phone, the chat's narrow window) it scrolls sideways with each column at its own size,
+     nothing squished, and its first column (with the row's number) stays pinned at the left, so every row still says
+     whose it is. Once it has scrolled, a hairline and a soft shadow mark the pinned edge (render.tsx sets
+     `data-scrolled`). Rows are a list row's 48px. `--dash-pin-bg`: the surface the pinned cells paint, the card's. */
+  .dash-table-wrap {
+    --dash-pin-bg: var(--card);
+    --dash-rank: 44px;
+    position: relative;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--secondary) transparent;
+  }
+  /* Separate borders, drawn on the cells: a pinned cell keeps its lines as the rest scroll under it. */
+  .dash-table { width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
   .dash-table th {
     padding: 8px 16px;
     border-top: 1px solid var(--border);
@@ -844,78 +858,38 @@
     text-align: left;
     white-space: nowrap;
   }
-  .dash-table td { padding: 10px 16px; border-top: 1px solid var(--border); overflow-wrap: anywhere; vertical-align: middle; }
+  /* A cell is one line at its own width. Words wrap only inside their own 240px (`.dash-cell-text`). */
+  .dash-table td { height: 48px; padding: 10px 16px; border-top: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+  .dash-cell-text { display: block; width: max-content; max-width: 240px; white-space: normal; overflow-wrap: break-word; }
   .dash-table tbody tr:hover td { background: rgb(255 255 255 / 3%); }
-  .dash-table .dash-rank { width: 36px; padding-right: 0; color: var(--muted-foreground); font-weight: 500; white-space: nowrap; }
-  .dash-table .dash-rank + td { padding-left: 8px; }
-  .dash-table .dash-num { text-align: right; white-space: nowrap; }
-  .dash-table td.dash-num { font-size: 16px; line-height: 20px; }
-  .dash-table .dash-table-act { text-align: right; }
-  .dash-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td { border-top: 0; }
-  /* A table folds by its card (kit 2): one of more than three columns under 840px (below), any other under 560px. */
-  /* By the room the card has (data-room, room.ts). */
-  .dash-table-fold:not(:where([data-room~="560"] *)), .dash-table-fold tbody:not(:where([data-room~="560"] *)) { display: block; }
-  .dash-table-fold tr:not(:where([data-room~="560"] *)) { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
-  .dash-card > .dash-table-wrap:first-child .dash-table-fold tbody tr:first-child:not(:where([data-room~="560"] *)) { border-top: 0; }
-  .dash-table-fold td:not(:where([data-room~="560"] *)), .dash-table-fold td.dash-num:not(:where([data-room~="560"] *)) {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    width: auto;
-    padding: 4px 0;
-    border-top: 0;
-    font-size: 14px;
-    line-height: 20px;
-    text-align: right;
-    white-space: normal;
-  }
-  .dash-table-fold td:not(:where([data-room~="560"] *))::before {
-    content: attr(data-label);
-    flex: none;
-    max-width: 45%;
-    color: var(--muted-foreground);
-    font-weight: 400;
-    text-align: left;
-  }
-  .dash-table-fold .dash-rank + td:not(:where([data-room~="560"] *)) { padding-left: 0; }
-  .dash-table-fold td.dash-table-act:not(:where([data-room~="560"] *)) { display: block; padding: 6px 0 4px; text-align: left; }
-  .dash-table-fold td.dash-table-act:not(:where([data-room~="560"] *))::before, .dash-table-fold td.dash-table-go:not(:where([data-room~="560"] *))::before { content: none; }
-  .dash-table-fold td.dash-table-go:not(:where([data-room~="560"] *)) { position: absolute; top: 50%; right: 16px; width: 32px; padding: 0; translate: 0 -50%; justify-content: flex-end; }
-  .dash-table-fold tr.is-opens:not(:where([data-room~="560"] *)) { position: relative; padding-right: 48px; }
-  .dash-table-fold tbody tr:hover td:not(:where([data-room~="560"] *)) { background: none; }
-  .dash-table-fold tbody tr.is-opens:hover:not(:where([data-room~="560"] *)) { background: rgb(255 255 255 / 3%); }
-  /* A table that stays a table has no heading row here, so a number says what it counts under itself, small,
-     muted and in lower case (a number column: `align: "end"` or `format: "number"`). */
-  .dash-table:not(.dash-table-fold) td:is(.dash-num, .dash-count-cell):not(:where([data-room~="560"] *))::after {
-    content: attr(data-label);
-    display: block;
-    color: var(--muted-foreground);
-    font-size: 12px;
-    line-height: 16px;
-    font-weight: 400;
-    text-transform: lowercase;
-  }
-  /* A table of people (render.tsx, `peopleOf`), folded (under 840px of card with more than three columns, else 560px):
-     each row the boards' member row, and still a table, so the rows line up. The person leads, with its line under the
-     name ("Next strike: 1 day timeout", 12/16 muted); the first number sits at the right with its column's name under
-     it, as above; then the 32px chevron cell. Its other columns are there for a screen reader only (they are in the
-     window). */
-  .dash-fold-sub { display: none; }
-  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) thead, .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-off { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) .dash-fold-sub { display: block; }
-  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-lead { width: 100%; max-width: 0; }
-  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-num { text-align: right; white-space: nowrap; font-size: 16px; line-height: 20px; }
-  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-fold-num::after { content: attr(data-label); display: block; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; text-transform: lowercase; }
-  .dash-table.is-people:is(.is-wide:not(:where([data-room~="840"] *)), :not(.is-wide, :where([data-room~="560"] *))) td.dash-table-go { width: 32px; padding-left: 0; }
-  /* Unfolded, its heading row is 36px (the boards' People), and its loading stand-in's with it, so nothing moves as the
-     rows come; other tables keep theirs. */
+  .dash-table .dash-rank { width: var(--dash-rank); min-width: var(--dash-rank); padding-right: 0; color: var(--muted-foreground); font-weight: 500; }
+  .dash-table .dash-rank + :is(td, th) { padding-left: 8px; }
+  .dash-table .dash-num { text-align: right; }
+  .dash-table td.dash-num { font-size: 14px; line-height: 20px; }
+  .dash-table .dash-table-act { text-align: right; white-space: normal; }
+  .dash-card > .dash-table-wrap:first-child thead th { border-top: 0; }
+  /* The pinned first column, and the row's number before it. Hovered, its fill is the row's, made opaque. */
+  .dash-table .dash-pin { position: sticky; left: 0; z-index: 1; background: var(--dash-pin-bg); }
+  .dash-table .dash-rank.dash-pin + .dash-pin { left: var(--dash-rank); }
+  .dash-table tbody tr:hover td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  .dash-table-wrap[data-scrolled] .dash-pin-end { box-shadow: inset -1px 0 0 var(--border); }
+  .dash-table-wrap[data-scrolled] .dash-pin-end::before { content: ""; position: absolute; top: 0; bottom: 0; left: 100%; width: 10px; background: linear-gradient(to right, rgb(0 0 0 / 32%), transparent); pointer-events: none; }
+  /* The pinned cell holds the row's own button, so the keyboard's ring goes round it, and the row is lit. */
+  .dash-table tr.is-opens:has(.dash-open:focus-visible) td:not(.dash-pin) { background: rgb(255 255 255 / 3%); }
+  .dash-table tr.is-opens:has(.dash-open:focus-visible) td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  /* Its heading row is 36px in a table of people (the boards' People), and its loading stand-in's with it, so nothing
+     moves as the rows come; other tables keep theirs. */
   .dash-table.is-people th { padding-block: 10px; }
   .dash-table-loading.is-people .dash-skel-head { height: 36px; }
-  /* A person's 32px picture keeps a row that is a table's line 48px: its cell is 7px above and below (the boards'). */
-  .dash-table:not(.dash-table-fold, .is-people) td.dash-person-cell,
-  .dash-table:is(.dash-table-fold, .is-people):is(.is-wide:where([data-room~="840"] *), :not(.is-wide):where([data-room~="560"] *)) td.dash-person-cell { padding-block: 7px; }
+  /* A person's 32px picture keeps a row 48px: its cell is 7px above and below (the boards'). */
+  .dash-table td.dash-person-cell { padding-block: 7px; }
+  /* A name in a table is cut with "…" past 200px, whole on hover. Pinned on a phone, the first column keeps to 160px
+     of words, so most of the row is left to scroll through. */
+  .dash-table .dash-person-name { max-width: 200px; }
+  .dash-table .dash-pin :is(.dash-cell-text, .dash-person-name):not(:where([data-room~="560"] *)) { max-width: 160px; }
+  /* A row's form in its actions cell keeps its field and its button on one line at their own sizes. */
+  .dash-table-act > .dash-form-flat { flex-wrap: nowrap; }
+  .dash-table-act > .dash-form-flat > .dash-field { min-width: 200px; }
 
 
   /* List: one row a thing, hairlines between. */
@@ -998,24 +972,18 @@
   /* A chart's block is the largest shape on the page, so it is the quietest. Its legend's line under it. */
   .dash-chart > .dash-skel { background: var(--muted); }
   .dash-chart > .dash-skel-legend { margin: 15px 0 3px 36px; }
-  /* A table: rows as tall as the rows that come (a number over its column's name at the right), so nothing under
-     it moves. A table that folds here gets a line for each column. From 560px, the heading strip and one-line rows. */
+  /* A table: its heading strip and one-line rows as tall as the rows that come, a shape at the right for each number
+     column, so nothing under it moves. A table of people has the picture at the start of each row. */
   .dash-table-loading { min-width: 0; overflow: hidden; border-top: 1px solid var(--border); }
   .dash-card > .dash-table-loading:first-child { border-top: 0; }
-  .dash-skel-head { display: none; align-items: center; height: 32px; padding: 0 16px; }
-  .dash-skel-row + .dash-skel-row { border-top: 1px solid var(--border); }
-  .dash-skel-line { display: flex; align-items: center; height: 56px; padding: 0 16px; }
-  .dash-skel-rank { margin-right: 16px; }
+  .dash-skel-head { display: flex; align-items: center; height: 32px; padding: 0 16px; }
+  .dash-skel-head + .dash-skel-row, .dash-skel-row + .dash-skel-row { border-top: 1px solid var(--border); }
+  .dash-skel-line { display: flex; align-items: center; height: 47px; padding: 0 16px; }
+  .dash-skel-rank { margin-right: 24px; }
   .dash-skel-ends { display: flex; gap: 24px; margin-left: auto; padding-left: 16px; }
   .dash-skel-end { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-  .dash-skel-cell { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 28px; }
-  .dash-table-loading.is-fold .dash-skel-row { padding: 6px 16px; }
-  .dash-table-loading.is-fold .dash-skel-line { display: none; }
-  /* A table of people loads as its rows look: the picture and a line, one 56px row each, until it unfolds. */
+  .dash-skel-end > .dash-skel + .dash-skel { display: none; }
   .dash-skel-face { margin-right: 12px; border-radius: 50%; }
-  .dash-table-loading.is-people.is-wide .dash-skel-head:not(:where([data-room~="840"] *)) { display: none; }
-  .dash-table-loading.is-people.is-wide .dash-skel-line:not(:where([data-room~="840"] *)) { height: 56px; }
-  .dash-table-loading.is-people.is-wide .dash-skel-head + .dash-skel-row:not(:where([data-room~="840"] *)) { border-top: 0; }
 
   /* Forms: the label over its field, a switch at the right of its words. */
   .dash-form { display: flex; flex-direction: column; gap: 20px; min-width: 0; padding: 4px 16px 20px; }
@@ -1866,16 +1834,13 @@
   :is(.dash-msg-tag, .dash-row-tags, td.dash-tag-col) .dash-tag { max-width: 100%; }
   /* A table's tag column gives its tag 120px: 152px with the cell's 16px sides. */
   .dash-table td.dash-tag-col, .dash-table th.dash-tag-col { width: 152px; max-width: 152px; }
-  /* Folded, the column is a line like the others: its tag at the right end, beside its column's name, 160px at most. */
-  .dash-table-fold td.dash-tag-col:not(:where([data-room~="560"] *)), .dash-table-fold.is-wide td.dash-tag-col:not(:where([data-room~="840"] *)) { width: auto; max-width: none; }
-  .dash-table-fold td.dash-tag-col:not(:where([data-room~="560"] *)) .dash-tag, .dash-table-fold.is-wide td.dash-tag-col:not(:where([data-room~="840"] *)) .dash-tag { max-width: min(100%, 160px); }
   /* A hovered first or last row follows the card's corners. */
   .dash-list { overflow: clip; }
   .dash-card > .dash-list:first-child > .dash-item:first-child, .dash-card > .dash-listbox:first-child > .dash-list:first-child > .dash-item:first-child { border-radius: 7px 7px 0 0; }
   .dash-card > .dash-list:last-child > .dash-item:last-child, .dash-card > .dash-listbox > .dash-list:last-child > .dash-item:last-child { border-radius: 0 0 7px 7px; }
 
   /* A table row that opens a window: the whole row is the target; with no buttons it ends on a chevron in a narrow
-     column (32px when the table folds). */
+     column. */
   .dash-table tr.is-opens { position: relative; cursor: pointer; }
   .dash-table tr.is-opens .dash-open::after { border-radius: 0; }
   .dash-table .dash-table-go { width: 48px; color: var(--muted-foreground); text-align: right; }
@@ -2033,59 +1998,13 @@
     .dash-stats-3 > :last-child:nth-child(odd):not(:first-child, .dash-notice) { grid-column: auto; }
     .dash-item { min-height: 48px; }
   }
-  /* A table unfolds by its card's room (kit 2), and its loading shape with it. */
-  /* By the room the card has (data-room, room.ts). */
-  .dash-table-wrap:where([data-room~="560"] *) { overflow-x: auto; }
-  .dash-table thead:where([data-room~="560"] *) { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
-  .dash-card > .dash-table-wrap:first-child thead th:where([data-room~="560"] *) { border-top: 0; }
-  .dash-card > .dash-table-wrap:first-child tbody tr:first-child > td:where([data-room~="560"] *) { border-top: 1px solid var(--border); }
-  .dash-table .dash-rank:where([data-room~="560"] *) { width: 48px; }
-  .dash-table .dash-rank + td:where([data-room~="560"] *) { padding-left: 16px; }
+  /* A table with the room of a computer (560px of card, room.ts): the boards' wider number and rank columns, 16px
+     after the rank, and its loading shape's wider steps. Under it, the same table scrolls sideways (above). */
+  .dash-table-wrap:where([data-room~="560"] *) { --dash-rank: 48px; }
+  .dash-table .dash-rank + :is(td, th):where([data-room~="560"] *) { padding-left: 16px; }
   .dash-table .dash-num:where([data-room~="560"] *) { width: 124px; }
-  .dash-table td.dash-num:where([data-room~="560"] *) { font-size: 14px; }
-  /* A row is as tall as a list row. A cell's height is its least height. */
-  .dash-table td:where([data-room~="560"] *) { height: 48px; }
-  .dash-skel-head:where([data-room~="560"] *) { display: flex; }
-  .dash-skel-head + .dash-skel-row:where([data-room~="560"] *) { border-top: 1px solid var(--border); }
-  .dash-skel-line:where([data-room~="560"] *) { height: 47px; }
   .dash-skel-rank:where([data-room~="560"] *) { margin-right: 36px; }
   .dash-skel-ends:where([data-room~="560"] *) { gap: 84px; }
-  .dash-skel-end > .dash-skel + .dash-skel:where([data-room~="560"] *), .dash-skel-cell:where([data-room~="560"] *) { display: none; }
-  .dash-table-loading.is-fold .dash-skel-row:where([data-room~="560"] *) { padding: 0; }
-  .dash-table-loading.is-fold .dash-skel-line:where([data-room~="560"] *) { display: flex; }
-
-  /* A table folds by its card (kit 2): one of more than three columns under 840px, any other under 560px. */
-  /* By the room the card has (data-room, room.ts). */
-  .dash-table-fold.is-wide:not(:where([data-room~="840"] *)), .dash-table-fold.is-wide tbody:not(:where([data-room~="840"] *)) { display: block; }
-  .dash-table-fold.is-wide thead:not(:where([data-room~="840"] *)) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .dash-table-fold.is-wide tr:not(:where([data-room~="840"] *)) { display: block; padding: 6px 16px; border-top: 1px solid var(--border); }
-  .dash-card > .dash-table-wrap:first-child .dash-table-fold.is-wide tbody tr:first-child:not(:where([data-room~="840"] *)) { border-top: 0; }
-  .dash-card > .dash-table-wrap .dash-table-fold.is-wide tbody tr > td:not(:where([data-room~="840"] *)) { border-top: 0; }
-  .dash-table-fold.is-wide .dash-rank + td:not(:where([data-room~="840"] *)) { padding-left: 0; }
-  .dash-table-fold.is-wide td:not(:where([data-room~="840"] *)), .dash-table-fold.is-wide td.dash-num:not(:where([data-room~="840"] *)) {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    width: auto;
-    height: auto;
-    padding: 4px 0;
-    border-top: 0;
-    font-size: 14px;
-    line-height: 20px;
-    text-align: right;
-    white-space: normal;
-  }
-  .dash-table-fold.is-wide td:not(:where([data-room~="840"] *))::before { content: attr(data-label); flex: none; max-width: 45%; color: var(--muted-foreground); font-weight: 400; text-align: left; }
-  .dash-table-fold.is-wide td.dash-table-act:not(:where([data-room~="840"] *)) { display: block; padding: 6px 0 4px; text-align: left; }
-  .dash-table-fold.is-wide td.dash-table-act:not(:where([data-room~="840"] *))::before, .dash-table-fold.is-wide td.dash-table-go:not(:where([data-room~="840"] *))::before { content: none; }
-  .dash-table-fold.is-wide td.dash-table-go:not(:where([data-room~="840"] *)) { position: absolute; top: 50%; right: 16px; width: 32px; padding: 0; translate: 0 -50%; justify-content: flex-end; }
-  .dash-table-fold.is-wide tr.is-opens:not(:where([data-room~="840"] *)) { padding-right: 48px; }
-  .dash-table-fold.is-wide tbody tr:hover td:not(:where([data-room~="840"] *)) { background: none; }
-  .dash-table-fold.is-wide tbody tr.is-opens:hover:not(:where([data-room~="840"] *)) { background: rgb(255 255 255 / 3%); }
-  .dash-table-loading.is-fold.is-wide .dash-skel-head:not(:where([data-room~="840"] *)), .dash-table-loading.is-fold.is-wide .dash-skel-line:not(:where([data-room~="840"] *)) { display: none; }
-  .dash-table-loading.is-fold.is-wide .dash-skel-row:not(:where([data-room~="840"] *)) { padding: 6px 16px; }
-  .dash-table-loading.is-fold.is-wide .dash-skel-cell:not(:where([data-room~="840"] *)) { display: flex; }
 
   @container dash (min-width: 720px) {
     /* One or two tiles keep the width of three across. They do not stretch over half the page each. */
@@ -2093,6 +2012,194 @@
     .dash-stats-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .dash-stats-4 > :last-child:nth-child(odd):not(:first-child, .dash-notice) { grid-column: auto; }
   }
+
+  /* ---- Kit 3: pickers and progress (pick.tsx, field-pick.tsx, field-date.tsx, progress.tsx) ---- */
+
+  /* A page's picker field is Settings' picker (above); in a form it is blurple-edged while its list is open, as the
+     drop-down is. Settings' own rows are not `.dash-field`s and keep their look. */
+  .dash-field :is(.dash-pick, .dash-chips)[aria-expanded="true"]:not([aria-invalid="true"]),
+  .dash-field .dash-chips.is-open:not(.is-invalid) { border-color: var(--brand); }
+  /* A person in a list or a field: the picture, the name, the username in grey after it (Discord's member search). */
+  .dash-pick-value:has(> .dash-pick-face) { gap: 8px; }
+  .dash-pick-face { flex: none; font-size: 10px; }
+  .dash-pick-user { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted-foreground); font-size: 14px; line-height: 18px; }
+  .dash-pick .dash-pick-user { font-size: 14px; }
+  .dash-pick-line.is-person { min-height: 40px; padding-block: 8px; }
+  .dash-pick-line.is-person .dash-pick-name { flex: 0 1 auto; color: var(--dc-strong); font-weight: 500; }
+  /* Several picks: a check box at each line's end, Discord's multi-pick menu. Ticked, a blurple box with a white tick. */
+  .dash-pick-box {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1.5px solid var(--muted-foreground);
+    border-radius: 6px;
+    color: var(--brand-foreground);
+  }
+  .dash-pick-box.is-on { border-color: var(--brand); background: var(--brand); }
+  .dash-pick-box > svg { width: 14px; height: 14px; stroke-width: 3; }
+  .dash-pick-line[data-active] > .dash-pick-box:not(.is-on) { border-color: var(--dc-subtle); }
+
+  /* Chips in the box: every pick with a cross. The whole box opens the list; only a cross takes its own press. */
+  .dash-chips {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 40px;
+    padding: 5px 38px 5px 5px;
+    cursor: pointer;
+  }
+  .dash-chips.is-invalid { border-color: var(--dc-red-soft); }
+  .dash-chips-open { position: absolute; inset: -1px; display: flex; align-items: center; justify-content: flex-end; padding-right: 12px; border-radius: 8px; outline: none; cursor: pointer; }
+  .dash-chips-open[aria-disabled="true"], .dash-chips.is-busy { cursor: default; }
+  /* The keyboard's ring goes round the box, 2px out, as on every field. Pressed with a mouse, none. */
+  .dash-chips:has(> .dash-chips-open:focus-visible:not([data-pointer])) { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .dash-chips-hint { padding: 4px 7px; font-size: 16px; line-height: 20px; pointer-events: none; }
+  .dash-chips-list { position: relative; z-index: 1; display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 4px; min-width: 0; pointer-events: none; }
+  .dash-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+    height: 28px;
+    padding: 0 4px 0 10px;
+    border-radius: 6px;
+    background: var(--secondary);
+    color: var(--dc-strong);
+    font-size: 14px;
+    line-height: 18px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .dash-chip.is-person { gap: 6px; padding-left: 4px; }
+  .dash-chip .dash-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dash-chip-x {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--dc-subtle);
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  .dash-chip-x:hover { background: rgb(255 255 255 / 10%); color: var(--dc-strong); }
+  .dash-chip-x > svg { width: 14px; height: 14px; }
+  .dash-chips.is-busy .dash-chip-x { pointer-events: none; }
+  @media (pointer: coarse) {
+    .dash-chip-x { position: relative; }
+    .dash-chip-x::after { content: ""; position: absolute; inset: -8px -6px; }
+  }
+
+  /* A date and a time, after Discord's Create Event: the day's field opens a calendar, the time is typed or picked. */
+  .dash-when-wrap { min-width: 0; }
+  .dash-when { display: flex; gap: 8px; min-width: 0; }
+  .dash-when > .dash-day { flex: 1 1 0; min-width: 0; }
+  .dash-when > .dash-time { flex: 0 0 136px; min-width: 0; }
+  /* On a page a date has no need of the whole column: Discord's date and time are a pair, not a line. */
+  .dash-form:not(.dash-form-flat) > :is(.is-date, .is-datetime) .dash-when { max-width: 420px; }
+  .dash-form-flat > .dash-field.is-datetime { flex-basis: 320px; max-width: 440px; }
+  .dash-when-zone, .dash-field-hint { margin-top: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+  .dash-time { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 0; cursor: text; }
+  .dash-time:focus-within { border-color: var(--brand); }
+  .dash-time.is-invalid { border-color: var(--dc-red-soft); }
+  .dash-time > .dash-pick-arrow { cursor: pointer; }
+  .dash-time-input {
+    flex: 1 1 0;
+    width: 100%;
+    min-width: 0;
+    height: 38px;
+    padding: 0 0 0 12px;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--foreground);
+    font-size: 16px;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dash-time-input::placeholder { color: var(--muted-foreground); opacity: 1; }
+  .dash-time-menu { width: max(152px, var(--radix-popover-trigger-width)); max-height: min(272px, var(--radix-popover-content-available-height)); }
+  .dash-time-menu .dash-pick-name { font-variant-numeric: tabular-nums; }
+  /* The calendar: a month in a menu's look, 40px cells with the day's 34px inside (room for the keyboard's ring). */
+  .dash-cal {
+    z-index: 50;
+    max-width: calc(100vw - 16px);
+    padding: 12px;
+    border: 1px solid var(--dc-window-border);
+    border-radius: 8px;
+    outline: none;
+    background: var(--popover);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 55%);
+    color: var(--foreground);
+  }
+  .dash-cal-head { display: flex; align-items: center; gap: 8px; padding: 0 2px 8px; }
+  .dash-cal-month { flex: 1 1 auto; min-width: 0; color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; text-align: center; }
+  .dash-cal-step { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 8px; color: var(--dc-subtle); cursor: pointer; }
+  .dash-cal-step:hover { background: var(--accent); color: var(--dc-strong); }
+  .dash-cal-step > svg { width: 18px; height: 18px; }
+  .dash-cal-grid { border-collapse: collapse; table-layout: fixed; }
+  .dash-cal-grid th { width: 40px; height: 28px; padding: 0; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 600; text-align: center; }
+  .dash-cal-grid td { width: 40px; height: 40px; padding: 3px; text-align: center; }
+  .dash-cal-day {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    color: var(--foreground);
+    font-size: 14px;
+    line-height: 20px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .dash-cal-day:hover { background: var(--accent); color: var(--dc-strong); }
+  .dash-cal-day.is-other { color: var(--dc-faint); }
+  .dash-cal-day.is-today { color: var(--dc-blurple-text); font-weight: 700; }
+  .dash-cal-day.is-on, .dash-cal-day.is-on:hover { background: var(--brand); color: var(--brand-foreground); }
+  .dash-cal-day:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+  .dash-cal-day.is-on:focus-visible { outline-color: var(--dc-strong); }
+  .dash-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; padding: 8px 2px 0; border-top: 1px solid var(--dc-window-border); }
+  .dash-cal-link { position: relative; min-height: 28px; padding: 0 6px; border-radius: 4px; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-weight: 500; cursor: pointer; }
+  .dash-cal-link:hover { color: var(--dc-strong); text-decoration: underline; text-underline-offset: 4px; }
+  @media (pointer: coarse) {
+    .dash-cal-link::after { content: ""; position: absolute; inset: -6px -4px; }
+  }
+  @media (max-width: 559.98px) {
+    /* In a window on a phone, a thumb's height, as its other fields. */
+    .dash-modal :is(.dash-pick, .dash-chips, .dash-time) { min-height: 44px; }
+    .dash-modal .dash-time-input { height: 42px; }
+  }
+
+  /* A progress bar (`<Progress>`): Discord's own. The label at the left and the count at the right over a round 8px
+     track, the part done in blurple or the Tag's tones, a small grey line under it. On the page by itself, a card;
+     bars that follow each other share it, 20px apart. */
+  .dash-progress { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .dash-progress-card { display: flex; flex-direction: column; gap: 20px; padding: 16px; }
+  .dash-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+  .dash-progress-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
+  .dash-progress-count { flex: none; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dash-progress-unit { color: var(--muted-foreground); font-weight: 400; }
+  .dash-progress-track { position: relative; display: block; height: 8px; overflow: hidden; border-radius: 4px; background: var(--secondary); }
+  .dash-progress-fill { display: block; height: 100%; border-radius: inherit; background: var(--brand); transition: width 0.3s ease; }
+  .dash-progress-track.is-success > .dash-progress-fill { background: var(--success); }
+  .dash-progress-track.is-warning > .dash-progress-fill { background: var(--warning); }
+  .dash-progress-track.is-danger > .dash-progress-fill { background: var(--destructive); }
+  .dash-progress-track.is-muted > .dash-progress-fill { background: var(--dc-faint); }
+  .dash-progress-hint { margin-top: -2px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
+  .dash-progress-skel { width: 100%; height: 8px; border-radius: 4px; }
+  .dash-progress.is-loading .dash-skel { margin-block: 3px; }
+  .dash-progress.is-loading .dash-progress-skel { margin-block: 0; }
+  /* In a table cell: a small bar with the count beside it, the same in a folded table's line. */
+  .dash-progress-cell { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; vertical-align: middle; }
+  .dash-progress-track.is-small { flex: none; width: 96px; height: 6px; border-radius: 3px; }
+  .dash-table td.dash-progress-col { white-space: nowrap; }
 }
 /* ==== end bot dashboards ==== */
 
