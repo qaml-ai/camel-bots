@@ -17,14 +17,14 @@ test("a clicked tab shows only its underline; the focus ring is for the keyboard
   const tab = (name: string) => page.getByRole("tab", { name });
   const ring = (name: string) => tab(name).evaluate((element) => getComputedStyle(element, "::before").borderTopWidth);
   const size = async (name: string) => (await tab(name).boundingBox())!;
-  const before = await size("Settings");
+  const before = await size("Share");
   await expect(tab("Channels")).toBeFocused();
   expect(await ring("Channels")).toBe("0px");
 
   await page.keyboard.press("ArrowRight");
-  await expect(tab("Settings")).toBeFocused();
-  expect(await ring("Settings")).toBe("2px");
-  expect(await size("Settings")).toEqual(before);
+  await expect(tab("Share")).toBeFocused();
+  expect(await ring("Share")).toBe("2px");
+  expect(await size("Share")).toEqual(before);
 });
 
 test("Versions: roll back to an older one after a confirm", { tag: "@smoke" }, async ({ page }) => {
