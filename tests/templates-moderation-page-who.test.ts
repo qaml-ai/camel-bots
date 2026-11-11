@@ -583,11 +583,16 @@ test("data arguments a page could never send: camel's schema turns some away, th
       ["cases", { view: "all", page: 1.5 }], ["cases", { view: "all", limit: "10" }], ["cases", { view: "all", q: 5 }], ["cases", { view: "member", member: "1".repeat(21) }],
       ["people", { who: "everyone" }], ["people", { page: "2" }], ["person", {}], ["person", { member: 123 }],
       ["case", {}], ["case", { case: 0 }], ["case", { case: -1 }], ["case", { case: 1.5 }], ["case", { case: "1" }],
+      // Security round one, ruling 16: a page past the most a list has (10,000 cases, 10 a page).
+      ["cases", { view: "all", page: 1_001 }], ["cases", { view: "open", page: 2 ** 53 }], ["people", { page: 1e300 }],
     ] as Array<[string, Args]>) turnedAway(await as("data", short, args), ARGS);
     for (const [short, args] of [
       ["cases", { view: "member" }], ["cases", { view: "member", member: "abc" }], ["cases", { view: "member", member: "-1" }], ["cases", { view: "member", member: "1e5" }],
       ["person", { member: "abc" }], ["person", { member: "" }], ["person", { member: "12 34" }],
+      // Security round one, ruling 16: a member id is 15 to 21 digits (a shorter one made the host's read throw).
+      ["person", { member: "123" }], ["person", { member: "1".repeat(14) }], ["cases", { view: "member", member: "12345" }],
     ] as Array<[string, Args]>) said(await as("data", short, args), WORDS.reload);
+    assert.deepEqual(answered(await as("data", "cases", { view: "all", page: 1_000 })), { rows: [], total: 150 }, "the last page there can be");
     for (const id of [9999, Number.MAX_SAFE_INTEGER]) said(await as("data", "case", { case: id }), WORDS.caseGone);
 
     const list = async (short: string, args: Args) => answered(await as("data", short, args)) as { rows: Array<{ id: string | number }>; total: number };
@@ -644,6 +649,7 @@ test("method arguments a page could never send: camel's schema turns some away, 
       ["act", { member: first, what: "timeout", length: "forever" }], ["act", { member: first, what: "timeout", length: "7d" }],
       ["act", { member: first, what: "ban", length: "1h" }], ["act", { member: first, what: "ban", length: "28d" }],
       ["allow_appeals", { member: "abc" }], ["allow_appeals", { member: "-1" }], ["allow_appeals", { member: "" }],
+      ["act", { member: "123", what: "kick" }], ["act", { member: "1".repeat(14), what: "note", note: "x" }], ["allow_appeals", { member: "12345" }],
       ["raid", { raid: "abc", what: "end" }], ["raid", { raid: "1.0", what: "ban" }], ["raid", { raid: "", what: "not" }], ["raid", { raid: "-1", what: "end" }], ["raid", { raid: "0x1", what: "end" }],
     ] as Array<[string, Args]>) said(await as("method", short, args), WORDS.reload);
     assert.equal(stateOf(rig), before, "nothing was kept");

@@ -186,9 +186,16 @@ function textArg(value: unknown, who: PageCaller): string {
   return value;
 }
 
+/** A member's Discord id: 15 to 21 digits, as the host takes one (a shorter one would make its read throw). */
 function memberArg(value: unknown, who: PageCaller): string {
-  if (typeof value !== "string" || !isId(value)) who.refuse(PAGE.reload);
+  if (typeof value !== "string" || !/^\d{15,21}$/.test(value)) who.refuse(PAGE.reload);
   return value;
+}
+
+/** A raid's number, sent as text: raids are numbered per server from 1, so not a member's id. */
+function raidArg(value: unknown, who: PageCaller): number {
+  if (typeof value !== "string" || !isId(value)) who.refuse(PAGE.reload);
+  return Number(value);
 }
 
 function caseArg(value: unknown, who: PageCaller): number {
@@ -659,11 +666,11 @@ async function allow(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
 }
 
 async function raid(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
-  const id = memberArg(args.raid, who), action = choice(args.what, ["end", "not", "ban"] as const, who);
+  const id = raidArg(args.raid, who), action = choice(args.what, ["end", "not", "ban"] as const, who);
   // Ban's window counted these (an old tab sends none: all of them); a whole number from 1, as a case's is.
   const accounts = args.accounts === undefined ? Infinity : caseArg(args.accounts, who);
   const row = await latestRaid(ctx, who.guild.id, true);
-  if (!row || row.raid_id !== Number(id)) who.refuse(PAGE.raidOver);
+  if (!row || row.raid_id !== id) who.refuse(PAGE.raidOver);
   if (action !== "ban") return pageWords(who, "endRaid", await endRaid(ctx, core, who.guild.id, who.user, row.raid_id, action === "not"));
   const left = (JSON.parse(row.raiders) as string[]).length - ((JSON.parse(row.counts) as { ban?: number }).ban || 0);
   const result = await banRaiders(ctx, core, who.guild.id, who.user, row.raid_id, accounts);
@@ -677,7 +684,8 @@ const fields = (schema: JsonSchema, names: string): Record<string, JsonSchema> =
 const object = (properties: Record<string, JsonSchema>, required = Object.keys(properties)): JsonSchema => ({ type: "object", properties, required, additionalProperties: false });
 const oneOf = (...choices: string[]): JsonSchema => ({ type: "string", enum: choices });
 const member: JsonSchema = { type: "string", maxLength: 20 }, caseId: JsonSchema = { type: "integer", minimum: 1 };
-const paging = { page: integer, limit: integer, q: string };
+/** The most pages a list has: 10,000 cases at the page's 10 a page (a page past SQLite's offset would be its error, not a no). */
+const paging = { page: { type: "integer", maximum: 1_000 } as JsonSchema, limit: integer, q: string };
 const caseInput = object({ case: caseId }), memberInput = object({ member });
 const listOutput = (row: JsonSchema) => object({ rows: { type: "array", items: row }, total: integer });
 const emptyList = { rows: [], total: 0 };
