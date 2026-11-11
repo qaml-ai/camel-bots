@@ -827,7 +827,7 @@ per page because the compiler named one problem at a time.
 | `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |
 | `Stat`, `Progress`, titled `Section` | `icon` | One of `PAGE_ICONS` (lucide names in `src/shared/pages/tree.ts`), never a URL. Old tab: no icon. |
 | `Stat`, `Progress`, Table column | `unit` | Words after the value: "2,500 coins". Old tab: the value alone. |
-| Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. At most 4 in a Table (`PAGE_LIMITS.progressColumns`: each is a bar in every row). Old tab: `key` as text. |
+| Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. At most 4 in a Table and 8 on a page (`PAGE_LIMITS.progressColumns`, `pageProgressColumns`: each is a bar in every row). Old tab: `key` as text. |
 | `List` | `columns: 2\|3` | Rows drawn as cards in a grid (shops, giveaways). One column in a narrow window. Old tab: one column. |
 | every part `when` takes | `unless: V` | Written `when={!row.x}`: hides the part while the value is true. Old tab: the part always shows. |
 
