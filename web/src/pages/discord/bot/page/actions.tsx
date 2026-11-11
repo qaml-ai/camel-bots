@@ -2,15 +2,16 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
-import { isPageNode, resolveProps, resolveValue, type PageNode, type PageResolver, type PageValue } from "@shared/pages";
+import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { PersonView } from "./cells";
 import { DashSelect } from "./dash-select";
-import { formatPageValue, isSomething, plain } from "./format";
+import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
+import { textParts } from "./message";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -57,6 +58,19 @@ export function problemOf(result: CallResult | null, host: Pick<PageHost, "t" | 
 /** The same as a toast, where a control has nowhere of its own to say it (a form's crash, as before kit 2). */
 function toastProblem(problem: Problem | null) {
   if (problem) toast.error(problem.words, { description: problem.details });
+}
+
+/**
+ * How a press of a button with no window ends: nothing when it worked; the bot's no in a note by the button
+ * (`note`); a failure, ours, as a toast. A no whose button has gone meanwhile (`here` false: its row left the list,
+ * its window or tab closed) is the one toast the bot gets, titled with its name, so its words never read as the app's
+ * own (spec 9.2).
+ */
+export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void) {
+  if (!result || result.outcome === "ok") return;
+  if (result.outcome !== "refused") toastProblem(problemOf(result, host));
+  else if (here) note(result.words);
+  else toast.error(host.botName, { description: result.words });
 }
 
 /**
@@ -235,12 +249,7 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
     setNote(null);
     if (action.busy) return;
     if (asks) { setAsking(true); return; }
-    void action.run(args).then(result => {
-      if (!result || result.outcome === "ok") return;
-      // The bot's no, by the button. If the button has gone meanwhile (its row left the list), a toast.
-      if (result.outcome === "refused" && here.current) setNote(result.words);
-      else toastProblem(problemOf(result, host));
-    });
+    void action.run(args).then(result => pressEnded(result, here.current, host, setNote));
   };
   const red = tone === "danger", calm = place === "row" || place === "foot";
   const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
@@ -510,11 +519,8 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       else if (result) setProblem(problemOf(result, host));
     });
   };
-  const words = (value: PageValue) => formatPageValue(resolveValue(value, here), undefined, locale);
   // The title: its words and values, each value in a box of its own direction, once its data is in. Else the label.
-  const title = titled && partState(titled, states) === "ready"
-    ? (titled.c ?? []).map((child, index) => (isPageNode(child) ? null : "lit" in child ? <span key={index}>{words(child)}</span> : <bdi key={index}>{words(child)}</bdi>))
-    : label;
+  const title = titled && partState(titled, states) === "ready" ? textParts(titled.c, here, undefined, locale) : label;
   const shows = (kid: PageNode) => kid.p?.when === undefined || "args" in kid.p.when || isSomething(resolveValue(kid.p.when, here));
   const body = <>
     {texts.filter(shows).map((kid, index) => {
@@ -522,10 +528,10 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       if (state === "failed") return null;
       if (state === "loading") return <span key={index} className="dash-skel dash-modal-skel" style={{ width: 240, height: 20 }} />;
       const p = resolveProps(kid, here);
-      const format = typeof p.format === "string" ? p.format as Parameters<typeof formatPageValue>[1] : undefined;
-      const line = (kid.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, here), format, locale))).join("");
+      const format = typeof p.format === "string" ? p.format as PageFormat : undefined;
       const tone = p.tone === "success" || p.tone === "warning" || p.tone === "danger" ? p.tone : undefined;
-      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{line}</p>;
+      // Each value in a box of its own direction, so it cannot reorder the page's words around it.
+      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{textParts(kid.c, here, format, locale)}</p>;
     })}
     {people.filter(shows).map((kid, index) => {
       const state = partState(kid, states);

@@ -1,6 +1,6 @@
 import { createContext, Fragment, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
-import { isPageNode, resolveProps, resolveValue, type PageNode, type PageResolver } from "@shared/pages";
+import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
 import { cn } from "@/lib/utils";
 import { Avatar, DiscordLinkView, PersonTime } from "./cells";
 import { formatPageValue, plain } from "./format";
@@ -98,11 +98,27 @@ function useWords(node: PageNode, scope: { row?: unknown }): { ready: boolean; a
   return { ready, at: { data, config: host.config, row: scope.row } };
 }
 
+/** A Text's format, from its resolved props. */
+const formatOf = (p: Record<string, unknown>) => (typeof p.format === "string" ? p.format as PageFormat : undefined);
+
 /** A Text's words, as it shows them: each child through its format. */
 export function textOf(node: PageNode, at: PageResolver, locale: string): string {
-  const p = resolveProps(node, at);
-  const format = typeof p.format === "string" ? p.format as Parameters<typeof formatPageValue>[1] : undefined;
+  const format = formatOf(resolveProps(node, at));
   return (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+}
+
+/**
+ * A Text's children as they are drawn (spec 9.2), each through `format`: the page's own words (`lit`) in a `<span>`,
+ * and each value (a row field, data or a setting, which can hold a stranger's words) in a `<bdi>`, a box of its own
+ * direction, so a direction character in it (U+202E) cannot reorder the words around it. A quote does not use it: its
+ * words take their direction as a whole (`dir="auto"`), which a `<bdi>` inside would hide from it.
+ */
+export function textParts(children: PageNode["c"], at: PageResolver, format: PageFormat | undefined, locale: string): ReactNode[] {
+  return (children ?? []).map((child, index) => {
+    if (isPageNode(child)) return null;
+    const words = formatPageValue(resolveValue(child, at), format, locale);
+    return "lit" in child ? <span key={index}>{words}</span> : <bdi key={index}>{words}</bdi>;
+  });
 }
 
 /**
@@ -121,10 +137,9 @@ function MetaItem({ node, row }: { node: PageNode; row?: unknown }) {
     if (named ? !plain(name ?? "") || name === null : !p.label) return null;
     return <span className="dash-meta-i"><DiscordLinkView to={{ channel: p.channel, message: p.message, user: p.user }} label={p.label} name={named ? name ?? "" : undefined} kind={node.p?.channel !== undefined ? "channel" : "user"} /></span>;
   }
-  const words = textOf(node, at, locale);
-  if (!words) return null;
-  const tone = resolveProps(node, at).tone;
-  return <span className={cn("dash-meta-i", tone === "success" && "is-success", tone === "warning" && "is-warning", tone === "danger" && "is-danger")}><span>{words}</span></span>;
+  if (!textOf(node, at, locale)) return null;
+  const p = resolveProps(node, at);
+  return <span className={cn("dash-meta-i", p.tone === "success" && "is-success", p.tone === "warning" && "is-warning", p.tone === "danger" && "is-danger")}><span>{textParts(node.c, at, formatOf(p), locale)}</span></span>;
 }
 
 /** Small parts that follow each other: one line, joined by " · ", wrapping. */
@@ -132,14 +147,17 @@ export function MetaLine({ parts, row }: { parts: readonly PageNode[]; row?: unk
   return <div className="dash-meta">{parts.map((part, index) => <MetaItem key={index} node={part} row={row} />)}</div>;
 }
 
-/** Someone's words: a 4px bar, the words 12px from it. In a row, three lines at most; in a window, whole. */
+/**
+ * Someone's words: a 4px bar, the words 12px from it. In a row, three lines at most; in a window, whole. They take
+ * their direction from their own first letter (`dir="auto"`, spec 9.2).
+ */
 function Quote({ node, row, whole }: { node: PageNode; row?: unknown; whole?: boolean }) {
   const { locale } = usePageHost();
   const { ready, at } = useWords(node, { row });
   if (!ready) return <span className="dash-skel dash-quote-skel" />;
   const words = textOf(node, at, locale);
   if (!words) return null;
-  return <blockquote className={cn("dash-quote", whole && "is-whole")}>{words}</blockquote>;
+  return <blockquote dir="auto" className={cn("dash-quote", whole && "is-whole")}>{words}</blockquote>;
 }
 
 /**
@@ -268,7 +286,7 @@ function OpenLead({ node, row }: { node: PageNode; row?: unknown }) {
   const { locale } = usePageHost();
   const { ready, at } = useWords(node, { row });
   const p = ready ? resolveProps(node, at) : {};
-  return <button type="button" className={cn("dash-open dash-open-lead", p.size === "sm" && "is-sm", p.tone === "muted" && "is-muted")}>{ready ? textOf(node, at, locale) : "…"}</button>;
+  return <button type="button" className={cn("dash-open dash-open-lead", p.size === "sm" && "is-sm", p.tone === "muted" && "is-muted")}>{ready ? textParts(node.c, at, formatOf(p), locale) : "…"}</button>;
 }
 /** For a row whose first part cannot be a button (a link, a tile, a titled Section): a button for the keyboard only. */
 export function OpenHidden() {

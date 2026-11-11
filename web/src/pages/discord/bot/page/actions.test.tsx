@@ -1,10 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PageNode, PageResolver } from "@shared/pages";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { cellsFit, fieldProblem, fieldsOf, formArgs, mayBeCells, useButtonWindow, windowArgs, windowParts } from "./actions";
+import { cellsFit, fieldProblem, fieldsOf, formArgs, mayBeCells, pressEnded, useButtonWindow, windowArgs, windowParts } from "./actions";
 import { PageHostProvider } from "./host";
-import { lit, testHost, treeOf } from "./test-host";
+import { bidiParts, lit, testHost, treeOf } from "./test-host";
+
+const toastError = vi.hoisted(() => vi.fn());
+vi.mock("sonner", async original => ({ ...(await original<typeof import("sonner")>()), toast: { error: toastError } }));
 
 const field = (p: Record<string, unknown>): PageNode => ({ t: "Field", p: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, lit(v)])) });
 const form: PageNode = { t: "Form", c: [
@@ -134,10 +137,44 @@ describe("a Button's window (kit 2)", () => {
     expect(loading).toContain("dash-skel dash-modal-form");
     expect(draw(fromData, { row }, { 0: { status: "ready", value: { name: "Moderation" } } })).toMatch(/<input[^>]*value="Moderation"/);
   });
+  it("puts each value of its lines in a box of its own direction: a U+202E in one cannot reorder the words around it (spec 9.2)", () => {
+    const warned: PageNode = { ...ban, c: [textNode({}, [lit("Warned "), { row: ["reason"] }, lit(" today")])] };
+    const line = /<p class="dash-modal-text">(.*?)<\/p>/s.exec(draw(warned, { row: { ...row, reason: "\u202Eevil" } }))![1]!;
+    expect(bidiParts(line)).toEqual({ boxes: ["\u202Eevil"], outside: "Warned [bdi] today" });
+    // Formatted as before, each value by the Text's format.
+    const counted: PageNode = { ...ban, c: [textNode({ format: "number" }, [lit("Strikes: "), { row: ["n"] }])] };
+    expect(draw(counted, { row: { ...row, n: 1234 } })).toContain('<p class="dash-modal-text"><span>Strikes: </span><bdi>1,234</bdi></p>');
+  });
   it("holds a text field to its most characters", () => {
     const say = (source: string, values: Record<string, string | number> = {}) => source.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
     const reason = fieldsOf(ban, { row }).find(f => f.name === "reason")!;
     expect(fieldProblem(reason, "x".repeat(500), say)).toBeUndefined();
     expect(fieldProblem(reason, "x".repeat(501), say)).toBe("Use 500 characters or fewer.");
+  });
+});
+
+describe("how a press of a button with no window ends (spec 9.2)", () => {
+  const host = { t: (source: string) => source, isOwner: false, botName: "mochi" };
+  const words = "Your Discord sign-in expired. Sign in again.";
+  beforeEach(() => toastError.mockClear());
+  it("says the bot's no in the note by the button while the button is there, and shows no toast", () => {
+    const notes: string[] = [];
+    pressEnded({ outcome: "refused", words }, true, host, note => notes.push(note));
+    expect(notes).toEqual([words]);
+    expect(toastError).not.toHaveBeenCalled();
+  });
+  it("titles the toast with the bot's name, its words under it, when the button has gone", () => {
+    const notes: string[] = [];
+    pressEnded({ outcome: "refused", words }, false, host, note => notes.push(note));
+    expect(notes).toEqual([]);
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError).toHaveBeenCalledWith("mochi", { description: words });
+  });
+  it("leaves a failure, ours, as it was: our words as the toast's title", () => {
+    pressEnded({ outcome: "failed", error: { status: 500, code: "handler_error", message: "boom" } }, true, host, () => {});
+    expect(toastError).toHaveBeenCalledWith("Couldn't do that. Try again.", { description: undefined });
+    toastError.mockClear();
+    pressEnded({ outcome: "ok" }, false, host, () => {});
+    expect(toastError).not.toHaveBeenCalled();
   });
 });

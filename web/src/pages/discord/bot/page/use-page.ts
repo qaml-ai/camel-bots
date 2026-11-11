@@ -47,6 +47,8 @@ export function usePageView(botId: string, page: string | null, scope: PageScope
  */
 export function usePageSource(botId: string, view: BotPageView, scope: PageScope, extra: {
   isOwner: boolean; renderSettings: (fields?: readonly string[]) => ReactNode; reload?: () => void; reportMissing?: (message: string) => void;
+  /** The bot's name (`PageHost.botName`). */
+  botName: string;
 }): PageHost {
   const { t, locale } = useI18n();
   const client = useQueryClient();
@@ -54,7 +56,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   const { guild, preview } = scope;
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
   const as = viewedAs(scope.as);
-  const { isOwner, renderSettings, reload, reportMissing } = extra;
+  const { isOwner, renderSettings, reload, reportMissing, botName } = extra;
   // The lists' searches, filters and pages: this page's, until its version changes (its surface is keyed by it).
   const lists = useMemo(listStore, []);
 
@@ -110,6 +112,6 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
-  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, isOwner, preview, reload, reportMissing }),
-    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, isOwner, preview, reload, reportMissing]);
+  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing }),
+    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing]);
 }

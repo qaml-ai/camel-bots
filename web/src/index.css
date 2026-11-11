@@ -960,7 +960,8 @@
   }
   .dash-notice > svg { flex: none; width: 18px; height: 18px; color: var(--dc-red-soft); }
   .dash-notice-text { flex: 1 1 200px; min-width: 0; }
-  .dash-notice-title { color: var(--dc-strong); font-weight: 500; }
+  /* The bot's words when it refuses a Text, a Stat or a row show here: a long unbroken word breaks, never overflows. */
+  .dash-notice-title { color: var(--dc-strong); font-weight: 500; overflow-wrap: anywhere; }
   /* What the bot said about a block that couldn't load, for its owner: one layer down, behind a muted "Details"
      under the sentence and its button. Open, the line shows whole (it wraps, it is never cut) and can be copied. */
   .dash-details { display: flex; flex-direction: column; align-items: center; max-width: 100%; min-width: 0; margin-top: 8px; }

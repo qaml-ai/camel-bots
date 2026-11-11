@@ -100,6 +100,11 @@ export interface PageHost {
   lists: ListStore;
   /** `<Settings fields>`: the app's settings form for this server and build. */
   renderSettings: (fields?: readonly string[]) => ReactNode;
+  /**
+   * The bot's name, as the dashboard shows it. The one toast a page shows for the bot (its no, when the button that
+   * asked has gone) is titled with it, so the bot's words never read as the app's own (spec 9.2).
+   */
+  botName: string;
   /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;

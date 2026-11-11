@@ -11,7 +11,7 @@ import { ChartView } from "./chart";
 import { ControlsBar, controlsOf, listArgs, narrowed, Pager, SearchTimer, settle, useListState, type Answer, type ListControls } from "./controls";
 import { formatPageValue, imageUrl, keyPath, plain } from "./format";
 import { dataIndexes, dataIndexOf, describeValue, errorHeadline, fetchArgs, isVersionChanged, PageHostProvider, refusalOf, useFetchRow, usePageHost, WindowRowContext, type DataState, type ListState, type PageHost } from "./host";
-import { endButtons, FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, type RowShape } from "./message";
+import { endButtons, FactsContext, Flow, isFact, isQuote, MessageBlock, messageLength, MessageRow, MetaLine, OpenHidden, PlainRow, rowParts, rowShape, shapeClasses, textParts, type RowShape } from "./message";
 import { useRoom } from "./room";
 import { useShown } from "./shown";
 import { isCut, Tip } from "./tip";
@@ -554,12 +554,14 @@ function Ready({ node, scope, data }: { node: PageNode; scope: Scope; data: read
     }
     case "Section": return <SectionBlock node={node} props={props} scope={scope} />;
     case "Text": {
-      const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
       const tone = TONE[pick(props.tone, ["default", "muted", "success", "warning", "danger"]) ?? "default"];
-      // Someone's words: the quote's bar, the words whole outside a row.
-      if (node.p?.quote !== undefined) return text ? <blockquote className={cn("dash-quote is-whole", tone)}>{text}</blockquote> : null;
-      // A fact's value keeps its tone and its format; its size is the fact's.
-      return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone)}>{text}</p>;
+      // Someone's words: the quote's bar, the words whole outside a row, in their own direction (spec 9.2).
+      if (node.p?.quote !== undefined) {
+        const text = (node.c ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+        return text ? <blockquote dir="auto" className={cn("dash-quote is-whole", tone)}>{text}</blockquote> : null;
+      }
+      // A fact's value keeps its tone and its format; its size is the fact's. Each value in a box of its own direction.
+      return <p className={cn("whitespace-pre-wrap break-words", SIZE[place === "fact" ? "md" : pick(props.size, ["sm", "md", "lg"]) ?? "md"], tone)}>{textParts(node.c, at, format, locale)}</p>;
     }
     case "Stat": {
       const label = asText(props.label) ?? "", value = formatPageValue(props.value, format, locale), hint = asText(props.hint);
@@ -934,9 +936,7 @@ function WindowInside({ node, row, title, layout, from, onClose }: { node: PageN
       {sub.length ? <div className="dash-window-sub is-person"><MetaLine parts={sub} row={row} /></div> : null}
     </div>;
   })() : <div className="dash-window-who">
-    <h2 className="dash-window-name">{layout.head
-      ? (layout.head.c ?? []).map((child, index) => (isPageNode(child) ? null : "lit" in child ? <span key={index}>{formatPageValue(resolveValue(child, at), undefined, locale)}</span> : <bdi key={index}>{formatPageValue(resolveValue(child, at), undefined, locale)}</bdi>))
-      : title}</h2>
+    <h2 className="dash-window-name">{layout.head ? textParts(layout.head.c, at, undefined, locale) : title}</h2>
     {sub.length ? <div className="dash-window-sub"><MetaLine parts={sub} row={row} /></div> : null}
   </div>;
   const body = refused !== null

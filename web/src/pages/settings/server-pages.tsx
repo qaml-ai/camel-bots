@@ -45,7 +45,7 @@ export function ServerPages({ guild, bot, onStateChange }: { guild: string; bot:
 function ServerSurface({ guild, bot, view, reload, onChanged }: { guild: string; bot: ConfigurableBot; view: BotPageView; reload: () => void; onChanged: () => void }) {
   const scope = useMemo(() => ({ guild, preview: false }), [guild]);
   const renderSettings = useCallback((fields?: readonly string[]) => <ServerSettingsForm guild={guild} bot={bot.id} fields={fields} onChanged={onChanged} onSaved={reload} />, [guild, bot.id, onChanged, reload]);
-  const host = usePageSource(bot.id, view, scope, { isOwner: bot.rights === "owner", renderSettings, reload });
+  const host = usePageSource(bot.id, view, scope, { isOwner: bot.rights === "owner", renderSettings, reload, botName: bot.name });
   return <PageView host={host} />;
 }
 

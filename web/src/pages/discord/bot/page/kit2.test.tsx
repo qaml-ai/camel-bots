@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prunePage, type PageNode, type PageTree } from "@shared/pages";
 import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
-import { html, lit, ready, treeOf } from "./test-host";
+import { bidiParts, html, lit, ready, treeOf } from "./test-host";
 import { windowLayout, windowsOf } from "./window";
 
 /** Kit 2 as the page draws it (docs/design/pages.md, Kit 2): `when`, tiles, the info box, facts, rows, windows, the reload line. */
@@ -134,7 +134,8 @@ describe("a List's row (13.1)", () => {
     expect(out).toContain('class="dash-item dash-msg"');
     expect(out).toContain('class="dash-msg-pic"');
     expect(out).toMatch(/class="dash-msg-name"><bdi[^>]*>mika</);
-    expect(out).toContain('<blockquote class="dash-quote">free nitro</blockquote>');
+    // A quote takes its direction from its own words (spec 9.2).
+    expect(out).toContain('<blockquote dir="auto" class="dash-quote">free nitro</blockquote>');
     expect(out).toMatch(/class="dash-msg-tag">.*Removed/s);
     expect(out).toMatch(/class="dash-msg-acts">.*Undo/s);
   });
@@ -182,8 +183,20 @@ describe("a List's row (13.1)", () => {
   it("keeps a row that does not start with a Person as parts, with its Tag at the end of the first line", () => {
     const record = node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag"), tone: row("tone") }), node("Text", { size: lit("sm") }, [row("by")]), node("Text", { size: lit("sm") }, [row("case_line")])]);
     const out = list(record, [{ what: "Warned", tag: "Strike", tone: "warning", by: "by Rowan", case_line: "Case 987" }]);
-    expect(out).toMatch(/class="dash-row-first"><div class="dash-row-lead"><p[^>]*>Warned<\/p><\/div><div class="dash-row-tags">/);
-    expect(out).toMatch(/<div class="dash-meta"><span class="dash-meta-i"><span>by Rowan<\/span><\/span><span class="dash-meta-i"><span>Case 987/);
+    expect(out).toMatch(/class="dash-row-first"><div class="dash-row-lead"><p[^>]*><bdi>Warned<\/bdi><\/p><\/div><div class="dash-row-tags">/);
+    expect(out).toMatch(/<div class="dash-meta"><span class="dash-meta-i"><span><bdi>by Rowan<\/bdi><\/span><\/span><span class="dash-meta-i"><span><bdi>Case 987/);
+  });
+  it("puts each value of a message's dot line and of a row's opening words in a box of its own direction (spec 9.2)", () => {
+    // A U+202E in a value cannot reorder the page's words around it.
+    const warned = node("Text", { size: lit("sm") }, [lit("Warned "), row("rule"), lit(" today")]);
+    const message = list(node("Section", {}, [node("Person", { name: row("name"), avatar: row("avatar"), time: row("at") }), warned]), [{ ...mika, rule: "\u202Eevil" }]);
+    const line = /<div class="dash-meta">(.*?)<\/div>/s.exec(message)![1]!;
+    expect(bidiParts(line)).toEqual({ boxes: ["\u202Eevil"], outside: "Warned [bdi] today" });
+    // A plain row that opens a window: its first Text is the button that opens it.
+    const window = node("Window", { id: lit("case"), title: lit("Case") }, undefined, { row: node("Section", {}, [text("in the window")]) });
+    const opens = list(node("Section", {}, [node("Text", {}, [lit("Warned "), row("rule"), lit(" today")])]), [{ rule: "\u202Eevil" }], { opens: lit("case") }, [window]);
+    const lead = /<button type="button" class="dash-open dash-open-lead">(.*?)<\/button>/s.exec(opens)![1]!;
+    expect(bidiParts(lead)).toEqual({ boxes: ["\u202Eevil"], outside: "Warned [bdi] today" });
   });
   it("puts a plain row's last Buttons in a cell of their own after its words; a Button written before other parts stays in them", () => {
     const record = node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag"), tone: row("tone") }), node("Text", { size: lit("sm") }, [row("by")]), button("Remove strike", { when: row("counts") })]);
@@ -202,7 +215,7 @@ describe("a List's row (13.1)", () => {
     const out = html({ tree: tree([node("Section", {}, [node("Person", { name: lit("dax"), avatar: lit(null), time: lit(Date.now()) }), node("Text", { quote: lit(true) }, [lit("free skins")]), node("Text", { size: lit("sm") }, [lit("It had a file.")]), node("Tag", { text: lit("Urgent"), tone: lit("danger") }), text("after the tag")])]) });
     expect(out.match(/class="dash-msg is-block"/g)).toHaveLength(1);
     expect(out).toMatch(/dash-msg is-block.*free skins.*It had a file\..*<\/div><\/div>.*Urgent.*after the tag/s);
-    expect(out).toContain('<blockquote class="dash-quote is-whole">free skins</blockquote>');
+    expect(out).toContain('<blockquote dir="auto" class="dash-quote is-whole">free skins</blockquote>');
   });
 });
 
