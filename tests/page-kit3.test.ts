@@ -364,8 +364,9 @@ test("each Discord request a channel or role check sends costs the viewer one of
   state.pages = [tree({ t: "Page", c: [form(field("channel", "channel"), field("more", "channel", { multiple: { lit: true } }), field("role", "role"))] })];
   state.rights = "manager";
   // The ids one call names, every field's of a kind together: one list each.
-  assert.equal((await call({ channel: C, more: [UNKNOWN, PRIVATE], role: R })).body.error?.field, "more");
-  assert.deepEqual(state.checked, [["channels", [C, UNKNOWN, PRIVATE]]]);
+  const ELSEWHERE = "900000000000000001";
+  assert.equal((await call({ channel: C, more: [PRIVATE, ELSEWHERE], role: R })).body.error?.field, "more");
+  assert.deepEqual(state.checked, [["channels", [C, PRIVATE, ELSEWHERE]]]);
   state.checked = [];
   assert.equal((await call({ more: [], role: R })).status, 200);
   assert.deepEqual(state.checked, [["roles", [R]]], "an empty list needs no list");
