@@ -46,6 +46,8 @@ export const PAGE_LIMITS = Object.freeze({
   series: 4,
   /** A Table's `progress` columns (kit 3): each is a bar in every row (security review b3, finding 1). */
   progressColumns: 4,
+  /** Progress columns on one page, all its Tables together (each draws a bar a row, up to 200 rows a Table). */
+  pageProgressColumns: 8,
   /** One data result, JSON characters (P2's v8-exec result budget). */
   resultCharacters: 64_000,
   /** Windows on one page. */

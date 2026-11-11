@@ -850,6 +850,8 @@ class Compiler {
   private readonly sentKeys = new Set<string>();
   /** The highest kit used. A page that uses nothing new compiles as before. */
   private usesKit = 1;
+  /** Kit 3's progress columns on the whole page: each draws a bar a row, so their number is bounded page-wide too. */
+  private progressColumns = 0;
   /** Where each part was written, for a problem found only once the parts around it are read. */
   private readonly where = new Map<PageNode, ts.Node>();
   /** Set while a list with controls reads its `of`: that fetch is the list's own, merged with no other part's. */
@@ -1171,6 +1173,14 @@ class Compiler {
     }
     if (name === "Section") this.checkSection(opening, node, at, given, rows, false);
     if (name === "Chart") this.checkChart(node, at);
+    if (name === "Table" && at.has("columns")) {
+      const columns = this.literalProp(node, "columns");
+      const bars = Array.isArray(columns) ? columns.filter(entry => !!entry && typeof entry === "object" && !Array.isArray(entry) && (entry as Record<string, PageLiteral>).progress !== undefined).length : 0;
+      this.progressColumns += bars;
+      if (bars && this.progressColumns > PAGE_LIMITS.pageProgressColumns) {
+        this.fail(at.get("columns")!, "page_progress_columns", `a page has ${PAGE_LIMITS.pageProgressColumns} progress columns at most, across all its Tables. Show the others as numbers, like { key: "wins", label: "Wins", unit: "wins" }, or move a Table to another page (ui/<id>.tsx).`);
+      }
+    }
     const of = this.dataRefOf(props.of);
     if (controlled && of && (name === "Table" || name === "List")) this.checkControls(name, node, at, given, of);
     const rowSchema = of ? this.rowSchema(of) : undefined;

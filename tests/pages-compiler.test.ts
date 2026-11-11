@@ -1636,6 +1636,15 @@ test("all kit 2 and kit 3 fixtures keep their exact bytes and only known wire sh
 const fieldPage = (type: string, more = "", container: "Form" | "Button" = "Form") => page(
   `<${container} action={bot.method("save")}${container === "Button" ? ' label="Save" confirm="Save these settings?"' : ""}><Field name="choice" label="Choice" type="${type}" ${more} /></${container}>`);
 
+test("progress columns are bounded on the whole page, not only in one Table", () => {
+  const table = `<Table of={bot.data("rows")} columns={[{ key: "a", label: "A", progress: "m" }, { key: "b", label: "B", progress: "m" }, { key: "c", label: "C", progress: "m" }]} />`;
+  const page2 = (body: string) => `import { Page, Table, bot } from "@camel/ui";\nexport default (<Page title="T">${body}</Page>);`;
+  assert.equal(compiled(page2(table.repeat(2)), { data: { rows: {} } }).tree.kit, 3);
+  const found = problem(page2(table.repeat(3)), { data: { rows: {} } });
+  assert.equal(found.code, "page_progress_columns");
+  assert.match(found.message, /8 progress columns at most/);
+});
+
 test("an empty channelTypes is refused: the field could never be filled", () => {
   const found = problem(fieldPage("channel", "channelTypes={[]}"), { methods: { save: { access: "guildAdmin" } } });
   assert.equal(found.code, "channel_types");
