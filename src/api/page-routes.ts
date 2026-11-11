@@ -318,18 +318,19 @@ export class PageRoutes {
     }
     const preview = scope.preview && (ids.roles.size || ids.channels.size)
       ? await this.bots.previewConfigTargets(session.user.id, bot).catch(() => null) : null;
-    // Read as a picker check reads them (security review A3, finding 1): the pickers' copy, Discord asked again at most
-    // once in PICKER_REREAD_MS per server for ids it lacks, short waits, each request charged to this viewer. Discord
-    // failing leaves the names out: the fetch still answers.
+    // Read as a picker check reads them (security review A3, finding 1): the pickers' copy, short waits, each request
+    // charged to this viewer. Names need no fresh list, so no ids are passed: a mention the copy lacks (a thread, a
+    // deleted channel, a made-up id) never makes Discord be asked again before the copy runs out. Discord failing leaves
+    // the names out: the fetch still answers.
     if (ids.roles.size) {
-      const roles = scope.preview ? preview?.roles ?? [] : await this.bots.pickerRoles(loaded.guild.id, bot, [...ids.roles], spend).catch(() => []);
+      const roles = scope.preview ? preview?.roles ?? [] : await this.bots.pickerRoles(loaded.guild.id, bot, [], spend).catch(() => []);
       for (const id of ids.roles) {
         const role = roles.find(role => role.id === id);
         if (role) (mentions.roles ??= {})[id] = { name: role.name, color: role.color };
       }
     }
     if (ids.channels.size) {
-      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.pickerChannels(loaded.guild.id, bot, [...ids.channels], spend).catch(() => []);
+      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.pickerChannels(loaded.guild.id, bot, [], spend).catch(() => []);
       for (const id of ids.channels) {
         const channel = channels.find(channel => channel.id === id);
         (mentions.channels ??= {})[id] = channel && (loaded.level !== "member" || channel.everyoneCanView === true) ? channel.name : null;
