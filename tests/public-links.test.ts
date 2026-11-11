@@ -127,8 +127,10 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     for (const hidden of [bot.id, ANA.id, BO.id, "PRIVATE DESCRIPTION", "owner"]) assert.ok(!JSON.stringify(pub).includes(hidden), hidden);
     assert.equal((await call("PATCH", `/api/bots/${bot.id}`, { name: "dyno" })).body.error.code, "name_reserved");
   });
-  await t.test("own-app name checks leave existing Camel links and turn-on checks alone", async () => {
+  await t.test("own-app name checks leave existing Camel links alone; a camel-looking name can't turn one on", async () => {
     const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });
+    const camelLooking = new Set(["camelbot", "camelbot-support", "camelai-official", "camelbuilder-helper", "camelb0t", "came1ai",
+      "carnelbot", "official-camelbot", "camel-bot", "camel-ai"]);
     try {
       for (const name of [
         "midjourney", "camelbot", "mee6-bot", "camelbot-support", "camelai-official", "camelbuilder-helper", "camelb0t",
@@ -141,6 +143,11 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
         assert.equal((await links.allowed(code, GUILD)).name, name);
         assert.equal((await links.view(bot.id)).page?.url, `${origin}/b/${code}`);
         await links.turnOff(bot.id, ANA.id, false);
+        if (camelLooking.has(name)) {
+          // S4: off, it can't come back on under that name; renamed, the same address does.
+          await assert.rejects(links.turnOn(bot.id, ANA.id), { code: "name_reserved" }, name);
+          await db.query("update discord_bots set name = 'mochi' where bot = $1", [bot.id]);
+        }
         assert.equal((await links.turnOn(bot.id, ANA.id)).page?.url, `${origin}/b/${code}`, name);
       }
     } finally { await db.query("update discord_bots set name = 'mochi' where bot = $1", [bot.id]); }

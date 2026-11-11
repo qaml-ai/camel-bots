@@ -86,6 +86,55 @@ describe("an owner's text", () => {
     expect(headings("Privacy Policy\n**Effective Date:** Jan 1, 2026\n\nText.")).toEqual(["Privacy Policy"]);
   });
 
+  it("reads more Markdown: section breaks, italics, and indented items joining the one list (K1)", () => {
+    const policy = [
+      "# Privacy Policy for Juniper",
+      "*Last updated: November 10, 2026*",
+      "",
+      "---",
+      "",
+      "## 1. What We Collect",
+      "",
+      "- **Account data:** your Discord ID",
+      "  - *only* the ID, never your email",
+      "    * nested once more",
+      "- Messages you send to _Juniper_",
+      "",
+      "***",
+      "",
+      "We use snake_case names like user_id and 2 * 3 * 4 math.",
+      "___",
+      "Thanks.",
+    ].join("\n");
+    expect(ownerBlocks(policy)).toEqual([
+      h("Privacy Policy for Juniper"),
+      // All italic: a line of text, never a heading.
+      p("Last updated: November 10, 2026"),
+      h("1. What We Collect"),
+      { kind: "list", items: ["Account data: your Discord ID", "only the ID, never your email", "nested once more", "Messages you send to Juniper"] },
+      p("We use snake_case names like user_id and 2 * 3 * 4 math."),
+      p("Thanks."),
+    ]);
+    expect(headings("*Contact Us*\n\nWrite to us.")).toEqual([]);
+    expect(headings("- - -\n\nText.")).toEqual([]);
+  });
+
+  it("drops a heading, item or bold run with nothing visible once its marks are gone (S1)", () => {
+    for (const line of ["# \u2800", "# \ufe0f", "- \u2800", "**\u2800**", "__\u2800__", "## ###", "#"]) {
+      expect(ownerBlocks(Array.from({ length: 499 }, () => line).join("\n")), JSON.stringify(line)).toEqual([]);
+    }
+    expect(ownerBlocks(`Before.\n${Array.from({ length: 499 }, () => "# \u2800").join("\n")}\nAfter.`)).toEqual([p("Before."), p("After.")]);
+  });
+
+  it("reads a long line in one pass: a long tab run, marks with no closer (S3)", () => {
+    ownerBlocks("warm up");
+    for (const text of [`# a${"\t".repeat(19_000)}b`, "**a ".repeat(5_000), `- ${"*a ".repeat(6_000)}`, "_a ".repeat(6_000), `#${" ".repeat(19_000)}#`, `**${"\t".repeat(19_000)}`]) {
+      const started = performance.now();
+      ownerBlocks(text);
+      expect(performance.now() - started, JSON.stringify(text.slice(0, 6))).toBeLessThan(50);
+    }
+  });
+
   it("makes every line break one, empties lines nobody can see, keeps one empty line at most, and trims", () => {
     for (const separator of ["\n", "\r\n", "\r", "\u2028", "\u2029", "\u0085", "\v", "\f"]) {
       expect(ownerBlocks(`  Rolls dice.${separator}${separator}${separator}\u200b${separator}\u3164${separator}\u2800\u0301${separator}Flips coins.  `), JSON.stringify(separator))
@@ -134,7 +183,7 @@ describe("the ready-made text", () => {
     // Every word is a sentence of the catalogue but our Privacy Policy's address.
     expect(text.replace(/«[^»]*»/g, "").replace("https://camelai.com/bot/privacy", "").trim()).toMatch(/^[\s]*$/);
     // The page says whether it's on its own app when the facts don't.
-    expect(said).toContain("Its maker, and people they let edit it, see the names of the servers {name} is in.");
+    expect(said).toContain("They also see the names of the servers {name} is in.");
     expect(said).toContain("{name} runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI.");
     expect(readyMadeText("privacy", value, say)).toBeNull();
     expect(readyMadeText("terms", value, say)).toContain("«Using mochi»");

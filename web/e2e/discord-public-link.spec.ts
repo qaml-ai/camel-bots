@@ -170,7 +170,7 @@ test("Dashboard tab: on Camel's app the card has its Terms of Service and Privac
   await expect(tab.getByRole("link", { name: /^Privacy Policy/ })).toHaveAttribute("href", /\/b\/demo\/privacy$/);
   await expect(tab.getByText("Ready-made terms, linked from mochi's page.")).toBeVisible();
   await expect(tab.getByText("Developer Portal")).toHaveCount(0);
-  await expect(tab.getByText("Its address never changes.")).toHaveCount(0);
+  await expect(tab.getByText("Its address stays the same", { exact: false })).toHaveCount(0);
 });
 
 test("Dashboard tab: a bot on its own app has its page, its address for good, and where Discord wants its two texts", async ({ page }) => {
@@ -178,11 +178,11 @@ test("Dashboard tab: a bot on its own app has its page, its address for good, an
   const tab = page.getByRole("region", { name: "Dashboard", exact: true });
   await expect(tab.getByRole("heading", { name: "juniper's link" })).toBeVisible();
   await expect(tab.getByRole("textbox", { name: "juniper's link" })).toHaveValue(/\/b\/k3j9x0qz2m$/);
-  await expect(tab.getByText("juniper's page on the web. Its address never changes.")).toBeVisible();
+  await expect(tab.getByText("juniper's page on the web. Its address stays the same while it's on its own app.")).toBeVisible();
   await expect(tab.getByRole("button", { name: /Replace/ })).toHaveCount(0);
   await expect(tab.getByText("Ready-made terms. Discord asks for a link to these when you get juniper verified.")).toBeVisible();
   await expect(tab.getByText("Ready-made policy. Discord asks for a link to this too.")).toBeVisible();
-  await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.")).toBeVisible();
+  await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into “Terms of Service URL” and the Privacy link into “Privacy Policy URL”.")).toBeVisible();
   await expect(tab.getByRole("link", { name: "Open Developer Portal" })).toHaveAttribute("href", "https://discord.com/developers/applications/1300000000000000099/information");
   await expect(tab.getByRole("button", { name: "Copy link to Terms of Service" })).toBeVisible();
 });

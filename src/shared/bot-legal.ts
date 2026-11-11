@@ -22,8 +22,9 @@ export function normalizePublicText(text: string): string {
     .replace(/[\p{Cf}\p{DI}]/gu, char => /[\u200d\ufe0e\ufe0f]/u.test(char) ? char : "")
     .replace(/(?<!\p{Extended_Pictographic}[\ufe0e\ufe0f]?\p{Emoji_Modifier}?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu, "")
     .replace(/^[\t\p{Zs}\p{M}\u2800]+$/gmu, "")
-    // A run of blanks inside a line (NBSP, U+3000, U+2800 and other spaces) can't push the page's end away.
-    .replace(/[\p{Zs}\u2800]{9,}/gu, " ")
+    // A run of blanks inside a line (NBSP, U+3000, U+2800, other spaces, tabs, with marks such as variation selectors
+    // between them) can't push the page's end away.
+    .replace(/(?:[\t\p{Zs}\u2800]\p{M}*){9,}/gu, " ")
     .replace(/\n{3,}/g, "\n\n").trim()
     // NFC reorders combining classes; cap runs first so hostile input cannot make it quadratic.
     .replace(/(\p{M}{3})\p{M}+/gu, "$1").normalize("NFC")
@@ -148,9 +149,10 @@ export function legalText(kind: PublicTextKind, name: string, facts: LegalFacts,
       s("Its maker, and people they let edit it, can see what {name} saves."),
       s("For 30 days they can also see who used it and when."),
       s("They can also see the notes its code writes, called logs."), s("Logs are deleted after 7 days."),
-      s("Its maker, and people they let edit it, can keep copies of what they see."),
-      facts.ownApp ? s("Its maker, and people they let edit it, see the names of the servers {name} is in.")
-        : s("If you add {name} to a server, its maker and people they let edit it see the server's name and your Discord name."),
+      // Only the first sentence names who "they" are.
+      s("They can keep copies of what they see."),
+      facts.ownApp ? s("They also see the names of the servers {name} is in.")
+        : s("They also see the server's name and your Discord name if you add {name} to a server."),
       // Its maker holds the app's token: outside camelAI they can read whatever Discord lets the app read.
       ...(facts.ownApp ? [s("{name} runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI.")] : []),
     ]),

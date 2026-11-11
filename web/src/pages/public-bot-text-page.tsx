@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronLeft, Link2Off, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { PRIVACY_URL } from "@shared/legal";
 import { api, ApiError } from "@/api";
 import type { PublicBotText, PublicTextKind } from "@/api/types";
@@ -41,7 +41,10 @@ export function PublicBotTextPage({ code, kind }: { code: string; kind: PublicTe
   }, [heading, name]);
 
   const make = `/b/${encodeURIComponent(code)}/make`;
-  const ours = found.data && found.data.text === null ? readyMadeText(kind, found.data, t) : null;
+  // Once per text, not on every render (opening Report, say): a long text is read in one pass.
+  const data = found.data;
+  const ours = useMemo(() => (data && data.text === null ? readyMadeText(kind, data, t) : null), [data, kind, t]);
+  const blocks = useMemo(() => (!data ? [] : ours === null ? ownerBlocks(data.text ?? "") : readyMadeBlocks(ours)), [data, ours]);
   let body: ReactNode;
   if (found.isError || (found.data && found.data.text === null && ours === null)) {
     const off = found.error instanceof ApiError && found.error.status === 404;
@@ -66,7 +69,6 @@ export function PublicBotTextPage({ code, kind }: { code: string; kind: PublicTe
   } else if (!found.data) {
     body = <Loading code={code} kind={kind} />;
   } else {
-    const blocks = ours === null ? ownerBlocks(found.data.text ?? "") : readyMadeBlocks(ours);
     body = <Doc data={found.data} kind={kind} heading={heading} blocks={blocks} ours={ours !== null} titleRef={title} />;
   }
   return (

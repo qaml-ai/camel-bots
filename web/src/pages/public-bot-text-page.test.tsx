@@ -57,11 +57,11 @@ it("shows the ready-made Privacy Policy from the facts, with our own policy's ad
   expect(html).toContain("It can read past messages in the channels it works in.");
   expect(html).not.toContain("It can receive DMs you send it.");
   expect(html).toContain("Each server&#x27;s data is kept apart.");
-  expect(html).toContain("If you add mochi to a server, its maker");
+  expect(html).toContain("They also see the server&#x27;s name and your Discord name if you add mochi to a server.");
   expect(html).toContain('<a class="ab-link ab-focus" href="https://camelai.com/bot/privacy" target="_blank" rel="noreferrer">camelai.com/bot/privacy</a>');
   // On its own app: the servers it's in, not who added it.
   loaded("privacy", null, { ownApp: true });
-  expect(renderToStaticMarkup(<PublicBotTextPage code="demo" kind="privacy" />)).toContain("see the names of the servers mochi is in.");
+  expect(renderToStaticMarkup(<PublicBotTextPage code="demo" kind="privacy" />)).toContain("They also see the names of the servers mochi is in.");
 });
 
 it("shows its owner's text as plain text, says who wrote it under the date, and never makes a link of it", () => {

@@ -5,7 +5,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import type { VoiceCalls } from "../app/voice.ts";
 import type { Bots } from "./bots.ts";
 import { recordChange } from "./bot-changes.ts";
-import { KNOWN_NAMES, nameKey } from "../shared/known-names.ts";
+import { KNOWN_NAMES, nameKey, OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
@@ -31,15 +31,24 @@ const OWN_APP_KNOWN_NAMES = new Set(KNOWN_NAMES.map(known => ownAppNameKey(known
 const OWN_APP_CAMEL_WORDS = new Set(["camelbot", "camelbots", "camelai", "camelbuilder"].map(ownAppNameKey));
 /** A single word with one of these in it is ours too (camelaiofficial, camelbot2); camel-bottle and camel-aid aren't one word. */
 const OWN_APP_CAMEL_PARTS = ["camelbot", "camelai", "camelbuilder"].map(ownAppNameKey);
+/** A name that looks like ours: a word, two words joined, or one word containing camelbot, camelai or camelbuilder. */
+function camelLookingName(name: string): boolean {
+  const words = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").split(/[^\p{L}\p{N}]+/gu).filter(Boolean).map(ownAppNameKey);
+  return words.some((word, index) => OWN_APP_CAMEL_PARTS.some(part => word.includes(part))
+    || OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
+}
 function ownAppNameReserved(name: string): boolean {
   const key = ownAppNameKey(name);
   if (key === "camel") return false;
   // Compare both sides with the same mapping: Midjourney itself contains "rn".
   if (OWN_APP_KNOWN_NAMES.has(key) || (key.endsWith("bot") && OWN_APP_KNOWN_NAMES.has(key.slice(0, -3)))) return true;
-  const words = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").split(/[^\p{L}\p{N}]+/gu).filter(Boolean).map(ownAppNameKey);
-  return words.some((word, index) => OWN_APP_CAMEL_PARTS.some(part => word.includes(part))
-    || OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
+  return camelLookingName(name);
 }
+/**
+ * Camel's app: a link that is off can't be turned on under a camel-looking name, so no new page like that appears.
+ * A link already on keeps working (live() doesn't ask).
+ */
+const camelLinkRefused = (row: Pick<LinkBot, "app" | "name">) => !row.app && camelLookingName(row.name);
 export const LINK_OFF = "This link doesn't work anymore.";
 export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";
 export type PublicPage = { url: string | null; ownApp: boolean; portalUrl: string | null; why?: PublicLinkWhy;
@@ -50,16 +59,20 @@ type LinkBot = {
   manifest: BotManifest | null; handlers: string[] | null; code: string | null; on: boolean | null; ever_public: boolean | null; blocked_at: Date | null;
   avatar_emoji: string | null; avatar_color: string | null; picture_hash: string | null; display_name: string | null; bio: string | null;
   released_at: Date | null; terms_edited: boolean; terms_updated_at: Date | null; privacy_edited: boolean; privacy_updated_at: Date | null;
+  /** Its own app's About me (what Settings edits for it), else the bot's description; null on Camel's app. */
+  app_about: string | null;
 };
 const SELECT = `select b.bot, b.owner, d.name, d.app, d.dm_chat_carried, r.version, r.released_at, v.manifest, v.handlers, l.code, l."on", l.ever_public, l.blocked_at,
   terms.body is not null as terms_edited, terms.updated_at as terms_updated_at, privacy.body is not null as privacy_edited, privacy.updated_at as privacy_updated_at,
-  b.avatar_emoji, b.avatar_color, b.picture_hash, p.display_name, p.bio from app_bots b join discord_bots d using (bot)
+  b.avatar_emoji, b.avatar_color, b.picture_hash, p.display_name, p.bio,
+  case when d.app is null then null else coalesce(nullif(a.description, ''), d.description) end as app_about
+  from app_bots b join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
   left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
   left join bot_public_links l on l.bot = b.bot left join bot_profiles p on p.bot = b.bot
   left join bot_public_texts terms on terms.bot = b.bot and terms.kind = 'terms'
   left join bot_public_texts privacy on privacy.bot = b.bot and privacy.kind = 'privacy'`;
 const pageWhy = (row: LinkBot): PublicLinkWhy | null => row.blocked_at ? "team_blocked" : !row.version ? "not_live"
-  : (PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) || reservedDisplayName(row.display_name)
+  : (PUBLIC_RESERVED_NAMES.has(row.name.toLowerCase()) || (!row.app && reservedDisplayName(row.display_name))
     || (row.app && ownAppNameReserved(row.name))) ? "name_reserved"
     : row.app ? null : whyNot(row);
 const deadOwnCode = (row: LinkBot) => !!row.app && row.ever_public === true && row.on === false;
@@ -141,7 +154,7 @@ export class PublicLinks {
       if (result.changed) await recordChange(this.db, bot, null, "public_link_code");
     }
     // The team's block first: the owner sees it in Settings, not as an error after flipping the switch.
-    const why = row.blocked_at ? "team_blocked" : whyNot(row);
+    const why = row.blocked_at ? "team_blocked" : whyNot(row) ?? (row.on !== true && camelLinkRefused(row) ? "name_reserved" : null);
     const { rows: [count] } = await this.db.query("select count(*)::int as n from bot_public_servers where bot = $1", [bot]);
     const available = this.options.mode !== "off", url = row.code ? this.url(row.code) : null;
     const text = (kind: PublicTextKind) => ({ url: `${url}/${kind}`, edited: row[`${kind}_edited`],
@@ -194,6 +207,7 @@ export class PublicLinks {
       if (row.blocked_at) throw new ApiError(403, "public_link_blocked", `The camelBots team turned off ${row.name}'s link. Ask in the camelAI server if you think that's wrong.`);
       if (reset && row.app) throw new ApiError(409, "link_fixed", `${row.name}'s own app gives this link to Discord, so it can't change.`);
       if (why && !reset) throw refusal(why, row.name);
+      if (!reset && row.on !== true && camelLinkRefused(row)) throw new ApiError(409, "name_reserved", OWN_APP_PUBLIC_NAME_RESERVED);
       for (;;) {
         await sql.query("savepoint public_code");
         try {
@@ -284,8 +298,10 @@ export class PublicLinks {
   }
   async publicBot(code: string, live?: LinkBot) {
     const row = live ?? await this.page(code);
+    // On its own app, that app's About me: never the bio of Camel's-app server look, hidden there and not the owner's to edit.
+    const about = row.app ? row.app_about : row.bio;
     return { code, ownApp: !!row.app, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
-      picture: row.picture_hash ? `/b/${code}/picture` : null, about: row.bio ? ownAboutMe(row.bio) || null : null,
+      picture: row.picture_hash ? `/b/${code}/picture` : null, about: about ? ownAboutMe(about) || null : null,
       commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.app ? "" : `${row.name} `}${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
       // Names, not words: the page says them in the reader's language.
       asks: declaredCapabilities(row.manifest),

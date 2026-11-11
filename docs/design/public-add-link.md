@@ -290,10 +290,11 @@ unblock, unless it becomes a live Camel link and is then turned off. Texts stay 
 public-text migration adds `ever_public` and backfills it from `"on" or changed_at > made_at`, except own-app rows
 whose switch is on start with `ever_public=false`. It changes no codes; the owner's next read handles dead ones.
 
-After deploy, once old nodes stop, run this read-only check (expect 0 rows):
+After deploy, once old nodes stop, run this read-only check (expect 0 rows). It covers bots on either app: an old
+node can turn a Camel's link off and the owner attach an own app before the check runs.
 
 ```sql
-select l.bot from bot_public_links l join discord_bots d using (bot) where d.app is null and not l."on" and not l.ever_public and l.changed_at > l.made_at and l.changed_at >= (select applied_at from schema_migrations where name = '202611102104_public_texts.sql')
+select l.bot from bot_public_links l where not l."on" and not l.ever_public and l.changed_at > l.made_at and l.changed_at >= (select applied_at from schema_migrations where name = '202611102104_public_texts.sql')
 ```
 
 `schema_migrations` records full filenames in `name` and timestamps in `applied_at` (`src/db.ts`); no query changes
@@ -305,7 +306,11 @@ Own-app pages map 0 to o, 1 to l and rn to m on both the name and every known na
 Whole-name `knownName` matches (including an optional `bot` suffix) use that mapping after `nameKey` normalization.
 For Camel's names, split the normalized name into words on non-letters/digits and map each word: refuse a word or
 two neighbouring mapped words joined equal to `camelbot`, `camelbots`, `camelai` or `camelbuilder`, and a single
-mapped word that contains `camelbot`, `camelai` or `camelbuilder`. The public reserved names still apply. `camel`
+mapped word that contains `camelbot`, `camelai` or `camelbuilder`. On Camel's app the same camel-word rule refuses
+turning a link on (409 `name_reserved`, and Settings says so while it is off); a link already on keeps working. An
+own-app page checks the bot's name only: the display name of Camel's-app server look, hidden on its own app, doesn't
+count there, and its About is the app's About me (its Discord description), else the bot's description. The public
+reserved names still apply. `camel`
 alone, `camel-dice`, `camel-support`, `camel-bottle`, `camel-botany`, `camel-aid` and `camel-air` are allowed;
 `camel-bot`, `camel-ai`, `official-camelbot`, `carnelbot`, `camelaiofficial`, `camelbot2`, `camelBot™`, `rnidjourney`
 and `midjoumey` are refused. Other known names match only as a whole, so `mee6-premium` stays allowed. No other

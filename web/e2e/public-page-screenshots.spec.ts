@@ -76,7 +76,7 @@ for (const width of [1440, 768, 390]) {
     await shot(page, "about-07-own-app", width);
     const tab = page.getByRole("region", { name: "Dashboard", exact: true });
     await page.goto("/bots/bot_juniper?mock=apps&fast&tab=dashboard");
-    await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.")).toBeVisible();
+    await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into “Terms of Service URL” and the Privacy link into “Privacy Policy URL”.")).toBeVisible();
     await tab.scrollIntoViewIfNeeded();
     await shot(page, "owner-03-own-app", width, false);
     await tab.getByRole("button", { name: "Edit Privacy Policy" }).click();

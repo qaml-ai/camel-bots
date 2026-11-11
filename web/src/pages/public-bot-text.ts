@@ -32,19 +32,36 @@ function headingLike(text: string) {
 }
 
 /**
- * One line of an owner's text, with what Markdown pasted from an AI chat means by it, its marks gone: `#` to `######`
- * and a space start a heading; `- ` or `* ` a list item; `**bold**` and `__bold__` are plain words, and a line that
- * starts with a bold label ("**Last updated:** May 1") is never a heading.
+ * One line of an owner's text, with what Markdown pasted from an AI chat means by it, its marks gone:
+ * - `#` to `######` and a space start a heading;
+ * - `- ` or `* ` start a list item, indented or not (one flat list);
+ * - `**bold**`, `__bold__`, `*italic*` and `_italic_` are plain words (not a lone `*`, nor snake_case);
+ * - a line of only `---`, `***` or `___` is a section break, and shows nothing;
+ * - a line that starts with a bold or italic label ("**Last updated:** May 1"), or is all italic, is never a heading.
+ * Null: nothing to show once the marks are gone (a break, or a line of blanks). Every pattern is linear: no line, however
+ * long, can make the page slow.
  */
 type Line = { text: string; mark: "heading" | "item" | "label" | null };
-function lineOf(line: string): Line {
-  const label = /^(\*\*|__)[^*_]+(?::\1|\1:)\s/.test(line);
-  const text = line.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "$1").replace(/(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, "$1");
-  const heading = /^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(text);
-  if (heading?.[1]) return { text: heading[1], mark: chars(heading[1]) <= HEADING_MAX ? "heading" : null };
-  const item = /^[-*][ \t]+(.+)$/.exec(text);
-  if (item) return { text: item[1]!, mark: "item" };
-  return { text, mark: label ? "label" : null };
+function lineOf(line: string): Line | null {
+  if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.replace(/[ \t]/g, ""))) return null;
+  const label = /^(\*\*|__|\*|_)[^*_]+(?::\1|\1:)\s/.test(line) || /^(\*|_)[^*_]+\1$/.test(line);
+  const text = line
+    .replace(/\*\*(?=\S)([^*]+?)(?<=\S)\*\*/g, "$1")
+    .replace(/(?<![\p{L}\p{N}_])__(?=\S)([^_]+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, "$1")
+    .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])/gu, "$1")
+    .replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])([^_]+?)(?<=[^\s_])_(?![\p{L}\p{N}_])/gu, "$1");
+  const shown = (kept: Line) => (BLANK_LINE.test(kept.text) ? null : kept);
+  const hash = /^#{1,6}(?:[ \t]+|$)/.exec(text);
+  if (hash) {
+    // Closing hashes go too ("## Title ##"), read from the end without a pattern. A heading of nothing isn't shown.
+    let words = text.slice(hash[0].length).trimEnd(), end = words.length;
+    while (end > 0 && words[end - 1] === "#") end--;
+    if (end < words.length && (end === 0 || words[end - 1] === " " || words[end - 1] === "\t")) words = words.slice(0, end).trimEnd();
+    return words ? shown({ text: words, mark: chars(words) <= HEADING_MAX ? "heading" : null }) : null;
+  }
+  const item = /^[ \t]*[-*][ \t]+/.exec(text);
+  if (item) return shown({ text: text.slice(item[0].length), mark: "item" });
+  return shown({ text, mark: label ? "label" : null });
 }
 
 /**
@@ -56,6 +73,7 @@ function lineOf(line: string): Line {
 export function ownerBlocks(text: string): TextBlock[] {
   const raw = capPublicTextBreaks(text.replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, "\n").split("\n")
     .map((line) => (BLANK_LINE.test(line) ? "" : line.trimEnd())).join("\n").replace(/\n{3,}/g, "\n\n").trim()).split("\n");
+  // Blank or not is decided once the marks are gone: a heading, item or bold run of nothing visible is no line at all.
   const lines = raw.map((line) => (line === "" ? null : lineOf(line)));
   const lastText = lines.findLastIndex((line) => line !== null);
   const heading = (index: number) => {

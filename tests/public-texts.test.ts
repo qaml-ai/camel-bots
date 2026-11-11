@@ -96,8 +96,8 @@ test("ready-made facts follow handlers, storage and capabilities; every sentence
     "It says so in the call's chat first.", "Recordings are deleted 30 days after they end.",
     "Its maker, and people they let edit it, can see what mochi saves. For 30 days they can also see who used it and when.",
     "They can also see the notes its code writes, called logs. Logs are deleted after 7 days.",
-    "Its maker, and people they let edit it, can keep copies of what they see.",
-    "If you add mochi to a server, its maker and people they let edit it see the server's name and your Discord name.",
+    "They can keep copies of what they see.",
+    "They also see the server's name and your Discord name if you add mochi to a server.",
     "mochi can also send data to other websites and services its maker connects it to.",
     "mochi may use AI to answer. If it does, it sends what that answer needs to an AI company.",
     "To ask for your data to be removed, use Report this bot below, pick Something else, and say which server it's about. Reports go to the camelBots team.",
@@ -107,16 +107,18 @@ test("ready-made facts follow handlers, storage and capabilities; every sentence
   assert.doesNotMatch(privacy, /runs on its maker's own Discord app/);
   const addressed = legalText("privacy", "mochi", legalFacts({ messageEvents: "addressed" }, ["message"], true));
   assert.match(addressed, /It gets messages that mention it, use its name or command word, or reply to it\./);
-  assert.doesNotMatch(addressed, /If you add mochi to a server/);
-  assert.ok(addressed.includes("Its maker, and people they let edit it, see the names of the servers mochi is in."));
-  assert.ok(addressed.includes("Its maker, and people they let edit it, can keep copies of what they see."));
+  assert.doesNotMatch(addressed, /if you add mochi to a server/);
+  assert.ok(addressed.includes("They also see the names of the servers mochi is in."));
+  assert.ok(addressed.includes("They can keep copies of what they see."));
+  // Only the first sentence of what its maker sees names them (K2), on either app.
+  for (const text of [privacy, addressed]) assert.equal(text.split("Its maker, and people they let edit it,").length, 2);
   assert.ok(addressed.includes("mochi runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI."));
   assert.doesNotMatch(privacy, /see the names of the servers mochi is in/);
   const plain = legalText("privacy", "mochi", none);
   assert.doesNotMatch(plain, /past messages|member list|Voice recordings|DMs|reactions|edited or deleted|joins and leaves|who's online/);
   assert.match(plain, /mochi may use AI to answer/); assert.match(plain, /All its servers share the same data/);
   assert.match(plain, /mochi can also send data to other websites and services its maker connects it to/);
-  assert.match(plain, /Its maker, and people they let edit it, can keep copies of what they see/);
+  assert.match(plain, /They can keep copies of what they see/);
   const terms = legalText("terms", "mochi", none);
   assert.match(terms, /What you send to mochi stays yours/);
   assert.ok(terms.includes("It comes as it is. Don't rely on it for anything important."));
@@ -153,6 +155,10 @@ test("public texts normalize Unicode and whitespace without treating markup or a
   }
   assert.equal(normalizePublicText(`a${"\u00a0".repeat(8)}b`), `a${"\u00a0".repeat(8)}b`);
   assert.equal(normalizePublicText(`a${"\u00a0".repeat(9)}b`), "a b");
+  // Not broken up by a tab or a variation selector between the blanks (S2); a line with a few tabs stays as written.
+  assert.equal(normalizePublicText(`x${`${"\u2800".repeat(8)}\ufe0f`.repeat(2_200)}y`), "x y");
+  assert.equal(normalizePublicText(`x${"\u3000\t".repeat(9_990)}y`), "x y");
+  assert.equal(normalizePublicText("Name:\tAda\t\tRole: owner \u2764\ufe0f"), "Name:\tAda\t\tRole: owner \u2764\ufe0f");
   assert.equal(normalizePublicText(`x${"\u030d".repeat(12)} y${"\u030d".repeat(2)}`), `x${"\u030d".repeat(3)} y${"\u030d".repeat(2)}`);
   const cleaned = normalizePublicText(`e${invisible}${"\u0301".repeat(12)}\u2028\u2029end`);
   assert.equal(normalizePublicText(cleaned), cleaned);
@@ -845,6 +851,41 @@ test("team blocks, rollback and release/name checks protect own-app pages; unblo
   assert.equal((await db.query("select count(*)::int as n from bot_public_texts where bot = $1", [BOT])).rows[0].n, 0);
 });
 
+test("an own-app page shows its app's About me, else the bot's description, never the hidden Camel's-app bio (A1)", async () => {
+  const { db, links } = await fixture(true);
+  const code = new URL((await links.view(BOT)).page!.url!).pathname.split("/").at(-1)!;
+  await db.query("insert into bot_profiles (bot, bio, set_by) values ($1, 'Hidden bio from Camel''s app', $2)", [BOT, OWNER]);
+  await db.query("update discord_apps set description = 'Welcomes people to Cozy Corner.' where application_id = $1", [APP]);
+  await db.query("update discord_bots set description = 'Rolls dice.' where bot = $1", [BOT]);
+  assert.equal((await links.publicBot(code)).bot.about, "Welcomes people to Cozy Corner.");
+  await db.query("update discord_apps set description = '' where application_id = $1", [APP]);
+  assert.equal((await links.publicBot(code)).bot.about, "Rolls dice.");
+  await db.query("update discord_bots set description = null where bot = $1", [BOT]);
+  assert.equal((await links.publicBot(code)).bot.about, null);
+});
+
+test("Camel's app: a camel-looking name can't turn a link on, and a link already on keeps working (S4)", async () => {
+  const { db, links } = await fixture(false);
+  await db.query("insert into bot_profiles (bot, bio, set_by) values ($1, 'Rolls dice for the table.', $2)", [BOT, OWNER]);
+  const on = await links.turnOn(BOT, OWNER);
+  const code = new URL(on.url!).pathname.split("/").at(-1)!;
+  // Its server look's About me is Camel's app's About text.
+  assert.equal((await links.publicBot(code)).bot.about, "Rolls dice for the table.");
+  await db.query("update discord_bots set name = 'camelaiofficial' where bot = $1", [BOT]);
+  assert.equal((await links.view(BOT)).on, true);
+  assert.equal((await links.live(code)).name, "camelaiofficial");
+  assert.equal((await links.page(code)).name, "camelaiofficial");
+  await links.turnOff(BOT, OWNER, false);
+  const off = await links.view(BOT);
+  assert.equal(off.canTurnOn, false); assert.equal(off.on === false && !off.canTurnOn ? off.why : null, "name_reserved");
+  await assert.rejects(links.turnOn(BOT, OWNER), { status: 409, code: "name_reserved", message: "Pick a name that doesn't look like camelBot's, Discord's or another bot's." });
+  for (const name of ["camel-bottle", "camel-aid", "mochi"]) {
+    await db.query("update discord_bots set name = $2 where bot = $1", [BOT, name]);
+    assert.equal((await links.view(BOT)).canTurnOn, true, name);
+  }
+  assert.equal((await links.turnOn(BOT, OWNER)).on, true);
+});
+
 test("the owner and editor get page refusal reasons even before an own-app code exists", async () => {
   const { db, links, call } = await fixture(true);
   await db.query("delete from bot_releases where bot = $1", [BOT]);
@@ -865,8 +906,12 @@ test("the owner and editor get page refusal reasons even before an own-app code 
   await db.query("update discord_bots set name = 'camelb0t' where bot = $1", [BOT]);
   await read("name_reserved");
   await db.query("update discord_bots set name = 'mochi' where bot = $1", [BOT]);
+  // The display name of Camel's-app server look is hidden on its own app, and isn't the page's (A1): no refusal.
   await db.query("insert into bot_profiles (bot, display_name, set_by) values ($1, 'Discord Support', $2)", [BOT, OWNER]);
-  await read("name_reserved");
+  for (const user of [OWNER, EDITOR]) {
+    const { body } = await call(`/api/bots/${BOT}/public-link`, "GET", undefined, user);
+    assert.equal(body.page.why, undefined); assert.ok(body.page.url); assert.ok(body.page.terms);
+  }
   links.options.mode = "off";
   const off = await call(`/api/bots/${BOT}/public-link`, "GET", undefined, OWNER);
   assert.equal(off.body.available, false);

@@ -95,7 +95,7 @@ function PageCard({ bot, url, page }: { bot: Pick<Bot, "id" | "name">; url: stri
         </div>
         <p className="mt-2 text-[13px] leading-[18px] text-pretty text-muted-foreground">
           {/* Its own app: no Replace link, so the addresses pasted in Discord keep working. */}
-          {ownApp ? t("{name}'s page on the web. Its address never changes.", { name: bot.name })
+          {ownApp ? t("{name}'s page on the web. Its address stays the same while it's on its own app.", { name: bot.name })
             : t("{name}'s page on the web. Post the link anywhere. Anyone who opens it can add {name} to their server.", { name: bot.name })}
         </p>
       </div>
@@ -108,7 +108,7 @@ function PageCard({ bot, url, page }: { bot: Pick<Bot, "id" | "name">; url: stri
       ) : null}
       {ownApp && page?.portalUrl && texts.length ? (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-4 py-3">
-          <p className="min-w-0 flex-[1_1_240px] text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.")}</p>
+          <p className="min-w-0 flex-[1_1_240px] text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("In the Developer Portal, under General Information, paste the Terms link into “Terms of Service URL” and the Privacy link into “Privacy Policy URL”.")}</p>
           <Button asChild variant="grey" size="sm" className={`${GREY} gap-1 max-sm:h-10 max-sm:w-full`}>
             <a href={page.portalUrl} target="_blank" rel="noreferrer">{t("Open Developer Portal")}<ArrowUpRight aria-hidden className="size-3.5 text-dc-subtle" /></a>
           </Button>

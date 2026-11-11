@@ -44,18 +44,18 @@ it("on Camel's app: the link, then its Terms of Service and Privacy Policy, each
   expect(html).toContain('aria-label="Copy link to Privacy Policy"');
   // The Developer Portal is for its own app only.
   expect(html).not.toContain("Developer Portal");
-  expect(html).not.toContain("never changes");
+  expect(html).not.toContain("stays the same");
 });
 
-it("on its own app: its address never changes, Discord's notes, and where to paste both", () => {
+it("on its own app: its address stays while it's there, Discord's notes, and where to paste both", () => {
   const page = { url: URL_, ownApp: true, portalUrl: "https://discord.com/developers/applications/1300000000000000099/information", terms: text("terms"), privacy: text("privacy") };
   state.link = link({ canTurnOn: false, why: "own_app", page } as Partial<PublicLink>);
   const html = render(own);
-  expect(html).toContain("juniper&#x27;s page on the web. Its address never changes.");
+  expect(html).toContain("juniper&#x27;s page on the web. Its address stays the same while it&#x27;s on its own app.");
   expect(html).not.toContain("Post the link anywhere");
   expect(html).toContain("Ready-made terms. Discord asks for a link to these when you get juniper verified.");
   expect(html).toContain("Ready-made policy. Discord asks for a link to this too.");
-  expect(html).toContain("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.");
+  expect(html).toContain("In the Developer Portal, under General Information, paste the Terms link into “Terms of Service URL” and the Privacy link into “Privacy Policy URL”.");
   expect(html).toContain(`href="${page.portalUrl}"`);
   expect(html).toContain("Open Developer Portal");
   // No Replace: Discord keeps these addresses.

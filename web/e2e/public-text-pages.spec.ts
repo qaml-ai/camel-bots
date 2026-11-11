@@ -30,7 +30,7 @@ test("The ready-made Terms and Privacy Policy on Camel's app, from its page and 
   await expect(tabs.getByRole("link", { name: "Terms" })).not.toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "What mochi sees", level: 2 })).toBeVisible();
   await expect(page.getByText("It can read past messages in the channels it works in.", { exact: false })).toBeVisible();
-  await expect(page.getByText("If you add mochi to a server, its maker and people they let edit it see the server's name and your Discord name.", { exact: false })).toBeVisible();
+  await expect(page.getByText("They also see the server's name and your Discord name if you add mochi to a server.", { exact: false })).toBeVisible();
   // Our own Privacy Policy is its one link.
   await expect(page.getByRole("article").getByRole("link")).toHaveCount(1);
   await expect(page.getByRole("link", { name: "camelai.com/bot/privacy" })).toHaveAttribute("href", "https://camelai.com/bot/privacy");
@@ -82,8 +82,8 @@ test("Its owner's text: plain text with headings, said to be theirs under the da
 test("On its own app: the Privacy Policy and About page say what's true there", async ({ page }) => {
   await page.goto("/b/k3j9x0qz2m/privacy?mock=apps&fast");
   await expect(page.getByRole("heading", { name: "Privacy Policy", level: 1 })).toBeVisible();
-  await expect(page.getByText("Its maker, and people they let edit it, see the names of the servers juniper is in.", { exact: false })).toBeVisible();
-  await expect(page.getByText("If you add juniper to a server", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("They also see the names of the servers juniper is in.", { exact: false })).toBeVisible();
+  await expect(page.getByText("if you add juniper to a server", { exact: false })).toHaveCount(0);
   await expect(page.getByText("It can receive DMs you send it.", { exact: false })).toBeVisible();
 
   await page.getByRole("link", { name: "Back to juniper" }).click();
