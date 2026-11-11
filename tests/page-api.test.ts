@@ -692,7 +692,8 @@ test("kit 3 picks and Message mentions cross the real page executor with injecte
   const rest = await new FakeRest().start();
   rest.handler = req => {
     if (req.path === `/guilds/${G}/channels`) return { body: [{ id: C, name: "general", type: 0, permission_overwrites: [] }] };
-    if (req.path === `/guilds/${G}/roles`) return { body: [{ id: R, name: "Helpers", color: 42 }] };
+    // @everyone (the server's id) has View Channel, so a member sees #general's name.
+    if (req.path === `/guilds/${G}/roles`) return { body: [{ id: G, name: "@everyone", permissions: String(1 << 10) }, { id: R, name: "Helpers", color: 42, permissions: "0" }] };
     if (req.path === `/guilds/${G}/members/${M}`) return { body: { user: { id: M, username: "alex" }, nick: "Alex", roles: [] } };
     if (req.path.startsWith(`/guilds/${G}/members/`)) return { status: 404, body: { code: 10007, message: "Unknown Member" } };
     return /\/commands$/.test(req.path) ? { body: [] } : undefined;

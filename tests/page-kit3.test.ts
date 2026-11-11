@@ -219,7 +219,7 @@ test("a call asks Discord about at most 25 people across its member fields, each
   assert.equal((await call({ c: ids[30] })).status, 200);
   for (let i = 0; i < 2; i++) assert.equal((await call({ c: ids[45] })).body.error.code, "field_invalid");
   assert.deepEqual(state.lookups.slice(30), [ids[45], ids[45]]);
-  assert.equal(state.events.length, 3, "the refused calls never reached the method");
+  assert.equal(state.events.filter(event => event.op === "method").length, 3, "the refused calls never reached the method");
 });
 
 test("each person asked of Discord costs the viewer one of the page budget, charged before any is asked", async () => {
@@ -311,12 +311,12 @@ test("a page's member lookups fill at most half of the bot's action window, and 
   try {
     fake.handler = req => /^\/guilds\/\d+\/members\/\d+$/.test(req.path) ? { body: { user: { id: M, username: "alex", global_name: "Alex" }, nick: null, roles: [] } } : undefined;
     const directory = new MemoryBotDirectory();
-    await directory.upsertBot({ id: "bot", name: "Bot" });
+    await directory.upsertBot({ id: "bot", name: "bot" });
     await directory.bind("bot", G, [C]);
     const limiter = new SendLimiter({ limit: 4 });
     const dispatcher = new Dispatcher({ db: {}, versions: { releasedMetadata: async () => null },
       discord: { rest: new DiscordRest({ token: "t", baseUrl: fake.url, timeoutMs: 10_000, maxRetries: 0 }), applicationId: "500000000000000001", directory, limiter } } as any);
-    const event = pageEvent({ bot: "bot", op: "data", name: "messages", args: {}, callId: "kit3-share-1" }, { user: { id: U, name: "Owner" }, rights: "manager", guild: { id: G, name: "Test" }, surface: "web" });
+    const event = pageEvent({ bot: "bot", op: "data", name: "messages", args: {}, callId: "kit3-share-1" }, { user: { id: U, name: "Owner" }, rights: "manager", guild: { id: G, name: "Test" }, surface: "web", preview: false });
     for (let i = 0; i < 2; i++) assert.equal(await dispatcher.pageMember(event, {} as any, M), "Alex");
     await assert.rejects(dispatcher.pageMember(event, {} as any, M), (error: unknown) => error instanceof HostError && /own Discord actions come first/.test(error.message));
     assert.equal(fake.requests.length, 2, "the refused lookup never reached Discord");
