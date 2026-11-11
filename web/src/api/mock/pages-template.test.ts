@@ -241,6 +241,8 @@ describe("?mockPages=template", () => {
     expect(pages.find(page => page.id === "moderation")).toEqual({ id: "moderation", title: "Moderation", access: "guildAdmin", sourceHash: TEMPLATE_MODERATION_TREE.sourceHash });
     const view = await api.botPage("bot_mochi", "moderation", live);
     expect(view.tree.sourceHash).toBe(TEMPLATE_MODERATION_TREE.sourceHash);
+    // This build draws kit 2, so the page has no line asking an old tab to reload.
+    expect(JSON.stringify(view.tree)).not.toContain("Reload this tab");
     const [overview, people] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "moderation_overview", args: {} }, { name: "moderation_people", args: { who: "strikes", page: 1, limit: 10 } }] });
     expect(overview).toMatchObject({ ok: true, value: { open: 13, help_line: expect.stringContaining("/mochi mod rules") } });
     expect(people).toMatchObject({ ok: true });
