@@ -56,12 +56,16 @@ const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
  * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window, when
  * a row can show no Button) keep a place for the chevron. Which rows end on one is each row's own (`RowItem`).
+ *
+ * For a row that does not start with a Person: `ends`, whether its last Buttons can take a column of their own
+ * (`endButtons`), so every row's Tag follows its first line's words, with that row's Buttons shown or not (index.css).
  */
-export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean }
+export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean; ends: boolean }
 export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const parts = rowParts(root);
   const acts = parts.some(part => part.t === "Button");
-  return { person: parts[0]?.t === "Person", tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts) };
+  const person = parts[0]?.t === "Person";
+  return { person, tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts), ends: !person && endButtons(parts).length > 0 };
 }
 
 /**
@@ -96,7 +100,7 @@ export function rowLines(root: PageNode | undefined): RowLines {
 }
 
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
-export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go");
+export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go", shape.ends && "has-ends");
 
 /**
  * A row that opens a window (window.tsx): the whole row is the target, and its name (or first part) is a real button

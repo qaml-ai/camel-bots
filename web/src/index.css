@@ -1792,18 +1792,20 @@
      12px from the words and centred on them (the boards' record, `.m-case`). Every such row, on every page. */
   .dash-item.is-opens.has-end:not(.dash-msg) { flex-direction: column; align-items: stretch; row-gap: 8px; }
   /* With the Buttons in their column, a Tag follows the first line's words, 8px after them (the boards' record): pinned
-     to the end of the words' cell it would float in the middle of the row. Under that it stays at the right end. */
+     to the end of the words' cell it would float in the middle of the row. That is the list's, not the row's
+     (`has-ends`, message.tsx): a row whose Buttons `when` hides keeps its Tag after its words too, so a list's Tags
+     never stand in two places. Under that room every Tag stays at the right end. */
   .dash-item.has-end:where([data-room~="560"] *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
   .dash-item.has-end:where([data-room~="560"] *) > * { align-self: center; }
   .dash-row-end:where([data-room~="560"] *) { flex-wrap: nowrap; justify-content: flex-end; }
-  .dash-item.has-end:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
-  .dash-item.has-end:where([data-room~="560"] *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
+  .dash-list.has-ends > .dash-item:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
+  .dash-list.has-ends > .dash-item:where([data-room~="560"] *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
   @media (min-width: 560px) {
     .dash-item.has-end:where(.dash-window-body *) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; }
     .dash-item.has-end:where(.dash-window-body *) > * { align-self: center; }
     .dash-row-end:where(.dash-window-body *) { flex-wrap: nowrap; justify-content: flex-end; }
-    .dash-item.has-end:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
-    .dash-item.has-end:where(.dash-window-body *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
+    .dash-list.has-ends > .dash-item:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }
+    .dash-list.has-ends > .dash-item:where(.dash-window-body *) > .dash-row-body > .dash-row-first > .dash-row-lead { flex: 0 1 auto; }
   }
 
   /* The " · " line: small parts that follow each other. The dot is drawn in the 16px before each part and the line

@@ -213,6 +213,20 @@ describe("a List's row (13.1)", () => {
     expect(list(node("Section", {}, [text("a"), button("One"), text("b")]), [{}])).not.toContain("dash-row-end");
     expect(list(node("Section", {}, [button("One"), button("Two")]), [{}])).not.toContain("dash-row-end");
   });
+  it("puts every row's Tag after its first words when the list's last Buttons take a column, a row whose Buttons are hidden too", () => {
+    const record = node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag") }), button("Remove strike", { when: row("counts") })]);
+    const out = list(record, [{ what: "Removed", tag: "Undone", counts: true }, { what: "Banned", tag: "Undone", counts: false }]);
+    // The list says it (index.css puts the Tag after the words for its every row), not each row with a Button.
+    expect(out).toMatch(/<ul class="dash-list[^"]* has-ends[ "]/);
+    expect(out.match(/class="dash-item has-end/g)).toHaveLength(1);
+    expect(out.match(/class="dash-row-first"/g)).toHaveLength(2);
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    expect(css).toContain('.dash-list.has-ends > .dash-item:where([data-room~="560"] *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }');
+    expect(css).toContain(".dash-list.has-ends > .dash-item:where(.dash-window-body *) > .dash-row-body > .dash-row-first { justify-content: flex-start; gap: 8px; }");
+    expect(css).not.toMatch(/\.dash-item\.has-end[^{]*> \.dash-row-body > \.dash-row-first/);
+    // A list whose rows have no last Buttons keeps its Tags at the right end.
+    expect(list(node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag") })]), [{ what: "Warned", tag: "Kept" }])).not.toContain("has-ends");
+  });
   it("draws a Person with a time and a quote after it in a Section as one message, and the Text after a Tag outside it", () => {
     const out = html({ tree: tree([node("Section", {}, [node("Person", { name: lit("dax"), avatar: lit(null), time: lit(Date.now()) }), node("Text", { quote: lit(true) }, [lit("free skins")]), node("Text", { size: lit("sm") }, [lit("It had a file.")]), node("Tag", { text: lit("Urgent"), tone: lit("danger") }), text("after the tag")])]) });
     expect(out.match(/class="dash-msg is-block"/g)).toHaveLength(1);
