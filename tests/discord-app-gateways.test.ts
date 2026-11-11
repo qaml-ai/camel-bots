@@ -374,8 +374,9 @@ test("a bot whose released code has no message handler gets no message, so no in
   // Its owner where it isn't added: unheard, as before.
   send({ channel_id: OTHER, author: OWNER });
   await until(() => unheard.length === 1);
-  // (A handoff waits for the messages being handled.)
+  // (Once the messages being handled are done.)
   await gateways.handoff();
+  await gateways.settled();
   assert.deepEqual(unheard, [["mochi", GUILD, OTHER]]);
   assert.deepEqual(inboxed.map(entry => entry.bots), [["mochi"], ["mochi"]]);
 });
@@ -417,6 +418,7 @@ test("a bot that takes only messages addressed to it gets no event, so no inbox 
   send({ channel_id: OTHER, author: OWNER });
   await until(() => inboxed.length === 3 && unheard.length === 1);
   await gateways.handoff();
+  await gateways.settled();
   assert.deepEqual(inboxed, [{ bot: "mochi", mentionsBot: true }, { bot: "mochi", mentionsBot: true }, { bot: "mochi", mentionsBot: true }]);
   assert.deepEqual(unheard, [["mochi", GUILD, OTHER]]);
 });
@@ -455,6 +457,7 @@ test("a bot that takes only messages addressed to it gets one that mentions its 
   send({ content: `<@&${ROLE}> this`, mention_roles: [ROLE] });
   await until(() => inboxed.length === 1);
   await gateways.handoff();
+  await gateways.settled();
   assert.deepEqual(inboxed, [{ bot: "warden", mentionsBot: true, content: `<@&${ROLE}> this` }]);
   const asked = rest.requests.filter(r => r.path === `/guilds/${GUILD}/roles`);
   assert.equal(asked.length, 1);
@@ -511,6 +514,51 @@ test("a drain hands each app's session off and the next holder resumes it; a tok
   assert.equal((await apps.find(app.id))!.status, "needs_token");
   await b.reconcile();
   assert.deepEqual(b.connected, []);
+});
+
+test("a handoff saves the session without waiting for a message still being handled; settled waits for it", { skip, timeout: 60_000 }, async () => {
+  const directory = new PgBotDirectory(pg!.db);
+  const apps = new DiscordApps({ db: pg!.db, vault: new LocalTokenVault(randomBytes(32)), publicUrl: "https://bots.example.com", sharedApplicationId: "500000000000000001", apiBase: rest.url });
+  const app = fakes.add({ owner: ANA });
+  const { generation } = await apps.connect(ANA, app.token);
+  await directory.upsertBot({ id: "mochi", name: "mochi" });
+  await directory.setApp("mochi", app.id);
+  await directory.bind("mochi", GUILD, [CHANNEL]);
+  const state = new MemoryGatewayState();
+  // The inbox answers once the bot has run the message: here, a run that takes until `finish`.
+  let finish!: () => void;
+  const running = new Promise<void>(resolve => { finish = resolve; });
+  after(() => finish());
+  const inboxed: string[] = [];
+  const gateways = new AppGateways({
+    apps, directory, dispatch: () => { throw new Error("the inbox takes them"); }, sessions: state,
+    inbox: async key => { inboxed.push(key); await running; },
+    intervalMs: 60_000, retryMs: 0, identifyIntervalMs: 0, reconnectBaseMs: 10, onError: () => {},
+  });
+  after(() => gateways.stop());
+  await gateways.reconcile();
+  await gateway.until(() => gateway.connections.some(c => c.received.some(p => p.op === 2 && p.d.token === app.token)));
+  const conn = gateway.connections.find(c => c.received.some(p => p.op === 2 && p.d.token === app.token))!;
+  conn.send({ op: 1 });
+  await gateway.until(() => conn.received.some(p => p.op === 1 && p.d >= 1));
+  const session = gateway.sessionOf(conn)!;
+  const id = snowflake();
+  gateway.dispatch(conn, session, "MESSAGE_CREATE", { id, channel_id: CHANNEL, guild_id: GUILD, author: USER, content: "hi" });
+  await until(() => inboxed.length === 1);
+
+  // The bot is still running it: the handoff closes the connection and saves its session all the same, so the next
+  // node can resume it now.
+  await Promise.race([gateways.handoff(), new Promise((_, reject) => setTimeout(() => reject(new Error("the handoff waited for the bot's run")), 5_000))]);
+  await gateway.until(() => conn.closeCode !== undefined);
+  assert.equal(conn.closeCode, 4000, "closed resumably");
+  assert.equal(state.sessions.get(`app:${app.id}:${generation}:${appIntents((await apps.find(app.id))!.flags)}/0/1`)?.sessionId, session, "its session saved");
+  let done = false;
+  const settled = gateways.settled().then(() => { done = true; });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(done, false, "settled waits for the run");
+  finish();
+  await settled;
+  assert.deepEqual(inboxed, [`app:${app.id}:MESSAGE_CREATE:${id}`]);
 });
 
 test("an app deleted on Discord while connected: its token check refuses it, the reconcile's lookup marks it deleted, offline", { skip, timeout: 60_000 }, async () => {

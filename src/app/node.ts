@@ -1454,19 +1454,26 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Leased: no longer chosen for any connection, and any take under way finished, before the handoff.
       await leases?.leave().catch(error => console.error(JSON.stringify({ type: "gateway_leave_failed", error: (error as Error).message })));
       await sharedTick;
-      // Resumable, so the next node to start the shared app's shards resumes them and misses nothing.
+      // Resumable, so the next node to start the shared app's shards resumes them and misses nothing. Each lease goes as
+      // soon as its session is saved, for the other gateway nodes to take at their next tick; the messages still being
+      // handled here finish after (below). Waiting for them first kept a node's every connection closed for 32 s behind
+      // one own app's backlog (2026-11-10).
+      const release = (units: string[]) => leases?.release(units).catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       await Promise.all([
-        ...[...sharedGateways.values()].map(shared => shared.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", error: (error as Error).message })))),
-        // Bring-your-own apps' too, each under its app and token, once the messages they are handling are dispatched.
+        ...[...sharedGateways].map(async ([unit, shared]) => {
+          await shared.handoff().catch(error => console.error(JSON.stringify({ type: "gateway_handoff_failed", unit, error: (error as Error).message })));
+          await release([unit]);
+        }),
+        // Bring-your-own apps' too, each under its app and token.
         appGateways?.handoff().catch(error => console.error(JSON.stringify({ type: "app_gateway_handoff_failed", error: (error as Error).message }))),
       ]);
       sharedGateways.clear();
       // The next nodes gather the presence changes Discord sends them.
       sharedFeed?.stop();
-      // Every session saved: the other gateway nodes take the leases at their next tick and resume them.
+      // Every session saved: the apps' leases, and any other left.
       await leases?.releaseAll().catch(error => console.error(JSON.stringify({ type: "gateway_release_failed", error: (error as Error).message })));
       phase("gateways_released");
-      await Promise.allSettled([...handling, ...voice?.running ?? []]);
+      await Promise.allSettled([...handling, ...voice?.running ?? [], ...(appGateways ? [appGateways.settled()] : [])]);
       // A servers refresh under way stops at its next request (stopTaking), before the pool it writes to closes.
       await watcher.settled();
       // The category graph's call too: its batch's write must land before the pool closes (a prompt already paid for).
