@@ -19,14 +19,15 @@ import { LEADERBOARD_TREE, TICKETS_TREE } from "./pages-trees";
  */
 
 const ITEM_ACCESS = {
-  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", ...KIT2_ACCESS.data },
-  methods: { resetWeek: "guildAdmin", close: "guildAdmin", ...KIT2_ACCESS.methods },
+  data: { top: "member", week: "member", stats: "guildAdmin", openTickets: "guildAdmin", followups: "guildAdmin", followups_waiting: "guildAdmin", ...KIT2_ACCESS.data },
+  methods: { resetWeek: "guildAdmin", close: "guildAdmin", followup_note: "guildAdmin", followup_done: "guildAdmin", ...KIT2_ACCESS.methods },
 } as const;
 
 /**
  * Kit 2's pages (pages-kit2.ts), on bot_mochi beside its own: `?mockPages=kit2` adds the moderation page of the kit's
  * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
- * tests/fixtures/pages/kit2 too. Kept for the tab, so moving around the app keeps them.
+ * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). Kept for the tab, so moving around the app
+ * keeps them.
  */
 function kitPages(): "kit2" | "fixtures" | null {
   const asked = new URLSearchParams(globalThis.window?.location?.search ?? "").get("mockPages");
@@ -41,12 +42,17 @@ function kitPages(): "kit2" | "fixtures" | null {
 
 const MINUTE = 60_000;
 interface Ticket { id: string; title: string; user_id: string; opened_at: number; channel_id: string }
+/** A member on the Follow-ups page: `order` puts the one with the latest note first. */
+interface FollowUp { id: string; name: string; order: number; note: string | null }
 interface Book {
   scores: Array<{ user_id: string; points: number }>;
   tickets: Ticket[];
   /** Calls already answered, by id: a repeat gets the same answer and runs nothing. */
   calls: Map<string, PageCallResponse>;
   closedToday: number;
+  /** The Follow-ups page's members, and the one waiting. */
+  followUps: FollowUp[];
+  waiting: Array<{ id: string; name: string }>;
   /** Kit 2's pages' data. */
   kit2: Kit2Book;
 }
@@ -63,6 +69,8 @@ const fresh = (preview: boolean, now = Date.now()): Book => ({
   ],
   calls: new Map(),
   closedToday: 4,
+  followUps: ["Ada", "Bex", "Cal", "Dax", "Eli", "Fern", "Gus"].map((name, index) => ({ id: `m-${index + 1}`, name, order: 7 - index, note: null })),
+  waiting: [{ id: "w-1", name: "Hana" }],
   kit2: kit2Book(now),
 });
 const books = { live: fresh(false), preview: fresh(true) };
@@ -86,11 +94,40 @@ const GAME_NIGHT: PageTree = {
   root: { t: "Page", p: { title: { lit: "Game night" }, access: { lit: "owner" } }, c: [{ t: "Text", p: {}, c: [{ lit: "Pick a night, and mochi posts the sign-up in your server." }] }] },
 };
 
+/**
+ * A test page, not one of the fixtures (`?mockPages=fixtures&page=follow-ups`), for rows keyed by who they are and the
+ * focus after a window (e2e/discord-bot-page.spec.ts): members three to a page, each row with a form for a note, and a
+ * note puts its member first; and a list of one whose window's Done takes its row out, which leaves it empty.
+ */
+const FOLLOW_UPS: PageTree = {
+  v: 1, kit: 2, id: "follow-ups", title: { lit: "Follow-ups" }, access: "guildAdmin", refresh: "live",
+  data: [{ name: "followups", args: { page: { lit: 1 }, limit: { lit: 3 } } }, { name: "followups_waiting", args: {} }],
+  methods: ["followup_note", "followup_done"], configKeys: [], sourceHash: "mock-follow-ups",
+  root: { t: "Page", p: { title: { lit: "Follow-ups" }, access: { lit: "guildAdmin" } }, c: [
+    { t: "Section", p: { title: { lit: "Members" } }, c: [
+      { t: "List", p: { of: { data: 0, path: ["rows"] }, paged: { lit: true }, limit: { lit: 3 }, empty: { lit: "Nobody yet" } }, row: { t: "Section", p: {}, c: [
+        { t: "Text", p: {}, c: [{ row: ["name"] }] },
+        { t: "Text", p: { size: { lit: "sm" }, tone: { lit: "muted" } }, c: [{ row: ["last_line"] }] },
+        { t: "Form", p: { action: { lit: "followup_note" }, args: { args: { id: { row: ["id"] } } }, submit: { lit: "Add" } }, c: [
+          { t: "Field", p: { name: { lit: "note" }, label: { lit: "Note" }, type: { lit: "text" } } },
+        ] },
+      ] } },
+    ] },
+    { t: "Section", p: { title: { lit: "Waiting" } }, c: [
+      { t: "List", p: { of: { data: 1, path: [] }, opens: { lit: "waiting" }, empty: { lit: "Nobody waiting" } }, row: { t: "Text", p: {}, c: [{ row: ["name"] }] } },
+    ] },
+    { t: "Window", p: { id: { lit: "waiting" }, title: { lit: "Waiting" } }, row: { t: "Section", p: {}, c: [
+      { t: "Text", p: { title: { lit: true } }, c: [{ row: ["name"] }] },
+      { t: "Button", p: { action: { lit: "followup_done" }, label: { lit: "Done" }, args: { args: { id: { row: ["id"] } } } } },
+    ] } },
+  ] },
+};
+
 /** The pages a bot has: its live ones, or (`preview`) its draft's. */
 function pagesOf(bot: string, preview = false): Array<{ id: string; title: string; tree: PageTree }> {
   if (bot !== "bot_mochi" && bot !== "b00000000000000aa") return [{ id: "index", title: "Settings", tree: SETTINGS_ONLY }];
   const kit = kitPages();
-  const added = kit === "fixtures" ? KIT2_TREES : kit === "kit2" ? [MODERATION_TREE] : [];
+  const added = kit === "fixtures" ? [...KIT2_TREES, FOLLOW_UPS] : kit === "kit2" ? [MODERATION_TREE] : [];
   const pages = [
     { id: "index", title: "Leaderboard", tree: LEADERBOARD_TREE },
     { id: "tickets", title: "Tickets", tree: TICKETS_TREE },
@@ -159,6 +196,13 @@ function dataOf(book: Book, name: string, args: Record<string, unknown>, viewer:
     }
     case "stats": return { open: book.tickets.length, closedToday: book.closedToday, medianCloseMs: 47 * MINUTE };
     case "openTickets": return book.tickets;
+    case "followups": {
+      const limit = typeof args.limit === "number" ? args.limit : 3, page = typeof args.page === "number" ? args.page : 1;
+      const rows = [...book.followUps].sort((a, b) => b.order - a.order)
+        .map(({ id, name, note }) => ({ id, name, last_line: note === null ? "No notes yet" : `Last note: ${note}` }));
+      return { rows: rows.slice((page - 1) * limit, page * limit), total: rows.length };
+    }
+    case "followups_waiting": return book.waiting;
     default: throw new ApiError(404, "not_found", `No data named "${name}"`);
   }
 }
@@ -240,6 +284,15 @@ export const mockPages = {
       if (!book.tickets.some(ticket => ticket.id === request.args.id)) throw new ApiError(404, "not_found", `No open ticket ${request.args.id}`);
       book.tickets = book.tickets.filter(ticket => ticket.id !== request.args.id);
       book.closedToday += 1;
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_note") {
+      const member = book.followUps.find(one => one.id === request.args.id);
+      if (!member) throw new ApiError(404, "not_found", `No member ${String(request.args.id)}`);
+      member.note = typeof request.args.note === "string" && request.args.note ? request.args.note : "(empty)";
+      member.order = Math.max(...book.followUps.map(one => one.order)) + 1;
+      result = { ok: true };
+    } else if ((bot === "bot_mochi" || bot === "b00000000000000aa") && request.method === "followup_done") {
+      book.waiting = book.waiting.filter(one => one.id !== request.args.id);
       result = { ok: true };
     } else throw new ApiError(404, "not_found", `No method named "${request.method}"`);
     const answer: PageCallResponse = { ok: true, result };

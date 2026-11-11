@@ -53,7 +53,11 @@ export function PageView({ host }: { host: PageHost }) {
   return <TooltipProvider delayDuration={300}><PageHostProvider value={host}><PageBoundary><PageRoot /></PageBoundary></PageHostProvider></TooltipProvider>;
 }
 
-/** The page and its Windows: one open at a time, for a copy of the row it was opened from. */
+/**
+ * The page and its Windows: one open at a time, for a copy of the row it was opened from. `at`, when it was opened, is
+ * the window's key: each opening is a window of its own. It is not a row's key: the window keeps its copy of the row
+ * whatever its list does under it.
+ */
 function PageRoot() {
   const host = usePageHost();
   const windows = useMemo(() => windowsOf(host.tree.root), [host.tree]);
@@ -711,6 +715,25 @@ function useRowPress(opens: string | null, row: unknown) {
 }
 
 /**
+ * The React keys of a List's or a Table's rows (decisions critic 1, item 2): who each row is, never where it sits, so
+ * what a row holds (a Form's typed words, a Button's lost call's id) stays with that row when the list pages, reorders
+ * or loses a row. The key is the row's `id` field when that is a string or a number, else the row's JSON; `"1"` and `1`
+ * stay apart. A key met again further down gets its count after it (the second `id:7` is `id:7#2`): no key ends in `#`
+ * and digits otherwise, so a repeat never meets another row's key. A row whose key changes (another page's row, a row
+ * with no id whose fields changed) is a new row and starts fresh.
+ */
+export function rowKeys(rows: readonly unknown[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map(row => {
+    const id = row !== null && typeof row === "object" && !Array.isArray(row) ? (row as { id?: unknown }).id : undefined;
+    const key = typeof id === "string" || (typeof id === "number" && Number.isFinite(id)) ? `id:${JSON.stringify(id)}` : `row:${JSON.stringify(row) ?? ""}`;
+    const count = (seen.get(key) ?? 0) + 1;
+    seen.set(key, count);
+    return count === 1 ? key : `${key}#${count}`;
+  });
+}
+
+/**
  * A table. Under its card's 560px a table with more than two columns (the row's number aside) folds: each row is a
  * small block and each cell a line with its column's name beside it; one with more than three columns folds under
  * 840px. One with two or fewer stays one line a row, and a number says what it counts under itself. A table of people
@@ -725,6 +748,7 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
   const opens = useOpens(props);
   const people = peopleOf(columns, opens);
   const fold = columns.length > 2 || Boolean(node.row) || opens !== null;
+  const keys = rowKeys(rows);
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
   return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined}>
@@ -738,7 +762,7 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
         </tr>
       </thead>
       <tbody role="rowgroup">
-        {rows.map((row, index) => <TableRow key={index} node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} people={people} locale={locale} />)}
+        {rows.map((row, index) => <TableRow key={keys[index]} node={node} row={row} index={index} columns={columns} numbered={numbered} opens={opens} people={people} locale={locale} />)}
       </tbody>
     </table>
   </div>;
@@ -776,10 +800,11 @@ function TableRow({ node, row, index, columns, numbered, opens, people, locale }
 function ListRows({ node, props, rows, dim }: { node: PageNode; props: Record<string, unknown>; rows: unknown[]; dim?: boolean }) {
   const opens = useOpens(props);
   const shape = rowShape(node.row, opens !== null);
+  const keys = rowKeys(rows);
   const room = useRef<HTMLUListElement>(null);
   useRoom(room);
   return <ul ref={room} className={cn("dash-list", shapeClasses(shape), dim && "is-stale")} aria-busy={dim || undefined}>
-    <PlaceContext.Provider value="row">{rows.map((row, index) => <RowItem key={index} template={node.row} row={row} shape={shape} opens={opens} />)}</PlaceContext.Provider>
+    <PlaceContext.Provider value="row">{rows.map((row, index) => <RowItem key={keys[index]} template={node.row} row={row} shape={shape} opens={opens} />)}</PlaceContext.Provider>
   </ul>;
 }
 function RowItem({ template, row, shape, opens }: { template?: PageNode; row: unknown; shape: RowShape; opens: string | null }) {

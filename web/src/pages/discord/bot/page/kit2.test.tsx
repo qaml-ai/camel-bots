@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prunePage, type PageNode, type PageTree } from "@shared/pages";
 import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
+import { rowKeys } from "./render";
 import { bidiParts, html, lit, ready, treeOf } from "./test-host";
 import { windowLayout, windowsOf } from "./window";
 
@@ -301,5 +302,29 @@ describe("the reload line (1.3)", () => {
 describe("every kit 2 fixture page", () => {
   it("draws without throwing, with its data loading", () => {
     for (const page of KIT2_TREES) expect(() => html({ tree: page })).not.toThrow();
+  });
+});
+
+describe("rows keyed by who they are (decisions critic 1, item 2)", () => {
+  it("keys a row by its id when that is a string or a number, else by its JSON", () => {
+    expect(rowKeys([{ id: "a", n: 1 }, { id: 7, n: 2 }, { name: "x" }, "plain", 3, null, [1, 2]]))
+      .toEqual(['id:"a"', "id:7", 'row:{"name":"x"}', 'row:"plain"', "row:3", "row:null", "row:[1,2]"]);
+    expect(rowKeys([{ id: null }, { id: true }, { id: { n: 1 } }])).toEqual(['row:{"id":null}', 'row:{"id":true}', 'row:{"id":{"n":1}}']);
+  });
+  it("keeps a string id and a number id that print the same apart", () => {
+    const [text, number] = rowKeys([{ id: "1" }, { id: 1 }]);
+    expect(text).not.toBe(number);
+  });
+  it("gives a key met again its count, and never another row's key", () => {
+    expect(rowKeys([{ id: 7 }, { id: 7, n: 1 }, { id: 7 }])).toEqual(["id:7", "id:7#2", "id:7#3"]);
+    expect(rowKeys([{ n: 1 }, { n: 1 }])).toEqual(['row:{"n":1}', 'row:{"n":1}#2']);
+    // Ids and rows written like a repeat's key stay their own.
+    const keys = rowKeys([{ id: "a" }, { id: "a" }, { id: "a#2" }, { id: '"a"#2' }, "a", "a", 'a"#2']);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+  it("is a row's own, wherever it sits: a row that moves keeps its key", () => {
+    const [a, b, c] = [{ id: "a" }, { name: "b" }, { id: 3 }];
+    const before = rowKeys([a, b, c]);
+    expect(rowKeys([c, a, b])).toEqual([before[2], before[0], before[1]]);
   });
 });

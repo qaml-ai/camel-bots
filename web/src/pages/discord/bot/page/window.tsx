@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { isPageNode, type PageNode } from "@shared/pages";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
@@ -75,6 +75,60 @@ export function windowLayout(content: PageNode | undefined): WindowLayout {
   return { head, sub, body: rest, foot };
 }
 
+/** Where the focus can go as a window closes: the row it was opened from, the list it was in, and what names that list. */
+interface Home { row: Element | null; list: Element | null; name: HTMLElement | null }
+
+/** The row a row's button is in, its list, and the list's name. */
+function homeOf(from: HTMLElement | null): Home {
+  const rows = from?.closest(".dash-list, .dash-table-wrap") ?? null;
+  // A list with a search, filters or pages keeps its box when it is empty, loading or failed (render.tsx).
+  const list = rows?.parentElement?.classList.contains("dash-listbox") ? rows.parentElement : rows;
+  return { row: from?.closest(".dash-item, tr") ?? null, list, name: nameOf(list) };
+}
+
+/** What names a list: the tab it is in, the title of the Section it is in, else the page's title. */
+function nameOf(list: Element | null): HTMLElement | null {
+  for (let at = list?.parentElement ?? null; at; at = at.parentElement) {
+    if (at.getAttribute("role") === "tabpanel") {
+      const tab = at.getAttribute("aria-labelledby");
+      return tab ? document.getElementById(tab) : null;
+    }
+    // A titled Section is named by its title (render.tsx): in its head, or first in it.
+    const title = at.matches("section[aria-label]") ? at.querySelector<HTMLElement>(":scope > h3, :scope > div > h3, :scope > div > div > h3") : null;
+    if (title) return title;
+    if (at.classList.contains("dash-page")) return at.querySelector<HTMLElement>(":scope > .dash-head > .dash-title");
+  }
+  return null;
+}
+
+/**
+ * Where the focus goes back to as a window closes (decisions critic 1, item 8). Rows are keyed by who they are
+ * (render.tsx, `rowKeys`), so the button the window was opened from, while it is on the page, is still its row's. When
+ * that row has left the list meanwhile (the bot's action took it out), the list's first row's button, or what names
+ * the list when it has no row left: never another row's name in its place.
+ */
+function backTo(from: HTMLElement | null, home: Home): HTMLElement | null {
+  if (from?.isConnected) return from;
+  // The row is there, drawn another way (its first part is another kind now): its button now.
+  const own = home.row?.isConnected ? home.row.querySelector<HTMLElement>(".dash-open") : null;
+  if (own) return own;
+  const first = home.list?.isConnected ? home.list.querySelector<HTMLElement>(".dash-open") : null;
+  return first ?? (home.name?.isConnected ? home.name : null);
+}
+
+/**
+ * A title is not a control: it takes the focus this once, from here only, with the app's ring for the keyboard (a
+ * focus from code after a press of the mouse draws none), and both go as the focus leaves it.
+ */
+function focusOn(target: HTMLElement) {
+  if (!target.hasAttribute("tabindex") && target.tabIndex < 0) {
+    target.setAttribute("tabindex", "-1");
+    target.classList.add("dash-focus");
+    target.addEventListener("blur", () => { target.removeAttribute("tabindex"); target.classList.remove("dash-focus"); }, { once: true });
+  }
+  target.focus();
+}
+
 /**
  * The window itself (spec 6.4, 14.3): the same overlay as the confirm window, 600px wide and at most 85% of the
  * screen's height, its head staying put while the body scrolls (a line shows under the head once the body has
@@ -82,7 +136,8 @@ export function windowLayout(content: PageNode | undefined): WindowLayout {
  * with the app's phone header (a back arrow and the window's name), no cross, the footer above the phone's own bar.
  *
  * Escape, the cross and a press outside close it, but only when nothing is open over it: a confirm opened from it is
- * the top window, and closes first. Focus goes into the window as it opens and back to the row's button as it closes.
+ * the top window, and closes first. Focus goes into the window as it opens and back to the row's button as it closes
+ * (`backTo`: the list's first row, or its title, when the row has left the list).
  * There is one dim behind it and any confirm over it: on a computer this window is hidden while a confirm is open.
  */
 export function RowWindow({ title, row, from, head, body, foot, buttons, onClose }: {
@@ -91,6 +146,9 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
   const { t } = usePageHost();
   const [scrolled, setScrolled] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  // Where the focus can go back to, found as the window opens, while its row is still in its list.
+  const home = useRef<Home>({ row: null, list: null, name: null });
+  useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/70" />
@@ -108,9 +166,10 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
           if (outside || (at instanceof HTMLInputElement && at.type === "search" && at.value)) event.preventDefault();
         }}
         onCloseAutoFocus={event => {
-          if (!from?.isConnected) return;
+          const to = backTo(from, home.current);
+          if (!to) return;
           event.preventDefault();
-          from.focus();
+          focusOn(to);
         }}>
         <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
         <PhoneHeader title={title} back={t("Close window")} onBack={onClose} className="dash-window-bar bg-card min-[560px]:hidden" />

@@ -1186,6 +1186,106 @@ test("kit 2: a row's window stays open, with its head, when the row leaves its l
   await expect(appeals.getByRole("listitem")).toHaveCount(2);
 });
 
+test("kit 2: a window whose row has left its list gives the focus to the list's first row, not to the row in its place", async ({ page }) => {
+  await moderation(page);
+  await page.getByRole("tab", { name: "Appeals" }).click();
+  const appeals = page.getByRole("tabpanel", { name: "Appeals" });
+  const rows = appeals.getByRole("listitem");
+  await expect(rows).toHaveText([/Case 1226/, /Case 1225/, /Case 1224/]);
+  // The second row's window, from the keyboard. Accepting its appeal takes the row out of the list.
+  await rows.nth(1).locator(".dash-open").focus();
+  await page.keyboard.press("Enter");
+  const window = page.getByRole("dialog", { name: "Case" });
+  await expect(window).toBeVisible();
+  await window.getByRole("button", { name: "Accept", exact: true }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Accept this appeal?" });
+  await confirm.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(listRows(page)).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  // Case 1224 is in the second place now, but the focus is on the first row's name, with the keyboard's ring.
+  await expect(rows).toHaveText([/Case 1226/, /Case 1224/]);
+  const first = rows.first().locator(".dash-open");
+  await expect(first).toBeFocused();
+  expect(await first.evaluate(el => el.matches(":focus-visible"))).toBe(true);
+  // The same with the mouse, and then no ring.
+  await first.click();
+  await expect(window).toBeVisible();
+  await window.getByRole("button", { name: "Accept", exact: true }).click();
+  await confirm.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(listRows(page)).toHaveCount(1);
+  await window.getByRole("button", { name: "Close window" }).click();
+  await expect(window).toHaveCount(0);
+  await expect(rows).toHaveText([/Case 1224/]);
+  await expect(first).toBeFocused();
+  expect(await first.evaluate(el => el.matches(":focus-visible"))).toBe(false);
+});
+
+/**
+ * The mock's Follow-ups page (`?mockPages=fixtures`, mock/pages.ts): members three to a page, each row with a form for
+ * a note (a note puts its member first), and a list of one whose window's Done takes its row out.
+ */
+const followUps = async (page: Page) => {
+  await page.goto("/bots/bot_mochi/dashboard?page=follow-ups&mock=seeded&fast&mockPages=fixtures");
+  await expect(page.getByRole("heading", { name: "Follow-ups", level: 2 })).toBeVisible();
+  const members = page.getByRole("region", { name: "Members" });
+  const rows = members.getByRole("listitem");
+  const row = (name: string) => rows.filter({ has: page.getByText(name, { exact: true }) });
+  return { members, rows, row, note: (name: string) => row(name).getByRole("textbox", { name: "Note" }) };
+};
+
+test("kit 2: what is typed in a row's form stays with its row: another page's rows start fresh", async ({ page }) => {
+  const { members, rows, note } = await followUps(page);
+  await expect(rows).toHaveText([/Ada/, /Bex/, /Cal/]);
+  await note("Ada").fill("Asked about roles");
+  await members.getByRole("button", { name: "Next" }).click();
+  await expect(rows).toHaveText([/Dax/, /Eli/, /Fern/]);
+  // Page two's rows are other members: none of them has the words typed on page one.
+  for (const name of ["Dax", "Eli", "Fern"]) await expect(note(name)).toHaveValue("");
+  // Ada's row left the list with its page, so back on page one it is drawn again, fresh: the words went with it.
+  await members.getByRole("button", { name: "Back" }).click();
+  await expect(rows).toHaveText([/Ada/, /Bex/, /Cal/]);
+  await expect(note("Ada")).toHaveValue("");
+});
+
+test("kit 2: a list that reorders under a row's typed form keeps the words on their row", async ({ page }) => {
+  const { rows, row, note } = await followUps(page);
+  await expect(rows).toHaveText([/Ada/, /Bex/, /Cal/]);
+  await note("Ada").fill("Asked about roles");
+  await note("Cal").fill("Said hello");
+  await row("Cal").getByRole("button", { name: "Add", exact: true }).click();
+  // A note puts its member first: Cal goes up, Ada and Bex down one, and Ada's words go with her.
+  await expect(rows).toHaveText([/Cal/, /Ada/, /Bex/]);
+  await expect(row("Cal")).toContainText("Last note: Said hello");
+  await expect(note("Ada")).toHaveValue("Asked about roles");
+  await expect(note("Cal")).toHaveValue("");
+  await expect(note("Bex")).toHaveValue("");
+});
+
+test("kit 2: a window whose row has left its list, empty now, gives the focus to the list's title", async ({ page }) => {
+  await followUps(page);
+  await page.getByRole("region", { name: "Waiting" }).getByRole("button", { name: "Hana", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const window = page.getByRole("dialog", { name: "Waiting" });
+  await expect(window.getByRole("heading", { name: "Hana" })).toBeVisible();
+  await window.getByRole("button", { name: "Done", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Nobody waiting")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(window).toHaveCount(0);
+  // The list's title has the focus, with the app's ring for the keyboard.
+  const title = page.getByRole("heading", { name: "Waiting", level: 3 });
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS("outline-style", "solid");
+  await expect(title).toHaveCSS("outline-width", "2px");
+  // It is not a control: Tab goes on from it, and it is not a stop to come back to.
+  await page.keyboard.press("Tab");
+  await expect(title).not.toBeFocused();
+  await expect(title).not.toHaveAttribute("tabindex");
+});
+
 test("kit 2: a row's Button asks in its own window and does not open the row's", async ({ page }) => {
   await moderation(page);
   await page.getByRole("tab", { name: "Appeals" }).click();
