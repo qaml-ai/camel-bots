@@ -55,14 +55,21 @@ describe("Let people use it, own app", () => {
     expect(html).toMatch(/aria-expanded="false"/);
   });
 
-  it("hides for a missing app, or an own app that is not ready", () => {
+  it("waits for its app, and hides a link it hasn't got", () => {
     expect(render({ app: undefined })).toBe("");
-    for (const status of ["needs_token", "disabled", "deleted"] as const) {
-      expect(render({ app: { ...app, status } })).toBe("");
-      expect(render({ bot: { ...bot, app: { ...bot.app!, status } } })).toBe("");
-    }
     expect(render({ app: { ...app, id: "another-app" } })).toBe("");
     expect(render({ app: { ...app, installUrl: "" } })).toBe("");
+  });
+
+  it("says the link comes back while its app isn't working, without the link", () => {
+    for (const status of ["needs_token", "disabled", "deleted"] as const) {
+      for (const html of [render({ app: { ...app, status } }), render({ bot: { ...bot, app: { ...bot.app!, status } } }), render({ bot: { ...bot, app: { ...bot.app!, status } }, app: undefined })]) {
+        expect(html).toContain("Let people use Mochi");
+        expect(html).toContain("Its link shows here again once Mochi is working.");
+        expect(html).not.toContain("Copy link");
+        expect(html).not.toContain(url.replaceAll("&", "&amp;"));
+      }
+    }
   });
 });
 

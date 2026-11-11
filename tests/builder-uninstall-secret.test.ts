@@ -283,7 +283,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
       const entry = listed.find((entry: { id: string }) => entry.id === id);
       assert.ok(entry.channels.length);
       assert.ok(entry.channels.every((channel: { guildId: string }) => channel.guildId === GUILD));
-      assert.match(entry.otherServers, /^In 2 other servers .*public link.*Settings/);
+      assert.match(entry.otherServers, /^In 2 other servers .*public link.*Share tab/);
       assert.equal(entry.moreChannels, undefined);
       const installs = (await call("list_installs", { bot: id })).value.bots[0];
       assert.deepEqual(installs.servers.map((server: { id: string }) => server.id), [GUILD]);
@@ -320,7 +320,7 @@ test("uninstall waits for the owner's approval; request_client_secret takes the 
           const result = await call(name, input, { key: `other-${id}-${guild}-${name}`, approvedBy: { via: "api", from: USERS.ana.id } });
           assert.equal(result.error, true, `${name}: ${JSON.stringify(result)}`);
           assert.match(result.value, /someone else's server.*public link/);
-          if (name === "uninstall") assert.match(result.value, /Settings.*Let people use.*other servers.*stops that server adding it again/);
+          if (name === "uninstall") assert.match(result.value, /Share tab.*other servers.*stops that server adding it again/);
         }
       }
     }

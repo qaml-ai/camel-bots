@@ -157,7 +157,7 @@ export class PublicLinks {
       row = result.row;
       if (result.changed) await recordChange(this.db, bot, null, "public_link_code");
     }
-    // The team's block first: the owner sees it in Settings, not as an error after flipping the switch.
+    // The team's block first: the owner sees it on the Share tab, not as an error after flipping the switch.
     const why = row.blocked_at ? "team_blocked" : whyNot(row) ?? (row.on !== true && camelLinkRefused(row) ? "name_reserved" : null);
     const { rows: [count] } = await this.db.query("select count(*)::int as n from bot_public_servers where bot = $1", [bot]);
     const available = this.options.mode !== "off", url = row.code ? this.url(row.code) : null;

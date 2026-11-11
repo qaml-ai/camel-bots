@@ -22,7 +22,7 @@ import { buildInChat } from "../chat/chat-store";
 import { LinkField } from "./invite-link";
 import { small } from "./problems";
 
-/** Settings' row and the Dashboard tab's link card read the one link. */
+/** Share's row and the Dashboard tab's link card read the one link. */
 export const publicLinkKey = keys.publicLink;
 const linkKey = publicLinkKey;
 const serversKey = (bot: string) => ["bots", bot, "public-servers"] as const;
@@ -158,6 +158,8 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
             </div>
           </>
         ) : null}
+        {/* Turned off, the servers it was added to keep it: they stay listed, so it can still be taken out of them. */}
+        {!found.on && found.servers > 0 ? <div>{otherServers}</div> : null}
       </div>
       <TurnOnDialog name={bot.name} open={asking === "on"} busy={turn.isPending} onConfirm={() => turn.mutate({ on: true })} onClose={() => setAsking(null)} />
       <TurnOffDialog name={bot.name} servers={found.servers} open={asking === "off"} busy={turn.isPending} onConfirm={(remove) => turn.mutate({ on: false, remove })} onClose={() => setAsking(null)} />

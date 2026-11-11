@@ -59,14 +59,18 @@ test("Editors tab: owner, editors and links; Remove asks first; New link replace
   await expect(panel.getByRole("list", { name: /^Editors/ })).toHaveCount(0);
 });
 
-test("\"Let people use it\" on an empty Editors tab goes to Settings' \"Let people use mochi\" row", async ({ page }) => {
+test("\"Let people use it\" on an empty Editors tab goes to Share's \"Let people use mochi\" row", async ({ page }) => {
   await page.goto("/bots/bot_mochi?mock=seeded&fast");
+  // Not in Settings any more: it has its own tab.
   await page.getByRole("tab", { name: /^Settings/ }).click();
+  await expect(page.getByRole("tabpanel").getByText("Let people use mochi")).toHaveCount(0);
+  await page.getByRole("tab", { name: /^Share/ }).click();
   await expect(page.getByRole("tabpanel").getByText("Let people use mochi")).toBeVisible();
   await page.getByRole("tab", { name: /^Editors/ }).click();
   await page.getByRole("tabpanel").getByRole("button", { name: "Let people use it" }).click();
-  await expect(page.getByRole("tab", { name: /^Settings/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: /^Share/ })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("tabpanel").getByText("Let people use mochi")).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Let people use mochi" })).toBeFocused();
 });
 
 test("the join page: an invite for you can be accepted; one for someone else says so and keeps the bot's name private", async ({ page }) => {

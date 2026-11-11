@@ -11,12 +11,12 @@ import { useI18n } from "@/i18n";
 /** A row's small button, as problems.tsx's `small` (not imported: this file stays light for its test). */
 const small = "h-7 gap-1.5 px-2.5 text-[13px]";
 
-/** The use row's id: Editors' "Let people use it" scrolls to it. */
+/** The use row's id: Editors' "Let people use it" and the Dashboard tab's "Open Share" scroll to it. */
 export const USE_ROW_ID = "let-people-use";
 
 /**
- * Scrolls to a Settings row (`id`) and moves the focus to its title (`[data-row-title]`, else the row), so a screen
- * reader reads it next: "Let people use {name}" from Editors, Secrets from the add-editor dialog. The row lights up in
+ * Scrolls to a row (`id`) and moves the focus to its title (`[data-row-title]`, else the row), so a screen reader
+ * reads it next: Share's "Let people use {name}" from Editors, Settings' Secrets from the add-editor dialog. The row lights up in
  * blurple for a second and fades, as Discord's jump to a message does, so the eye lands there too (not with reduced
  * motion: then the scroll is instant and the focus says where).
  */
@@ -40,7 +40,7 @@ export function showRow(id: string) {
 export const showUseRow = () => showRow(USE_ROW_ID);
 
 /**
- * Settings, right under "Discord app" (docs/discord-ui.md): how other people get to use the bot, for both apps. Its own
+ * The Share tab's row (share.tsx, docs/discord-ui.md): how other people get to use the bot, for both apps. Its own
  * app has a link anyone can follow to add it to their server (safe to post: it only adds the bot). On Camel's app its
  * owner adds it with the header's Add to Discord flow (`onAdd`), and its link anyone can post is `publicLink`'s
  * (docs/design/public-add-link.md); where the server has none, a bot gets one by moving to its own app (`onSwitchApp`).
@@ -91,7 +91,11 @@ export function UseRow({ bot, app, onOpen, onAdd, addReady = true, adding = fals
       </UseRowFrame>
     );
   }
-  if (bot.app.status !== "ready" || app?.id !== bot.app.id || app.status !== "ready" || !app.installUrl) return null;
+  // Its app isn't working (the notice above the tabs says why, with the fix): no link to give until it is.
+  if (bot.app.status !== "ready" || (app?.id === bot.app.id && app.status !== "ready")) {
+    return <UseRowFrame title={title} line={t("Its link shows here again once {app} is working.", { app: bot.app.name })} />;
+  }
+  if (app?.id !== bot.app.id || !app.installUrl) return null;
   return (
     <UseRowFrame title={title} line={t("Anyone with this link can add {app} to a server they manage. It's safe to post anywhere.", { app: bot.app.name })}>
       <div className="grid gap-1.5">
