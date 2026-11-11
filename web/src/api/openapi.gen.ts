@@ -523,7 +523,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Find people in the server through the bot's Discord app. At most 25. Rights and failures as for channels */
+        /** Find people in the server through the bot's Discord app. At most 25. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls) */
         get: operations["getApiServersBy_guildIdBotsBy_botIdMembers"];
         put?: never;
         post?: never;
@@ -962,7 +962,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name */
+        /** Page method with fresh authorization and transactional call-id dedupe. Picker values are checked before the method runs. 400 field_invalid for a bad pick, with `error.field` the Field's name (also past 25 people across the method's member fields), or with no field when the bot's app is no longer in the server. Each person it asks Discord about costs one more of the page budget's 300 a minute (429 page_rate_limited) */
         post: operations["postApiBotsBy_idPagesCall"];
         delete?: never;
         options?: never;
