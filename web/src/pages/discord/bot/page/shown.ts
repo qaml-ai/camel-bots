@@ -32,12 +32,18 @@ export const isConditional = (node: PageNode) => conditionOf(node) !== null;
 /** Whether a resolved `when` (or `unless`) value shows its part. */
 export const conditionShows = (unless: boolean, value: unknown) => isSomething(value) !== unless;
 
+/**
+ * Kit 3: a fold (`<Section title fold>`). What is inside one is read when it opens, its parts' `when`s too, so it is
+ * not looked into here: a fold shows by its own `when`, never because its parts all hide.
+ */
+const isFold = (node: PageNode) => node.t === "Section" && node.p?.fold !== undefined && "lit" in node.p.fold && node.p.fold.lit === true;
+
 /** The data the `when`s and `unless`es of these parts read, and of the parts of the Sections among them, at any depth. */
 function whenIndexes(nodes: readonly PageNode[], into = new Set<number>()): Set<number> {
   for (const node of nodes) {
     const index = dataIndexOf(conditionOf(node)?.prop);
     if (index !== undefined) into.add(index);
-    if (node.t === "Section") whenIndexes(kids(node), into);
+    if (node.t === "Section" && !isFold(node)) whenIndexes(kids(node), into);
   }
   return into;
 }
@@ -50,7 +56,7 @@ export function isHidden(node: PageNode, at: { data: readonly unknown[]; ready: 
     if (index !== undefined && !at.ready.has(index)) return true;
     if (!conditionShows(condition.unless, resolveValue(condition.prop, { data: at.data, config: at.config, row: at.row }))) return true;
   }
-  if (node.t === "Section") {
+  if (node.t === "Section" && !isFold(node)) {
     const parts = kids(node);
     if (parts.length && parts.every(part => isHidden(part, at))) return true;
   }

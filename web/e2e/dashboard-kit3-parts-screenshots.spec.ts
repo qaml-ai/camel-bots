@@ -16,6 +16,16 @@ const shot = (page: Page, name: string) => page.screenshot({ path: `${DIR}/${nam
 const tall = (width: number) => (width < 600 ? 6400 : width < 1200 ? 4200 : 3600);
 const dashboard = (page: string, extra = "") => `/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit3&page=${page}${extra}`;
 
+// Pictures go through the page's image proxy, which the mock has no server for: here it answers with Discord's own
+// file (people's default avatars), so the shots show what a viewer sees. Anything else, or no network: not found.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/pages/img?*", async route => {
+    const target = new URL(route.request().url()).searchParams.get("u");
+    if (!target?.startsWith("https://cdn.discordapp.com/")) return route.fulfill({ status: 404 });
+    try { await route.fulfill({ response: await route.fetch({ url: target }) }); } catch { await route.fulfill({ status: 502 }); }
+  });
+});
+
 for (const width of [1920, 1440, 1100, 390]) {
   test(`kit 3 parts at full size ${width}`, async ({ page }) => {
     test.setTimeout(180_000);

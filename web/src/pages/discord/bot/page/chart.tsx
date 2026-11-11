@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { PAGE_LIMITS, resolvePath, type PageFormat } from "@shared/pages";
 import { cn } from "@/lib/utils";
-import { formatPageValue, keyPath, plain } from "./format";
+import { dateFormat, formatPageValue, keyPath, numberFormat, plain } from "./format";
 
 /**
  * A Chart (docs/design/pages.md §1): a line or bar SVG drawn here, so there is no chart dependency. Colours are the
@@ -45,7 +45,7 @@ export function axisStep(max: number, whole = false): number {
 
 /** A chart's number: in the chart's format, or with the viewer's digit groups ("60,000") when it has none. */
 export function chartNumber(value: number, format: PageFormat | undefined, locale: string): string {
-  return format ? formatPageValue(value, format, locale) : new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(value);
+  return format ? formatPageValue(value, format, locale) : numberFormat(locale, { maximumFractionDigits: 2 }).format(value);
 }
 
 /** About how wide some 12px words are: CJK characters take nearly twice a Latin letter. */
@@ -75,13 +75,13 @@ export function xLabels(values: readonly unknown[], locale: string): { short: st
   const years = new Set(dates.map(date => date.getFullYear())).size > 1;
   const clock = !midnights && span < 2 * DAY;
   // A clock as Discord writes one in the viewer's language: "3 PM"-style hours where the day has twelve, "15:00" else.
-  const twelve = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 !== false;
+  const twelve = dateFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 !== false;
   const short: Intl.DateTimeFormatOptions = clock ? { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" }
     : months ? { month: "short", ...(years ? { year: "numeric" } : {}) }
       : { month: "short", day: "numeric", ...(years ? { year: "2-digit" } : {}) };
   const full: Intl.DateTimeFormatOptions = midnights ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" };
   const say = (options: Intl.DateTimeFormatOptions) => {
-    const format = new Intl.DateTimeFormat(locale, options);
+    const format = dateFormat(locale, options);
     return dates.map(date => format.format(date));
   };
   // Points a day apart, one after another: their ticks can be a week apart.

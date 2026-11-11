@@ -2,7 +2,7 @@ import { useState } from "react";
 import { resolvePath, type PageFormat } from "@shared/pages";
 import { cn } from "@/lib/utils";
 import { chartNumber, useWidth } from "./chart";
-import { keyPath, plain } from "./format";
+import { keyPath, numberFormat, plain } from "./format";
 
 /**
  * `<Chart kind="donut">` (docs/design/pages.md, Kit 3; spec 3): a ring of slices drawn here as SVG, the total in its
@@ -64,7 +64,7 @@ export function DonutView({ rows, x, y, label, format, locale, fallbackLabel, t 
   const slices = slicesOf(rows, x, y, t("Other"));
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
   const show = (value: number) => chartNumber(value, format, locale);
-  const share = (value: number) => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: value > 0 && value / total < 0.01 ? 1 : 0 }).format(total > 0 ? value / total : 0);
+  const share = (value: number) => numberFormat(locale, { style: "percent", maximumFractionDigits: value > 0 && value / total < 0.01 ? 1 : 0 }).format(total > 0 ? value / total : 0);
   let turn = 0;
   const arcs = slices.map((slice, index) => {
     const start = turn, end = total > 0 ? turn + slice.value / total : turn;
@@ -82,10 +82,11 @@ export function DonutView({ rows, x, y, label, format, locale, fallbackLabel, t 
         {arcs.map(({ slice, index, d }) => (d ? <path key={index} d={d} fill={color(index)} fillRule="evenodd" className={cn("dash-donut-slice", lit === index && "is-on")}
           onPointerEnter={() => setLit(index)}><title>{`${slice.name}: ${show(slice.value)} (${share(slice.value)})`}</title></path> : null))}
       </svg>
-      {/* The middle: the total, or the slice pointed at. Read out by the legend, so hidden from a screen reader. */}
+      {/* The middle: the total, or the slice pointed at with its name (its share is in the legend's row beside it).
+          Read out by the legend, so hidden from a screen reader. */}
       <div className="dash-donut-mid" aria-hidden="true">
         <span className="dash-donut-total">{on ? show(on.value) : show(total)}</span>
-        <span className="dash-donut-what">{on ? share(on.value) : t("Total")}</span>
+        <span className="dash-donut-what">{on ? <bdi>{on.name}</bdi> : t("Total")}</span>
       </div>
     </div>
     <ul className="dash-donut-legend">

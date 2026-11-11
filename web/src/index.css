@@ -1476,9 +1476,11 @@
 
   /* ==== Kit 2 (render.tsx, cells.tsx, message.tsx, controls.tsx, window.tsx), to the moderation boards. ==== */
 
-  /* A person (`<Person>`): the round picture, the name on one line, a small grey line under it. With no picture, the
-     first letter on one of the app's colours (`--tint`, cells.tsx); while the picture loads, a grey circle. */
-  .dash-avatar { background: var(--tint, var(--brand)); color: var(--brand-foreground); }
+  /* A person (`<Person>`): the round picture, the name on one line, a small grey line under it. With no picture,
+     Discord's default avatar; if even that won't load, its colour (`--tint`, cells.tsx) with a person's mark in white.
+     While a picture loads, a grey circle. */
+  .dash-avatar { background: var(--tint, var(--brand)); color: #fff; }
+  .dash-avatar-mark { width: 58%; height: 58%; stroke-width: 2.25; }
   .dash-avatar.is-waiting { background: var(--dc-tile); }
   .dash-person { display: inline-flex; align-items: center; gap: 12px; min-width: 0; max-width: 100%; vertical-align: middle; }
   .dash-person.is-fact { gap: 8px; }
@@ -2308,13 +2310,11 @@
   .dash-card-title > .dash-title-icon { width: 18px; height: 18px; }
   .dash-win-section-title > .dash-title-icon { width: 14px; height: 14px; }
 
-  /* A tile's icon before its label, and the words after its number ("2,500 coins"). The number is never cut: it gets
-     smaller to fit its tile (`--chars`, render.tsx), down to 20px, and past that wraps between words. */
+  /* A tile's icon before its label, and the words after its number ("2,500 coins"). The number is never cut: a row's
+     numbers get smaller together to fit (`fitTiles`, render.tsx, sets their size), down to 20px. */
   .dash-stat-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dash-stat-top > .dash-stat-label { flex: 1 1 auto; min-width: 0; }
-  /* The number's line is the container its number measures (not the tile: a contained tile can't be a subgrid). */
-  .dash-stat-value { container-type: inline-size; overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; }
-  .dash-stat-num { font-size: clamp(min(20px, 1em), calc(100cqi / (var(--chars, 6) * 0.62)), 1em); }
+  .dash-stat-value { overflow: visible; text-overflow: clip; }
   .dash-stat-unit { margin-left: 0.22em; color: var(--muted-foreground); font-size: 0.58em; font-weight: 500; letter-spacing: 0; }
 
   /* A list's rows start at its left edge, and a titled row that opens a window takes the row's width up to its chevron. */
@@ -2364,7 +2364,7 @@
   .dash-donut.is-lit .dash-donut-slice:not(.is-on) { opacity: 0.35; }
   .dash-donut-mid { position: absolute; inset: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; }
   .dash-donut-total { max-width: 100%; overflow: hidden; color: var(--dc-strong); font-size: 24px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
-  .dash-donut-what { margin-top: 2px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .dash-donut-what { max-width: 100%; margin-top: 2px; overflow: hidden; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
   /* One grid, its rows' cells lined up by subgrid; the space between them is padding, so it is the same wherever a
      subgrid's gap is or isn't taken from its parent. The first column is `auto`: a row's own 8px padding is added to
      it, which a 10px column would not hold (the dot then sat on its name). */
@@ -2610,9 +2610,18 @@
   .dash-stat-top { align-items: flex-start; }
   .dash-stat-top > .dash-icon { margin-top: 1px; }
   .dash-stat-label { display: -webkit-box; overflow: hidden; white-space: normal; line-height: 18px; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  /* The number and its unit side by side, on their baseline; a unit with no room goes under, as tight as its words. */
-  .dash-stat-value { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.22em; }
+  /* The number and its unit side by side on their baseline, on one line (round 2): the row's numbers shrink together
+     to fit, then a number is said shorter ("2.5M", `is-short`: the whole one stays for a screen reader), and only past
+     that does a unit go under its number (`is-wrapped`). In a window too. */
+  .dash-stat > .dash-stat-value { display: flex; flex-wrap: nowrap; align-items: baseline; column-gap: 0.22em; white-space: nowrap; overflow-wrap: normal; }
+  .dash-stat > .dash-stat-value > * { flex: none; }
   .dash-stat-unit { margin-left: 0; line-height: 20px; }
+  .dash-stat-num.is-short { display: none; }
+  .dash-stat.is-short .dash-stat-num.is-short { display: inline; }
+  .dash-stat.is-short .dash-stat-num:not(.is-short) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .dash-stat.is-short > .dash-stat-value { position: relative; }
+  .dash-stat.is-wrapped > .dash-stat-value { flex-wrap: wrap; }
+  .dash-stat.is-wrapped > .dash-stat-value > .dash-stat-num { flex: 0 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
   @container dash (min-width: 720px) and (max-width: 799.98px) {
     .dash-stats.dash-stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .dash-stats.dash-stats-4 > :last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
@@ -2644,8 +2653,10 @@
   .dash-hang { padding-left: var(--hang); text-indent: calc(-1 * var(--hang)); }
   :is(.dash-card-body, .dash-stack, .dash-tab-panel, .dash-page, .dash-fold-in) > .dash-hang + .dash-hang { margin-top: -8px; }
 
-  /* Cards: the last part of a card (its button, or the label that says why there is none) sits at its foot. */
-  .dash-list.dash-cards > .dash-item > .dash-row > :last-child:not(:first-child) { margin-top: auto; }
+  /* Cards: a card's foot (its label and the button under it, or the last part alone) sits at its bottom, so the labels
+     and buttons of a row of cards line up, a full night's faded button in the same place as the others' (round 2). */
+  .dash-list.dash-cards > .dash-item > .dash-row > :last-child:not(:first-child):not(.dash-tag + *) { margin-top: auto; }
+  .dash-list.dash-cards > .dash-item > .dash-row > .dash-tag:not(:first-child):has(+ .dash-btns:last-child) { margin-top: auto; }
 
   /* A donut beside another chart: one column until each card has room for the legend beside the ring, so neither card
      stands half empty beside the other. The legend's shares in the counts' face, muted. */
@@ -2663,12 +2674,34 @@
   /* Messages: inline code as Discord's (85% of the words, a brighter fill); a picture the preview can't have is a soft
      fill, smaller; at a phone's width the card around a message gives it more room. */
   .dash-dcm-code { font-size: 0.875em; border-radius: 3px; background: color-mix(in srgb, var(--dcm-tint) 13%, transparent); }
-  :is(.dash-dcm-ph, .dash-dcm-media.is-ph) { background: linear-gradient(135deg, color-mix(in srgb, var(--dcm-tint) 10%, transparent), color-mix(in srgb, var(--dcm-tint) 4%, transparent)); box-shadow: none; }
+  /* A picture the preview can't have (round 2): a flat tile, one tint, with a small picture mark in its middle. */
+  :is(.dash-dcm-ph, .dash-dcm-media.is-ph) { background: color-mix(in srgb, var(--dcm-tint) 7%, transparent); box-shadow: none; }
+  .dash-dcm-ph > svg { width: 24px; height: 24px; color: var(--dc-faint); stroke-width: 1.75; }
+  .dash-dcm-revealed > .dash-dcm-media { width: 100%; height: 100%; }
   .dash-dcm-gallery { max-width: 400px; }
   .dash-dcm-embed-grid > .dash-dcm-embed-image.is-ph { width: 300px; }
+  /* In a container its words, gallery and file all end at its inner edge, as Discord's do. */
+  .dash-dcm-box > :is(.dash-dcm-gallery, .dash-dcm-file, .dash-dcm-file-cover, .dash-dcm-media) { width: 100%; max-width: none; }
+  /* A file: its type's mark in its colour, its name in link blue and, under it, its type in small grey words. */
+  .dash-dcm-file-icon { stroke-width: 1.5; }
+  .dash-dcm-file-words { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+  .dash-dcm-file-words > .dash-dcm-file-name { flex: none; }
+  .dash-dcm-file-type { color: var(--dc-subtle); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.02em; }
   @container dash (max-width: 479.98px) {
-    .dash-card-body:has(> .dash-dcm) { padding-left: 12px; padding-right: 12px; }
+    .dash-card-body:has(> .dash-dcm) { padding-left: 8px; padding-right: 8px; }
+    .dash-dcm-card { padding-inline: 8px; }
   }
+  /* A message on a phone's width: a container's padding narrower, so its words keep their room. */
+  @container dcm (max-width: 380px) {
+    .dash-dcm-box { padding: 12px; }
+    .dash-dcm-box.has-accent { padding-left: 10px; }
+  }
+  /* A message past the page's first 40 (render.tsx, MESSAGE_BUDGET): its first words on one line, and a button that
+     draws the whole of it. */
+  .dash-dcm-folded { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--dc-muted); font-size: 16px; line-height: 22px; }
+  .dash-dcm-folded-words { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-dcm-more { flex: none; border-radius: 3px; color: var(--dc-link); font-size: 14px; line-height: 18px; font-weight: 500; }
+  .dash-dcm-more:hover { text-decoration: underline; }
   /* A spoiler outside a message too (`<Text spoiler>`): the same fills, from the words' own colour. */
   .dash-dcm-spoiler { background: color-mix(in srgb, var(--dc-text) 17%, transparent); }
   .dash-dcm-spoiler:hover { background: color-mix(in srgb, var(--dc-text) 24%, transparent); }

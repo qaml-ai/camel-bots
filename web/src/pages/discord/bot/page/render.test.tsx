@@ -131,7 +131,7 @@ describe("Section and Stat", () => {
       expect(out).toMatch(new RegExp(`<div (?=[^>]*data-slot="tooltip-trigger")[^>]*class="dash-stat-${line}"[^>]*>${text}</div>`));
     }
     // The number is never cut (it gets smaller to fit, then wraps), so it has no tip. A tile with no hint has one.
-    expect(out).toMatch(/<div class="dash-stat-value" style="--chars:5"><span class="dash-stat-num">1,234<\/span><\/div>/);
+    expect(out).toMatch(/<div class="dash-stat-value"><span class="dash-stat-num">1,234<\/span><\/div>/);
     const two = one(node("Stat", { label: lit("Open"), value: lit(3) }));
     expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(1);
   });

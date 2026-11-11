@@ -42,7 +42,8 @@ const MAX_DEPTH = 12;
 /** Lists inside lists. */
 const MAX_LIST_DEPTH = 5;
 
-const ID = String.raw`\d{17,20}`;
+/** A mention's id: as long as the server reads one when it looks the names up (page-fields.ts). */
+const ID = String.raw`\d{15,21}`;
 const sticky = (source: string, flags = "") => new RegExp(source, `y${flags}`);
 
 const R = {

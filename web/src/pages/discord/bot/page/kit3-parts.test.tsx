@@ -13,6 +13,7 @@ import { PAGE_ICON_NAMES, pageIconOf } from "./icons";
 import { chatTime, discordTimestamp, isOnlyEmoji, Markdown, relativeTime } from "./markdown-view";
 import { parseMarkdown } from "./markdown";
 import { MentionsContext, mergeMentions } from "./mentions";
+import { defaultAvatarIndex } from "./cells";
 import { html, lit, ready, testHost, treeOf } from "./test-host";
 
 /** Kit 3 as the page draws it (docs/design/pages.md, Kit 3): charts, folds, icons, messages, `unless`, cards and units. */
@@ -387,5 +388,49 @@ describe("round 1: limits, safety, spoilers, times", () => {
     expect(axisRange("line", [1100, 1222], true)).toEqual({ base: 1100, step: 50 });
     expect(axisRange("bar", [1100, 1222], true).base).toBe(0);
     expect(axisRange("line", [10, 100], true).base).toBe(0);
+  });
+});
+
+describe("round 2: a page's messages, avatars, times", () => {
+  /** A message as full as Discord lets one be: words, embeds with fields, a row of buttons. */
+  const full = (i: number) => ({
+    content: `**${i}** ${"word ".repeat(380)}`,
+    embeds: Array.from({ length: 10 }, (_, e) => ({ title: `Embed ${e}`, description: "line\n".repeat(200), fields: Array.from({ length: 25 }, (_, f) => ({ name: `f${f}`, value: "`v` ".repeat(40), inline: true })) })),
+    components: [{ type: "row", components: Array.from({ length: 5 }, (_, b) => ({ type: "button", label: `B${b}` })) }],
+  });
+  it("draws a 200-row List of full Messages fast: the first 40 messages in full, the rest folded until asked", () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ id: i, m: full(i) }));
+    const started = performance.now();
+    const out = html({ tree: tree([node("List", { of: data(0) }, undefined, { row: node("Message", { of: row("m") }) })], 1), data: { 0: ready(rows) } });
+    expect(performance.now() - started).toBeLessThan(4000);
+    expect(out.match(/class="dash-dcm-folded"/g)).toHaveLength(160);
+    expect(out.match(/>Show message</g)).toHaveLength(160);
+    expect(out).toContain(">39</strong>");
+    expect(out).not.toContain(">40</strong>");
+  });
+  it("counts the page's messages in order: one above a List takes a place before its rows", () => {
+    const out = html({ tree: tree([node("Message", { of: data(1, "m") }), node("List", { of: data(0) }, undefined, { row: node("Message", { of: row("m") }) })], 2),
+      data: { 0: ready(Array.from({ length: 45 }, (_, i) => ({ m: `row ${i}` }))), 1: ready({ m: "on top" }) } });
+    expect(out).toContain("on top");
+    expect(out.match(/class="dash-dcm-folded"/g)).toHaveLength(6);
+  });
+  it("gives a person with no picture Discord's default avatar, picked Discord's way from an id, else from the name", () => {
+    expect(defaultAvatarIndex("anyone", "218340561972840448")).toBe(Number((218340561972840448n >> 22n) % 6n));
+    expect(defaultAvatarIndex("noor")).toBe(defaultAvatarIndex("noor"));
+    for (const name of ["a", "noor", "Mika", "日本", ""]) expect(defaultAvatarIndex(name)).toBeGreaterThanOrEqual(0);
+    for (const name of ["a", "noor", "Mika", "日本", ""]) expect(defaultAvatarIndex(name)).toBeLessThan(6);
+    const out = html({ tree: tree([node("Person", { name: lit("noor"), avatar: lit("https://evil.example/a.png") })]) });
+    expect(out).toContain("dash-avatar is-waiting");
+    expect(out).not.toContain("evil.example");
+    expect(out).not.toMatch(/dash-avatar[^>]*>N</);
+  });
+  it("says a person's time with the Message head's own words, in every language", () => {
+    const at = new Date();
+    at.setHours(21, 32, 0, 0);
+    const t = testHost({ tree: tree([]) }).t;
+    expect(chatTime(at.getTime(), Date.now(), "en-US", t)).toMatch(/^Today at 9:32\sPM$/);
+    for (const locale of ["fr", "ja", "de"]) expect(chatTime(at.getTime(), Date.now(), locale, t)).toBe("Today at 21:32");
+    const out = html({ tree: tree([node("Person", { name: lit("mika"), time: lit(at.getTime()) })]) });
+    expect(out).toContain(`>${chatTime(at.getTime(), Date.now(), "en", testHost({ tree: tree([]) }).t)}</time>`);
   });
 });

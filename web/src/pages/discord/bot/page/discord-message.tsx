@@ -1,9 +1,9 @@
 import { useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, Download, ExternalLink, FileText } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, ImageIcon, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { imageUrl, initialOf, pageDate, tintOf } from "./format";
 import { usePageHost } from "./host";
-import { chatTime, colorOf, CustomEmoji, InlineMarkdown, Markdown } from "./markdown-view";
+import { chatTime, colorOf, CustomEmoji, InlineMarkdown, Markdown, useRevealFocus } from "./markdown-view";
 
 /**
  * `<Message of={…}>` (docs/design/pages.md, Kit 3; spec 6): what a bot passes to `ctx.discord.send`, drawn the way
@@ -155,10 +155,12 @@ function BotFace() {
 function SpoilerCover({ children, className }: { children: ReactNode; className?: string }) {
   const { t } = usePageHost();
   const [shown, setShown] = useState(false);
-  if (shown) return <>{children}</>;
-  const show = () => setShown(true);
-  const key = (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); show(); } };
-  return <div role="button" tabIndex={0} aria-label={t("Spoiler")} className={cn("dash-dcm-cover dash-focus", className)} onClick={event => { event.stopPropagation(); show(); }} onKeyDown={key}>
+  // Opened, what it hid takes its place and the focus (code review 7), never dropped to the page.
+  const revealed = useRevealFocus<HTMLDivElement>(shown);
+  if (shown) return <div ref={revealed.ref} tabIndex={-1} className={cn("dash-dcm-revealed dash-focus", className)}>{children}</div>;
+  const show = (event: { currentTarget: HTMLElement }) => { revealed.held(event.currentTarget); setShown(true); };
+  const key = (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); show(event); } };
+  return <div role="button" tabIndex={0} aria-label={t("Spoiler")} className={cn("dash-dcm-cover dash-focus", className)} onClick={event => { event.stopPropagation(); show(event); }} onKeyDown={key}>
     <div aria-hidden="true" inert className="dash-dcm-cover-in">{children}</div>
     <span aria-hidden="true" className="dash-dcm-cover-chip">{t("Spoiler")}</span>
   </div>;
@@ -166,8 +168,8 @@ function SpoilerCover({ children, className }: { children: ReactNode; className?
 
 /**
  * A picture of the message: through the image proxy when its address is one a page may show, else (an attachment, any
- * other host, or one that won't load) a soft fill of its size, with no broken-picture mark: a preview can't have the
- * message's files, and that is no fault.
+ * other host, or one that won't load) a flat tile of its size with a small picture mark, as Discord shows a picture
+ * it can't: it reads "a picture goes here", never "still loading".
  */
 function Media({ url, alt, spoiler, className }: { url: unknown; alt?: string; spoiler?: boolean; className?: string }) {
   const { imageHost, t } = usePageHost();
@@ -175,7 +177,7 @@ function Media({ url, alt, spoiler, className }: { url: unknown; alt?: string; s
   const src = imageUrl(url, imageHost);
   const picture = src && !broken
     ? <img src={src} alt={alt ?? ""} loading="lazy" decoding="async" referrerPolicy="no-referrer" draggable={false} onError={() => setBroken(true)} />
-    : <span role="img" aria-label={alt || t("Image")} className="dash-dcm-ph" />;
+    : <span role="img" aria-label={alt || t("Image")} className="dash-dcm-ph"><ImageIcon aria-hidden="true" /></span>;
   const shown = Boolean(src && !broken);
   // Hidden by a spoiler, the cover takes the picture's place and size, and the picture fills it.
   if (spoiler) return <SpoilerCover className={cn("dash-dcm-media", !shown && "is-ph", className)}><div className={cn("dash-dcm-media", !shown && "is-ph")}>{picture}</div></SpoilerCover>;
@@ -317,12 +319,35 @@ export function fileName(url: string): string {
   try { return decodeURIComponent(raw) || url; } catch { return raw || url; }
 }
 
+/** A file's mark by its kind, coloured as Discord colours its file marks, and its type in capitals ("PDF"). */
+const FILE_KINDS: Array<[RegExp, LucideIcon, string]> = [
+  [/^pdf$/, FileText, "#ed4245"],
+  [/^(png|jpe?g|gif|webp|avif)$/, FileImage, "#3ba55c"],
+  [/^(mp3|ogg|wav|m4a|flac)$/, FileAudio, "#eb459e"],
+  [/^(mp4|mov|mkv|webm)$/, FileVideo, "#9b84ec"],
+  [/^(zip|rar|7z|gz|tar)$/, FileArchive, "#faa61a"],
+  [/^(csv|tsv|xlsx?)$/, FileSpreadsheet, "#3ba55c"],
+  [/^(json|ya?ml|toml|xml|lua|luau|rbxmx|rbxlx|js|ts|py)$/, FileCode, "#949ba4"],
+  [/^(txt|log|md|docx?)$/, FileText, "#5865f2"],
+];
+export function fileKind(name: string): { icon: LucideIcon; color: string; type: string } {
+  const ext = /\.([a-z0-9]{1,8})$/i.exec(name)?.[1]?.toLowerCase() ?? "";
+  const found = FILE_KINDS.find(([test]) => test.test(ext));
+  return { icon: found?.[1] ?? File, color: found?.[2] ?? "#949ba4", type: ext.toUpperCase() };
+}
+
 /** A file: its name from `attachment://<name>`, as Discord's download box. Its bytes never reach the page. */
 function FileBox({ file }: { file: Obj }) {
   const name = fileName(str(file.url) ?? "");
+  const kind = fileKind(name);
+  const Icon = kind.icon;
+  // Discord's second line is the file's size, which a preview can't know (the bytes never reach the page): its type.
   const box = <div className="dash-dcm-file">
-    <FileText aria-hidden="true" className="dash-dcm-file-icon" />
-    <span className="dash-dcm-file-name"><bdi>{name}</bdi></span>
+    <Icon aria-hidden="true" className="dash-dcm-file-icon" style={{ color: kind.color }} />
+    <span className="dash-dcm-file-words">
+      <span className="dash-dcm-file-name"><bdi>{name}</bdi></span>
+      {kind.type ? <span className="dash-dcm-file-type">{kind.type}</span> : null}
+    </span>
     <Download aria-hidden="true" className="dash-dcm-file-get" />
   </div>;
   return file.spoiler === true ? <SpoilerCover className="dash-dcm-file-cover">{box}</SpoilerCover> : box;
@@ -361,14 +386,30 @@ function LayoutPart({ part, inBox }: { part: Obj; inBox?: boolean }) {
 }
 
 /** The message, drawn as the bot sent it. `shape` from `messageShape`. */
+/** A folded message's first words, as plain text: its words, else its first embed's or its layout's first text. */
+export function firstWords(shape: MessageShape): string {
+  const first = (parts: readonly Obj[]): string | undefined => {
+    for (const part of parts) {
+      if (typeof part.content === "string" && part.content.trim()) return part.content;
+      if (Array.isArray(part.text) && typeof part.text[0] === "string") return part.text[0];
+      if (Array.isArray(part.components)) { const inner = first(part.components as Obj[]); if (inner) return inner; }
+    }
+    return undefined;
+  };
+  const words = shape.kind === "layout" ? first(shape.layout) : shape.content.trim() || str(shape.embeds[0]?.title) || str(shape.embeds[0]?.description);
+  const line = (words ?? "").trim().split("\n")[0]!.replace(/[*_~`|>#]+/g, "").trim();
+  return cut(line, 140);
+}
+
 /**
  * The message, drawn as the bot sent it. `shape` from `messageShape`. `at` (the Message's `time`, epoch ms): when it
  * is or was sent, which its head says as Discord does ("Today at 4:49 PM", "Tomorrow at …", else the date); without
  * it, now.
  */
-export function DiscordMessage({ shape, at }: { shape: MessageShape; at?: number | null }) {
+export function DiscordMessage({ shape, at, folded = false }: { shape: MessageShape; at?: number | null; folded?: boolean }) {
   const host = usePageHost();
   const { botName, t, locale } = host;
+  const [opened, setOpened] = useState(false);
   const now = Date.now();
   const sent = typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? at : now;
   return <article className="dash-dcm" aria-label={t("Message from {bot}", { bot: botName })}>
@@ -379,7 +420,11 @@ export function DiscordMessage({ shape, at }: { shape: MessageShape; at?: number
         <span className="dash-dcm-app">{t("APP")}</span>
         <time className="dash-dcm-time" dateTime={new Date(sent).toISOString()}>{chatTime(sent, now, locale, t)}</time>
       </div>
-      {shape.kind === "layout"
+      {/* Past the page's budget (render.tsx, MESSAGE_BUDGET): its first words as plain text, and the rest on a press. */}
+      {folded && !opened ? <div className="dash-dcm-folded">
+        <span className="dash-dcm-folded-words">{firstWords(shape)}</span>
+        <button type="button" className="dash-dcm-more dash-focus" onClick={event => { event.stopPropagation(); setOpened(true); }}>{t("Show message")}</button>
+      </div> : shape.kind === "layout"
         ? <div className="dash-dcm-layout">{shape.layout.map((part, at) => <LayoutPart key={at} part={part} />)}</div>
         : <>
           {shape.content.trim() ? <Markdown source={shape.content} jumbo className="dash-dcm-content" /> : null}

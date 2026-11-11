@@ -2847,6 +2847,7 @@
   "Chart": "グラフ",
   "Spoiler": "ネタバレ",
   "Image": "画像",
+  "Show message": "メッセージを表示",
   "Message from {bot}": "{bot} のメッセージ",
   "unknown-user": "不明なユーザー",
   "deleted-role": "削除されたロール",

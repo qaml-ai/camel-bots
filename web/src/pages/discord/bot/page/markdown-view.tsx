@@ -1,11 +1,12 @@
-import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from "react";
 import { Hash, Lock } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { imageUrl } from "./format";
-import { usePageHost, type PageHost } from "./host";
+import { chatTime, clockOf, dateFormat, imageUrl, relativeFormat } from "./format";
+import { usePageHost } from "./host";
 import { parseInline, parseMarkdown, type MdBlock, type MdInline, type MdTimeStyle } from "./markdown";
 import { useMentions } from "./mentions";
-import { Tip } from "./tip";
+import { TIP } from "./tip";
 
 /**
  * Discord's markdown drawn (docs/design/pages.md, Kit 3; spec 6), from markdown.ts's tree into React elements: every
@@ -14,29 +15,12 @@ import { Tip } from "./tip";
  * `dash-dcm-*` rules in index.css.
  */
 
-const DAY = 86_400_000;
+export { chatTime, clockOf };
 
-const clocks = new Map<string, Intl.DateTimeFormat>();
-/**
- * A clock in the viewer's language as Discord writes it: "8:49 PM" where the day has twelve hours, "00:09" where it
- * has twenty-four (the hour with two digits, as Discord's French and Japanese do).
- */
-export function clockOf(locale: string, seconds = false): Intl.DateTimeFormat {
-  const key = `${locale}:${seconds}`;
-  let clock = clocks.get(key);
-  if (!clock) {
-    const probe = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
-    const twelve = probe.hour12 ?? (probe.hourCycle === "h12" || probe.hourCycle === "h11");
-    clock = new Intl.DateTimeFormat(locale, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
-    clocks.set(key, clock);
-  }
-  return clock;
-}
-
-/** A time as Discord writes `<t:unix:style>`, in the viewer's own language and time zone. */
+/** A time as Discord writes `<t:unix:style>`, in the viewer's own language and time zone. Formatters are cached (format.ts). */
 export function discordTimestamp(at: number, style: MdTimeStyle, locale: string, now = Date.now()): string {
   const date = new Date(at);
-  const format = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, options).format(date);
+  const format = (options: Intl.DateTimeFormatOptions) => dateFormat(locale, options).format(date);
   const time = (seconds: boolean) => clockOf(locale, seconds).format(date);
   switch (style) {
     case "t": return time(false);
@@ -52,24 +36,10 @@ export function discordTimestamp(at: number, style: MdTimeStyle, locale: string,
 /** "in 2 hours", "3 days ago": the largest unit that says it, at the points Discord moves from one to the next. */
 export function relativeTime(at: number, now: number, locale: string): string {
   const diff = at - now, abs = Math.abs(diff) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "always" });
+  const rtf = relativeFormat(locale, "always");
   const units: Array<[Intl.RelativeTimeFormatUnit, number, number]> = [["second", 1, 45], ["minute", 60, 45 * 60], ["hour", 3600, 22 * 3600], ["day", 86400, 26 * 86400], ["month", 30.44 * 86400, 320 * 86400]];
   for (const [unit, size, below] of units) if (abs < below) return rtf.format(Math.round(diff / 1000 / size) || 0, unit);
   return rtf.format(Math.round(diff / 1000 / (365.25 * 86400)), "year");
-}
-
-/**
- * A message's time as Discord's chat says it: "Today at 3:04 PM", "Yesterday at …", "Tomorrow at …" (a message to be
- * sent), else the date and time ("11/14/2026 8:49 PM").
- */
-export function chatTime(at: number, now: number, locale: string, t: PageHost["t"]): string {
-  const time = clockOf(locale).format(at);
-  const start = (ms: number) => { const day = new Date(ms); day.setHours(0, 0, 0, 0); return day.getTime(); };
-  const days = Math.round((start(now) - start(at)) / DAY);
-  if (days === 0) return t("Today at {value1}", { value1: time });
-  if (days === 1) return t("Yesterday at {value1}", { value1: time });
-  if (days === -1) return t("Tomorrow at {value1}", { value1: time });
-  return `${new Intl.DateTimeFormat(locale, { year: "numeric", month: "2-digit", day: "2-digit" }).format(at)} ${time}`;
 }
 
 /**
@@ -115,12 +85,39 @@ export function isOnlyEmoji(blocks: readonly MdBlock[]): boolean {
 export function Spoiler({ children }: { children: ReactNode }) {
   const { t } = usePageHost();
   const [shown, setShown] = useState(false);
-  if (shown) return <span className="dash-dcm-spoiler is-shown">{children}</span>;
-  const show = () => setShown(true);
-  const key = (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); show(); } };
-  return <span role="button" tabIndex={0} aria-label={t("Spoiler")} className="dash-dcm-spoiler dash-focus" onClick={event => { event.stopPropagation(); show(); }} onKeyDown={key}>
+  const revealed = useRevealFocus<HTMLSpanElement>(shown);
+  if (shown) return <span ref={revealed.ref} tabIndex={-1} className="dash-dcm-spoiler is-shown dash-focus">{children}</span>;
+  const show = (event: { currentTarget: HTMLElement }) => { revealed.held(event.currentTarget); setShown(true); };
+  const key = (event: KeyboardEvent<HTMLElement>) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); event.stopPropagation(); show(event); } };
+  return <span role="button" tabIndex={0} aria-label={t("Spoiler")} className="dash-dcm-spoiler dash-focus" onClick={event => { event.stopPropagation(); show(event); }} onKeyDown={key}>
     <span aria-hidden="true" className="dash-dcm-spoiler-in">{children}</span>
   </span>;
+}
+
+/**
+ * Where the focus goes when a spoiler opens (code review 7): onto the words it showed, so the keyboard and a screen
+ * reader stay where they were, never dropped to the page. Only when the spoiler had the focus as it opened.
+ */
+export function useRevealFocus<T extends HTMLElement>(shown: boolean) {
+  const ref = useRef<T>(null);
+  const had = useRef(false);
+  useEffect(() => {
+    if (shown && had.current) { had.current = false; ref.current?.focus({ preventScroll: true }); }
+  }, [shown]);
+  return { ref, held: (from: HTMLElement) => { had.current = from === document.activeElement || from.contains(document.activeElement); } };
+}
+
+/**
+ * A tip mounted only once it is wanted (security review b2, finding 2): a page of messages holds hundreds of time chips,
+ * and a tooltip each would cost more than the chips. The first pointer or focus mounts it, open.
+ */
+function LazyTip({ text, children }: { text: string; children: ReactElement<{ onPointerEnter?: () => void; onFocus?: () => void }> }) {
+  const [wanted, setWanted] = useState(false);
+  if (!wanted) return <span className="contents" onPointerEnter={() => setWanted(true)} onFocus={() => setWanted(true)}>{children}</span>;
+  return <Tooltip defaultOpen disableHoverableContent>
+    <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <TooltipContent side="bottom" sideOffset={6} collisionPadding={8} arrow={false} className={TIP}>{text}</TooltipContent>
+  </Tooltip>;
 }
 
 /** The `#rrggbb` of a Discord colour number; null for none (0, or not a colour). */
@@ -164,8 +161,7 @@ function Mention({ node }: { node: Extract<MdInline, { k: "user" | "role" | "cha
 function TimeChip({ at, style }: { at: number; style: MdTimeStyle }) {
   const { locale } = usePageHost();
   const now = Date.now();
-  const full = discordTimestamp(at, "F", locale, now);
-  return <Tip text={() => ({ main: full })}><time className="dash-dcm-stamp-chip" dateTime={new Date(at).toISOString()}>{discordTimestamp(at, style, locale, now)}</time></Tip>;
+  return <LazyTip text={discordTimestamp(at, "F", locale, now)}><time className="dash-dcm-stamp-chip" dateTime={new Date(at).toISOString()}>{discordTimestamp(at, style, locale, now)}</time></LazyTip>;
 }
 
 /** A server emoji (`<:name:id>`), from Discord's own emoji address through the image proxy; its name where it can't load. */

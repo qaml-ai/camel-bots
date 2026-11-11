@@ -48,19 +48,19 @@ const SERVER_TREE: PageTree = {
       n("List", { of: data(2, "rows"), columns: lit(3), empty: lit("Nothing planned yet.") }, undefined, { row: n("Section", { title: row("name") }, [
         n("Text", { format: lit("relative"), size: lit("sm"), tone: lit("muted") }, [row("starts_at")]),
         n("Text", {}, [row("blurb")]),
-        n("Tag", { text: row("spots_line"), tone: row("tone"), unless: row("full") }),
-        n("Button", { action: lit("kit3_signup"), label: lit("Sign up"), args: { args: { night: row("id") } }, unless: row("full") }),
-        n("Tag", { text: lit("Full"), tone: lit("muted"), when: row("full") }),
+        // The card's foot: its label, then its button, faded and still in its place when the night is full.
+        n("Tag", { text: row("spots_line"), tone: row("tone") }),
+        n("Button", { action: lit("kit3_signup"), label: lit("Sign up"), args: { args: { night: row("id") } }, disabled: row("full") }),
       ]) }),
     ]),
     // A List alone in a Section with columns: its rows as cards, three across (the shop the builder probe wrote).
     n("Section", { title: lit("Shop"), icon: lit("coins"), description: lit("Spend the coins you earn by chatting."), columns: lit(3) }, [
       n("List", { of: data(5, "items") }, undefined, { row: n("Section", { title: row("title") }, [
-        n("Text", { size: lit("sm"), tone: lit("muted") }, [row("price_line")]),
-        n("Text", {}, [row("description")]),
-        n("Tag", { text: row("stock_line"), tone: row("tone"), when: row("stock") }),
-        n("Button", { action: lit("kit3_signup"), label: lit("Buy"), args: { args: { item: row("id") } }, when: row("stock") }),
-        n("Tag", { text: lit("Sold out"), tone: lit("muted"), unless: row("stock") }),
+        // The price as a number, in the viewer's own way of writing one ("2,500", "2 500", "2.500").
+        n("Text", { format: lit("number") }, [row("price"), lit(" coins")]),
+        n("Text", { size: lit("sm"), tone: lit("muted") }, [row("description")]),
+        n("Tag", { text: row("stock_line"), tone: row("tone") }),
+        n("Button", { action: lit("kit3_signup"), label: lit("Buy"), args: { args: { item: row("id") } }, disabled: row("sold_out") }),
       ]) }),
     ]),
     // Titled rows that open a window start at the row's left edge, and end on a chevron when they show no Button.
@@ -68,7 +68,6 @@ const SERVER_TREE: PageTree = {
       n("List", { of: data(6, "rows"), opens: lit("giveaway"), empty: lit("Nothing is running right now.") }, undefined, { row: n("Section", { title: row("prize") }, [
         n("Text", { format: lit("relative"), size: lit("sm"), tone: lit("muted") }, [row("ends_at")]),
         n("Text", { size: lit("sm"), tone: lit("muted") }, [row("entries_line")]),
-        n("Button", { action: lit("kit3_signup"), label: lit("End now"), tone: lit("danger"), args: { args: { night: row("id") } }, when: row("can_end"), confirm: lit("End this giveaway now?") }),
       ]) }),
     ]),
     // `<Text quote spoiler>`: what a flagged message said, hidden until a moderator chooses to read it.
@@ -82,6 +81,8 @@ const SERVER_TREE: PageTree = {
     n("Window", { id: lit("giveaway"), title: lit("Giveaway") }, undefined, { row: n("Section", {}, [
       n("Text", { title: lit(true) }, [row("prize")]),
       n("Text", {}, [row("entries_line")]),
+      // Every row opens the same way (its chevron); ending one early is in here.
+      n("Button", { action: lit("kit3_signup"), label: lit("End now"), tone: lit("danger"), args: { args: { night: row("id") } }, when: row("can_end"), confirm: lit("End this giveaway now?") }),
     ]) }),
     n("Section", { title: lit("Server rules"), fold: lit(true), icon: lit("scroll-text"), description: lit("What everyone agreed to when they joined.") }, [
       text("1. Be kind. No slurs, no harassment, no hate."),
@@ -235,10 +236,18 @@ function flagged(now: number) {
   ] };
 }
 
+/** The next Sunday at 6 PM, the viewer's time: when a weekly post goes out. */
+function nextSunday(now: number): number {
+  const day = new Date(now);
+  day.setDate(day.getDate() + (7 - day.getDay()));
+  day.setHours(18, 0, 0, 0);
+  return day.getTime();
+}
+
 function posts(now: number) {
   return { rows: [
     { at: now + 20 * HOUR, message: `Game night is tonight! <@&${MODS}> are setting up in <#${GENERAL}>. Doors open <t:${unix(now + 26 * HOUR)}:t>.` },
-    { at: now + 3 * DAY, message: { embeds: [{ title: "Weekly recap", color: 0xf0b232, description: "**312** new messages, **14** new members, and one very lucky natural 20.", footer: { text: "Every Sunday" } }] } },
+    { at: nextSunday(now), message: { embeds: [{ title: "Weekly recap", color: 0xf0b232, description: "**312** new messages, **14** new members, and one very lucky natural 20.", footer: { text: "Every Sunday" } }] } },
   ] };
 }
 
@@ -252,9 +261,9 @@ export function kit3Data(name: string, viewer: string, now = Date.now(), args: R
     case "kit3_log": return { value: log(now, args) };
     case "kit3_flagged": return { value: flagged(now) };
     case "kit3_shop": return { value: { items: [
-      { id: "s1", title: "Custom role colour", description: "Pick any colour for your name for 30 days.", price_line: "2,500 coins", stock_line: "In stock", tone: "success", stock: 12 },
-      { id: "s2", title: "Extra character slot", description: "Keep one more character sheet with the bot.", price_line: "5,000 coins", stock_line: "3 left", tone: "warning", stock: 3 },
-      { id: "s3", title: "Name a tavern", description: "Your name on the tavern in the next campaign.", price_line: "12,000 coins", stock_line: "Sold out", tone: "muted", stock: 0 },
+      { id: "s1", title: "Custom role colour", description: "Pick any colour for your name for 30 days.", price: 2500, stock_line: "In stock", tone: "success", sold_out: false },
+      { id: "s2", title: "Extra character slot", description: "Keep one more character sheet with the bot.", price: 5000, stock_line: "3 left", tone: "warning", sold_out: false },
+      { id: "s3", title: "Name a tavern", description: "Your name on the tavern in the next campaign.", price: 12000, stock_line: "Sold out", tone: "muted", sold_out: true },
     ] } };
     case "kit3_giveaways": return { value: { rows: [
       { id: "g1", prize: "Discord Nitro (1 year)", ends_at: now + 2 * DAY, entries_line: "2 winners, 812 entered", can_end: true },

@@ -4,6 +4,59 @@ import { PAGE_MISSING_TEXT, type PageFormat } from "@shared/pages";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
+/*
+ * Formatters, made once for each language and kind and kept: building one costs far more than using it, and a page of
+ * messages and rows asks for the same few thousands of times (security review b2, finding 2).
+ */
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+/** A cached `Intl.DateTimeFormat` for this language and these options. */
+export function dateFormat(locale: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let format = dateFormats.get(key);
+  if (!format) dateFormats.set(key, format = new Intl.DateTimeFormat(locale, options));
+  return format;
+}
+const numberFormats = new Map<string, Intl.NumberFormat>();
+/** A cached `Intl.NumberFormat` for this language and these options. */
+export function numberFormat(locale: string, options: Intl.NumberFormatOptions = {}): Intl.NumberFormat {
+  const key = `${locale}|${JSON.stringify(options)}`;
+  let format = numberFormats.get(key);
+  if (!format) numberFormats.set(key, format = new Intl.NumberFormat(locale, options));
+  return format;
+}
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+/** A cached `Intl.RelativeTimeFormat`. */
+export function relativeFormat(locale: string, numeric: "always" | "auto"): Intl.RelativeTimeFormat {
+  const key = `${locale}|${numeric}`;
+  let format = relativeFormats.get(key);
+  if (!format) relativeFormats.set(key, format = new Intl.RelativeTimeFormat(locale, { numeric }));
+  return format;
+}
+
+/**
+ * A clock in the viewer's language as Discord writes it: "8:49 PM" where the day has twelve hours, "00:09" where it
+ * has twenty-four (the hour with two digits, as Discord's French and Japanese do).
+ */
+export function clockOf(locale: string, seconds = false): Intl.DateTimeFormat {
+  const twelve = dateFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 !== false;
+  return dateFormat(locale, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit", ...(seconds ? { second: "2-digit" } : {}) });
+}
+
+/**
+ * A time as Discord's chat says it beside a name: "Today at 3:04 PM", "Yesterday at …", "Tomorrow at …" (a message
+ * still to be sent), else the date and time ("11/14/2026 8:49 PM"), in the viewer's language. The one form for a
+ * Message's head and a Person's time. `t`: the page's own words.
+ */
+export function chatTime(at: number, now: number, locale: string, t: (source: string, values?: Record<string, string | number>) => string): string {
+  const time = clockOf(locale).format(at);
+  const start = (ms: number) => { const day = new Date(ms); day.setHours(0, 0, 0, 0); return day.getTime(); };
+  const days = Math.round((start(now) - start(at)) / DAY);
+  if (days === 0) return t("Today at {value1}", { value1: time });
+  if (days === 1) return t("Yesterday at {value1}", { value1: time });
+  if (days === -1) return t("Tomorrow at {value1}", { value1: time });
+  return `${dateFormat(locale, { year: "numeric", month: "2-digit", day: "2-digit" }).format(at)} ${time}`;
+}
+
 /** A date from an ISO string or epoch ms; null when it isn't one. */
 export function pageDate(value: unknown): Date | null {
   if (typeof value !== "number" && typeof value !== "string") return null;
@@ -39,7 +92,7 @@ export function formatPageValue(value: unknown, format: PageFormat | undefined, 
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
     if (!Number.isFinite(n)) return plain(value);
     // A percent is a fraction (0.25 is 25%), as Intl takes it.
-    return new Intl.NumberFormat(locale, format === "percent" ? { style: "percent", maximumFractionDigits: 1 } : {}).format(n);
+    return numberFormat(locale, format === "percent" ? { style: "percent", maximumFractionDigits: 1 } : {}).format(n);
   }
   if (format === "date" || format === "datetime" || format === "relative") {
     const date = pageDate(value);
@@ -48,11 +101,11 @@ export function formatPageValue(value: unknown, format: PageFormat | undefined, 
       const diff = date.getTime() - now;
       const abs = Math.abs(diff);
       const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [["day", DAY], ["hour", HOUR], ["minute", MINUTE]];
-      const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+      const rtf = relativeFormat(locale, "auto");
       for (const [unit, size] of units) if (abs >= size) return rtf.format(Math.round(diff / size), unit);
       return rtf.format(Math.round(diff / 1000), "second");
     }
-    return new Intl.DateTimeFormat(locale, format === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" }).format(date);
+    return dateFormat(locale, format === "date" ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" }).format(date);
   }
   if (format === "duration") {
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;

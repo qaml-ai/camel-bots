@@ -16,7 +16,7 @@ import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
 import { Spoiler } from "./markdown-view";
-import { isHidden, textParts } from "./message";
+import { isSpoiler, textParts } from "./message";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -258,8 +258,12 @@ const kidsOf = (node: PageNode | undefined): PageNode[] => (node?.c ?? []).filte
  * refetch under it can change the row this button is drawn for, and what the window says and sends must not change
  * with it (security round two, item 1).
  */
-export function ActionButton({ node, at, method, label, args, confirm, tone, place = "page" }: {
-  node?: PageNode; at?: PageResolver; method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place;
+/**
+ * `disabled` (kit 3, a value: `disabled={row.full}`): the button in its place, faded, that can't be pressed, as Discord
+ * draws one (a card's "Sign up" when the night is full keeps the card's foot the same as its neighbours').
+ */
+export function ActionButton({ node, at, method, label, args, confirm, tone, place = "page", disabled = false }: {
+  node?: PageNode; at?: PageResolver; method: string; label: string; args: Record<string, unknown>; confirm?: string; tone: "default" | "danger"; place?: Place; disabled?: boolean;
 }) {
   const host = usePageHost();
   const action = useAction(method);
@@ -283,7 +287,7 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   const red = tone === "danger", calm = place === "row" || place === "foot";
   const button = <Button type="button" size={place === "page" || place === "card" ? "default" : "sm"} variant={red && !calm ? "danger" : "grey"}
     className={cn(BTN, red ? (calm ? RED_WORDS : FILLED) : GREY, place === "foot" && "dash-foot-btn", place === "window" && "dash-window-btn", "self-start justify-self-start", action.busy && "pointer-events-none")}
-    aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={click}>
+    disabled={disabled} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined} onClick={disabled ? undefined : click}>
     <Words busy={action.busy}>{label}</Words>
   </Button>;
   return <>
@@ -687,7 +691,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
       // Each value in a box of its own direction, so it cannot reorder the page's words around it.
       const words = textParts(kid.c, here, format, locale);
       // Kit 3: `<Text spoiler>` keeps its words hidden until pressed here too.
-      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{isHidden(kid) ? <Spoiler>{words}</Spoiler> : words}</p>;
+      return <p key={index} className={cn("dash-modal-text", tone && `is-${tone}`)}>{isSpoiler(kid) ? <Spoiler>{words}</Spoiler> : words}</p>;
     })}
     {people.filter(shows).map((kid, index) => {
       const state = partState(kid, states);

@@ -8,7 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  */
 export type TipText = { main: string; sub?: string; side?: "top" | "right" | "left"; past?: Element | null; gap?: number };
 /** The look of the app's own tips (the rail's). A long name wraps inside 320px. */
-const TIP = "max-w-[min(320px,calc(100vw-16px))] rounded-md border border-input bg-popover px-3 py-[7px] text-left text-sm font-semibold break-words text-dc-strong shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
+export const TIP = "max-w-[min(320px,calc(100vw-16px))] rounded-md border border-input bg-popover px-3 py-[7px] text-left text-sm font-semibold break-words text-dc-strong shadow-[0_8px_24px_rgb(0_0_0/0.5)]";
 /** A tip's distance from what it is on, or from the box it opens beside. */
 const TIP_GAP = 6;
 /** The room a tip at its widest takes beside something: its 320px, its distance, and the 8px it keeps from the window's edge. */

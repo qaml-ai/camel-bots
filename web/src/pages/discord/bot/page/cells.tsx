@@ -1,9 +1,8 @@
 import { useRef, type CSSProperties } from "react";
-import { ExternalLink, Hash } from "lucide-react";
-import { discordTime } from "@/lib/time";
+import { ExternalLink, Hash, UserRound } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAvatar } from "./avatar-queue";
-import { avatarUrl, discordUrl, initialOf, pageDate, plain, tintOf } from "./format";
+import { avatarUrl, chatTime, dateFormat, discordUrl, pageDate, plain } from "./format";
 import { usePageHost } from "./host";
 import { isCut, Tip } from "./tip";
 
@@ -22,26 +21,47 @@ const text = (value: unknown) => (value === undefined || value === null ? "" : p
 /** A line in full, while it is cut short where it sits. */
 const whole = (main: string) => (line: HTMLElement) => (isCut(line) ? { main } : null);
 
+/** Discord's six default avatars' colours, in Discord's order (embed/avatars/0.png to 5.png). */
+const DEFAULT_AVATAR_COLORS = ["#5865f2", "#757e8a", "#3ba55c", "#faa61a", "#ed4245", "#eb459e"] as const;
+/**
+ * Which of Discord's default avatars a person gets: Discord's own pick from a user id (the id's timestamp part, mod 6),
+ * else one from the name, the same every time.
+ */
+export function defaultAvatarIndex(name: string, id?: unknown): number {
+  if (typeof id === "string" && /^\d{15,21}$/.test(id)) return Number((BigInt(id) >> 22n) % 6n);
+  let hash = 0;
+  for (const char of name) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0;
+  return hash % 6;
+}
+
 /**
  * A person's round picture. While it loads, a grey circle of its size, so nothing moves when it comes. With no
- * picture, or one that is not Discord's own, or one that would not load: the first letter of the name on a colour.
+ * picture, or one that is not Discord's own: Discord's default avatar for them (cdn.discordapp.com/embed/avatars, by
+ * the image proxy like any picture), as Discord shows a member with none. If that won't load either: the same colour
+ * with a person's mark, drawn here. Never initials: Discord draws those for a server, not a person. `waiting`: the
+ * row's words are not in yet, so the grey circle, and nothing is loaded.
  */
-export function Avatar({ name, src, size, className }: { name: string; src: unknown; size?: number; className?: string }) {
+export function Avatar({ name, src, size, className, waiting = false }: { name: string; src: unknown; size?: number; className?: string; waiting?: boolean }) {
   const at = useRef<HTMLSpanElement>(null);
-  const state = useAvatar(avatarUrl(src), at);
-  const style = { ...(size ? { "--size": `${size}px` } : {}), "--tint": tintOf(name) } as CSSProperties;
+  const index = defaultAvatarIndex(name);
+  const state = useAvatar(waiting ? null : avatarUrl(src) ?? avatarUrl(`https://cdn.discordapp.com/embed/avatars/${index}.png`), at);
+  if (waiting) return <span ref={at} aria-hidden="true" className={cn("dash-pic dash-avatar is-waiting", className)} style={size ? { "--size": `${size}px` } as CSSProperties : undefined} />;
+  const style = { ...(size ? { "--size": `${size}px` } : {}), "--tint": DEFAULT_AVATAR_COLORS[index] } as CSSProperties;
   return <span ref={at} aria-hidden="true" className={cn("dash-pic dash-avatar", state.status === "waiting" && "is-waiting", className)} style={style}>
-    {state.status === "shown" ? <img src={state.url} alt="" /> : state.status === "letter" ? initialOf(name) : null}
+    {state.status === "shown" ? <img src={state.url} alt="" /> : state.status === "letter" ? <UserRound className="dash-avatar-mark" /> : null}
   </span>;
 }
 
-/** A time beside a name, as Discord's chat says it ("Today at 3:12 PM"), the whole date and time on hover. Not a date: nothing. */
+/**
+ * A time beside a name, as Discord's chat says it ("Today at 3:12 PM", "Aujourd'hui à 21:32", "今日 21:32"), the whole
+ * date and time on hover: the one form a Message's head uses too (format.ts, `chatTime`). Not a date: nothing.
+ */
 export function PersonTime({ value }: { value: unknown }) {
-  const { locale } = usePageHost();
+  const { locale, t } = usePageHost();
   const date = pageDate(value);
   if (!date) return null;
-  const full = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(date);
-  return <Tip text={() => ({ main: full })}><time className="dash-time" dateTime={date.toISOString()}>{discordTime(date.getTime(), Date.now(), locale)}</time></Tip>;
+  const full = dateFormat(locale, { dateStyle: "full", timeStyle: "short" }).format(date);
+  return <Tip text={() => ({ main: full })}><time className="dash-time" dateTime={date.toISOString()}>{chatTime(date.getTime(), Date.now(), locale, t)}</time></Tip>;
 }
 
 export type PersonSize = "part" | "cell" | "fact" | "head";

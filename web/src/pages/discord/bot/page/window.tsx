@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { isPageNode, type PageNode } from "@shared/pages";
+import type { PageMentions } from "@/api/pages";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { PhoneHeader } from "@/pages/settings/phone-header";
@@ -17,8 +18,11 @@ import { isSmall } from "./message";
 export interface Windows {
   /** Whether a Window with this id is in the tree: rows that name it open it. */
   has(id: string): boolean;
-  /** Opens it for a row (a copy is kept: the list under it may reload, page or lose the row). `from` gets focus back. */
-  open(id: string, row: unknown, from: HTMLElement | null): void;
+  /**
+   * Opens it for a row (a copy is kept: the list under it may reload, page or lose the row). `from` gets focus back.
+   * `mentions` (kit 3): the names the row's list was answered with, for a Message in the window that reads the row.
+   */
+  open(id: string, row: unknown, from: HTMLElement | null, mentions?: PageMentions): void;
 }
 export const WindowsContext = createContext<Windows>({ has: () => false, open: () => {} });
 export const useWindows = () => useContext(WindowsContext);
