@@ -2622,7 +2622,9 @@
   /* The number and its unit side by side on their baseline, on one line (round 2): the row's numbers shrink together
      to fit, then a number is said shorter ("2.5M", `is-short`: the whole one stays for a screen reader), and only past
      that does a unit go under its number (`is-wrapped`). In a window too. */
-  .dash-stat > .dash-stat-value { display: flex; flex-wrap: nowrap; align-items: baseline; column-gap: 0.22em; white-space: nowrap; overflow-wrap: normal; }
+  /* The tile's one column is its own width: a line too long for it is measured against the tile, never widens it. */
+  .dash-stat { grid-template-columns: minmax(0, 1fr); }
+  .dash-stat > .dash-stat-value { display: flex; flex-wrap: nowrap; align-items: baseline; column-gap: 0.22em; min-width: 0; white-space: nowrap; overflow-wrap: normal; }
   .dash-stat > .dash-stat-value > * { flex: none; }
   .dash-stat-unit { margin-left: 0; line-height: 20px; }
   .dash-stat-num.is-short { display: none; }
