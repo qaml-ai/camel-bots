@@ -1,0 +1,239 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "giveaway",
+  "title": {
+    "lit": "Giveaways"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "overview",
+      "args": {}
+    },
+    {
+      "name": "entriesByPrize",
+      "args": {}
+    },
+    {
+      "name": "giveaways",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "createGiveaway"
+  ],
+  "configKeys": [
+    "giveawayChannel"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Giveaways"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "columns": {
+            "lit": 2
+          }
+        },
+        "c": [
+          {
+            "t": "Progress",
+            "p": {
+              "label": {
+                "lit": "Entries"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "entries"
+                ]
+              },
+              "max": {
+                "data": 0,
+                "path": [
+                  "goal"
+                ]
+              },
+              "icon": {
+                "lit": "gift"
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Chart",
+            "p": {
+              "of": {
+                "data": 1,
+                "path": []
+              },
+              "kind": {
+                "lit": "donut"
+              },
+              "x": {
+                "lit": "prize"
+              },
+              "y": {
+                "lit": "entries"
+              },
+              "label": {
+                "lit": "Entries by prize"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Button",
+        "p": {
+          "action": {
+            "lit": "createGiveaway"
+          },
+          "label": {
+            "lit": "New giveaway"
+          },
+          "confirm": {
+            "lit": "The giveaway is posted in the chosen channel."
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {
+              "title": {
+                "lit": true
+              }
+            },
+            "c": [
+              {
+                "lit": "Start a giveaway"
+              }
+            ]
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "prize"
+              },
+              "label": {
+                "lit": "Prize"
+              },
+              "type": {
+                "lit": "text"
+              },
+              "required": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "ends"
+              },
+              "label": {
+                "lit": "Ends at"
+              },
+              "type": {
+                "lit": "datetime"
+              },
+              "required": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "channel"
+              },
+              "label": {
+                "lit": "Post in"
+              },
+              "type": {
+                "lit": "channel"
+              },
+              "channelTypes": {
+                "lit": [
+                  "text",
+                  "announcement"
+                ]
+              },
+              "default": {
+                "config": "giveawayChannel"
+              },
+              "required": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "roles"
+              },
+              "label": {
+                "lit": "Eligible roles"
+              },
+              "type": {
+                "lit": "role"
+              },
+              "multiple": {
+                "lit": true
+              },
+              "max": {
+                "lit": 5
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 2,
+            "path": []
+          },
+          "empty": {
+            "lit": "No giveaways yet"
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "prize",
+                "label": "Prize"
+              },
+              {
+                "key": "ends",
+                "label": "Ends",
+                "format": "datetime"
+              },
+              {
+                "key": "entries",
+                "label": "Entries",
+                "format": "number"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

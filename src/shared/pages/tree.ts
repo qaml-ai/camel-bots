@@ -13,7 +13,17 @@ export const PAGE_TREE_VERSION = 1 as const;
  * `kit` on a tree only when the page uses something from that kit; a renderer that meets a higher number than its
  * own asks for a reload of the tab.
  */
-export const PAGE_KIT = 2;
+export const PAGE_KIT = 3;
+
+/** Fixed lucide names. A page chooses a name, never a URL or its own icon markup. */
+export const PAGE_ICONS = [
+  "users", "user", "user-plus", "user-minus", "user-check", "message-square", "messages-square", "hash", "at-sign",
+  "shield", "shield-check", "shield-alert", "ban", "gavel", "ticket", "coins", "wallet", "gem", "gift", "party-popper",
+  "trophy", "medal", "crown", "star", "heart", "flame", "zap", "sparkles", "target", "clock", "calendar", "timer",
+  "hourglass", "trending-up", "trending-down", "activity", "server", "gamepad-2", "dice-5", "swords", "music", "mic",
+  "bell", "megaphone", "mail", "book-open", "scroll-text", "circle-help", "info", "circle-check", "triangle-alert",
+  "lock", "flag", "settings", "bot", "globe",
+] as const;
 
 /** Transport bounds (docs/design/pages.md §2), not product caps. */
 export const PAGE_LIMITS = Object.freeze({
@@ -86,7 +96,9 @@ export interface PageDataFetch {
 export type PageNodeType = "Page" | "Section" | "Text" | "Stat" | "Table" | "List" | "Chart" | "Form" | "Field" |
   "Button" | "Tabs" | "Tab" | "Image" | "Settings" |
   // Kit 2. A renderer from before it draws nothing for these.
-  "Person" | "Tag" | "DiscordLink" | "Window";
+  "Person" | "Tag" | "DiscordLink" | "Window" |
+  // Kit 3. Data-bound leaves use the same props and pruning as Stat.
+  "Progress" | "Message";
 
 export interface PageNode {
   /** The component (`@camel/ui`'s name). */
@@ -242,6 +254,7 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
   // Settings saves through the config APIs, which are a manager's: only a manager sees it.
   if (node.t === "Settings" && prune.viewer === "member") return undefined;
   const kept: PageNode = { t: node.t };
+  // Progress and Message are data-bound leaves too. Every prop follows the same access check.
   if (node.p) {
     const props: Record<string, PageProp> = {};
     for (const [name, prop] of Object.entries(node.p)) {

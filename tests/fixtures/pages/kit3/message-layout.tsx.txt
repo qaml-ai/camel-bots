@@ -1,0 +1,11 @@
+import { Page, Message, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Support preview" access="guildAdmin">
+    <Message of={{ layout: [{ type: "container", accentColor: 5793266, components: [
+      { type: "section", text: ["## Support", "Open a ticket and staff will help."], accessory: { type: "thumbnail", url: "attachment://logo.png" } },
+      { type: "separator" },
+      { type: "row", components: [{ type: "button", customId: "ticket:open", label: "Open a ticket" }] }
+    ] }] }} />
+  </Page>
+);

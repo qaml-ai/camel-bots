@@ -34,6 +34,22 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
       problems.push({ file: sent.source.path, line: sent.source.line, message });
     }, showing.path);
   }
+  // The server validates a method against every page that asks for its fields. A field must mean the same thing
+  // in Forms, Button windows and row templates, including two asks on the same page.
+  const fields = new Map<string, (typeof compiled)[number]["result"]["methodFields"][number]>();
+  for (const { result } of compiled) for (const field of result.methodFields) {
+    const key = JSON.stringify([field.method, field.name]);
+    const first = fields.get(key);
+    if (!first) { fields.set(key, field); continue; }
+    if (first.type === field.type && first.multiple === field.multiple) continue;
+    const declaration = (entry: typeof field) => `type="${entry.type}"${entry.multiple ? " multiple" : " without multiple"}`;
+    const problem = {
+      file: field.source.path, line: field.source.line, code: "field_conflict", part: "Field",
+      prop: first.type !== field.type ? "type" : "multiple",
+      message: `The field "${field.name}" for bot.method("${field.method}") disagrees between ${first.source.path} and ${field.source.path}. ${first.source.path} uses ${declaration(first)} and ${field.source.path} uses ${declaration(field)}. Use the same type and multiple everywhere. For example, write <Field name="${field.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} /> in both places.`,
+    };
+    problems.push(problem);
+  }
   return { pages: sortPages(pages), problems, warnings };
 }
 

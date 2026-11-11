@@ -2,10 +2,20 @@
 // doc rejects gets the problem that says what to do instead. The trees are snapshots in tests/fixtures/pages/.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { compilePage, pageIdOf, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
-import { PAGE_LIMITS, type PageNode, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
-import { filePath } from "../src/api/bots.ts";
+import { readFileSync, readdirSync } from "node:fs";
+import { compilePage as rawCompilePage, pageIdOf, type PageProblem, type PageCompileResult, type PageContext } from "../src/shared/pages/compile.ts";
+import { PAGE_ICONS, PAGE_LIMITS, type PageNode, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
+/** All problems and warnings produced by this suite must be safe, structured refusal records. */
+const compilePage: typeof rawCompilePage = (...args) => {
+  const result = rawCompilePage(...args);
+  for (const record of [...result.warnings, ...(!result.ok ? result.problems : [])]) {
+    assert.ok(record.message.endsWith("."), record.message);
+    assert.match(record.code, /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/, record.message);
+    assert.match(record.part, /^(?:[A-Z][A-Za-z0-9]{0,31}|other)$/, record.message);
+    if (record.prop !== undefined) assert.match(record.prop, /^(?:[a-zA-Z][A-Za-z0-9]{0,31}|other)$/, record.message);
+  }
+  return result;
+};
 
 const LEADERBOARD = `import { Page, Section, Stat, Table, Chart, Button, Settings, Tabs, Tab, bot, config } from "@camel/ui";
 
@@ -76,7 +86,7 @@ function compiled(source: string, context: PageContext = {}, path = "ui/index.ts
   return result;
 }
 
-function problem(source: string, context: PageContext = {}, path = "ui/index.tsx"): { path: string; line: number; column: number; message: string } {
+function problem(source: string, context: PageContext = {}, path = "ui/index.tsx"): PageProblem {
   const result = compilePage(path, source, context);
   if (result.ok) throw new Error("compiled, and it should not have");
   return result.problems[0]!;
@@ -84,7 +94,7 @@ function problem(source: string, context: PageContext = {}, path = "ui/index.tsx
 
 /** A page with every `@camel/ui` name imported, so a case writes only the component it is about. */
 const page = (body: string, attributes = `title="Test"`) =>
-  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, Window, bot, config } from "@camel/ui";
+  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, Window, Progress, Message, bot, config } from "@camel/ui";
 
 export default (
   <Page ${attributes}>
@@ -192,7 +202,7 @@ test("every component and prop in the doc compiles", () => {
 });
 
 test("a page shows one Settings block at a time, with separate Tabs allowed", () => {
-  const message = "a page shows one Settings block at a time: put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).";
+  const message = "a page shows one Settings block at a time. put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).";
   const context: PageContext = { config: ["a", "b"] };
   const refused: Array<[string, number]> = [
     [`<Settings />
@@ -274,25 +284,25 @@ test("missing required props say what the component needs", () => {
 
 test("names are checked against the bot's config and described ui export", () => {
   assert.equal(problem(page(`<Stat label="x" value={bot.data("stats").open} />`), { data: { top: {} } }).message,
-    "bot.data(\"stats\") isn't in ui.data (have: top)");
+    "bot.data(\"stats\") isn't in ui.data (have top). Declare the data in ui.data, or use one it declares, like bot.data(\"stats\").");
   assert.equal(problem(page(`<Button action={bot.method("closee")} label="x" />`), { methods: { close: {}, reopen: {} } }).message,
-    "bot.method(\"closee\") isn't in ui.methods (have: close, reopen)");
+    "bot.method(\"closee\") isn't in ui.methods (have close, reopen). Declare the method in ui.methods, or use one it declares, like bot.method(\"save\").");
   assert.equal(problem(page(`<Stat label="x" value={config.weeks} />`), { config: ["weekStart"] }).message,
-    "config.weeks isn't in manifest.config (have: weekStart); add it to the manifest or use one of those");
+    "config.weeks isn't in manifest.config (have weekStart). Add it to the manifest or use one of those. For example, declare welcomeChannel and read config.welcomeChannel.");
 });
 
 test("data fields are checked against a declared output, and warned about without one", () => {
   const top = { output: { type: "array", items: { type: "object", properties: { user_id: {}, points: {} } } } };
   assert.equal(problem(page(`<Stat label="x" value={bot.data("top")[0].rank} />`), { data: { top } }).message,
-    "\"rank\" isn't a field of bot.data(\"top\") (fields: user_id, points); add it to the data's output or use one of those");
+    "\"rank\" isn't a field of bot.data(\"top\") (fields user_id, points). Add it to the data's output or use one of those. For example, return a name field and show <Text>{bot.data(\"people\")[0].name}</Text>.");
   assert.equal(problem(page(`<Table of={bot.data("top")} columns={[{ key: "rank", label: "Rank" }]} />`), { data: { top } }).message,
-    "\"rank\" isn't a field of bot.data(\"top\") (fields: user_id, points); add it to the data's output or use one of those");
+    "\"rank\" isn't a field of bot.data(\"top\") (fields user_id, points). Add it to the data's output or use one of those. For example, return a name field and show <Text>{bot.data(\"people\")[0].name}</Text>.");
   // The ticket page's template rows are checked against openTickets' output.
   assert.match(problem(TICKETS.replace("{t.title}", "{t.titel}"), CONTEXT).message, /"titel" isn't a field of bot\.data\("openTickets"\)/);
   // No output declared: a warning (a preview checks it), not a problem.
   const warned = compiled(page(`<Stat label="x" value={bot.data("top").rank} />`), { data: { top: {} } });
   assert.equal(warned.warnings.length, 1);
-  assert.match(warned.warnings[0]!.message, /give bot\.data\("top"\) an output/);
+  assert.match(warned.warnings[0]!.message, /Give bot\.data\("top"\) an output/);
 });
 
 test("expressions that compute are refused", () => {
@@ -325,9 +335,9 @@ test("only @camel/ui imports and export default belong at a page's top level", (
 
 test("only @camel/ui components and their props can be written", () => {
   const cases: Array<[string, RegExp]> = [
-    [`<div>hi</div>`, /only @camel\/ui components can be used here; <div> → use Section or Text/],
-    [`<Card />`, /only @camel\/ui components can be used here; Card isn't one/],
-    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint; not "colour"/],
+    [`<div>hi</div>`, /only @camel\/ui components can be used here\. <div> → use Section or Text/],
+    [`<Card />`, /only @camel\/ui components can be used here\. Card isn't one/],
+    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, not "colour"/],
     [`<Text style="color: red">a</Text>`, /<Text> takes no style/],
     [`<Section className="row"><Text>a</Text></Section>`, /<Section> takes no className/],
     [`<Text dangerouslySetInnerHTML={{ __html: "a" }} />`, /<Text> takes no dangerouslySetInnerHTML/],
@@ -336,7 +346,7 @@ test("only @camel/ui components and their props can be written", () => {
     [`<Text tone="loud">a</Text>`, /tone is one of/],
     [`<Table of={bot.data("rows")} columns={[]} />`, /columns is a list/],
     [`<Table of={bot.data("rows")} limit={201} columns={[{ key: "a", label: "A" }]} />`, /limit is a whole number from 1 to 200/],
-    [`<Chart of={bot.data("rows")} kind="pie" x="a" y="b" />`, /kind is one of/],
+    [`<Chart of={bot.data("rows")} kind="pie" x="a" y="b" />`, /Write kind="donut"/],
     [`<Chart of={bot.data("rows")} kind="bar" x="a" y={["a", "b", "c", "d", "e"]} />`, /a chart has 4 series at most/],
     [`<Image src={1} alt="a" width={0} />`, /width is 1 or more/],
   ];
@@ -390,7 +400,8 @@ test("a page's path and text are the page's", () => {
   assert.match(problem("export default null;", {}, "pages/index.tsx").message, /a page is ui\/<id>\.tsx/);
 });
 
-test("a .tsx file is a page, and only under ui/", () => {
+test("a .tsx file is a page, and only under ui/", async () => {
+  const { filePath } = await import("../src/api/bots.ts");
   assert.equal(filePath("ui/index.tsx"), "ui/index.tsx");
   assert.equal(filePath("ui/leaderboard-2.tsx"), "ui/leaderboard-2.tsx");
   for (const path of ["pages/index.tsx", "ui/Page.tsx", "ui/x.jsx", "ui/inner/index.tsx", "src/ui/index.tsx"]) {
@@ -506,20 +517,20 @@ test("when: a part shows only while a value from data, config or the row is some
   assert.deepEqual(section.p!.when, { data: 0, path: ["raid"] });
   assert.deepEqual(childrenOf(result.tree.root)[1]!.p!.when, { config: "showQueue" });
   const cases: Array<[string, RegExp]> = [
-    [`<Text when="yes">a</Text>`, /^when needs a value from data, config or the row: when=\{bot\.data\("name"\)\.field\} or when=\{row\.field\}\. To always show the part, leave when out\.$/],
+    [`<Text when="yes">a</Text>`, /^when needs a value from data, config or the row\. Write when=\{bot\.data\("name"\)\.field\} or when=\{row\.field\}\. To always show the part, leave when out\.$/],
     [`<Text when={true}>a</Text>`, /when needs a value from data, config or the row/],
     [`<Text when>a</Text>`, /when needs a value from data, config or the row/],
     [`<Text when={1}>a</Text>`, /when needs a value from data, config or the row/],
     [`<Text when={bot.data("a").n > 0}>a</Text>`, /expressions can't compute/],
-    [`<Tabs><Tab title="T" when={bot.data("a").on}><Text>a</Text></Tab></Tabs>`, /a Tab takes no when: tabs always show\. Put when on the parts inside the Tab\./],
+    [`<Tabs><Tab title="T" when={bot.data("a").on}><Text>a</Text></Tab></Tabs>`, /a Tab takes no when\. Tabs always show\. Put when on the parts inside the Tab/],
     [`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`, /when on a Field works only inside a Button's window/],
     [`<Text when={config.on} when={config.off}>a</Text>`, /Text's when is written twice/],
   ];
   for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
-  assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when: a page always shows\. Put when on the parts inside\./);
+  assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when\. A page always shows\. Put when on the parts inside/);
   // Tabs itself may come and go; a part's other props are told as before.
   assert.equal(compiled(page(`<Tabs when={config.on}><Tab title="T"><Text>a</Text></Tab></Tabs>`)).tree.kit, 2);
-  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint; not "colour"/);
+  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, not "colour"/);
 });
 
 test("order: a Page's place among the bot's pages, a whole number from 0 to 999", () => {
@@ -532,9 +543,9 @@ test("order: a Page's place among the bot's pages, a whole number from 0 to 999"
   assert.deepEqual(Object.keys(result.tree).slice(0, 5), ["v", "id", "title", "order", "access"]);
   assert.deepEqual(result.tree.root.p!.order, { lit: 20 });
   assert.equal(compiled(page(`<Text>a</Text>`, `title="Test" order={0}`)).tree.order, 0);
-  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1.5}`)).message, "order is a whole number from 0 to 999, written as order={10}; not 1.5");
-  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order="10"`)).message, "order is a whole number from 0 to 999, written as order={10}; not \"10\"");
-  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1000}`)).message, "order is a whole number from 0 to 999, written as order={10}; not 1000");
+  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1.5}`)).message, "order is a whole number from 0 to 999, written as order={10}, not 1.5.");
+  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order="10"`)).message, "order is a whole number from 0 to 999, written as order={10}, not \"10\".");
+  assert.equal(problem(page(`<Text>a</Text>`, `title="Test" order={1000}`)).message, "order is a whole number from 0 to 999, written as order={10}, not 1000.");
   for (const written of [`order={-1}`, `order`]) {
     assert.match(problem(page(`<Text>a</Text>`, `title="Test" ${written}`)).message, /order is a whole number from 0 to 999, written as order=\{10\}/, written);
   }
@@ -611,22 +622,22 @@ test("Person, Tag and DiscordLink compile to the trees the design gives, byte fo
 
 test("Person, Tag and DiscordLink: what each needs, and what to write when it is missing", () => {
   const cases: Array<[string, RegExp]> = [
-    [`<Person avatar={config.a} />`, /^<Person> needs name=a value \(text, config\.KEY, bot\.data\("name"\) or the row\)$/],
-    [`<Person name="Ada"><Text>a</Text></Person>`, /<Person> holds no components; it is a leaf/],
+    [`<Person avatar={config.a} />`, /^<Person> needs name=a value \(text, config\.KEY, bot\.data\("name"\) or the row\)\. For example, write name=/],
+    [`<Person name="Ada"><Text>a</Text></Person>`, /<Person> holds no components\. it is a leaf/],
     [`<Person name="Ada" time="now" />`, /^time needs a date from data or the row\. Write time=\{row\.at\}\.$/],
     [`<Person name="Ada" time={1700000000000} />`, /^time needs a date from data or the row\. Write time=\{row\.at\}\.$/],
     [`<Tag tone="warning" />`, /^<Tag> needs text=a value/],
-    [`<Tag text="New" tone="pink" />`, /^tone is one of "default", "muted", "success", "warning", "danger"; not "pink"$/],
-    [`<Tag text="New" tone={"loud"} />`, /^tone is one of "default", "muted", "success", "warning", "danger"; not "loud"$/],
-    [`<Tag text="New">a</Tag>`, /text belongs inside <Text>…<\/Text>; <Tag> holds components/],
-    [`<DiscordLink channel={config.c} />`, /^a DiscordLink needs a label or a name: label="Open the message", or name=\{row\.channel_name\} for a #mention$/],
-    [`<DiscordLink channel={config.c} label="Open" name="general" />`, /^a DiscordLink has a label or a name, not both; keep name for a #mention or @mention, or label for a plain link$/],
-    [`<DiscordLink channel={config.c} user={config.u} label="Open" />`, /^a DiscordLink goes to a channel or to a user, not both; write two DiscordLinks$/],
-    [`<DiscordLink message={config.m} label="Open" />`, /^a DiscordLink's message needs its channel: add channel=\{row\.channel_id\}$/],
-    [`<DiscordLink label="Open" />`, /^a DiscordLink needs channel=\{…\} \(and message=\{…\} for one message\) or user=\{…\}$/],
-    [`<DiscordLink channel={config.c} label={config.words} />`, /^a DiscordLink's label is fixed words, in quotes: label="Open the message"\. For a name from data or the row, write name=\{row\.channel_name\}\.$/],
-    [`<DiscordLink channel={config.c} name={5} />`, /^name is text, in quotes; not 5$/],
-    [`<Text quote format="relative">a</Text>`, /^quote is for someone's words\. It takes no format\. Take format out\.$/],
+    [`<Tag text="New" tone="pink" />`, /^tone is one of "default", "muted", "success", "warning", "danger", not "pink"\. Write tone="default"\.$/],
+    [`<Tag text="New" tone={"loud"} />`, /^tone is one of "default", "muted", "success", "warning", "danger", not "loud"\. Write tone="default"\.$/],
+    [`<Tag text="New">a</Tag>`, /text belongs inside <Text>…<\/Text>\. <Tag> holds components/],
+    [`<DiscordLink channel={config.c} />`, /^a DiscordLink needs a label or a name\. Write label="Open the message", or name=\{row\.channel_name\} for a #mention\.$/],
+    [`<DiscordLink channel={config.c} label="Open" name="general" />`, /^a DiscordLink has a label or a name, not both\. Keep name for a #mention or @mention, or label for a plain link\. For example, write <DiscordLink/],
+    [`<DiscordLink channel={config.c} user={config.u} label="Open" />`, /^a DiscordLink goes to a channel or to a user, not both\. Write two DiscordLinks\. For example, write <DiscordLink/],
+    [`<DiscordLink message={config.m} label="Open" />`, /^a DiscordLink's message needs its channel\. Add channel=\{row\.channel_id\}\.$/],
+    [`<DiscordLink label="Open" />`, /^a DiscordLink needs channel=\{…\} \(and message=\{…\} for one message\) or user=\{…\}\.$/],
+    [`<DiscordLink channel={config.c} label={config.words} />`, /^a DiscordLink's label is fixed words, in quotes\. Write label="Open the message"\. For a name from data or the row, write name=\{row\.channel_name\}\.$/],
+    [`<DiscordLink channel={config.c} name={5} />`, /^name is text, in quotes, not 5\. Write it in quotes, like "Name"\.$/],
+    [`<Text quote format="relative">a</Text>`, /^quote is for someone's words\. It takes no format\. Take format out\. Write <Text quote>/],
     [`<Text quote={true}>a</Text>`, /^quote takes no value\. Write <Text quote>\.$/],
     [`<Text quote="yes">a</Text>`, /^quote takes no value\. Write <Text quote>\.$/],
   ];
@@ -637,7 +648,7 @@ test("Person, Tag and DiscordLink: what each needs, and what to write when it is
 });
 
 test("a page holds ids, never a web address: href, url, to and link are refused on any part", () => {
-  const message = "a page can't hold a web address; use <DiscordLink> with ids: <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />";
+  const message = "a page can't hold a web address. Use <DiscordLink> with ids. <DiscordLink channel={row.channel_id} message={row.message_id} label=\"Open the message\" />.";
   assert.equal(problem(page(`<Text href="https://example.com">a</Text>`)).message, message);
   assert.equal(problem(page(`<DiscordLink url="https://discord.com/channels/1/2" label="Open" />`)).message, message);
   assert.equal(problem(page(`<Button action={bot.method("m")} label="Go" to="/somewhere" />`)).message, message);
@@ -651,20 +662,20 @@ test("a Table column can be a person, a tag or a link into Discord: one kind a c
     if (result.ok) throw new Error(`compiled, and it should not have: ${columns}`);
     return result.problems[0]!.message;
   };
-  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "avatar", tag: "tone" }]`), "a column is one kind: avatar, tag or channel; not two. Make a second column.");
-  assert.equal(refused(`[{ key: "name", label: "Member", tag: "tone", channel: "channel_id" }]`), "a column is one kind: avatar, tag or channel; not two. Make a second column.");
-  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "avatar", format: "user" }]`), "a column with avatar, tag or channel has no format; take format out");
-  assert.equal(refused(`[{ key: "where", label: "Where", message: "message_id" }]`), "a column's message needs its channel: { key, label, channel: \"channel_id\", message: \"message_id\" }");
-  assert.equal(refused(`[{ key: "name", label: "Member", avatar: true }]`), "a column's avatar is a field's name, in quotes, like \"avatar\"; not true");
-  assert.equal(refused(`[{ key: "status", label: "Status", tag: "" }]`), "a column's tag is a field's name, in quotes, like \"tone\"; not \"\"");
-  assert.equal(refused(`[{ key: "name", label: "Member", href: "url" }]`), "a column is { key, label, format?, align?, avatar?, tag?, channel?, message? }; not \"href\"");
-  assert.equal(refused(`["name"]`), "each column is { key, label, format?, align?, avatar?, tag?, channel?, message? }");
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "avatar", tag: "tone" }]`), "A column draws one of avatar, tag, channel or progress. Make a second column. Write { key: \"points\", label: \"Progress\", progress: \"goal\" }.");
+  assert.equal(refused(`[{ key: "name", label: "Member", tag: "tone", channel: "channel_id" }]`), "A column draws one of avatar, tag, channel or progress. Make a second column. Write { key: \"points\", label: \"Progress\", progress: \"goal\" }.");
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: "avatar", format: "user" }]`), "a column with avatar, tag, channel or progress has no format. Take format out. Write { key: \"points\", label: \"Progress\", progress: \"goal\" }.");
+  assert.equal(refused(`[{ key: "where", label: "Where", message: "message_id" }]`), "a column's message needs its channel. Write { key: \"name\", label: \"Message\", channel: \"channel_id\", message: \"message_id\" }.");
+  assert.equal(refused(`[{ key: "name", label: "Member", avatar: true }]`), "a column's avatar is a field's name, in quotes, like \"avatar\", not true.");
+  assert.equal(refused(`[{ key: "status", label: "Status", tag: "" }]`), "a column's tag is a field's name, in quotes, like \"tone\", not \"\".");
+  assert.equal(refused(`[{ key: "name", label: "Member", href: "url" }]`), "a column is { key, label, format?, align?, avatar?, tag?, channel?, message?, progress? }, not \"href\". Write columns={[{ key: \"points\", label: \"Points\" }]}.");
+  assert.equal(refused(`["name"]`), "each column is { key, label, format?, align?, avatar?, tag?, channel?, message?, progress? }. Write columns={[{ key: \"points\", label: \"Points\" }]}.");
   // The new keys name fields of the row, so a declared output checks them as it checks `key`.
   const context: PageContext = { data: { cases: { output: { type: "array", items: { type: "object", properties: { name: {}, avatar: {}, status: {}, tone: {} } } } } } };
   const good = table(`[{ key: "name", label: "Member", avatar: "avatar" }, { key: "status", label: "Status", tag: "tone", align: "end" }]`, context);
   assert.equal(good.ok && good.tree.kit, 2);
   assert.equal(refused(`[{ key: "name", label: "Member", avatar: "picture" }]`, context),
-    "\"picture\" isn't a field of bot.data(\"cases\") (fields: name, avatar, status, tone); add it to the data's output or use one of those");
+    "\"picture\" isn't a field of bot.data(\"cases\") (fields name, avatar, status, tone). Add it to the data's output or use one of those. For example, return a name field and show <Text>{bot.data(\"people\")[0].name}</Text>.");
   // Columns that use none of the new keys are the tree they were.
   const old = table(`[{ key: "name", label: "Member" }, { key: "status", label: "Status", format: "number", align: "end" }]`, context);
   assert.equal(old.ok && "kit" in old.tree, false);
@@ -708,32 +719,32 @@ test("a Button's children are its window: fields, a Person, lines of Text and on
 });
 
 test("a Button's window: what it may hold, and what to write when it may not", () => {
-  const needsConfirm = `a Button with parts inside needs confirm: add confirm="…", one sentence that says what happens`;
+  const needsConfirm = `a Button with parts inside needs confirm. Add confirm="…", one sentence that says what happens.`;
   const cases: Array<[string, string]> = [
-    [button(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]} />`), "a Button's window holds Field, Person and Text; put <Table> on the page or in a Window"],
-    [button(`<Section><Text>a</Text></Section>`), "a Button's window holds Field, Person and Text; put <Section> on the page or in a Window"],
-    [button(`<Button action={bot.method("m")} label="Again" />`), "a Button's window holds Field, Person and Text; put <Button> on the page or in a Window"],
-    [button(`<Tag text="New" />`), "a Button's window holds Field, Person and Text; put <Tag> on the page or in a Window"],
+    [button(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]} />`), "a Button's window holds Field, Person and Text. put <Table> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Section><Text>a</Text></Section>`), "a Button's window holds Field, Person and Text. put <Section> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Button action={bot.method("m")} label="Again" />`), "a Button's window holds Field, Person and Text. put <Button> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
+    [button(`<Tag text="New" />`), "a Button's window holds Field, Person and Text. put <Tag> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [page(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]}>{(row) => (
       <Button action={bot.method("m")} label="Go" confirm="Sure?"><List of={bot.data("more")}>{(item) => <Text>{item.a}</Text>}</List></Button>)}</Table>`),
-      "a Button's window holds Field, Person and Text; put <List> on the page or in a Window"],
+      "a Button's window holds Field, Person and Text. put <List> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [button(textField("a"), ``), needsConfirm],
     [button(textField("a"), `confirm=""`), needsConfirm],
     [button(`<Text title>Sure?</Text>`, `tone="danger"`), needsConfirm],
-    [button(["a", "b", "c", "d", "e", "f"].map(name => textField(name)).join("")), "a Button's window has 5 fields at most; not 6. Ask for less, or use a Form on the page."],
-    [button(`<Text>a</Text>`.repeat(9)), "a Button's window holds 8 parts at most; not 9. Put the rest on the page or in a Window."],
+    [button(["a", "b", "c", "d", "e", "f"].map(name => textField(name)).join("")), "a Button's window has 5 fields at most, not 6. Ask for less, or use a Form on the page. For example, use <Form action={bot.method(\"save\")}> for the fields."],
+    [button(`<Text>a</Text>`.repeat(9)), "a Button's window holds 8 parts at most, not 9. Put the rest on the page or in a Window. For example, move <Text>Details</Text> to a Section on the page."],
     [button(textField("id"), `confirm="Sure?" args={{ id: config.a }}`),
-      `the field "id" has the name of one of the Button's args, and args win: the field would never be sent. Give the field another name.`],
-    [button(textField("a") + textField("a")), `two fields in one window are named "a"; give each its own name`],
-    [button(`<Text title>One</Text><Text title>Two</Text>`), "a Button's window has one title; make the second a plain <Text>"],
-    [button(`<Text title tone="danger">Ban?</Text>`), "a title Text takes no tone: the window styles its title. Take tone out."],
-    [button(`<Text title size="lg">Ban?</Text>`), "a title Text takes no size: the window styles its title. Take size out."],
-    [button(`<Text title format="relative">{config.at}</Text>`), "a title Text takes no format: the window styles its title. Take format out."],
-    [button(`<Text quote title>Ban?</Text>`), "a title Text takes no quote: the window styles its title. Take quote out."],
-    [button(`<Text title />`), "a title Text needs its words: <Text title>Ban {row.name}?</Text>"],
+      `the field "id" has the name of one of the Button's args, and args win. The field would never be sent. Give the field another name. For example, write name="reason" on the Field.`],
+    [button(textField("a") + textField("a")), "two fields in one window are named \"a\". Give each its own name. For example, use name=\"reason\" and name=\"note\"."],
+    [button(`<Text title>One</Text><Text title>Two</Text>`), "a Button's window has one title. Make the second a plain <Text>."],
+    [button(`<Text title tone="danger">Ban?</Text>`), "a title Text takes no tone. The window styles its title. Take tone out. Write <Text title>Details</Text>."],
+    [button(`<Text title size="lg">Ban?</Text>`), "a title Text takes no size. The window styles its title. Take size out. Write <Text title>Details</Text>."],
+    [button(`<Text title format="relative">{config.at}</Text>`), "a title Text takes no format. The window styles its title. Take format out. Write <Text title>Details</Text>."],
+    [button(`<Text quote title>Ban?</Text>`), "a title Text takes no quote. The window styles its title. Take quote out. Write <Text title>Details</Text>."],
+    [button(`<Text title />`), "a title Text needs its words. <Text title>Ban {row.name}?</Text>."],
     [button(`<Text title={true}>Ban?</Text>`), "title takes no value. Write <Text title>."],
-    [button(`Ban them?`), "text belongs inside <Text>…</Text>; <Button> holds components"],
-    [button(`{config.line}`), "a value belongs inside <Text>…</Text>; <Button> holds components"],
+    [button(`Ban them?`), "text belongs inside <Text>…</Text>. <Button> holds components."],
+    [button(`{config.line}`), "a value belongs inside <Text>…</Text>. <Button> holds components."],
     // The title is a window's: on the page a heading is a Section's.
     [page(`<Text title>Members</Text>`), TITLE_PLACE],
     [page(`<Section><Text title>Members</Text></Section>`), TITLE_PLACE],
@@ -750,7 +761,7 @@ test("a Button's window: what it may hold, and what to write when it may not", (
 test("max on a text Field is the most characters: a whole number from 1 to 4,000", () => {
   const form = (field: string) => page(`<Form action={bot.method("m")}>${field}</Form>`);
   for (const max of [0, 4001, 1.5, -3]) {
-    const expected = `max on a text Field is the most characters: a whole number from 1 to 4,000; not ${max}`;
+    const expected = `max on a text Field is the most characters. A whole number from 1 to 4,000, not ${max}. Write max={500}.`;
     assert.equal(problem(button(textField("a", `max={${max}} `))).message, expected);
     assert.equal(problem(form(textField("a", `max={${max}} `))).message, expected);
   }
@@ -775,19 +786,19 @@ test("when on a Field: only in a Button's window, read from the row or config, n
   assert.deepEqual(fields[1]!.p!.when, { config: "keepNotes" });
   const cases: Array<[string, string]> = [
     [inList(`<Field name="a" label="A" type="text" when={bot.data("rules").strikes} />`),
-      "a Field's when reads the row or config, not bot.data: the window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}."],
-    [inList(`<Field name="a" label="A" type="text" when={row.on} required />`), "a Field that can be hidden can't be required; check it in the method"],
-    [inList(`<Field name="a" label="A" type="text" required={true} when={row.on} />`), "a Field that can be hidden can't be required; check it in the method"],
-    [inList(`<Field name="a" label="A" type="text" when="yes" />`), "when needs a value from data, config or the row: when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out."],
+      "a Field's when reads the row or config, not bot.data. The window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}."],
+    [inList(`<Field name="a" label="A" type="text" when={row.on} required />`), "a Field that can be hidden can't be required. check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
+    [inList(`<Field name="a" label="A" type="text" required={true} when={row.on} />`), "a Field that can be hidden can't be required. check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
+    [inList(`<Field name="a" label="A" type="text" when="yes" />`), "when needs a value from data, config or the row. Write when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out."],
     [page(`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`),
-      "when on a Field works only inside a Button's window; a Form shows every Field. Take when out, or put the Field in a Button."],
+      "when on a Field works only inside a Button's window. A Form shows every Field. Take when out, or put the Field in a Button. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" /> in the Form."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
 });
 
 test("a red Button with no confirm compiles, with a warning that says what to add", () => {
   const warned = compiled(page(`<Button action={bot.method("m")} label="Wipe" tone="danger" />`));
-  assert.deepEqual(warned.warnings.map(warning => warning.message), [`A red button asks first: add confirm="…", one sentence that says what happens.`]);
+  assert.deepEqual(warned.warnings.map(warning => warning.message), [`A red button asks first. Add confirm="…", one sentence that says what happens.`]);
   assert.deepEqual([warned.warnings[0]!.path, warned.warnings[0]!.line], ["ui/index.tsx", 5]);
   assert.equal("kit" in warned.tree, false);
   assert.deepEqual(compiled(page(`<Button action={bot.method("m")} label="Wipe" tone="danger" confirm="Every score is cleared." />`)).warnings, []);
@@ -823,16 +834,16 @@ test("a Section with a tone is the info box: danger or warning, around Text, Dis
   assert.equal("kit" in plain, false);
   assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Section","p":{"title":{"lit":"Possible raid"}},"c":[{"t":"Text","p":{},"c":[{"lit":"a"}]}]}`);
 
-  const tone = `A Section's tone is "danger" or "warning".`;
-  const holds = (part: string) => `A Section with a tone holds Text, DiscordLink and Button. Put <${part}> after the Section.`;
+  const tone = `A Section's tone is "danger" or "warning". Write <Section tone="warning"><Text>Check this.</Text></Section>.`;
+  const holds = (part: string) => `A Section with a tone holds Text, DiscordLink and Button. Put <${part}> after the Section. For example, write <Section tone="warning"><Text>Check this.</Text></Section>.`;
   const cases: Array<[string, string]> = [
     [page(`<Section tone="info"><Text>a</Text></Section>`), tone],
     [page(`<Section tone="success"><Text>a</Text></Section>`), tone],
     [page(`<Section tone={config.tone}><Text>a</Text></Section>`), tone],
     [page(`<Section tone={bot.data("overview").tone}><Text>a</Text></Section>`), tone],
     [page(`<Section tone><Text>a</Text></Section>`), tone],
-    [page(`<Section tone="danger" columns={2}><Text>a</Text></Section>`), "A Section with a tone has no columns. Take columns out."],
-    [page(`<Section columns={1} tone="warning"><Text>a</Text></Section>`), "A Section with a tone has no columns. Take columns out."],
+    [page(`<Section tone="danger" columns={2}><Text>a</Text></Section>`), "A Section with a tone has no columns. Take columns out. Write <Section tone=\"warning\"><Text>Check this.</Text></Section>."],
+    [page(`<Section columns={1} tone="warning"><Text>a</Text></Section>`), "A Section with a tone has no columns. Take columns out. Write <Section tone=\"warning\"><Text>Check this.</Text></Section>."],
     [page(`<Section tone="warning"><Text>a</Text><Stat label="A" value={config.a} /></Section>`), holds("Stat")],
     [page(`<Section tone="warning"><Section><Text>a</Text></Section></Section>`), holds("Section")],
     [page(`<Section tone="danger"><Tag text="New" /></Section>`), holds("Tag")],
@@ -841,9 +852,9 @@ test("a Section with a tone is the info box: danger or warning, around Text, Dis
     // A fact is a Section, so it has no place in the box either.
     [page(`<Section tone="danger"><Section title="Joined" fact><Text>a</Text></Section></Section>`), holds("Section")],
     [page(`<List of={bot.data("rows")}>{(row) => <Section tone="danger"><Text>{row.a}</Text></Section>}</List>`),
-      "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text."],
+      "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text. Write <Text tone=\"warning\">Check this.</Text>."],
     [page(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]}>{(row) => <Section tone="warning"><Text>{row.a}</Text></Section>}</Table>`),
-      "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text."],
+      "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text. Write <Text tone=\"warning\">Check this.</Text>."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
 });
@@ -879,9 +890,9 @@ test("a fact is a Section with a title over one part: a Text, Tag, DiscordLink o
   assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Section","p":{"title":{"lit":"Joined"}},"c":[{"t":"Text","p":{},"c":[{"lit":"a"}]}]}`);
 
   const noValue = `fact takes no value. Write <Section title="Joined" fact>.`;
-  const noTitle = `A fact needs a title. It is the label: <Section title="Joined" fact>.`;
-  const onePart = "A fact holds one part. For more, use a Section without fact.";
-  const kinds = "A fact holds a Text, Tag, DiscordLink or Person. A Button goes after the fact, not in it.";
+  const noTitle = `A fact needs a title. It is the label. <Section title="Joined" fact>.`;
+  const onePart = "A fact holds one part. For more, use a Section without fact. Write <Section title=\"Details\"><Text>First</Text><Text>Second</Text></Section>.";
+  const kinds = "A fact holds a Text, Tag, DiscordLink or Person. A Button goes after the fact, not in it. Write <Section title=\"Status\" fact><Tag text=\"Ready\" /></Section>.";
   const cases: Array<[string, string]> = [
     [page(`<Section title="Joined" fact={true}><Text>a</Text></Section>`), noValue],
     [page(`<Section title="Joined" fact="yes"><Text>a</Text></Section>`), noValue],
@@ -896,11 +907,11 @@ test("a fact is a Section with a title over one part: a Text, Tag, DiscordLink o
     [page(`<Section title="Joined" fact><Text>a</Text><Button action={bot.method("m")} label="Go" /></Section>`), kinds],
     [page(`<Section title="Joined" fact><Stat label="A" value={config.a} /></Section>`), kinds],
     [page(`<Section title="Joined" fact><Section title="Inner" fact><Text>a</Text></Section></Section>`), kinds],
-    [page(`<Section title="Joined" fact columns={2}><Text>a</Text></Section>`), "A fact has no columns. Put the facts in a Section with columns."],
-    [page(`<Section title="Joined" columns={1} fact><Text>a</Text></Section>`), "A fact has no columns. Put the facts in a Section with columns."],
-    [page(`<Section title="Joined" fact tone="danger"><Text>a</Text></Section>`), "A fact has no tone. Put the tone on the Text inside."],
-    [page(`<Section title="Joined" tone="warning" fact><Text>a</Text></Section>`), "A fact has no tone. Put the tone on the Text inside."],
-    [page(`<Section title="Joined" description="When they came" fact><Text>a</Text></Section>`), "A fact is a title and one part. Leave description out."],
+    [page(`<Section title="Joined" fact columns={2}><Text>a</Text></Section>`), "A fact has no columns. Put the facts in a Section with columns. Write <Section columns={2}> around the facts."],
+    [page(`<Section title="Joined" columns={1} fact><Text>a</Text></Section>`), "A fact has no columns. Put the facts in a Section with columns. Write <Section columns={2}> around the facts."],
+    [page(`<Section title="Joined" fact tone="danger"><Text>a</Text></Section>`), "A fact has no tone. Put the tone on the Text inside. Write <Text tone=\"warning\">Check this.</Text> inside the fact."],
+    [page(`<Section title="Joined" tone="warning" fact><Text>a</Text></Section>`), "A fact has no tone. Put the tone on the Text inside. Write <Text tone=\"warning\">Check this.</Text> inside the fact."],
+    [page(`<Section title="Joined" description="When they came" fact><Text>a</Text></Section>`), "A fact is a title and one part. Leave description out. Write <Section title=\"Joined\" fact><Text>Today</Text></Section>."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
 });
@@ -973,16 +984,16 @@ test("what a list's controls refuse, each with what to write", () => {
   const two = `[{ label: "All", value: "all" }, { label: "Mine", value: "mine" }]`;
   const filter = (name: string, choices = two) => `{ name: ${JSON.stringify(name)}, label: "Kind", choices: ${choices} }`;
   const many = (count: number) => `[${Array.from({ length: count }, (_, index) => `{ label: "Choice ${index}", value: ${index} }`).join(", ")}]`;
-  const filtersList = `filters is a list like [{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]`;
-  const filtersFixed = `${filtersList}, written out on the page. It can't come from data, config or the row.`;
-  const searchWords = `search is fixed words, in quotes: search="Search by name". They are the box's grey hint.`;
-  const searchEmpty = `search needs its words: the box's grey hint, like search="Search by name". For no search box, leave search out.`;
-  const plainName = (written: string) => `a filter's name is a plain name, like "kind": letters, digits and _ (up to 32, starting with a letter); not ${written}`;
-  const notRows = (part: string) => `a paged ${part} reads .rows; return { rows, total } from the data handler, and end of with .rows, like of={bot.data("cases").rows}`;
-  const sentName = (name: string) => `a filter can't be named "${name}": the page sends q, page and limit itself. Give it another name, like "kind".`;
-  const kept = (part: string, sent: string) => `q, page and limit are names the page keeps for a ${part} with paged, search or filters. Take ${sent} out of bot.data's args, or give it another name.`;
-  const elsewhere = (prop: string, part: string) => `${prop} is for a Table or a List: <${part}> takes no ${prop}. Put it on the Table or List that shows the rows.`;
-  const tooFew = (count: number) => `a filter has 2 to 25 choices; "kind" has ${count}. Write at least two, like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }], or take the filter out.`;
+  const filtersList = `filters is a list like [{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }].`;
+  const filtersFixed = `${filtersList} Write it out on the page. It can't come from data, config or the row.`;
+  const searchWords = `search is fixed words, in quotes. Write search="Search by name". They are the box's grey hint.`;
+  const searchEmpty = `search needs its words. They are the box's grey hint, like search="Search by name". For no search box, leave search out.`;
+  const plainName = (written: string) => `a filter's name is a plain name, like "kind". Use letters, digits and _ (up to 32, starting with a letter), not ${written}.`;
+  const notRows = (part: string) => `a paged ${part} reads .rows. Return { rows, total } from the data handler, and end of with .rows, like of={bot.data("cases").rows}.`;
+  const sentName = (name: string) => `a filter can't be named "${name}". The page sends q, page and limit itself. Give it another name, like "kind".`;
+  const kept = (part: string, sent: string) => `q, page and limit are names the page keeps for a ${part} with paged, search or filters. Take ${sent} out of bot.data's args, or give it another name. For example, write bot.data("rows", { view: "all" }).`;
+  const elsewhere = (prop: string, part: string) => `${prop} is for a Table or a List. <${part}> takes no ${prop}. Put it on the Table or List that shows the rows. For example, write <List of={bot.data("rows")} search="Search">{(row) => <Text>{row.name}</Text>}</List>.`;
+  const tooFew = (count: number) => `a filter has 2 to 25 choices. "kind" has ${count}. Write at least two, like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }], or take the filter out.`;
   const cases: Array<[string, string]> = [
     // paged is a flag, and a paged list reads `.rows` of what the handler returns.
     [table(`paged={true}`), "paged takes no value. Write <Table paged>."],
@@ -996,38 +1007,38 @@ test("what a list's controls refuse, each with what to write", () => {
     [table(`filters={[${filter("q")}]}`), sentName("q")],
     [table(`filters={[${filter("page")}]}`), sentName("page")],
     [list(`filters={[${filter("limit")}]}`), sentName("limit")],
-    [table(`filters={[${filter("kind")}, ${filter("kind")}]}`), `two filters are named "kind"; give each its own name`],
+    [table(`filters={[${filter("kind")}, ${filter("kind")}]}`), `two filters are named "kind". Give each its own name. For example, name one "kind" and the other "status".`],
     [table(`filters={[${filter("my kind")}]}`), plainName(`"my kind"`)],
     [table(`filters={[${filter("1st")}]}`), plainName(`"1st"`)],
     [table(`filters={[${filter("_kind")}]}`), plainName(`"_kind"`)],
     [table(`filters={[${filter("")}]}`), plainName(`""`)],
     [table(`filters={[${filter("a".repeat(33))}]}`), plainName(`"${"a".repeat(33)}"`)],
     [table(`filters={[{ name: 5, label: "Kind", choices: ${two} }]}`), plainName("5")],
-    [table(`filters={[{ label: "Kind", choices: ${two} }]}`), `each filter needs a name, like name: "kind". The data handler gets the pick under it.`],
+    [table(`filters={[{ label: "Kind", choices: ${two} }]}`), `each filter needs a name, like { name: "kind" }. The data handler gets the pick under it.`],
     [table(`filters={[${filter("constructor")}]}`), `a filter can't be named "constructor". Give it another name, like "kind".`],
     [table(`filters={[${filter("view")}]}`, `bot.data("cases", { view: "all" }).rows`),
-      `the filter "view" is also written in bot.data's args, and the filter's pick is what the page sends. Take view out of the args, or give the filter another name.`],
+      `the filter "view" is also written in bot.data's args, and the filter's pick is what the page sends. Take view out of the args, or give the filter another name. For example, keep the choice in filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}.`],
     [list(`filters={[${filter("kind")}, ${filter("view")}]}`, `bot.data("cases", { view: config.view })`),
-      `the filter "view" is also written in bot.data's args, and the filter's pick is what the page sends. Take view out of the args, or give the filter another name.`],
+      `the filter "view" is also written in bot.data's args, and the filter's pick is what the page sends. Take view out of the args, or give the filter another name. For example, keep the choice in filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}.`],
     // One to four filters, each with 2 to 25 choices, written out on the page.
-    [table(`filters={[${["a", "b", "c", "d", "e"].map(name => filter(name)).join(", ")}]}`), "a list has 4 filters at most; not 5. Take one out, or make two of them one filter."],
+    [table(`filters={[${["a", "b", "c", "d", "e"].map(name => filter(name)).join(", ")}]}`), "a list has 4 filters at most, not 5. Take one out, or make two of them one filter. For example, keep a filter named \"kind\"."],
     [table(`filters={[]}`), filtersList],
     [table(`filters`), filtersList],
     [table(`filters="kind"`), filtersList],
-    [table(`filters={["kind"]}`), "each filter is { name, label, choices }"],
+    [table(`filters={["kind"]}`), "each filter is { name, label, choices }. Write { name: \"kind\", label: \"Kind\", choices: [{ label: \"All\", value: \"all\" }, { label: \"Mine\", value: \"mine\" }] }."],
     [table(`filters={bot.data("kinds")}`), filtersFixed],
     [table(`filters={config.filters}`), filtersFixed],
     [table(`filters={[${filter("kind", `[{ label: "All", value: "all" }]`)}]}`), tooFew(1)],
     [table(`filters={[${filter("kind", "[]")}]}`), tooFew(0)],
-    [table(`filters={[${filter("kind", many(26))}]}`), `a filter has 2 to 25 choices; "kind" has 26. Keep the main ones, and let search find the rest.`],
-    [table(`filters={[{ name: "kind", label: "Kind" }]}`), `a filter's choices is a list like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }]`],
-    [table(`filters={[${filter("kind", `[{ label: "All", value: "all", tone: "muted" }, { label: "Mine", value: "mine" }]`)}]}`), `a choice is { label, value }; not "tone"`],
-    [table(`filters={[${filter("kind", `[{ label: "All", value: true }, { label: "Mine", value: "mine" }]`)}]}`), "a choice's value is text or a number"],
-    [table(`filters={[{ name: "kind", label: "Kind", choices: ${two}, value: "all" }]}`), `a filter is { name, label, choices }; not "value"`],
-    [table(`filters={[{ name: "kind", choices: ${two} }]}`), `a filter's label is text, in quotes, like "Kind"`],
-    [table(`filters={[{ name: "kind", label: "", choices: ${two} }]}`), `a filter's label is text, in quotes, like "Kind"`],
+    [table(`filters={[${filter("kind", many(26))}]}`), `a filter has 2 to 25 choices. "kind" has 26. Keep the main ones, and let search find the rest. For example, keep "all" and "mine".`],
+    [table(`filters={[{ name: "kind", label: "Kind" }]}`), `a filter's choices is a list like [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }].`],
+    [table(`filters={[${filter("kind", `[{ label: "All", value: "all", tone: "muted" }, { label: "Mine", value: "mine" }]`)}]}`), `a choice is { label, value }, not "tone". Write { label: "First", value: "first" }.`],
+    [table(`filters={[${filter("kind", `[{ label: "All", value: true }, { label: "Mine", value: "mine" }]`)}]}`), "a choice's value is text or a number. Write { label: \"First\", value: \"first\" }."],
+    [table(`filters={[{ name: "kind", label: "Kind", choices: ${two}, value: "all" }]}`), `a filter is { name, label, choices }, not "value". Write { name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }.`],
+    [table(`filters={[{ name: "kind", choices: ${two} }]}`), `a filter's label is text, in quotes, like "Kind".`],
+    [table(`filters={[{ name: "kind", label: "", choices: ${two} }]}`), `a filter's label is text, in quotes, like "Kind".`],
     // search is the box's grey hint: fixed words, 1 to 60 characters.
-    [table(`search="${"a".repeat(61)}"`), `search is the box's grey hint, 1 to 60 characters; this is 61. Write a short one, like search="Search by name".`],
+    [table(`search="${"a".repeat(61)}"`), `search is the box's grey hint, 1 to 60 characters. This is 61. Write a short one, like search="Search by name".`],
     [table(`search=""`), searchEmpty],
     [table(`search="   "`), searchEmpty],
     [table(`search`), searchWords],
@@ -1073,25 +1084,25 @@ test("a list's controls warn about missing input names and output shapes, and re
   assert.equal(rejected.ok, false);
   const unlisted = rejected.warnings;
   assert.deepEqual(unlisted.map(warning => warning.message),
-    [`bot.data("cases")'s input doesn't list q, what, page, limit, which this Table sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
+    [`bot.data("cases")'s input doesn't list q, what, page, limit, which this Table sends. The call would be refused. Add them to the input's properties in ui.data, and leave them out of required. For example, add { q: { type: "string" } } to properties.`]);
   assert.deepEqual([unlisted[0]!.path, unlisted[0]!.line], ["ui/index.tsx", 5]);
   assert.deepEqual(warnings({ data: { cases: { input: input("view", "what", "page", "limit"), output } } }),
-    [`bot.data("cases")'s input doesn't list q, which this Table sends: the call would be refused. Add it to the input's properties in ui.data, and leave it out of required.`]);
+    [`bot.data("cases")'s input doesn't list q, which this Table sends. The call would be refused. Add it to the input's properties in ui.data, and leave it out of required. For example, add { q: { type: "string" } } to properties.`]);
   assert.equal(compilePage("ui/index.tsx", source, { data: { cases: { input: { type: "object" }, output } } }).warnings.length, 1);
   // All listed, rows a list and total a number (or left out): nothing to say.
   assert.deepEqual(warnings({ data: { cases: { input: all, output } } }), []);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows, total: { type: "number" } } } } } }), []);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows } } } } }), []);
-  assert.match(problem(source, { data: { cases: { output } } }).message, /sends view.*add view \(text\)/);
+  assert.match(problem(source, { data: { cases: { output } } }).message, /sends view.*Add view \(text\)/);
   assert.deepEqual(warnings({}), []);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows: { type: "object", properties: {} }, total: { type: "integer" } } } } } }),
-    [`a paged Table reads rows as a list: make rows { type: "array", items: {…} } in bot.data("cases")'s output`]);
+    ["a paged Table reads rows as a list. Make rows { type: \"array\", items: {…} } in bot.data(\"cases\")'s output."]);
   assert.deepEqual(warnings({ data: { cases: { input: all, output: { type: "object", properties: { rows, total: { type: "string" } } } } } }),
-    [`total is how many rows there are in all, a number: make total { type: "integer" } in bot.data("cases")'s output`]);
+    ["total is how many rows there are in all, a number. Make total { type: \"integer\" } in bot.data(\"cases\")'s output."]);
   // A list that is not paged sends what was typed and the filters' picks, and no page or limit.
   const notes = page(`<List of={bot.data("notes")} search="Search notes" filters={[{ name: "kind", label: "Kind", choices: [{ label: "All", value: "all" }, { label: "Mine", value: "mine" }] }]}>{(row) => <Text>{row.text}</Text>}</List>`);
   assert.deepEqual(compilePage("ui/index.tsx", notes, { data: { notes: { input: input(), output: { type: "array", items: { type: "object", properties: { text: {} } } } } } }).warnings.map(warning => warning.message),
-    [`bot.data("notes")'s input doesn't list q, kind, which this List sends: the call would be refused. Add them to the input's properties in ui.data, and leave them out of required.`]);
+    [`bot.data("notes")'s input doesn't list q, kind, which this List sends. The call would be refused. Add them to the input's properties in ui.data, and leave them out of required. For example, add { q: { type: "string" } } to properties.`]);
 });
 
 /** Every part of a tree: the page's, each row's and each Window's. */
@@ -1182,11 +1193,11 @@ test("a member data fetch that takes a Window's row warns once per data name per
       profile: { access, input: { type: "object", properties: { id: { type: "string" } } }, output: { type: "string" } },
     },
   });
-  const message = (name: string) => `bot.data("${name}") is for members and takes the row's id, so any member can send any id here. Return only what every member may see about any row, or make the data guildAdmin.`;
+  const message = (name: string) => `bot.data("${name}") is for members and takes the row's id, so any member can send any id here. Return only what every member may see about any row, or make the data guildAdmin. For example, declare { access: "guildAdmin" } on that data.`;
   const inside = `<Text>{row.name}</Text>\n<Text>{bot.data("ticket", { id: row.id })}</Text>`;
   const source = windowed(inside);
   assert.deepEqual(compiled(source, context("member")).warnings, [
-    { path: "ui/index.tsx", line: 7, column: 8, message: message("ticket") },
+    { path: "ui/index.tsx", line: 7, column: 8, code: "member_row_data", part: "Text", message: message("ticket") },
   ]);
   for (const access of ["guildAdmin", "owner", undefined] as const) {
     assert.deepEqual(compiled(source, context(access)).warnings, [], access);
@@ -1244,16 +1255,16 @@ test("the moderation page compiles as the design wrote it: 159 parts, 8 fetches,
 test("bot.data's args take a Window's own row, and no other row", () => {
   const outside = page(`<List of={bot.data("rows")}>{(row) => <Stat label="a" value={bot.data("week", { id: row.id }).total} />}</List>`);
   assert.equal(problem(outside).message,
-    `bot.data's args can't use the row: a page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template. For more about one row, open a Window from the list (opens="id"): inside a Window, bot.data's args can use the Window's row.`);
+    `bot.data's args can't use the row. A page fetches its data once when it loads, so fetch everything one handler needs, and put the row's fields inside the List's or Table's template. For more about one row, open a Window from the list (opens="id"). Inside a Window, bot.data's args can use the Window's row.`);
   // A list inside a Window has its own row, and a fetch can't take that one.
   const cases = `bot.data("cases", { member: row.user_id })`;
   const inner = windowed(`<List of={${cases}}>{(row) => <Stat label="a" value={bot.data("case", { id: row.id }).total} />}</List>`);
   assert.equal(problem(inner).message,
-    "bot.data's args can't use this row: inside a Window only the Window's own row can go in bot.data's args, and this is a List's or Table's row. Return what each row needs in the list's rows.");
+    "bot.data's args can't use this row. Inside a Window only the Window's own row can go in bot.data's args, and this is a List's or Table's row. Return what each row needs in the list's rows. For example, return a name field and show <Text>{row.name}</Text>.");
   const table = windowed(`<Table of={${cases}} columns={[{ key: "what", label: "What" }]}>{(row) => <Stat label="a" value={bot.data("case", { id: row.id }).total} />}</Table>`);
   assert.match(problem(table).message, /bot\.data's args can't use this row/);
   // And from in there the Window's row is out of reach, under another name too: a row's value says no "which row".
-  const reach = "row is the Window's row, and inside a List's or Table's template a page can read only that list's own row. Return what each row needs in the list's rows.";
+  const reach = "row is the Window's row, and inside a List's or Table's template a page can read only that list's own row. Return what each row needs in the list's rows. For example, return a name field and show <Text>{row.name}</Text>.";
   assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Text>{row.name}</Text>}</List>`)).message, reach);
   assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Text>{row}</Text>}</List>`)).message, reach);
   assert.equal(problem(windowed(`<List of={${cases}}>{(item) => <Stat label="a" value={bot.data("case", { id: row.user_id }).total} />}</List>`)).message, reach);
@@ -1266,17 +1277,17 @@ test("opens names a Window on the page, on a Table or a List", () => {
   const cases: Array<[string, string]> = [
     [page(PEOPLE), `opens="member" names no Window: this page has none. Write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`],
     [windowed(`<Text>{row.name}</Text>`, PEOPLE, `id="person" title="Person"`),
-      `opens="member" names no Window on this page (have: person). Use one of those, or write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page.`],
+      `opens="member" names no Window on this page (have person). Use one of those, or write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page.`],
     [page(`<Table of={bot.data("people")} opens="member" columns={[{ key: "name", label: "Name" }]} />`),
       `opens="member" names no Window: this page has none. Write <Window id="member" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`],
-    [page(`<Section opens="member"><Text>a</Text></Section>`), "opens is for a Table or a List: <Section> takes no opens. Put it on the Table or List whose rows open the Window."],
-    [page(`<Button action={bot.method("m")} label="Go" opens="member" />`), "opens is for a Table or a List: <Button> takes no opens. Put it on the Table or List whose rows open the Window."],
+    [page(`<Section opens="member"><Text>a</Text></Section>`), "opens is for a Table or a List. <Section> takes no opens. Put it on the Table or List whose rows open the Window. For example, write opens=\"member\" on the list."],
+    [page(`<Button action={bot.method("m")} label="Go" opens="member" />`), "opens is for a Table or a List. <Button> takes no opens. Put it on the Table or List whose rows open the Window. For example, write opens=\"member\" on the list."],
     [page(`<List of={bot.data("people")} opens={config.window}>{(row) => <Text>{row.name}</Text>}</List>`),
-      `opens is a Window's id, in quotes: opens="member". It can't come from data, config or the row: every row of the list opens the same Window.`],
-    [page(`<List of={bot.data("people")} opens="2nd one">{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member"; not "2nd one"`],
-    [page(`<List of={bot.data("people")} opens>{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member"; not true`],
+      `opens is a Window's id, in quotes. Write opens="member". It can't come from data, config or the row. Every row of the list opens the same Window.`],
+    [page(`<List of={bot.data("people")} opens="2nd one">{(row) => <Text>{row.name}</Text>}</List>`), "opens is a Window's id, in quotes, like opens=\"member\", not \"2nd one\"."],
+    [page(`<List of={bot.data("people")} opens>{(row) => <Text>{row.name}</Text>}</List>`), `opens is a Window's id, in quotes, like opens="member", not true.`],
     [windowed(`<List of={bot.data("cases", { member: row.user_id })} opens="member">{(row) => <Text>{row.what}</Text>}</List>`),
-      "a Table or List inside a Window can't open a Window: one window at a time. Take opens out, and show what the row needs in the row."],
+      "a Table or List inside a Window can't open a Window. one window at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
   // The problem is at the opens that names it.
@@ -1296,35 +1307,35 @@ test("a Window goes right inside the Page, with an id, a title and one template"
     [button(`<Window id="member" title="Member">${content}</Window>`), place("Button")],
     [page(`<List of={bot.data("people")}>{(row) => <Window id="member" title="Member">${content}</Window>}</List>`), place("List")],
     [windowed(`<Window id="other" title="Other">${content}</Window>`),
-      `a Window can't be inside a Window: one window at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
-    [page(`<Window title="Member">${content}</Window>`), `<Window> needs an id: <Window id="member" title="Member">. A Table or List opens it with opens="member".`],
-    [page(`<Window id="member">${content}</Window>`), `<Window> needs a title, in quotes: <Window id="member" title="Member">. It is the window's name.`],
+      `a Window can't be inside a Window. one window at a time. Write each Window right inside <Page>, and open it with opens="id" on a Table or List.`],
+    [page(`<Window title="Member">${content}</Window>`), `<Window> needs an id. <Window id="member" title="Member">. A Table or List opens it with opens="member".`],
+    [page(`<Window id="member">${content}</Window>`), `<Window> needs a title, in quotes. <Window id="member" title="Member">. It is the window's name.`],
     [page(`<Window id="2 people" title="Member">${content}</Window>`),
-      `a Window's id is a plain name, like "member": letters, digits, _ and - (up to 32, starting with a letter); not "2 people"`],
+      "a Window's id is a plain name, like \"member\". Use letters, digits, _ and - (up to 32, starting with a letter), not \"2 people\"."],
     [page(`<Window id="${"a".repeat(33)}" title="Member">${content}</Window>`),
-      `a Window's id is a plain name, like "member": letters, digits, _ and - (up to 32, starting with a letter); not "${"a".repeat(33)}"`],
+      `a Window's id is a plain name, like "member". Use letters, digits, _ and - (up to 32, starting with a letter), not "${"a".repeat(33)}".`],
     [page(`<Window id="constructor" title="Member">${content}</Window>`), `a Window can't have the id "constructor". Give it another, like "member".`],
-    [page(`<Window id={config.id} title="Member">${content}</Window>`), `a Window's id is fixed words, in quotes: id="member". A Table or List opens it with opens="member".`],
+    [page(`<Window id={config.id} title="Member">${content}</Window>`), `a Window's id is fixed words, in quotes. Write id="member". A Table or List opens it with opens="member".`],
     [page(`<Window id="member" title={row.name}>${content}</Window>`),
-      `a Window's title is fixed words, in quotes: title="Member". For a title from the row, write <Text title>{row.name}</Text> first in the Window.`],
-    [page(`<Window id="member" title=" ">${content}</Window>`), `a Window's title is its name, in quotes, like title="Member"; not " "`],
-    [page(`<Window id="member" title="Member">${content}</Window>\n<Window id="member" title="Again">${content}</Window>`), `two Windows have the id "member"; give each its own`],
+      `a Window's title is fixed words, in quotes. Write title="Member". For a title from the row, write <Text title>{row.name}</Text> first in the Window.`],
+    [page(`<Window id="member" title=" ">${content}</Window>`), `a Window's title is its name, in quotes, like title="Member", not " ".`],
+    [page(`<Window id="member" title="Member">${content}</Window>\n<Window id="member" title="Again">${content}</Window>`), `two Windows have the id "member". Give each its own. For example, use id="member" and id="case".`],
     [page(`<Window id="member" title="Member"><Section><Text>a</Text></Section></Window>`),
-      `a Window's content is one template: <Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.`],
-    [page(`<Window id="member" title="Member" />`), "<Window> needs its content: {(row) => <Section>…</Section>} as its child. row is the row that was pressed."],
-    [page(`<Window id="member" title="Member">${content}${content}</Window>`), "<Window> has one (row) => <…> template"],
-    [page(`<Window id="member" title="Member" when={config.on}>${content}</Window>`), "a Window takes no when: it shows when a row is pressed. Put when on the parts inside."],
-    [page(`<Window id="member" title="Member" size="lg">${content}</Window>`), `<Window> takes id, title; not "size"`],
-    [windowed(`<Tabs><Tab title="T"><Text>a</Text></Tab></Tabs>`), "a Window holds no Tabs: it is one row's record, read top to bottom. Use Sections with titles inside the Window."],
+      `a Window's content is one template. <Window id="member" title="Member">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.`],
+    [page(`<Window id="member" title="Member" />`), "<Window> needs its content. {(row) => <Section>…</Section>} as its child. row is the row that was pressed."],
+    [page(`<Window id="member" title="Member">${content}${content}</Window>`), "<Window> has one (row) => <…> template. Write one template, like {(row) => <Section><Text>{row.name}</Text></Section>}."],
+    [page(`<Window id="member" title="Member" when={config.on}>${content}</Window>`), "a Window takes no when. It shows when a row is pressed. Put when on the parts inside, like <Text when={row.visible}>{row.name}</Text>."],
+    [page(`<Window id="member" title="Member" size="lg">${content}</Window>`), "<Window> takes id, title, not \"size\". Leave that prop out. For example, write <Text>Hello</Text> for plain words."],
+    [windowed(`<Tabs><Tab title="T"><Text>a</Text></Tab></Tabs>`), "a Window holds no Tabs. it is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>."],
     [windowed(`<Section title="More"><Tabs><Tab title="T"><Text>a</Text></Tab></Tabs></Section>`),
-      "a Window holds no Tabs: it is one row's record, read top to bottom. Use Sections with titles inside the Window."],
-    [windowed(`<Settings />`), "Settings goes on the page, not in a Window: a Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page."],
+      "a Window holds no Tabs. it is one row's record, read top to bottom. Use Sections with titles inside the Window. Write <Section title=\"Details\"><Text>{row.name}</Text></Section>."],
+    [windowed(`<Settings />`), "Settings goes on the page, not in a Window. a Window is about one row, and settings are the whole bot's. Put <Settings /> in a Section on the page."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
   // Eight Windows on a page, and no more.
   const windows = (count: number) => page(Array.from({ length: count }, (_, index) => `<Window id="w${index}" title="W">${content}</Window>`).join("\n"));
   assert.equal(compiled(windows(PAGE_LIMITS.windows)).tree.kit, 2);
-  assert.equal(problem(windows(PAGE_LIMITS.windows + 1)).message, "a page has 8 Windows at most. Put some of the lists and their Windows on another page (ui/<id>.tsx).");
+  assert.equal(problem(windows(PAGE_LIMITS.windows + 1)).message, "a page has 8 Windows at most. Put some of the lists and their Windows on another page (ui/<id>.tsx). For example, move a list and its Window to ui/details.tsx.");
   // An id takes letters, digits, _ and -.
   compiled(page(`<Window id="case-2_b" title="Case">${content}</Window>`));
 });
@@ -1347,23 +1358,23 @@ test("a Window reads only fields that the rows that open it have", () => {
   // The second list that opens it has no avatar: the Window would show nothing there.
   const missing = problem(source, context(all, ["name", "user_id"]));
   assert.equal(missing.message,
-    `the Window "member" reads row.avatar, and the rows of bot.data("flagged"), which opens it, have no "avatar" (fields: name, user_id). Add it to that data's rows, or fetch it in the Window with bot.data.`);
+    `the Window "member" reads row.avatar, and the rows of bot.data("flagged"), which opens it, have no "avatar" (fields name, user_id). Add it to that data's rows, or fetch it in the Window with bot.data. For example, return a name field and show <Text>{row.name}</Text>.`);
   assert.equal(missing.line, 7);
   // A field that is only a fetch's arg is read too.
   assert.equal(problem(source, context(["name", "avatar"], all)).message,
-    `the Window "member" reads row.user_id, and the rows of bot.data("people"), which opens it, have no "user_id" (fields: name, avatar). Add it to that data's rows, or fetch it in the Window with bot.data.`);
+    `the Window "member" reads row.user_id, and the rows of bot.data("people"), which opens it, have no "user_id" (fields name, avatar). Add it to that data's rows, or fetch it in the Window with bot.data. For example, return a name field and show <Text>{row.name}</Text>.`);
   // Rows the bot doesn't describe are not checked against the Window: the page compiles, and the warnings are the ones
   // every undescribed data entry gets (they name the data, never the Window).
   const undescribed = compiled(source, { data: { people: {}, flagged: { input }, person: {} } }).warnings.map(warning => warning.message);
   assert.ok(undescribed.length > 0);
-  for (const message of undescribed) assert.match(message, /give bot\.data\("(people|flagged|person)"\) an output in ui\.data/, message);
+  for (const message of undescribed) assert.match(message, /Give bot\.data\("(people|flagged|person)"\) an output in ui\.data/, message);
   assert.deepEqual(compiled(source).warnings, []);
 });
 
 test("a Window nothing opens is a warning, and its parts count toward the page's limits", () => {
   const unopened = compiled(page(`<Window id="member" title="Member">{(row) => <Text>{row.name}</Text>}</Window>`));
   assert.deepEqual(unopened.warnings.map(warning => warning.message),
-    [`nothing opens the Window "member": add opens="member" to the Table or List whose rows open it, or take the Window out`]);
+    [`nothing opens the Window "member". Add opens="member" to the Table or List whose rows open it, or take the Window out.`]);
   assert.equal(unopened.warnings[0]!.line, 5);
   // Page, List, its row's Text, Window, Section and 600 Texts.
   assert.match(problem(windowed("<Text>a</Text>".repeat(PAGE_LIMITS.nodes))).message, /the page has 605 components \(at most 600\)/);
@@ -1373,7 +1384,7 @@ test("a Window nothing opens is a warning, and its parts count toward the page's
 });
 
 test("a Window's head reads the row: its first part, and the small Texts right after", () => {
-  const HEAD = "the first part of a Window reads the row; it is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
+  const HEAD = "the first part of a Window reads the row. it is the window's head, shown the moment the window opens. Small Texts right after it are part of the head. Read row.field here (return the field in the list's rows), or move this part further down.";
   const refused = [
     `<Person name={${PERSON}.name} />`,
     `<Person name={row.name} when={${PERSON}.known} />`,
@@ -1421,7 +1432,7 @@ test("a title Text is a Window's first part, or no title", () => {
   // In the row of a list inside the Window it is no window's title.
   assert.equal(problem(windowed(`<List of={bot.data("cases", { member: row.user_id })}>{(row) => <Text title>{row.what}</Text>}</List>`)).message, TITLE_PLACE);
   // The window draws its title its own way.
-  assert.equal(problem(windowed(`<Text title size="sm">{row.name}</Text>`)).message, "a title Text takes no size: the window styles its title. Take size out.");
+  assert.equal(problem(windowed(`<Text title size="sm">{row.name}</Text>`)).message, "a title Text takes no size. The window styles its title. Take size out. Write <Text title>Details</Text>.");
   // A Button in a Window, or in a row of a list in a Window, has its own window and its own title.
   compiled(windowed(`<Text title>{row.name}</Text>
 <Button action={bot.method("ban")} args={{ user: row.user_id }} label="Ban" confirm="They are banned."><Text title>Ban {row.name}?</Text></Button>
@@ -1433,7 +1444,7 @@ test("a Window's own level is not a row: a Section with a tone and a list go the
   const cases = `bot.data("cases", { member: row.user_id })`;
   compiled(windowed(`<Section tone="danger" title="Banned"><Text>{row.why}</Text></Section>`));
   assert.equal(problem(windowed(`<List of={${cases}}>{(row) => <Section tone="danger"><Text>{row.what}</Text></Section>}</List>`)).message,
-    "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text.");
+    "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text. Write <Text tone=\"warning\">Check this.</Text>.");
   assert.match(problem(windowed(`<List of={${cases}}>{(row) => <List of={bot.data("b")}>{(inner) => <Text>{inner.x}</Text>}</List>}</List>`)).message,
     /a List can't be inside a template/);
   assert.match(problem(windowed(`<List of={${cases}}>{(row) => <Table of={bot.data("b")} columns={[{ key: "x", label: "X" }]} />}</List>`)).message,
@@ -1528,9 +1539,9 @@ test("a third Button in a Table's row is a warning", () => {
   const warnings = (source: string) => compiled(source).warnings.map(warning => warning.message);
   assert.deepEqual(warnings(table(1)), []);
   assert.deepEqual(warnings(table(2)), []);
-  assert.deepEqual(warnings(table(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
+  assert.deepEqual(warnings(table(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List. For example, put the extra Button in <Window id=\"member\" title=\"Member\">."]);
   // Said once, however many there are.
-  assert.deepEqual(warnings(table(6)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
+  assert.deepEqual(warnings(table(6)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List. For example, put the extra Button in <Window id=\"member\" title=\"Member\">."]);
   assert.equal(compiled(table(3)).warnings[0]!.line, 6);
   // A List's row is as tall as it needs to be.
   assert.deepEqual(warnings(page(`<List of={bot.data("rows")}>{(row) => (<Section>${go.repeat(7)}</Section>)}</List>`)), []);
@@ -1538,7 +1549,7 @@ test("a third Button in a Table's row is a warning", () => {
   const inWindow = (buttons: number) => windowed(`${go.repeat(4)}<Table of={bot.data("cases", { member: row.user_id })} columns={[{ key: "what", label: "What" }]}>{(row) => (
   <Section>${go.repeat(buttons)}</Section>)}</Table>`);
   assert.deepEqual(warnings(inWindow(2)), []);
-  assert.deepEqual(warnings(inWindow(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List."]);
+  assert.deepEqual(warnings(inWindow(3)), ["A Table row has room for two buttons. Put the rest in the row's window, or use a List. For example, put the extra Button in <Window id=\"member\" title=\"Member\">."]);
 });
 
 
@@ -1555,7 +1566,7 @@ test("a paged fetch is refused when its handler omits input, or declares an empt
     const result = compilePage("ui/index.tsx", source, { data: { cases: { access: "member", ...(input ? { input } : {}) } } });
     assert.equal(result.ok, false);
     if (result.ok) return;
-    assert.equal(result.problems[0]!.message, `bot.data("cases") sends page, and ui.data.cases.input doesn't take it: add page (a whole number) to its input's properties. A paged list's handler declares q, page, limit and each filter in input.`);
+    assert.equal(result.problems[0]!.message, "bot.data(\"cases\") sends page, and ui.data.cases.input doesn't take it. Add page (a whole number) to its input's properties. A paged list's handler declares q, page, limit and each filter in input. For example, declare an input property like { page: { type: \"integer\" } }.");
     assert.deepEqual([result.problems[0]!.path, result.problems[0]!.line, result.problems[0]!.column], ["ui/index.tsx", 5, 11]);
     assert.equal(result.warnings.filter(warning => /input doesn't list page, limit/.test(warning.message)).length, 1);
   }
@@ -1582,7 +1593,7 @@ test("fetch literals, including list defaults and filter first choices, must fit
   ];
   for (const [source, declared, arg] of cases) {
     const refused = problem(source, declared);
-    assert.match(refused.message, new RegExp(`sends ${arg}, and ui.data.cases.input doesn't take it:`));
+    assert.match(refused.message, new RegExp(`sends ${arg}, and ui.data.cases.input doesn't take it\\.`));
     assert.match(refused.message, /input's properties/);
     assert.equal(refused.line, 5);
   }
@@ -1594,4 +1605,168 @@ test("fetch literals, including list defaults and filter first choices, must fit
   compiled(windowed(`<Text>{row.name}</Text><Text>{bot.data("cases", { member: row.user_id, view: "open" })}</Text>`), {
     data: { people: {}, cases: { input: { type: "object", properties: { member: { type: "string" }, view: { type: "string" } }, required: ["member"] } } },
   });
+});
+
+// Kit 3 uses the same wire shapes. Discover every fixture so a new one cannot miss the compatibility check.
+test("all kit 2 and kit 3 fixtures keep their exact bytes and only known wire shapes", () => {
+  for (const kit of [2, 3]) {
+    for (const file of readdirSync(new URL(`./fixtures/pages/kit${kit}/`, import.meta.url)).filter(file => file.endsWith(".tsx.txt"))) {
+      const name = file.slice(0, -8);
+      const result = compiled(fixtureText(`kit${kit}/${file}`), {}, `ui/${name}.tsx`);
+      assert.equal(bytesOf(result.tree), fixtureText(`kit${kit}/${name}.json`), file);
+      onlyKnownShapes(result.tree);
+      assert.equal(result.tree.v, 1);
+      if (kit === 3) assert.equal(result.tree.kit, 3, file);
+      assert.deepEqual(Object.keys(result.tree).filter(key => !["v", "kit", "id", "title", "order", "access", "refresh", "data", "methods", "configKeys", "sourceHash", "root"].includes(key)), []);
+    }
+  }
+});
+
+const fieldPage = (type: string, more = "", container: "Form" | "Button" = "Form") => page(
+  `<${container} action={bot.method("save")}${container === "Button" ? ' label="Save" confirm="Save these settings?"' : ""}><Field name="choice" label="Choice" type="${type}" ${more} /></${container}>`);
+
+test("new field types and props alone select kit 3, while old types and numeric bounds stay unchanged", () => {
+  for (const type of ["channel", "role", "member", "date", "datetime"]) {
+    const result = compiled(fieldPage(type));
+    assert.equal(result.tree.kit, 3, type);
+    assert.deepEqual(result.methodFields.map(({ source, ...field }) => field), [{ method: "save", name: "choice", type, multiple: false }]);
+  }
+  for (const type of ["select", "channel", "role", "member"]) for (const max of ["", "max={1}", "max={25}"]) {
+    const result = compiled(fieldPage(type, `multiple ${max}`));
+    assert.equal(result.tree.kit, 3);
+    assert.equal(result.methodFields[0]!.multiple, true);
+    const field = partsOf(result.tree.root).find(node => node.t === "Field")!;
+    assert.deepEqual(field.p!.multiple, { lit: true });
+    if (!max) assert.equal(field.p!.max, undefined);
+  }
+  assert.equal(compiled(fieldPage("text", "max={4000}")).tree.kit, undefined);
+  assert.equal(compiled(fieldPage("number", "min={-0.5} max={9000.5}")).tree.kit, undefined);
+  assert.equal(compiled(fieldPage("select", "multiple")).tree.kit, 3);
+});
+
+test("picker access follows the method, including Button windows and row templates", () => {
+  for (const type of ["channel", "role", "member"]) for (const container of ["Form", "Button"] as const) {
+    const source = fieldPage(type, "", container);
+    const found = problem(source, { methods: { save: { access: "member" } } });
+    assert.equal(found.code, "picker_access");
+    assert.equal(found.part, "Field");
+    assert.match(found.message, /access: "guildAdmin"/);
+    assert.match(found.message, /type="text"/);
+    // Page access does not grant rights to a public method.
+    assert.equal(problem(source.replace('title="Test"', 'title="Test" access="owner"'), { methods: { save: { access: "member" } } }).code, "picker_access");
+    for (const access of ["owner", "guildAdmin", undefined] as const) compiled(source, { methods: { save: { access } } });
+    const form = source.slice(source.indexOf(`<${container} action`), source.indexOf(`</${container}>`) + container.length + 3);
+    assert.equal(problem(page(`<List of={bot.data("rows")}>{(row) => ${form}}</List>`), { methods: { save: { access: "member" } } }).code, "picker_access");
+    assert.equal(problem(windowed(form), { methods: { save: { access: "member" } } }).code, "picker_access");
+  }
+  for (const type of ["date", "datetime", "text", "number", "boolean", "select"]) compiled(fieldPage(type, type === "select" ? "multiple" : ""), { methods: { save: { access: "member" } } });
+});
+
+test("kit 3 refuses invalid combinations with a stable code and the part and prop", () => {
+  const chart = (props: string) => page(`<Chart of={bot.data("rows")} x="name" ${props} />`);
+  const column = (props: string) => page(`<Table of={bot.data("rows")} columns={[{ key: "points", label: "Progress", ${props} }]} />`);
+  const cases: Array<[string, string, string, string | undefined]> = [
+    [fieldPage("bogus"), "field_type", "Field", "type"],
+    ...["text", "number", "boolean", "date", "datetime"].map(type => [fieldPage(type, "multiple"), "field_multiple", "Field", "multiple"] as [string, string, string, string]),
+    ...[0, -1, 26, 1.5].map(max => [fieldPage("role", `multiple max={${max}}`), "field_multiple_max", "Field", "max"] as [string, string, string, string]),
+    [fieldPage("role", "multiple={true}"), "bare_prop", "Field", "multiple"],
+    [fieldPage("channel", 'channelTypes={["threads"]}'), "channel_types", "Field", "channelTypes"],
+    [fieldPage("channel", 'channelTypes="text"'), "channel_types", "Field", "channelTypes"],
+    [fieldPage("channel", "channelTypes={config.types}"), "prop_literal", "Field", "channelTypes"],
+    [fieldPage("role", 'channelTypes={["text"]}'), "field_channel_types", "Field", "channelTypes"],
+    [page('<Progress />'), "required_prop", "Progress", undefined],
+    [page('<Progress value="ten" />'), "prop_number", "Progress", "value"],
+    [page('<Progress value={1} max="ten" />'), "prop_number", "Progress", "max"],
+    [page('<Progress value={1} tone="pink" />'), "tone_value", "Progress", "tone"],
+    [page('<Message />'), "required_prop", "Message", undefined],
+    [page('<Message of={bot.data("hello").content + "!"} />'), "compute", "Message", "of"],
+    [column('progress: ""'), "column_field", "Table", "columns"],
+    [column('progress: true'), "column_field", "Table", "columns"],
+    [column('progress: "goal", avatar: "picture"'), "column_kind", "Table", "columns"],
+    [column('progress: "goal", format: "number"'), "column_format", "Table", "columns"],
+    [column('progress: "goal", message: "message_id"'), "column_message", "Table", "columns"],
+    [chart('kind="donut" y={["entries"]}'), "donut_series", "Chart", "y"],
+    [chart('kind="donut" y={["a", "b"]}'), "donut_series", "Chart", "y"],
+    [chart('kind="line" y={["a", "b"]} stacked'), "stacked_kind", "Chart", "stacked"],
+    [chart('kind="donut" y="a" stacked'), "stacked_kind", "Chart", "stacked"],
+    [chart('kind="bar" y="a" stacked'), "stacked_series", "Chart", "y"],
+    [chart('kind="bar" y={["a"]} stacked'), "stacked_series", "Chart", "y"],
+    [chart('kind="bar" y={["a", "b", "c", "d", "e"]} stacked'), "chart_series_limit", "Chart", "y"],
+    [chart('kind="bar" y={["a", "b"]} stacked={true}'), "bare_prop", "Chart", "stacked"],
+    [page('<Section fold />'), "fold_title", "Section", "fold"],
+    [page('<Section title=" " fold />'), "fold_title", "Section", "fold"],
+    [page('<Section title="Rules" fold fact><Text>Be kind.</Text></Section>'), "fold_conflict", "Section", "fold"],
+    [page('<Section title="Rules" tone="warning" fold />'), "fold_conflict", "Section", "fold"],
+    [page('<Section title="Rules" fold={true} />'), "bare_prop", "Section", "fold"],
+    [page('<Section icon="users" />'), "icon_title", "Section", "icon"],
+    [page('<Section title=" " icon="users" />'), "icon_title", "Section", "icon"],
+    [page('<Section title="Members" icon="users" fact><Text>10</Text></Section>'), "icon_fact", "Section", "icon"],
+    [page('<Stat label="Members" value={10} icon="made-up" />'), "icon_name", "Stat", "icon"],
+    [page('<Progress value={10} icon={config.icon} />'), "prop_literal", "Progress", "icon"],
+  ];
+  for (const [source, code, part, prop] of cases) {
+    const found = problem(source);
+    assert.deepEqual([found.code, found.part, found.prop], [code, part, prop], source);
+  }
+  const missing = problem(column('progress: "missing"'), { data: { rows: { output: { type: "array", items: { type: "object", properties: { points: {} } } } } } });
+  assert.equal(missing.code, "unknown_field");
+  assert.match(missing.message, /"missing"/);
+});
+
+test("the icon list is fixed and available on all three parts", () => {
+  assert.equal(new Set(PAGE_ICONS).size, PAGE_ICONS.length);
+  for (const icon of PAGE_ICONS) {
+    for (const body of [`<Stat label="Members" value={1} icon="${icon}" />`, `<Progress value={1} icon="${icon}" />`, `<Section title="Members" icon="${icon}" />`]) {
+      const tree = compiled(page(body)).tree;
+      assert.equal(tree.kit, 3);
+      assert.deepEqual(childrenOf(tree.root)[0]!.p!.icon, { lit: icon });
+    }
+    assert.ok(problem(page('<Progress value={1} icon="missing" />')).message.includes(`"${icon}"`));
+  }
+});
+
+test("did-you-mean refusals work in imports, tags and props", () => {
+  const names = { ProgressBar: "Progress", Meter: "Progress", Accordion: "Section", Collapsible: "Section", Details: "Section", Embed: "Message", MessagePreview: "Message", Badge: "Tag", Icon: 'icon="users"', PieChart: 'kind="donut"', Select: "Field", Input: "Field" };
+  for (const [name, example] of Object.entries(names)) {
+    for (const source of [page(`<${name} />`), `import { Page, ${name} } from "@camel/ui"; export default <Page title="Test"><${name} /></Page>;`]) {
+      const found = problem(source);
+      assert.equal(found.code, "unknown_part");
+      assert.equal(found.part, name);
+      assert.ok(found.message.includes(example), found.message);
+    }
+  }
+  for (const prop of ["collapsible", "collapsed"]) {
+    const found = problem(page(`<Section ${prop} />`));
+    assert.equal(found.code, "unknown_prop");
+    assert.equal(found.prop, prop);
+    assert.match(found.message, /<Section title="Rules" fold>/);
+  }
+  assert.match(problem(page('<Chart of={bot.data("rows")} kind="pie" x="name" y="count" />')).message, /kind="donut"/);
+});
+
+test("refusal records sanitize unknown names and retain the nearest part for old checks", () => {
+  for (const tag of ["div", "ui.Card", "Secret-Thing", `A${"a".repeat(32)}`]) assert.equal(problem(page(`<${tag} />`)).part, "other");
+  assert.equal(problem(page('<KnownGuess />')).part, "KnownGuess");
+  for (const prop of ["data-secret", "bad:prop", `p${"a".repeat(32)}`]) {
+    const found = problem(page(`<Text ${prop}="hidden">a</Text>`));
+    assert.equal(found.part, "Text");
+    assert.equal(found.prop, "other");
+  }
+  for (const prop of ["constructor", "toString", "hasOwnProperty"]) {
+    const found = problem(page(`<Text ${prop}="hidden">a</Text>`));
+    assert.deepEqual([found.code, found.part, found.prop], ["unknown_prop", "Text", prop]);
+  }
+  const found = problem(page('<Stat label="Points" value={2 + 2} />'));
+  assert.deepEqual({ code: found.code, part: found.part, prop: found.prop }, { code: "compute", part: "Stat", prop: "value" });
+  assert.equal(problem("export default (<Page", {}).code, "parse");
+  assert.equal(problem("", {}, "wrong.tsx").code, "page_path");
+  assert.equal(problem("x".repeat(PAGE_LIMITS.sourceBytes + 1)).code, "source_bytes");
+});
+
+
+test("kit 3 survives later kit 2 parts and folds also work in table row templates", () => {
+  const tree = compiled(page('<Table of={bot.data("rows")} columns={[{ key: "name", label: "Name" }]}>{(row) => <Section title={row.name} fold><Progress value={row.points} max={row.goal} /><Message of={row.message} /></Section>}</Table><Text quote>Words</Text><Person name="Ada" />')).tree;
+  assert.equal(tree.kit, 3);
+  onlyKnownShapes(tree);
+  assert.deepEqual(childrenOf(tree.root)[0]!.row!.p, { title: { row: ["name"] }, fold: { lit: true } });
 });

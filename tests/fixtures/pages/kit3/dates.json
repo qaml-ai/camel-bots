@@ -1,0 +1,89 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "dates",
+  "title": {
+    "lit": "Dates"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Dates"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "day"
+              },
+              "label": {
+                "lit": "Day"
+              },
+              "type": {
+                "lit": "date"
+              },
+              "default": {
+                "lit": "2026-11-12"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "ends"
+              },
+              "label": {
+                "lit": "Ends"
+              },
+              "type": {
+                "lit": "datetime"
+              },
+              "default": {
+                "lit": "2026-11-12T15:00:00.000Z"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "starts"
+              },
+              "label": {
+                "lit": "Starts"
+              },
+              "type": {
+                "lit": "datetime"
+              },
+              "default": {
+                "lit": 1794495600000
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

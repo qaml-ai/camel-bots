@@ -1,0 +1,12 @@
+import { Page, List, Message, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Welcome preview" access="guildAdmin">
+    <Message of={{ content: "Welcome <@100000000000000001>! Read <#100000000000000002>.",
+      embeds: [{ title: "Welcome", description: "**Glad you are here.**", color: 5793266,
+        fields: [{ name: "First step", value: "Say hello.", inline: true }], thumbnail: { url: "attachment://logo.png" } }],
+      components: [{ type: "row", components: [{ type: "button", customId: "welcome:accept", label: "I agree", style: "primary" }] }] }} />
+    <List of={bot.data("messages")}>{(row) => <Message of={row.message} />}</List>
+    <Message of="Hello!" />
+  </Page>
+);

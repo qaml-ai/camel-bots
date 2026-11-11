@@ -63,3 +63,47 @@ test("pages with no order stay by path after ui/index.tsx, and their trees say n
 test("a bot with no pages still gets its generated Settings page, alone", () => {
   assert.deepEqual(ids({ "src/bot.ts": "export default {};" }), ["index"]);
 });
+
+const asks = (type: string, multiple = false, method = "save", container: "Form" | "Button" = "Form") =>
+  `<${container} action={bot.method("${method}")}${container === "Button" ? ' label="Save" confirm="Save settings?"' : ""}><Field name="target" label="Target" type="${type}"${multiple ? " multiple" : ""} /></${container}>`;
+const askingPage = (body: string) => `import { Page, Section, List, Window, Text, Form, Button, Field, bot } from "@camel/ui"; export default <Page title="Settings">${body}</Page>;`;
+const manifest = { ui: { methods: { save: { access: "guildAdmin" as const }, other: { access: "guildAdmin" as const } }, data: { rows: {} } } };
+
+test("one method field has one type and multiple across pages, Forms, Button windows and row templates", () => {
+  const wrappers = [
+    (body: string) => body,
+    (body: string) => `<List of={bot.data("rows")}>{(row) => <Section>${body}</Section>}</List>`,
+    (body: string) => `<List of={bot.data("rows")} opens="row">{(row) => <Text>{row.name}</Text>}</List><Window id="row" title="Row">{(row) => <Section>${body}</Section>}</Window>`,
+  ];
+  for (const wrap of wrappers) for (const [type, multiple] of [["role", false], ["channel", true], ["text", false]] as const) {
+    const result = compilePages({
+      "ui/first.tsx": askingPage(asks("channel")),
+      "ui/second.tsx": askingPage(wrap(asks(type, multiple, "save", "Button"))),
+    }, manifest);
+    assert.equal(result.problems.length, 1);
+    const found = result.problems[0]!;
+    assert.equal(found.file, "ui/second.tsx");
+    assert.equal("code" in found && found.code, "field_conflict");
+    assert.equal("part" in found && found.part, "Field");
+    assert.match(found.message, /ui\/first\.tsx/);
+    assert.match(found.message, /ui\/second\.tsx/);
+    assert.match(found.message, /bot\.method\("save"\)/);
+    assert.match(found.message, /<Field name="target"/);
+  }
+  const samePage = compilePages({ "ui/one.tsx": askingPage(asks("date") + asks("datetime", false, "save", "Button")) }, manifest);
+  assert.equal(samePage.problems.length, 1);
+  assert.equal("code" in samePage.problems[0]! && samePage.problems[0].code, "field_conflict");
+});
+
+test("consistent fields and separate methods compile without changing page order", () => {
+  for (const multiple of [false, true]) {
+    const result = compilePages({
+      "ui/z.tsx": askingPage(asks("channel", multiple, "save", "Button")),
+      "ui/a.tsx": askingPage(asks("channel", multiple) + asks("role", !multiple, "other")),
+    }, manifest);
+    assert.deepEqual(result.problems, []);
+    assert.deepEqual(result.pages.map(page => page.id), ["a", "z"]);
+  }
+  const otherName = compilePages({ "ui/one.tsx": askingPage(asks("channel") + asks("role").replace('name="target"', 'name="role"')) }, manifest);
+  assert.deepEqual(otherName.problems, []);
+});

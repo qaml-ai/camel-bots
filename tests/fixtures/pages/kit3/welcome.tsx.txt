@@ -1,0 +1,11 @@
+import { Page, Field, Form, Message, Section, Text, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Welcome message" access="guildAdmin">
+    <Section title="Preview" icon="message-square"><Message of={bot.data("welcome")} /></Section>
+    <Section title="Server rules" fold icon="book-open"><Text>{bot.data("rules").text}</Text></Section>
+    <Form action={bot.method("saveWelcome")} submit="Save welcome channel">
+      <Field name="channel" label="Welcome channel" type="channel" channelTypes={["text", "announcement"]} default={config.welcomeChannel} required />
+    </Form>
+  </Page>
+);

@@ -1,0 +1,20 @@
+import { Page, Button, Chart, Field, Progress, Section, Table, Text, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Giveaways" access="guildAdmin">
+    <Section columns={2}>
+      <Progress label="Entries" value={bot.data("overview").entries} max={bot.data("overview").goal} icon="gift" format="number" />
+      <Chart of={bot.data("entriesByPrize")} kind="donut" x="prize" y="entries" label="Entries by prize" />
+    </Section>
+    <Button action={bot.method("createGiveaway")} label="New giveaway" confirm="The giveaway is posted in the chosen channel.">
+      <Text title>Start a giveaway</Text>
+      <Field name="prize" label="Prize" type="text" required />
+      <Field name="ends" label="Ends at" type="datetime" required />
+      <Field name="channel" label="Post in" type="channel" channelTypes={["text", "announcement"]} default={config.giveawayChannel} required />
+      <Field name="roles" label="Eligible roles" type="role" multiple max={5} />
+    </Button>
+    <Table of={bot.data("giveaways")} empty="No giveaways yet" columns={[
+      { key: "prize", label: "Prize" }, { key: "ends", label: "Ends", format: "datetime" }, { key: "entries", label: "Entries", format: "number" }
+    ]} />
+  </Page>
+);

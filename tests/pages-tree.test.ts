@@ -56,7 +56,7 @@ const tree = (source: string, context: PageContext = CONTEXT, path = "ui/index.t
   if (!result.ok) throw new Error(JSON.stringify(result.problems));
   return result.tree;
 };
-const node = (body: string): PageTree => tree(`import { Page, Section, Text, Stat, Table, Button, Form, Field, Settings, bot, config } from "@camel/ui";
+const node = (body: string): PageTree => tree(`import { Page, Section, Text, Stat, Table, Button, Form, Field, Settings, Progress, Message, bot, config } from "@camel/ui";
 export default (<Page title="t" access="member"><Section>${body}</Section></Page>);`, {});
 const children = (page: PageTree | null): PageNode[] => (page?.root.c as PageNode[]) ?? [];
 const child = (page: PageTree | null, index = 0): PageNode => children(page)[index]!;
@@ -86,8 +86,8 @@ test("values resolve from settings, data results, and the row", () => {
   assert.equal(PAGE_MISSING_TEXT, "—");
 });
 
-test("the kit is 2 and the tree's version is still 1", () => {
-  assert.equal(PAGE_KIT, 2);
+test("the kit is 3 and the tree's version is still 1", () => {
+  assert.equal(PAGE_KIT, 3);
   assert.equal(PAGE_TREE_VERSION, 1);
   // A page that uses nothing from kit 2 says nothing about a kit or an order.
   const page = tree(LEADERBOARD);
@@ -146,7 +146,7 @@ test("a tree can hold kit 2's parts, its kit and its order, and pruning keeps al
         { t: "Window", p: { id: { lit: "member" }, title: { lit: "Member" } }, row: { t: "Section", c: [{ t: "Person", p: { name: { row: ["name"] } } }] } },
       ],
     },
-    kit: PAGE_KIT, order: 10,
+    kit: 2, order: 10,
   };
   const seen = new Set<string>();
   const walk = (at: PageNode): void => {
@@ -339,7 +339,7 @@ test("a member gets no Window whose data is for admins; the list's opens is left
   assert.doesNotMatch(JSON.stringify(member), /Window|"person"|"cases"|user_id/);
   // The list still says which Window its rows open. A renderer opens a row only when it finds that Window, so this is harmless.
   assert.deepEqual(child(member).p!.opens, { lit: "member" });
-  assert.equal(member.kit, PAGE_KIT);
+  assert.equal(member.kit, 2);
 });
 
 test("what a member keeps of a Window is the parts that read only its row", () => {
@@ -352,4 +352,38 @@ test("what a member keeps of a Window is the parts that read only its row", () =
   assert.deepEqual(kept.row, { t: "Section", p: {}, c: [{ t: "Person", p: { name: { row: ["name"] } } }] });
   assert.deepEqual(member.data, [{ name: "people", args: {} }]);
   assert.doesNotMatch(JSON.stringify(member), /"person"|user_id|Strikes/);
+});
+
+test("kit 3 leaves prune all data-bound props and keep the surviving data indexes", () => {
+  for (const body of [
+    '<Progress value={bot.data("secret").points} /><Message of={bot.data("public").message} />',
+    '<Message of={bot.data("secret").message} /><Progress value={bot.data("public").points} />',
+    '<Progress value={1} max={bot.data("secret").max} /><Message of={bot.data("public")} />',
+    '<Progress value={1} label={bot.data("secret").label} /><Message of={bot.data("public")} />',
+    '<Message of="Hi" when={bot.data("secret").visible} /><Progress value={bot.data("public").points} />',
+  ]) {
+    const page = node(body);
+    const member = prunePage(page, "member", { data: { secret: "owner", public: "member" } })!;
+    assert.equal(member.v, 1);
+    assert.equal(member.kit, 3);
+    assert.deepEqual(member.data, [{ name: "public", args: {} }]);
+    assert.equal(inside(member).length, 1);
+    assert.doesNotMatch(JSON.stringify(member), /"secret"|"data":1/);
+    assert.equal(inside(prunePage(page, "owner", { data: { secret: "owner", public: "member" } })!).length, 2);
+  }
+  assert.equal(prunePage(node('<Message of={bot.data("secret")} />'), "member"), null);
+  assert.equal(prunePage(node('<Progress value={bot.data("secret")} />'), "member"), null);
+});
+
+test("a fold keeps its props and row values and disappears when its contents are pruned", () => {
+  const page = node('<Section title="Empty" fold /><Section title="Private" fold><Message of={bot.data("secret")} /></Section><Section title="Mixed" fold icon="users"><Progress value={bot.data("secret").points} /><Message of="Public" /></Section>');
+  const member = prunePage(page, "member")!;
+  assert.deepEqual(inside(member).map(part => part.p!.title), [{ lit: "Empty" }, { lit: "Mixed" }]);
+  assert.deepEqual(inside(member)[1]!.p, { title: { lit: "Mixed" }, fold: { lit: true }, icon: { lit: "users" } });
+  assert.deepEqual(nodes(inside(member)[1]!.c).map(part => part.t), ["Message"]);
+  assert.equal(prunePage(node('<Section title={bot.data("secret").title} fold><Message of="Public" /></Section>'), "member"), null);
+  const rows = tree('import { Page, List, Section, Progress, Message, bot } from "@camel/ui"; export default <Page title="Rows" access="member"><List of={bot.data("rows")}>{(row) => <Section title={row.name} fold><Progress value={row.points} /><Message of={row.message} /></Section>}</List></Page>;', {});
+  const pruned = prunePage(rows, "member", { data: { rows: "member" } })!;
+  assert.deepEqual(pruned.root, rows.root);
+  assert.equal(pruned.kit, 3);
 });

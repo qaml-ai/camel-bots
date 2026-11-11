@@ -1,0 +1,183 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "leveling",
+  "title": {
+    "lit": "Levels"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "summary",
+      "args": {}
+    },
+    {
+      "name": "leaders",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Levels"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Section",
+        "p": {
+          "columns": {
+            "lit": 3
+          }
+        },
+        "c": [
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Members earning points"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "members"
+                ]
+              },
+              "icon": {
+                "lit": "users"
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Stat",
+            "p": {
+              "label": {
+                "lit": "Points this week"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "points"
+                ]
+              },
+              "icon": {
+                "lit": "zap"
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          },
+          {
+            "t": "Progress",
+            "p": {
+              "label": {
+                "lit": "Community goal"
+              },
+              "value": {
+                "data": 0,
+                "path": [
+                  "points"
+                ]
+              },
+              "max": {
+                "data": 0,
+                "path": [
+                  "goal"
+                ]
+              },
+              "icon": {
+                "lit": "trophy"
+              },
+              "tone": {
+                "lit": "success"
+              },
+              "format": {
+                "lit": "number"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Leaderboard"
+          },
+          "icon": {
+            "lit": "medal"
+          }
+        },
+        "c": [
+          {
+            "t": "Table",
+            "p": {
+              "of": {
+                "data": 1,
+                "path": []
+              },
+              "numbered": {
+                "lit": true
+              },
+              "empty": {
+                "lit": "No points yet"
+              },
+              "columns": {
+                "lit": [
+                  {
+                    "key": "name",
+                    "label": "Member",
+                    "avatar": "avatar"
+                  },
+                  {
+                    "key": "level",
+                    "label": "Level",
+                    "format": "number"
+                  },
+                  {
+                    "key": "points",
+                    "label": "Next level",
+                    "progress": "nextLevel"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "How points work"
+          },
+          "fold": {
+            "lit": true
+          }
+        },
+        "c": [
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "Chat, react and join voice to earn points. Staff can help with missing points."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
