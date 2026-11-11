@@ -222,6 +222,8 @@ export const REPLY = {
   stepRan: (n: number, length: string) => `That's ${plural(n, "strike")}, so they're timed out for ${length}.`,
   stillBanned: (why: string) => `They're still banned. ${why}`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
+  /** A read of their timeout that Discord didn't answer: refused before anything changes, as nothing is lifted blind. */
+  noAnswer: "Discord didn't answer. Try again in a minute.",
   wait: "Discord asked the bot to wait.",
   timedOut: (mention: string, length: string) => `Timed out ${mention} for ${length}.`,
   lifted: (mention: string) => `Lifted ${mention}'s timeout.`,

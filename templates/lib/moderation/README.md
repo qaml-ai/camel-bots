@@ -79,6 +79,11 @@ notes. So can the bot's owner and its editors, in servers the bot reached withou
 needs that action's own Discord permission in the server, checked on every press: Ban Members to ban or lift a ban,
 Kick Members to kick, Timeout Members to warn, time out or lift a timeout.
 
+Where an action reaches past that, by design: Warn needs Timeout Members alone, and when the strike reaches a kick or
+ban step the bot kicks or bans (the server's own steps). Warn also takes someone who isn't in the server: the strike
+is kept for when they come back. The raid's Ban asks no role order of each account (a raid's accounts are new and
+have no roles).
+
 - **Needs a look**: the raid block (only while a raid runs), then the open flags of the last 30 days (as long as a
   message's words are kept; older ones are History's), urgent first. **People**: members with strikes, or anyone with
   a record. **Appeals**: waiting appeals. **History**: every case, with filters.
@@ -111,8 +116,8 @@ Done answers `{ done }`, the words to show after the press:
   member below the presser. The card's Right call, It's fine, Remove it (with or without the strike), I'm on it, It was
   a joke, Delete it.
 - `moderation_undo`: `case`. Staff; what would unban (a ban, or a strike whose step banned them) needs Ban Members, a
-  staff timeout Timeout Members (it is lifted only while it is still the case's). The card's Undo: on a removal card,
-  every removal on it.
+  staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
+  answer that read, nothing is done). The card's Undo: on a removal card, every removal on it still open.
 - `moderation_unstrike`: `case`. Staff. History's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets

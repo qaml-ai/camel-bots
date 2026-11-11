@@ -12,7 +12,7 @@ import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, orNull, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, timeoutStillOn, unbans, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, timedOut, timeoutNow, timeoutStillOn, unbans, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
@@ -182,11 +182,14 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   if (unbans(c, await standingBans(ctx, server.guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   // Lifting a timeout takes Timeout Members, as setting one does.
   if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
+  // Whether its timeout (a staff timeout, or a warn's step) is still theirs is read before anything changes: unread, no.
+  const now = (c.kind === "timeout" || c.kind === "warn") && timedOut(c) ? await timeoutNow(core, server.guild, c.user_id) : {};
+  if (!now) return refuse("discord", REPLY.noAnswer);
   if (!(await handle(ctx, server.guild, [c.case_id], ["right"], "undone", by.id))) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const who = { id: c.user_id, name: c.user_name };
   const reason = auditReason("Undone", by.name, c.case_id);
   // Only the case's own timeout is lifted: one changed since (by staff above them, say) is theirs to keep.
-  const lift = c.kind === "timeout" && (await timeoutStillOn(core, server, c));
+  const lift = c.kind === "timeout" && timeoutStillOn(c, now);
   const refused = lift ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
   // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again.
   if (refused && refused.why !== "gone") {
@@ -196,10 +199,10 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   if (c.kind === "ban") await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
   // A strike from staff may have pushed them to a timeout or a ban step: that goes with it.
   const lifted = await liftStepBan(ctx, core, server, c, by, "undone");
-  const timeout = c.kind === "warn" && (await liftOwnTimeout(ctx, core, server, c, by));
+  const timeout = c.kind === "warn" && (await liftOwnTimeout(ctx, server, c, by, now));
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
-  const timedOut = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
-  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timedOut}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
+  const timeoutLine = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
+  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timeoutLine}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */

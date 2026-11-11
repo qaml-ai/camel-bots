@@ -739,6 +739,36 @@ test("Time out on the page for a member whose only case is an open Unsure flag n
   } finally { rig.close(); }
 });
 
+// Security round two, ruling 38: whether a timeout is still the case's own is read first, and unread is no.
+test("Undo and Accept that would lift a timeout, when Discord doesn't answer the read of it: refused \"Discord didn't answer. Try again in a minute.\" on the card and the page, and nothing changes; answered, they go through", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    const removal = await aiRemoval(rig, CY, snowflake());
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" }));
+    const timeout = lastCase(rig, IDS.bo);
+    ok(await appealFrom(rig, timeout, BO));
+    assert.ok([removal, timeout].every(id => cases(rig).find(c => c.case_id === id)!.timed_out_until > Date.now()), "both timed them out");
+    const words = "Discord didn't answer. Try again in a minute.";
+    const before = cases(rig);
+    rig.refusals.set("fetchMember", "Discord is unavailable");
+    const runs = [
+      await method(rig, "undo", { case: timeout }), await method(rig, "appeal", { case: timeout, answer: "accept" }), await method(rig, "undo", { case: removal }),
+    ];
+    for (const run of runs) refused(run, words);
+    const cards = [await press(rig, `moderation:sundo:${timeout}`, cardOf(rig, timeout)), await press(rig, `moderation:undo:${removal}`, cardOf(rig, removal))];
+    for (const run of cards) assert.equal(replyText(run), words);
+    for (const run of [...runs, ...cards]) assert.deepEqual(actsOf(run).filter(act => act !== "reply"), [], "nothing lifted, put back or drawn");
+    assert.deepEqual(cases(rig), before, "every case as it was, and the appeal still waits");
+    assert.equal(appealOf(rig, timeout)?.answer, undefined);
+
+    rig.refusals.delete("fetchMember");
+    ok(await method(rig, "undo", { case: removal }));
+    ok(await method(rig, "appeal", { case: timeout, answer: "accept" }));
+    assert.deepEqual([statusOf(rig, removal), statusOf(rig, timeout)], ["undone", "accepted"]);
+  } finally { rig.close(); }
+});
+
 test("Undo on the page after a Right call is refused, as the handled card has no Undo", options, async () => {
   const rig = await rigWith();
   try {
