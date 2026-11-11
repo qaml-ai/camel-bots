@@ -33,7 +33,7 @@ const UNBAN = "They're unbanned. They need an invite to join again.";
 /** A staff timeout's Undo and Accept lift it only while it is the case's own (security round one, ruling 3). */
 const TIMEOUT_UNDO = "Their timeout is lifted, unless it was changed since.";
 const FLAGS = ["can_right", "can_undo", "can_remove", "can_fine", "can_onit", "can_joke", "can_delete"] as const;
-const CASE_FLAGS = ["can_right", "can_undo", "can_answer", "can_accept", "can_stop"] as const;
+const CASE_FLAGS = ["can_right", "can_undo", "can_answer", "can_accept", "can_stop", "can_remove", "can_fine", "can_onit", "can_joke", "can_delete"] as const;
 
 type Answer = Record<string, any>;
 type Stored = { case_id: number; user_id: string; user_name: string; user_avatar: string; at: number; score: number; card_id: string; notes: string; appeal: string };
@@ -217,14 +217,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 162 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 172 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 72, Button: 24, Section: 23, Field: 13, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 162);
+  assert.deepEqual(parts, { Text: 76, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 3, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 172);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -239,7 +239,7 @@ test("the compiled page: 162 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 162, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 172, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {
@@ -269,7 +269,7 @@ test("the page's fixed labels are the cards' own: each it shares with a card is 
   assert.ok([...nodes(page.root)].some(node => node.t === "Section" && lit(node.p?.title) === RAID_TEXT.title && lit(node.p?.tone) === "danger"), "the page's raid block");
 
   const labels = [...nodes(page.root)].filter(node => node.t === "Button").map(node => String(lit(node.p?.label)));
-  assert.equal(labels.length, 24);
+  assert.equal(labels.length, 29);
   assert.deepEqual([...new Set(labels)].sort(), [...Object.keys(ON_CARDS), ...PAGE_ONLY].sort(), "every label is a card's or the page's own");
 });
 
@@ -323,7 +323,7 @@ test("a bot with no tables yet: each data handler answers its empty, which fits 
     ["moderation_cases", { view: "open" }, list], ["moderation_cases", { view: "appeals" }, list], ["moderation_cases", { view: "all" }, list],
     ["moderation_cases", { view: "member", member: IDS.cy }, list], ["moderation_people", {}, list],
     ["moderation_person", { member: IDS.cy }, { strikes: 0, can_warn: false, can_timeout: false, can_kick: false, can_ban: false, can_allow: false }],
-    ["moderation_case", { case: 1 }, { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false }],
+    ["moderation_case", { case: 1 }, { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false }],
   ];
   for (const [name, args, empty] of empties) {
     const run = await rig.pageAs("owner", "data", name, args);
@@ -535,14 +535,14 @@ test("the can_* flags follow the card's kind: removal and urgent Right call and 
   const windows: Array<[number, string[]]> = [];
   for (const id of [11, 12, 13, 14, 15, 16, 17, 9, 6, 5]) windows.push([id, trueOf(await read(rig, "case", { case: id }), CASE_FLAGS)]);
   assert.deepEqual(windows, [
-    [11, ["can_right", "can_undo"]], [12, []], [13, []], [14, ["can_right", "can_undo"]], [15, ["can_undo", "can_answer", "can_accept", "can_stop"]],
+    [11, ["can_right", "can_undo"]], [12, ["can_remove", "can_fine"]], [13, ["can_onit", "can_joke"]], [14, ["can_right", "can_undo"]], [15, ["can_undo", "can_answer", "can_accept", "can_stop"]],
     [16, ["can_undo", "can_answer", "can_accept", "can_stop"]], [17, ["can_undo"]], [9, []], [6, []], [5, []],
   ]);
 
   const second = await heldBoard();
   const held = (await read(second.rig, "cases", { view: "open", limit: 25 })).rows.find((row: Answer) => row.case_id === second.held);
   assert.deepEqual(trueOf(held, FLAGS), ["can_undo", "can_delete"]);
-  assert.deepEqual(trueOf(await read(second.rig, "case", { case: second.held }), CASE_FLAGS), ["can_undo"]);
+  assert.deepEqual(trueOf(await read(second.rig, "case", { case: second.held }), CASE_FLAGS), ["can_undo", "can_delete"]);
 });
 
 test("a held Protect minors flag: its row links to the message still up, says it stays up for staff, and offers Delete it and Undo with their lines; its case window has the report line for a message still up", options, async () => {
@@ -561,7 +561,31 @@ test("a held Protect minors flag: its row links to the message still up, says it
     has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
     report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message stays up for 10 minutes so you can report it. How to report: dis.gd/report.",
     can_right: false, can_undo: true, undo_line: KIM_UNDO, can_answer: false, can_accept: false, can_stop: false,
+    can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: true, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
+});
+
+// Look ruling 10 (and security ruling 39): a case window has the buttons its row has, the rare one first.
+test("an open flag's case window has its row's buttons and lines: Unsure Remove it and It's fine, Check on them I'm on it and It was a joke, a held message Delete it and Undo; the footer in the seventh note's order", options, async () => {
+  const { page } = await compiled();
+  const caseWindow = [...nodes(page.root)].find(node => node.t === "Window" && lit(node.p?.id) === "case")!;
+  const footer = (caseWindow.row!.c ?? []).filter(isPageNode).filter(node => node.t === "Button").map(node => String(lit(node.p?.label)));
+  assert.deepEqual(footer, ["Stop appeals", "Right call", "Remove it", "Delete it", "Undo", "It's fine", "I'm on it", "It was a joke", "Accept", "Keep it"]);
+  const { rig } = await board();
+  const open = (await read(rig, "cases", { view: "open", limit: 25 })).rows as Answer[];
+  for (const id of [12, 13]) {
+    const row = open.find(found => found.case_id === id)!, detail = await read(rig, "case", { case: id });
+    for (const field of ["can_remove", "can_fine", "can_onit", "can_joke", "can_delete", "remove_line", "gives_strike", "delete_line"]) assert.equal(detail[field], row[field], `case ${id}: ${field}`);
+  }
+  const second = await heldBoard();
+  const held = (await read(second.rig, "cases", { view: "open", limit: 25 })).rows.find((found: Answer) => found.case_id === second.held);
+  const detail = await read(second.rig, "case", { case: second.held });
+  assert.deepEqual([detail.can_delete, detail.can_undo, detail.delete_line], [held.can_delete, held.can_undo, held.delete_line]);
+  // Answered, it has none: a flag's buttons are for one still open.
+  rig.exec("update moderation_cases set status = 'dismissed' where guild_id = ? and case_id = 12", GUILD);
+  try {
+    assert.deepEqual(trueOf(await read(rig, "case", { case: 12 }), ["can_remove", "can_fine"]), []);
+  } finally { rig.exec("update moderation_cases set status = 'open' where guild_id = ? and case_id = 12", GUILD); }
 });
 
 test("Remove it on an Unsure flag: gives_strike is true and remove_line says the strike and its step (the window's Give a strike switch shows, on by default, and the read never hears it); in the gentle start no strike", options, async () => {
@@ -730,7 +754,7 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
 
 test("the case window, field by field: the message and its rule, where it was, where it stands, why the bot acted, staff's reason, the appeal and its answer, Undo's and Accept's lines; a case that isn't there is gone", options, async () => {
   const { rig, messages } = await board();
-  const none = { can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false };
+  const none = { can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false };
   const at = (channel: string) => ({ channel_id: channel, channel_name: "deleted-channel" });
   const gone = "The text is no longer kept.";
   const detail = (id: number) => read(rig, "case", { case: id });

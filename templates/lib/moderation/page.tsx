@@ -271,11 +271,28 @@ export default (
           </Button>
           <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "right" }} label="Right call"
             when={bot.data("moderation_case", { case: row.case_id }).can_right} />
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "remove" }} label="Remove it" tone="danger"
+            when={bot.data("moderation_case", { case: row.case_id }).can_remove} confirm="The message is deleted.">
+            <Text title>Remove this message?</Text>
+            <Text>{bot.data("moderation_case", { case: row.case_id }).remove_line}</Text>
+            <Field name="strike" label="Give a strike" type="boolean" default={true} when={bot.data("moderation_case", { case: row.case_id }).gives_strike} />
+          </Button>
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "delete" }} label="Delete it" tone="danger"
+            when={bot.data("moderation_case", { case: row.case_id }).can_delete} confirm="The message is deleted.">
+            <Text title>Delete this message?</Text>
+            <Text>{bot.data("moderation_case", { case: row.case_id }).delete_line}</Text>
+          </Button>
           <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={bot.data("moderation_case", { case: row.case_id }).can_undo}
             confirm="This takes back what was done.">
             <Text title>Undo this?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).undo_line}</Text>
           </Button>
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "fine" }} label="It's fine"
+            when={bot.data("moderation_case", { case: row.case_id }).can_fine} />
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "onit" }} label="I'm on it"
+            when={bot.data("moderation_case", { case: row.case_id }).can_onit} />
+          <Button action={bot.method("moderation_answer")} args={{ case: row.case_id, answer: "joke" }} label="It was a joke"
+            when={bot.data("moderation_case", { case: row.case_id }).can_joke} />
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "accept" }} label="Accept"
             when={bot.data("moderation_case", { case: row.case_id }).can_accept} confirm="Their appeal is marked accepted.">
             <Text title>Accept this appeal?</Text>

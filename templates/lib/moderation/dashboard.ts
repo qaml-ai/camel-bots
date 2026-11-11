@@ -628,6 +628,16 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
     can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
     stands_line: stands(c, handled, kind === "safety") };
+  // A flag still open has the buttons its Needs a look row has, with their lines (openRows).
+  const flag = c.status === "open" && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();
+  const deleted = (notesOf(c).embed?.title ?? "").startsWith("Deleted ·");
+  Object.assign(row, { can_remove: flag && kind === "unsure", can_fine: flag && kind === "unsure", can_onit: flag && kind === "safety", can_joke: flag && kind === "safety",
+    can_delete: flag && kind === "minorsHeld" && !deleted });
+  if (row.can_remove) {
+    const steps = parseSteps(settings.steps).steps, strikes = await strikesOf(ctx, guild, [c.user_id], settings, now);
+    Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
+  }
+  if (row.can_delete) row.delete_line = PAGE.deleteLine(name);
   // A message that had only files says so in its files line alone.
   if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : onlyFiles(c, now) ? {} : { gone_line: PAGE.textGone });
   if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));
@@ -754,7 +764,7 @@ const caseRow = object({
   ...fields(boolean, "can_right can_undo can_remove can_fine can_onit can_joke can_delete gives_strike can_answer can_accept counts"),
 }, ["id", "case_id"]);
 const personFlags = fields(boolean, "can_warn can_timeout can_kick can_ban can_allow");
-const caseFlags = fields(boolean, "has_message can_right can_undo can_answer can_accept can_stop");
+const caseFlags = fields(boolean, "has_message can_right can_undo can_answer can_accept can_stop can_remove can_fine can_onit can_joke can_delete");
 const method = (input: JsonSchema, run: typeof answer) => ({ needs, input, output: object({ done: string }), run });
 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
@@ -772,8 +782,8 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       empty: { strikes: 0, can_warn: false, can_timeout: false, can_kick: false, can_ban: false, can_allow: false },
       output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line") }, ["strikes", ...Object.keys(personFlags)]) },
     case: { needs, run: caseDetail, input: caseInput,
-      empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false },
-      output: object({ ...caseFlags, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line undo_line accept_line keep_line") }, Object.keys(caseFlags)) },
+      empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false },
+      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line undo_line accept_line keep_line remove_line delete_line") }, Object.keys(caseFlags)) },
   },
   methods: {
     answer: method(object({ case: caseId, answer: oneOf("right", "fine", "remove", "onit", "joke", "delete"), strike: boolean }, ["case", "answer"]), answer),
