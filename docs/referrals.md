@@ -25,9 +25,10 @@ The chat's invite announcement comes before the voice announcement, for people w
 until 2027-01-01 UTC. Its “Get my link” closes the announcement and opens the paywall with the invite first. LiveBar and
 usage bars take priority. With `REFERRALS=on`, the free-AI builder DM and owner notice DM also name `/camel invite`.
 
-`POST /api/me/paywall` records shown, buy and invite actions with their trigger and optional product. The money
-report counts people shown the paywall, buy clicks, invites, and purchases within 7 days after their first shown event
-in the last 14 days. It also counts events by trigger. The team is left out.
+`POST /api/me/paywall` records shown, buy and invite actions with their trigger, optional product and the kind of
+browser (`device`, `inApp`). The money report counts people shown the paywall, buy clicks, invites, and purchases
+within 7 days after their first shown event in the last 14 days. It also counts events by trigger, and people by
+device and by product clicked. The team is left out.
 
 ## Links and claims
 

@@ -211,6 +211,7 @@ only a log line before is now also an `ops_events` row, kept 14 days:
 | `terms_agreed` | someone's first agreement to the Terms and Privacy Policy as they are now (`terms_agreements`, src/shared/legal.ts); `ops_events` keeps 14 days, the table keeps them for good | (the user) version, via (`signin`, `dialog`, `mcp`, `discord`) |
 | `community_card_eligible`, `community_card_shown`, `community_card_join_clicked`, `community_card_dismissed` | the camelAI community card's A/B test (src/api/community-card.ts): the page of someone's first live bot opened within 7 days of it going live (either bucket), the card showed, Join the camelAI Discord, its ×; each once per person. `ops_events` keeps 14 days, `community_cards` keeps them for good | (the user) bucket (`shown`, `holdout`), bot |
 | `announcement_shown`, `announcement_tried`, `announcement_dismissed` | an announcement above the chat's message box (src/api/announcements.ts; the first, `voice-2026-10`, voice bots, for builders with a live bot and none that listens in voice, until 2026-11-10): it showed, its Try it, its ×; each once per person and announcement. `ops_events` keeps 14 days, `user_announcements` keeps them for good | (the user) announcement |
+| `paywall_shown`, `paywall_buy`, `paywall_invite` | the web app's paywall (`POST /api/me/paywall`, src/shared/paywall.ts): it opened, a product's buy link was clicked, an invite was copied or shared. The `money` tool's `funnel.paywall` reads them | (the user) trigger, product (a buy's), device, inApp ([the browser's kind](#after-a-sign-up)) |
 
 Writes never fail the request, and each node writes at most 240 a minute (more are dropped). `signin_failed` has a
 limit of its own within that, 30 a minute (`SIGNIN_FAILED_PER_MINUTE`): anyone can cause one, so past it they are
@@ -368,6 +369,12 @@ on; a person whose read failed is read the next round (their balance still diffe
 at). The `money` tool reads these with the purchase records and `camelrun_usage_daily` (the AI bill). What we keep of
 a sale is an estimate, 79% of the list price (Discord's 6% fee, then its 15% of the rest, about a point of tax):
 Discord's payout reports are the real figure.
+
+`funnel.paywall.by_device` splits the paywall's people by the browser's kind on its events (`device`; recorded from
+2026-11-11, so `null` is events from before): people shown, people who clicked buy, and of those, who bought within
+7 days of their first click on that device. `by_product` counts people who clicked each product, and who bought that
+product within 7 days of their first click on it. An iPad's Safari counts as desktop, and Discord's phone apps' link
+browsers as no in-app browser ([the browser's kind](#after-a-sign-up)).
 
 ### Sign-ins with Discord
 

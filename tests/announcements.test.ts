@@ -190,5 +190,5 @@ test("paywall ops events keep the signed-in person, trigger and optional product
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, { ok: true });
   const { rows } = await db.query("select kind, subject, detail from ops_events where kind = 'paywall_buy' and subject = $1", [USERS.di.id]);
-  assert.deepEqual(rows, [{ kind: "paywall_buy", subject: USERS.di.id, detail: { trigger: "menu", product: "plan" } }]);
+  assert.deepEqual(rows, [{ kind: "paywall_buy", subject: USERS.di.id, detail: { trigger: "menu", product: "plan", device: "unknown", inApp: null } }]);
 });
