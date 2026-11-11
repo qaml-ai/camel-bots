@@ -1,4 +1,5 @@
 import { CREATORS, CREATOR_PLATFORMS, creatorProfile, videoAccount, type CreatorPlatform } from "../src/shared/creators.ts";
+import { normalizePublicText } from "../src/shared/bot-legal.ts";
 // src/shared: the files the server and the web app share (web/vite.config.ts and web/tsconfig.json, "@shared/*"). The
 // Dockerfile's web stage copies only that folder, so imports must stay inside that folder.
 import { test } from "node:test";
@@ -6,11 +7,34 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 
+test("public text keeps joiners only between two emoji, so they cannot bypass the mark cap", () => {
+  assert.equal(normalizePublicText("👩‍💻 👨‍👩‍👧"), "👩‍💻 👨‍👩‍👧");
+  for (const text of ["a\u200db", "a\u200d💻", "👩\u200db", "\u200d👩", "👩\u200d", "👩\u200d\u200d💻"]) {
+    assert.equal(normalizePublicText(text), text.replaceAll("\u200d", ""));
+  }
+  for (const mark of ["\u030d", "\ufe0e", "\ufe0f"]) {
+    const cleaned = normalizePublicText(`a${(mark.repeat(3) + "\u200d").repeat(30)}`);
+    assert.equal(cleaned, `a${mark.repeat(3)}`);
+    assert.equal(normalizePublicText(cleaned), cleaned);
+  }
+});
+
+test("public text removes default ignorables and treats invisible-only lines as empty", () => {
+  const invisible = "\u034f\u115f\u1160\u3164\uffa0\u17b4\u17b5\u180b\u180c\u180d\ufe00\ufe0d\u{e0100}\u{e01ef}\u2065\ufff0\ufff8\u{e0080}\u{e0fff}";
+  assert.equal(normalizePublicText(`disc${invisible}ord`), "discord");
+  assert.equal(normalizePublicText("✈\ufe0e ✈\ufe0f"), "✈\ufe0e ✈\ufe0f");
+  assert.equal(normalizePublicText(`before\n${`${invisible}\u2800\t\u00a0\n`.repeat(17)}after`), "before\n\nafter");
+  for (const text of ["\u2800", " \u2800\t", invisible, "\ufe0e\ufe0f", `\n\u2800\n${invisible}\n`]) {
+    assert.equal(normalizePublicText(text), "");
+  }
+  assert.equal(normalizePublicText("before\n\u2800\n\u2800\nafter"), "before\n\nafter");
+});
+
 test("shared imports stay in src/shared: the web app's Docker stage copies only that folder", () => {
   const folder = new URL("../src/shared/", import.meta.url);
   const files = (readdirSync(folder, { recursive: true }) as string[]).filter(name => name.endsWith(".ts"))
     .map(name => name.split("\\").join("/")).sort();
-  assert.deepEqual(files, ["announcements.ts", "app-start.ts", "attached.ts", "bot-config.ts", "bot-ui.ts", "card-answers.ts", "create-flow-steps.ts", "creators.ts", "credits-forecast.ts", "dictation.ts", "free-tier.ts", "front-door.ts", "hello.ts", "known-names.ts", "lead-block.ts", "legal.ts", "made-with.ts", "manager-answer.ts", "next-steps.ts", "no-server.ts", "pages/compile.ts", "pages/index.ts", "pages/tree.ts", "paywall.ts", "referral-copy.ts", "rewards.ts", "safety-limits.ts", "secret-hosts.ts", "secrets.ts", "template-starts.ts", "version-label.ts", "voices.ts"]);
+  assert.deepEqual(files, ["announcements.ts", "app-start.ts", "attached.ts", "bot-config.ts", "bot-legal.ts", "bot-ui.ts", "card-answers.ts", "create-flow-steps.ts", "creators.ts", "credits-forecast.ts", "dictation.ts", "free-tier.ts", "front-door.ts", "hello.ts", "known-names.ts", "lead-block.ts", "legal.ts", "made-with.ts", "manager-answer.ts", "next-steps.ts", "no-server.ts", "pages/compile.ts", "pages/index.ts", "pages/tree.ts", "paywall.ts", "referral-copy.ts", "rewards.ts", "safety-limits.ts", "secret-hosts.ts", "secrets.ts", "template-starts.ts", "version-label.ts", "voices.ts"]);
 
   for (const name of files) {
     const source = readFileSync(new URL(name, folder), "utf8");

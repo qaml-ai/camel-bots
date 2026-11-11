@@ -39,11 +39,15 @@ test("openapi.json is generated from the API's schemas (npm run openapi)", () =>
   assert.deepEqual(JSON.parse(readFileSync(new URL("../openapi.json", import.meta.url), "utf8")), JSON.parse(JSON.stringify(openapi())));
 });
 
-test("OpenAPI describes public links, other servers and anonymous reports", () => {
+test("OpenAPI describes public links, policies, other servers and anonymous reports", () => {
   const api = openapi();
   for (const path of ["/api/bots/{id}/public-link", "/api/bots/{id}/public-link/code", "/api/bots/{id}/public-servers", "/api/bots/{id}/public-servers/{guild}", "/api/public-bots/{code}", "/api/public-bots/{code}/report"]) {
     assert.ok(api.paths[path], path);
   }
+  assert.ok(api.paths["/api/bots/{id}/public-texts/{kind}"]?.put);
+  assert.ok(api.paths["/api/bots/{id}/public-texts/{kind}"]?.delete);
+  assert.ok(api.paths["/api/public-bots/{code}/terms"]?.get);
+  assert.ok(api.paths["/api/public-bots/{code}/privacy"]?.get);
 });
 
 /** A zip's files by path, in order (its local headers: deflated or stored). */
@@ -1681,7 +1685,7 @@ test("known names (a popular bot's, Discord's, camel's own): refused when new; a
   assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: arcane.id })).body.name, "arcane");
   const back = await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null });
   assert.deepEqual(code(back), [409, "known_name"]);
-  assert.equal(back.body.error.message, "arcane is a well-known bot's name, so Camel's app can't use it. Rename your bot in Settings first: that renames your Discord app too.");
+  assert.equal(back.body.error.message, "arcane is a well-known bot's name, so Camel's app can't use it. Rename your bot in Settings first. That renames your Discord app too.");
   // Its app deleted on Discord, it can't be renamed: removing the app is the way, with the button's name.
   await db.query("update discord_apps set status = 'deleted' where application_id = $1", [arcane.id]);
   assert.equal((await call(ana, "PUT", `/api/bots/${pebble}/app`, { appId: null })).body.error.message,

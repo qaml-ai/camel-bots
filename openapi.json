@@ -4323,7 +4323,7 @@
     },
     "/api/bots/{id}/public-link": {
       "get": {
-        "summary": "The public add link and other-server count, for the owner or an editor. PUBLIC_LINKS=off returns 404 public_links_off",
+        "summary": "The public page, Terms/Privacy links, Camel's app switch and other-server count, for the owner or an editor. Creates a fixed own-app code on first need; PUBLIC_LINKS=off returns available=false and page=null",
         "operationId": "getApiBotsBy_idPubliclink",
         "parameters": [
           {
@@ -4442,11 +4442,111 @@
     },
     "/api/bots/{id}/public-link/code": {
       "post": {
-        "summary": "Replace the code (owner only). The old link stops working at once",
+        "summary": "Replace the code (owner only). The old link stops working at once; own apps return 409 link_fixed",
         "operationId": "postApiBotsBy_idPubliclinkCode",
         "parameters": [
           {
             "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bots/{id}/public-texts/{kind}": {
+      "put": {
+        "summary": "Save plain Terms or Privacy text (owner only). Empty restores the ready-made text; over 40,000 raw or 20,000 normalized characters returns 400 text_too_long",
+        "operationId": "putApiBotsBy_idPublictextsBy_kind",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutPublicText"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLink"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Restore the ready-made Terms or Privacy (owner only)",
+        "operationId": "deleteApiBotsBy_idPublictextsBy_kind",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
             "in": "path",
             "required": true,
             "schema": {
@@ -4536,7 +4636,7 @@
     },
     "/api/bots/{id}/public-servers/{guild}": {
       "delete": {
-        "summary": "Remove the bot from this server and block public re-adds (owner or editor)",
+        "summary": "Remove the bot from this server (owner or editor). On Camel's app, block public re-adds. On its own app, Remove only unbinds; the app stays in that server, answering mentions and commands, until a server admin kicks it",
         "operationId": "deleteApiBotsBy_idPublicserversBy_guild",
         "parameters": [
           {
@@ -4594,6 +4694,82 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PublicBot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/terms": {
+      "get": {
+        "summary": "Public Terms: owner text or null for the ready-made text, and date. No released facts",
+        "operationId": "getApiPublicbotsBy_codeTerms",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicBotText"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public-bots/{code}/privacy": {
+      "get": {
+        "summary": "Public Privacy: owner text or null for the ready-made text, date, and released facts only for ready-made text",
+        "operationId": "getApiPublicbotsBy_codePrivacy",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicBotText"
                 }
               }
             }
@@ -14379,6 +14555,83 @@
           "action"
         ]
       },
+      "PublicPage": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "nullable": true,
+            "type": "string"
+          },
+          "ownApp": {
+            "type": "boolean"
+          },
+          "portalUrl": {
+            "nullable": true,
+            "type": "string"
+          },
+          "terms": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              }
+            },
+            "required": [
+              "url",
+              "edited",
+              "updatedAt"
+            ]
+          },
+          "privacy": {
+            "nullable": true,
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "edited": {
+                "type": "boolean"
+              },
+              "updatedAt": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+              }
+            },
+            "required": [
+              "url",
+              "edited",
+              "updatedAt"
+            ]
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "not_live",
+              "own_app",
+              "needs_server_storage",
+              "name_reserved",
+              "team_blocked"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "ownApp",
+          "portalUrl",
+          "terms",
+          "privacy"
+        ]
+      },
       "PublicLink": {
         "oneOf": [
           {
@@ -14404,6 +14657,14 @@
               },
               "available": {
                 "type": "boolean"
+              },
+              "page": {
+                "nullable": true,
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PublicPage"
+                  }
+                ]
               }
             },
             "required": [
@@ -14411,7 +14672,8 @@
               "url",
               "canTurnOn",
               "servers",
-              "available"
+              "available",
+              "page"
             ]
           },
           {
@@ -14453,6 +14715,14 @@
               },
               "available": {
                 "type": "boolean"
+              },
+              "page": {
+                "nullable": true,
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PublicPage"
+                  }
+                ]
               }
             },
             "required": [
@@ -14461,7 +14731,8 @@
               "canTurnOn",
               "why",
               "servers",
-              "available"
+              "available",
+              "page"
             ]
           }
         ]
@@ -14543,6 +14814,9 @@
           "code": {
             "type": "string"
           },
+          "ownApp": {
+            "type": "boolean"
+          },
           "addUrl": {
             "type": "string"
           },
@@ -14606,8 +14880,181 @@
         },
         "required": [
           "code",
+          "ownApp",
           "addUrl",
           "bot"
+        ]
+      },
+      "PublicBotText": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "ownApp": {
+            "type": "boolean"
+          },
+          "bot": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "avatarEmoji": {
+                "nullable": true,
+                "type": "string"
+              },
+              "avatarColor": {
+                "nullable": true,
+                "type": "string"
+              },
+              "picture": {
+                "nullable": true,
+                "type": "string"
+              },
+              "about": {
+                "nullable": true,
+                "type": "string"
+              },
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description"
+                  ]
+                }
+              },
+              "asks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "avatarEmoji",
+              "avatarColor",
+              "picture",
+              "about",
+              "commands",
+              "asks"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "terms",
+              "privacy"
+            ]
+          },
+          "text": {
+            "nullable": true,
+            "type": "string"
+          },
+          "facts": {
+            "type": "object",
+            "properties": {
+              "storage": {
+                "type": "string",
+                "enum": [
+                  "bot",
+                  "server"
+                ]
+              },
+              "sharedData": {
+                "type": "boolean"
+              },
+              "messages": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "all",
+                  "addressed"
+                ]
+              },
+              "dms": {
+                "type": "boolean"
+              },
+              "history": {
+                "type": "boolean"
+              },
+              "members": {
+                "type": "boolean"
+              },
+              "presence": {
+                "type": "boolean"
+              },
+              "listen": {
+                "type": "boolean"
+              },
+              "recordVoice": {
+                "type": "boolean"
+              },
+              "ownApp": {
+                "type": "boolean"
+              },
+              "reactions": {
+                "type": "boolean"
+              },
+              "edits": {
+                "type": "boolean"
+              },
+              "voice": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "storage",
+              "sharedData",
+              "messages",
+              "dms",
+              "history",
+              "members",
+              "presence",
+              "listen",
+              "recordVoice",
+              "ownApp",
+              "reactions",
+              "edits",
+              "voice"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+          }
+        },
+        "required": [
+          "code",
+          "ownApp",
+          "bot",
+          "kind",
+          "text",
+          "updatedAt"
+        ]
+      },
+      "PutPublicText": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 40000
+          }
+        },
+        "required": [
+          "text"
         ]
       },
       "PublicBotReport": {
@@ -14626,6 +15073,14 @@
           "detail": {
             "type": "string",
             "maxLength": 1000
+          },
+          "page": {
+            "type": "string",
+            "enum": [
+              "about",
+              "terms",
+              "privacy"
+            ]
           }
         },
         "required": [

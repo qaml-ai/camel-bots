@@ -462,6 +462,8 @@ function useAppUpdate(appId: string, botId: string) {
       storeApp(client, app);
       void client.invalidateQueries({ queryKey: keys.bot(botId), exact: true });
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
+      // A rename can turn its page off (a look-alike name) or back on.
+      void client.invalidateQueries({ queryKey: keys.publicLink(botId) });
     },
   });
 }

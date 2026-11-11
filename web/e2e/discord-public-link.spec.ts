@@ -3,7 +3,9 @@ import { expect, test } from "@playwright/test";
 /**
  * A link anyone can post, for a bot on Camel's app (docs/design/public-add-link.md; src/pages/discord/bot/public-link.tsx
  * and src/pages/public-bot-page.tsx): turning it on asks first, the link and its other servers, Remove, Replace link,
- * turning it off; and the public page strangers see, its Report, and a link that stopped working.
+ * turning it off; and the public page strangers see, its Report, and a link that stopped working. On the Dashboard tab,
+ * the owner's card: the link, its Terms of Service and Privacy Policy (edit, back to the ready-made one), and on its own
+ * app, where Discord wants them.
  */
 
 test("Settings: turn on mochi's link after reading what it means, copy it, then turn it off", async ({ page }) => {
@@ -150,18 +152,98 @@ test("Dashboard tab: the link card shows the link while it is on, and the way to
   await expect(tab.getByRole("heading", { name: "mochi's link" })).toBeVisible();
 });
 
-test("Dashboard tab: no link card for an editor, or for a bot on its own app, even with a link on", async ({ page }) => {
+test("Dashboard tab: no link card for an editor, even with a link on", async ({ page }) => {
   const tab = page.getByRole("region", { name: "Dashboard", exact: true });
   // Sam's mochi, and you edit it.
   await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard&mockPublic=mochi&mockShared=bot_mochi&mockRole=collaborator");
   await expect(tab.getByRole("listitem").first()).toBeVisible();
   await expect(tab.getByRole("heading", { name: "mochi's link" })).toHaveCount(0);
   await expect(tab.getByRole("heading", { name: "A page anyone can open" })).toHaveCount(0);
-  // juniper runs on its own app: that app's link is the one to post.
-  await page.goto("/bots/bot_juniper?mock=apps&fast&tab=dashboard&mockPublic=juniper");
-  await expect(tab.getByRole("listitem").first()).toBeVisible();
-  await expect(tab.getByRole("heading", { name: "juniper's link" })).toHaveCount(0);
-  await expect(tab.getByRole("heading", { name: "A page anyone can open" })).toHaveCount(0);
+  await expect(tab.getByRole("link", { name: /^Terms of Service/ })).toHaveCount(0);
+});
+
+test("Dashboard tab: on Camel's app the card has its Terms of Service and Privacy Policy, without the Developer Portal", async ({ page }) => {
+  await page.goto("/bots/bot_mochi?mock=seeded&fast&tab=dashboard&mockPublic=mochi");
+  const tab = page.getByRole("region", { name: "Dashboard", exact: true });
+  await expect(tab.getByRole("heading", { name: "mochi's link" })).toBeVisible();
+  await expect(tab.getByRole("link", { name: /^Terms of Service/ })).toHaveAttribute("href", /\/b\/demo\/terms$/);
+  await expect(tab.getByRole("link", { name: /^Privacy Policy/ })).toHaveAttribute("href", /\/b\/demo\/privacy$/);
+  await expect(tab.getByText("Ready-made terms, linked from mochi's page.")).toBeVisible();
+  await expect(tab.getByText("Developer Portal")).toHaveCount(0);
+  await expect(tab.getByText("Its address stays the same", { exact: false })).toHaveCount(0);
+});
+
+test("Dashboard tab: a bot on its own app has its page, its address for good, and where Discord wants its two texts", async ({ page }) => {
+  await page.goto("/bots/bot_juniper?mock=apps&fast&tab=dashboard");
+  const tab = page.getByRole("region", { name: "Dashboard", exact: true });
+  await expect(tab.getByRole("heading", { name: "juniper's link" })).toBeVisible();
+  await expect(tab.getByRole("textbox", { name: "juniper's link" })).toHaveValue(/\/b\/k3j9x0qz2m$/);
+  await expect(tab.getByText("juniper's page on the web. Its address stays the same while it's on its own app.")).toBeVisible();
+  await expect(tab.getByRole("button", { name: /Replace/ })).toHaveCount(0);
+  await expect(tab.getByText("Ready-made terms. Discord asks for a link to these when you get juniper verified.")).toBeVisible();
+  await expect(tab.getByText("Ready-made policy. Discord asks for a link to this too.")).toBeVisible();
+  await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into “Terms of Service URL” and the Privacy link into “Privacy Policy URL”.")).toBeVisible();
+  await expect(tab.getByRole("link", { name: "Open Developer Portal" })).toHaveAttribute("href", "https://discord.com/developers/applications/1300000000000000099/information");
+  await expect(tab.getByRole("button", { name: "Copy link to Terms of Service" })).toBeVisible();
+});
+
+test("Dashboard tab: edit its Terms of Service, then go back to the ready-made one", async ({ page }) => {
+  await page.goto("/bots/bot_juniper?mock=apps&fast&tab=dashboard");
+  const tab = page.getByRole("region", { name: "Dashboard", exact: true });
+  await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
+  const edit = page.getByRole("dialog", { name: "Edit Terms of Service" });
+  await expect(edit).toContainText("Anyone can read this. It shows as plain text, with no links. A short line on its own becomes a heading.");
+  await expect(edit).toContainText("Your link stays the same, and changes show on it right away. You're responsible for what you write here.");
+  await expect(edit).toContainText("The ready-made one updates itself when you publish changes. You can go back to it anytime.");
+  const field = edit.getByRole("textbox", { name: "Terms of Service" });
+  // The ready-made one to start from, and nothing to save until it changes; no ready-made one to go back to yet.
+  await expect(field).toHaveValue(/^Using juniper\n\njuniper is a Discord bot made with camelAI\./);
+  await expect(edit.getByRole("button", { name: "Save" })).toBeDisabled();
+  await expect(edit.getByRole("button", { name: "Use the ready-made one" })).toHaveCount(0);
+
+  // Past the cap: what to do, and no Save.
+  await field.fill("x".repeat(20_001));
+  await expect(edit.getByText("Shorten it to 20,000 characters. It has 20,001.")).toBeVisible();
+  await expect(edit.getByRole("button", { name: "Save" })).toBeDisabled();
+  await field.fill("x".repeat(19_000));
+  await expect(edit.getByText("19,000 of 20,000 characters")).toBeVisible();
+
+  await field.fill("House rules\n\nBe kind to juniper and to each other.");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Terms of Service saved")).toBeVisible();
+  await expect(edit).toHaveCount(0);
+  await expect(tab.getByText(/^Written by you\. Updated /)).toBeVisible();
+  await expect(tab.getByText("Ready-made policy. Discord asks for a link to this too.")).toBeVisible();
+
+  // Opened again: what's saved, and the ready-made one is a click away.
+  await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
+  await expect(field).toHaveValue("House rules\n\nBe kind to juniper and to each other.");
+  // Their text is deleted: asked first. Cancel keeps it.
+  await edit.getByRole("button", { name: "Use the ready-made one" }).click();
+  let ask = page.getByRole("alertdialog", { name: "Go back to the ready-made one?" });
+  await expect(ask).toContainText("Your text is deleted. The ready-made one takes its place.");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(field).toHaveValue("House rules\n\nBe kind to juniper and to each other.");
+  await edit.getByRole("button", { name: "Use the ready-made one" }).click();
+  ask = page.getByRole("alertdialog", { name: "Go back to the ready-made one?" });
+  await ask.getByRole("button", { name: "Use the ready-made one" }).click();
+  await expect(page.getByText("The ready-made Terms of Service are back")).toBeVisible();
+  await expect(edit).toHaveCount(0);
+  await expect(tab.getByText("Ready-made terms. Discord asks for a link to these when you get juniper verified.")).toBeVisible();
+  await expect(tab.getByText(/^Written by you/)).toHaveCount(0);
+  // Opened again right after: the ready-made one, never the text from before.
+  await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
+  await expect(field).toHaveValue(/^Using juniper\n\n/);
+  await expect(edit.getByRole("button", { name: "Use the ready-made one" })).toHaveCount(0);
+});
+
+test("Dashboard tab: a page the team turned off says so, with no links", async ({ page }) => {
+  await page.goto("/bots/bot_juniper?mock=apps&fast&tab=dashboard&mockPublicWhy=team_blocked");
+  const tab = page.getByRole("region", { name: "Dashboard", exact: true });
+  await expect(tab.getByRole("heading", { name: "juniper's page" })).toBeVisible();
+  await expect(tab.getByText("The camelBots team turned off juniper's page, and its Terms of Service and Privacy Policy with it.", { exact: false })).toBeVisible();
+  await expect(tab.getByRole("button", { name: /^Copy/ })).toHaveCount(0);
 });
 
 

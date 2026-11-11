@@ -122,11 +122,11 @@ export interface Api {
   botHistory(id: string, cursor?: string): Promise<import("./types").BotHistory>;
   invitation(token: string): Promise<import("./types").BotInvitation>;
   joinBot(token: string): Promise<import("./types").BotSharing>;
-  /** Its link anyone can post (on Camel's app), its owner's and editors' to read. */
+  /** Its public page and Camel's app switch, its owner's and editors' to read. */
   publicLink(id: string): Promise<import("./types").PublicLink>;
   /** Turn it on (its owner only; 409 with `why` when it can't be yet), or off: `remove` takes it out of every other server too. */
   setPublicLink(id: string, on: boolean, options?: { remove?: boolean }): Promise<import("./types").PublicLink>;
-  /** A new address: the old one stops working at once. Its owner only. */
+  /** A new address: the old one stops working at once. Its owner only; own apps return 409 link_fixed. */
   newPublicLinkCode(id: string): Promise<import("./types").PublicLink>;
   /** The servers it was added to through its link, newest first, 50 a page; `q` matches their names. */
   publicServers(id: string, options?: { q?: string; cursor?: string }): Promise<import("./types").PublicServers>;
@@ -134,7 +134,10 @@ export interface Api {
   removePublicServer(id: string, guildId: string): Promise<void>;
   /** The public page's bot, for anyone (no sign-in): 404 `link_off` once its link is off or replaced. */
   publicBot(code: string): Promise<import("./types").PublicBot>;
-  reportPublicBot(code: string, report: { reason: import("./types").PublicReportReason; detail?: string }): Promise<void>;
+  publicBotText(code: string, kind: import("./types").PublicTextKind): Promise<import("./types").PublicBotText>;
+  /** Save plain text, or restore the ready-made text with null (owner only). */
+  setPublicText(id: string, kind: import("./types").PublicTextKind, text: string | null): Promise<import("./types").PublicLink>;
+  reportPublicBot(code: string, report: { reason: import("./types").PublicReportReason; detail?: string; page?: "about" | import("./types").PublicTextKind }): Promise<void>;
   webhooks(id: string): Promise<Array<{ name: string; url: string }>>;
   rotateWebhook(id: string, name: string): Promise<{ name: string; url: string }>;
   /** Its safety limits (@shared/safety-limits), for this bot alone: all at the defaults sets it back on them. */

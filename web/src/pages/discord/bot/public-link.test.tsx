@@ -9,7 +9,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => () => {} }));
 vi.mock("@/api", () => ({ api: {}, ApiError: class extends Error {} }));
-vi.mock("@/api/queries", () => ({ errorText: () => "error" }));
+vi.mock("@/api/queries", () => ({ errorText: () => "error", keys: { publicLink: (id: string) => ["bots", id, "public-link"] } }));
 vi.mock("@/i18n", () => ({ useI18n: () => ({ locale: "en", t: (key: string, values: Record<string, unknown> = {}) => key.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name])) }) }));
 vi.mock("../chat/chat-store", () => ({ buildInChat: () => {} }));
 vi.mock("./people", () => ({ ModalX: () => null }));

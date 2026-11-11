@@ -182,6 +182,8 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       void client.invalidateQueries({ queryKey: keys.bots, exact: true });
       // Which of its servers show its look now (none while it's on its own app).
       void client.invalidateQueries({ queryKey: keys.serverProfile(bot.id) });
+      // Its page: on its own app it has one at a fixed address, on Camel's app only while its link is on.
+      void client.invalidateQueries({ queryKey: keys.publicLink(bot.id) });
       setIncomplete(null);
       setStep("done");
     },
@@ -190,6 +192,7 @@ function Picker({ bot, onClose }: { bot: Bot; onClose: () => void }) {
       const stands = movedAnyway(error);
       await Promise.all([
         client.invalidateQueries({ queryKey: keys.bot(bot.id), exact: true }),
+        client.invalidateQueries({ queryKey: keys.publicLink(bot.id) }),
         stands ? client.invalidateQueries({ queryKey: keys.apps }) : null,
         stands ? client.invalidateQueries({ queryKey: keys.bots, exact: true }) : null,
       ]);

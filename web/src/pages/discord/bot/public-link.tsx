@@ -5,7 +5,7 @@ import { useDeferredValue, useId, useRef, useState, type ReactNode } from "react
 import { toast } from "sonner";
 import { api, ApiError, type Bot } from "@/api";
 import type { PublicLink, PublicServer } from "@/api/types";
-import { errorText } from "@/api/queries";
+import { errorText, keys } from "@/api/queries";
 import { modalBody, modalContent, modalFooter } from "@/components/discord/modal";
 import { modalHead } from "@/components/discord/modal-x";
 import { ModalX } from "./people";
@@ -23,7 +23,7 @@ import { LinkField } from "./invite-link";
 import { small } from "./problems";
 
 /** Settings' row and the Dashboard tab's link card read the one link. */
-export const publicLinkKey = (bot: string) => ["bots", bot, "public-link"] as const;
+export const publicLinkKey = keys.publicLink;
 const linkKey = publicLinkKey;
 const serversKey = (bot: string) => ["bots", bot, "public-servers"] as const;
 
@@ -108,7 +108,7 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
     return (
       <Block title={t("Anyone can add {name}", { name: bot.name })} line={
         found.why === "not_live" ? t("Once {name} is live, you can get a link anyone can post.", { name: bot.name })
-          : found.why === "name_reserved" ? t("Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.", { name: bot.name })
+          : found.why === "name_reserved" ? t("Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.", { name: bot.name })
           : found.why === "team_blocked" ? t("The camelBots team turned off {name}'s link. Ask in the camelAI server if you think that's wrong.", { name: bot.name })
           : t("First, {name} needs to keep each server's data separate.", { name: bot.name })
       }>
@@ -255,8 +255,8 @@ function TurnOffDialog({ name, servers, open, busy, onConfirm, onClose }: { name
   );
 }
 
-/** A yes-or-no question with one main action. */
-function Confirm({ open, busy, title, line, action, danger = false, onConfirm, onClose }: {
+/** A yes-or-no question with one main action (also the Terms and Privacy edit window's, page/text-edit.tsx). */
+export function Confirm({ open, busy, title, line, action, danger = false, onConfirm, onClose }: {
   open: boolean; busy: boolean; title: string; line: string; action: string; danger?: boolean; onConfirm: () => void; onClose: () => void;
 }) {
   const { t } = useI18n();

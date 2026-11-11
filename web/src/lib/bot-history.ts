@@ -203,7 +203,13 @@ export function changeWords(change: BotHistoryChange, count = 1): { parts: Part[
     case "public_link_off":
       return detail.remove ? say(translateText("{who} turned off its link and took it out of other servers")) : say(translateText("{who} turned off its link anyone can post"));
     case "public_link_code":
-      return say(translateText("{who} replaced its link anyone can post"));
+      // Nobody: Camel gave a page on its own app a new address, as the old one was a link turned off on Camel's app.
+      return change.by ? say(translateText("{who} replaced its link anyone can post")) : say(translateText("{who} gave its page a new address"));
+    // Its Terms of Service and Privacy Policy: written by its owner, or the ready-made ones again. Never their words.
+    case "public_text":
+      if (detail.kind === "terms") return detail.reset ? say(translateText("{who} went back to the ready-made Terms of Service")) : say(translateText("{who} edited its Terms of Service"));
+      if (detail.kind === "privacy") return detail.reset ? say(translateText("{who} went back to the ready-made Privacy Policy")) : say(translateText("{who} edited its Privacy Policy"));
+      return say(translateText("{who} edited its Terms of Service or Privacy Policy"));
     case "public_server_removed":
       return say(translateText("{who} took it out of {server}"), server());
     case "unshared":

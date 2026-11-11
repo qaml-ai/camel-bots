@@ -12,7 +12,9 @@ import type { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { changesVia } from "./bot-changes.ts";
-import { PublicLinks, LINK_OFF } from "./public-links.ts";
+import { PublicLinks, LINK_OFF, publicTextTooLong } from "./public-links.ts";
+import { publicTextTitle, type PublicTextKind } from "../shared/bot-legal.ts";
+import { appInstallUrl } from "../discord/apps.ts";
 import { sharedAppPermissions } from "../discord/server-profiles.ts";
 import { botPermissions, grantUrl } from "../discord/install.ts";
 import { addLinkPreview, publicLinkPreview, installPage, isDiscordPreview } from "./install-page.ts";
@@ -299,9 +301,9 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return config.publicLinks;
   };
   const publicFailed = (message = LINK_OFF, status = 400, code?: string) => installPage({ ok: false, title: message.replace(/\.$/, ""), detail: message, links: code ? [{ label: "Start again", href: `/b/${code}/add` }] : [] }, status);
-  const publicPreview = async (code: string) => {
+  const publicPreview = async (code: string, kind?: PublicTextKind) => {
     const value = await publicLinks().publicBot(code);
-    return publicLinkPreview(value.bot, config.publicUrl);
+    return publicLinkPreview(value.bot, config.publicUrl, kind ? publicTextTitle(kind) : undefined);
   };
   const reportLimit = new ClientLimit(5);
   route("GET", "/api/bots/:id/public-link", async (_request, params, context) => {
@@ -324,6 +326,20 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     const { session, bot } = await owned(context, params);
     return ok(S.PublicLink, await links.turnOn(bot, session.user.id, true));
   });
+  route("PUT", "/api/bots/:id/public-texts/:kind", async (request, params, context) => {
+    const links = publicLinks(), { session, bot } = await owned(context, params);
+    const kind = S.PublicTextKind.safeParse(params.kind);
+    if (!kind.success) throw notFound();
+    const input = await body(request, S.PutPublicText, (issue, value) => issue.code === "too_big" && issue.path[0] === "text"
+      ? publicTextTooLong(bot, session.user.id, (value as { text: string }).text.length) : undefined);
+    return ok(S.PublicLink, await links.setText(bot, session.user.id, kind.data, input.text));
+  });
+  route("DELETE", "/api/bots/:id/public-texts/:kind", async (_request, params, context) => {
+    const links = publicLinks(), { session, bot } = await owned(context, params);
+    const kind = S.PublicTextKind.safeParse(params.kind);
+    if (!kind.success) throw notFound();
+    return ok(S.PublicLink, await links.setText(bot, session.user.id, kind.data, null));
+  });
   route("GET", "/api/bots/:id/public-servers", async (request, params, context) => {
     const links = publicLinks();
     const { bot } = await worked(context, params), query = new URL(request.url).searchParams;
@@ -336,13 +352,17 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     return new Response(null, { status: 204 });
   });
   route("GET", "/api/public-bots/:code", async (_request, params) => {
-    const links = publicLinks(), row = await links.live(params.code);
+    const links = publicLinks(), row = await links.page(params.code);
     console.log(JSON.stringify({ type: "public_link", stage: "view", bot: row.bot }));
     const value = await links.publicBot(params.code, row);
+    if (row.app) return ok(S.PublicBot, { ...value, addUrl: `/b/${params.code}/add` });
     const permissions = botPermissions(row.manifest, { sharedApp: true });
     const claim: UseClaim = { k: "use", c: params.code, capabilities: value.bot.asks, q: String(permissions), a: String(permissions), e: Date.now() + INSTALL_MS };
     const token = auth.seal(Buffer.from(JSON.stringify({ k: "public-page", e: Date.now() + 10 * 60_000, claim })).toString("base64url"));
     return ok(S.PublicBot, { ...value, addUrl: `/b/${params.code}/add?t=${encodeURIComponent(token)}` });
+  });
+  for (const kind of ["terms", "privacy"] as const) route("GET", `/api/public-bots/:code/${kind}`, async (_request, params) => {
+    return ok(S.PublicBotText, await publicLinks().publicText(params.code, kind));
   });
   route("POST", "/api/public-bots/:code/report", async (request, params) => {
     const links = publicLinks(), input = await body(request, S.PublicBotReport);
@@ -350,26 +370,31 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
       limitHit("public_reports", null, null, 5);
       throw new ApiError(429, "public_report_limited", "Too many reports. Try again in a minute.", undefined, ClientLimit.retryAfter());
     }
-    await links.report(params.code, input.reason, input.detail, clientIp(request));
+    await links.report(params.code, input.reason, input.detail, clientIp(request), input.page);
     return new Response(null, { status: 204 });
   });
   route("GET", "/b/:code/picture", async (_request, params) => {
-    const row = await publicLinks().live(params.code);
-    const found = row.picture_hash && await bots.pictureFile(row.bot, row.picture_hash);
+    const row = await publicLinks().page(params.code);
+    // Its own app's page shows the app's avatar from Discord's CDN: Camel's-app uploads stay hidden.
+    const found = !row.app && row.picture_hash && await bots.pictureFile(row.bot, row.picture_hash);
     if (!found) throw notFound();
     return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   });
   // Keep the public code as the sign-up ref; a redirect must not expose the bot's internal id either.
   route("GET", "/b/:code/make", async (_request, params) => {
-    const row = await publicLinks().live(params.code).catch(() => null);
+    const row = await publicLinks().page(params.code).catch(() => null);
     console.log(JSON.stringify({ type: "public_link", stage: "make", bot: row?.bot ?? null }));
     return new Response(null, { status: 302, headers: { location: row ? `/new?ref=public-${params.code}` : "/new?ref=public-link-off", "cache-control": "no-store" } });
   });
   route("GET", "/b/:code/add", async (request, params) => {
     const links = publicLinks();
     try {
-      const row = await links.live(params.code);
+      const row = await links.page(params.code);
       if (isDiscordPreview(request.headers.get("user-agent"))) return await publicPreview(params.code);
+      if (row.app) {
+        console.log(JSON.stringify({ type: "public_link", stage: "add", bot: row.bot }));
+        return new Response(null, { status: 302, headers: { location: appInstallUrl(row.app, undefined, botPermissions(row.manifest, { sharedApp: false })), "cache-control": "no-store" } });
+      }
       const guild = new URL(request.url).searchParams.get("guild");
       if (guild && !/^\d{15,21}$/.test(guild)) throw badRequest("Pick a server from Discord.");
       const query = new URL(request.url).searchParams;
@@ -1795,13 +1820,23 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
           return null;
         }
       }
-      const publicPage = /^\/b\/([^/]+)$/.exec(path);
-      const publicRoute = /^\/b\//.test(path) || /^\/api\/public-bots(?:\/|$)/.test(path) || /^\/api\/bots\/[^/]+\/public-(?:link|servers)(?:\/|$)/.test(path);
-      if (publicRoute) publicLinks();
-      if (publicPage && request.method === "GET") {
-        publicLinks().check();
-        return isDiscordPreview(request.headers.get("user-agent")) ? await publicPreview(publicPage[1]!) : null;
+      let pagePath = path;
+      try { pagePath = decodeURIComponent(path); }
+      catch {
+        // Do not hand malformed public pages to the web server's path decoder, including encoded /b/ aliases.
+        if (/^\/(?:b|%62)(?:\/|%2f)/i.test(path)) throw notFound();
       }
+      const publicPage = /^\/b\/([^/]+)(?:\/(terms|privacy))?\/?$/.exec(pagePath);
+      const publicRoute = /^\/b\//.test(path) || /^\/api\/public-bots(?:\/|$)/.test(path) || /^\/api\/bots\/[^/]+\/public-(?:link|servers|texts)(?:\/|$)/.test(path);
+      if (publicPage && (request.method === "GET" || (publicPage[2] && request.method === "HEAD"))) {
+        const kind = publicPage[2] as PublicTextKind | undefined;
+        // Readers always get the web app, including dead policy links. Failed previews do too.
+        if (kind) return request.method === "GET" && isDiscordPreview(request.headers.get("user-agent")) ? await publicPreview(publicPage[1]!, kind).catch(() => null) : null;
+        publicLinks().check();
+        if (isDiscordPreview(request.headers.get("user-agent"))) return await publicPreview(publicPage[1]!, kind);
+        return null;
+      }
+      if (publicRoute) publicLinks();
       const isApi = publicRoute || path.startsWith("/api/") || path.startsWith("/auth/") || /^\/bots\/[^/]+\/add$/.test(path) || path === "/add"
         || (path === "/new" && (url.searchParams.has("prompt") || url.searchParams.has("ref")));
       if (!isApi) return null;
@@ -1821,7 +1856,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
         return await found.route.handler(request, found.params, context);
       };
       // A read is asked again when the database connection failed (a failover, a restart): the API's GETs change
-      // nothing. /auth/ and the add pages' GETs are not reads (an OAuth code works once). What its routes change on a
+      // nothing, except public-link's idempotent own-app insert. /auth/ and the add pages' GETs are not reads (an OAuth
+      // code works once). What its routes change on a
       // bot is recorded as made on the web (src/api/bot-changes.ts).
       return await changesVia("web", () => request.method === "GET" && path.startsWith("/api/") ? retrying(handle) : handle());
     } catch (error) {
@@ -2000,13 +2036,17 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/bots/{id}/next-steps", summary: "What adding it asks next and how people use it: whether it needs a text channel, and for a voice bot its join command, names and how it answers", response: S.NextSteps },
   { method: "GET", path: "/api/bots/{id}/reach", summary: "Where messages can't reach a bot under its own app: its channels its app's role can't see or post in, and ones its owner wrote in that it isn't added to", response: S.BotReach },
   { method: "GET", path: "/api/bots/{id}/changes", summary: "What publishing now would release: the next version, and the code files and commands changed since the live one", response: S.BotChanges },
-  { method: "GET", path: "/api/bots/{id}/public-link", summary: "The public add link and other-server count, for the owner or an editor. PUBLIC_LINKS=off returns 404 public_links_off", response: S.PublicLink },
+  { method: "GET", path: "/api/bots/{id}/public-link", summary: "The public page, Terms/Privacy links, Camel's app switch and other-server count, for the owner or an editor. Creates a fixed own-app code on first need; PUBLIC_LINKS=off returns available=false and page=null", response: S.PublicLink },
   { method: "PUT", path: "/api/bots/{id}/public-link", summary: "Turn on the public add link (owner only). Needs a live bot on Camel's app, server storage and an unreserved name; otherwise 409 with the reason", response: S.PublicLink },
   { method: "DELETE", path: "/api/bots/{id}/public-link", summary: "Turn off the link (owner only). With remove=1 also unbind every other server, without blocking", response: S.PublicLink, query: { remove: "1 to remove the bot from every other server too" } },
-  { method: "POST", path: "/api/bots/{id}/public-link/code", summary: "Replace the code (owner only). The old link stops working at once", response: S.PublicLink },
+  { method: "POST", path: "/api/bots/{id}/public-link/code", summary: "Replace the code (owner only). The old link stops working at once; own apps return 409 link_fixed", response: S.PublicLink },
+  { method: "PUT", path: "/api/bots/{id}/public-texts/{kind}", summary: "Save plain Terms or Privacy text (owner only). Empty restores the ready-made text; over 40,000 raw or 20,000 normalized characters returns 400 text_too_long", body: S.PutPublicText, response: S.PublicLink },
+  { method: "DELETE", path: "/api/bots/{id}/public-texts/{kind}", summary: "Restore the ready-made Terms or Privacy (owner only)", response: S.PublicLink },
   { method: "GET", path: "/api/bots/{id}/public-servers", summary: "Other servers, newest first, 50 a page (owner or editor). q matches the server name without case; cursor is the previous next", response: S.PublicServers, query: { q: "Server name, case-insensitive", cursor: "The previous page’s next cursor" } },
-  { method: "DELETE", path: "/api/bots/{id}/public-servers/{guild}", summary: "Remove the bot from this server and block public re-adds (owner or editor)", status: 204 },
+  { method: "DELETE", path: "/api/bots/{id}/public-servers/{guild}", summary: "Remove the bot from this server (owner or editor). On Camel's app, block public re-adds. On its own app, Remove only unbinds; the app stays in that server, answering mentions and commands, until a server admin kicks it", status: 204 },
   { method: "GET", path: "/api/public-bots/{code}", summary: "Public bot look, released commands and permissions. No account needed; 404 link_off for an ended link", response: S.PublicBot },
+  { method: "GET", path: "/api/public-bots/{code}/terms", summary: "Public Terms: owner text or null for the ready-made text, and date. No released facts", response: S.PublicBotText },
+  { method: "GET", path: "/api/public-bots/{code}/privacy", summary: "Public Privacy: owner text or null for the ready-made text, date, and released facts only for ready-made text", response: S.PublicBotText },
   { method: "POST", path: "/api/public-bots/{code}/report", summary: "Report a public bot. No account needed; usual mutation CSRF headers required. At most five reports per client per minute", body: S.PublicBotReport, status: 204 },
   { method: "GET", path: "/api/bots/{id}/sharing", summary: "Whether the bot is shared, its editors and their usernames, and (its owner only) its pending named invites, oldest first. For its owner and collaborators; 404 for anyone else", response: S.BotSharing },
   { method: "PUT", path: "/api/bots/{id}/sharing", summary: "Share the bot (its owner): its manager agent writes its code from now on. Again changes nothing. 403 owner_only for a collaborator", response: S.BotSharing },

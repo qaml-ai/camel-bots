@@ -162,6 +162,18 @@ database), and their Activity shows "Someone changed their status" without the t
 Presences are never sent to a model by camel-bots (a bot's own code could include them in a `ctx.ai` prompt, which is
 the owner's choice, as with messages), and are never used for training, advertising or analytics.
 
+## Public Terms and Privacy
+
+Public Terms and Privacy (`bot_public_texts`) are owner-written plain text, at most 20,000 normalized Unicode code
+points each, with kind, owner id and edit time. Anyone can read them while the bot's public page is available,
+including without JavaScript through an escaped noscript copy. They are never put in preview tags. Reset deletes
+the row; deleting the bot cascades both rows. No row means the ready-made text computed from its released version.
+Changing the public code keeps the texts. They stay while the page is off, including after moving back to Camel's
+app, until the owner resets them or deletes the bot. A team block hides them and refuses edits without deleting them.
+`bot_changes` keeps only the kind and length, or a reset marker, under its existing 90-day retention. The operator
+public-links report shows lengths and dates, never the texts. `bot_public_reports.page` says whether a report came
+from About, Terms or Privacy; the report's existing daily address hash and retention do not change.
+
 ## Deletion
 
 - Deleting a bot (web app or camel-builder) deletes its database (live and preview, S3 snapshots included), its
