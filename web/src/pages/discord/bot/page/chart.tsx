@@ -23,6 +23,8 @@ const GUTTER = 36, PLOT = 144, TALL = 216, BELOW = 24;
 export const chartHeight = (width: number) => (width >= 560 ? TALL : PLOT) + BELOW;
 /** A line of more points than this draws no dot on each one: a dot shows where it is pointed at. */
 const DOTS = 20;
+/** The room under a plot for its labels, for a caller that sets the plot's height (the dashboards window's art). */
+export const CHART_BELOW = BELOW;
 /** About what one character of a chart's 12px numbers and names takes. */
 const CHAR = 7;
 /** The space kept clear at each side of the plot, and the three even steps up the side. */
@@ -180,7 +182,8 @@ function barPath(x: number, y: number, width: number, bottom: number): string {
 /** A square block: a stacked bar's part under its top one. */
 const blockPath = (x: number, y: number, width: number, bottom: number) => `M${x},${bottom}V${y}H${x + width}V${bottom}Z`;
 
-export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel, stacked = false, totalLabel = "Total", nameOf = (key: string) => key }: {
+/** `plot`: the plot's height, when something other than a page draws the chart taller (the dashboards window's art). */
+export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLabel, stacked = false, totalLabel = "Total", nameOf = (key: string) => key, plot }: {
   rows: readonly unknown[]; kind: "line" | "bar"; x: string; y: string | readonly string[]; label?: string; format?: PageFormat; locale: string; fallbackLabel: string;
   /** Kit 3: one bar a row, its series on top of each other. Only for bars of two series or more. */
   stacked?: boolean;
@@ -188,6 +191,8 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   totalLabel?: string;
   /** Kit 3: the words for a series (the Chart's `names`), else its field's name. */
   nameOf?: (key: string) => string;
+  /** The plot's height, when something other than a page draws the chart taller (the dashboards window's art). */
+  plot?: number;
 }) {
   const [ref, width] = useWidth();
   // The soft fill under a line fades to nothing at the foot: its gradient's id is the chart's own.
@@ -202,7 +207,7 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const { base, step } = axisRange(kind, all, whole);
   const top = base + step * STEPS;
   const w = Math.max(width, 160);
-  const plotH = chartHeight(w) - BELOW;
+  const plotH = plot ?? chartHeight(w) - BELOW;
   const show = (value: number) => chartNumber(value, format, locale);
   // The numbers up the side get the room their longest one needs, so "1,200" never runs out of the card's padding.
   const ticks = Array.from({ length: STEPS + 1 }, (_, k) => show(base + step * k));

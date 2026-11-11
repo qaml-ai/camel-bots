@@ -100,6 +100,10 @@ it("answers a public bot's dashboard as the server does, by who is looking", asy
     .toEqual({ owner: false, botId: null, servers: [{ id: "900000000000000002", name: "Dice Goblins", iconUrl: null, rights: "member" }] });
   expect(publicDashboardSchema.parse(await as("?mockPublicViewer=two").publicDashboard("demo")))
     .toMatchObject({ owner: false, botId: "mochi-id", servers: [{ name: "Cozy Corner", rights: "member" }, { name: "Dice Goblins", rights: "manager" }] });
+  // A plain member of a server that added it through its link: a member page, still no bot id.
+  expect(publicDashboardSchema.parse(await as("?mockPublicViewer=other-member").publicDashboard("demo")))
+    .toEqual({ owner: false, botId: null, servers: [{ id: "900000000000000001", name: "Cozy Corner", iconUrl: null, rights: "member" }] });
+  expect(as("?mockPublicViewer=other-member").pagesAt("demo", "900000000000000001")).toEqual({ bot: "mochi-id", viewer: "member" });
   expect(await as("?mockPublicViewer=none").publicDashboard("demo")).toEqual({ owner: false, botId: null, servers: [] });
   expect(await as("?mockPublicViewer=owner").publicDashboard("demo")).toEqual({ owner: true, botId: "mochi-id", servers: [] });
   // Its pages, by the code: in a server they share with it, with their rights there; any other server is refused.

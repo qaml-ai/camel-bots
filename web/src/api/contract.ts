@@ -78,8 +78,8 @@ export interface Api {
   appError(report: AppErrorReport): Promise<void>;
   /** Tell the server what happened with the camelAI community card (its A/B test); Join and × close it for good. */
   communityCard(action: CommunityCardAction): Promise<void>;
-  /** Tell the server what happened with an announcement above the chat; Try it and × close it for good. */
-  announcement(announcement: Announcement, action: AnnouncementAction): Promise<void>;
+  /** Record an announcement action once. A window opens only when its shown claim returns recorded: true. */
+  announcement(announcement: Announcement, action: AnnouncementAction): Promise<{ recorded: boolean }>;
   paywallEvent(body: { action: PaywallAction; trigger: PaywallTrigger; product?: CreditProduct }): Promise<void>;
   /** Email a 6-digit code to an address the person wants to add (429 with `retryAfter` when asked too often). */
   requestEmailCode(address: string): Promise<EmailCodeSent>;
@@ -136,7 +136,7 @@ export interface Api {
   /** The public page's bot, for anyone (no sign-in): 404 `link_off` once its link is off or replaced. */
   publicBot(code: string): Promise<import("./types").PublicBot>;
   /**
-   * The servers someone signed in shares with a public bot, for its dashboard (`/b/<code>/dashboard`): 401 signed out,
+   * The servers where someone signed in has a page to open for a public bot, for its dashboard (`/b/<code>/dashboard`): 401 signed out,
    * 404 `link_off` (its page is off, or no such code), 404 `pages_off`, 503 or 429 while Discord doesn't answer.
    */
   publicDashboard(code: string): Promise<import("./types").PublicDashboard>;

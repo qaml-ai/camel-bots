@@ -1,7 +1,8 @@
 import { CREATOR_OFFER_SQL } from "../app/creator-sql.ts";
 import type { Db } from "../db.ts";
 import { opsEvent } from "../ops/events.ts";
-import { announcementsFor, type Announcement, type AnnouncementAction } from "../shared/announcements.ts";
+import { PAGES_BACKFILL_DONE_KEY } from "../ops/pages-backfill.ts";
+import { announcementRunning, announcementsFor, isWindowAnnouncement, type Announcement, type AnnouncementAction } from "../shared/announcements.ts";
 
 /**
  * Announcements (src/shared/announcements.ts) on the server: who gets each now (/api/me's `announcements`), and what the
@@ -12,20 +13,28 @@ import { announcementsFor, type Announcement, type AnnouncementAction } from "..
 
 /**
  * What announcementsFor needs, as a select's columns on `users`: `announcement_live_bot` (a bot of theirs has a
- * version), `announcement_voice_bot` (one's live version listens in voice) and `announcements_closed`. Each is an
- * index lookup per bot (app_bots by owner, then a primary key).
+ * version), voice use, own pages, the saved-page backfill, prior web visits and shown/closed announcements. Each is an index lookup
+ * (app_bots_owner or a primary key); the first web visit is on the users row already.
+ * MCP consent can create sessions through Auth too. They have no origin column; logout deletes them and expired
+ * rows aren't pruned today. app_booted_at instead records the first signed-in web app load (/api/me/booted), kept
+ * for good. It measures an actual web visit at least 12 hours old, not an MCP connection or a visit count.
  */
 export const ANNOUNCEMENT_SQL = `
   ${CREATOR_OFFER_SQL} as announcement_creator_offer,
   exists (select 1 from app_bots b join bot_versions v using (bot) where b.owner = users.id) as announcement_live_bot,
   exists (select 1 from app_bots b join bot_releases r using (bot) join bot_versions v on v.bot = r.bot and v.version = r.version
     where b.owner = users.id and v.manifest @> '{"listen": true}') as announcement_voice_bot,
+  exists (select 1 from app_bots b where b.owner = users.id and b.page_made_at is not null) as announcement_own_page,
+  exists (select 1 from ops_state where key = '${PAGES_BACKFILL_DONE_KEY}') as announcement_pages_known,
+  coalesce(users.app_booted_at < now() - interval '12 hours', false) as announcement_web_before,
+  array(select a.announcement from user_announcements a where a.user_id = users.id) as announcements_shown,
   array(select a.announcement from user_announcements a where a.user_id = users.id and a.closed is not null) as announcements_closed`;
 
 /** The announcements for a `users` row selected with ANNOUNCEMENT_SQL. */
-export function announcementsOf(row: { announcement_creator_offer?: boolean; announcement_live_bot?: boolean; announcement_voice_bot?: boolean; announcements_closed?: string[] } | undefined, now = Date.now()): Announcement[] {
+export function announcementsOf(row: { announcement_creator_offer?: boolean; announcement_live_bot?: boolean; announcement_voice_bot?: boolean; announcement_own_page?: boolean; announcement_pages_known?: boolean; announcement_web_before?: boolean; announcements_shown?: string[]; announcements_closed?: string[] } | undefined, now = Date.now()): Announcement[] {
   if (!row) return [];
-  return announcementsFor({ creatorOffer: !!row.announcement_creator_offer, liveBot: !!row.announcement_live_bot, voiceBot: !!row.announcement_voice_bot, closed: row.announcements_closed ?? [] }, now);
+  return announcementsFor({ creatorOffer: !!row.announcement_creator_offer, liveBot: !!row.announcement_live_bot, voiceBot: !!row.announcement_voice_bot,
+    ownPage: !!row.announcement_own_page, pagesKnown: !!row.announcement_pages_known, webBefore: !!row.announcement_web_before, shown: row.announcements_shown ?? [], closed: row.announcements_closed ?? [] }, now);
 }
 
 /** The announcements `user` gets now, from the database. */
@@ -36,12 +45,20 @@ export async function announcements(db: Db, user: string): Promise<Announcement[
 
 /**
  * What the page says happened with `announcement` for `user`, kept the first time only: again, or when they don't get
- * it now (closed, ended, not theirs), it changes nothing. Try it or × first (the page sends shown without waiting, so
- * either may arrive first) makes the row and records shown too. Whether it was new.
+ * it now (closed, ended, not theirs), it changes nothing, except closing a window that showed already. Try it or ×
+ * arriving first for an eligible person makes the row and records shown too. Whether it was new.
  */
 export async function recordAnnouncement(db: Db, user: string, announcement: Announcement, action: AnnouncementAction): Promise<boolean> {
-  if (!(await announcements(db, user)).includes(announcement)) return false;
-  const { rows } = action === "shown"
+  const eligible = (await announcements(db, user)).includes(announcement);
+  // A window leaves the audience as soon as it shows. Its button or dismissal can still close that existing row.
+  const closingWindow = !eligible && isWindowAnnouncement(announcement) && action !== "shown" && announcementRunning(announcement, Date.now());
+  if (!eligible && !closingWindow) return false;
+  const { rows } = closingWindow
+    ? await db.query(
+      `update user_announcements set closed = $3, closed_at = now()
+       where user_id = $1 and announcement = $2 and closed is null returning false as inserted`,
+      [user, announcement, action])
+    : action === "shown"
     ? await db.query(
       `insert into user_announcements (user_id, announcement) values ($1, $2) on conflict (user_id, announcement) do nothing returning true as inserted`,
       [user, announcement])

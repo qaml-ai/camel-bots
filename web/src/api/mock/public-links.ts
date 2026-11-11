@@ -16,7 +16,7 @@ import { mockPages } from "./pages";
  *
  * Its dashboard (`/b/<code>/dashboard`), signed in: `?mockPublicViewer=` says who is looking. `member` (the default):
  * a plain member of Dice Goblins. `admin`: Dice Goblins' manager. `two`: a member of Cozy Corner and Dice Goblins'
- * manager. `none`: in no server with it. `owner`: its owner (sent to their own dashboard). `fail`: Discord doesn't
+ * manager. `other-member`: a plain member of Cozy Corner, a server that added it through its link (a member page, no bot id). `none`: in no server with it. `owner`: its owner (sent to their own dashboard). `fail`: Discord doesn't
  * answer (503). `refused`: Discord refuses their sign-in (401); `password`: an account without Discord (403
  * discord_required). `?mockPublicPages=off`: pages are off, so the About page has no line about a dashboard and the
  * dashboard says it has nothing. The pages there are the bot's own (mock/pages.ts), asked for by the code.
@@ -76,13 +76,14 @@ function serversFor(count: number): PublicServer[] {
 }
 
 /** Who is looking at a public bot's dashboard (`?mockPublicViewer`), and the servers they share with it. */
-type Viewer = "member" | "admin" | "two" | "none" | "owner" | "fail" | "refused" | "password";
+type Viewer = "member" | "other-member" | "admin" | "two" | "none" | "owner" | "fail" | "refused" | "password";
 const DICE_GOBLINS = { id: "900000000000000002", name: "Dice Goblins", iconUrl: null };
 const COZY_CORNER = { id: "900000000000000001", name: "Cozy Corner", iconUrl: null };
 const sharedWith = (viewer: Viewer): PublicDashboard["servers"] =>
   viewer === "admin" ? [{ ...DICE_GOBLINS, rights: "manager" }]
     : viewer === "two" ? [{ ...COZY_CORNER, rights: "member" }, { ...DICE_GOBLINS, rights: "manager" }]
     : viewer === "member" ? [{ ...DICE_GOBLINS, rights: "member" }]
+    : viewer === "other-member" ? [{ ...COZY_CORNER, rights: "member" }]
     : [];
 
 /**

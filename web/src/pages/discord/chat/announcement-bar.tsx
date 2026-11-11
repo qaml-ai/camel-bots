@@ -1,40 +1,24 @@
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Gift, Video, Volume2, X } from "lucide-react";
 import { type MouseEvent, useEffect, useId, useState } from "react";
-import { api, type Bot, type Me } from "@/api";
-import { keys, useMe, useBuilderBudget, useCreditsToday } from "@/api/queries";
+import type { Bot } from "@/api";
+import { useMe, useBuilderBudget, useCreditsToday } from "@/api/queries";
 import { Button } from "@/components/ui/button";
-import { ANNOUNCEMENT_COPY, boxBar, withPrompt, type AnnouncementCopy } from "@/lib/announcement";
+import { ANNOUNCEMENT_COPY, boxBar, withPrompt, type AnnouncementCopy, type BarAnnouncement } from "@/lib/announcement";
 import { messagesLeft, openPaywall, usageLevel, usePaywall, utcDay } from "@/lib/paywall";
 import { creditsBar, useClosedBars } from "@/lib/usage";
 import { CreditsUsageBar, UsageBar } from "./usage-bar";
 import type { LiveBarState } from "@/lib/live-bar";
 import { cn } from "@/lib/utils";
-import type { Announcement, AnnouncementAction } from "@shared/announcements";
+import { closeAnnouncement, closedHere, tell, useAnnouncementWindow } from "@/lib/announcement-state";
 import { chatUi, fillBox, focusComposer } from "./chat-store";
 import { LiveBar, useLiveBar } from "./live-bar";
 
 import {T, useI18n} from "@/i18n";
 
-/** Closed in this tab (Try it, ×): gone at once, even should /api/me be asked again before the server has heard. */
-const closedHere = new Set<string>();
-/** What this page told the server already: each once a page (the server keeps each once anyway). */
-const told = new Set<string>();
 /** The bar came in once already: it doesn't again as the chat moves from bot to bot. */
 let entered = false;
-
-function tell(client: QueryClient, announcement: Announcement, action: AnnouncementAction) {
-  const key = `${announcement}:${action}`;
-  if (told.has(key)) return;
-  told.add(key);
-  void api.announcement(announcement, action).then(
-    () => {
-      if (action !== "shown") void client.invalidateQueries({ queryKey: keys.me });
-    },
-    () => {},
-  );
-}
 
 /**
  * The bar above the chat's message box, one at a time (lib/announcement.ts boxBar): the LiveBar of the bot the chat is
@@ -58,7 +42,10 @@ function Bars({ bot, bots, live }: { bot: Bot | null; bots: readonly Bot[]; live
   // With credits held: whether they'll last, and camel-builder's free AI nearly used (closed for the day by ×).
   const today = useCreditsToday(!!me?.credits).data;
   const credits = creditsBar(today, useClosedBars(me?.id));
-  const bar = boxBar({ live, me, usage, credits, closed: closedHere, now: Date.now() });
+  const announcement = useAnnouncementWindow();
+  const now = Date.now();
+  const windowLoad = announcement.decision !== "declined";
+  const bar = boxBar({ live, me, usage, credits, closed: closedHere, windowLoad, now });
   if (bar?.kind === "live") return bot ? <LiveBar key={bot.id} bot={bot} bar={bar.bar} /> : null;
   if (bar?.kind === "usage") return <UsageBar level={bar.level} left={budget.data ? messagesLeft(budget.data) : 1} />;
   if (bar?.kind === "credits") return me && today ? <CreditsUsageBar level={bar.level} today={today} me={me} /> : null;
@@ -73,7 +60,7 @@ const RING = "focus-visible:outline-white";
  * puts a message ready to send in the box (it doesn't send it) and gives the box the focus, and ×. Either closes it for
  * good, on the server. It comes in once, gently (not with reduced motion), and nothing in it moves after.
  */
-export function AnnouncementBar({ announcement, bot, bots }: { announcement: Announcement; bot: Bot | null; bots: readonly Bot[] }) {
+export function AnnouncementBar({ announcement, bot, bots }: { announcement: BarAnnouncement; bot: Bot | null; bots: readonly Bot[] }) {
   const { t } = useI18n();
   const id = useId();
   const client = useQueryClient();
@@ -84,11 +71,7 @@ export function AnnouncementBar({ announcement, bot, bots }: { announcement: Ann
     entered = true;
     tell(client, announcement, "shown");
   }, [client, announcement]);
-  const close = (action: "tried" | "dismissed") => {
-    closedHere.add(announcement);
-    tell(client, announcement, action);
-    client.setQueryData<Me | null>(keys.me, (me) => (me ? { ...me, announcements: me.announcements.filter((other) => other !== announcement) } : me));
-  };
+  const close = (action: "tried" | "dismissed") => closeAnnouncement(client, announcement, action);
   const tryIt = () => {
     close("tried");
     if (copy.to) void navigate({ to: copy.to });

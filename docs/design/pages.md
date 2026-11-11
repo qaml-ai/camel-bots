@@ -356,23 +356,29 @@ the normal event limits.
 
 The About page offers `/b/<code>/dashboard` when pages are on and a released page survives at `guildAdmin`, or server
 settings provide its generated page. A generated page without a server setting does not count. It shows the line only to
-signed-in people who have a page to open (the owner, or a server shared with the bot), so it never leads to "No pages for
-you here yet"; P7b brings it back for signed-out visitors.
-Public-link resolution does not select page trees. Only the About API reads the released `pages` for its `dashboard`
-boolean, cached by bot and release version in at most 500 entries (oldest out first). Pages off skips that read.
+signed-in people who have a page to open: the owner, or someone with a listed server. A server is listed only when a
+released page survives at the viewer's level: `member` for members, `guildAdmin` for managers. This applies to owner
+servers and link-added servers. Members also need released per-server storage in link-added servers.
+Public-link resolution does not select page trees. The About API and shared-server list share one cache by bot and
+release version. It keeps both viewer levels in at most 500 entries (oldest out first). Pages and manifest are read
+only on a miss. Pages off skips the About read. The shared-server list skips availability when no server is allowed.
 `GET /api/public-bots/:code/dashboard` checks sign-in, the public link, then the pages switch. `shared()` takes one
 viewer guard token before any ownership, Discord or installation read, for owners and non-owners alike. It reads the
 person's Discord list before installation, reads only installations among that list's ids once, then reads the
-candidate public-link server rows in one query. It decides rights in memory using the same helper as `pageRights`:
-owner servers admit members and managers; public-link servers admit only managers. After counting candidates, it
-takes `min(n, 60) - 1` more tokens when positive, for a total of `max(1, min(n, 60))`, including denied candidates. Names and icons come from that
-person's list. Owners and editors skip Discord and get their full dashboard's bot id; other people get it only if
-they manage a shared server. Plain members get `botId: null`. Non-owners without Discord tokens get Auth's 403
+candidate public-link server rows, link block and released storage in one query. It decides rights in memory using
+the same helper as `pageRights`. Owner servers admit members and managers. Public-link servers admit managers and,
+with released `storage: "server"`, members. A team block refuses both in link-added servers on every page route.
+After counting candidates, it takes `min(n, 60) - 1` more tokens when positive,
+for a total of `max(1, min(n, 60))`, including denied candidates. Names and icons come from that person's list.
+Owners and editors skip Discord and get their full dashboard's bot id; other people get it only if
+they manage a listed server. Plain members get `botId: null`. Non-owners without Discord tokens get Auth's 403
 `discord_required` on this endpoint; ordinary page membership still treats them as belonging to no servers.
 
 The code also scopes `GET /api/public-bots/:code/pages`, `GET .../pages/:page`, `POST .../pages/data` and
 `POST .../pages/call`. These use the same page authorization and pruning, refuse preview and view-as, and keep the bot
 id out of member responses and addresses. Replacing or turning off the link ends access through that code.
+Turning off the link alone keeps pages available through the bot id in installed servers, where the bot still works.
+Live loads compare the release version from the rights read with the page build and ask for a reload if it changed.
 Data batches cost `max(1, fetches.length)` guard tokens. An empty batch returns `[]` after refusing preview/view-as
 where applicable, without creating a user-name cache entry.
 
@@ -399,11 +405,15 @@ that server 404 "No such bot in that server" for absent bots or installations. E
 uses that neutral denial too. Owners and editors bypass Discord only in owner servers and retain 404 for absent
 installations on pages too.
 
-Members of servers that added the bot through its public link still get no pages; only their managers do. Changing
-that rule awaits the founder's call. Dashboard sign-ins have their own `dashboard` after-sign-in code, so someone
-opening another person's bot is not described as a failed builder.
+Members of servers that added the bot through its public link get member page rights when the released manifest has
+`storage: "server"`. One-database bots stay managers-only there. `pageRights` reads released storage fresh in its first
+query, even for absent bots, and checks it again at method dispatch. A member page shows its server's own data. Data
+the bot shares across servers shows in all of them. Dashboard sign-ins have their own `dashboard` after-sign-in code,
+so someone opening another person's bot is not described as a failed builder.
 
 ## 5. Discord Activities
+
+Activities are not built yet (only the `"activity"` surface exists); they will use `pageRights`.
 
 **Direction (Miguel, 2026-11-08):** Activities are a general camel-builder capability, not only a way to open pages. Any bot the builder makes can offer an Activity, such as a game, a poll or a shared board in a voice channel or chat. A page shown in an Activity is the first case v1 builds. Keep the manifest, launch and guide pieces below general enough for that: a bot declares which page or pages it offers as Activities, and the builder can suggest one when an idea is something people do together.
 

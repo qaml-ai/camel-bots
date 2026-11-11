@@ -9,7 +9,7 @@ import { ApiError, badRequest, notFound } from "./http.ts";
 import { managesGuild, type ListedGuild } from "./signup-context.ts";
 import { botAccess } from "./sharing.ts";
 import { recordChange } from "./bot-changes.ts";
-import { hasPageAt } from "./pages.ts";
+import { hasPageAt, releasedPageAvailability } from "./pages.ts";
 
 /**
  * Who may see and edit a bot's settings for one server (docs/design/bot-config.md, "Who can see and edit"):
@@ -27,12 +27,13 @@ const GUILD_ID = /^\d{15,21}$/;
 /** Seconds to wait before asking again when Discord could not say what the person manages. */
 const RETRY_AFTER_S = 5;
 
-/** Page rights after checking installation: owner servers admit members; public-link servers only managers. */
-function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | undefined): "owner" | "manager" | "member" | "none" {
+/** Page rights after checking installation: blocked links refuse everyone in link-added servers. */
+function pageRightsFor(owner: boolean, other: boolean, member: ListedGuild | undefined, perServer: boolean, blocked: boolean): "owner" | "manager" | "member" | "none" {
   if (owner && !other) return "owner";
+  if (other && blocked) return "none";
   if (!member) return "none";
   if (managesGuild(member)) return "manager";
-  return other ? "none" : "member";
+  return other && !perServer ? "none" : "member";
 }
 
 /** What channel and role settings need of Bots: the listings (as the bot's app sees them) and the save-time check. */
@@ -139,25 +140,39 @@ export class GuildAccess {
 
   installedGuilds(bot: string, guildIds: string[]) { return configGuildsAmong(this.db, bot, guildIds); }
 
+  /** Read the current version; About and the shared-server list cache both levels for that release. */
+  async pageAvailability(bot: string) {
+    const { rows: [release] } = await this.db.query<{ version: number }>("select version from bot_releases where bot = $1", [bot]);
+    return releasedPageAvailability(this.db, bot, release?.version ?? null);
+  }
+
   /** A non-owner's page rights for candidates already intersected with `installedGuilds`, from one public-server read. */
   async memberPageRights(bot: string, guilds: ListedGuild[]): Promise<Map<string, "manager" | "member">> {
-    const { rows } = await this.db.query<{ guild: string }>("select guild from bot_public_servers where bot = $1 and guild = any($2)", [bot, guilds.map(guild => guild.id)]);
-    const others = new Set(rows.map(row => row.guild));
+    const { rows } = await this.db.query<{ guild: string; per_server: boolean; blocked: boolean }>(`
+      select guild, coalesce((select v.manifest->>'storage' = 'server'
+        from bot_releases r join bot_versions v on v.bot = r.bot and v.version = r.version where r.bot = $1), false) as per_server,
+        exists(select 1 from bot_public_links where bot = $1 and blocked_at is not null) as blocked
+      from bot_public_servers where bot = $1 and guild = any($2)`, [bot, guilds.map(guild => guild.id)]);
+    const others = new Map(rows.map(row => [row.guild, row]));
     const allowed = new Map<string, "manager" | "member">();
     for (const guild of guilds) {
-      const rights = pageRightsFor(false, others.has(guild.id), guild);
+      const other = others.get(guild.id);
+      const rights = pageRightsFor(false, !!other, guild, other?.per_server ?? false, other?.blocked ?? false);
       if (rights === "manager" || rights === "member") allowed.set(guild.id, rights);
     }
     return allowed;
   }
 
-  /** Other-server pages require its managers. Owner servers also admit members to member-access handlers. */
+  /** Unblocked public-link servers admit members only on per-server bots, and managers. Owner servers also admit members. */
   async pageRights(session: Session, bot: string, guild: string, snapshot?: () => Promise<ListedGuild[]>) {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
-    // The public-server lookup runs even when the bot or installation is absent.
-    const { rows: [row] } = await this.db.query<{ owner: string | null; other: boolean }>(`
-      select o.owner, exists(select 1 from bot_public_servers where bot = $1 and guild = $2) as other
-      from (select 1) x left join app_bots o on o.bot = $1`, [bot, guild]);
+    // Membership, the block and released storage/version are read fresh, even when the bot or installation is absent.
+    const { rows: [row] } = await this.db.query<{ owner: string | null; other: boolean; per_server: boolean; blocked: boolean; version: number | null }>(`
+      select o.owner, r.version, exists(select 1 from bot_public_servers where bot = $1 and guild = $2) as other,
+        coalesce(v.manifest->>'storage' = 'server', false) as per_server,
+        exists(select 1 from bot_public_links where bot = $1 and blocked_at is not null) as blocked
+      from (select 1) x left join app_bots o on o.bot = $1
+      left join bot_releases r on r.bot = $1 left join bot_versions v on v.bot = r.bot and v.version = r.version`, [bot, guild]);
     const owner = row?.owner === session.user.id || !!(row?.owner && await this.pageOwner(session, bot));
     // Ask Discord before looking at installation: a failed sign-in or Discord outage must not reveal it either.
     let guilds = owner ? undefined : await (snapshot ? snapshot() : this.memberGuilds(session));
@@ -169,9 +184,9 @@ export class GuildAccess {
     }
     const other = row.other;
     if (owner && other) guilds = await (snapshot ? snapshot() : this.memberGuilds(session));
-    const rights = pageRightsFor(owner, other, guilds?.find(entry => entry.id === guild));
+    const rights = pageRightsFor(owner, other, guilds?.find(entry => entry.id === guild), row.per_server, row.blocked);
     if (rights === "none") throw new ApiError(403, "page_forbidden", "You no longer have access");
-    return { rights, guild: choice };
+    return { rights, guild: choice, version: row.version };
   }
 
   /** Rights while the bot is installed there. Owners and editors bypass Discord only in owner servers. */
@@ -219,7 +234,9 @@ export class GuildAccess {
   async bots(session: Session, guild: string): Promise<{ guild: { id: string; name: string }; bots: ServerBot[] }> {
     if (!GUILD_ID.test(guild)) throw badRequest("Choose a valid server");
     const installed = await installedBots(this.db, guild);
-    const others = new Set((await this.db.query("select bot from bot_public_servers where guild = $1", [guild])).rows.map(row => row.bot));
+    const others = new Map((await this.db.query<{ bot: string; blocked: boolean }>(`
+      select s.bot, l.blocked_at is not null as blocked from bot_public_servers s
+      left join bot_public_links l on l.bot = s.bot where s.guild = $1`, [guild])).rows.map(row => [row.bot, row.blocked]));
     const owned = installed.filter(entry => entry.owner === session.user.id && !others.has(entry.bot));
     // Discord is asked unless every bot there is theirs anyway; it names the server when no bot is installed.
     const managing = owned.length === installed.length && owned.length > 0 ? undefined : (await this.managedGuilds(session)).find(managed => managed.id === guild);
@@ -235,7 +252,7 @@ export class GuildAccess {
       bots: rows.map(row => ({
         id: row.bot, name: row.name, avatarEmoji: row.avatar_emoji,
         rights: owned.some(entry => entry.bot === row.bot) ? "owner" : "manager",
-        hasPage: hasPageAt(row.pages, row.ui, row.config, owned.some(entry => entry.bot === row.bot) ? "owner" : "guildAdmin"),
+        hasPage: !others.get(row.bot) && hasPageAt(row.pages, row.ui, row.config, owned.some(entry => entry.bot === row.bot) ? "owner" : "guildAdmin"),
       })),
     };
   }

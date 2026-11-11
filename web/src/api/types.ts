@@ -70,7 +70,7 @@ export const meSchema = z
      */
     communityCard: z.object({ botId: z.string(), bucket: z.enum(COMMUNITY_BUCKETS) }).nullable().optional().catch(null),
     /**
-     * The announcements above the chat's message box they get now (lib/announcement.ts), first first. Ids this page
+     * The announcements in the chat they get now (lib/announcement.ts), first first. Ids this page
      * doesn't know (a later node's) are left out; a node from before them sends none.
      */
     announcements: z.array(z.string()).optional().catch([]),
@@ -700,8 +700,8 @@ export const publicBotSchema = z.object({
 });
 export type PublicBot = z.output<typeof publicBotSchema>;
 /**
- * Where someone signed in can open a public bot's dashboard (`GET /api/public-bots/:code/dashboard`): the servers they
- * share with it, from their own Discord list, each with their rights there. Its owner and editors get `owner` and the
+ * Where someone signed in can open a public bot's dashboard (`GET /api/public-bots/:code/dashboard`): the servers where
+ * they have a page to open, from their own Discord list, each with their rights there. Its owner and editors get `owner` and the
  * bot's id (the web sends them to their own dashboard). `botId` is null unless they manage one of the servers: a plain
  * member never learns it.
  */

@@ -73,7 +73,7 @@ it("opens a bot's test channel with its server picker (/?copyServer), over the c
 it("opens a bot's test panel on a page of its dashboard (\"Open Leaderboard\"), over the chat on phones, once", () => {
   openDashboard("q", "leaderboard", "m3", bots);
   expect(chatUi()).toMatchObject({ focus: { id: "q", since: "m3" }, pinned: null, trying: true, dashboardAsk: { bot: "q", page: "leaderboard" } });
-  expect(takeDashboardAsk("q")).toBe("leaderboard");
+  expect(takeDashboardAsk("q")).toEqual({ page: "leaderboard" });
   expect(chatUi().dashboardAsk).toBeNull();
   expect(takeDashboardAsk("q")).toBeNull();
   // A pinned panel moves its pin there.
@@ -95,7 +95,7 @@ it("the button's bot wins over another bot named in the message box: the press p
   expect(shows()).toBe("q");
   expect(chatUi()).toMatchObject({ pinned: "q", trying: true, draft: { text: "@mochi make it greet people" }, dashboardAsk: { bot: "q", page: "tickets" } });
   // quizzy's panel takes the ask, once. Nothing is left in the store for later.
-  expect(takeDashboardAsk("q")).toBe("tickets");
+  expect(takeDashboardAsk("q")).toEqual({ page: "tickets" });
   expect(chatUi().dashboardAsk).toBeNull();
   expect(takeDashboardAsk("q")).toBeNull();
   expect(shows()).toBe("q");
@@ -123,4 +123,14 @@ it("never keeps an ask for later: a panel that shows another bot drops it", () =
   openDashboard("q", "tickets", "m3", bots);
   expect(takeDashboardAsk("m")).toBeNull();
   expect(takeDashboardAsk("q")).toBeNull();
+});
+
+
+it("opens the Dashboard side without naming a page or changing the message box", () => {
+  const draft = chatUi().draft;
+  openDashboard("m", null, "m3", bots);
+  expect(chatUi()).toMatchObject({ trying: true, focus: { id: "m", since: "m3" }, dashboardAsk: { bot: "m", page: null } });
+  expect(chatUi().draft).toBe(draft);
+  expect(takeDashboardAsk("m")).toEqual({ page: null });
+  expect(takeDashboardAsk("m")).toBeNull();
 });

@@ -17,6 +17,7 @@ import { BOT_PERMISSIONS, MODERATION_PERMISSIONS, SHARED_APP_PERMISSIONS, botPer
 import { publicReports, CHECK_CLASS } from "../src/ops/watcher.ts";
 import { publicServers } from "../src/discord/public-consent.ts";
 import { PublicLinks } from "../src/api/public-links.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
 import { createApi } from "../src/api/api.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { OwnerNotices, publicAddNotice } from "../src/ops/owner-notices.ts";
@@ -52,10 +53,10 @@ test("public bot exposes only whether a released dashboard is available, never i
   let releasedPages: PageTree[] | null = member, pageReads = 0;
   const links = Object.assign(new PublicLinks({ publicUrl: origin, bots: {} as Bots, db: {
     query: async (sql: string, values: unknown[]) => {
-      assert.equal(sql, "select pages from bot_versions where bot = $1 and version = $2");
+      assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
       assert.deepEqual(values, [bot, row.version]);
       pageReads++;
-      return { rows: [{ pages: releasedPages }] };
+      return { rows: [{ pages: releasedPages, manifest: row.manifest }] };
     },
   } as any }), { page: async () => row, publicBot: async () => ({ code, ownApp: !!row.app,
     bot: { name: "mochi", avatarEmoji: null, avatarColor: null, picture: null, about: null, commands: [], asks: [] } }) });
@@ -92,16 +93,24 @@ test("public bot exposes only whether a released dashboard is available, never i
   assert.equal(pageReads, before, "disabled pages skip the dashboard read");
 });
 
-test("dashboard booleans are bounded to 500 releases and separate bots", async () => {
-  let pageReads = 0;
-  const links = new PublicLinks({ publicUrl: origin, bots: {} as Bots, db: {
-    query: async () => { pageReads++; return { rows: [{ pages: null }] }; },
-  } as any });
+test("About and shared availability share at most 500 releases, including concurrent reads, and separate bots", async () => {
+  let pageReads = 0, version = 1;
+  const db = { query: async (sql: string) => {
+    if (sql === "select version from bot_releases where bot = $1") return { rows: [{ version }] };
+    assert.equal(sql, "select pages, manifest from bot_versions where bot = $1 and version = $2");
+    pageReads++;
+    await new Promise(resolve => setImmediate(resolve));
+    return { rows: [{ pages: null, manifest: {} }] };
+  } } as any;
+  const links = new PublicLinks({ publicUrl: origin, bots: {} as Bots, db });
+  const access = new GuildAccess({ db, auth: {} as any });
+  const unavailable = { member: false, manager: false };
   const row = { bot: "bot", version: 1, manifest: {} } as Parameters<PublicLinks["dashboard"]>[0];
-  assert.equal(await links.dashboard(row), false);
+  assert.deepEqual(await Promise.all([links.dashboard(row), access.pageAvailability("bot")]), [false, unavailable]);
+  assert.equal(pageReads, 1, "concurrent consumers share the page read");
   assert.equal(await links.dashboard({ ...row, bot: "other" }), false);
   assert.equal(pageReads, 2);
-  for (let version = 2; version <= 500; version++) assert.equal(await links.dashboard({ ...row, version }), false);
+  for (version = 2; version <= 500; version++) assert.deepEqual(await access.pageAvailability("bot"), unavailable);
   assert.equal(pageReads, 501);
   assert.equal(await links.dashboard({ ...row, version: 500 }), false);
   assert.equal(pageReads, 501);

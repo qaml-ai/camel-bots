@@ -104,9 +104,9 @@ export function useDashboard(bot: Bot, builder: Builder, check: CheckResult | un
   const ask = useDashboardAsk();
   useEffect(() => {
     if (!ask) return;
-    const page = takeDashboardAsk(bot.id);
-    if (page === null) return;
-    setPicked(page);
+    const taken = takeDashboardAsk(bot.id);
+    if (!taken) return;
+    setPicked(taken.page);
     setSide("dashboard");
   }, [ask, bot.id, setSide]);
 
