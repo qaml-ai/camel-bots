@@ -5,6 +5,7 @@ import { keys } from "@/api/queries";
 import type { BotPageView, PageScope } from "@/api/pages";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
+import { faceOf } from "@/lib/rail";
 import { LoadError } from "./page-tab";
 import { PageView } from "./render";
 import { narrowedTo } from "./settings-edits";
@@ -30,7 +31,7 @@ export function PageSurface({ bot, scope, view, reload }: { bot: Bot; scope: Pag
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
-  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name, botFace: { picture: bot.picture, emoji: bot.avatarEmoji, color: bot.avatarColor } });
+  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name, botFace: faceOf(bot) });
   return <PageView host={host} />;
 }
 

@@ -74,7 +74,7 @@ export function DonutView({ rows, x, y, label, format, locale, fallbackLabel, t 
   const color = (index: number) => (slices[index]?.other ? "var(--chart-other)" : DONUT_COLORS[index % DONUT_COLORS.length]!);
   const on = lit !== null ? slices[lit] : undefined;
   const name = label || fallbackLabel;
-  return <div ref={ref} className={cn("dash-donut", width >= 440 && "is-wide", lit !== null && "is-lit")} onPointerLeave={() => setLit(null)}>
+  return <div ref={ref} className={cn("dash-donut", width >= 400 && "is-wide", lit !== null && "is-lit")} onPointerLeave={() => setLit(null)}>
     <div className="dash-donut-ring">
       <svg role="img" aria-label={name} width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`}>
         {/* The empty ring, under the slices: what shows where a total is 0. */}

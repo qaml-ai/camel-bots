@@ -190,7 +190,7 @@ describe("messages (spec 6)", () => {
     expect(out).toContain(">No Access<");
     expect(out).toContain(">@everyone<");
   });
-  it("draws an embed: its bar's colour, author, title, words, fields three to a row, picture, footer and time", () => {
+  it("draws an embed: its bar's colour, author, title, words, fields two to a row beside its thumbnail, picture, footer and time", () => {
     const out = message({ embeds: [{ color: 0xff0000, author: { name: "Goblins" }, title: "Guide", url: "https://x.example", description: "**Hi**",
       fields: [{ name: "A", value: "1", inline: true }, { name: "B", value: "2", inline: true }, { name: "C", value: "3", inline: true }, { name: "D", value: "4", inline: true }, { name: "E", value: "5" }],
       thumbnail: { url: "attachment://logo.png" }, image: { url: "https://cdn.discordapp.com/attachments/1/2/map.png" }, footer: { text: "Dice" }, timestamp: new Date().toISOString() }] });
@@ -198,8 +198,8 @@ describe("messages (spec 6)", () => {
     expect(out).toContain(">Goblins<");
     expect(out).toMatch(/dash-dcm-embed-title is-link" title="https:\/\/x.example"/);
     expect(out).toContain('<strong class="dash-dcm-b">Hi</strong>');
-    expect(out.match(/dash-dcm-field is-4/g)).toHaveLength(3);
-    expect(out.match(/dash-dcm-field is-12/g)).toHaveLength(2);
+    expect(out.match(/dash-dcm-field is-6/g)).toHaveLength(4);
+    expect(out.match(/dash-dcm-field is-12/g)).toHaveLength(1);
     expect(out).toContain('role="img" aria-label="Image"');
     expect(out).toContain('src="/api/pages/img?u=https%3A%2F%2Fcdn.discordapp.com%2Fattachments%2F1%2F2%2Fmap.png"');
     expect(out).toMatch(/Dice<span aria-hidden="true" class="dash-dcm-embed-dot">•<\/span>Today at/);

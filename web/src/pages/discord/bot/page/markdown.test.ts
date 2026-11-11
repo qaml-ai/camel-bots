@@ -135,7 +135,9 @@ describe("blocks", () => {
     expect(parseMarkdown("")).toEqual([]);
   });
   it("says the words of marks plainly", () => {
-    expect(plainText(parseInline(`**a** [b](https://x.example) <:c:${ID}> </d:${ID}> \`e\``))).toBe("a b :c: /d e");
+    expect(plainText(parseInline(`**a** [b](https://x.example) <:cc:${ID}> </d:${ID}> \`e\``))).toBe("a b :cc: /d e");
+    // An emoji's name is 2 to 32 letters, as Discord's are: one letter is words.
+    expect(plainText(parseInline(`<:c:${ID}>`))).toBe(`<:c:${ID}>`);
   });
   it("stays quick on a long message of marks that never close", () => {
     const started = performance.now();

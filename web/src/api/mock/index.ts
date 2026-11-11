@@ -971,7 +971,8 @@ export const mockApi: Api = {
   },
   async botPage(id, page, scope) {
     await latency();
-    return mockPages.page(id, page, scope, pageViewer(id, scope));
+    // This build sends the kit it draws with every page request (`kit=`), so the server's reload line is not for it.
+    return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();

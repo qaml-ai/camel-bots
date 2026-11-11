@@ -879,10 +879,12 @@ function ListRows({ node, props, rows, dim }: { node: PageNode; props: Record<st
   const shape = rowShape(node.row, opens !== null);
   const keys = rowKeys(rows);
   const room = useRef<HTMLUListElement>(null);
-  useRoom(room);
   // Kit 3: its rows as cards, 2 or 3 across where the page has the room (`columns`, or a `<Section columns>` around it).
+  // Each card is narrow whatever the list's width, so its rows keep their narrow shapes: the list is not measured.
   const inSection = useContext(ListColumnsContext);
   const cards = cardColumnsOf(node) ?? inSection;
+  const unmeasured = useRef<HTMLUListElement>(null);
+  useRoom(cards ? unmeasured : room);
   return <ul ref={room} className={cn("dash-list", cards && `dash-cards dash-cards-${cards}`, shapeClasses(shape), dim && "is-stale")} aria-busy={dim || undefined}>
     <ListColumnsContext.Provider value={undefined}>
       <PlaceContext.Provider value="row">{rows.map((row, index) => <RowItem key={keys[index]} template={node.row} row={row} shape={shape} opens={opens} />)}</PlaceContext.Provider>

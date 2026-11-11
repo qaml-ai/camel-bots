@@ -35,6 +35,15 @@ for (const width of [1920, 1440, 1100, 390]) {
     await expect(page.getByRole("cell", { name: "Moderator Fern" }).first()).toBeVisible();
     await page.waitForTimeout(400);
     await shot(page, `k3-03-server-open-${width}`);
+    // Each part on its own, at its real size.
+    const part = (locator: ReturnType<Page["locator"]>, name: string) => locator.screenshot({ path: `${DIR}/k3-20-${name}-${width}.png`, animations: "disabled" });
+    await part(page.locator(".dash-stats").first(), "stats");
+    await part(page.locator(".dash-card").filter({ has: page.getByRole("img", { name: "Members by role" }) }), "donut");
+    await part(page.locator(".dash-card").filter({ has: page.getByRole("img", { name: "Messages by channel" }) }), "stacked");
+    await part(page.locator(".dash-card").filter({ has: page.getByRole("img", { name: "Members, last 30 days" }) }), "line");
+    await part(page.locator(".dash-stack").filter({ hasText: "Game nights this week" }), "cards");
+    await part(page.locator(".dash-fold").filter({ hasText: "Server rules" }), "fold-rules");
+    await part(page.locator(".dash-card").filter({ hasText: "Questions people ask" }), "faq");
     // Pointing at a slice: its number and share in the middle.
     await page.setViewportSize({ width, height: width < 600 ? 844 : 900 });
     await page.getByRole("img", { name: "Members by role" }).scrollIntoViewIfNeeded();
@@ -48,6 +57,10 @@ for (const width of [1920, 1440, 1100, 390]) {
     await page.setViewportSize({ width, height: tall(width) });
     await expect(page.getByText("Weekly recap")).toBeVisible();
     await shot(page, `k3-06-welcome-whole-${width}`);
+    const messages = page.getByRole("article", { name: "Message from mochi" });
+    for (const [at, name] of [[0, "welcome"], [1, "guide"], [2, "panel"], [3, "level"], [5, "posts"]] as const) {
+      await messages.nth(at).screenshot({ path: `${DIR}/k3-21-message-${name}-${width}.png`, animations: "disabled" });
+    }
     // A spoiler pressed shows its words.
     await page.getByRole("button", { name: "Spoiler" }).first().click();
     await shot(page, `k3-07-welcome-spoiler-${width}`);

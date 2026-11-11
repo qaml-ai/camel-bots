@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { PAGE_LIMITS, resolvePath, type PageFormat } from "@shared/pages";
 import { cn } from "@/lib/utils";
 import { formatPageValue, keyPath, plain } from "./format";
@@ -22,7 +22,7 @@ const GUTTER = 36, PLOT = 144, TALL = 216, BELOW = 24;
 /** A chart's whole height at a width: what its loading shape and its empty state take too (index.css). */
 export const chartHeight = (width: number) => (width >= 560 ? TALL : PLOT) + BELOW;
 /** A line of more points than this draws no dot on each one: a dot shows where it is pointed at. */
-const DOTS = 30;
+const DOTS = 20;
 /** About what one character of a chart's 12px numbers and names takes. */
 const CHAR = 7;
 /** The space kept clear at each side of the plot, and the three even steps up the side. */
@@ -86,15 +86,21 @@ export function xLabels(values: readonly unknown[], locale: string): { short: st
 }
 
 /**
- * Which of `n` labels to write, `room` px apart, each needing `width` px: all when they fit, else evenly spaced from
- * the first to the last, never two closer than one label's width.
+ * Which of `n` labels to write, `room` px apart, each needing `width` px: all when they fit, else every few from the
+ * first, the same step all along ("Oct 13, Oct 15, Oct 17"), and the last, with the one before it left out when the
+ * last would touch it. Never two closer than one label's width.
  */
 export function thinned(n: number, room: number, width: number): number[] {
   if (n <= 0) return [];
   const every = room > 0 ? Math.max(1, Math.ceil(width / room)) : n;
   if (every === 1 || n === 1) return Array.from({ length: n }, (_, i) => i);
-  const count = Math.max(2, Math.floor((n - 1) / every) + 1);
-  return [...new Set(Array.from({ length: count }, (_, i) => Math.round((i * (n - 1)) / (count - 1))))];
+  const picks: number[] = [];
+  for (let i = 0; i < n; i += every) picks.push(i);
+  if (picks.at(-1) !== n - 1) {
+    if (picks.length > 1 && n - 1 - picks.at(-1)! < every) picks.pop();
+    picks.push(n - 1);
+  }
+  return picks;
 }
 
 /** Words cut to `width` px with "…"; as they are when they fit. */
@@ -150,6 +156,8 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   nameOf?: (key: string) => string;
 }) {
   const [ref, width] = useWidth();
+  // The soft fill under a line fades to nothing at the foot: its gradient's id is the chart's own.
+  const fade = `dash-fade-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const keys = (Array.isArray(y) ? y : [y]).filter((key): key is string => typeof key === "string").slice(0, PAGE_LIMITS.series);
   const stack = stacked && kind === "bar" && keys.length > 1;
   const points = rows.slice(0, CHART_POINTS);
@@ -177,13 +185,21 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
   const room = kind === "bar" ? slot : plotW / Math.max(1, n - 1);
   const space = kind === "bar" ? 8 : 12;
   const cut = kind === "bar" && !isDates && widest + space > slot && slot - space >= textWidth("M".repeat(LEAST_CUT)) + CHAR;
-  const shown = new Set(cut ? short.map((_, i) => i) : thinned(n, room, widest + space));
+  const picks = cut ? short.map((_, i) => i) : thinned(n, room, widest + space);
   const words = (i: number) => (cut ? cutTo(short[i]!, slot - 8) : short[i]!);
   /** A label's middle, kept inside the chart's box. */
   const labelX = (i: number) => {
     const half = textWidth(words(i)) / 2;
     return Math.min(Math.max(xAt(i), half), w - half);
   };
+  // The first and the last label, kept inside the box, may move toward their neighbours: one that would then touch
+  // its neighbour gives way.
+  if (picks.length > 2) {
+    const gap = (a: number, b: number) => labelX(b) - textWidth(words(b)) / 2 - (labelX(a) + textWidth(words(a)) / 2);
+    if (gap(picks.at(-2)!, picks.at(-1)!) < 6) picks.splice(-2, 1);
+    if (picks.length > 2 && gap(picks[0]!, picks[1]!) < 6) picks.splice(1, 1);
+  }
+  const shown = new Set(picks);
   const barSlot = stack ? slot * 0.58 : (slot * 0.58) / Math.max(keys.length, 1);
   const barW = Math.max(1, Math.min(40, barSlot));
   const name = label || fallbackLabel;
@@ -238,7 +254,10 @@ export function ChartView({ rows, kind, x, y, label, format, locale, fallbackLab
               const line = values.map((value, i) => `${xAt(i)},${yAt(value)}`).join(" ");
               return <g key={s} data-series={s} className={cn(n > DOTS && "is-dense")}>
                 {/* One line alone gets a soft fill under it. */}
-                {keys.length === 1 && n > 1 ? <polygon className="dash-chart-area" points={`${xAt(0)},${plotH} ${line} ${xAt(n - 1)},${plotH}`} fill={SERIES_COLORS[s]} /> : null}
+                {keys.length === 1 && n > 1 ? <>
+                  <defs><linearGradient id={fade} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={SERIES_COLORS[s]} stopOpacity={0.22} /><stop offset="1" stopColor={SERIES_COLORS[s]} stopOpacity={0} /></linearGradient></defs>
+                  <polygon className="dash-chart-area" points={`${xAt(0)},${plotH} ${line} ${xAt(n - 1)},${plotH}`} fill={`url(#${fade})`} />
+                </> : null}
                 <polyline fill="none" stroke={SERIES_COLORS[s]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={line} />
                 {values.map((value, i) => <circle key={i} className="dash-chart-dot" cx={xAt(i)} cy={yAt(value)} r={3} fill={SERIES_COLORS[s]}><title>{`${full[i]}: ${show(value)}`}</title></circle>)}
               </g>;
