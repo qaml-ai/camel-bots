@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, type PagePickerField } from "../src/api/page-fields.ts";
+import { pageMessagePaths, pageMentionIds, pagePickerFields, pagePickerProblem, serverPicker, type PagePickerField } from "../src/api/page-fields.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 
 const C = "200000000000000001", R = "800000000000000001", U = "300000000000000001";
@@ -85,4 +85,13 @@ test("mentions come from rendered message text, with 50 distinct ids of each kin
   const ids = pageMentionIds([many, "<@123><#1234567890123456789012>"], [["*"]]);
   for (const set of Object.values(ids)) assert.equal(set.size, 50);
   assert.equal(pageMentionIds("<@123><#1234567890123456789012>@everyone @here", [[]]).users.size, 0);
+});
+
+test("a duration is whole milliseconds, within the Field's min and max, and a member may send one", () => {
+  const found = pagePickerFields([tree([form("save", [field("wait", "duration", { min: { lit: 1000 }, max: { lit: 60000 } })])])], "save");
+  assert.deepEqual(found.map(entry => [entry.name, entry.type, entry.min, entry.maxMs]), [["wait", "duration", 1000, 60000]]);
+  assert.equal(found.some(serverPicker), false);
+  for (const good of [1000, 60000, 5000]) assert.equal(pagePickerProblem(found[0], good), null);
+  for (const bad of [999, 60001, -1, 1500.5, "5000", null, NaN]) assert.equal(pagePickerProblem(found[0], bad), "Enter a length of time.");
+  assert.equal(pagePickerProblem(picker("duration"), 0), null);
 });

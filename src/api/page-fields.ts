@@ -2,11 +2,14 @@ import { isPageNode, resolvePath, type PageNode, type PagePath, type PageProp, t
 
 export interface PagePickerField {
   name: string;
-  type: "channel" | "role" | "member" | "date" | "datetime" | "select";
+  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select";
   multiple: boolean;
   max: number;
   channelTypes?: string[];
   choices?: string[];
+  /** duration only: the Field's limits in whole milliseconds. */
+  min?: number;
+  maxMs?: number;
 }
 const literal = (prop?: PageProp) => prop && "lit" in prop ? prop.lit : undefined;
 const strings = (value: unknown): string[] | undefined => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : undefined;
@@ -22,10 +25,11 @@ export function pagePickerFields(trees: readonly PageTree[], method: string): Pa
     }
     const type = literal(node.p?.type), name = literal(node.p?.name), multiple = literal(node.p?.multiple) === true;
     if (node.t === "Field" && action === method && typeof name === "string" && typeof type === "string"
-      && (["channel", "role", "member", "date", "datetime"].includes(type) || type === "select" && multiple)) {
+      && (["channel", "role", "member", "date", "datetime", "duration"].includes(type) || type === "select" && multiple)) {
       const max = literal(node.p?.max), choices = literal(node.p?.choices);
       const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple,
         max: typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(25, Math.floor(max))) : 25,
+        ...(type === "duration" ? { ...(typeof literal(node.p?.min) === "number" ? { min: literal(node.p?.min) as number } : {}), ...(typeof max === "number" ? { maxMs: max } : {}) } : {}),
         ...(type === "channel" ? { channelTypes: strings(literal(node.p?.channelTypes)) } : {}),
         ...(type === "select" ? { choices: Array.isArray(choices) ? choices.flatMap(choice => choice && typeof choice === "object" && !Array.isArray(choice) && typeof choice.value === "string" ? [choice.value] : []) : [] } : {}),
       };
@@ -54,6 +58,8 @@ const realDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
 export function pagePickerProblem(field: PagePickerField, value: unknown, targets: PagePickerTargets = {}): string | null {
+  if (field.type === "duration") return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    && (field.min === undefined || value >= field.min) && (field.maxMs === undefined || value <= field.maxMs) ? null : "Enter a length of time.";
   if (field.type === "date") return typeof value === "string" && realDate(value) ? null : "Pick a date.";
   if (field.type === "datetime") return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/.test(value)
     && realDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value)) ? null : "Pick a date and time.";
