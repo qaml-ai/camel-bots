@@ -13,7 +13,7 @@ import { accountMadeAt } from "./checks.ts";
 import type { Verdict } from "./ai.ts";
 import { auditReason, byChannel, deleteMessages, deletesNow, removeMember, removalsNow, tell, timeoutMember, type Refusal } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor, type Step } from "./strikes.ts";
-import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setCaseNotes, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { armSummary, describe, dropCase, flaggedCount, getCase, messageLink, newCase, noteOnCard, postCard, serverFacts, setCaseNotes, timeoutNow, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { messagesOf } from "./store.ts";
 import { noteRaider } from "./raid.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
@@ -320,6 +320,12 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
     const { refusal } = await deleteMessages(ctx, server, new Map([[String(data.channel), data.ids as string[]]]), String(data.reason));
     if (refusal?.why === "rate" || refusal?.why === "busy") throw new Error(`slow down: ${refusal.text}`);
   } else if (job.kind === "timeout") {
+    // A raid's lift (Not a raid, raid mode over: `until`, the latest its own timeout ends) only while the timeout is still
+    // the raid's, by timeoutStillOn's rule: one staff made longer since stays, and so does one Discord didn't say.
+    if (Number(data.ms) === 0 && data.until) {
+      const now = await timeoutNow(core, guild, String(data.user));
+      if (!now || (now.until !== undefined && now.until > Number(data.until) + 60_000)) return;
+    }
     const refused = await timeoutMember(ctx, guild, { id: String(data.user), name: "them" }, Number(data.ms), String(data.reason));
     if (refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
   }

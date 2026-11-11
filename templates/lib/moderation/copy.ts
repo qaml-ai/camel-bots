@@ -258,7 +258,7 @@ export const RAID_TEXT = {
   },
   modeField: "Raid mode", modeOn: (until: number) => `On until ${timestamp(until, "t")}, 15 minutes after the last sign.`,
   ended: (by: string) => `Ended by ${by}.`, endedQuiet: "It ended by itself, 15 minutes after the last sign.",
-  notRaid: (by: string) => `${by} said it's not a raid. The holds and timeouts are lifted.`,
+  notRaid: (by: string) => `${by} said it's not a raid. The raid's holds and timeouts are lifted.`,
   doneField: "Done so far",
   done: (deleted: number, timedOut: number, held: number, banned: number, ban: number) =>
     [`${plural(deleted, "message")} deleted`, `${plural(timedOut, "account")} timed out for 1 day`, `${plural(held, "new account")} held until it ends`, ...(ban ? [`Banned ${banned} of ${ban}`] : [])].join(" · "),

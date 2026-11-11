@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
+  A, all, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, HOUR, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
   replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -662,6 +662,30 @@ test("It's not a raid on the page does what the raid card's It's not a raid does
   assert.equal((page.raids as Array<{ state: string }>)[0]!.state, "not");
   const lifts = (page.queued as Array<{ kind: string; data: { user: string; ms: number; reason: string } }>).filter(job => job.kind === "timeout");
   assert.equal(lifts.filter(job => job.data.reason === "Not a raid" && job.data.ms === 0).length, 3, "the three raiders'");
+});
+
+// Security round two, ruling 37: Not a raid and the end of raid mode lift only the raid's own timeouts.
+test("It's not a raid lifts the raid's own timeouts and holds, and a longer one staff set since stays, a raider's and a held account's", options, async () => {
+  const rig = await rigWith();
+  try {
+    const people = raiders();
+    await raidOn(rig, people);
+    const [row] = rig.query<{ raid_id: number; raiders: string; held: string }>("select raid_id, raiders, held from moderation_raids where guild_id = ? and state = 'on'", GUILD);
+    const caught = JSON.parse(row!.raiders) as string[], held = (JSON.parse(row!.held) as string[]).filter(user => !caught.includes(user));
+    assert.ok(caught.length === 3 && held.length >= 2, `three raiders, two or more held (${held.length})`);
+    // As the raid's queue left them: its day for the raiders, its hour for the held. Then Ada makes one of each 28 days.
+    for (const user of caught) TIMED_OUT.set(user, Date.now() + DAY);
+    for (const user of held) TIMED_OUT.set(user, Date.now() + HOUR);
+    decideWith(rig, {});
+    for (const user of [caught[0]!, held[0]!]) ok(await rig.command("mod timeout", { member: user, duration: "28d", reason: "a real troll" }));
+    rig.exec("delete from core_queue");
+
+    ok(await method(rig, "raid", { raid: String(row!.raid_id), what: "not" }));
+    const ran = all(await fireTimers(rig, "queue"));
+    const lifted = ran.calls.filter(call => call.method === "timeout" && call.args[2] === null).map(call => call.args[1]);
+    assert.deepEqual([...lifted].sort(), [...caught.slice(1), ...held.slice(1)].sort(), "every timeout of the raid's, and neither of Ada's");
+    assert.ok([caught[0]!, held[0]!].every(user => (TIMED_OUT.get(user) ?? 0) > Date.now() + 27 * DAY), "Ada's 28 days stand");
+  } finally { rig.close(); }
 });
 
 test("Ban the spam accounts on the page does what the raid card's Ban (and its Ban them) does: the raiders queued to be banned once", options, async () => {
