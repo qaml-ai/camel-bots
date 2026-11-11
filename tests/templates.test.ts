@@ -69,10 +69,10 @@ async function withProbe(ids: string[], probe: string): Promise<Record<string, s
 
 const sent = (run: Run) => run.calls.filter(call => call.method === "send");
 const logged = (run: Run, pattern: RegExp) => run.logs.filter(line => pattern.test(line));
-const memberXp = (rig: TemplateRig, guild: string, user: string) => rig.query<{ xp: number; level: number }>("select xp, level from leveling_members where guild_id = ? and user_id = ?", guild, user)[0];
+const memberXp = (rig: TemplateRig, guild: string, user: string) => rig.queryIn<{ xp: number; level: number }>(guild, "select xp, level from leveling_members where guild_id = ? and user_id = ?", guild, user)[0];
 /** Leveling's settings in a server, stored as /settings stores them. */
 const setLeveling = (rig: TemplateRig, guild: string, values: Record<string, unknown>) =>
-  rig.exec("insert into core_settings (guild, module, value) values (?, 'leveling', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
+  rig.execIn(guild, "insert into core_settings (guild, module, value) values (?, 'leveling', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(values));
 
 test("migrations run once each; a new one runs once on the next event; one that fails turns its module off, not the bot", { skip, timeout: 60_000 }, async () => {
   const probe = (migrations: string[]) => `import { defineModule } from "../core/index.ts";
@@ -152,6 +152,7 @@ test("post(): Discord's refusals are counted per server and purpose, it stops af
     const [problem] = rig.query<{ failures: number; kind: string }>("select failures, kind from core_problems where guild = ? and module = 'leveling' and purpose = 'level-up'", IDS.guildA);
     assert.deepEqual(problem, { failures: 3, kind: "not_added" });
     // Another server is untouched.
+    await rig.command("help", {}, { guild: IDS.guildB, channel: IDS.otherGeneral });
     setLeveling(rig, IDS.guildB, { xpMin: 1000, xpMax: 1000, cooldown: 0 });
     assert.equal(sent(await rig.message("hi", { guild: IDS.guildB, channel: IDS.otherGeneral })).length, 1);
     const panel = await rig.command("settings");
@@ -200,8 +201,10 @@ export default defineModule({
   async message(event, ctx, core) { if (event.message.forOtherBot) return; if (event.message.content === "throw") throw new Error("probe broke"); },
 });`;
 
-test("timers: unlimited across servers on one alarm, oldest first, the alarm set again for the next; setting one again moves it", { skip, timeout: 60_000 }, async () => {
-  const rig = await TemplateRig.start(await withProbe([], TIMER_PROBE), pool);
+test("legacy timers: unlimited across servers on one alarm, oldest first, the alarm set again for the next; setting one again moves it", { skip, timeout: 60_000 }, async () => {
+  const files = await withProbe([], TIMER_PROBE);
+  files["bot.ts"] = botTs(["probe"], false, "bot");
+  const rig = await TemplateRig.start(files, pool);
   try {
     const now = Date.now();
     const later = now + 3_600_000;
@@ -223,6 +226,25 @@ test("timers: unlimited across servers on one alarm, oldest first, the alarm set
     const third = (await rig.alarm())!;
     assert.deepEqual(logged(third, /fired/), [`info: [probe] fired ${IDS.guildA} e`]);
     assert.equal(rig.alarms.has("core:timer"), false, "nothing left: no alarm");
+  } finally { rig.close(); }
+});
+
+test("server timers keep the same key and alarm separate in each server", { skip, timeout: 60_000 }, async () => {
+  const rig = await TemplateRig.start(await withProbe([], TIMER_PROBE), pool);
+  try {
+    const now = Date.now();
+    await rig.command("later", { key: "same", at: now - 2_000 });
+    await rig.command("later", { key: "same", at: now - 1_000 }, { guild: IDS.guildB, channel: IDS.otherGeneral });
+    for (const guild of [IDS.guildA, IDS.guildB]) {
+      assert.equal(rig.queryIn(guild, "select count(*) as n from core_timers where module = 'probe'")[0]!.n, 1);
+    }
+    const first = (await rig.alarm("core:timer", IDS.guildA))!;
+    assert.equal(first.outcome.ok, true, first.outcome.error);
+    assert.deepEqual(logged(first, /fired/), [`info: [probe] fired ${IDS.guildA} same`]);
+    assert.equal(rig.queryIn(IDS.guildB, "select count(*) as n from core_timers where module = 'probe'")[0]!.n, 1);
+    const second = (await rig.alarm("core:timer", IDS.guildB))!;
+    assert.equal(second.outcome.ok, true, second.outcome.error);
+    assert.deepEqual(logged(second, /fired/), [`info: [probe] fired ${IDS.guildB} same`]);
   } finally { rig.close(); }
 });
 
@@ -315,7 +337,7 @@ test("assembling: needs first, then by order; combos open; unknown ids and loops
   assert.match(resolveModules(["a"], catalog).problems[0]!, /in a loop: a → b → a/);
   const { files, problems } = await assembleTemplate(["leveling"]);
   assert.deepEqual(problems, []);
-  assert.match(files["bot.ts"]!, /import leveling from "\.\/lib\/leveling\/index\.ts";\n\nconst bot = compose\(\[leveling\]\);/);
+  assert.match(files["bot.ts"]!, /import leveling from "\.\/lib\/leveling\/index\.ts";\n\nconst bot = compose\(\[leveling\], \{ storage: "server" \}\);/);
   assert.match(files["NOTES.md"]!, /\*\*Leveling\*\* \(`lib\/leveling\/`\): XP for chatting/);
   assert.match(files["NOTES.md"]!, /Settings \(\/settings\): Level-up messages, Which levels get a message, Level-up message, XP cooldown/);
   assert.match(files["NOTES.md"]!, /Commands: `level rank`, `level leaderboard`/);
@@ -331,7 +353,7 @@ test("adding a module: new files only, a changed file is a conflict left alone, 
   assert.equal(plain.botTs.rewritten, true);
   assert.equal(plain.files["bot.ts"], botTs(["leveling"]));
   assert.match(plain.notes, /\*\*Leveling\*\*/);
-  const edited = { ...core, "bot.ts": core["bot.ts"]!.replace("compose([])", "compose([extras])"), "lib/core/text.ts": "// mine\n" };
+  const edited = { ...core, "bot.ts": core["bot.ts"]!.replace("compose([]", "compose([extras]"), "lib/core/text.ts": "// mine\n" };
   const added = await addModules(edited, ["leveling"]);
   assert.equal(added.botTs.rewritten, false);
   assert.equal(added.files["bot.ts"], undefined);
