@@ -321,7 +321,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. 204 */
+        /** What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. Returns recorded: whether this action was recorded now. A window opens only after shown returns recorded: true */
         post: operations["postApiMeAnnouncement"];
         delete?: never;
         options?: never;
@@ -2209,10 +2209,13 @@ export interface components {
              */
             announcement: "dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
             /**
-             * @description shown: the bar or window showed; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed
+             * @description shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed
              * @enum {string}
              */
             action: "shown" | "tried" | "dismissed";
+        };
+        AnnouncementRecorded: {
+            recorded: boolean;
         };
         FrontDoorEvent: {
             /**
@@ -5165,12 +5168,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Done */
-            204: {
+            /** @description OK */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["AnnouncementRecorded"];
+                };
             };
             /** @description An error */
             default: {

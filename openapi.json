@@ -701,7 +701,7 @@
     },
     "/api/me/announcement": {
       "post": {
-        "summary": "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. 204",
+        "summary": "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. Returns recorded: whether this action was recorded now. A window opens only after shown returns recorded: true",
         "operationId": "postApiMeAnnouncement",
         "requestBody": {
           "required": true,
@@ -714,8 +714,15 @@
           }
         },
         "responses": {
-          "204": {
-            "description": "Done"
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementRecorded"
+                }
+              }
+            }
           },
           "default": {
             "description": "An error",
@@ -6524,12 +6531,23 @@
               "tried",
               "dismissed"
             ],
-            "description": "shown: the bar or window showed; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed"
+            "description": "shown: the bar showed, or claims the one showing of a window; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed"
           }
         },
         "required": [
           "announcement",
           "action"
+        ]
+      },
+      "AnnouncementRecorded": {
+        "type": "object",
+        "properties": {
+          "recorded": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "recorded"
         ]
       },
       "FrontDoorEvent": {
