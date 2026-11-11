@@ -57,7 +57,7 @@ test("another page's user format refuses the sending page at its send, naming th
   // Compile order cannot hide the conflict: the sending file is before, then after, the showing file.
   for (const file of ["ui/index.tsx", "ui/z-send.tsx"]) {
     const result = compilePages({ [file]: page(sendingList), "ui/people.tsx": page(table) }, manifest);
-    assert.deepEqual(result.problems, [{ file, line: 4, message: words("row.user_id", "ui/people.tsx") }]);
+    assert.deepEqual(result.problems, [{ file, line: 4, code: "user_name_sent", part: "Page", message: words("row.user_id", "ui/people.tsx") }]);
   }
   // A different name, or a sibling field, is safe even across pages.
   const other: BotManifest = { ui: { ...manifest.ui!, data: { ...manifest.ui!.data, others: { access: "member", input: { type: "object" } } } } };
