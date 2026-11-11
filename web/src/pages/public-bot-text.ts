@@ -15,10 +15,13 @@ export type TextBlock =
 /** A heading is a short line: at most this many characters. */
 export const HEADING_MAX = 60;
 /**
- * A line nobody can see: white space, format characters (zero-width ones), lone marks, and the Hangul and Braille blanks
- * (U+3164, U+115F, U+1160, U+FFA0, U+2800). It counts as empty, as on the About page.
+ * A line nobody can see: white space, format characters (zero-width ones), lone marks, the Hangul and Braille blanks
+ * (U+3164, U+115F, U+1160, U+FFA0, U+2800) and the musical null notehead (U+1D159). It counts as empty, as on the About
+ * page.
  */
-const BLANK_LINE = /^[\s\p{Cf}\p{M}\u3164\u115f\u1160\uffa0\u2800]*$/u;
+const BLANK_LINE = /^[\s\p{Cf}\p{M}\u3164\u115f\u1160\uffa0\u2800\u{1D159}]*$/u;
+/** A heading has a letter or a digit in it, whatever else it has (T2). */
+const WORDY = /[\p{L}\p{N}]/u;
 /** How a sentence ends, in the seven languages (Hindi's danda too). */
 const SENTENCE_END = /[.!?…。．！？।॥]$/u;
 /** A line that can't be a heading: it ends like a sentence or a clause, or starts like a list item. */
@@ -26,9 +29,9 @@ const NOT_HEADING = /[.,;:!?…。．！？、，；：।॥]$|^[-*•·–—>
 
 const chars = (text: string) => Array.from(text).length;
 
-/** Short, a word in it, not a sentence, a list item, a web address or an email address. */
+/** Short, a letter or digit in it, not a sentence, a list item, a web address or an email address. */
 function headingLike(text: string) {
-  return !!text && chars(text) <= HEADING_MAX && /\p{L}/u.test(text) && !NOT_HEADING.test(text) && !text.includes("://") && !text.includes("@");
+  return !!text && chars(text) <= HEADING_MAX && WORDY.test(text) && !NOT_HEADING.test(text) && !text.includes("://") && !text.includes("@");
 }
 
 /**
@@ -57,7 +60,7 @@ function lineOf(line: string): Line | null {
     let words = text.slice(hash[0].length).trimEnd(), end = words.length;
     while (end > 0 && words[end - 1] === "#") end--;
     if (end < words.length && (end === 0 || words[end - 1] === " " || words[end - 1] === "\t")) words = words.slice(0, end).trimEnd();
-    return words ? shown({ text: words, mark: chars(words) <= HEADING_MAX ? "heading" : null }) : null;
+    return words ? shown({ text: words, mark: chars(words) <= HEADING_MAX && WORDY.test(words) ? "heading" : null }) : null;
   }
   const item = /^[ \t]*[-*][ \t]+/.exec(text);
   if (item) return shown({ text: text.slice(item[0].length), mark: "item" });

@@ -1,5 +1,6 @@
 import type { Sql } from "../db.ts";
-import { PUBLIC_RESERVED_NAMES, reservedDisplayName, PUBLIC_NAME_RESERVED } from "../api/public-links.ts";
+import { camelLookingName, PUBLIC_RESERVED_NAMES, reservedDisplayName, PUBLIC_NAME_RESERVED } from "../api/public-links.ts";
+import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { ApiError } from "../api/http.ts";
 import { limitHit } from "../ops/limit-hits.ts";
 
@@ -8,6 +9,10 @@ export async function publicRename(sql: Sql, bot: string, before: string, name: 
   const others = (await sql.query("select 1 from bot_public_servers where bot = $1 limit 1", [bot])).rowCount;
   const on = others || (await sql.query('select 1 from bot_public_links where bot = $1 and "on"', [bot])).rowCount;
   if (on && (display ? reservedDisplayName(name) : PUBLIC_RESERVED_NAMES.has(name.toLowerCase()))) throw new ApiError(409, "name_reserved", PUBLIC_NAME_RESERVED);
+  // While its link is on Camel's app, no camel-looking name (S4's rule, after the link is on). Its own app's page has its own.
+  if (on && camelLookingName(name) && !(await sql.query<{ app: string | null }>("select app from discord_bots where bot = $1", [bot])).rows[0]?.app) {
+    throw new ApiError(409, "name_reserved", OWN_APP_PUBLIC_NAME_RESERVED);
+  }
   if (!others) return;
   const { rows: recent } = await sql.query("select at from bot_public_renames where bot = $1 and at > now() - interval '1 hour' order by at", [bot]);
   if (recent.length >= 2) {

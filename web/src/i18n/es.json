@@ -3125,7 +3125,7 @@
   "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "dale almacenamiento por servidor, para que cada servidor guarde sus propios datos. Quiero un enlace que cualquiera pueda usar para añadirlo.",
   "Anyone can add {name}": "Cualquiera puede añadir {name}",
   "Once {name} is live, you can get a link anyone can post.": "Cuando {name} esté en marcha, podrás obtener un enlace que cualquiera pueda publicar.",
-  "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.": "Su nombre es el de Discord o el de otro bot. Cambia el nombre de {name} para obtener un enlace que cualquiera pueda publicar.",
+  "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "Su nombre se parece al de camelBot, al de Discord o al de otro bot. Cambia el nombre de {name} para obtener un enlace que cualquiera pueda publicar.",
   "First, {name} needs to keep each server's data separate.": "Primero, {name} debe guardar los datos de cada servidor por separado.",
   "Anyone who manages a Discord server can add {name} with this link. Post it anywhere. Nobody can edit {name} with it.": "Cualquiera que administre un servidor de Discord puede añadir {name} con este enlace. Publícalo donde quieras. Nadie puede editar {name} con él.",
   "Get a link you can post anywhere. People add {name} to their own servers.": "Obtén un enlace que puedas publicar donde quieras. La gente añade {name} a sus propios servidores.",

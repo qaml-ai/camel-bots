@@ -606,6 +606,26 @@ test("a known name a bot has already (its app's, Automod): update_bot keeps it w
 });
 
 
+test("a camel-looking name from its own app: back to Camel's app with its link on is refused; Remove app renames it (T1)", async () => {
+  const own = apps.add({ username: "Camelai Official", owner: USERS.ana.id });
+  assert.equal((await api(ana, "POST", "/api/apps", { token: own.token })).status, 200);
+  const made = await api(ana, "POST", "/api/bots", { description: "Rolls dice for the table", appId: own.id });
+  assert.deepEqual([made.status, made.body.name], [201, "camelai-official"]);
+  const bot = made.body.id as string;
+  // Its link was on from before the move: on Camel's app that name would be its page's.
+  await db.query(`insert into bot_public_links (bot, code, made_by, "on") values ($1, 'camelmoveaa', $2, true)`, [bot, USERS.ana.id]);
+  const back = await api(ana, "PUT", `/api/bots/${bot}/app`, { appId: null });
+  assert.deepEqual([back.status, back.body.error.code], [409, "name_reserved"]);
+  assert.match(back.body.error.message, /^Pick a name that doesn't look like camelBot's, Discord's or another bot's\. Rename your bot in Settings first/);
+  assert.equal((await named(bot)).app?.id, own.id);
+  // Removed: named after what it does, as a known name is, and back on Camel's app.
+  assert.equal((await api(ana, "DELETE", `/api/apps/${own.id}`)).status, 204);
+  const after = await named(bot);
+  assert.equal(after.app, null);
+  assert.notEqual(after.name, "camelai-official");
+  assert.match(after.name, /^[a-z0-9-]+$/);
+});
+
 test("search_voices defaults to ElevenLabs, returns compact metadata and reports lookup failures", async () => {
   const result = await tool("search_voices", { query: "fun cat", category: "professional" });
   assert.equal(result.error, false);

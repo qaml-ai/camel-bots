@@ -8,6 +8,7 @@ import { recordChange } from "./bot-changes.ts";
 import { KNOWN_NAMES, nameKey, OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { ownAboutMe } from "../shared/made-with.ts";
 import { needsChannel } from "../shared/next-steps.ts";
+import { avatarUrl } from "./apps.ts";
 import { USAGE_SQL } from "../ops/queries.ts";
 import { opsEvent } from "../ops/events.ts";
 import { limitHit } from "../ops/limit-hits.ts";
@@ -32,7 +33,7 @@ const OWN_APP_CAMEL_WORDS = new Set(["camelbot", "camelbots", "camelai", "camelb
 /** A single word with one of these in it is ours too (camelaiofficial, camelbot2); camel-bottle and camel-aid aren't one word. */
 const OWN_APP_CAMEL_PARTS = ["camelbot", "camelai", "camelbuilder"].map(ownAppNameKey);
 /** A name that looks like ours: a word, two words joined, or one word containing camelbot, camelai or camelbuilder. */
-function camelLookingName(name: string): boolean {
+export function camelLookingName(name: string): boolean {
   const words = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").split(/[^\p{L}\p{N}]+/gu).filter(Boolean).map(ownAppNameKey);
   return words.some((word, index) => OWN_APP_CAMEL_PARTS.some(part => word.includes(part))
     || OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
@@ -61,11 +62,14 @@ type LinkBot = {
   released_at: Date | null; terms_edited: boolean; terms_updated_at: Date | null; privacy_edited: boolean; privacy_updated_at: Date | null;
   /** Its own app's About me (what Settings edits for it), else the bot's description; null on Camel's app. */
   app_about: string | null;
+  /** Its own app's bot user and avatar hash, as Discord last said: the picture Discord shows for it. */
+  app_user: string | null; app_avatar: string | null;
 };
 const SELECT = `select b.bot, b.owner, d.name, d.app, d.dm_chat_carried, r.version, r.released_at, v.manifest, v.handlers, l.code, l."on", l.ever_public, l.blocked_at,
   terms.body is not null as terms_edited, terms.updated_at as terms_updated_at, privacy.body is not null as privacy_edited, privacy.updated_at as privacy_updated_at,
   b.avatar_emoji, b.avatar_color, b.picture_hash, p.display_name, p.bio,
-  case when d.app is null then null else coalesce(nullif(a.description, ''), d.description) end as app_about
+  case when d.app is null then null else coalesce(nullif(a.description, ''), d.description) end as app_about,
+  a.bot_user_id as app_user, a.avatar as app_avatar
   from app_bots b join discord_bots d using (bot) left join discord_apps a on a.application_id = d.app
   left join bot_releases r using (bot) left join bot_versions v on v.bot = r.bot and v.version = r.version
   left join bot_public_links l on l.bot = b.bot left join bot_profiles p on p.bot = b.bot
@@ -301,7 +305,9 @@ export class PublicLinks {
     // On its own app, that app's About me: never the bio of Camel's-app server look, hidden there and not the owner's to edit.
     const about = row.app ? row.app_about : row.bio;
     return { code, ownApp: !!row.app, bot: { name: row.name, avatarEmoji: row.avatar_emoji, avatarColor: row.avatar_color,
-      picture: row.picture_hash ? `/b/${code}/picture` : null, about: about ? ownAboutMe(about) || null : null,
+      // On its own app, the app's Discord avatar (else the emoji): never the picture uploaded on Camel's app, hidden there.
+      picture: row.app ? (row.app_user ? avatarUrl(row.app_user, row.app_avatar) : null) : row.picture_hash ? `/b/${code}/picture` : null,
+      about: about ? ownAboutMe(about) || null : null,
       commands: (row.manifest?.commands ?? []).map(c => ({ name: `/${row.app ? "" : `${row.name} `}${c.group ? `${c.group} ` : ""}${c.name}`, description: c.description })),
       // Names, not words: the page says them in the reader's language.
       asks: declaredCapabilities(row.manifest),

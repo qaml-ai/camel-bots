@@ -20,6 +20,8 @@ export function normalizePublicText(text: string): string {
   const normalized = text.replace(/\r\n?|[\u2028\u2029]/g, "\n")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ud800-\udfff]/gu, "")
     .replace(/[\p{Cf}\p{DI}]/gu, char => /[\u200d\ufe0e\ufe0f]/u.test(char) ? char : "")
+    // A symbol that draws nothing in most fonts (MUSICAL SYMBOL NULL NOTEHEAD): no blank list knows it.
+    .replace(/\u{1D159}/gu, "")
     .replace(/(?<!\p{Extended_Pictographic}[\ufe0e\ufe0f]?\p{Emoji_Modifier}?)\u200d|\u200d(?!\p{Extended_Pictographic})/gu, "")
     .replace(/^[\t\p{Zs}\p{M}\u2800]+$/gmu, "")
     // A run of blanks inside a line (NBSP, U+3000, U+2800, other spaces, tabs, with marks such as variation selectors
@@ -146,13 +148,13 @@ export function legalText(kind: PublicTextKind, name: string, facts: LegalFacts,
       s("Recordings are deleted 30 days after they end."), s("Copies {name} saves or posts can last longer."),
     ])] : []),
     section(s("What its maker sees"), [
+      // Only the first sentence names who "they" are, and each "They" follows a sentence about them.
       s("Its maker, and people they let edit it, can see what {name} saves."),
       s("For 30 days they can also see who used it and when."),
-      s("They can also see the notes its code writes, called logs."), s("Logs are deleted after 7 days."),
-      // Only the first sentence names who "they" are.
       s("They can keep copies of what they see."),
       facts.ownApp ? s("They also see the names of the servers {name} is in.")
         : s("They also see the server's name and your Discord name if you add {name} to a server."),
+      s("They can also see the notes its code writes, called logs."), s("Logs are deleted after 7 days."),
       // Its maker holds the app's token: outside camelAI they can read whatever Discord lets the app read.
       ...(facts.ownApp ? [s("{name} runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI.")] : []),
     ]),

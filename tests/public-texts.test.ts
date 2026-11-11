@@ -112,6 +112,9 @@ test("ready-made facts follow handlers, storage and capabilities; every sentence
   assert.ok(addressed.includes("They can keep copies of what they see."));
   // Only the first sentence of what its maker sees names them (K2), on either app.
   for (const text of [privacy, addressed]) assert.equal(text.split("Its maker, and people they let edit it,").length, 2);
+  // The log sentences come after the servers sentence (T7).
+  assert.ok(privacy.includes("They can keep copies of what they see. They also see the server's name and your Discord name if you add mochi to a server. They can also see the notes its code writes, called logs. Logs are deleted after 7 days."));
+  assert.ok(addressed.includes("They also see the names of the servers mochi is in. They can also see the notes its code writes, called logs. Logs are deleted after 7 days. mochi runs on its maker's own Discord app"));
   assert.ok(addressed.includes("mochi runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI."));
   assert.doesNotMatch(privacy, /see the names of the servers mochi is in/);
   const plain = legalText("privacy", "mochi", none);
@@ -155,6 +158,9 @@ test("public texts normalize Unicode and whitespace without treating markup or a
   }
   assert.equal(normalizePublicText(`a${"\u00a0".repeat(8)}b`), `a${"\u00a0".repeat(8)}b`);
   assert.equal(normalizePublicText(`a${"\u00a0".repeat(9)}b`), "a b");
+  // The musical null notehead draws nothing in most fonts: gone, so it can't hold a line or break a run (T2).
+  assert.equal(normalizePublicText(`# \u{1D159}\nText`), "# \nText");
+  assert.equal(normalizePublicText(`x${`${"\u2800".repeat(8)}\u{1D159}`.repeat(2_000)}y`), "x y");
   // Not broken up by a tab or a variation selector between the blanks (S2); a line with a few tabs stays as written.
   assert.equal(normalizePublicText(`x${`${"\u2800".repeat(8)}\ufe0f`.repeat(2_200)}y`), "x y");
   assert.equal(normalizePublicText(`x${"\u3000\t".repeat(9_990)}y`), "x y");
@@ -862,6 +868,19 @@ test("an own-app page shows its app's About me, else the bot's description, neve
   assert.equal((await links.publicBot(code)).bot.about, "Rolls dice.");
   await db.query("update discord_bots set description = null where bot = $1", [BOT]);
   assert.equal((await links.publicBot(code)).bot.about, null);
+});
+
+test("an own-app page shows its app's Discord avatar, else the emoji, never the picture uploaded on Camel's app (T3)", async () => {
+  const { db, links, api, request } = await fixture(true);
+  const code = new URL((await links.view(BOT)).page!.url!).pathname.split("/").at(-1)!;
+  await db.query("update app_bots set picture_hash = repeat('a', 64) where bot = $1", [BOT]);
+  assert.equal((await links.publicBot(code)).bot.picture, null);
+  assert.equal((await api(request(`/b/${code}/picture`)))?.status, 404);
+  await db.query("update discord_apps set avatar = 'abc123' where application_id = $1", [APP]);
+  assert.equal((await links.publicBot(code)).bot.picture, `https://cdn.discordapp.com/avatars/${APP}/abc123.png?size=256`);
+  const page = await (await api(request(`/api/public-bots/${code}`)))!.json();
+  assert.equal(page.bot.picture, `https://cdn.discordapp.com/avatars/${APP}/abc123.png?size=256`);
+  assert.equal((await api(request(`/b/${code}/picture`)))?.status, 404);
 });
 
 test("Camel's app: a camel-looking name can't turn a link on, and a link already on keeps working (S4)", async () => {

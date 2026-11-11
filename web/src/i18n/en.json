@@ -3125,7 +3125,7 @@
   "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.",
   "Anyone can add {name}": "Anyone can add {name}",
   "Once {name} is live, you can get a link anyone can post.": "Once {name} is live, you can get a link anyone can post.",
-  "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.": "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.",
+  "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.",
   "First, {name} needs to keep each server's data separate.": "First, {name} needs to keep each server's data separate.",
   "Anyone who manages a Discord server can add {name} with this link. Post it anywhere. Nobody can edit {name} with it.": "Anyone who manages a Discord server can add {name} with this link. Post it anywhere. Nobody can edit {name} with it.",
   "Get a link you can post anywhere. People add {name} to their own servers.": "Get a link you can post anywhere. People add {name} to their own servers.",

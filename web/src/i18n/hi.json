@@ -3125,7 +3125,7 @@
   "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "इसे हर सर्वर के लिए अलग स्टोरेज दें, ताकि हर सर्वर अपना डेटा अलग रखे। मुझे ऐसा लिंक चाहिए जिससे कोई भी इसे जोड़ सके।",
   "Anyone can add {name}": "कोई भी {name} को जोड़ सकता है",
   "Once {name} is live, you can get a link anyone can post.": "{name} के लाइव होने पर आपको ऐसा लिंक मिल सकता है जिसे कोई भी पोस्ट कर सके।",
-  "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.": "इसका नाम Discord या किसी दूसरे बॉट के नाम जैसा है। ऐसा लिंक पाने के लिए जिसे कोई भी पोस्ट कर सके, {name} का नाम बदलें।",
+  "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "इसका नाम camelBot, Discord या किसी दूसरे बॉट के नाम जैसा लगता है। ऐसा लिंक पाने के लिए जिसे कोई भी पोस्ट कर सके, {name} का नाम बदलें।",
   "First, {name} needs to keep each server's data separate.": "पहले, {name} को हर सर्वर का डेटा अलग रखना होगा।",
   "Anyone who manages a Discord server can add {name} with this link. Post it anywhere. Nobody can edit {name} with it.": "जो भी Discord सर्वर मैनेज करता है, वह इस लिंक से {name} को जोड़ सकता है। इसे कहीं भी पोस्ट करें। इस लिंक से कोई भी {name} को एडिट नहीं कर सकता।",
   "Get a link you can post anywhere. People add {name} to their own servers.": "ऐसा लिंक पाएँ जिसे आप कहीं भी पोस्ट कर सकें। लोग {name} को अपने सर्वर में जोड़ते हैं।",

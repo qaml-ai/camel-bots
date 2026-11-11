@@ -39,7 +39,11 @@ describe("an owner's text", () => {
     // A line that wraps a sentence onto the next isn't one: the next line is short too.
     expect(headings("We keep your Discord ID and\nyour rolls so the scoreboard\nworks.")).toEqual([]);
     expect(headings("Thanks for reading.\n\nThe Dice Goblins team")).toEqual([]);
-    expect(headings("2026\n\n----\n\nText.")).toEqual([]);
+    expect(headings("----\n\n* * *\n\nText.")).toEqual([]);
+    // No letter or digit, no heading (T2): symbols and emoji stay text.
+    expect(ownerBlocks("# \ud83c\udfb2\ud83c\udfb2\n\n\u2605 \u2605 \u2605\n\nText.")).toEqual([p("\ud83c\udfb2\ud83c\udfb2"), p("\u2605 \u2605 \u2605"), p("Text.")]);
+    // A digit is enough.
+    expect(headings("2026\n\nText.")).toEqual(["2026"]);
   });
 
   it("is plain text: whatever looks like markup or a link is only its characters", () => {
@@ -120,7 +124,8 @@ describe("an owner's text", () => {
   });
 
   it("drops a heading, item or bold run with nothing visible once its marks are gone (S1)", () => {
-    for (const line of ["# \u2800", "# \ufe0f", "- \u2800", "**\u2800**", "__\u2800__", "## ###", "#"]) {
+    // And the musical null notehead, which draws nothing in most fonts (T2).
+    for (const line of ["# \u2800", "# \ufe0f", "- \u2800", "**\u2800**", "__\u2800__", "## ###", "#", "# \u{1D159}", "\u{1D159}"]) {
       expect(ownerBlocks(Array.from({ length: 499 }, () => line).join("\n")), JSON.stringify(line)).toEqual([]);
     }
     expect(ownerBlocks(`Before.\n${Array.from({ length: 499 }, () => "# \u2800").join("\n")}\nAfter.`)).toEqual([p("Before."), p("After.")]);

@@ -108,7 +108,7 @@ export function PublicLinkSection({ bot, owner, fallback }: { bot: Pick<Bot, "id
     return (
       <Block title={t("Anyone can add {name}", { name: bot.name })} line={
         found.why === "not_live" ? t("Once {name} is live, you can get a link anyone can post.", { name: bot.name })
-          : found.why === "name_reserved" ? t("Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.", { name: bot.name })
+          : found.why === "name_reserved" ? t("Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.", { name: bot.name })
           : found.why === "team_blocked" ? t("The camelBots team turned off {name}'s link. Ask in the camelAI server if you think that's wrong.", { name: bot.name })
           : t("First, {name} needs to keep each server's data separate.", { name: bot.name })
       }>

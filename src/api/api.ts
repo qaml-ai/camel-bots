@@ -375,7 +375,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   });
   route("GET", "/b/:code/picture", async (_request, params) => {
     const row = await publicLinks().page(params.code);
-    const found = row.picture_hash && await bots.pictureFile(row.bot, row.picture_hash);
+    // Its own app's page shows the app's avatar from Discord's CDN: Camel's-app uploads stay hidden.
+    const found = !row.app && row.picture_hash && await bots.pictureFile(row.bot, row.picture_hash);
     if (!found) throw notFound();
     return new Response(new Uint8Array(found.bytes), { headers: { "content-type": found.type, "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   });

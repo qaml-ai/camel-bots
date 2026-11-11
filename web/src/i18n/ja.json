@@ -3125,7 +3125,7 @@
   "give it per-server storage, so each server keeps its own data. I want a link anyone can use to add it.": "各サーバーがそれぞれのデータを保存できるように、サーバーごとのストレージを用意してください。誰でも追加に使えるリンクがほしいです。",
   "Anyone can add {name}": "誰でも{name}を追加できます",
   "Once {name} is live, you can get a link anyone can post.": "{name}が稼働したら、誰でも投稿できるリンクを取得できます。",
-  "Its name is Discord's or another bot's. Rename {name} to get a link anyone can post.": "Discordやほかのボットと同じ名前です。誰でも投稿できるリンクを取得するには、{name}の名前を変えてください。",
+  "Its name looks like camelBot's, Discord's or another bot's. Rename {name} to get a link anyone can post.": "camelBot、Discord、ほかのボットの名前に似ています。誰でも投稿できるリンクを取得するには、{name}の名前を変えてください。",
   "First, {name} needs to keep each server's data separate.": "まず、{name}がサーバーごとにデータを分けて保存できるようにする必要があります。",
   "Anyone who manages a Discord server can add {name} with this link. Post it anywhere. Nobody can edit {name} with it.": "Discordサーバーを管理している人なら、誰でもこのリンクで{name}を追加できます。どこにでも投稿してください。このリンクでは誰も{name}を編集できません。",
   "Get a link you can post anywhere. People add {name} to their own servers.": "どこにでも投稿できるリンクを取得しましょう。ほかの人が自分のサーバーに{name}を追加できます。",

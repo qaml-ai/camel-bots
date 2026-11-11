@@ -298,16 +298,22 @@ select l.bot from bot_public_links l where not l."on" and not l.ever_public and 
 ```
 
 `schema_migrations` records full filenames in `name` and timestamps in `applied_at` (`src/db.ts`); no query changes
-are needed. An operator reviews any rows with `bot_changes` as the guide and sets `ever_public` only if the history
-shows `public_link_on` before the off. Do not update blindly: own-app codes blocked and then detached in the window
-can also match. Repeat this check after any rollback and redeploy. Include it as a post-deploy step in the PR text.
+are needed. An operator reviews any rows with `bot_changes` as the guide and sets `ever_public` only for a row whose
+off came while the bot was on Camel's app, with no `app_moved` between `public_link_on` and that off. Leave own-app
+rows that the team or the breaker turned off alone: their codes are own-app page addresses (the breaker writes no
+`bot_changes` row). Do not update blindly: own-app codes blocked and then detached in the window can also match.
+Repeat this check after any rollback and redeploy. Include it as a post-deploy step in the PR text.
 
 Own-app pages map 0 to o, 1 to l and rn to m on both the name and every known name, with comparison sets built once.
 Whole-name `knownName` matches (including an optional `bot` suffix) use that mapping after `nameKey` normalization.
 For Camel's names, split the normalized name into words on non-letters/digits and map each word: refuse a word or
 two neighbouring mapped words joined equal to `camelbot`, `camelbots`, `camelai` or `camelbuilder`, and a single
 mapped word that contains `camelbot`, `camelai` or `camelbuilder`. On Camel's app the same camel-word rule refuses
-turning a link on (409 `name_reserved`, and Settings says so while it is off); a link already on keeps working. An
+turning a link on (409 `name_reserved`, and Settings says so while it is off); a link already on keeps working, and
+while it is on (or the bot is in other servers) a rename to such a name is refused (`PATCH /api/bots/:id`, and every
+rename through `publicRename`), as is a move back to Camel's app under one. Remove app renames a camel-looking name as
+it renames a known one. An own-app page shows its app's Discord avatar, else the emoji, never a picture uploaded on
+Camel's app. An
 own-app page checks the bot's name only: the display name of Camel's-app server look, hidden on its own app, doesn't
 count there, and its About is the app's About me (its Discord description), else the bot's description. The public
 reserved names still apply. `camel`

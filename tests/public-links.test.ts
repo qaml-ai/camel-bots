@@ -126,6 +126,12 @@ test("public links, installs, lifecycle, reports and the team kill switch", { sk
     assert.equal(pub.bot.about, "About <mochi>");
     for (const hidden of [bot.id, ANA.id, BO.id, "PRIVATE DESCRIPTION", "owner"]) assert.ok(!JSON.stringify(pub).includes(hidden), hidden);
     assert.equal((await call("PATCH", `/api/bots/${bot.id}`, { name: "dyno" })).body.error.code, "name_reserved");
+    // A camel-looking name can't come to a live link by a rename either (T1); the name stays.
+    for (const name of ["camelaiofficial", "camelbot2", "official-camelbot"]) {
+      assert.deepEqual((await call("PATCH", `/api/bots/${bot.id}`, { name })).body.error,
+        { code: "name_reserved", message: "Pick a name that doesn't look like camelBot's, Discord's or another bot's." }, name);
+    }
+    assert.equal((await call("GET", `/api/public-bots/${code}`, undefined, "")).body.bot.name, "mochi");
   });
   await t.test("own-app name checks leave existing Camel links alone; a camel-looking name can't turn one on", async () => {
     const links = new PublicLinks({ db, bots: {} as Bots, publicUrl: origin });

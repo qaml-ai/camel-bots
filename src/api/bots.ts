@@ -32,7 +32,8 @@ import { reach, type Draft, type Drafts } from "./drafts.ts";
 import { botHistory, fromTo, recordChange, type BotChangeKind } from "./bot-changes.ts";
 import { validateVoice } from "./voice-library.ts";
 import { ApiError, badRequest, notFound, tooMany } from "./http.ts";
-import { PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
+import { camelLookingName, PUBLIC_RESERVED_NAMES, PUBLIC_NAME_RESERVED } from "./public-links.ts";
+import { OWN_APP_PUBLIC_NAME_RESERVED } from "../shared/known-names.ts";
 import { publicStorageProblem } from "../discord/public-consent.ts";
 import { botAccess, ownerOnly, workedBy, type BotRole } from "./sharing.ts";
 import { MadeWithCreditsShort, MadeWithPriceChanged, type MadeWithOff, type MadeWithPrice, type MadeWithView } from "../app/made-with-off.ts";
@@ -1194,8 +1195,10 @@ export class Bots {
       described = input.description !== undefined && input.description !== (current.description ?? "");
       if (input.name !== undefined && input.name !== current.name) {
         if (current.app) throw new ApiError(409, "name_from_app", `${current.name} runs under its own Discord app, so its name comes from the app's. Rename the app instead.`);
-        if (PUBLIC_RESERVED_NAMES.has(input.name.toLowerCase()) && (await this.deps.db.query('select 1 where exists (select 1 from bot_public_links where bot = $1 and "on") or exists (select 1 from bot_public_servers where bot = $1)', [bot])).rowCount) {
-          throw new ApiError(409, "name_reserved", PUBLIC_NAME_RESERVED);
+        const reserved = PUBLIC_RESERVED_NAMES.has(input.name.toLowerCase()), camel = camelLookingName(input.name);
+        if ((reserved || camel) && (await this.deps.db.query('select 1 where exists (select 1 from bot_public_links where bot = $1 and "on") or exists (select 1 from bot_public_servers where bot = $1)', [bot])).rowCount) {
+          // A camel-looking name can't come to a live link by a rename either (S4's rule; T1).
+          throw new ApiError(409, "name_reserved", reserved ? PUBLIC_NAME_RESERVED : OWN_APP_PUBLIC_NAME_RESERVED);
         }
         await this.nameFree(owner, input.name, bot, current.name);
       }
@@ -1392,6 +1395,11 @@ export class Bots {
       // do instead: rename the app (its name follows), or, for an app deleted on Discord, remove it (it's renamed).
       const current = await this.deps.admin.directory.bot(bot);
       const known = current?.app ? knownNameRefusal(current.name) : null;
+      if (!known && current?.app && camelLookingName(current.name)
+        && (await this.deps.db.query('select 1 where exists (select 1 from bot_public_links where bot = $1 and "on") or exists (select 1 from bot_public_servers where bot = $1)', [bot])).rowCount) {
+        // Its link is on: back on Camel's app, a camel-looking name would be its page's (S4; T1).
+        throw new ApiError(409, "name_reserved", `${OWN_APP_PUBLIC_NAME_RESERVED} Rename your bot in Settings first: that renames your Discord app too.`);
+      }
       if (known) {
         const gone = (await this.apps().get(user, current!.app!))?.status === "deleted";
         // "Remove app…" is the button on the bot's page while its app is deleted on Discord (web: problems.tsx).
@@ -1573,14 +1581,17 @@ export class Bots {
       bot = { id: record.bot, name: profile?.name ?? record.bot };
       // Its name came from its app's. On the camel app it's its command, so a known one (a popular bot's: an app
       // called MEE6) gives way to one made from what it does. It's in no server now, so nothing else changes.
+      // A camel-looking one too (T1): its link may still be on, and on Camel's app it would be its page's name.
       const known = profile ? knownNameRefusal(profile.name) : null;
-      const left = known ? await this.deps.admin.directory.bot(record.bot) : null;
-      if (known && left) {
+      const camel = !known && !!profile && camelLookingName(profile.name);
+      const left = known || camel ? await this.deps.admin.directory.bot(record.bot) : null;
+      if ((known || camel) && left) {
         const name = uniqueName(nameFromWords(left.description ?? ""), await this.otherNames(user, record.bot));
         try {
           await saveBotProfile(this.deps.admin, { ...left, name });
           // In the same words as the web app's notice (problems.tsx), for camel-builder to pass on.
-          bot = { id: record.bot, name, renamedFrom: left.name, renamed: `${left.name} is ${known.is}, so on Camel's app your bot is now ${name}, and its command is /${name}. You can change it in Settings.` };
+          const why = known ? `${left.name} is ${known.is}` : `${left.name} looks like camelBot's name`;
+          bot = { id: record.bot, name, renamedFrom: left.name, renamed: `${why}, so on Camel's app your bot is now ${name}, and its command is /${name}. You can change it in Settings.` };
         } catch (error) {
           console.error(JSON.stringify({ type: "bot_rename_failed", bot: record.bot, error: (error as Error).message }));
         }
