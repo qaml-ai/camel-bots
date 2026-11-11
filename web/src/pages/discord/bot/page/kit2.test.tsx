@@ -227,11 +227,15 @@ describe("a List's row (13.1)", () => {
     // A list whose rows have no last Buttons keeps its Tags at the right end.
     expect(list(node("Section", {}, [node("Text", {}, [row("what")]), node("Tag", { text: row("tag") })]), [{ what: "Warned", tag: "Kept" }])).not.toContain("has-ends");
   });
-  it("draws a plain row's first words as its name when more come under them: 500, in the strong colour", () => {
+  it("draws a plain row's first words as its name when a line comes under them: 500, in the strong colour", () => {
     const named = (first: PageNode, ...rest: PageNode[]) => /<ul class="([^"]*)"/.exec(list(node("Section", {}, [first, ...rest]), [{ what: "Warned", by: "by kai" }]))![1]!.split(" ");
     const by = node("Text", { size: lit("sm"), tone: lit("muted") }, [row("by")]);
     expect(named(node("Text", {}, [row("what")]), by)).toContain("has-name");
-    expect(named(node("Text", { size: lit("md"), tone: lit("default") }, [row("what")]), button("Undo"))).toContain("has-name");
+    expect(named(node("Text", { size: lit("md"), tone: lit("default") }, [row("what")]), node("Tag", { text: row("by") }), node("Text", { tone: lit("muted") }, [row("by")]), button("Undo"))).toContain("has-name");
+    expect(named(node("Text", {}, [row("what")]), node("DiscordLink", { channel: row("by"), label: lit("here") }))).toContain("has-name");
+    // Words with only a Tag or Buttons beside them are no name over anything (a report's message and its Remove it).
+    expect(named(node("Text", {}, [row("what")]), button("Remove it"))).not.toContain("has-name");
+    expect(named(node("Text", {}, [row("what")]), node("Tag", { text: row("by") }))).not.toContain("has-name");
     // A list of lines, words the bot made small or quiet, a quote, and words that may not show are not a name.
     expect(named(node("Text", {}, [row("what")]))).not.toContain("has-name");
     expect(named(node("Text", { tone: lit("muted") }, [row("what")]), by)).not.toContain("has-name");
