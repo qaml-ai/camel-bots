@@ -4,8 +4,8 @@ import { useEffect, useState, useSyncExternalStore, type RefObject } from "react
  * People's pictures, loaded through the image proxy a few at a time (spec 4.5). The proxy lets one viewer load four
  * images at once and one server sixteen, and a list of fifty people would ask for all of them together. So pictures
  * wait in a queue of our own: three in flight at most, and only for the ones on screen (`loading="lazy"` is not enough,
- * it starts them all). A "slow down" (429) is not a failure: the letter shows and the picture is asked for again a
- * second later. Each address loads once for the tab; every row that shows it shares the answer.
+ * it starts them all). A "slow down" (429) or a busy proxy (503) is not a failure: the letter shows and the picture
+ * is asked for again a second later. Each address loads once for the tab; every row that shows it shares the answer.
  */
 
 export type AvatarState = { status: "waiting" } | { status: "shown"; url: string } | { status: "letter" };
@@ -26,6 +26,9 @@ interface Entry {
   listeners: Set<() => void>;
 }
 
+
+/** The only types the proxy sends (it sniffs the bytes). Anything else, SVG above all, is never made into a blob address. */
+const RASTER_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
 
 const WAITING: AvatarState = { status: "waiting" };
 const LETTER: AvatarState = { status: "letter" };
@@ -97,15 +100,16 @@ export class AvatarQueue {
   private async fetch(src: string, entry: Entry) {
     try {
       const answer = await this.load(src);
-      if (answer.status === 429) {
-        // Not an error: the letter for now, and its turn again in a second, if it is still on screen then.
+      if (answer.status === 429 || answer.status === 503) {
+        // Not an error (a 503 is the proxy being busy, and says retry-after 1 like a 429): the letter for now, and its
+        // turn again in a second, if it is still on screen then.
         this.set(entry, LETTER);
         entry.cooling = true;
         this.later(() => { entry.cooling = false; if (entry.wanted > 0) this.enqueue(src, entry); }, 1000);
         return;
       }
       entry.due = false;
-      if (answer.status < 200 || answer.status > 299 || !answer.blob || !(answer.type ?? "").startsWith("image/")) { this.set(entry, LETTER); return; }
+      if (answer.status < 200 || answer.status > 299 || !answer.blob || !RASTER_TYPES.has((answer.type ?? "").split(";")[0].trim().toLowerCase())) { this.set(entry, LETTER); return; }
       this.set(entry, { status: "shown", url: this.show(await answer.blob()) });
     } catch {
       entry.due = false;
