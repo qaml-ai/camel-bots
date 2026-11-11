@@ -94,7 +94,7 @@ export default (
               <Text size="sm" tone="muted" when={row.ticket_id}>Answer it in the ticket</Text>
               <DiscordLink channel={row.ticket_id} name={row.ticket_name} when={row.ticket_id} />
               <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "accept" }}
-                label="Accept" when={row.can_answer} confirm="Their appeal is marked accepted.">
+                label="Accept" when={row.can_accept} confirm="Their appeal is marked accepted.">
                 <Text title>Accept this appeal?</Text>
                 <Text>{row.accept_line}</Text>
                 <Field name="note" label="A note for them" type="text" multiline max={500} />
@@ -276,7 +276,7 @@ export default (
             <Text>{bot.data("moderation_case", { case: row.case_id }).undo_line}</Text>
           </Button>
           <Button action={bot.method("moderation_appeal")} args={{ case: row.case_id, answer: "accept" }} label="Accept"
-            when={bot.data("moderation_case", { case: row.case_id }).can_answer} confirm="Their appeal is marked accepted.">
+            when={bot.data("moderation_case", { case: row.case_id }).can_accept} confirm="Their appeal is marked accepted.">
             <Text title>Accept this appeal?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).accept_line}</Text>
             <Field name="note" label="A note for them" type="text" multiline max={500} />

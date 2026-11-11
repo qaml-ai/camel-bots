@@ -176,6 +176,10 @@ async function readsButCannotBan(w: World, as: ReturnType<typeof caller>) {
   assert.equal(answered(await as("data", "overview")).raid?.can_ban, false);
   assert.equal(answered(await as("data", "person", { member: w.ivy.id })).can_ban, false);
   assert.equal(answered(await as("data", "case", { case: w.kimBan })).can_undo, false, "undoing a ban takes Ban Members");
+  const joBan = answered(await as("data", "case", { case: w.joBan }));
+  assert.deepEqual([joBan.can_answer, joBan.can_accept], [true, false], "Keep it, and no Accept: accepting a ban's appeal unbans");
+  const appeal = answered(await as("data", "cases", { view: "appeals" })).rows.find((row: any) => row.id === w.joBan);
+  assert.deepEqual([appeal?.can_answer, appeal?.can_accept], [true, false], "the same on its row");
   const before = stateOf(w.rig);
   // Every one is tried, so a failure lists each ban that went through.
   const through: string[] = [];
@@ -204,7 +208,7 @@ test("the bot's owner, who owns the server: reads every part of the page with ev
     for (const id of [w.removal, w.unsure, w.safety]) assert.ok(open.rows.some((row: any) => row.id === id), `case ${id} is open`);
     const removalRow = open.rows.find((row: any) => row.id === w.removal);
     assert.deepEqual([removalRow.can_right, removalRow.can_undo], [true, true]);
-    assert.ok(answered(await as("data", "cases", { view: "appeals" })).rows.some((row: any) => row.id === w.joBan && row.can_answer === true));
+    assert.ok(answered(await as("data", "cases", { view: "appeals" })).rows.some((row: any) => row.id === w.joBan && row.can_answer === true && row.can_accept === true));
     const history = await as("data", "cases", { view: "all" });
     assert.ok(answered(history).total > 0);
     assert.deepEqual(history.calls, [], "History asks Discord nothing");
@@ -384,7 +388,7 @@ test("an editor of the bot who isn't in the server (Eve: camel says owner, Disco
   const ivy = answered(await as("data", "person", { member: w.ivy.id }));
   assert.deepEqual([ivy.can_warn, ivy.can_timeout, ivy.can_kick, ivy.can_ban, ivy.can_allow], [false, false, false, false, false]);
   const removal = answered(await as("data", "case", { case: w.removal }));
-  assert.deepEqual([removal.can_right, removal.can_undo, removal.can_answer, removal.can_stop], [false, false, false, false]);
+  assert.deepEqual([removal.can_right, removal.can_undo, removal.can_answer, removal.can_accept, removal.can_stop], [false, false, false, false, false]);
 
   const before = stateOf(rig);
   for (const [short, args] of acts(w)) gated(await as("method", short, args), WORDS.notIn);

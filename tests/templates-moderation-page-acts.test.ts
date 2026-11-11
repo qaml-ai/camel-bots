@@ -884,7 +884,7 @@ test("An appeal in a ticket (its channel kept): its row has no buttons and names
     const { caseId, ticket, channel } = await ticketedAppeal(rig);
     const row = (await rowsOf(rig, { view: "appeals" })).find(found => found.case_id === caseId);
     assert.ok(row, "listed under Appeals");
-    assert.equal(row.can_answer, false);
+    assert.deepEqual([row.can_answer, row.can_accept], [false, false]);
     assert.equal(row.ticket_id, channel);
     assert.equal(row.ticket_name, `ticket ${ticket}`, "a thread isn't in the server's channel list");
     assert.deepEqual([row.accept_line, row.keep_line], [undefined, undefined]);
@@ -901,7 +901,7 @@ test("An older appeal in a ticket (only its number kept) is answered on the page
     rig.exec("update moderation_cases set appeal = json_remove(appeal, '$.ticketChannel') where guild_id = ? and case_id = ?", GUILD, caseId);
     const row = (await rowsOf(rig, { view: "appeals" })).find(found => found.case_id === caseId);
     assert.ok(row, "listed under Appeals");
-    assert.equal(row.can_answer, true);
+    assert.deepEqual([row.can_answer, row.can_accept], [true, true]);
     assert.deepEqual([row.ticket_id, row.ticket_name], [undefined, undefined]);
     assert.equal(typeof row.keep_line, "string");
     ok(await method(rig, "appeal", { case: caseId, answer: "keep" }));

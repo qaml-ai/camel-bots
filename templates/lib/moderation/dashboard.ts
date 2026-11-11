@@ -260,6 +260,11 @@ function statusTag(c: Case): Row {
   return c.status === "kept" ? { tag: PAGE.tag.kept, tone: "default" } : {};
 }
 
+/** Whether Accept shows: as Keep it does (`can_answer`), but not when accepting unbans and the viewer lacks Ban Members. answerAppeal checks again. */
+async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>): Promise<boolean> {
+  return can_answer && (c.kind !== "ban" || await view.may("ban"));
+}
+
 function appealLines(c: Case, name: string, appeal: Appeal, now: number) {
   return { accept_line: acceptLine(c, name, appeal.gone, now), keep_line: PAGE.keepLine(name, appeal.gone) };
 }
@@ -384,7 +389,7 @@ async function appealRows(cases: Case[], view: View): Promise<Row[]> {
     rows.push({
       ...identity(c, view), headline: caseWords(c, ruleName(view.server, c), fieldOf(c, "Length")).headline,
       case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at, appeal: cut(cleanText(appeal.what), 500), what: PAGE.short[c.kind] ?? PAGE.tag.removed,
-      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer,
+      ...(!c.by_id ? { rule: ruleName(view.server, c) } : {}), can_answer, can_accept: await mayAccept(c, can_answer, view.viewer),
       ...(can_answer ? appealLines(c, name, appeal, view.now) : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: await view.channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
     });
@@ -516,7 +521,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const can_undo = undoable && await view.staff() && (kind !== "staff" || c.kind !== "ban" || await view.may("ban"));
   const can_answer = Boolean(appeal && !appeal.answer && !inTicket(appeal)) && await view.staff();
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
-  const row: Row = { has_message, can_right, can_undo, can_answer,
+  const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: await mayAccept(c, can_answer, view),
     can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
     stands_line: stands(c, handled, kind === "safety") };
   if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : { gone_line: PAGE.textGone });
@@ -635,10 +640,10 @@ const emptyList = { rows: [], total: 0 };
 const caseRow = object({
   ...fields(integer, "id case_id"), ...fields(number, "at appeal_at"),
   ...fields(string, "user_id name avatar username tag tone text gone_line rule channel_id channel_name message_id ai_line times_line note_line undo_line remove_line delete_line headline case_line appeal what accept_line keep_line ticket_id ticket_name by reason unstrike_line"),
-  ...fields(boolean, "can_right can_undo can_remove can_fine can_onit can_joke can_delete gives_strike can_answer counts"),
+  ...fields(boolean, "can_right can_undo can_remove can_fine can_onit can_joke can_delete gives_strike can_answer can_accept counts"),
 }, ["id", "case_id"]);
 const personFlags = fields(boolean, "can_warn can_timeout can_kick can_ban can_allow");
-const caseFlags = fields(boolean, "has_message can_right can_undo can_answer can_stop");
+const caseFlags = fields(boolean, "has_message can_right can_undo can_answer can_accept can_stop");
 const method = (input: JsonSchema, run: typeof answer) => ({ needs, input, output: object({ text: string }), run });
 
 export const dashboardUi: ModuleUi<typeof SETTINGS> = {
@@ -656,7 +661,7 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       empty: { strikes: 0, can_warn: false, can_timeout: false, can_kick: false, can_ban: false, can_allow: false },
       output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line") }, ["strikes", ...Object.keys(personFlags)]) },
     case: { needs, run: caseDetail, input: caseInput,
-      empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_stop: false },
+      empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false },
       output: object({ ...caseFlags, ...fields(string, "text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line undo_line accept_line keep_line") }, Object.keys(caseFlags)) },
   },
   methods: {

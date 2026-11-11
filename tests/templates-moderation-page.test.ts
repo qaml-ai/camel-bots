@@ -31,7 +31,7 @@ const BO_UNDO = "The message goes back up, the strike comes off and their timeou
 const KIM_UNDO = "Their timeout is lifted. Kim gets a DM that says sorry.";
 const UNBAN = "They're unbanned. They need an invite to join again.";
 const FLAGS = ["can_right", "can_undo", "can_remove", "can_fine", "can_onit", "can_joke", "can_delete"] as const;
-const CASE_FLAGS = ["can_right", "can_undo", "can_answer", "can_stop"] as const;
+const CASE_FLAGS = ["can_right", "can_undo", "can_answer", "can_accept", "can_stop"] as const;
 
 type Answer = Record<string, any>;
 type Stored = { case_id: number; user_id: string; user_name: string; user_avatar: string; at: number; score: number; card_id: string; notes: string; appeal: string };
@@ -303,7 +303,7 @@ test("a bot with no tables yet: each data handler answers its empty, which fits 
     ["moderation_cases", { view: "open" }, list], ["moderation_cases", { view: "appeals" }, list], ["moderation_cases", { view: "all" }, list],
     ["moderation_cases", { view: "member", member: IDS.cy }, list], ["moderation_people", {}, list],
     ["moderation_person", { member: IDS.cy }, { strikes: 0, can_warn: false, can_timeout: false, can_kick: false, can_ban: false, can_allow: false }],
-    ["moderation_case", { case: 1 }, { has_message: false, can_right: false, can_undo: false, can_answer: false, can_stop: false }],
+    ["moderation_case", { case: 1 }, { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false }],
   ];
   for (const [name, args, empty] of empties) {
     const run = await rig.pageAs("owner", "data", name, args);
@@ -423,8 +423,8 @@ test("the can_* flags follow the card's kind: removal and urgent Right call and 
   const windows: Array<[number, string[]]> = [];
   for (const id of [11, 12, 13, 14, 15, 16, 17, 9, 6, 5]) windows.push([id, trueOf(await read(rig, "case", { case: id }), CASE_FLAGS)]);
   assert.deepEqual(windows, [
-    [11, ["can_right", "can_undo"]], [12, []], [13, []], [14, ["can_right", "can_undo"]], [15, ["can_undo", "can_answer", "can_stop"]],
-    [16, ["can_undo", "can_answer", "can_stop"]], [17, ["can_undo"]], [9, []], [6, []], [5, []],
+    [11, ["can_right", "can_undo"]], [12, []], [13, []], [14, ["can_right", "can_undo"]], [15, ["can_undo", "can_answer", "can_accept", "can_stop"]],
+    [16, ["can_undo", "can_answer", "can_accept", "can_stop"]], [17, ["can_undo"]], [9, []], [6, []], [5, []],
   ]);
 
   const second = await heldBoard();
@@ -448,7 +448,7 @@ test("a held Protect minors flag: its row links to the message still up, says it
   assert.deepEqual(detail, {
     has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
     report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message stays up for 10 minutes so you can report it. How to report: dis.gd/report.",
-    can_right: false, can_undo: true, undo_line: KIM_UNDO, can_answer: false, can_stop: false,
+    can_right: false, can_undo: true, undo_line: KIM_UNDO, can_answer: false, can_accept: false, can_stop: false,
   });
 });
 
@@ -485,15 +485,27 @@ test("Appeals: those waiting, oldest appeal first, each with its case's words, t
   };
   const answer = await read(rig, "cases", { view: "appeals", limit: 25 });
   assert.deepEqual(answer, { total: 3, rows: [
-    { ...head(16, "Bo"), headline: "Banned by @Ada", appeal: "I posted a link once", what: "Banned", can_answer: true,
+    { ...head(16, "Bo"), headline: "Banned by @Ada", appeal: "I posted a link once", what: "Banned", can_answer: true, can_accept: true,
       accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.",
       keep_line: "Bo sees it when they press Check my appeal." },
-    { ...head(15, "Cy"), headline: "Timed out by @Ada", appeal: "I was quiet", what: "Timed out", can_answer: true,
+    { ...head(15, "Cy"), headline: "Timed out by @Ada", appeal: "I was quiet", what: "Timed out", can_answer: true, can_accept: true,
       accept_line: "Their timeout is lifted. Cy is told by DM.", keep_line: "Cy is told by DM." },
-    { ...head(2, "Bo"), headline: "Removed by the bot", appeal: "That word was a name", what: "Removed", rule: "No blocked words", can_answer: true,
+    { ...head(2, "Bo"), headline: "Removed by the bot", appeal: "That word was a name", what: "Removed", rule: "No blocked words", can_answer: true, can_accept: true,
       accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." },
   ] });
   assert.ok(answer.rows.every((row: Answer, i: number) => row.id === row.case_id && (i === 0 || row.appeal_at >= answer.rows[i - 1].appeal_at)));
+});
+
+test("Accept on a ban's appeal is its own flag: a manager without Ban Members (Bo) has Keep it on every appeal and Accept on all but the ban's, in the list and the case window; the method still says no", options, async () => {
+  const { rig } = await board();
+  const answers = async (who: PagePerson) => (await read(rig, "cases", { view: "appeals", limit: 25 }, who)).rows.map((row: Answer) => [row.case_id, row.can_answer, row.can_accept]);
+  assert.deepEqual(await answers("owner"), [[16, true, true], [15, true, true], [2, true, true]]);
+  assert.deepEqual(await answers("manager"), [[16, true, false], [15, true, true], [2, true, true]]);
+  const flags = async (id: number) => { const detail = await read(rig, "case", { case: id }, "manager"); return [detail.can_answer, detail.can_accept]; };
+  assert.deepEqual([await flags(16), await flags(15), await flags(2)], [[true, false], [true, true], [true, true]]);
+  const accept = await rig.pageAs("manager", "method", "moderation_appeal", { case: 16, answer: "accept" });
+  assert.deepEqual([accept.outcome.ok, accept.outcome.reason, accept.outcome.error], [false, "refused", "You need Ban Members in this server to do that."]);
+  assert.deepEqual(accept.calls.filter(call => call.method === "unban"), []);
 });
 
 test("History: every case of the server, newest first, each with its headline, what happened, by whom, and a tag for undone, appealed and kept; a name missing from a case is the member's newest, else Member", options, async () => {
@@ -597,7 +609,7 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
 
 test("the case window, field by field: the message and its rule, where it was, where it stands, why the bot acted, staff's reason, the appeal and its answer, Undo's and Accept's lines; a case that isn't there is gone", options, async () => {
   const { rig, messages } = await board();
-  const none = { can_right: false, can_undo: false, can_answer: false, can_stop: false };
+  const none = { can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false };
   const at = (channel: string) => ({ channel_id: channel, channel_name: "deleted-channel" });
   const gone = "The text is no longer kept.";
   const detail = (id: number) => read(rig, "case", { case: id });
@@ -615,14 +627,14 @@ test("the case window, field by field: the message and its rule, where it was, w
   assert.deepEqual([(await detail(12)).message_id, (await detail(13)).message_id], [messages.cy, messages.sam]);
 
   assert.deepEqual(await detail(16), { has_message: false, reason: "Raiding", stands_line: "It still stands.", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
-    ...none, can_undo: true, undo_line: UNBAN, can_answer: true, can_stop: true,
+    ...none, can_undo: true, undo_line: UNBAN, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.", keep_line: "Bo sees it when they press Check my appeal." });
   assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN });
   assert.deepEqual(await detail(15), { has_message: false, reason: "Too loud", stands_line: "It still stands.", appeal_what: "I was quiet", appeal_why: "Please",
-    ...none, can_undo: true, undo_line: "Their timeout is lifted.", can_answer: true, can_stop: true, accept_line: "Their timeout is lifted. Cy is told by DM.", keep_line: "Cy is told by DM." });
+    ...none, can_undo: true, undo_line: "Their timeout is lifted.", can_answer: true, can_accept: true, can_stop: true, accept_line: "Their timeout is lifted. Cy is told by DM.", keep_line: "Cy is told by DM." });
   // An older removal Ada marked a right call, now appealed: its text is gone, why is the bot's reason.
   assert.deepEqual(await detail(2), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A), stands_line: "You said it was the right call.",
-    why_line: "It has a word that isn't allowed here.", appeal_what: "That word was a name", ...none, can_answer: true, can_stop: true,
+    why_line: "It has a word that isn't allowed here.", appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." });
   assert.deepEqual(await detail(8), { has_message: true, gone_line: gone, rule: "No invites to other servers", stands_line: "You kept the decision after their appeal.",
     appeal_what: "It was my own server", answer_line: "Kept by you. Their note: Ask first.", ...none, can_stop: true });

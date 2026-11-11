@@ -92,8 +92,9 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 - `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, and `can_warn
   can_timeout can_kick can_ban` (also the roles and the bot's) and `can_allow`. Member window.
 - `moderation_case`: `case`. The whole text, `rule`, `channel_*`, `stands_line`, `why_line`, `reason`, `report_line`,
-  the appeal and its answer, `undo_line`, `accept_line`, `keep_line`, and `can_right can_undo can_answer can_stop`.
-  Case window.
+  the appeal and its answer, `undo_line`, `accept_line`, `keep_line`, and `can_right can_undo can_answer can_accept
+  can_stop`. Case window. Keep it shows on `can_answer` and Accept on `can_accept` (an appeal's row has both): the same,
+  but false when accepting would unban and the viewer lacks Ban Members.
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
 Done answers `{ text }`:
