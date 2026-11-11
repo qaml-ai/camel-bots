@@ -102,7 +102,7 @@ describe("the rows", () => {
     expect(out).toContain('<div class="dash-setting is-long">');
     // The dashboard's own select, closed, showing the choice by its name.
     const tone = tag(out, ID("tone"));
-    for (const part of ["<button", 'role="combobox"', "dash-input dash-select"]) expect(tone).toContain(part);
+    for (const part of ["<button", 'role="combobox"', "dash-select"]) expect(tone).toContain(part);
     expect(rowOf(out, "Tone")!.control).toContain(">Friendly<");
     expect(out).not.toContain("<option value=\"friendly\"");
     // Channels and roles: a closed field that opens a list.

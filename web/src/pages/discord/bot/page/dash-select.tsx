@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * The dashboard's one select, in page Forms and in Settings: the app's Select (never the computer's own menu) with
- * the `dash-input` look on the closed field and the dashboard's menu look on the list, a tick on the chosen line.
+ * a field's look on the closed box and the dashboard's menu look on the list, a tick on the chosen line.
  * The field shows 16px like a typed one, and the open list is exactly as wide as its field (its border included) and
  * starts 4px under it (its offset alone: the app's Select would move it 4px more).
  * The words of the open list start where the closed field's words start (the list's 1px edge, its 6px and a line's
@@ -12,14 +12,17 @@ import { cn } from "@/lib/utils";
  * In a window (`size="window"`, a Button's window, kit 2) the list's lines are 40px with the field's own 16px words,
  * at every width, and the list floats past the window's edge: nothing clips it. Elsewhere they keep the app's 32px.
  *
- * The app's Select styles itself with utility classes, which win over the `dash-` rules in index.css, so its look is
- * set here in the same way.
+ * The app's Select styles itself with utility classes, so its look is set here in the same way, and the field is not a
+ * `dash-input`: index.css's dashboard rules come after the utilities and would win over them. `.dash-select` adds
+ * only what no class here gives it (a least height, the words' colour) and the open field's blurple edge, which is
+ * meant to win over the app's `border-input`. Focused while closed it keeps the app's grey edge and the keyboard ring,
+ * and with a problem the app's red one, open or closed.
  *
  * The field is only ever off while a call runs (a form's, or Settings saving), and nothing fades then: it keeps its
  * full colour where the app's Select would go pale. The line the keyboard or the pointer is on is grey, as in the
  * app's menus.
  */
-const FIELD = "dash-input dash-select w-full min-w-0 rounded-[8px] bg-dc-field text-[16px] leading-5 shadow-none disabled:cursor-default disabled:opacity-100 data-[size=default]:h-auto dark:bg-dc-field dark:hover:bg-dc-field [&>svg]:opacity-100";
+const FIELD = "dash-select w-full min-w-0 rounded-[8px] bg-dc-field text-[16px] leading-5 shadow-none cursor-pointer disabled:cursor-default disabled:opacity-100 data-[size=default]:h-auto dark:bg-dc-field dark:hover:bg-dc-field [&>svg]:opacity-100";
 export const DASH_LIST = "rounded-[8px] border-dc-window-border shadow-[0_8px_24px_rgb(0_0_0/55%)] data-[side=bottom]:translate-y-0 [&_[data-radix-select-viewport]]:min-w-[calc(var(--radix-select-trigger-width)-2px)] [&_[data-radix-select-viewport]]:p-1.5";
 export const DASH_LINE = "min-h-8 rounded-[4px] pl-1.5 leading-[18px] focus:bg-accent focus:text-dc-strong pointer-coarse:min-h-10 [&_svg]:text-current!";
 const WINDOW_LINE = "min-h-10 py-2.5 text-base leading-5";

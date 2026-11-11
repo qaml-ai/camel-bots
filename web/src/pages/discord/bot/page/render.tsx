@@ -233,7 +233,7 @@ function Loading({ node }: { node: PageNode }) {
     case "Text": return <div aria-busy="true">{words}<Skel width={160} height={14} className="my-[3px]" /></div>;
     case "Button": return <div aria-busy="true">{words}<Skel width={96} height={32} /></div>;
     case "Person": return <div aria-busy="true" className="dash-person">{words}<span className="dash-skel dash-skel-pic is-small" /><Skel width={96} height={14} /></div>;
-    case "Tag": return <div aria-busy="true">{words}<Skel width={56} height={20} className="rounded-[10px]" /></div>;
+    case "Tag": return <div aria-busy="true">{words}<Skel width={56} height={20} className="dash-skel-tag" /></div>;
     case "DiscordLink": return <div aria-busy="true">{words}<Skel width={88} height={14} className="my-[3px]" /></div>;
     default: return padded(place, node, <div aria-busy="true">{words}<Skel width="100%" height={40} /></div>);
   }
@@ -525,7 +525,7 @@ function InfoBox({ node, tone, title, description, scope }: { node: PageNode; to
     <Icon aria-hidden="true" className="dash-info-icon" />
     <div className="dash-info-text">
       {title ? <h3 className="dash-info-title">{title}</h3> : null}
-      {description ? <p>{description}</p> : null}
+      {description ? <p className="dash-info-desc">{description}</p> : null}
       <PlaceContext.Provider value="info">{words.map(part => <NodeView key={kidsOf(node).indexOf(part)} node={part} scope={scope} />)}</PlaceContext.Provider>
     </div>
     {buttons.length ? <div className="dash-info-acts"><PlaceContext.Provider value="info">{buttons.map(part => <NodeView key={kidsOf(node).indexOf(part)} node={part} scope={scope} />)}</PlaceContext.Provider></div> : null}

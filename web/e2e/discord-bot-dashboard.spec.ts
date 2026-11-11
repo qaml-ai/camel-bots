@@ -85,7 +85,7 @@ test("the leaderboard: stats, table and chart; bot text is text; Manage has the 
   // While Settings save, their fields are off, and none of them fades: not the switch, not a select.
   const pale = () => page.locator("fieldset.dash-settings-set").evaluate((set: HTMLFieldSetElement) => {
     set.disabled = true;
-    const fields = [...set.querySelectorAll(".dash-switch, .dash-input")];
+    const fields = [...set.querySelectorAll(".dash-switch, .dash-input, .dash-select")];
     const seen = { fields: fields.length, selects: set.querySelectorAll("button.dash-select:disabled").length, pale: fields.filter(field => getComputedStyle(field).opacity !== "1").length };
     set.disabled = false;
     return seen;

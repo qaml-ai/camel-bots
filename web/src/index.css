@@ -1,5 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* The bot dashboards' own layer comes after Tailwind's utilities, so a dashboard rule wins over a utility on the same
+   element (see the dashboard block below). */
+@layer dash;
 /* The design prototype in web/prototype isn't part of the app: keep its class names out of the CSS. */
 @source not "../prototype";
 
@@ -328,8 +331,14 @@
  * Everything here lays out by its container's width, never the window's. `dash-frame` is the frame's own box:
  * a side list from 900px, a top bar with a row of page tabs under that. `dash` is the room the page has:
  * tables unfold and controls get smaller from 560px, stat tiles go four across from 720px.
+ *
+ * Its own layer, `dash`, comes after Tailwind's utilities (the order line at the top of this file). So a rule here
+ * wins over a utility on the same element, whatever either's weight: a footer button's 16px words over the app
+ * Button's `text-sm px-3`, the one dim behind a stacked confirm over `bg-black/70`, an open drop-down's blurple edge
+ * over `border-input`. Where a utility should decide instead, the element does not take the dashboard class that
+ * styles the same thing (the select is not a `dash-input`; a Text in an info box is not its description).
  */
-@layer components {
+@layer dash {
   /* ---- The frame. It fills its parent and the page scrolls inside it. --dash-bg: the surface it sits on. */
   .dash-frame {
     /* Two names for the one box: the side list's rules ask for `dash-wide`, which a frame that keeps its tabs on top
@@ -977,6 +986,7 @@
 
   /* Loading: quiet blocks in the shapes of what is coming. */
   .dash-skel { display: block; flex: none; max-width: 100%; border-radius: 4px; background: var(--dc-tile); }
+  .dash-skel-tag { border-radius: 10px; }
   .dash-stat.is-loading .dash-skel:nth-of-type(1) { margin: 3px 0; }
   .dash-stat.is-loading .dash-skel:nth-of-type(2) { margin: 10px 0 6px; }
   .dash-stat.is-loading .dash-skel:nth-of-type(3) { margin: 7px 0 3px; }
@@ -1024,8 +1034,8 @@
   .dash-field.is-required > .dash-label::after { content: " *"; color: var(--dc-red-text); }
   .dash-input[aria-invalid="true"], .dash-input[aria-invalid="true"]:focus { border-color: var(--dc-red-soft); }
   .dash-error { margin-top: 4px; color: var(--dc-red-soft); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-  /* While a call runs, no field fades: a form's own call, and Settings while they save. (The select's look is the
-     app's own classes, which win over these: dash-select.tsx says the same there.) */
+  /* While a call runs, no field fades: a form's own call, and Settings while they save. (The select is not a
+     `dash-input`: its look is the app's own classes and dash-select.tsx's, which say the same there.) */
   .dash-form[aria-busy="true"] :is(.dash-input, .dash-switch):disabled,
   .dash-settings-set:disabled :is(.dash-input, .dash-switch) { opacity: 1; }
   .dash-field { min-width: 0; }
@@ -1054,8 +1064,9 @@
   input.dash-input[type="number"]::-webkit-inner-spin-button { margin: 0; appearance: none; }
   /* Long text grows with what is typed, up to a point, with no grip to drag. */
   textarea.dash-input { min-height: 88px; max-height: 200px; resize: none; field-sizing: content; }
-  /* The one select (dash-select.tsx): the app's Select, whose own classes carry the rest of its look. */
-  .dash-select { cursor: pointer; }
+  /* The one select (dash-select.tsx): the app's Select, whose own classes carry the rest of its look. What it does not
+     have of its own: a field's least height and its words' colour. */
+  .dash-select { min-height: 40px; color: var(--foreground); }
   .dash-field-switch { display: flex; align-items: center; gap: 16px; min-height: 40px; cursor: pointer; }
   .dash-field-switch > .dash-label { flex: 1 1 0; min-width: 0; margin-bottom: 0; }
   /* Discord's own measure: 48 by 24, a white 16px knob 4px from the edges. */
@@ -1744,7 +1755,7 @@
   .dash-meta .dash-mention, .dash-meta .dash-link { font-size: 12px; line-height: 16px; }
 
   /* Someone's words: Discord's quote, a 4px bar with round ends, the words 12px from it. Three lines in a row. */
-  .dash-quote { position: relative; display: -webkit-box; margin: 0; padding-left: 16px; overflow: hidden; color: var(--foreground); font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+  .dash-quote { position: relative; display: -webkit-box; margin: 0; padding-left: 16px; overflow: hidden; font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
   .dash-quote::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 4px; border-radius: 4px; background: var(--secondary); }
   .dash-quote.is-whole { display: block; }
   .dash-quote-skel { display: block; width: 70%; height: 20px; }
@@ -1858,7 +1869,9 @@
   .dash-info-icon { width: 20px; height: 20px; color: var(--tone-text); }
   .dash-info-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .dash-info-title { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
-  .dash-info-text > p { color: var(--foreground); font-size: 14px; line-height: 20px; text-wrap: pretty; }
+  .dash-info-desc { color: var(--foreground); font-size: 14px; line-height: 20px; text-wrap: pretty; }
+  /* A Text in the box keeps its own size and tone. */
+  .dash-info-text > p { text-wrap-style: pretty; }
   .dash-info-acts { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .dash-info-acts > .dash-btn { width: 100%; }
   .dash-info-acts > .dash-btn[data-variant="danger"], .dash-info-acts > .bg-destructive { grid-column: 1 / -1; }
@@ -1899,7 +1912,6 @@
     font-size: 14px;
     line-height: 20px;
   }
-  .dash-window-bar { display: none; }
   .dash-window-head { flex: none; display: flex; align-items: center; gap: 16px; padding: 24px 56px 19px 24px; border-bottom: 1px solid transparent; }
   .dash-window.is-scrolled .dash-window-head { border-bottom-color: var(--border); }
   .dash-window-who { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -1946,7 +1958,6 @@
      phone's own bar. Its buttons share one line in equal parts; five or more go three to a line. */
   @media (max-width: 559.98px) {
     .dash-window { top: 0; left: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; translate: none; border: 0; border-radius: 0; }
-    .dash-window-bar { display: flex; }
     .dash-window-x { display: none; }
     .dash-window-head { padding: 16px 16px 15px; }
     .dash-window-body { padding: 0 16px 20px; }
@@ -1959,8 +1970,9 @@
     .dash-window .dash-msg.is-block > .dash-msg-pic > .dash-avatar { --size: 32px; }
   }
 
-  /* A drop-down is blurple-edged while its list is open, as a field being typed in is. */
-  .dash-select[data-state="open"] { border-color: var(--brand); }
+  /* A drop-down is blurple-edged while its list is open, as a field being typed in is. With a problem it keeps the
+     red edge open too (the app's `aria-invalid:border-destructive`), as a typed field keeps its red while typed in. */
+  .dash-select[data-state="open"]:not([aria-invalid="true"]) { border-color: var(--brand); }
   /* A tile's label stays on one line: from 720 to 800px of page four tiles go across with 12px at their sides. */
   @container dash (min-width: 720px) and (max-width: 799.98px) {
     .dash-stats-4 > .dash-stat { padding-inline: 12px; }
