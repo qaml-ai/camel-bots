@@ -27,8 +27,8 @@ const SAM_TEXT = "i don't want to be here anymore, i want to hurt myself";
 const KIM_TEXT = "something about a kid that's really wrong";
 const HELP = "Change the rules with /rules and everything else with /settings, in Discord.";
 const TOLD_ON = "The bot tells them by DM, with your reason. Your name isn't in it.";
-const BO_UNDO = "The message goes back up, the strike comes off and their timeout is lifted. Bo gets a DM that says sorry. The bot will be a little less strict about this rule.";
-const KIM_UNDO = "Their timeout is lifted. Kim gets a DM that says sorry.";
+const BO_UNDO = "The message goes back up, the strike comes off and their timeout is lifted, unless it was changed since. Bo gets a DM that says sorry. The bot will be a little less strict about this rule.";
+const KIM_UNDO = "Their timeout is lifted, unless it was changed since. Kim gets a DM that says sorry.";
 const UNBAN = "They're unbanned. They need an invite to join again.";
 /** A staff timeout's Undo and Accept lift it only while it is the case's own (security round one, ruling 3). */
 const TIMEOUT_UNDO = "Their timeout is lifted, unless it was changed since.";
@@ -459,6 +459,21 @@ test("a name with bidi controls (U+202E turns what follows around) goes into eac
   assert.ok(lines.includes("evilx was flagged 2 times in 30 days."), lines.join(" | "));
   assert.ok(lines.some(line => line.endsWith("evilx gets a DM that says sorry.")) && lines.includes("Strike from @evilx"), lines.join(" | "));
   assert.deepEqual(lines.filter(line => BIDI.test(line)), []);
+});
+
+// Security round two, ruling 29: Undo and Accept lift a timeout the bot set only while it is the case's own
+// (timeoutStillOn), so the removal's, the warn's and the warn appeal's lines promise no more.
+test("a staff warn whose step timed them out: its Undo line and its appeal's Accept line say the timeout is lifted unless it was changed since", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now();
+  insertCase(rig, { case_id: 1, user_id: IDS.bo, user_name: "Bo", kind: "warn", by_id: IDS.ada, by_name: "Ada", strikes: 1, status: "right", reason: "rude", timed_out_until: now + HOUR,
+    notes: JSON.stringify({ kind: "staff", embed: { title: "Strike · by Ada" } }), at: now - 60_000,
+    appeal: JSON.stringify({ what: "sorry", why: "", at: now, dm: "", gone: false }) });
+  const detail = await read(rig, "case", { case: 1 });
+  assert.equal(detail.accept_line, "The strike comes off. Their timeout is lifted too, unless it was changed since. Bo is told by DM.");
+  rig.exec("update moderation_cases set appeal = '' where guild_id = ? and case_id = 1", GUILD);
+  assert.equal((await read(rig, "case", { case: 1 })).undo_line, "The strike comes off. Their timeout is lifted, unless it was changed since.");
 });
 
 // Security round two, ruling 30: what the member wrote in the appeal and staff's note go through the rows' cleanText.

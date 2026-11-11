@@ -382,9 +382,10 @@ export const PAGE = {
   undo: {
     message: "the message goes back up",
     strikes: (n: number) => n === 1 ? "the strike comes off" : `the ${n} strikes come off`,
-    timeout: "their timeout is lifted", ban: "their ban is lifted",
+    /** Undo and Accept lift a timeout the bot set only while it is the case's own (cases.ts timeoutStillOn). */
+    timeout: "their timeout is lifted, unless it was changed since", ban: "their ban is lifted",
   },
-  strikeOff: "The strike comes off.", timeoutLifted: "Their timeout is lifted.", banLifted: "Their ban is lifted.",
+  strikeOff: "The strike comes off.", timeoutLifted: "Their timeout is lifted, unless it was changed since.", banLifted: "Their ban is lifted.",
   /** A staff timeout's Undo and Accept lift it only while it is the case's own. */
   timeoutUnlessChanged: "Their timeout is lifted, unless it was changed since.", timeoutEnded: "Their timeout already ended, so nothing is lifted.",
   unbannedInvite: "They're unbanned. They need an invite to join again.",
@@ -405,7 +406,7 @@ export const PAGE = {
   accept: {
     ban: "The ban is lifted. They need an invite to join again. You can paste one in the note.",
     kick: "Being kicked can't be taken back, so this only marks it. They can join again with an invite.",
-    timeoutToo: "Their timeout is lifted too.", takenBack: "What was done is taken back.",
+    timeoutToo: "Their timeout is lifted too, unless it was changed since.", takenBack: "What was done is taken back.",
   },
   refusal: {
     staff: "Only staff can do this.",

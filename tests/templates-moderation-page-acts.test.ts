@@ -369,7 +369,7 @@ test("A flood and a scam link merged on one card: each row says the other is on 
     const rows = await rowsOf(rig, { view: "open", limit: 25 });
     const row = (id: number) => rows.find(found => found.case_id === id)!;
     assert.deepEqual([row(flood).note_line, row(link).note_line], ["Removed with 1 more message from Mika, for No scam links.", "Removed with 1 more message from Mika, for No flooding."]);
-    for (const id of [flood, link]) assert.match(String(row(id).undo_line), /^The message goes back up and their timeout is lifted\. This also puts back the other message removed with it\. /, `case ${id}`);
+    for (const id of [flood, link]) assert.match(String(row(id).undo_line), /^The message goes back up and their timeout is lifted, unless it was changed since\. This also puts back the other message removed with it\. /, `case ${id}`);
     const window = await rig.pageAs("owner", "data", "moderation_case", { case: flood });
     ok(window);
     assert.equal((window.outcome.result as { undo_line: string }).undo_line, row(flood).undo_line, "the case window says the same");

@@ -103,9 +103,10 @@ const goesBack = (c: Case, now: number) => c.kind === "remove" && c.text !== "" 
  */
 function undoParts(c: Case, now: number, lifts: boolean, reach: readonly Case[] = [c]): string[] {
   const strikes = reach.reduce((n, one) => n + (one.strikes > 0 && !one.cleared ? one.strikes : 0), 0);
+  // The timeout last: its "unless it was changed since" closes the sentence.
   return [
-    goesBack(c, now) ? PAGE.undo.message : "", strikes ? PAGE.undo.strikes(strikes) : "",
-    reach.some(one => one.timed_out_until > now) ? PAGE.undo.timeout : "", lifts ? PAGE.undo.ban : "",
+    goesBack(c, now) ? PAGE.undo.message : "", strikes ? PAGE.undo.strikes(strikes) : "", lifts ? PAGE.undo.ban : "",
+    reach.some(one => one.timed_out_until > now) ? PAGE.undo.timeout : "",
   ].filter(Boolean);
 }
 
