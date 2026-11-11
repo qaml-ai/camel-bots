@@ -821,6 +821,7 @@ per page because the compiler named one problem at a time.
 | `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
 | `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
 | `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: bars side by side. |
+| `Button` | `disabled: V` | The button stays in its place, faded, and can't be pressed while the value is true (a full giveaway's Enter). For looks: the method still checks. Old tab: a button that can be pressed. |
 | `Text` | `spoiler` (bare) | Words hidden until pressed, as Discord's spoilers (a flagged message's words). Old tab: the words. |
 | `Chart` | `names` | Words for each `y` field in the legend and tips: `names={{ warns: "Warnings" }}`. Not on a donut. Old tab: the field names. |
 | `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |

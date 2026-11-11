@@ -559,6 +559,9 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
       args: { form: "args" },
       confirm: TEXT_RULE,
       tone: { form: "literal", check: oneOf("tone", BUTTON_TONES) },
+      // Kit 3: the button stays in its place, faded, and can't be pressed while the value is true (a full giveaway's
+      // Enter). For looks, as `when`: the handler still checks. An old tab: a button that can be pressed.
+      disabled: { form: "value", kit: 3 },
     },
   },
   Tabs: { children: "tabs", props: {} },

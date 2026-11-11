@@ -2136,8 +2136,8 @@ declare module "@camel/ui" {
    * (25). `channelTypes` narrows a channel picker.
    */
   export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration"; default?: Value; choices?: Array<{ label: string; value: string | number }>; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category">; multiline?: boolean; required?: boolean }
-  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. */
-  export interface ButtonProps extends Shown { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; children?: Content }
+  /** With `confirm`, the Button asks first in a window. Its children go in that window: a `<Text title>`, Texts, a Person, and Fields that reach the method beside `args`. `disabled={row.full}` keeps it in its place, faded, unpressable; the method still checks. A method that returns `{ done: "Words." }` has them shown to whoever pressed. */
+  export interface ButtonProps extends Shown { action: string; label: string; args?: Record<string, Value>; confirm?: string; tone?: "default" | "danger"; disabled?: Value; children?: Content }
   export interface TabsProps extends Shown { children?: Content }
   export interface TabProps { title: string; children?: Content }
   export interface ImageProps extends Shown { src: Value; alt: string; width?: number; height?: number }
