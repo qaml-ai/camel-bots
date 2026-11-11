@@ -57,7 +57,7 @@ export interface PageProblem {
 export type PageWarning = PageProblem;
 
 export type PageCompileResult =
-  | { ok: true; tree: PageTree; warnings: PageWarning[]; shownUsers: PageDataPath[]; sentValues: PageSentPath[]; methodFields: PageMethodField[] }
+  | { ok: true; tree: PageTree; warnings: PageWarning[]; shownUsers: PageDataPath[]; sentValues: PageSentPath[]; methodFields: PageMethodField[]; methodArgs: PageMethodArg[] }
   | { ok: false; problems: PageProblem[]; warnings: PageWarning[] };
 
 /** A method's field declaration, with its source for checks across all of the bot's pages. Not stored in the tree. */
@@ -66,6 +66,15 @@ export interface PageMethodField {
   name: string;
   type: string;
   multiple: boolean;
+  source: { path: string; line: number; column: number };
+}
+
+/** A name a Form's or Button's `args` sends to a method: the server must never check it as one of that method's Fields. */
+export interface PageMethodArg {
+  method: string;
+  name: string;
+  /** Form or Button. */
+  part: string;
   source: { path: string; line: number; column: number };
 }
 
@@ -354,7 +363,7 @@ const OPENS_RULE: PropRule = {
 const ICON_RULE: PropRule = { form: "literal", kit: 3, check: oneOf("icon", PAGE_ICONS),
   fixed: 'icon is a fixed name. Write icon="users".' };
 const UNIT_RULE: PropRule = { form: "literal", kit: 3, check: UNIT, fixed: UNIT_WORDS };
-const CHANNEL_TYPES: Check = value => Array.isArray(value) && value.every(kind =>
+const CHANNEL_TYPES: Check = value => Array.isArray(value) && value.length > 0 && value.every(kind =>
   typeof kind === "string" && (CONFIG_CHANNEL_KINDS as readonly string[]).includes(kind)) ? null
   : refusal("channel_types", `channelTypes is a list of ${list(CONFIG_CHANNEL_KINDS)}. Write channelTypes={["text", "announcement"]}.`);
 const PICKER_TYPES: readonly string[] = ["channel", "role", "member"];
@@ -749,6 +758,7 @@ class Compiler {
 
   readonly sentValues: PageSentPath[] = [];
   readonly methodFields: PageMethodField[] = [];
+  readonly methodArgs: PageMethodArg[] = [];
   shownUsers: PageDataPath[] = [];
 
   get treeWarnings(): PageWarning[] {
@@ -935,7 +945,7 @@ class Compiler {
 
   private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number, method?: string): PageNode {
     // Failed elements must not leave fetches, row reads or openers for the later checks to diagnose again.
-    const arrays = [this.data, this.meta, this.methods, this.configKeys, this.openers, this.sentValues, this.methodFields];
+    const arrays = [this.data, this.meta, this.methods, this.configKeys, this.openers, this.sentValues, this.methodFields, this.methodArgs];
     const lengths = arrays.map(array => array.length);
     const indexes = new Map(this.indexes);
     const windows = new Map(this.windows);
@@ -1415,6 +1425,10 @@ class Compiler {
 
   private checkPickerAccess(node: PageNode): void {
     const method = String(this.literalProp(node, "action"));
+    const args = node.p?.args;
+    if (args && "args" in args) for (const name of Object.keys(args.args)) {
+      this.methodArgs.push({ method, name, part: node.t, source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
+    }
     for (const field of (node.c ?? []).filter(isPageNode)) {
       if (field.t !== "Field") continue;
       const type = String(this.literalProp(field, "type"));
@@ -2081,7 +2095,7 @@ export function compilePage(path: string, source: string, context: PageContext =
   try {
     const tree = compiler.compile();
     if (compiler.problems.length || !tree) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
-    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, methodFields: compiler.methodFields };
+    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, methodFields: compiler.methodFields, methodArgs: compiler.methodArgs };
   } catch (error) {
     if (error instanceof ProblemLimit) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
     if (error instanceof RangeError) return { ok: false, problems: [{ path, line: 1, column: 1, code: "page_complexity", part: "Page", message: TOO_COMPLEX }], warnings: compiler.treeWarnings };

@@ -1636,6 +1636,11 @@ test("all kit 2 and kit 3 fixtures keep their exact bytes and only known wire sh
 const fieldPage = (type: string, more = "", container: "Form" | "Button" = "Form") => page(
   `<${container} action={bot.method("save")}${container === "Button" ? ' label="Save" confirm="Save these settings?"' : ""}><Field name="choice" label="Choice" type="${type}" ${more} /></${container}>`);
 
+test("an empty channelTypes is refused: the field could never be filled", () => {
+  const found = problem(fieldPage("channel", "channelTypes={[]}"), { methods: { save: { access: "guildAdmin" } } });
+  assert.equal(found.code, "channel_types");
+});
+
 test("new field types and props alone select kit 3, while old types and numeric bounds stay unchanged", () => {
   for (const type of ["channel", "role", "member", "date", "datetime"]) {
     const result = compiled(fieldPage(type));

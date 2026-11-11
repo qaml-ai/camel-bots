@@ -4,6 +4,9 @@ import { isServerField, type ConfigSchema } from "../shared/bot-config.ts";
 import type { BotUi } from "../shared/bot-ui.ts";
 import { PAGE_LIMITS, prunePage, type PageTree } from "../shared/pages/tree.ts";
 
+/** Field types the server checks before a method runs (src/api/page-fields.ts): pickers, dates and durations. */
+const CHECKED_FIELD_TYPES: ReadonlySet<string> = new Set(["channel", "role", "member", "date", "datetime", "duration"]);
+
 /** Whether a released page survives for this viewer, or server settings supply the generated page. */
 export function hasPageAt(pages: PageTree[] | null, ui: BotUi | null | undefined, config: ConfigSchema | null | undefined, level: "owner" | "guildAdmin" | "member"): boolean {
   const serverSettings = Object.values(config ?? {}).some(isServerField);
@@ -44,14 +47,18 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
       problems.push({ file: sent.source.path, line: sent.source.line, code: "user_name_sent", part: "Page", message });
     }, showing.path);
   }
-  // The server validates a method against every page that asks for its fields. A field must mean the same thing
-  // in Forms, Button windows and row templates, including two asks on the same page.
+  // The server checks a method's picker, date and duration Fields (and any Field with multiple) against every page
+  // that asks for them (src/api/page-fields.ts). Such a field must mean the same thing in Forms, Button windows and
+  // row templates, including two asks on the same page. Plain text, number, boolean and select Fields are the
+  // method's own business, as before kit 3.
+  const checked = (field: { type: string; multiple: boolean }) => field.multiple || CHECKED_FIELD_TYPES.has(field.type);
   const fields = new Map<string, (typeof compiled)[number]["result"]["methodFields"][number]>();
   for (const { result } of compiled) for (const field of result.methodFields) {
     const key = JSON.stringify([field.method, field.name]);
     const first = fields.get(key);
     if (!first) { fields.set(key, field); continue; }
     if (first.type === field.type && first.multiple === field.multiple) continue;
+    if (!checked(first) && !checked(field)) continue;
     const declaration = (entry: typeof field) => `type="${entry.type}"${entry.multiple ? " multiple" : " without multiple"}`;
     const problem = {
       file: field.source.path, line: field.source.line, code: "field_conflict", part: "Field",
@@ -59,6 +66,16 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
       message: `The field "${field.name}" for bot.method("${field.method}") disagrees between ${first.source.path} and ${field.source.path}. ${first.source.path} uses ${declaration(first)} and ${field.source.path} uses ${declaration(field)}. Use the same type and multiple everywhere. For example, write <Field name="${field.name}" label="Choice" type="${first.type}"${first.multiple ? " multiple" : ""} /> in both places.`,
     };
     problems.push(problem);
+  }
+  // An `args` name the server would check as one of the method's checked Fields: a row's channel id sent as an arg
+  // would be refused once that channel is gone. Name them apart.
+  for (const { result } of compiled) for (const arg of result.methodArgs) {
+    const field = fields.get(JSON.stringify([arg.method, arg.name]));
+    if (!field || !checked(field)) continue;
+    problems.push({
+      file: arg.source.path, line: arg.source.line, code: "field_arg_clash", part: arg.part, prop: "args",
+      message: `bot.method("${arg.method}") gets "${arg.name}" from args here and from a ${field.type} Field in ${field.source.path}. The server checks that Field's value, so give the arg its own name. For example, write args={{ current_${arg.name}: row.${arg.name} }}.`,
+    });
   }
   return { pages: sortPages(pages), problems, warnings };
 }

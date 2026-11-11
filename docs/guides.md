@@ -655,7 +655,7 @@ Values are literals, `config.KEY`, `bot.data("name", args)` and its fields, or t
 Handlers: `export const ui = { data: { name: { access, input, output, run(args, ctx, call) } }, methods: { … } }`. `call` is trusted (`call.user`, `call.guild`, `call.rights`); filter every row by `call.guild.id`; `args` is untrusted.
 `access` on Page, data and methods: "owner" (default), "guildAdmin" (Manage Server), "member" (anyone in the server). A member method changes only `call.user.id`'s rows; member data shows only what any member may see, whatever `args` holds.
 Data handlers only read (no writes, `ctx.ai`, fetch or Discord actions); methods make changes, once per click.
-`<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label>` or `user` (`name=` for a #mention). No web addresses. Table columns take `avatar`, `tag`, `channel`, `message`, `progress` (the max) or `unit`, each a row field.
+`<Person name avatar detail time>`, `<Tag text tone>`, `<DiscordLink channel message label>` or `user` (`name=` for a #mention). No web addresses. Table columns take `avatar`, `tag`, `channel`, `message` or `progress` (the max), each a row field, and `unit` words.
 A List row starting with `<Person>` looks like a Discord message: `time`, `<Text quote>` (`spoiler` hides it), small Texts and links on one line, a Tag, Buttons.
 `<Progress value max label />` is a bar. Chart `kind`: line, bar (`stacked`), donut; `names={{ warns: "Warnings" }}` names its `y`. `icon="trophy"` on Stat, Progress or a titled Section; `unit="coins"` on Stat and Progress.
 `<List columns={3}>` draws cards. `<Section title="Rules" fold>` opens on a click. `<Message of={bot.data("x")} />` draws what `send` takes, as Discord will: build it with the code that posts it.

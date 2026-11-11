@@ -137,3 +137,26 @@ test("duration has the same type in every ask for one method field", () => {
   }, manifest);
   assert.equal(conflicting.problems[0]!.code, "field_conflict");
 });
+
+test("plain Fields may differ across pages as before kit 3; only checked ones must agree", () => {
+  // Kit 1 and 2 bots sending text in one place and a number in another for one method's field keep saving.
+  for (const [a, b] of [["text", "number"], ["select", "text"], ["boolean", "number"]] as const) {
+    assert.deepEqual(compilePages({ "ui/a.tsx": askingPage(asks(a)), "ui/b.tsx": askingPage(asks(b)) }, manifest).problems, []);
+  }
+  // A multiple select is checked by the server, so it must agree with every other ask.
+  assert.equal(compilePages({ "ui/a.tsx": askingPage(asks("select", true)), "ui/b.tsx": askingPage(asks("select")) }, manifest).problems[0]!.code, "field_conflict");
+});
+
+test("an arg can't share its name with a Field the server checks for the same method", () => {
+  const row = `<List of={bot.data("rows")}>{(row) => <Button action={bot.method("save")} label="Remove" args={{ target: row.target }} />}</List>`;
+  const clash = compilePages({ "ui/a.tsx": askingPage(asks("channel")), "ui/b.tsx": askingPage(row) }, manifest);
+  assert.equal(clash.problems.length, 1);
+  const found = clash.problems[0]!;
+  assert.equal("code" in found && found.code, "field_arg_clash");
+  assert.equal(found.file, "ui/b.tsx");
+  assert.match(found.message, /bot\.method\("save"\)/);
+  assert.match(found.message, /args=\{\{ current_target: row\.target \}\}/);
+  // A plain text Field of that name was never checked, so an arg beside it is fine; another method's is too.
+  assert.deepEqual(compilePages({ "ui/a.tsx": askingPage(asks("text")), "ui/b.tsx": askingPage(row) }, manifest).problems, []);
+  assert.deepEqual(compilePages({ "ui/a.tsx": askingPage(asks("channel", false, "other")), "ui/b.tsx": askingPage(row) }, manifest).problems, []);
+});
