@@ -144,8 +144,13 @@ export const clockDate = (clock: Clock) => new Date(Date.UTC(2000, 0, 1, clock.h
 
 /** A time as the person's language writes one: "3:00 PM", "15:00". */
 export const clockLabel = (clock: Clock, locale: string) => new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(clockDate(clock));
-/** A day as the field shows it: "Thu, Nov 12, 2026", "jeu. 12 nov. 2026". */
-export const dayLabel = (day: Day, locale: string) => new Intl.DateTimeFormat(locale, { weekday: "short", year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(dayDate(day));
+/** A day as the field shows it, short enough for a phone's half line: "Nov 12, 2026", "12 nov. 2026", "2026/11/12". */
+export const dayLabel = (day: Day, locale: string) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(dayDate(day));
+/** Whether the language writes the time on a 24-hour clock ("18:30"), so a time field needs less room. */
+export function clock24(locale: string): boolean {
+  const cycle = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
+  return cycle === "h23" || cycle === "h24";
+}
 /** A day in full, as a screen reader hears a day of the calendar: "Thursday, November 12, 2026". */
 export const dayLong = (day: Day, locale: string) => new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" }).format(dayDate(day));
 /** The calendar's heading: "November 2026", "Novembre 2026", "2026年11月". */

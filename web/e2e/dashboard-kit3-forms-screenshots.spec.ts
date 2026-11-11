@@ -12,6 +12,11 @@ const DIR = process.env.SHOTS_DIR ?? "/private/tmp/claude-501/bots-web-shots";
 test.skip(!process.env.SHOTS, "set SHOTS=1 to take screenshots");
 
 const FULL = "/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit3&page=giveaways";
+/** A box of chips opens from its arrow: a press in its middle may land on a chip's cross, which takes it off. */
+const openChips = async (field: Locator) => {
+  const box = await field.boundingBox();
+  await field.click({ position: { x: box!.width - 20, y: box!.height / 2 } });
+};
 /** Its opening zoom done, so it is where it stays. */
 const still = (of: Locator) => of.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(one => one.finished.catch(() => null)))).then(() => undefined);
 
@@ -45,10 +50,9 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await openPage(page, lang, width);
       await shot("01-page");
       // The goals, the hosts' form and the leveling table further down.
-      await page.getByRole("heading", { name: "Hosts" }).scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Hosts" }).evaluate(el => el.scrollIntoView({ block: "start" }));
       await shot("02-hosts");
-      await page.getByRole("heading", { name: "Leveling" }).scrollIntoViewIfNeeded();
-      await page.locator(".dash-table-wrap").last().scrollIntoViewIfNeeded();
+      await page.getByRole("heading", { name: "Leveling" }).evaluate(el => el.scrollIntoView({ block: "start" }));
       await shot("03-table");
       if (width < 600) {
         // On a phone the table scrolls sideways, its first column pinned and marked.
@@ -64,7 +68,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
       // The hosts' form: people found by name, picked as chips; its day and its length of time.
       const hosts = page.getByRole("combobox", { name: "Hosts", exact: true });
       await hosts.scrollIntoViewIfNeeded();
-      await hosts.click();
+      await openChips(hosts);
       await page.getByRole("combobox", { name: lang === "en" ? "Search members" : lang === "fr" ? "Rechercher des membres" : "メンバーを検索" }).fill("ro");
       await expect(page.getByRole("option", { name: /Rowan/ })).toBeVisible();
       await shot("06-members-search");
@@ -92,8 +96,11 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await expect(page.locator(".dash-cal")).toBeVisible();
       await still(page.locator(".dash-cal"));
       await shot("11-calendar");
+      // The keyboard is in the calendar, on today, and the arrows move it a day and a week.
+      await expect(page.locator(".dash-cal-day.is-today")).toBeFocused();
       await page.keyboard.press("ArrowRight");
       await page.keyboard.press("ArrowDown");
+      await expect(page.locator(".dash-cal-day:focus")).toHaveCount(1);
       await shot("12-calendar-keys");
       await page.getByRole("button", { name: words.next }).click();
       await page.locator(".dash-cal-day:not(.is-other)", { hasText: /^14$/ }).click();
@@ -113,7 +120,7 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await page.getByRole("option", { name: /Level 10/ }).click();
       await shot("15-roles");
       await page.keyboard.press("Escape");
-      await dialog.getByRole("combobox", { name: "Entry rules" }).click();
+      await openChips(dialog.getByRole("combobox", { name: "Entry rules" }));
       await page.getByRole("option", { name: /Has a verified email/ }).click();
       await shot("16-rules");
       await page.keyboard.press("Escape");
@@ -203,7 +210,7 @@ test("kit 3 in the light look (a check: dark is what people see)", async ({ page
   await page.evaluate(() => document.documentElement.classList.remove("dark", "discord"));
   const shot = shooter(page, "light", 1440);
   await shot("40-page");
-  await page.getByRole("heading", { name: "Hosts" }).scrollIntoViewIfNeeded();
+  await page.getByRole("heading", { name: "Hosts" }).evaluate(el => el.scrollIntoView({ block: "start" }));
   await shot("41-hosts");
   await page.getByRole("button", { name: "Start a giveaway" }).first().click();
   await expect(page.getByRole("alertdialog")).toBeVisible();
@@ -217,7 +224,7 @@ test("tables that scroll sideways on a phone, kit 1 and 2's included", async ({ 
   await page.setViewportSize({ width: 390, height: 844 });
   const shot = shooter(page, "en", 390);
   for (const [name, path] of [["50-leaderboard", "/bots/bot_mochi/dashboard?mock=seeded&fast"], ["51-columns", "/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=fixtures&page=columns"],
-    ["52-moderation", "/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit2&page=moderation"]] as const) {
+    ["52-list-controls", "/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=fixtures&page=list-controls"], ["53-window", "/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=fixtures&page=window"]] as const) {
     await page.goto(path);
     await expect(page.locator("table").first()).toBeVisible();
     await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);

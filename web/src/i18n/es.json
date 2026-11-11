@@ -2874,6 +2874,7 @@
   "Type a time like 30s, 10m, 2h or 1d.": "Escribe un tiempo como 30s, 10m, 2h o 1d.",
   "Unavailable ({id})": "No disponible ({id})",
   "Up to {count}.": "Hasta {count}.",
+  "Time": "Hora",
   "Loading members…": "Cargando miembros…",
   "No members to choose.": "No hay miembros para elegir.",
   "Search members": "Buscar miembros",

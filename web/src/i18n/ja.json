@@ -2874,6 +2874,7 @@
   "Type a time like 30s, 10m, 2h or 1d.": "30s、10m、2h、1d のように入力してください。",
   "Unavailable ({id})": "利用できません ({id})",
   "Up to {count}.": "最大 {count} 個。",
+  "Time": "時刻",
   "Loading members…": "メンバーを読み込み中…",
   "No members to choose.": "選べるメンバーはいません。",
   "Search members": "メンバーを検索",

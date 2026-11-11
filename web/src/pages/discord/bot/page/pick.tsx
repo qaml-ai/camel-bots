@@ -89,11 +89,13 @@ export interface PickProps {
   pasteKind?: "channel" | "role" | "member";
   /** "Up to 3." under the list. A page's field with no `max` of its own stops at 25 and says nothing. */
   showMax?: boolean;
+  /** A page's field (kit 3), not a Settings row: its list's notes sit under a hairline (index.css). */
+  inForm?: boolean;
   /** Our words: the app's (Settings) or the page's host (a page's field). */
   t: (source: string, values?: Record<string, string | number>) => string;
 }
 
-export function Pick({ id, look, many, max, label, value, onChange, known, loading, error, search: remote = false, onQuery, none, placeholder, closed = "settings", words, invalid, describedBy, busy = false, pasteKind, showMax = true, t }: PickProps) {
+export function Pick({ id, look, many, max, label, value, onChange, known, loading, error, search: remote = false, onQuery, none, placeholder, closed = "settings", words, invalid, describedBy, busy = false, pasteKind, showMax = true, inForm = false, t }: PickProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -245,7 +247,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
   return <Popover.Root open={open} onOpenChange={show}>
     {field}
     <Popover.Portal>
-      <Popover.Content className={cn("dash-pick-menu", chips && "is-chips")} align="start" sideOffset={4} collisionPadding={8} aria-label={label}
+      <Popover.Content className={cn("dash-pick-menu", chips && "is-chips", inForm && "is-field")} align="start" sideOffset={4} collisionPadding={8} aria-label={label}
         onOpenAutoFocus={event => { event.preventDefault(); (searchable ? search.current : known ? list.current : paste.current ?? list.current)?.focus(); }}>
         {searchable ? <input ref={search} type="text" role="combobox" className="dash-input dash-pick-search" autoComplete="off" spellCheck={false}
           aria-label={words.search} placeholder={words.search}

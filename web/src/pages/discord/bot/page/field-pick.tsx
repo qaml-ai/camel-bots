@@ -66,7 +66,7 @@ export function PickerField({ spec, id, value, busy, invalid, describedBy, onCha
     known={known} loading={list.loading} error={list.error} search={list.search} onQuery={query}
     none={!many && !spec.required ? t("None") : undefined} placeholder={placeholder} closed={kind === "member" && many ? "chips" : "settings"}
     words={{ ...words, outside: t("Join this server in Discord to see its list. You can paste an id or a mention instead."), down: t("The list didn't load. You can paste an id or a mention instead.") }}
-    invalid={invalid} describedBy={describedBy} busy={busy} pasteKind={kind} t={t} />;
+    invalid={invalid} describedBy={describedBy} busy={busy} pasteKind={kind} inForm t={t} />;
 }
 
 /** `select multiple`: the choices as chips in the box, a check box on each line of the list. */
@@ -80,5 +80,5 @@ export function ChoicesField({ spec, id, value, busy, invalid, describedBy, onCh
   return <Pick id={id} look="choice" many max={spec.limit} showMax={spec.limited} label={spec.label} value={value} onChange={next => onChange(sorted(next))}
     known={known} loading={false} error={null} placeholder={t("Pick one or more")} closed="chips"
     words={{ loading: "", nothing: t("Nothing to pick."), outside: "", down: "", search: t("Search"), paste: "", pasteProblem: "" }}
-    invalid={invalid} describedBy={describedBy} busy={busy} t={t} />;
+    invalid={invalid} describedBy={describedBy} busy={busy} inForm t={t} />;
 }

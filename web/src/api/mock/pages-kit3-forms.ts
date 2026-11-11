@@ -87,14 +87,15 @@ export function kit3Book(now = Date.now()): Kit3Book {
   };
 }
 
-const when = (ms: number) => new Intl.DateTimeFormat("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" }).format(ms);
+/** What the bot would write: "Friday at 6:00 PM". */
+const when = (ms: number) => `${new Intl.DateTimeFormat("en-US", { weekday: "long" }).format(ms)} at ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(ms)}`;
 export function kit3Data(book: Kit3Book, name: string): unknown {
   const g = book.giveaway;
   switch (name) {
     case "giveaway_now": return {
       prize: g.prize, entries: g.entries, goal: g.goal, boosters: g.boosters, boosters_total: g.boostersTotal,
-      ends_line: g.ended ? "Ended. The winners were told by DM." : `Ends ${when(g.endsAt)}. ${g.winners} winners.`,
-      prize_line: `${g.prize}, ${g.winners} winners.`,
+      ends_line: g.ended ? "Ended. The winners were told by DM." : `Ends ${when(g.endsAt)}.`,
+      prize_line: `${g.winners} winners, picked when it ends.`,
     };
     case "giveaway_goals": return [
       { id: "members", goal: "Reach 500 members", done: 412, target: 500, tone: "default", note: "88 to go" },

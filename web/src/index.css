@@ -860,7 +860,7 @@
   }
   /* A cell is one line at its own width. Words wrap only inside their own 240px (`.dash-cell-text`). */
   .dash-table td { height: 48px; padding: 10px 16px; border-top: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
-  .dash-cell-text { display: block; width: max-content; max-width: 240px; white-space: normal; overflow-wrap: break-word; }
+  .dash-cell-text { display: inline-block; width: max-content; max-width: 240px; white-space: normal; overflow-wrap: break-word; vertical-align: middle; }
   .dash-table tbody tr:hover td { background: rgb(255 255 255 / 3%); }
   .dash-table .dash-rank { width: var(--dash-rank); min-width: var(--dash-rank); padding-right: 0; color: var(--muted-foreground); font-weight: 500; }
   .dash-table .dash-rank + :is(td, th) { padding-left: 8px; }
@@ -869,6 +869,11 @@
   .dash-table .dash-table-act { text-align: right; white-space: normal; }
   .dash-card > .dash-table-wrap:first-child thead th { border-top: 0; }
   /* The pinned first column, and the row's number before it. Hovered, its fill is the row's, made opaque. */
+  /* More of the table is off to the right: its edge fades, as the page tabs' row does. */
+  .dash-table-wrap[data-more] {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
   .dash-table .dash-pin { position: sticky; left: 0; z-index: 1; background: var(--dash-pin-bg); }
   .dash-table .dash-rank.dash-pin + .dash-pin { left: var(--dash-rank); }
   .dash-table tbody tr:hover td.dash-pin { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
@@ -2039,6 +2044,9 @@
   }
   .dash-pick-box.is-on { border-color: var(--brand); background: var(--brand); }
   .dash-pick-box > svg { width: 14px; height: 14px; stroke-width: 3; }
+  /* A field's list: what follows the lines ("Up to 3.", a search's hint) sits under a hairline, clear of a line cut by
+     the list's scroll. Settings' own lists keep their look. */
+  .dash-pick-menu.is-field .dash-pick-list + .dash-pick-note { padding-top: 8px; border-top: 1px solid var(--dc-window-border); }
   .dash-pick-line[data-active] > .dash-pick-box:not(.is-on) { border-color: var(--dc-subtle); }
 
   /* Chips in the box: every pick with a cross. The whole box opens the list; only a cross takes its own press. */
@@ -2100,9 +2108,9 @@
   .dash-when-wrap { min-width: 0; }
   .dash-when { display: flex; gap: 8px; min-width: 0; }
   .dash-when > .dash-day { flex: 1 1 0; min-width: 0; }
+  /* The time is as wide as "12:30 PM" needs; a language with a 24-hour clock needs less ("18:30"). */
   .dash-when > .dash-time { flex: 0 0 136px; min-width: 0; }
-  /* On a page a date has no need of the whole column: Discord's date and time are a pair, not a line. */
-  .dash-form:not(.dash-form-flat) > :is(.is-date, .is-datetime) .dash-when { max-width: 420px; }
+  .dash-when > .dash-time.is-24h { flex-basis: 112px; }
   .dash-form-flat > .dash-field.is-datetime { flex-basis: 320px; max-width: 440px; }
   .dash-when-zone, .dash-field-hint { margin-top: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
   .dash-time { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 0; cursor: text; }

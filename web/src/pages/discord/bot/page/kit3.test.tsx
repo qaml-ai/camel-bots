@@ -282,7 +282,7 @@ describe("picker fields on the page", () => {
   it("draws a date, and a date with a time and the person's time zone under them", () => {
     const out = draw([field({ name: "d", label: "Next draw", type: "date", default: "2026-11-12" }), field({ name: "w", label: "Ends", type: "datetime" })]);
     expect(out).toContain('class="dash-input dash-pick dash-day dash-focus" aria-haspopup="dialog"');
-    expect(out).toContain("Thu, Nov 12, 2026");
+    expect(out).toContain(">Nov 12, 2026<");
     expect(out).toContain('<span class="dash-pick-none">Pick a date</span>');
     expect(out).toContain('aria-label="Ends, time"');
     expect(out).toMatch(/class="dash-when-zone">Shown in your time zone, [^<]+\.<\/p>/);

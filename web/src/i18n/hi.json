@@ -2874,6 +2874,7 @@
   "Type a time like 30s, 10m, 2h or 1d.": "30s, 10m, 2h या 1d जैसा समय लिखें।",
   "Unavailable ({id})": "उपलब्ध नहीं ({id})",
   "Up to {count}.": "अधिकतम {count}।",
+  "Time": "समय",
   "Loading members…": "सदस्य लोड हो रहे हैं…",
   "No members to choose.": "चुनने के लिए कोई सदस्य नहीं।",
   "Search members": "सदस्य खोजें",

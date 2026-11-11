@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "radix-ui";
 import { formatDuration, parseDuration } from "@shared/bot-config";
 import { cn } from "@/lib/utils";
 import {
-  addDays, addMonths, clockLabel, clockText, dayLabel, dayLong, dayText, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel, nextHalfHour, parseClock, parseDay,
+  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel, nextHalfHour, parseClock, parseDay,
   parseTypedClock, sameDay, splitWall, weekdayNames, weekStart, zonedParts, zonedToUtc, zoneName, type Clock, type Day,
 } from "./dates";
 import { usePageHost } from "./host";
@@ -56,7 +56,12 @@ function DayButton({ id, labelId, value, busy, invalid, describedBy, required, o
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content className="dash-cal" align="start" sideOffset={4} collisionPadding={8} aria-label={t("Choose a date")}
-        onOpenAutoFocus={event => event.preventDefault()}>
+        // The picked day (else today) takes the focus as the calendar opens. Here, not in the calendar's own effect:
+        // only now is the calendar the top layer, so a window under it lets the focus in rather than taking it back.
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.dash-cal-day[tabindex="0"]')?.focus({ preventScroll: true });
+        }}>
         <Calendar picked={day} today={today} locale={locale} required={required}
           onPick={next => { onChange(next ? dayText(next) : ""); setOpen(false); }} onClose={() => setOpen(false)} />
       </Popover.Content>
@@ -74,11 +79,11 @@ function Calendar({ picked, today, locale, required, onPick, onClose }: { picked
   const names = useMemo(() => weekdayNames(locale, first), [locale, first]);
   const longNames = useMemo(() => weekdayNames(locale, first, "long"), [locale, first]);
   const weeks = monthGrid(focus.y, focus.m, first);
-  // The day with the keyboard's focus has it in the page too: on opening, and after every move.
-  const moved = useRef(false);
+  // The day with the keyboard's focus has it in the page too, after every move (the opening is the popover's).
+  const opened = useRef(false);
   useLayoutEffect(() => {
-    grid.current?.querySelector<HTMLButtonElement>(`[data-day="${dayText(focus)}"]`)?.focus({ preventScroll: !moved.current });
-    moved.current = true;
+    if (!opened.current) { opened.current = true; return; }
+    grid.current?.querySelector<HTMLButtonElement>(`[data-day="${dayText(focus)}"]`)?.focus();
   }, [focus]);
   const keys = (event: KeyboardEvent<HTMLTableElement>) => {
     const step: Record<string, () => Day> = {
@@ -161,13 +166,17 @@ export function DurationField({ id, value, busy, invalid, describedBy, problemSh
   const { t } = usePageHost();
   const read = parseDuration(value);
   const readsId = `${id}-reads`;
+  // What it reads as, when that says more than what is typed ("90m" reads as 1h 30m; "3d" is just 3d), or that it
+  // can't be read. A problem takes the line's place.
+  const hint = !value.trim() || problemShown ? null
+    : read === null ? t("Type a time like 30s, 10m, 2h or 1d.")
+    : formatDuration(read) !== value.trim().replace(/\s+/g, " ") ? t("Reads as {duration}.", { duration: formatDuration(read) }) : null;
   return <>
     <input id={id} type="text" className="dash-input" autoComplete="off" spellCheck={false} value={value} placeholder={t("Like 10m, 2h or 1d")} readOnly={busy}
-      aria-invalid={invalid || undefined} aria-describedby={[describedBy, value.trim() && !problemShown ? readsId : ""].filter(Boolean).join(" ") || undefined}
+      aria-invalid={invalid || undefined} aria-describedby={[describedBy, hint ? readsId : ""].filter(Boolean).join(" ") || undefined}
       onChange={event => onChange(event.target.value)}
       onKeyDown={event => { if (onEnter && event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); onEnter(); } }} />
-    {/* What it reads as, once something is typed; a problem takes the line's place. */}
-    {value.trim() && !problemShown ? <p id={readsId} className="dash-field-hint">{read === null ? t("Type a time like 30s, 10m, 2h or 1d.") : t("Reads as {duration}.", { duration: formatDuration(read) })}</p> : null}
+    {hint ? <p id={readsId} className="dash-field-hint">{hint}</p> : null}
   </>;
 }
 
@@ -185,6 +194,7 @@ const shownTime = (value: string, locale: string) => {
 function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChange }: {
   id: string; label: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; locale: string; onChange: (next: string) => void;
 }) {
+  const { t } = usePageHost();
   const [text, setText] = useState(() => shownTime(value, locale));
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -207,8 +217,20 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
     setOpen(true);
     setActive(nearest(parseClock(value) ?? parseTypedClock(text, locale)));
   };
-  useLayoutEffect(() => {
-    if (open && active >= 0) list.current?.querySelector(`#${CSS.escape(`${listId}-${active}`)}`)?.scrollIntoView({ block: "nearest" });
+  // The lit time is in view: on opening in the list's middle, once the list has its place and its height; after a move,
+  // just in view.
+  const shown = useRef(false);
+  useEffect(() => {
+    if (!open) { shown.current = false; return; }
+    if (active < 0) return;
+    const line = () => list.current?.querySelector<HTMLElement>(`#${CSS.escape(`${listId}-${active}`)}`);
+    if (shown.current) { line()?.scrollIntoView({ block: "nearest" }); return; }
+    const frame = requestAnimationFrame(() => requestAnimationFrame(() => {
+      const box = list.current, at = line();
+      if (box && at) box.scrollTop = at.offsetTop - (box.clientHeight - at.offsetHeight) / 2;
+      shown.current = true;
+    }));
+    return () => cancelAnimationFrame(frame);
   }, [open, active, listId]);
   const take = (clock: Clock) => { setText(clockLabel(clock, locale)); set(clockText(clock)); setOpen(false); };
   const type = (typed: string) => {
@@ -245,10 +267,10 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
   const activeId = open && active >= 0 ? `${listId}-${active}` : undefined;
   return <Popover.Root open={open} onOpenChange={next => { if (!next) setOpen(false); }}>
     <Popover.Anchor asChild>
-      <div className={cn("dash-input dash-time", invalid && "is-invalid")}>
+      <div className={cn("dash-input dash-time", invalid && "is-invalid", clock24(locale) && "is-24h")}>
         <input ref={input} id={id} type="text" role="combobox" inputMode="text" autoComplete="off" spellCheck={false} className="dash-time-input" aria-label={label}
           aria-autocomplete="list" aria-expanded={open} aria-controls={open ? listId : undefined} aria-activedescendant={activeId} aria-invalid={invalid || undefined}
-          aria-describedby={describedBy} readOnly={busy} placeholder={clockLabel({ h: 12, min: 0 }, locale)} value={text}
+          aria-describedby={describedBy} readOnly={busy} placeholder={t("Time")} value={text}
           onChange={event => type(event.target.value)} onKeyDown={keys} onClick={openList} onBlur={leave} />
         <ChevronDown className="dash-pick-arrow" aria-hidden="true" onPointerDown={event => { event.preventDefault(); if (open) setOpen(false); else { input.current?.focus(); openList(); } }} />
       </div>
@@ -264,6 +286,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
             return <div key={index} id={`${listId}-${index}`} role="option" aria-selected={on} className="dash-pick-line" data-active={index === active || undefined}
               onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()} onClick={() => take(clock)}>
               <span className="dash-pick-value"><span className="dash-pick-name">{clockLabel(clock, locale)}</span></span>
+              {on ? <Check className="dash-pick-tick" aria-hidden="true" /> : null}
             </div>;
           })}
         </div>

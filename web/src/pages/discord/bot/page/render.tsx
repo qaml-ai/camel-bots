@@ -1,4 +1,4 @@
-import { Component, createContext, Fragment, useContext, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Component, createContext, Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CircleAlert, Inbox, RefreshCw, Search, Siren, TriangleAlert } from "lucide-react";
 import { Tabs as TabsPrimitive } from "radix-ui";
 import { isPageNode, PAGE_KIT, PAGE_LIMITS, resolvePath, resolveProps, resolveValue, type PageFormat, type PageNode, type PageProp, type PageResolver, type PageValue } from "@shared/pages";
@@ -769,6 +769,7 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
   const keys = rowKeys(rows);
   const room = useRef<HTMLDivElement>(null);
   useRoom(room);
+  useScrollMarks(room);
   const pin = (at: number) => (at === 0 ? "dash-pin dash-pin-end" : undefined);
   return <div ref={room} className={cn("dash-table-wrap", dim && "is-stale")} aria-busy={dim || undefined} onScroll={event => markScrolled(event.currentTarget)}>
     <table role="table" className={cn("dash-table", isPeople(columns, opens) && "is-people", opens && "is-opens")}>
@@ -786,12 +787,31 @@ function TableRows({ node, props, rows, dim }: { node: PageNode; props: Record<s
     </table>
   </div>;
 }
-/** A table scrolled sideways shows where its pinned column ends (index.css); scrolled back, it doesn't. */
+/**
+ * A table scrolled sideways shows where its pinned column ends (`data-scrolled`), and one with more off to the right
+ * fades at its right edge (`data-more`, index.css). Read on every scroll, and when the table or its card changes size.
+ */
 export function markScrolled(wrap: HTMLElement) {
-  const scrolled = Math.abs(wrap.scrollLeft) > 1;
-  if (scrolled === ("scrolled" in wrap.dataset)) return;
-  if (scrolled) wrap.dataset.scrolled = "";
-  else delete wrap.dataset.scrolled;
+  const at = Math.abs(wrap.scrollLeft);
+  const mark = (name: "scrolled" | "more", on: boolean) => {
+    if (on === (name in wrap.dataset)) return;
+    if (on) wrap.dataset[name] = "";
+    else delete wrap.dataset[name];
+  };
+  mark("scrolled", at > 1);
+  mark("more", at + wrap.clientWidth < wrap.scrollWidth - 1);
+}
+function useScrollMarks(at: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    const wrap = at.current;
+    if (!wrap) return;
+    markScrolled(wrap);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => markScrolled(wrap));
+    observer.observe(wrap);
+    if (wrap.firstElementChild) observer.observe(wrap.firstElementChild);
+    return () => observer.disconnect();
+  }, [at]);
 }
 function TableRow({ node, row, index, columns, numbered, opens, locale }: { node: PageNode; row: unknown; index: number; columns: Column[]; numbered: boolean; opens: string | null; locale: string }) {
   const host = usePageHost();
