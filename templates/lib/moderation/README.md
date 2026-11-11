@@ -84,9 +84,10 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 
 - `moderation_overview`: no args. `open removed undone people`, `help_line`, `raid` (`raid_id started_line done_line
   accounts ban_title can_ban`, only while it runs). The tiles, foot line and raid block.
-- `moderation_cases`: `view` (open, appeals, all, member), `page`, `limit`, `q`, `what`, `by`, `when` (all), `member`
-  (member). `rows` (every field of every view, each `can_*` true only for staff and only when it applies) and `total`.
-  Needs a look is `open`, Appeals `appeals`, History `all`, a member's record `member`.
+- `moderation_cases`: `view` (open, appeals, all, member), `page` (1,000 at most), `limit`, `q`, `what`, `by`, `when`
+  (all), `member` (member). `rows` (every field of every view, each `can_*` true only for staff and only when it
+  applies) and `total`. Needs a look is `open`, Appeals `appeals`, History `all`, a member's record `member`. A removal
+  whose card holds others says so in its `note_line` and `undo_line`, as Undo undoes them all.
 - `moderation_people`: `page`, `limit`, `q`, `who` (strikes, all). `rows` (`strikes next last_at cases`) and `total`.
   People tab.
 - `moderation_person`: `member`. Dates, `strikes`, `next`, `warn_line`, `told_line`, `now_line`, and `can_warn
@@ -94,24 +95,30 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
 - `moderation_case`: `case`. The whole text, `rule`, `channel_*`, `stands_line`, `why_line`, `reason`, `report_line`,
   the appeal and its answer, `undo_line`, `accept_line`, `keep_line`, and `can_right can_undo can_answer can_accept
   can_stop`. Case window. Keep it shows on `can_answer` and Accept on `can_accept` (an appeal's row has both): the same,
-  but false when accepting would unban and the viewer lacks Ban Members.
+  but false when accepting would unban and the viewer lacks Ban Members, or lift a timeout and they lack Timeout
+  Members. `can_undo` is false on the same terms.
 
 Methods (all `needs` Manage Server; each plain function checks staff and the action's own permission again, fresh).
 Done answers `{ done }`, the words to show after the press:
 
-- `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff. The card's Right
-  call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
-- `moderation_undo`: `case`. Staff; undoing a staff ban needs Ban Members. The card's Undo.
+- `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
+  member below the presser. The card's Right call, It's fine, Remove it (with or without the strike), I'm on it, It was
+  a joke, Delete it.
+- `moderation_undo`: `case`. Staff; what would unban (a ban, or a strike whose step banned them) needs Ban Members, a
+  staff timeout Timeout Members (it is lifted only while it is still the case's). The card's Undo: on a removal card,
+  every removal on it.
 - `moderation_unstrike`: `case`. Staff. History's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
-  and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only. `/mod warn`,
+  and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
+  no strike. `/mod warn`,
   `timeout`, `kick`, `ban`, the card's forms, History's Add a note.
-- `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting an appeal of a ban needs Ban
-  Members. The card's Accept, Keep it, Stop their appeals.
+- `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting what would unban needs Ban
+  Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").
-- `moderation_raid`: `raid`, `what` (end, not, ban). Staff; ban needs Ban Members. The raid card's End raid mode, It's
-  not a raid, Ban.
+- `moderation_raid`: `raid`, `what` (end, not, ban), `accounts` (Ban's window's count: it bans at most that many, the
+  first caught first, and says how many were caught since). Staff; ban needs Ban Members, not a raid Timeout Members.
+  The raid card's End raid mode, It's not a raid, Ban.
 
 Safe to change: the page's layout and its fixed words (keep each true for every case it shows on), which tabs show
 and their order, page sizes (`most` in `pageOf` bounds each list so a result stays under 64,000 characters), and the

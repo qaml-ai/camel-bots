@@ -10,7 +10,7 @@ import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { hostname } from "node:os";
 import { PAGE_LIMITS } from "../src/shared/bot-ui.ts";
-import { IDS, PAGE_PEOPLE, type PagePerson, type TemplateRig } from "./template-harness.ts";
+import { IDS, PAGE_PEOPLE, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
 import { ADA, BO, DAY, HOUR, rigWith, skip } from "./templates-moderation-rig.ts";
 
 const options = { skip, timeout: 600_000 };
@@ -206,8 +206,32 @@ after(async () => { if (seeded) (await seeded).close(); });
 
 // ── Reading, timed and measured ──
 
-type Read = { handler: string; guild: string; args: Record<string, unknown>; ms: number; wallMs: number; chars: number; json: string; statement: Timed };
+type Read = { handler: string; guild: string; args: Record<string, unknown>; ms: number; wallMs: number; chars: number; json: string; statement: Timed; gets: number };
 const reads: Read[] = [];
+
+/**
+ * What a fetch's Discord reads cost the live host in GETs (src/discord/host.ts): a permission read is the member, the
+ * server and its roles; a channel list is one GET, or three when a channel shuts someone out (the bot's own view is
+ * worked out then); botRole is the bot's member and the roles.
+ */
+const GETS: Record<string, number> = { memberPermissions: 3, listChannels: 3, fetchMember: 1, getServer: 1, listRoles: 1, botRole: 2 };
+/** A person's window reads role order for its flags (core.mayActOn, botMayActOn); a case's, the name of who handled it. */
+const ALSO: Record<string, readonly string[]> = { person: ["fetchMember", "getServer", "listRoles", "botRole"], case: ["fetchMember"] };
+/**
+ * Security round one, ruling 14: a fetch makes at most one permission read (for the flags that take Ban, Kick or
+ * Timeout Members, or staff for someone camel doesn't call a manager) and one channel list; History and People ask
+ * Discord nothing. The fetch's GETs, at most.
+ */
+function heldToTheBound(handler: string, args: Record<string, unknown>, run: Run): number {
+  const at = `moderation_${handler} ${JSON.stringify(args)}`, asked = new Map<string, number>();
+  for (const call of run.calls) asked.set(call.method, (asked.get(call.method) ?? 0) + 1);
+  if (handler === "people" || (handler === "cases" && args.view === "all")) assert.deepEqual(run.calls, [], `${at} asks Discord nothing`);
+  assert.ok((asked.get("memberPermissions") ?? 0) <= 1, `${at}: ${asked.get("memberPermissions")} permission reads`);
+  assert.ok((asked.get("listChannels") ?? 0) <= 1, `${at}: ${asked.get("listChannels")} channel lists`);
+  if (handler === "case") assert.ok((asked.get("fetchMember") ?? 0) <= 1, `${at}: ${asked.get("fetchMember")} members`);
+  assert.deepEqual([...asked.keys()].filter(method => method !== "memberPermissions" && method !== "listChannels" && !(ALSO[handler] ?? []).includes(method)), [], `${at}: nothing else`);
+  return run.calls.reduce((gets, call) => gets + (GETS[call.method] ?? 1), 0);
+}
 
 /**
  * A page data read, as `who` (the owner by default, so every flag and line is drawn): ok, under camel's result limit,
@@ -222,7 +246,8 @@ async function read<T = Record<string, any>>(rig: TemplateRig, handler: string, 
   assert.equal(run.outcome.ok, true, `moderation_${handler} ${JSON.stringify(args)}: ${run.outcome.reason}: ${run.outcome.error}`);
   const json = JSON.stringify(run.outcome.result);
   const statement = timed.reduce((slowest, next) => (next.ms > slowest.ms ? next : slowest), { sql: "", ms: 0 });
-  reads.push({ handler, guild: PAGE_PEOPLE[who].guild, args, ms, wallMs: run.outcome.wallMs, chars: json.length, json, statement });
+  const gets = heldToTheBound(handler, args, run);
+  reads.push({ handler, guild: PAGE_PEOPLE[who].guild, args, ms, wallMs: run.outcome.wallMs, chars: json.length, json, statement, gets });
   assert.ok(json.length <= PAGE_LIMITS.resultCharacters, `moderation_${handler} ${JSON.stringify(args)}: ${json.length} characters of JSON`);
   assert.ok(ms < CALL_MS, `moderation_${handler} ${JSON.stringify(args)}: ${Math.round(ms)} ms`);
   assert.ok(statement.ms < STATEMENT_MS, `moderation_${handler} ${JSON.stringify(args)}: ${Math.round(statement.ms)} ms on ${statement.sql}`);
@@ -503,6 +528,26 @@ test("guild B's 300 cases never show in guild A's answers, and guild A's 10,000 
     const names = ((JSON.parse(found.json) as { rows?: Row[] }).rows ?? []).map(row => row.name).filter(name => name !== undefined);
     for (const name of names) assert.match(String(name), /^Bravo \d{4}$/, `${found.handler} ${JSON.stringify(found.args)} in guild B`);
   }
+});
+
+test("each fetch of the page, as the owner and as a manager, holds ruling 14's bound on Discord reads; a manager's staff flags cost none (the Record asks nothing); the GETs of each are printed", options, async () => {
+  const rig = await rigAtScale();
+  const fetches: Array<[string, Record<string, unknown>]> = [
+    ["overview", {}], ["cases", { view: "open", page: 1, limit: 10 }], ["people", { who: "strikes", page: 1, limit: 10 }],
+    ["cases", { view: "appeals", page: 1, limit: 10 }], ["cases", { view: "all", what: "all", by: "all", when: "all", page: 1, limit: 10 }],
+    ["person", { member: memberId(0) }], ["cases", { view: "member", member: memberId(0), page: 1, limit: 10 }], ["case", { case: 1 }],
+  ];
+  const gets: Record<string, number[]> = {};
+  for (const who of ["owner", "manager"] as const) {
+    const before = reads.length;
+    for (const [handler, args] of fetches) await read(rig, handler, args, who);
+    gets[who] = reads.slice(before).map(found => found.gets);
+  }
+  const named = fetches.map(([handler, args]) => `${handler}${args.view ? ` ${args.view}` : ""}`);
+  // Member 0's Record has strikes that count, so its flags need staff: the owner's is one permission read, a manager's none.
+  const record = named.indexOf("cases member");
+  assert.deepEqual([gets.owner![record], gets.manager![record]], [GETS.memberPermissions, 0]);
+  console.log(`Discord GETs per fetch, at most (10,000 cases, the raid on):\n  ${named.map((name, i) => `${name}: owner ${gets.owner![i]}, manager ${gets.manager![i]}`).join("\n  ")}`);
 });
 
 test("every read answers in under 5 s with no statement past the database's 1 s, and the slowest read of each handler is printed", options, async () => {

@@ -19,7 +19,7 @@ export default (
           <Button action={bot.method("moderation_raid")} label="It's not a raid"
             args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "not" }} />
           <Button action={bot.method("moderation_raid")} label="Ban the spam accounts" tone="danger"
-            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban" }}
+            args={{ raid: bot.data("moderation_overview").raid.raid_id, what: "ban", accounts: bot.data("moderation_overview").raid.accounts }}
             when={bot.data("moderation_overview").raid.can_ban} confirm="Their messages from the last day are deleted too.">
             <Text title>{bot.data("moderation_overview").raid.ban_title}</Text>
           </Button>
@@ -161,7 +161,7 @@ export default (
           </Section>
           <Section title="Record">
             <Button action={bot.method("moderation_act")} args={{ member: row.user_id, what: "note" }} label="Add a note"
-              confirm="Only staff see notes.">
+              confirm="They aren't told about notes.">
               <Field name="note" label="Note" type="text" multiline max={500} required />
             </Button>
             <List of={bot.data("moderation_cases", { view: "member", member: row.user_id }).rows} paged limit={10}

@@ -285,6 +285,33 @@ test("who may read and who may act, and what each check asks of Discord", option
   } finally { rig.close(); }
 });
 
+// Security round one, ruling 14: a live page refetches every viewer's open tab on every write, so a read's own
+// `who.can("manageServer")` takes camel's manager at its word, as the gate does (camel read it in the same request).
+const asks = probe("asks", `{
+  data: {
+    staff: { needs: ["manageServer"], empty: { staff: false }, async run(_args, who) { return { staff: await who.can("manageServer") }; } },
+    bans: { needs: ["manageServer"], empty: { bans: false }, async run(_args, who) { return { bans: await who.can("manageServer", "ban") }; } },
+  },
+  methods: { staff: { needs: ["manageServer"], async run(_args, who) { return { staff: await who.can("manageServer") }; } } },
+}`);
+
+test("in a read, who.can(\"manageServer\") for someone camel calls a manager is yes with no call to Discord; asking more, an owner's or an editor's read, and every action still ask", options, async () => {
+  const rig = await TemplateRig.start(await probeBot({ asks }), pool);
+  try {
+    ok(await rig.command("help"));
+    const answer = async (who: PagePerson, op: "data" | "method", name: string) => { const run = await rig.pageAs(who, op, `asks_${name}`); return [ok(run), discord(run)]; };
+    assert.deepEqual(await answer("manager", "data", "staff"), [{ staff: true }, NONE]);
+    assert.deepEqual(await answer("manager", "data", "bans"), [{ bans: false }, P], "Ban Members is asked of Discord");
+    assert.deepEqual(await answer("owner", "data", "staff"), [{ staff: true }, P], "camel's owner owns the bot, not the server: Discord is asked");
+    assert.deepEqual(await answer("editor", "data", "staff"), [{ staff: false }, P]);
+    assert.deepEqual(await answer("manager", "method", "staff"), [{ staff: true }, P], "an action asks Discord, once");
+    // Were Discord to say otherwise, a read goes by camel's word (a flag only hides a button) and an action by Discord's.
+    rig.inServer.set(`${IDS.guildA}:${IDS.bo}`, []);
+    assert.deepEqual(await answer("manager", "data", "staff"), [{ staff: true }, NONE]);
+    refused(await rig.pageAs("manager", "method", "asks_staff"), DO_MANAGE);
+  } finally { rig.close(); }
+});
+
 test("a handler names the permission its action takes: staff who can ban may flag, a manager who can't may not", options, async () => {
   const rig = await TemplateRig.start(await pagedBot(), pool);
   try {

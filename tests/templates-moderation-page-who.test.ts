@@ -232,7 +232,7 @@ test("the bot's owner, who owns the server: reads every part of the page with ev
     assert.deepEqual(answered(accepted), { done: "Accepted. They'll see it when they press Check my appeal." });
     assert.deepEqual(calls(accepted, "unban").map(call => call.args.slice(0, 2)), [[GUILD_A, w.jo.id]]);
     assert.deepEqual(answered(await as("method", "allow_appeals", { member: w.lee.id })), { done: "They can appeal again." });
-    assert.deepEqual(answered(await as("method", "raid", { raid: String(w.raidId), what: "ban" })), { done: "Done." });
+    assert.deepEqual(answered(await as("method", "raid", { raid: String(w.raidId), what: "ban" })), { done: `Banning ${overview.raid.accounts} accounts.` }, "an old tab's Ban, with no count: all of them");
 
     assert.deepEqual([w.removal, w.kimBan, w.joBan].map(id => statusOf(rig, id)), ["right", "undone", "accepted"]);
     assert.deepEqual(rig.query("select cleared from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, w.leeWarn), [{ cleared: 1 }]);
@@ -507,7 +507,7 @@ const INPUTS: Record<string, string[]> = {
   moderation_overview: [], moderation_cases: ["by", "limit", "member", "page", "q", "view", "what", "when"], moderation_people: ["limit", "page", "q", "who"],
   moderation_person: ["member"], moderation_case: ["case"], moderation_answer: ["answer", "case", "strike"], moderation_undo: ["case"],
   moderation_unstrike: ["case"], moderation_act: ["delete", "length", "member", "note", "reason", "what"], moderation_appeal: ["answer", "case", "note"],
-  moderation_allow_appeals: ["member"], moderation_raid: ["raid", "what"],
+  moderation_allow_appeals: ["member"], moderation_raid: ["accounts", "raid", "what"],
 };
 /** Names that would claim who is calling or where (compose's own list and more). */
 const IDENTITY = /^(guild|server|user|actor|caller|viewer|rights|preview|permissions?|owner|manager|admin(istrator)?)(_?id)?$/i;
@@ -583,11 +583,16 @@ test("data arguments a page could never send: camel's schema turns some away, th
       ["cases", { view: "all", page: 1.5 }], ["cases", { view: "all", limit: "10" }], ["cases", { view: "all", q: 5 }], ["cases", { view: "member", member: "1".repeat(21) }],
       ["people", { who: "everyone" }], ["people", { page: "2" }], ["person", {}], ["person", { member: 123 }],
       ["case", {}], ["case", { case: 0 }], ["case", { case: -1 }], ["case", { case: 1.5 }], ["case", { case: "1" }],
+      // Security round one, ruling 16: a page past the most a list has (10,000 cases, 10 a page).
+      ["cases", { view: "all", page: 1_001 }], ["cases", { view: "open", page: 2 ** 53 }], ["people", { page: 1e300 }],
     ] as Array<[string, Args]>) turnedAway(await as("data", short, args), ARGS);
     for (const [short, args] of [
       ["cases", { view: "member" }], ["cases", { view: "member", member: "abc" }], ["cases", { view: "member", member: "-1" }], ["cases", { view: "member", member: "1e5" }],
       ["person", { member: "abc" }], ["person", { member: "" }], ["person", { member: "12 34" }],
+      // Security round one, ruling 16: a member id is 15 to 21 digits (a shorter one made the host's read throw).
+      ["person", { member: "123" }], ["person", { member: "1".repeat(14) }], ["cases", { view: "member", member: "12345" }],
     ] as Array<[string, Args]>) said(await as("data", short, args), WORDS.reload);
+    assert.deepEqual(answered(await as("data", "cases", { view: "all", page: 1_000 })), { rows: [], total: 150 }, "the last page there can be");
     for (const id of [9999, Number.MAX_SAFE_INTEGER]) said(await as("data", "case", { case: id }), WORDS.caseGone);
 
     const list = async (short: string, args: Args) => answered(await as("data", short, args)) as { rows: Array<{ id: string | number }>; total: number };
@@ -636,6 +641,7 @@ test("method arguments a page could never send: camel's schema turns some away, 
       ["act", { member: first, what: "purge" }], ["act", { member: first, what: "ban", delete: "year" }], ["act", { member: "1".repeat(21), what: "kick" }],
       ["act", { member: first, what: "timeout", length: "2h" }], ["act", { member: first }], ["act", { member: 5, what: "kick" }],
       ["raid", { raid: "1".repeat(21), what: "end" }], ["raid", { raid: "1", what: "stop" }], ["raid", { raid: 1, what: "end" }], ["raid", { raid: "1" }],
+      ["raid", { raid: "1", what: "ban", accounts: 0 }], ["raid", { raid: "1", what: "ban", accounts: 1.5 }], ["raid", { raid: "1", what: "ban", accounts: "3" }],
       ["allow_appeals", { member: 12345 }], ["allow_appeals", {}],
     ] as Array<[string, Args]>) turnedAway(await as("method", short, args), ARGS);
     for (const [short, args] of [
@@ -643,6 +649,7 @@ test("method arguments a page could never send: camel's schema turns some away, 
       ["act", { member: first, what: "timeout", length: "forever" }], ["act", { member: first, what: "timeout", length: "7d" }],
       ["act", { member: first, what: "ban", length: "1h" }], ["act", { member: first, what: "ban", length: "28d" }],
       ["allow_appeals", { member: "abc" }], ["allow_appeals", { member: "-1" }], ["allow_appeals", { member: "" }],
+      ["act", { member: "123", what: "kick" }], ["act", { member: "1".repeat(14), what: "note", note: "x" }], ["allow_appeals", { member: "12345" }],
       ["raid", { raid: "abc", what: "end" }], ["raid", { raid: "1.0", what: "ban" }], ["raid", { raid: "", what: "not" }], ["raid", { raid: "-1", what: "end" }], ["raid", { raid: "0x1", what: "end" }],
     ] as Array<[string, Args]>) said(await as("method", short, args), WORDS.reload);
     assert.equal(stateOf(rig), before, "nothing was kept");

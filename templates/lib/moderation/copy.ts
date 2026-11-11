@@ -221,6 +221,7 @@ export const REPLY = {
   warned: (mention: string, n: number) => `Gave ${mention} a strike. They have ${n} now.`,
   stepRan: (n: number, length: string) => `That's ${plural(n, "strike")}, so they're timed out for ${length}.`,
   stillBanned: (why: string) => `They're still banned. ${why}`,
+  timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
   wait: "Discord asked the bot to wait.",
   timedOut: (mention: string, length: string) => `Timed out ${mention} for ${length}.`,
   lifted: (mention: string) => `Lifted ${mention}'s timeout.`,
@@ -237,6 +238,7 @@ export const REPLY = {
   badLength: "Write a time like 10m, 2h or 1d, up to 28 days. 0 lifts a timeout.",
   botRefused: (verb: string, name: string, permission: string) => `Discord won't let the bot ${verb} ${name}. Its role must be above theirs (Server Settings > Roles), and it needs ${permission}.`,
   noted: "Note added.",
+  botStrikes: "Bots don't get strikes.",
   serverOnly: "Moderation is per server. Use this in one.",
 };
 
@@ -318,6 +320,7 @@ export const PAGE = {
   held: DONE.minorsHeld,
   heldGone: "The bot deleted it after 10 minutes.",
   sameText: (n: number) => `${n} people sent this same message.`,
+  merged: (n: number, name: string, rules: string) => `Removed with ${plural(n, "more message")} from ${name}, for ${rules}.`,
   timedOutToo: "The bot timed them out too.",
   deleteLine: (name: string) => `It goes now, not in 10 minutes. ${name} stays timed out.`,
   files: (n: number) => n === 1 ? "It had 1 file." : `It had ${n} files.`,
@@ -326,6 +329,8 @@ export const PAGE = {
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
   raidDone: (done: string) => `${done}.`,
   banTitle: (n: number) => `Ban ${plural(n, "account")}?`,
+  /** Ban's answer: the accounts its window counted, queued, and those caught since, left for the next press. */
+  raidBanning: (n: number, since: number) => `Banning ${plural(n, "account")}.${since ? ` ${since} more joined since.` : ""}`,
   justStrike: "Just a strike",
   warn: (n: number, step: string) => `That will be strike ${n}.${step ? ` It sets off a ${step}.` : ""}`,
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
@@ -380,7 +385,11 @@ export const PAGE = {
     timeout: "their timeout is lifted", ban: "their ban is lifted",
   },
   strikeOff: "The strike comes off.", timeoutLifted: "Their timeout is lifted.", banLifted: "Their ban is lifted.",
+  /** A staff timeout's Undo and Accept lift it only while it is the case's own. */
+  timeoutUnlessChanged: "Their timeout is lifted, unless it was changed since.", timeoutEnded: "Their timeout already ended, so nothing is lifted.",
   unbannedInvite: "They're unbanned. They need an invite to join again.",
+  alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,
+  alsoUndone: (n: number) => `This also undoes ${n === 1 ? "the other removal" : `the other ${n} removals`} made with it.`,
   sorry: (name: string) => `${name} gets a DM that says sorry.`,
   learns: "The bot will be a little less strict about this rule.",
   nothingChanges: "Nothing else changes.",

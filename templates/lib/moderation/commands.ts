@@ -10,9 +10,9 @@ import { BREAKER } from "./config.ts";
 import { CARD, DM, REPLY, agoWords, lengthWords, nextStepSentence, quoted, timeoutWords } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
-import { auditReason, deleteMessages, deletesNow, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
+import { auditReason, deleteMessages, deletesNow, orNull, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, timeoutStillOn, unbans, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
@@ -61,7 +61,6 @@ export async function command(event: CommandEvent, ctx: Ctx, core: ModCore): Pro
   const resolved = event.resolved?.users?.[id];
   const target: Person = { id, name: resolved?.name ?? "That member", ...(resolved?.avatar ? { avatar: resolved.avatar } : {}) };
   if (event.name === "history") return void (await ctx.reply(await historyCard(ctx, server, settings, target, 0)));
-  if (resolved?.bot && event.name === "warn") return void (await ctx.reply(privately("Bots don't get strikes.")));
   const reason = typeof event.options.reason === "string" ? event.options.reason.trim() : "";
   let what: StaffAction;
   if (event.name === "timeout") {
@@ -81,6 +80,8 @@ export async function command(event: CommandEvent, ctx: Ctx, core: ModCore): Pro
  */
 export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, actor: Actor, target: Person, what: StaffAction): Promise<Result<{ case: number }>> {
   const guild = server.guild, mention = userMention(target.id), verb = VERBS[what.action];
+  // A strike's step would kick or ban them: /mod warn, a card and the page share this one check.
+  if (what.action === "warn" && (await orNull(core.member(guild, target.id)))?.bot) return refuse("target", REPLY.botStrikes);
   if (what.action !== "unban") {
     const refused = await core.mayActOn(guild, actor.id, target.id, verb);
     if (refused) return refuse("target", refused);
@@ -176,12 +177,17 @@ async function staffCard(ctx: Ctx, core: ModCore, server: Server, settings: ModS
 
 /** Undo a staff action (its card's Undo; undoCase in buttons.ts is the way in): lift the timeout, unban, or take the strike back. */
 export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case, by: Actor): Promise<Result> {
-  // Unbanning takes the presser's own Ban Members, as the card's Ban does.
-  if (c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Unbanning (a ban, or the ban a strike's step made) takes the presser's own Ban Members, as the card's Ban does:
+  // asked first, so nothing is half done.
+  if (unbans(c, await standingBans(ctx, server.guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Lifting a timeout takes Timeout Members, as setting one does.
+  if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   if (!(await handle(ctx, server.guild, [c.case_id], ["right"], "undone", by.id))) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const who = { id: c.user_id, name: c.user_name };
   const reason = auditReason("Undone", by.name, c.case_id);
-  const refused = c.kind === "timeout" ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
+  // Only the case's own timeout is lifted: one changed since (by staff above them, say) is theirs to keep.
+  const lift = c.kind === "timeout" && (await timeoutStillOn(core, server, c));
+  const refused = lift ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
   // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again.
   if (refused && refused.why !== "gone") {
     await handle(ctx, server.guild, [c.case_id], ["undone"], "right", "");
@@ -192,7 +198,8 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   const lifted = await liftStepBan(ctx, core, server, c, by, "undone");
   const timeout = c.kind === "warn" && (await liftOwnTimeout(ctx, core, server, c, by));
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
-  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : "Their timeout is lifted."}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
+  const timedOut = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
+  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timedOut}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
@@ -272,7 +279,7 @@ export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor
   return { ok: true, text: "", left };
 }
 
-/** Add a note to a member's record (History's form): only staff see notes. An empty one is refused without words. */
+/** Add a note to a member's record (History's form): the member isn't told. An empty one is refused without words. */
 export async function addNote(ctx: Ctx, core: ModCore, guild: string, actor: Actor, member: string, note: string): Promise<Result> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;

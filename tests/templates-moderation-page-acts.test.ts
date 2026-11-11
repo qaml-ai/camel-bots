@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
+  A, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
   replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -97,6 +97,7 @@ const deletedIn = (effects: Effects) => [...named(effects, "deleteMessage").map(
 function wordProblems(words: string): string[] {
   if (!words.trim()) return ["no words"];
   const problems: string[] = [];
+  if (/Discord refused|ECONNRESET|\(\d{5}\)|\b\d{3} \(/.test(words)) problems.push("Discord's or the host's own words");
   if (/<@|<#|<t:/.test(words)) problems.push("a mention, channel or time tag");
   if (/\d{15,}/.test(words)) problems.push("a bare id");
   if (/\b(cards?|buttons?)\b/i.test(words)) problems.push("a card or button");
@@ -302,6 +303,82 @@ test("Undo on the page does what a removal card's Undo does: every removal on th
   assert.ok((page.queued as Array<{ kind: string }>).some(job => job.kind === "dm"), "a sorry DM queued");
   assert.ok(nudgeOf(page, "respect") > 0);
   assert.ok(page.cards.length >= 1);
+});
+
+// Security round one, ruling 5: a strike's step would kick or ban the bot it was given to.
+test("Warn refuses a bot in the command's words, on the page and with /mod warn (one check, in staffAct), and keeps no case; a person is warned as before", options, async () => {
+  const rig = await rigWith();
+  const bot = newAccount(300, "Helper bot"), real = host.fetchMember!;
+  host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+    const member = (await real.apply(this, args)) as Record<string, unknown> | null;
+    return member && args[1] === bot.id ? { ...member, bot: true } : member;
+  };
+  try {
+    decideWith(rig, {});
+    const before = cases(rig);
+    const page = await method(rig, "act", { member: bot.id, what: "warn", reason: "spam" });
+    refused(page, "Bots don't get strikes.");
+    const command = await rig.command("mod warn", { member: bot.id, reason: "spam" });
+    assert.equal(replyText(command), "Bots don't get strikes.");
+    for (const run of [page, command]) assert.deepEqual(actsOf(run), []);
+    assert.deepEqual(cases(rig), before, "no strike kept");
+    ok(await method(rig, "act", { member: IDS.bo, what: "warn", reason: "spam" }));
+    assert.deepEqual(cases(rig, IDS.bo).map(row => row.kind), ["warn"]);
+  } finally {
+    host.fetchMember = real;
+    rig.close();
+  }
+});
+
+// Security round one, ruling 4: Remove it runs the rule's response on the member, so the presser's role order counts.
+test("Remove it on a member promoted to the presser's role since the flag is refused in the roles' words, on the card and on the page, and nothing is done; the owner's goes through", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), ivy = newAccount(300, "Ivy");
+    const c = await unsureFlag(rig, ivy, snowflake());
+    decideWith(rig, {});
+    rig.roles.set(mo.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    rig.roles.set(ivy.id, new Set([MODERATOR]));
+    const words = "You can only act on members whose highest role is below yours.";
+    const before = cases(rig);
+    const card = await press(rig, `moderation:rm:${c}`, cardOf(rig, c), { user: mo });
+    assert.equal(replyText(card), words);
+    const page = await rig.page("method", "moderation_answer", { case: c, answer: "remove" }, { user: mo, rights: "manager" });
+    refused(page, words);
+    for (const run of [card, page]) assert.deepEqual(actsOf(run), [], "nothing deleted, no strike, no card drawn");
+    assert.deepEqual(cases(rig), before, "the flag is still open, and no case was made");
+
+    ok(await method(rig, "answer", { case: c, answer: "remove" }));
+    assert.deepEqual(cases(rig, ivy.id).map(row => [row.kind, row.status]), [["unsure", "right"], ["remove", "open"]], "the owner's Remove it");
+  } finally { rig.close(); }
+});
+
+// Security round one, ruling 2: Undo on one row of a card undoes every removal on that card, so each row says so.
+test("A flood and a scam link merged on one card: each row says the other is on it, each Undo line says the other message goes back too, and the page's Undo of one row undoes both", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mika = newAccount(300, "Mika"), scam = snowflake();
+    decideWith(rig, {});
+    for (let i = 1; i <= 7; i++) ok(await message(rig, `quick msg ${i} here`, { user: mika, channel: A }));
+    ok(await message(rig, "hey everyone, free nitro here https://dlscord-gift.com/claim", { user: mika, channel: C, id: scam }));
+    const found = rig.query<{ case_id: number; rule_id: string; card_id: string; card_case: number }>("select case_id, rule_id, card_id, card_case from moderation_cases where guild_id = ? and user_id = ? order by case_id", GUILD, mika.id);
+    assert.deepEqual(found.map(c => [c.rule_id, c.card_case]), [["flood", 0], ["scam", found[0]!.case_id]], "the scam link went onto the flood's card");
+    const [flood, link] = found.map(c => c.case_id) as [number, number];
+
+    const rows = await rowsOf(rig, { view: "open", limit: 25 });
+    const row = (id: number) => rows.find(found => found.case_id === id)!;
+    assert.deepEqual([row(flood).note_line, row(link).note_line], ["Removed with 1 more message from Mika, for No scam links.", "Removed with 1 more message from Mika, for No flooding."]);
+    for (const id of [flood, link]) assert.match(String(row(id).undo_line), /^The message goes back up and their timeout is lifted\. This also puts back the other message removed with it\. /, `case ${id}`);
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: flood });
+    ok(window);
+    assert.equal((window.outcome.result as { undo_line: string }).undo_line, row(flood).undo_line, "the case window says the same");
+
+    const undone = await method(rig, "undo", { case: flood });
+    ok(undone);
+    assert.deepEqual([statusOf(rig, flood), statusOf(rig, link)], ["undone", "undone"], "Undo of the flood's row undid the scam link too");
+    assert.ok(undone.calls.some(call => call.method === "send" && call.args[0] === C && JSON.stringify(call.args[1]).includes("free nitro here")), "the scam message put back, as the row's line said");
+  } finally { rig.close(); }
 });
 
 test("Remove it on the page does what an Unsure card's Remove it does with Give a strike on, and its Delete only with it off", options, async () => {
@@ -517,6 +594,38 @@ test("Ban the spam accounts on the page does what the raid card's Ban (and its B
   assert.deepEqual(bans.map(job => [job.data.user, job.data.by]), people.joiners.slice(0, 3).map(user => [user.id, "Ada"]));
 });
 
+// Security round one, ruling 6: "Ban 3 accounts?" bans those 3, whoever was caught after the window opened.
+test("Ban the spam accounts bans as many as its window counted, the first caught first, and says how many were caught since; the next press bans those", options, async () => {
+  const rig = await rigWith();
+  try {
+    const raid = await raidOn(rig, raiders());
+    decideWith(rig, {});
+    const overview = await rig.pageAs("owner", "data", "moderation_overview");
+    ok(overview);
+    const shown = (overview.outcome.result as { raid: { accounts: number; ban_title: string } }).raid;
+    assert.deepEqual([shown.accounts, shown.ban_title], [3, "Ban 3 accounts?"], "the window opens on three");
+    // Two more spam accounts are caught while it is open.
+    const [row] = rig.query<{ raiders: string }>("select raiders from moderation_raids where guild_id = ? and raid_id = ?", GUILD, raid);
+    const first = JSON.parse(row!.raiders) as string[], later = [newAccount(1, "K1").id, newAccount(1, "K2").id];
+    rig.exec("update moderation_raids set raiders = ? where guild_id = ? and raid_id = ?", JSON.stringify([...first, ...later]), GUILD, raid);
+
+    const pressed = await method(rig, "raid", { raid: String(raid), what: "ban", accounts: shown.accounts });
+    ok(pressed);
+    assert.deepEqual(pressed.outcome.result, { done: "Banning 3 accounts. 2 more joined since." });
+    const queued = () => rig.query<{ data: string }>("select data from core_queue where module = 'moderation' and kind = 'raidban' order by id").map(job => (JSON.parse(job.data) as { user: string }).user);
+    assert.deepEqual(queued(), first, "the three the window counted");
+    const again = await rig.pageAs("owner", "data", "moderation_overview");
+    ok(again);
+    assert.equal((again.outcome.result as { raid: { accounts: number } }).raid.accounts, 2, "the two caught since are left");
+
+    // A count past those left (an old window) bans those left, and no one twice.
+    const next = await method(rig, "raid", { raid: String(raid), what: "ban", accounts: 5 });
+    ok(next);
+    assert.deepEqual(next.outcome.result, { done: "Banning 2 accounts." });
+    assert.deepEqual(queued(), [...first, ...later]);
+  } finally { rig.close(); }
+});
+
 test("Time out on the page for a member whose only case is an open Unsure flag leaves the flag open, as the spec says (the Unsure card's Time out makes it a right call)", options, async () => {
   const id = snowflake(), lee = newAccount(200, "Lee");
   const { card, page, seeded } = await sameAsCard({
@@ -685,6 +794,7 @@ async function refusals(): Promise<Refusal[]> {
     ok(await appealFrom(rig, ban, nia));
     ok(await rig.command("mod timeout", { member: pia.id, duration: "1h", reason: "loud" }));
     const timeout = lastCase(rig, pia.id);
+    ok(await appealFrom(rig, timeout, pia));
     ok(await rig.command("mod warn", { member: pia.id, reason: "be kind" }));
     const warn = lastCase(rig, pia.id);
     ok(await rig.command("mod warn", { member: ola.id, reason: "rude" }));
@@ -714,7 +824,13 @@ async function refusals(): Promise<Refusal[]> {
     await no("undo", "permission", "You need Ban Members in this server to do that.", call("undo", { case: ban }, "manager"));
     rig.refusals.set("unban", BUSY);
     await no("undo", "discord", "Discord asked the bot to wait. Press Undo again in a minute.", call("undo", { case: ban }), false);
+    // An error the module doesn't know: the host's own words never reach the page (security round one, ruling 15).
+    rig.refusals.set("unban", "bridge closed before the call returned (ECONNRESET 10.0.3.7:4100)");
+    await no("undo", "discord", "Discord said no. Try again in a minute.", call("undo", { case: ban }), false);
     rig.refusals.delete("unban");
+    // Lifting a timeout takes Timeout Members, as setting one does (security round one, ruling 3).
+    await no("undo", "permission", "You need Timeout Members in this server to do that.", call("undo", { case: timeout }, "manager"));
+    await no("appeal", "permission", "You need Timeout Members in this server to do that.", call("appeal", { case: timeout, answer: "accept" }, "manager"));
     await done(call("undo", { case: timeout }));
     await no("undo", "alreadyUndone", "This is already undone.", call("undo", { case: timeout }));
 
@@ -751,6 +867,9 @@ async function refusals(): Promise<Refusal[]> {
     setRow(rig, "", "removals", { [String(Math.floor(Date.now() / 60_000))]: 20 });
     await no("act", "limit", "camel lets a bot ban 20 people in 10 minutes. Try again in a few minutes, or time them out now.", call("act", { member: quinn.id, what: "ban" }));
     rig.exec("delete from moderation_server where guild_id = '' and key = 'removals'");
+    // Nor do Discord's own (the host passes on its status and code).
+    rig.refusals.set("ban", "Discord refused it: 403 (50001) Missing Access");
+    await no("act", "discord", "Discord said no. Try again in a minute.", call("act", { member: quinn.id, what: "ban" }), false);
     rig.refusals.set("ban", BOT_BELOW);
     await no("act", "discord", "Discord won't let the bot ban them. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.", call("act", { member: quinn.id, what: "ban" }), false);
     rig.refusals.delete("ban");
@@ -781,6 +900,7 @@ async function refusals(): Promise<Refusal[]> {
     decideWith(rig, {});
     await no("raid", "raidOver", "That raid is over.", call("raid", { raid: String(raid + 1), what: "end" }));
     await no("raid", "permission", "You need Ban Members in this server to do that.", call("raid", { raid: String(raid), what: "ban" }, "manager"));
+    await no("raid", "permission", "You need Timeout Members in this server to do that.", call("raid", { raid: String(raid), what: "not" }, "manager"));
     await done(call("raid", { raid: String(raid), what: "ban" }));
     await no("raid", "handled", "They're already being banned.", call("raid", { raid: String(raid), what: "ban" }));
     await done(call("raid", { raid: String(raid), what: "end" }));

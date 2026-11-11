@@ -10,7 +10,7 @@ import { COLORS, fitText, privately, userMention } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
-import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, type Case, type CardNotes } from "./cases.ts";
+import { alertsChannel, getCase, handle, newCase, refusedWords, ruleNameOf, serverFacts, setCaseNotes, standingBans, timeoutStillOn, unbans, type Case, type CardNotes } from "./cases.ts";
 import { auditReason, removeMember, tell, timeoutMember } from "./act.ts";
 import { undo } from "./buttons.ts";
 import { mayDo } from "./exempt.ts";
@@ -138,12 +138,16 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (!c || !appeal) return refuse("gone", "That appeal is gone.");
   if (appeal.answer) return refuse("handled", CARD.already(c.handled_by ? userMention(c.handled_by) : "someone"));
   const note = formText(words, 500);
-  // Unbanning takes the answerer's own Ban Members, as the card's Ban does.
-  if (accept && c.kind === "ban" && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Unbanning (a ban, or the ban a strike's step made) takes the answerer's own Ban Members, as the card's Ban does:
+  // asked first, so nothing is half done and the appeal isn't used up.
+  if (accept && unbans(c, await standingBans(ctx, guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
+  if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
+  const lift = accept && c.kind === "timeout" && (await timeoutStillOn(core, server, c));
   let done: Awaited<ReturnType<typeof undo>> = null;
   if (accept) {
     const who = { id: c.user_id, name: c.user_name }, reason = auditReason("Appeal accepted", by.name, c.case_id);
-    const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : c.kind === "timeout" ? await timeoutMember(ctx, guild, who, 0, reason) : null;
+    const refused = c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : lift ? await timeoutMember(ctx, guild, who, 0, reason) : null;
     // Discord wouldn't (a member already out is as good): nothing is answered yet, and Accept works again.
     if (refused && refused.why !== "gone") return refuse("discord", refusedWords(refused, "Press Accept again in a minute."));
     if (c.kind !== "ban" && c.kind !== "kick") done = await undo(ctx, core, server, settings, c, by, { learns: !c.by_id, merged: false, to: "accepted" });
@@ -153,7 +157,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
   let told = APPEAL.toldCheck;
-  if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned))) ? APPEAL.toldDm : APPEAL.toldNot;
+  if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift))) ? APPEAL.toldDm : APPEAL.toldNot;
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
   const line = fitText([`${accept ? "Accepted" : "Kept"} by ${userMention(by.id)}. ${told}`, ...(done?.lost ?? [])].join("\n"), 1900);
   if (pressed === undefined) await markAppealCard(ctx, c, accept, line);
@@ -162,10 +166,10 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   return { ok: true, text: line };
 }
 
-/** What the member is told of the answer (moderators unnamed). */
-function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false): string {
-  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
-  const head = accept ? `${APPEAL.accepted(server)} ${what}${unbanned ? ` ${APPEAL.acceptedWhat.ban}` : ""}` : APPEAL.kept(server);
+/** What the member is told of the answer (moderators unnamed). `timeoutStays`: a timeout's appeal whose timeout wasn't lifted (it ended, or changed since). */
+function answerText(c: Case, accept: boolean, note: string, server: string, unbanned = false, timeoutStays = false): string {
+  const what = c.kind === "ban" ? APPEAL.acceptedWhat.ban : c.kind === "kick" ? APPEAL.acceptedWhat.kick : timeoutStays ? "" : c.timed_out_until > Date.now() || c.kind === "timeout" ? APPEAL.acceptedWhat.timeout : APPEAL.acceptedWhat.strike;
+  const head = accept ? [APPEAL.accepted(server), what, unbanned ? APPEAL.acceptedWhat.ban : ""].filter(Boolean).join(" ") : APPEAL.kept(server);
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
 }
 

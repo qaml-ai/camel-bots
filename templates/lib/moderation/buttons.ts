@@ -12,7 +12,7 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, serverFacts, type Case, type CardKind, type CardNotes } from "./cases.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, serverFacts, standingBans, unbans, type Case, type CardKind, type CardNotes } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
@@ -140,6 +140,12 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
   if (kind !== "unsure" && !(kind === "minorsHeld" && only)) return refuse("nothing", "");
   const handled = CARD.handledBy(userMention(actor.id), Date.now());
   const rule = server.rules.find(found => found.id === c.rule_id);
+  // The rule's response (its strike, timeout or step) is the bot's, as the server's rule, but staff pick it: only for a
+  // member below them, as their own Time out is (someone promoted since the flag isn't).
+  if (!only && rule) {
+    const refused = await core.mayActOn(guild, actor.id, c.user_id, "act on");
+    if (refused) return refuse("target", refused);
+  }
   // A right call, then the rule's response or the delete. Claimed first, so a second call finds it handled. If Discord
   // then refuses the delete, the case is open again and the caller is told why: nothing is marked deleted that wasn't.
   if (!(await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) return refuse("handled", already(c));
@@ -178,6 +184,10 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   const kind = kindOf(c);
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
+  // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
+  const reach = alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id);
+  const standing = await standingBans(ctx, guild, reach);
+  if (reach.some(one => unbans(one, standing)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone });
   if (!done) return refuse("handled", already(c));
   await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(actor.id), Date.now(), done, done.learned));
