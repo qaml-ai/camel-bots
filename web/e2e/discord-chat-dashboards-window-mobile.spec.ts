@@ -5,7 +5,7 @@ test("phone: Show me opens the preview over the chat on its Dashboard side, with
   await page.clock.resume();
   await page.goto("/?mock=seeded&fast&mockAnnouncement=dashboards");
   const window = page.getByRole("dialog", { name: "Your bots can have dashboards now" });
-  await expect(window).toBeVisible();
+  await expect(window).toBeVisible({ timeout: 15_000 });
   const turns = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("camel-bots:mock") ?? "{}").chat?.length ?? 0);
   const before = await turns();
   await window.getByRole("button", { name: "Show me", exact: true }).tap();

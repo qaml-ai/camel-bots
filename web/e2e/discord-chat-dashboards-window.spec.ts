@@ -12,7 +12,8 @@ const open = async (page: Page) => {
   await page.clock.install({ time: "2026-11-12T12:00:00Z" });
   await page.clock.resume();
   await page.goto("/?mock=seeded&fast&mockAnnouncement=dashboards");
-  await expect(dialog(page)).toBeVisible();
+  // It opens after the chat settles, a 700 ms wait, its code and the server's claim: slower than 5 s on a busy machine.
+  await expect(dialog(page)).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => told(page)).toEqual(["shown"]);
 };
 
