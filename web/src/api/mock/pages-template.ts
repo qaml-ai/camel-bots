@@ -213,6 +213,22 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
     if (c.timed_out_until > now) member.timedOutUntil = Math.max(member.timedOutUntil, c.timed_out_until);
   }
   for (const id of STALE) Object.assign(byId.get(id)!, { status: "open", handled_by: "" });
+  // Kit 2 gave some members a kick or a ban and cases after it. As the server would have it: whoever's newest case
+  // is a standing kick or ban is out of the server; an earlier ban was lifted (undone by kai), and they joined again
+  // after it, as those kicked earlier did. The raid's accounts have just joined again.
+  const raiders = new Set(kit.raid?.members ?? []);
+  for (const member of book.members.values()) {
+    const own = book.cases.filter(c => c.user_id === member.user_id).sort((a, b) => a.at - b.at || a.case_id - b.case_id);
+    for (const c of own) {
+      if (!c.by_id || (c.kind !== "ban" && c.kind !== "kick") || c.status !== "right") continue;
+      if (c === own.at(-1) && !raiders.has(member.user_id)) {
+        Object.assign(member, { joined_at: null, timedOutUntil: 0 });
+        continue;
+      }
+      if (c.kind === "ban") Object.assign(c, { status: "undone", handled_by: KAI });
+      if (member.joined_at !== null && member.joined_at < c.at) member.joined_at = Math.min(now - MINUTE, c.at + 30 * MINUTE);
+    }
+  }
   // The raid: kit 2's 37 accounts, joined again in the last few minutes.
   if (kit.raid) {
     book.raid = {
