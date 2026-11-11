@@ -3443,5 +3443,6 @@
   "It can read messages in the channels it works in, and messages anywhere in the server that mention it, use its name or reply to it.": "Il peut lire les messages des salons où il fonctionne, et les messages de tout le serveur qui le mentionnent, utilisent son nom ou lui répondent.",
   "It gets messages that mention it, use its name or command word, or reply to it.": "Il reçoit les messages qui le mentionnent, utilisent son nom ou son mot de commande, ou lui répondent.",
   "Each server's data is kept apart.": "Les données de chaque serveur sont gardées à part.",
-  "Some data, like a leaderboard, is shared by all its servers.": "Certaines données, comme un classement, sont partagées par tous ses serveurs."
+  "Some data, like a leaderboard, is shared by all its servers.": "Certaines données, comme un classement, sont partagées par tous ses serveurs.",
+  "Read and send messages in every channel it can see": "Lire et envoyer des messages dans tous les salons qu’il peut voir"
 }

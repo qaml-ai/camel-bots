@@ -77,7 +77,7 @@ it("shows its owner's text as plain text, says who wrote it under the date, and 
 
 it("is the About page's calm card when the link stopped working, with no links to the texts", async () => {
   const { ApiError } = await import("@/api");
-  page.query = { status: "error", isError: true, error: new ApiError("off") };
+  page.query = { status: "error", isError: true, error: new ApiError(404, "link_off", "This link doesn't work anymore.") };
   const html = renderToStaticMarkup(<PublicBotTextPage code="gone" kind="terms" />);
   expect(html).toContain("This link doesn&#x27;t work anymore");
   expect(html).toContain('href="/new?ref=public-link-off"');

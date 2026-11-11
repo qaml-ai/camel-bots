@@ -178,6 +178,8 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
     robloxRanks: t("Change Roblox ranks"), erlcCommands: t("Run ER:LC commands"),
   };
   const asked = bot.asks.map((name) => words[name]).filter((value): value is string => !!value);
+  // Camel's app asks which channels; its own app goes into every channel it can see, as Discord apps do.
+  const readsAndSends = data.ownApp ? t("Read and send messages in every channel it can see") : t("Read and send messages in the channels you pick");
   const about = aboutOf(bot.about);
   const [all, setAll] = useState(false);
   const shown = all || bot.commands.length <= COMMANDS_SHOWN + 1 ? bot.commands : bot.commands.slice(0, COMMANDS_SHOWN);
@@ -256,13 +258,13 @@ function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HT
                     <ChevronDown aria-hidden className="size-4" />
                   </summary>
                   <ul>
-                    <li className="ab-need"><Check aria-hidden className="size-4" />{t("Read and send messages in the channels you pick")}</li>
+                    <li className="ab-need"><Check aria-hidden className="size-4" />{readsAndSends}</li>
                     {asked.map((line) => <li key={line} className="ab-need"><Check aria-hidden className="size-4" />{line}</li>)}
                   </ul>
                 </details>
               ) : (
                 // Nothing beyond reading and sending: one line, nothing to open.
-                <p className="ab-card ab-fold-flat">{t("Read and send messages in the channels you pick")}</p>
+                <p className="ab-card ab-fold-flat">{readsAndSends}</p>
               )}
             </section>
           </div>

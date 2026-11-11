@@ -3443,5 +3443,6 @@
   "It can read messages in the channels it works in, and messages anywhere in the server that mention it, use its name or reply to it.": "動いているチャンネルのメッセージと、サーバー内のどこであれ、ボットをメンションしたり、名前を使ったり、返信したりしたメッセージを読めます。",
   "It gets messages that mention it, use its name or command word, or reply to it.": "ボットをメンションしたり、名前やコマンドの言葉を使ったり、返信したりしたメッセージを受け取ります。",
   "Each server's data is kept apart.": "サーバーごとのデータは別々に保存されます。",
-  "Some data, like a leaderboard, is shared by all its servers.": "ランキングなど一部のデータは、すべてのサーバーで共有されます。"
+  "Some data, like a leaderboard, is shared by all its servers.": "ランキングなど一部のデータは、すべてのサーバーで共有されます。",
+  "Read and send messages in every channel it can see": "見えるすべてのチャンネルでメッセージを読み、送信します"
 }

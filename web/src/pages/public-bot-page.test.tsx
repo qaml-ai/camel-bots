@@ -152,4 +152,7 @@ it("on its own app, says what's true there: its own name on Discord's screen, an
   expect(own).not.toContain("the name camelBot");
   expect(own).not.toContain("/camel remove");
   expect(own).toContain("<p>The person who made mochi can see the messages it reads there.</p>");
+  // No channel to pick: its own app goes into every channel it can see.
+  expect(own).toContain("Read and send messages in every channel it can see");
+  expect(own).not.toContain("the channels you pick");
 });

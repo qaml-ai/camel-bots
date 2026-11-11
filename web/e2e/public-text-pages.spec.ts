@@ -82,6 +82,8 @@ test("On its own app: the Privacy Policy and About page say what's true there", 
   await expect(page.getByText("To take it out, remove it in Server Settings, under Integrations, like any other app.", { exact: false })).toBeVisible();
   await expect(page.getByText("Discord will show the name camelBot")).toHaveCount(0);
   await expect(page.getByText("/camel remove")).toHaveCount(0);
+  await expect(page.getByText("Read and send messages in every channel it can see")).toBeVisible();
+  await expect(page.getByText("the channels you pick", { exact: false })).toHaveCount(0);
   await expect(page.getByText("/roll", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Add to Discord" })).toHaveAttribute("href", "/b/k3j9x0qz2m/add");
   await expect(page.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/b/k3j9x0qz2m/privacy");

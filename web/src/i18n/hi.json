@@ -3443,5 +3443,6 @@
   "It can read messages in the channels it works in, and messages anywhere in the server that mention it, use its name or reply to it.": "यह उन चैनलों के मैसेज पढ़ सकता है जिनमें यह काम करता है, और सर्वर में कहीं भी ऐसे मैसेज जो इसे मेंशन करें, इसका नाम लें या इसे जवाब दें।",
   "It gets messages that mention it, use its name or command word, or reply to it.": "इसे वे मैसेज मिलते हैं जो इसे मेंशन करें, इसका नाम या कमांड शब्द इस्तेमाल करें, या इसे जवाब दें।",
   "Each server's data is kept apart.": "हर सर्वर का डेटा अलग रखा जाता है।",
-  "Some data, like a leaderboard, is shared by all its servers.": "कुछ डेटा, जैसे लीडरबोर्ड, इसके सभी सर्वर में शेयर होता है।"
+  "Some data, like a leaderboard, is shared by all its servers.": "कुछ डेटा, जैसे लीडरबोर्ड, इसके सभी सर्वर में शेयर होता है।",
+  "Read and send messages in every channel it can see": "हर उस चैनल में मैसेज पढ़ना और भेजना जिसे यह देख सकता है"
 }
