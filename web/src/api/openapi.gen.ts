@@ -321,7 +321,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204 */
+        /** What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. 204 */
         post: operations["postApiMeAnnouncement"];
         delete?: never;
         options?: never;
@@ -421,7 +421,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
+        /** The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, template_starts, announcements, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off) */
         get: operations["getApiOpsBy_tool"];
         put?: never;
         post?: never;
@@ -2113,8 +2113,8 @@ export interface components {
                  */
                 bucket: "shown" | "holdout";
             } | null;
-            /** @description The announcements above their chat with camel-builder now (src/shared/announcements.ts), until each ends or they try or dismiss it. creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
-            announcements: ("creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
+            /** @description The announcements in their chat with camel-builder now (src/shared/announcements.ts), until each ends, a bar is tried or dismissed, or a window first shows. dashboards-2026-11: a window shown once, for returning web visitors with a live bot and no page of their own; creator-2026-11: creator accounts, for people with at least three active days, a published bot and no application; invite-2026-10: invite friends, for builders with a live bot; voice-2026-10: voice bots, for builders with a live bot and none that listens in voice yet */
+            announcements: ("dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10")[];
             /** @description Paid AI credits (docs/paid-credits.md), for the account menu; absent while they are off (CREDIT_SKUS unset) */
             credits?: {
                 /** @description Whole credits they hold, packs' and the plan's together; below zero when they owe credits from a refunded purchase they had already spent (their next purchase pays them first); null when it couldn't be read just now (camelRun slow or down) */
@@ -2204,12 +2204,12 @@ export interface components {
         };
         AnnouncementEvent: {
             /**
-             * @description Which announcement (one of the signed-in user's announcements)
+             * @description Which announcement (eligible now, or a shown window still running)
              * @enum {string}
              */
-            announcement: "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
+            announcement: "dashboards-2026-11" | "creator-2026-11" | "invite-2026-10" | "voice-2026-10";
             /**
-             * @description shown: the bar showed; tried: its button (Try it); dismissed: its ×. Try it and × close it for good
+             * @description shown: the bar or window showed; tried: its button; dismissed: it was closed. Windows show once, bars until tried or dismissed
              * @enum {string}
              */
             action: "shown" | "tried" | "dismissed";
@@ -5359,7 +5359,7 @@ export interface operations {
                 category?: string;
                 /** @description bot_insights: review, only bots that need a look */
                 risk?: string;
-                /** @description spend and test_servers: true to include the team's accounts (false by default); spend also lists them */
+                /** @description announcements, template_starts, spend and test_servers: true to include the team's accounts (false by default); spend also lists them */
                 team?: string;
             };
             header?: never;
