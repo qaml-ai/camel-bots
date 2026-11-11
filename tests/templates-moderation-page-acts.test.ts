@@ -299,7 +299,7 @@ test("Undo on the page does what a removal card's Undo does: every removal on th
   const lifted = named(page, "timeout").map(call => call.slice(2, 4));
   assert.ok(lifted.length >= 1 && lifted.every(([user, until]) => user === IDS.bo && until === null), "the bot's timeout lifted");
   assert.equal(named(page, "send").filter(call => call[1] === IDS.general).length, 2, "both messages put back");
-  assert.ok(page.queued.some(job => (job as { kind: string }).kind === "dm"), "a sorry DM queued");
+  assert.ok((page.queued as Array<{ kind: string }>).some(job => job.kind === "dm"), "a sorry DM queued");
   assert.ok(nudgeOf(page, "respect") > 0);
   assert.ok(page.cards.length >= 1);
 });
@@ -442,7 +442,7 @@ test("Remove strike on the page does what History's Remove a strike select does:
   });
   assert.deepEqual(page.cases.map(row => [row.case_id, row.kind, row.cleared]), [[1, "remove", 0], [2, "remove", 1], [3, "unstrike", 0]]);
   assert.equal(page.cases.at(-1)!.reason, "#2");
-  assert.ok(page.queued.some(job => JSON.stringify(job).includes("You have 1 now.")), "told how many are left");
+  assert.ok((page.queued as unknown[]).some(job => JSON.stringify(job).includes("You have 1 now.")), "told how many are left");
   assert.equal(card.otherEdits.length, 1, "History, drawn again: the card's own message");
   assert.deepEqual(page.otherEdits, [], "the page edits no message of the person's");
 });
