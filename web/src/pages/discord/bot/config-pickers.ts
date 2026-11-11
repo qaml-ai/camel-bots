@@ -3,7 +3,8 @@ import type { ConfigChannel, ConfigRole } from "@/api/types";
 
 /** What a settings form holds while someone edits a field: text as typed (numbers, durations, zones), a switch, ids. */
 export type ConfigEdit = string | boolean | string[];
-export type PickerTarget = { id: string; name: string; detail: string | null; color?: number };
+/** A choice in a picker. `avatar`: a person's picture (a page's member field, kit 3). */
+export type PickerTarget = { id: string; name: string; detail: string | null; color?: number; avatar?: string | null };
 
 /** A field's value as the form first shows it for editing: durations as "10m", numbers as text. */
 export function editOf(option: ConfigOption, value: ConfigValue): ConfigEdit {
@@ -22,14 +23,18 @@ export function valueOf(option: ConfigOption, edit: ConfigEdit): ConfigValue {
 
 /** A setting's choices: the channels of the kinds it takes, or the roles; each with what tells it apart (its category, its kind). */
 export function targetsFor(option: ConfigOption, channels: ConfigChannel[] | undefined, roles: ConfigRole[] | undefined): PickerTarget[] | undefined {
-  if (option.type === "channel" || option.type === "channels") {
-    return channels?.filter(channel => !option.channelTypes || option.channelTypes.includes(channel.kind))
-      .map(channel => ({ id: channel.id, name: channel.kind === "category" ? channel.name : `#${channel.name}`, detail: channel.category, kind: channel.kind }))
-      .map(({ kind, ...target }) => ({ ...target, detail: [target.detail, kind === "text" ? null : kind].filter(Boolean).join(" · ") || null }));
-  }
-  if (option.type === "role" || option.type === "roles") return roles?.map(role => ({ id: role.id, name: `@${role.name}`, detail: null, color: role.color }));
+  if (option.type === "channel" || option.type === "channels") return channelTargets(channels, option.channelTypes);
+  if (option.type === "role" || option.type === "roles") return roleTargets(roles);
   return undefined;
 }
+/** A server's channels as a picker offers them: of the given kinds (every kind when none are given), with category and kind. */
+export function channelTargets(channels: ConfigChannel[] | undefined, kinds?: readonly string[]): PickerTarget[] | undefined {
+  return channels?.filter(channel => !kinds || kinds.includes(channel.kind))
+    .map(channel => ({ id: channel.id, name: channel.kind === "category" ? channel.name : `#${channel.name}`, detail: channel.category, kind: channel.kind }))
+    .map(({ kind, ...target }) => ({ ...target, detail: [target.detail, kind === "text" ? null : kind].filter(Boolean).join(" · ") || null }));
+}
+/** A server's roles as a picker offers them, each with its colour. */
+export const roleTargets = (roles: ConfigRole[] | undefined): PickerTarget[] | undefined => roles?.map(role => ({ id: role.id, name: `@${role.name}`, detail: null, color: role.color }));
 
 /** The choices whose name or id has what was typed (case aside), in the server's order. */
 export function searchTargets(targets: PickerTarget[], query: string): PickerTarget[] {
@@ -49,7 +54,13 @@ export function chosenLabel(id: string, targets: PickerTarget[] | undefined): { 
 }
 
 /** A pasted channel or role: its id, or a mention of it (`<#id>`, `<@&id>`); null when it is neither. */
-export function pastedId(text: string): string | null {
-  const id = /^<(?:#|@&)(\d{15,21})>$/.exec(text.trim())?.[1] ?? text.trim();
+export const pastedId = (text: string): string | null => pastedOf(text);
+/**
+ * The same with a `kind` (a page's picker field, kit 3): only that kind's mention, `<#id>` a channel, `<@&id>` a role,
+ * `<@id>` or `<@!id>` a person. With none, a channel's or a role's, as Settings takes them.
+ */
+export function pastedOf(text: string, kind?: "channel" | "role" | "member"): string | null {
+  const mention = kind === "channel" ? /^<#(\d{15,21})>$/ : kind === "role" ? /^<@&(\d{15,21})>$/ : kind === "member" ? /^<@!?(\d{15,21})>$/ : /^<(?:#|@&)(\d{15,21})>$/;
+  const id = mention.exec(text.trim())?.[1] ?? text.trim();
   return SNOWFLAKE.test(id) ? id : null;
 }

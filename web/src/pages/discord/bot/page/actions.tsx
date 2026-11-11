@@ -3,12 +3,16 @@ import { ChevronDown, CircleAlert } from "lucide-react";
 import { AlertDialog as AlertDialogPrimitive, Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import { isPageNode, resolveProps, resolveValue, type PageFormat, type PageNode, type PageResolver } from "@shared/pages";
+import { formatDuration, parseDuration } from "@shared/bot-config";
 import { Dots } from "@/components/discord/dots";
 import { AlertDialog, AlertDialogOverlay, AlertDialogPortal } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { PersonView } from "./cells";
 import { DashSelect } from "./dash-select";
+import { clockLabel, dayFrom, localZone, parseClock, parseDay, splitWall, utcIso, wallFrom } from "./dates";
+import { DateField, DateTimeField, DurationField } from "./field-date";
+import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { isSomething, plain } from "./format";
 import { dataIndexes, errorHeadline, useFetchRow, usePageHost, type CallResult, type DataState, type PageHost } from "./host";
 import { textParts } from "./message";
@@ -50,7 +54,7 @@ function useAction(method: string) {
 export interface Problem { words: string; details?: string }
 export function problemOf(result: CallResult | null, host: Pick<PageHost, "t" | "isOwner">): Problem | null {
   if (!result || result.outcome === "ok") return null;
-  if (result.outcome === "refused") return { words: result.words };
+  if (result.outcome === "refused" || result.outcome === "invalid") return { words: result.words };
   if (result.outcome === "unknown") return { words: host.t("Couldn't tell if that worked. Try again.") };
   const { error } = result;
   return { words: errorHeadline(error, host.t, "do"), ...(host.isOwner && error.message ? { details: `${error.message}${error.runId ? ` · ${host.t("Run {runId}", { runId: error.runId })}` : ""}` } : {}) };
@@ -68,6 +72,7 @@ function toastProblem(problem: Problem | null) {
  */
 export function pressEnded(result: CallResult | null, here: boolean, host: Pick<PageHost, "t" | "isOwner" | "botName">, note: (words: string) => void) {
   if (!result || result.outcome === "ok") return;
+  if (result.outcome === "invalid") { if (here) note(result.words); else toastProblem(problemOf(result, host)); return; }
   if (result.outcome !== "refused") toastProblem(problemOf(result, host));
   else if (here) note(result.words);
   else toast.error(host.t("{bot} says", { bot: host.botName }), { description: result.words });
@@ -288,41 +293,99 @@ function RefusalNote({ words, onClose, children }: { words: string | null; onClo
   </PopoverPrimitive.Root>;
 }
 
+/**
+ * A Field's kind. Kit 3 adds the pickers (`channel`, `role`, `member`), `date`, `datetime` and `duration`; a kind
+ * this tab doesn't know is a text box, and the server still checks what is sent.
+ */
+export type FieldType = "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration";
+const FIELD_TYPES: readonly FieldType[] = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration"];
+/** What a field holds while it is filled in: text as typed, a switch, or (`multiple`) a list of ids or choices. */
+export type FieldValue = string | boolean | string[];
+/** The kit 3 kinds that list a server's channels, roles or people. */
+const PICKS: ReadonlySet<FieldType> = new Set(["channel", "role", "member"]);
+/** The most a `multiple` field may hold, and what it holds with no `max` of its own. */
+export const MOST_PICKS = 25;
+
 export interface FieldSpec {
-  name: string; label: string; type: "text" | "number" | "boolean" | "select"; initial: string | boolean;
+  name: string; label: string; type: FieldType; initial: FieldValue;
   choices: Array<{ label: string; value: unknown }>; min?: number; max?: number; multiline: boolean; required: boolean;
+  /** Kit 3: several picks (a select, channel, role or member field). The value is a list, and `max` is how many. */
+  multiple: boolean;
+  /** Kit 3, a channel field: the kinds of channel it lists. */
+  channelTypes?: string[];
+}
+
+/** How many a `multiple` field may hold. */
+export const pickLimit = (field: FieldSpec) => (field.multiple ? field.max ?? MOST_PICKS : 1);
+/** A kit 3 field (field-pick.tsx, field-date.tsx): it has its own control in both of a page's field renderers. */
+export const isKit3Field = (field: FieldSpec) => field.multiple || PICKS.has(field.type) || field.type === "date" || field.type === "datetime" || field.type === "duration";
+
+/** A field's first value, from its `default` (kit 3: ids, lists, ISO times or epoch ms, ms for a duration). */
+function initialOf(type: FieldType, multiple: boolean, given: unknown, choices: FieldSpec["choices"], max: number | undefined, zone: string): FieldValue {
+  if (type === "boolean") return given === true;
+  if (multiple) {
+    const listed = (Array.isArray(given) ? given : given === undefined || given === null || given === "" ? [] : [given]).filter(one => typeof one === "string" || typeof one === "number").map(String);
+    const known = type === "select" ? listed.filter(one => choices.some(choice => String(choice.value) === one)) : listed;
+    return [...new Set(known)].slice(0, max ?? MOST_PICKS);
+  }
+  if (PICKS.has(type)) return typeof given === "string" ? given : Array.isArray(given) && typeof given[0] === "string" ? given[0] : "";
+  if (type === "date") return dayFrom(given, zone);
+  if (type === "datetime") return wallFrom(given, zone);
+  if (type === "duration") return typeof given === "number" && Number.isFinite(given) && given >= 0 ? formatDuration(given) : typeof given === "string" ? given : "";
+  return given === undefined || given === null ? (type === "select" && choices[0] ? String(choices[0].value) : "") : String(given);
 }
 
 /**
  * A Form's or a Button's fields. A Field whose `when` is nothing is left out here (kit 2): it is not drawn, not
- * checked and not sent, not even its default.
+ * checked and not sent, not even its default. `zone`: the clock a date's default is read on (the person's own).
  */
-export function fieldsOf(node: PageNode, at: PageResolver): FieldSpec[] {
+export function fieldsOf(node: PageNode, at: PageResolver, zone = localZone()): FieldSpec[] {
   const fields: FieldSpec[] = [];
   for (const child of node.c ?? []) {
     if (!isPageNode(child) || child.t !== "Field") continue;
     const p = resolveProps(child, at);
     if (typeof p.name !== "string") continue;
     if (child.p?.when !== undefined && !isSomething(p.when)) continue;
-    const type = p.type === "number" || p.type === "boolean" || p.type === "select" ? p.type : "text";
+    const type = FIELD_TYPES.find(known => known === p.type) ?? "text";
+    // Kit 3: `multiple` on a select or a picker only; elsewhere it means nothing (as an older tab reads it).
+    const multiple = p.multiple === true && (type === "select" || PICKS.has(type));
     const choices = Array.isArray(p.choices) ? p.choices.flatMap((choice: unknown) => choice && typeof choice === "object" && "value" in choice ? [{ label: plain((choice as { label?: unknown }).label ?? (choice as { value: unknown }).value), value: (choice as { value: unknown }).value }] : []) : [];
-    const given = p.default;
-    const initial = type === "boolean" ? given === true : given === undefined || given === null ? (type === "select" && choices[0] ? String(choices[0].value) : "") : String(given);
-    fields.push({ name: p.name, label: plain(p.label ?? p.name), type, initial, choices, min: typeof p.min === "number" ? p.min : undefined, max: typeof p.max === "number" ? p.max : undefined, multiline: p.multiline === true, required: p.required === true });
+    // With `multiple`, `max` is how many may be picked: 1 to 25. Its old meaning stays for text and number.
+    const max = typeof p.max === "number" && Number.isFinite(p.max) ? (multiple ? Math.min(MOST_PICKS, Math.max(1, Math.floor(p.max))) : p.max) : undefined;
+    const channelTypes = type === "channel" && Array.isArray(p.channelTypes) ? p.channelTypes.filter((kind: unknown): kind is string => typeof kind === "string") : undefined;
+    const initial = initialOf(type, multiple, p.default, choices, max, zone);
+    fields.push({ name: p.name, label: plain(p.label ?? p.name), type, initial, choices, min: typeof p.min === "number" ? p.min : undefined, max, multiline: p.multiline === true, required: p.required === true,
+      multiple, ...(channelTypes ? { channelTypes } : {}) });
   }
   return fields;
 }
 
-/** What a Form sends: its `args`, with the fields' values over them. An empty text or number is left out. */
-export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, string | boolean>>, base: unknown): Record<string, unknown> {
+/**
+ * What a Form sends: its `args`, with the fields' values over them. An empty text or number is left out. Kit 3: a
+ * picker sends its id; `multiple` a list with no repeats (a select's in its choices' order), empty or not; a date
+ * "YYYY-MM-DD"; a datetime the moment in UTC as ISO (picked on `zone`'s clock); a duration whole milliseconds. What
+ * isn't whole yet (a datetime with no time) is left out, and `fieldProblem` says so first.
+ */
+export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, base: unknown, zone = localZone()): Record<string, unknown> {
   const out: Record<string, unknown> = { ...(base && typeof base === "object" ? base as Record<string, unknown> : {}) };
   for (const field of fields) {
     const raw = values[field.name] ?? field.initial;
     if (field.type === "boolean") out[field.name] = raw === true;
-    else if (raw === "" || raw === undefined) continue;
+    else if (field.multiple) {
+      const picked = [...new Set(Array.isArray(raw) ? raw : [])];
+      out[field.name] = field.type === "select" ? field.choices.filter(choice => picked.includes(String(choice.value))).map(choice => choice.value) : picked;
+    } else if (raw === "" || raw === undefined || typeof raw !== "string") continue;
     else if (field.type === "number") out[field.name] = Number(raw);
     else if (field.type === "select") out[field.name] = field.choices.find(choice => String(choice.value) === raw)?.value ?? raw;
-    else out[field.name] = raw;
+    else if (field.type === "date") { if (parseDay(raw)) out[field.name] = raw.trim(); }
+    else if (field.type === "datetime") {
+      const { day, time } = splitWall(raw);
+      const picked = parseDay(day), clock = parseClock(time);
+      if (picked && clock) out[field.name] = utcIso(picked, clock, zone);
+    } else if (field.type === "duration") {
+      const ms = parseDuration(raw);
+      if (ms !== null) out[field.name] = ms;
+    } else out[field.name] = raw;
   }
   return out;
 }
@@ -331,8 +394,8 @@ export function formArgs(fields: readonly FieldSpec[], values: Readonly<Record<s
  * What a Button's window sends: its fields' values and its `args` in one object, and `args` wins where a name is in
  * both, so nothing typed can take the place of the row's id.
  */
-export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, string | boolean>>, args: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  return { ...formArgs(fields, values, {}), ...args };
+export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, args: Readonly<Record<string, unknown>>, zone = localZone()): Record<string, unknown> {
+  return { ...formArgs(fields, values, {}, zone), ...args };
 }
 
 /**
@@ -341,11 +404,32 @@ export function windowArgs(fields: readonly FieldSpec[], values: Readonly<Record
  * typed into a number field as a number (it hands us an empty value then). A text field's `max` is its most
  * characters (kit 2).
  */
-export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false): string | undefined {
+export function fieldProblem(field: FieldSpec, raw: FieldValue | undefined, t: (source: string, values?: Record<string, string | number>) => string, unreadable = false, locale = "en"): string | undefined {
   if (field.type === "boolean") return undefined;
+  // Kit 3: a list must have one when it is a must, and no more than its most.
+  if (field.multiple) {
+    const picked = Array.isArray(raw) ? raw : [];
+    if (!picked.length) return field.required ? t("This field is required.") : undefined;
+    return picked.length > pickLimit(field) ? t("Pick {count} or fewer.", { count: pickLimit(field) }) : undefined;
+  }
   const text = typeof raw === "string" ? raw.trim() : "";
+  if (field.type === "datetime") {
+    const { day, time } = splitWall(text);
+    if (!day && !time) return field.required ? t("This field is required.") : undefined;
+    if (!parseDay(day)) return t("Pick a date.");
+    if (time === "?") return t("Enter a time like {time}.", { time: clockLabel({ h: 15, min: 0 }, locale) });
+    return parseClock(time) ? undefined : t("Pick a time.");
+  }
   if (field.type === "number" && (unreadable || (text !== "" && !Number.isFinite(Number(text))))) return t("Enter a number.");
   if (text === "") return field.required ? t("This field is required.") : undefined;
+  if (field.type === "date") return parseDay(text) ? undefined : t("Pick a date.");
+  if (field.type === "duration") {
+    const ms = parseDuration(text);
+    if (ms === null) return t("Type a time like 30s, 10m, 2h or 1d.");
+    if (field.min !== undefined && ms < field.min) return t("Enter {min} or more.", { min: formatDuration(field.min) });
+    if (field.max !== undefined && ms > field.max) return t("Enter {max} or less.", { max: formatDuration(field.max) });
+    return undefined;
+  }
   if (field.type !== "number") {
     if (field.type === "text" && field.max !== undefined && [...String(raw)].length > field.max) return t("Use {count} characters or fewer.", { count: field.max });
     return undefined;
@@ -359,7 +443,29 @@ export function fieldProblem(field: FieldSpec, raw: string | boolean | undefined
 /** Whether a line of pick-one cells fits its field (spec 2.4): measured, and never when it could not be measured. */
 export const cellsFit = (scrollWidth: number, clientWidth: number): boolean => clientWidth > 0 && scrollWidth <= clientWidth;
 /** A select of 2 to 5 choices in a window may be a line of cells; any other is the drop-down. */
-export const mayBeCells = (field: FieldSpec): boolean => field.type === "select" && field.choices.length >= 2 && field.choices.length <= 5;
+export const mayBeCells = (field: FieldSpec): boolean => field.type === "select" && !field.multiple && field.choices.length >= 2 && field.choices.length <= 5;
+
+/**
+ * A kit 3 field's control, the same in a page's Form and in a Button's window: a picker, several choices, a date, a
+ * date and a time, or a length of time. `labelId`: its label's, which a date's field is named by with its value.
+ */
+function Kit3Control({ field, id, labelId, value, busy, problem, describedBy, set, onEnter }: {
+  field: FieldSpec; id: string; labelId: string; value: FieldValue; busy: boolean; problem?: string; describedBy?: string; set: (next: FieldValue) => void; onEnter?: () => void;
+}) {
+  const invalid = Boolean(problem);
+  const spec: PickSpec = { label: field.label, type: field.type as PickSpec["type"], multiple: field.multiple, required: field.required, limit: pickLimit(field), limited: field.multiple && field.max !== undefined, channelTypes: field.channelTypes, choices: field.choices };
+  const list = Array.isArray(value) ? value : typeof value === "string" && value ? [value] : [];
+  const text = typeof value === "string" ? value : "";
+  if (field.type === "select") return <ChoicesField spec={spec} id={id} value={list} busy={busy} invalid={invalid} describedBy={describedBy} onChange={set} />;
+  if (PICKS.has(field.type)) return <PickerField spec={spec} id={id} value={list} busy={busy} invalid={invalid} describedBy={describedBy} onChange={next => set(field.multiple ? next : next[0] ?? "")} />;
+  if (field.type === "date") return <DateField id={id} labelId={labelId} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
+  if (field.type === "datetime") return <DateTimeField id={id} labelId={labelId} label={field.label} value={text} busy={busy} invalid={invalid} describedBy={describedBy} required={field.required} onChange={set} />;
+  return <DurationField id={id} value={text} busy={busy} invalid={invalid} describedBy={describedBy} problemShown={invalid} onChange={set} onEnter={onEnter} />;
+}
+
+/** Where the server's words about a field go (kit 3, 400 `field_invalid`): that field, when the form has it. */
+const invalidField = (result: CallResult | null, fields: readonly FieldSpec[]) =>
+  result?.outcome === "invalid" && result.field && fields.some(field => field.name === result.field) ? result.field : null;
 
 /**
  * A select of 2 to 5 choices in a Button's window: the choices side by side, as wide as their words and growing to
@@ -413,8 +519,8 @@ function Count({ text, max, locale }: { text: string; max: number; locale: strin
  * the fields keep their look and stop taking changes.
  */
 function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
-  fields: readonly FieldSpec[]; base: string; values: Readonly<Record<string, string | boolean>>; problems: Readonly<Record<string, string>>; busy: boolean;
-  set: (name: string, next: string | boolean) => void; onEnter: () => void;
+  fields: readonly FieldSpec[]; base: string; values: Readonly<Record<string, FieldValue>>; problems: Readonly<Record<string, string>>; busy: boolean;
+  set: (name: string, next: FieldValue) => void; onEnter: () => void;
 }) {
   const { locale } = usePageHost();
   return <div className="dash-modal-form">
@@ -430,6 +536,11 @@ function WindowFields({ fields, base, values, problems, busy, set, onEnter }: {
       const text = String(value);
       // The line under a field is there only with something in it: a problem, or the count near the most.
       const counted = field.type === "text" && field.max !== undefined && counts(text, field.max);
+      if (isKit3Field(field)) return <div key={field.name} className={cn("dash-field", field.required && "is-required", `is-${field.type}`)}>
+        <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
+        <Kit3Control field={field} id={id} labelId={labelId} value={value} busy={busy} problem={problem} describedBy={problem ? problemId : undefined} set={next => set(field.name, next)} onEnter={onEnter} />
+        {problem ? <div className="dash-field-under"><p id={problemId} className="dash-error">{problem}</p></div> : null}
+      </div>;
       return <div key={field.name} className={cn("dash-field", field.required && "is-required")}>
         <label className="dash-label" id={labelId} htmlFor={id}>{field.label}</label>
         {field.type === "select"
@@ -492,7 +603,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   // setting, which a window does not change, and what is typed is never written over by a later answer.
   const fieldsIn = fieldNodes.flatMap(dataIndexes).every(index => states.get(index)?.status === "ready" || states.get(index)?.status === "error");
   const [opened, setOpened] = useState<FieldSpec[] | null>(() => (fieldsIn && node ? fieldsOf(node, here) : null));
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries((opened ?? []).map(field => [field.name, field.initial])));
+  const [values, setValues] = useState<Record<string, FieldValue>>(() => Object.fromEntries((opened ?? []).map(field => [field.name, field.initial])));
   if (opened === null && fieldsIn && node) {
     const first = fieldsOf(node, here);
     setOpened(first);
@@ -502,7 +613,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<Problem | null>(null);
   const base = useId();
-  const set = (name: string, next: string | boolean) => {
+  const set = (name: string, next: FieldValue) => {
     setValues(old => ({ ...old, [name]: next }));
     setProblems(old => (old[name] ? Object.fromEntries(Object.entries(old).filter(([key]) => key !== name)) : old));
   };
@@ -511,7 +622,7 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
     const found: Record<string, string> = {};
     for (const field of fields) {
       const input = document.getElementById(`${base}-${field.name}`);
-      const wrong = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput);
+      const wrong = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput, locale);
       if (wrong) found[field.name] = wrong;
     }
     setProblems(found);
@@ -520,7 +631,11 @@ export function useButtonWindow({ node, at, args, label, busy, run, onDone }: {
     setProblem(null);
     void run(windowArgs(fields, values, args)).then(result => {
       if (result?.outcome === "ok") onDone();
-      else if (result) setProblem(problemOf(result, host));
+      else if (invalidField(result, fields) !== null && result?.outcome === "invalid") {
+        // The server's words about one field go under it, as ours do.
+        setProblems({ [result.field!]: result.words });
+        document.getElementById(`${base}-${result.field}`)?.focus();
+      } else if (result) setProblem(problemOf(result, host));
     });
   };
   // The title: its words and values, each value in a box of its own direction, once its data is in. Else the label.
@@ -570,7 +685,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const { t } = host;
   const fields = fieldsOf(node, at);
   const initial = Object.fromEntries(fields.map(field => [field.name, field.initial]));
-  const [values, setValues] = useState<Record<string, string | boolean>>(initial);
+  const [values, setValues] = useState<Record<string, FieldValue>>(initial);
   /** What is wrong with each field, by its name. Filled when the form is sent, cleared for a field as it changes. */
   const [problems, setProblems] = useState<Record<string, string>>({});
   const [refused, setRefused] = useState<string | null>(null);
@@ -586,15 +701,21 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     const result = await action.run(formArgs(fields, values, props.args));
     if (result === null) return false;
     // The values stay if the call fails, so nothing typed is lost.
+    const wrong = invalidField(result, fields);
     if (result.outcome === "ok") setValues(initial);
-    else if (result.outcome === "refused") setRefused(result.words);
+    else if (wrong !== null && result.outcome === "invalid") {
+      // The server's words about one field go under it, as ours do.
+      setProblems({ [wrong]: result.words });
+      document.getElementById(`${base}-${wrong}`)?.focus();
+    } else if (result.outcome === "refused" || result.outcome === "invalid") setRefused(result.words);
     else toastProblem(problemOf(result, host));
     return true;
   };
   // In a row, one short field says what it is inside itself, as a field in a Discord list row does. Its label stays
   // for screen readers. Several fields in a row get small labels over them, and the button drops to their line.
   const lone = place === "row" && fields.length === 1 ? fields[0] : undefined;
-  const alone = lone !== undefined && (lone.type === "number" || (lone.type === "text" && !lone.multiline));
+  // Kit 3: a picker or a date alone says what it is inside itself too ("Pick a role").
+  const alone = lone !== undefined && (lone.type === "number" || (lone.type === "text" && !lone.multiline) || (isKit3Field(lone) && lone.type !== "datetime" && lone.type !== "duration"));
   const labelled = place === "row" && !alone && fields.some(field => field.type !== "boolean");
   // We check the fields ourselves, before the confirm window, and say what is wrong under each one.
   const send = () => {
@@ -602,7 +723,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     const found: Record<string, string> = {};
     for (const field of fields) {
       const input = document.getElementById(`${base}-${field.name}`);
-      const problem = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput);
+      const problem = fieldProblem(field, values[field.name] ?? field.initial, t, input instanceof HTMLInputElement && input.validity.badInput, host.locale);
       if (problem) found[field.name] = problem;
     }
     setProblems(found);
@@ -616,7 +737,7 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       const id = `${base}-${field.name}`;
       const value = values[field.name] ?? field.initial;
       const problem = problems[field.name], problemId = `${base}-problem-${index}`;
-      const set = (next: string | boolean) => {
+      const set = (next: FieldValue) => {
         setValues(old => ({ ...old, [field.name]: next }));
         if (problem) setProblems(old => Object.fromEntries(Object.entries(old).filter(([name]) => name !== field.name)));
       };
@@ -626,6 +747,11 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         <span className="dash-label">{field.label}</span>
         <input id={id} type="checkbox" role="switch" className="dash-switch" checked={value === true} disabled={action.busy} onChange={event => set(event.target.checked)} />
       </label>;
+      if (isKit3Field(field)) return <div key={field.name} className={cn("dash-field", field.required && "is-required", `is-${field.type}`, alone && "is-alone")}>
+        <label className="dash-label" id={`${id}-label`} htmlFor={id}>{field.label}</label>
+        <Kit3Control field={field} id={id} labelId={`${id}-label`} value={value} busy={action.busy} problem={problem} describedBy={problem ? problemId : undefined} set={set} />
+        {problem ? <p id={problemId} className="dash-error">{problem}</p> : null}
+      </div>;
       return <div key={field.name} className={cn("dash-field", field.required && "is-required", alone && "is-alone")}>
         <label className="dash-label" htmlFor={id}>{field.label}</label>
         {field.type === "select"

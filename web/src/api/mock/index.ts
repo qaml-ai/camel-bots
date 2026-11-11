@@ -33,6 +33,7 @@ import { aboutMeFits, aboutMeTooLong, ownAboutMe } from "@shared/made-with";
 import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 import { mockPages } from "./pages";
+import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
 import type { PageScope } from "../pages";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
@@ -64,6 +65,17 @@ const configChannelsOf = (guildId: string): ConfigChannel[] => [
   ...(CHANNELS[guildId] ?? []).map((channel) => ({ ...channel, kind: channel.name === "announcements" ? "announcement" as const : "text" as const })),
   ...(MOCK_OTHER_CHANNELS[guildId] ?? []),
 ];
+/** The test server's channels and roles for the preview's pickers, and its people (kit 3's member field). */
+const previewTargets = () => ({
+  channels: [{ id: "100000000000000001", name: "try", kind: "text" as const, category: null }, { id: "100000000000000002", name: "general", kind: "text" as const, category: null },
+    { id: "100000000000000003", name: "lounge", kind: "voice" as const, category: null }, { id: "100000000000000004", name: "games", kind: "voice" as const, category: null },
+    ...kit3Channels("1000000000000000")],
+  roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }, ...kit3Roles("1000000000000009")],
+  members: KIT3_PEOPLE.map((member) => ({ ...member })),
+});
+// Kit 3's page checks a call's picks against these, as the server does.
+setKit3Lists((scope) => scope.preview ? previewTargets()
+  : { channels: [...configChannelsOf(scope.guild ?? ""), ...kit3Channels((scope.guild ?? "").slice(0, 16))], roles: [...(MOCK_ROLES[scope.guild ?? ""] ?? []), ...kit3Roles((scope.guild ?? "").slice(0, 15) + "9")], members: KIT3_PEOPLE });
 /** `?mockPickers=outside|down` (this page load): the person isn't in the server (403 not_in_server), or Discord can't say (503). */
 const pickersMode = new URLSearchParams(window.location.search).get("mockPickers");
 function pickerAccess(guildId: string, botId: string) {
@@ -971,7 +983,8 @@ export const mockApi: Api = {
   },
   async botPage(id, page, scope) {
     await latency();
-    return mockPages.page(id, page, scope, pageViewer(id, scope));
+    // This build's tab says which kit it draws (real.ts sends `kit=`), so no page gets the old tab's reload line.
+    return mockPages.page(id, page, scope, pageViewer(id, scope), true);
   },
   async botPageData(id, request) {
     await latency();
@@ -1033,21 +1046,22 @@ export const mockApi: Api = {
   async serverBotChannels(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    return configChannelsOf(guildId);
+    return [...configChannelsOf(guildId), ...kit3Channels(guildId.slice(0, 16))];
   },
   async serverBotRoles(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    return clone(MOCK_ROLES[guildId] ?? []);
+    return clone([...(MOCK_ROLES[guildId] ?? []), ...kit3Roles(guildId.slice(0, 15) + "9")]);
   },
   async previewConfigTargets(botId) {
     await latency();
     find(botId);
-    return {
-      channels: [{ id: "100000000000000001", name: "try", kind: "text", category: null }, { id: "100000000000000002", name: "general", kind: "text", category: null },
-        { id: "100000000000000003", name: "lounge", kind: "voice", category: null }, { id: "100000000000000004", name: "games", kind: "voice", category: null }],
-      roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }],
-    };
+    return previewTargets();
+  },
+  async serverBotMembers(guildId, botId, q) {
+    await latency();
+    pickerAccess(guildId, botId);
+    return searchKit3People(q);
   },
   async botSecrets(id) {
     await latency();

@@ -51,11 +51,8 @@ export type PersonSize = "part" | "cell" | "fact" | "head";
  * name. In a table cell the picture is 32px, 12px from the name (the boards' People); as a fact's value it is 24px,
  * 8px from it; in both the small line is left out. As a window's head it is 40px with the name at 20/24. A List row
  * and a message draw their person themselves (message.tsx).
- *
- * `fold`: in a table of people, the line under the name its folded row shows (index.css shows it only there). The
- * words are in a cell of their own as well, so it is not read out twice, and the row's button keeps the name alone.
  */
-export function PersonView({ name, avatar, detail, time, size = "part", fold }: { name: unknown; avatar: unknown; detail?: unknown; time?: unknown; size?: PersonSize; fold?: string }) {
+export function PersonView({ name, avatar, detail, time, size = "part" }: { name: unknown; avatar: unknown; detail?: unknown; time?: unknown; size?: PersonSize }) {
   const shown = text(name) || "—";
   const small = size === "cell" || size === "fact";
   const sub = small ? "" : text(detail);
@@ -67,7 +64,6 @@ export function PersonView({ name, avatar, detail, time, size = "part", fold }: 
         {time !== undefined && !small ? <PersonTime value={time} /> : null}
       </span>
       {sub ? <span className="dash-person-sub">{sub}</span> : null}
-      {fold ? <span className="dash-person-sub dash-fold-sub" aria-hidden="true">{fold}</span> : null}
     </span>
   </span>;
 }

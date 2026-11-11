@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
 import type { PageError } from "@/api/pages";
+import type { ConfigChannel, ConfigRole, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
 
@@ -51,6 +52,11 @@ export type CallResult =
   | { outcome: "ok" }
   /** The bot said no: its words, shown in place to whoever pressed. Nothing changed. */
   | { outcome: "refused"; words: string }
+  /**
+   * Kit 3: the server found a field's value wrong (400 `field_invalid`, docs/design/pages.md kit 3 §1), so the method
+   * never ran. Its words are for the person, on the field it names, or over the buttons when it names none we have.
+   */
+  | { outcome: "invalid"; words: string; field?: string }
   /** It failed (said in our words), or the answer was lost ("unknown": the next press reuses the call id). */
   | { outcome: "failed" | "unknown"; error: PageError };
 
@@ -112,6 +118,28 @@ export interface PageHost {
   reload?: () => void;
   /** Preview: a field the tree reads isn't in its data (a builder warning). */
   reportMissing?: (message: string) => void;
+  /**
+   * Kit 3: a hook, the server's lists for a picker field (a channel, a role, a person), the same on every render of a
+   * component. Live: the routes Settings' pickers use, and the member search. Preview: the test server's. Not there
+   * (an older host, a test): no list, and the field takes a pasted id or mention.
+   */
+  usePickList?: (kind: PickKind, q: string) => PickList;
+}
+
+/** What a picker field lists (kit 3). */
+export type PickKind = "channel" | "role" | "member";
+/**
+ * A picker field's list, as the server gave it: channels, roles or people, or why there are none yet (loading) or at
+ * all (an error: 403 `not_in_server`, Discord down). `search`: the people are a search the server runs, so `members`
+ * holds only who matches `q`, and nothing while nothing is typed.
+ */
+export interface PickList {
+  channels?: ConfigChannel[];
+  roles?: ConfigRole[];
+  members?: ServerMember[];
+  loading: boolean;
+  error: unknown;
+  search?: boolean;
 }
 
 /**

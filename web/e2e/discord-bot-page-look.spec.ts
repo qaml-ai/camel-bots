@@ -103,14 +103,25 @@ test("a table's tag column gives its tag 120px: 152px with the cell's sides", as
   for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
 });
 
-test("folded, a table's tag sits at the right end of its line, as every other value does", async ({ page }) => {
+test("on a phone a table stays a table: it scrolls sideways at its own sizes, its first column pinned and marked", async ({ page }) => {
   await fixture(page, "columns", 390, 844);
-  const row = page.locator("tbody tr").first();
-  await expect(row.locator("td.dash-tag-col .dash-tag")).toBeVisible();
-  const end = await row.evaluate(tr => tr.getBoundingClientRect().right - parseFloat(getComputedStyle(tr).paddingRight));
-  expect((await rect(row.locator("td.dash-tag-col .dash-tag"))).right).toBeCloseTo(end, 0);
-  // At most 160px, as a tag anywhere.
-  expect((await rect(row.locator("td.dash-tag-col .dash-tag"))).width).toBeLessThanOrEqual(160);
+  const wrap = page.locator(".dash-table-wrap").first();
+  const first = page.locator("tbody tr").first().locator("td").first();
+  await expect(page.getByRole("columnheader", { name: "Status" })).toBeVisible();
+  await expect(first).toBeVisible();
+  // Wider than its card, so it scrolls; nothing squeezed: the tag column keeps its 152px, the row its 48px.
+  const sizes = await wrap.evaluate(el => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
+  expect(Math.round((await rect(first)).height)).toBe(48);
+  await expect(wrap).not.toHaveAttribute("data-scrolled");
+  const before = await rect(first);
+  await wrap.evaluate(el => { el.scrollLeft = 160; });
+  await expect(wrap).toHaveAttribute("data-scrolled", "");
+  expect((await rect(first)).left).toBeCloseTo(before.left, 0);
+  expect((await rect(page.locator("td.dash-tag-col").first())).left).toBeLessThan(before.right);
+  await wrap.evaluate(el => { el.scrollLeft = 0; });
+  await expect(wrap).not.toHaveAttribute("data-scrolled");
 });
 
 test("a fact holding a long tag is as wide as the cut tag: no hole after it, and two facts a line on a phone", async ({ page }) => {

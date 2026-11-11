@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PageTree } from "@shared/pages";
 import { api } from "@/api";
 import { keys } from "@/api/queries";
 import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
-import { fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost } from "./host";
+import { fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost, type PickKind, type PickList } from "./host";
 
 /** A fetch the server answered with an error (not a failed request): its error as the page shows it. */
 class PageFailure extends Error {
@@ -106,12 +106,35 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
       const words = refusalOf(failure);
       // The bot's own no changed nothing: there is nothing to fetch again.
       if (words !== null) return { outcome: "refused", words };
+      // A field's value the server would not pass on (kit 3): the method never ran.
+      if (failure.code === "field_invalid" && failure.message.trim()) return { outcome: "invalid", words: failure.message, ...(failure.field ? { field: failure.field } : {}) };
       return { outcome: failure.status === 0 || failure.code === "outcome_unknown" ? "unknown" : "failed", error: failure };
     }
   }, [botId, guild, preview, as, version, client]);
 
+  const usePickList = useCallback((kind: PickKind, q: string) => usePickSource(botId, guild, preview, kind, q), [botId, guild, preview]);
+
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
-  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing }),
-    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing]);
+  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing, usePickList }),
+    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing, usePickList]);
+}
+
+/**
+ * A picker field's list (kit 3), through the routes Settings' pickers use: live, the server's channels and roles (one
+ * fetch each for the whole page, shared with Settings) and the member search for what is typed; in the preview, the
+ * test server's, people included, all in one. Kept 30 seconds; not asked again on its own.
+ */
+function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string): PickList {
+  const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
+  const typed = q.trim().slice(0, 100);
+  const live = !preview && guild !== null;
+  const previewed = useQuery({ queryKey: keys.configTargets(botId, "", "preview"), queryFn: () => api.previewConfigTargets(botId), enabled: preview, ...options });
+  const channels = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "channels"), queryFn: () => api.serverBotChannels(guild!, botId), enabled: live && kind === "channel", ...options });
+  const roles = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "roles"), queryFn: () => api.serverBotRoles(guild!, botId), enabled: live && kind === "role", ...options });
+  const members = useQuery({ queryKey: keys.serverMembers(botId, guild ?? "", typed), queryFn: () => api.serverBotMembers(guild!, botId, typed), enabled: live && kind === "member" && typed !== "", placeholderData: keepPreviousData, ...options });
+  if (preview) return { channels: previewed.data?.channels, roles: previewed.data?.roles, members: previewed.data ? previewed.data.members ?? [] : undefined, loading: previewed.isPending, error: previewed.error };
+  const query = kind === "channel" ? channels : kind === "role" ? roles : members;
+  if (kind === "member") return { members: typed ? members.data : [], loading: typed !== "" && members.isFetching, error: members.error, search: true };
+  return { channels: channels.data, roles: roles.data, loading: query.isPending && query.fetchStatus !== "idle", error: guild === null ? new Error("no server") : query.error };
 }

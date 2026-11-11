@@ -231,22 +231,22 @@ describe("a table of people (decisions critic 1, item 3)", () => {
   ]);
   const people = [{ name: "mika", avatar: null, strikes: 3, next: "1 day timeout", last_at: Date.now(), cases: 7 }];
   const table = (p: PageNode["p"], kids: PageNode[] = [window]) => html({ tree: tree([node("Table", { of: data(0), columns, ...p }), ...kids]), data: { 0: ready(people) } });
-  it("folds into the boards' member row: the person with its line, the first number at the right, the rest for a screen reader", () => {
+  it("stays a table at every width: the person pinned first and its row's button, every other column a cell of its own", () => {
     const out = table({ opens: lit("member") });
-    expect(out).toContain('class="dash-table is-people is-wide is-opens"');
+    expect(out).toContain('class="dash-table is-people is-opens"');
     expect(out).not.toContain("dash-table-fold");
-    // The person's line under the name; the row's button keeps the name alone.
-    expect(out).toContain('<td role="cell" data-label="Member" class="dash-person-cell dash-fold-lead"><button type="button" class="dash-open">');
-    expect(out).toContain('<span class="dash-person-sub dash-fold-sub" aria-hidden="true">Next strike: 1 day timeout</span>');
-    expect(out).toContain('data-label="Strikes" class="tabular-nums dash-count-cell dash-fold-num">3</td>');
-    expect(out).toContain('data-label="Next strike" class="dash-fold-off">1 day timeout</td>');
-    expect(out).toContain('data-label="Cases" class="tabular-nums dash-count-cell dash-fold-off">7</td>');
+    // The person is the pinned first column, its name the row's button.
+    expect(out).toContain('<td role="cell" data-label="Member" class="dash-pin dash-pin-end dash-person-cell"><button type="button" class="dash-open">');
+    expect(out).not.toContain("dash-fold");
+    expect(out).toContain('data-label="Strikes" class="tabular-nums dash-count-cell"><span class="dash-cell-text">3</span></td>');
+    expect(out).toContain('data-label="Next strike"><span class="dash-cell-text">1 day timeout</span></td>');
+    expect(out).toContain('data-label="Cases" class="tabular-nums dash-count-cell"><span class="dash-cell-text">7</span></td>');
+    expect(out).toContain('<th role="columnheader" scope="col" class="dash-pin dash-pin-end">Member</th>');
     expect(out).toContain('<td role="cell" class="dash-table-go" aria-hidden="true">');
   });
-  it("is only a table whose rows open a window and whose first column is a person: any other folds as it did", () => {
-    expect(table({}, [])).toContain('class="dash-table dash-table-fold is-wide"');
+  it("is only a table whose rows open a window and whose first column is a person", () => {
+    expect(table({}, [])).toContain('class="dash-table"');
     expect(table({ opens: lit("member") }, [])).not.toContain("is-people");
-    expect(table({}, [])).not.toContain("dash-fold-sub");
   });
   it("draws a person in a table cell at 32px, and as a fact's value at 24px", () => {
     expect(table({})).toMatch(/class="dash-person is-cell"><span aria-hidden="true" class="dash-pic dash-avatar[^"]*" style="--size:32px/);

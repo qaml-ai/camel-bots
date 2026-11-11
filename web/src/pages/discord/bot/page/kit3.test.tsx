@@ -1,0 +1,302 @@
+import { describe, expect, it } from "vitest";
+import type { PageNode } from "@shared/pages";
+import { pageErrorOf } from "@/api/pages";
+import { ApiError } from "@/api/types";
+import { GIVEAWAYS_TREE, kit3Book, kit3Call, kit3Data, searchKit3People, setKit3Lists, KIT3_PEOPLE } from "@/api/mock/pages-kit3-forms";
+import { pastedId, pastedOf } from "../config-pickers";
+import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, problemOf, windowArgs } from "./actions";
+import {
+  addMonths, clockLabel, dayFrom, monthGrid, nextHalfHour, parseDay, parseTypedClock, splitWall, utcIso, wallFrom, weekStart, zonedParts, zonedToUtc, zoneName,
+} from "./dates";
+import type { PickList } from "./host";
+import { searchPeople } from "./pick";
+import { progressCount, progressOf } from "./progress";
+import { html, lit, ready, treeOf } from "./test-host";
+
+/** Kit 3 (docs/design/pages.md, kit 3 §1 and §2): picker fields, dates, durations, and progress bars. */
+
+const say = (source: string, values: Record<string, string | number> = {}) => source.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key]));
+const field = (p: Record<string, unknown>): PageNode => ({ t: "Field", p: Object.fromEntries(Object.entries(p).map(([k, v]) => [k, lit(v)])) });
+const form = (...fields: PageNode[]): PageNode => ({ t: "Form", p: { action: lit("save") }, c: fields });
+const spec = (p: Record<string, unknown>, zone = "UTC") => fieldsOf(form(field({ name: "f", label: "F", ...p })), {}, zone)[0]!;
+const C1 = "910000000000000001", C2 = "910000000000000002", R1 = "915000000000000001", R2 = "915000000000000002";
+const NY = "America/New_York", TOKYO = "Asia/Tokyo", PARIS = "Europe/Paris";
+
+describe("what a picker field sends", () => {
+  it("sends one id, and with `multiple` a list of ids with no repeats, empty or not", () => {
+    const one = spec({ type: "channel" });
+    expect(one.initial).toBe("");
+    expect(formArgs([one], { f: C1 }, {})).toEqual({ f: C1 });
+    expect(formArgs([one], { f: "" }, { f: "kept" })).toEqual({ f: "kept" });
+    const many = spec({ type: "role", multiple: true });
+    expect(many.initial).toEqual([]);
+    expect(formArgs([many], { f: [R1, R2, R1] }, {})).toEqual({ f: [R1, R2] });
+    expect(formArgs([many], {}, {})).toEqual({ f: [] });
+    expect(formArgs([spec({ type: "member" })], { f: "218340561972840448" }, {})).toEqual({ f: "218340561972840448" });
+  });
+  it("starts from its default: an id, a list, a single id for a list, the first of a list for one", () => {
+    expect(spec({ type: "channel", default: C1 }).initial).toBe(C1);
+    expect(spec({ type: "channel", default: [C2, C1] }).initial).toBe(C2);
+    expect(spec({ type: "role", multiple: true, default: R1 }).initial).toEqual([R1]);
+    expect(spec({ type: "role", multiple: true, default: [R1, R1, R2] }).initial).toEqual([R1, R2]);
+  });
+  it("reads `channelTypes` on a channel only, and `multiple` on a select or a picker only", () => {
+    expect(spec({ type: "channel", channelTypes: ["text", "announcement"] }).channelTypes).toEqual(["text", "announcement"]);
+    expect(spec({ type: "role", channelTypes: ["text"] }).channelTypes).toBeUndefined();
+    expect(spec({ type: "text", multiple: true }).multiple).toBe(false);
+    expect(spec({ type: "member", multiple: true }).multiple).toBe(true);
+  });
+  it("takes `max` with `multiple` as how many, 1 to 25, 25 when none is given; text and numbers keep its old meaning", () => {
+    expect(spec({ type: "role", multiple: true }).max).toBeUndefined();
+    expect(spec({ type: "role", multiple: true, max: 3 }).max).toBe(3);
+    expect(spec({ type: "role", multiple: true, max: 90 }).max).toBe(MOST_PICKS);
+    expect(spec({ type: "role", multiple: true, max: 0 }).max).toBe(1);
+    expect(spec({ type: "text", max: 90 }).max).toBe(90);
+    // A default longer than the most is cut to it.
+    expect(spec({ type: "member", multiple: true, max: 2, default: ["1", "2", "3"] }).initial).toEqual(["1", "2"]);
+  });
+  it("says a must is empty, and a list that holds too many", () => {
+    expect(fieldProblem(spec({ type: "role", multiple: true, required: true }), [], say)).toBe("This field is required.");
+    expect(fieldProblem(spec({ type: "role", multiple: true, max: 2 }), [R1, R2, "3"], say)).toBe("Pick 2 or fewer.");
+    expect(fieldProblem(spec({ type: "role", multiple: true, max: 2 }), [R1, R2], say)).toBeUndefined();
+    expect(fieldProblem(spec({ type: "channel", required: true }), "", say)).toBe("This field is required.");
+    expect(fieldProblem(spec({ type: "channel", required: true }), C1, say)).toBeUndefined();
+  });
+  it("sends a select's picked values themselves, in its choices' order, and keeps only its own choices from a default", () => {
+    const choices = [{ label: "One", value: 1 }, { label: "Two", value: "two" }, { label: "Three", value: true }];
+    const select = spec({ type: "select", multiple: true, choices, default: ["two", "nope", 1] });
+    expect(select.initial).toEqual(["two", "1"]);
+    expect(formArgs([select], { f: ["true", "two", "1"] }, {})).toEqual({ f: [1, "two", true] });
+    // A select of a few that holds several is never a line of cells.
+    expect(fieldsOf(form(field({ name: "f", label: "F", type: "select", multiple: true, choices })), {})[0]!.multiple).toBe(true);
+  });
+  it("takes a pasted mention only of its own kind", () => {
+    expect(pastedOf(`<#${C1}>`, "channel")).toBe(C1);
+    expect(pastedOf(`<@&${R1}>`, "channel")).toBeNull();
+    expect(pastedOf(`<@&${R1}>`, "role")).toBe(R1);
+    expect(pastedOf("<@218340561972840448>", "member")).toBe("218340561972840448");
+    expect(pastedOf("<@!218340561972840448>", "member")).toBe("218340561972840448");
+    expect(pastedOf("218340561972840448", "member")).toBe("218340561972840448");
+    expect(pastedOf("@mika", "member")).toBeNull();
+    // Settings' own stays as it was: a channel's or a role's mention in either.
+    expect(pastedId(`<@&${R1}>`)).toBe(R1);
+  });
+  it("finds people by name, username or id", () => {
+    const people = [{ id: "1", name: "Mika", detail: "mika.rolls" }, { id: "2", name: "Rowan", detail: "rowan_dm" }].map(one => ({ ...one, avatar: null }));
+    expect(searchPeople(people, "ROW").map(one => one.id)).toEqual(["2"]);
+    expect(searchPeople(people, "@mika.r").map(one => one.id)).toEqual(["1"]);
+    expect(searchPeople(people, "1").map(one => one.id)).toEqual(["1"]);
+    expect(searchPeople(people, " ")).toHaveLength(2);
+  });
+});
+
+describe("dates and times on the person's own clock", () => {
+  it("sends a date as YYYY-MM-DD, whatever the clock", () => {
+    const date = spec({ type: "date" }, TOKYO);
+    expect(formArgs([date], { f: "2026-11-12" }, {}, TOKYO)).toEqual({ f: "2026-11-12" });
+    expect(formArgs([date], { f: "2026-02-30" }, {}, TOKYO)).toEqual({});
+    expect(fieldProblem(date, "2026-02-30", say)).toBe("Pick a date.");
+  });
+  it("sends a datetime as the moment in UTC, picked on a fixed zone's clock", () => {
+    const when = spec({ type: "datetime" }, NY);
+    // 3 PM in New York on November 12 is 8 PM in UTC (Eastern Standard Time, 5 hours behind).
+    expect(formArgs([when], { f: "2026-11-12T15:00" }, {}, NY)).toEqual({ f: "2026-11-12T20:00:00.000Z" });
+    expect(windowArgs([when], { f: "2026-07-12T15:00" }, { id: "x" }, NY)).toEqual({ f: "2026-07-12T19:00:00.000Z", id: "x" });
+    expect(formArgs([spec({ type: "datetime" }, TOKYO)], { f: "2026-11-12T15:00" }, {}, TOKYO)).toEqual({ f: "2026-11-12T06:00:00.000Z" });
+    // Not whole yet: left out, and the field says what is missing.
+    expect(formArgs([when], { f: "2026-11-12T" }, {}, NY)).toEqual({});
+    expect(fieldProblem(when, "2026-11-12T", say)).toBe("Pick a time.");
+    expect(fieldProblem(when, "T15:00", say)).toBe("Pick a date.");
+    expect(fieldProblem(when, "2026-11-12T?", say, false, "en")).toBe("Enter a time like 3:00 PM.");
+    expect(fieldProblem(when, "", say)).toBeUndefined();
+    expect(fieldProblem(spec({ type: "datetime", required: true }), "", say)).toBe("This field is required.");
+  });
+  it("starts from a default ISO time or epoch ms on the person's clock", () => {
+    expect(spec({ type: "datetime", default: "2026-11-12T20:00:00.000Z" }, NY).initial).toBe("2026-11-12T15:00");
+    expect(spec({ type: "datetime", default: Date.UTC(2026, 10, 12, 20) }, TOKYO).initial).toBe("2026-11-13T05:00");
+    expect(spec({ type: "date", default: Date.UTC(2026, 10, 12, 20) }, TOKYO).initial).toBe("2026-11-13");
+    expect(spec({ type: "date", default: "2026-11-12" }, TOKYO).initial).toBe("2026-11-12");
+    expect(dayFrom("nope", NY)).toBe("");
+    expect(wallFrom("2026-11-12", NY)).toBe("2026-11-12T");
+    expect(splitWall("2026-11-12T15:00")).toEqual({ day: "2026-11-12", time: "15:00" });
+  });
+  it("lands a time the clocks skip after the gap, and a time they show twice on the first", () => {
+    // New York springs forward at 2 AM on March 8 2026: 2:30 does not happen, and is read as 3:30 EDT.
+    expect(utcIso({ y: 2026, m: 3, d: 8 }, { h: 2, min: 30 }, NY)).toBe("2026-03-08T07:30:00.000Z");
+    // It falls back at 2 AM on November 1 2026: 1:30 happens twice, the first in EDT.
+    expect(utcIso({ y: 2026, m: 11, d: 1 }, { h: 1, min: 30 }, NY)).toBe("2026-11-01T05:30:00.000Z");
+    expect(utcIso({ y: 2026, m: 10, d: 25 }, { h: 2, min: 30 }, PARIS)).toBe("2026-10-25T00:30:00.000Z");
+    expect(zonedParts(zonedToUtc({ y: 2026, m: 6, d: 1 }, { h: 9, min: 15 }, PARIS), PARIS)).toEqual({ day: { y: 2026, m: 6, d: 1 }, clock: { h: 9, min: 15 } });
+  });
+  it("reads a time as people type it", () => {
+    expect(parseTypedClock("3pm", "en")).toEqual({ h: 15, min: 0 });
+    expect(parseTypedClock("3:30 PM", "en")).toEqual({ h: 15, min: 30 });
+    expect(parseTypedClock("12am", "en")).toEqual({ h: 0, min: 0 });
+    expect(parseTypedClock("12 pm", "en")).toEqual({ h: 12, min: 0 });
+    expect(parseTypedClock("15:45", "en")).toEqual({ h: 15, min: 45 });
+    expect(parseTypedClock("1545", "en")).toEqual({ h: 15, min: 45 });
+    expect(parseTypedClock("15h30", "fr")).toEqual({ h: 15, min: 30 });
+    expect(parseTypedClock("15.30", "de")).toEqual({ h: 15, min: 30 });
+    expect(parseTypedClock("午後3時30分", "ja")).toEqual({ h: 15, min: 30 });
+    expect(parseTypedClock("25:00", "en")).toBeNull();
+    expect(parseTypedClock("13pm", "en")).toBeNull();
+    expect(parseTypedClock("soon", "en")).toBeNull();
+    expect(clockLabel({ h: 15, min: 0 }, "en")).toBe("3:00 PM");
+    expect(clockLabel({ h: 15, min: 0 }, "fr")).toBe("15:00");
+  });
+  it("lays a month out in weeks from the language's first day, and names zones in words", () => {
+    // November 2026 starts on a Sunday: the first cell for English, the 26th of October for French (Monday first).
+    expect(weekStart("en")).toBe(0);
+    expect(weekStart("fr")).toBe(1);
+    expect(monthGrid(2026, 11, 0)[0]![0]).toEqual({ y: 2026, m: 11, d: 1 });
+    expect(monthGrid(2026, 11, 1)[0]![0]).toEqual({ y: 2026, m: 10, d: 26 });
+    expect(monthGrid(2026, 11, 1).flat()).toHaveLength(42);
+    expect(addMonths({ y: 2026, m: 1, d: 31 }, 1)).toEqual({ y: 2026, m: 2, d: 28 });
+    expect(addMonths({ y: 2026, m: 1, d: 15 }, -2)).toEqual({ y: 2025, m: 11, d: 15 });
+    expect(parseDay("2026-11-31")).toBeNull();
+    expect(zoneName(NY, "en", Date.UTC(2026, 10, 12))).toMatch(/Eastern/);
+    expect(zoneName(TOKYO, "ja", Date.UTC(2026, 10, 12))).toMatch(/日本/);
+    expect(nextHalfHour(Date.UTC(2026, 10, 12, 20, 10), NY)).toEqual({ h: 15, min: 30 });
+    expect(nextHalfHour(Date.UTC(2026, 10, 12, 20, 30), NY)).toEqual({ h: 16, min: 0 });
+  });
+  it("sends a duration as whole milliseconds, held to its min and max", () => {
+    const length = spec({ type: "duration", min: 60_000, max: 86_400_000 });
+    expect(formArgs([length], { f: "1h 30m" }, {})).toEqual({ f: 5_400_000 });
+    expect(spec({ type: "duration", default: 7_200_000 }).initial).toBe("2h");
+    expect(fieldProblem(length, "soon", say)).toBe("Type a time like 30s, 10m, 2h or 1d.");
+    expect(fieldProblem(length, "30s", say)).toBe("Enter 1m or more.");
+    expect(fieldProblem(length, "2d", say)).toBe("Enter 1d or less.");
+    expect(fieldProblem(length, "10m", say)).toBeUndefined();
+  });
+});
+
+describe("the server's words about a field (400 field_invalid)", () => {
+  it("are read with the field they name, and said in place", () => {
+    const error = pageErrorOf(new ApiError(400, "field_invalid", "That channel isn't in this server. Pick another.", undefined, undefined, "channel"));
+    expect(error).toEqual({ status: 400, code: "field_invalid", message: "That channel isn't in this server. Pick another.", field: "channel" });
+    const host = { t: say, isOwner: true };
+    expect(problemOf({ outcome: "invalid", words: "Pick another.", field: "channel" }, host)).toEqual({ words: "Pick another." });
+  });
+  it("come from the mock's call route for a pick that isn't the server's, and the method never runs", () => {
+    setKit3Lists(() => ({ channels: [{ id: C1, name: "giveaways", kind: "text", category: null }, { id: C2, name: "Lounge", kind: "voice", category: null }], roles: [{ id: R1, name: "Mods", color: 0 }], members: KIT3_PEOPLE }));
+    const book = kit3Book(0);
+    const scope = { guild: "900000000000000002", preview: false };
+    const start = (args: Record<string, unknown>) => { try { kit3Call(book, "giveaway_start", { prize: "Nitro", ends: new Date(Date.now() + 60_000).toISOString(), ...args }, "guildAdmin", scope); return null; } catch (error) { return error as ApiError; } };
+    expect(start({ channel: C2 })).toMatchObject({ status: 400, code: "field_invalid", field: "channel" });
+    expect(start({ channel: C1, roles: ["999999999999999999"] })).toMatchObject({ code: "field_invalid", field: "roles" });
+    expect(start({ channel: C1, ends: "2026-11-12T15:00" })).toMatchObject({ code: "field_invalid", field: "ends" });
+    expect(book.giveaway.prize).toBe("Nitro for a year");
+    expect(start({ channel: C1, roles: [R1] })).toBeNull();
+    expect(book.giveaway.prize).toBe("Nitro");
+    // The member search: names and usernames that start with what was typed first, then those that have it.
+    const found = searchKit3People("ro").map(one => one.name);
+    expect(found[0]).toBe("Rowan");
+    expect(found).toEqual(expect.arrayContaining(["Mika", "Finn"]));
+    expect(searchKit3People("")).toEqual([]);
+  });
+});
+
+describe("progress (kit 3 §2)", () => {
+  it("is the share done, cut to 0 and 1, of 100 when no most is given", () => {
+    expect(progressOf(1240, 2000)).toEqual({ value: 1240, max: 2000, share: 0.62 });
+    expect(progressOf(30, undefined)).toEqual({ value: 30, max: 100, share: 0.3 });
+    expect(progressOf(2500, 2000).share).toBe(1);
+    expect(progressOf(-5, 10).share).toBe(0);
+    expect(progressOf(5, 0).share).toBe(0);
+    expect(progressOf("12", "48").share).toBe(0.25);
+    expect(progressOf("lots", 10)).toEqual({ value: null, max: 10, share: 0 });
+  });
+  it("writes its numbers in the person's language, a percent as the share, a duration as lengths of time", () => {
+    expect(progressCount(progressOf(1240, 2000), undefined, "en")).toBe("1,240 / 2,000");
+    expect(progressCount(progressOf(1240, 2000), undefined, "de")).toBe("1.240 / 2.000");
+    expect(progressCount(progressOf(1240, 2000), "percent", "en")).toBe("62%");
+    expect(progressCount(progressOf(7_500_000, 14_400_000), "duration", "en")).toBe("2h 5m / 4h");
+    expect(progressCount(progressOf(null, 10), undefined, "en")).toBe("—");
+  });
+  it("is a progressbar with its numbers, in a card on the page and bare in a section, the unit after the count", () => {
+    const bar = (p: PageNode["p"]) => ({ t: "Progress" as PageNode["t"], p });
+    const page = html({ tree: treeOf([bar({ label: lit("Entries"), value: { data: 0, path: ["n"] }, max: lit(2000), unit: lit("XP"), hint: lit("Ends Friday") })], [{ name: "d", args: {} }]), data: { 0: ready({ n: 1240 }) } });
+    expect(page).toContain('class="dash-card dash-progress-card"');
+    expect(page).toMatch(/role="progressbar" class="dash-progress-track is-default" aria-valuemin="0" aria-valuemax="2000" aria-valuenow="1240" aria-valuetext="1,240 of 2,000 XP" aria-labelledby="[^"]+"/);
+    expect(page).toContain('style="width:max(8px, 62.00%)"');
+    expect(page).toContain('<span class="dash-progress-count" aria-hidden="true">1,240 / 2,000<span class="dash-progress-unit"> XP</span></span>');
+    expect(page).toContain('<p class="dash-progress-hint">Ends Friday</p>');
+    // Over the most: a full bar, its ARIA number kept inside, the words saying how much. A tone from data.
+    const over = html({ tree: treeOf([{ t: "Section", p: { title: lit("Goals") }, c: [bar({ label: lit("Boosts"), value: lit(30), max: lit(20), tone: lit("success") })] }]) });
+    expect(over).not.toContain("dash-progress-card");
+    expect(over).toMatch(/class="dash-progress-track is-success"[^>]*aria-valuenow="20" aria-valuetext="30 of 20"/);
+    expect(over).toContain("width:max(8px, 100.00%)");
+    // Loading: the label's and count's lines and the bar's shape, in its card.
+    const loading = html({ tree: treeOf([bar({ label: lit("Entries"), value: { data: 0, path: ["n"] } })], [{ name: "d", args: {} }]) });
+    expect(loading).toContain('class="dash-progress is-loading" aria-busy="true"');
+    expect(loading).toContain("dash-skel dash-progress-skel");
+    // Bars that follow each other on the page share one card.
+    const two = html({ tree: treeOf([bar({ label: lit("A"), value: lit(1) }), bar({ label: lit("B"), value: lit(2) })]) });
+    expect(two.match(/dash-progress-card/g)).toHaveLength(1);
+    expect(two.match(/role="progressbar"/g)).toHaveLength(2);
+  });
+  it("is a small bar in a Table's progress column, with its count and unit, and a unit after a number column's value", () => {
+    const columns = lit([{ key: "name", label: "Member" }, { key: "xp", label: "To the next level", progress: "next", unit: "XP" }, { key: "coins", label: "Coins", format: "number", unit: "coins", align: "end" }]);
+    const out = html({ tree: treeOf([{ t: "Table", p: { of: { data: 0, path: [] }, columns } }], [{ name: "d", args: {} }]), data: { 0: ready([{ name: "Mika", xp: 340, next: 500, coins: 12480 }]) } });
+    expect(out).toContain('class="dash-progress-col"');
+    expect(out).toMatch(/role="progressbar" class="dash-progress-track is-small is-default" aria-valuemin="0" aria-valuemax="500" aria-valuenow="340" aria-valuetext="340 of 500 XP" aria-label="To the next level"/);
+    expect(out).toContain('340 / 500<span class="dash-progress-unit"> XP</span>');
+    expect(out).toContain('<span class="dash-cell-text">12,480<span class="dash-progress-unit"> coins</span></span>');
+  });
+});
+
+describe("picker fields on the page", () => {
+  const LISTS: PickList = {
+    channels: [{ id: C1, name: "giveaways", kind: "text", category: "Events" }, { id: C2, name: "Lounge", kind: "voice", category: null }],
+    roles: [{ id: R1, name: "Mods", color: 0x3498db }, { id: R2, name: "VIP", color: 0 }],
+    members: KIT3_PEOPLE.slice(0, 3).map(one => ({ ...one })), loading: false, error: null,
+  };
+  const draw = (fields: PageNode[], pick?: PickList) => html({ tree: treeOf([form(...fields)]), pick: pick ? () => pick : undefined });
+  it("draws a channel and a role as Settings' pickers do, naming what is chosen", () => {
+    const out = draw([field({ name: "c", label: "Post it in", type: "channel", default: C1 }), field({ name: "r", label: "Who can enter", type: "role", multiple: true, default: [R1, R2] })], LISTS);
+    expect(out).toContain('role="combobox" class="dash-input dash-pick dash-focus" aria-haspopup="listbox"');
+    expect(out).toContain('<span class="dash-pick-name">giveaways</span>');
+    expect(out).toMatch(/class="dash-role" style="--role:#3498db"><span class="dash-role-name">Mods<\/span><\/span><span class="dash-pick-more">\+1<\/span>/);
+    expect(out).toContain('<label class="dash-label" id=');
+  });
+  it("says what to pick with nothing chosen, and with no list says the id is all it has", () => {
+    const out = draw([field({ name: "c", label: "Post it in", type: "channel" }), field({ name: "m", label: "Host", type: "member" }), field({ name: "r", label: "Roles", type: "role", multiple: true })]);
+    expect(out).toContain('<span class="dash-pick-none">Pick a channel</span>');
+    expect(out).toContain('<span class="dash-pick-none">Pick a member</span>');
+    expect(out).toContain('<span class="dash-pick-none">Pick roles</span>');
+    // An id with no list to name it shows as it is.
+    expect(draw([field({ name: "c", label: "C", type: "channel", default: C1 })])).toContain(`<span class="dash-pick-gone">${C1}</span>`);
+  });
+  it("draws several people or choices as chips in the box, each with a cross for a pointer", () => {
+    const [a, b] = KIT3_PEOPLE;
+    const out = draw([field({ name: "h", label: "Hosts", type: "member", multiple: true, default: [a!.id, b!.id] }),
+      field({ name: "s", label: "Rules", type: "select", multiple: true, default: ["week"], choices: [{ label: "In the server for a week", value: "week" }, { label: "Verified", value: "email" }] })], { ...LISTS, members: KIT3_PEOPLE.slice(0, 3).map(one => ({ ...one })) });
+    expect(out).toContain('class="dash-input dash-chips"');
+    expect(out.match(/<li class="dash-chip is-person">/g)).toHaveLength(2);
+    expect(out).toContain(`<bdi class="dash-pick-name">${a!.name}</bdi>`);
+    expect(out).toContain(`aria-label="Remove ${a!.name}"`);
+    expect(out).toContain('tabindex="-1" class="dash-chip-x"');
+    expect(out).toContain('<span class="dash-pick-name">In the server for a week</span>');
+    expect(out).toContain('role="combobox" class="dash-chips-open"');
+  });
+  it("draws a date, and a date with a time and the person's time zone under them", () => {
+    const out = draw([field({ name: "d", label: "Next draw", type: "date", default: "2026-11-12" }), field({ name: "w", label: "Ends", type: "datetime" })]);
+    expect(out).toContain('class="dash-input dash-pick dash-day dash-focus" aria-haspopup="dialog"');
+    expect(out).toContain(">Nov 12, 2026<");
+    expect(out).toContain('<span class="dash-pick-none">Pick a date</span>');
+    expect(out).toContain('aria-label="Ends, time"');
+    expect(out).toMatch(/class="dash-when-zone">Shown in your time zone, [^<]+\.<\/p>/);
+  });
+});
+
+describe("the Giveaways mock page (?mockPages=kit3)", () => {
+  it("is in kit 3's shapes and answers its data", () => {
+    const kinds = new Set<string>();
+    const walk = (node: PageNode) => { kinds.add(node.t); for (const kid of node.c ?? []) if (typeof (kid as PageNode).t === "string") walk(kid as PageNode); if (node.row) walk(node.row); };
+    walk(GIVEAWAYS_TREE.root);
+    expect([...kinds]).toEqual(expect.arrayContaining(["Progress", "Field", "Form", "Button", "Table", "List"]));
+    const book = kit3Book(0);
+    expect(kit3Data(book, "giveaway_now")).toMatchObject({ entries: 1240, goal: 2000 });
+    expect((kit3Data(book, "giveaway_levels") as unknown[]).length).toBe(8);
+  });
+});
