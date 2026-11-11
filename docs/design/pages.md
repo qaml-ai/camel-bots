@@ -786,13 +786,15 @@ time zone; `duration` is whole milliseconds.
 
 Channel, role and member pickers list a server's channels, roles and people, so only admins get them. The compiler
 refuses one in a Form or Button whose method has `access: "member"`. The lists come from the routes Settings' pickers
-use, which check manager rights, and a new member search, `GET /api/servers/:guild/bots/:bot/members?q=`; a preview
+use, which check manager rights, and a new member search, `GET /api/servers/:guild/bots/:bot/members?q=` (a name, or an id to name a member already
+picked); a preview
 uses the test server's. Then the server checks what comes back, before the method runs: it finds the method's picker
 fields in the version's trees (one field name has one type across a bot's pages, which `compilePages` enforces), and a
 channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
 picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
 values among its choices, dates well formed. A member sending a picker field gets 403. A bad value is 400
-`field_invalid` with words for the person. An old tab's text box is checked the same way.
+`field_invalid` with words for the person and the field's `name` (`field` in the error), so the words show
+under that field. An old tab's text box is checked the same way.
 
 ### Message
 
