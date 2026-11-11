@@ -741,3 +741,78 @@ A page's tree is made when the bot is saved and kept with that version. Nothing 
 older version's own tree again, which has no `kit` and no `order`, and that is fine. Rolling the web back is safe at
 any time: it is the old tab. Rolling the API back after bots have saved pages with the new parts still serves the
 stored trees, but the older compiler refuses those page files at the next save.
+
+## 10. Kit 3
+
+Status: built (2026-11-11). The third set of page parts: pickers in forms, a progress bar, donut and stacked charts,
+folds, icons, units, grids of cards, a preview of a Discord message, and a compiler that reports every problem at
+once. Section 9's rule for the tree holds unchanged: `v` is 1, every new thing is a new node type or a new optional
+prop holding a value shape that exists, and a page that uses nothing new compiles to the same bytes as before.
+`PAGE_KIT` is 3; the compiler writes `kit: 3` only when a page uses something below, and a page that uses kit 2 parts
+and nothing newer still says `kit: 2`. Fixtures are in `tests/fixtures/pages/kit3/`.
+
+What led here: a builder probe (2026-11-11) wrote dashboards for six typical bots (leveling, tickets, economy,
+giveaways, moderation, a game server) from the Pages guide alone. It faked pickers with "Role ID" text boxes in four of
+them, faked progress bars with Stats in four, had pie, area and stacked charts refused, and needed 8 to 12 compile runs
+per page because the compiler named one problem at a time.
+
+### The new parts
+
+| Part | Props | What it is, and what an old tab does |
+| --- | --- | --- |
+| `Progress` | `value: V`, `max?: V` (100), `label?: V`, `hint?: V`, `tone?: V`, `format?`, `unit?`, `icon?` | Discord's progress bar: a round bar with the label on the left and "1,240 / 2,000 XP" on the right. Old tab: nothing. |
+| `Message` | `of: V` | What the bot will post, drawn as Discord draws it (see "Message"). Old tab: nothing. |
+
+### The new props
+
+| On | Prop | What it does, and what an old tab does |
+| --- | --- | --- |
+| `Field` | `type`: `channel`, `role`, `member`, `date`, `datetime`, `duration` | Pickers (see "Pickers"). Old tab: a text box; the server checks what comes back. |
+| `Field` | `multiple` (bare), `max`, `channelTypes` | Pick several (select, channel, role, member), at most `max` (25); which kinds of channel. Old tab: one value, any kind; the server refuses what doesn't fit. |
+| `Chart` | `kind="donut"`, `stacked` (bare, on bars) | A donut of one `y` over the `x` names; bars stacked from 2 to 4 `y`. Old tab: a line; bars side by side. |
+| `Section` | `fold` (bare, with a `title`) | Closed until clicked; data read only inside it loads when it opens, like a hidden Tab. Rows may be folds (a FAQ). Old tab: an open Section. |
+| `Stat`, `Progress`, titled `Section` | `icon` | One of `PAGE_ICONS` (lucide names in `src/shared/pages/tree.ts`), never a URL. Old tab: no icon. |
+| `Stat`, `Progress`, Table column | `unit` | Words after the value: "2,500 coins". Old tab: the value alone. |
+| Table column | `progress` | Names the field holding the max: the cell is a small bar of `key` over it. Old tab: `key` as text. |
+| `List` | `columns: 2\|3` | Rows drawn as cards in a grid (shops, giveaways). One column in a narrow window. Old tab: one column. |
+| every part `when` takes | `unless: V` | Written `when={!row.x}`: hides the part while the value is true. Old tab: the part always shows. |
+
+### Pickers
+
+What reaches the method: a channel, role or member is its Discord id, and with `multiple` a list of ids; a `select
+multiple` is a list of the choices' values; `date` is `YYYY-MM-DD`; `datetime` is UTC ISO, picked in the viewer's own
+time zone; `duration` is whole milliseconds.
+
+Channel, role and member pickers list a server's channels, roles and people, so only admins get them. The compiler
+refuses one in a Form or Button whose method has `access: "member"`. The lists come from the routes Settings' pickers
+use, which check manager rights, and a new member search, `GET /api/servers/:guild/bots/:bot/members?q=`; a preview
+uses the test server's. Then the server checks what comes back, before the method runs: it finds the method's picker
+fields in the version's trees (one field name has one type across a bot's pages, which `compilePages` enforces), and a
+channel must be in the server as the bot's app sees it (and of a kind `channelTypes` allows), a role one the role
+picker offers, a member someone in the server, a list without repeats and no longer than `max`, a `select multiple`'s
+values among its choices, dates well formed. A member sending a picker field gets 403. A bad value is 400
+`field_invalid` with words for the person. An old tab's text box is checked the same way.
+
+### Message
+
+`<Message of={bot.data("welcome")} />` takes what `ctx.discord.send` takes (`Message` in `src/runtime/bot-sdk.d.ts`):
+words, content with embeds and rows, or a layout. The renderer draws it as the bot posts it: its picture, name, APP
+tag and time; Discord's markdown, parsed by our own code into React text (never HTML); embeds; buttons and selects,
+which do nothing; layouts. Links are link-colored words with no address behind them. Images follow `Image`'s rules,
+and `attachment://` files are grey placeholders. Mentions are Discord's pills, with names the server adds to the data
+answer (`mentions`), never names from the bot's data: users from the same 100-name lookup as `format="user"`, roles
+from the server's roles, channels for admins, and for members only channels the whole server can see ("No Access"
+otherwise).
+
+### Every problem at once
+
+A page reports up to 20 problems in one check, not only the first: a part with a problem is skipped and its
+neighbours are still checked. The names builders guess (Grid, Card, Alert, ProgressBar, Embed, Accordion, pie, area…)
+are answered with what to write instead. Every problem has a `code` and the `part` (and `prop`) it was on, and a
+refused check or save records them as an ops event, without the message, the source or any value. That count is how we
+learn what builders reach for next.
+
+### Tabs from before kits
+
+A tab from before kits (no `kit` in its requests) still gets the server's "Reload this tab" line on a newer page. A
+kit 2 tab draws its own line for a kit 3 tree, so the server no longer adds a second one.
