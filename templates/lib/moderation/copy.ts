@@ -324,7 +324,8 @@ export const PAGE = {
   held: DONE.minorsHeld,
   heldGone: "The bot deleted it after 10 minutes.",
   sameText: (n: number) => `${n} people sent this same message.`,
-  merged: (n: number, name: string, rules: string) => `Removed with ${plural(n, "more message")} from ${name}, for ${rules}.`,
+  /** The other removals on a row's card: only what the row doesn't say (`rules`: theirs, when one broke another rule). */
+  merged: (n: number, rules: string) => `Removed with ${plural(n, "more message")}${rules ? `, for ${rules}` : ""}.`,
   timedOutToo: "The bot timed them out too.",
   deleteLine: (name: string) => `It goes now, not in 10 minutes. ${name} stays timed out.`,
   files: (n: number) => n === 1 ? "It had 1 file." : `It had ${n} files.`,

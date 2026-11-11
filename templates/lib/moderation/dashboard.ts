@@ -428,6 +428,12 @@ async function strikesOf(ctx: Ctx, guild: string, ids: string[], settings: ModSe
   return new Map(rows.map(row => [row.user_id, row.n]));
 }
 
+/** The other removals' rules, when one of them broke another rule than this row's (which the row shows). */
+function mergedRules(server: Server, c: Case, others: readonly Case[]): string {
+  const rules = [...new Set(others.map(one => ruleName(server, one)))];
+  return rules.every(rule => rule === ruleName(server, c)) ? "" : joinList(rules);
+}
+
 async function openRows(cases: Case[], view: View): Promise<Row[]> {
   const { ctx, who, settings, server, now } = view, guild = who.guild.id;
   const ids = JSON.stringify([...new Set(cases.map(c => c.user_id))]);
@@ -463,7 +469,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
     if (n >= 2) row.times_line = PAGE.times(n);
     const others = reach.of(c).filter(one => one.case_id !== c.case_id);
     const note = shown === "safety" ? PAGE.safety : kind === "minorsHeld" ? deleted ? PAGE.heldGone : PAGE.held
-      : others.length ? PAGE.merged(others.length, name, joinList([...new Set(others.map(one => ruleName(server, one)))]))
+      : others.length ? PAGE.merged(others.length, mergedRules(server, c, others))
         : same >= 2 ? PAGE.sameText(same) : shown === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
     if (note) row.note_line = note;
     if (row.can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c));

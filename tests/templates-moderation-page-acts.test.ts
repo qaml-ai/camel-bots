@@ -433,7 +433,7 @@ test("A flood and a scam link merged on one card: each row says the other is on 
 
     const rows = await rowsOf(rig, { view: "open", limit: 25 });
     const row = (id: number) => rows.find(found => found.case_id === id)!;
-    assert.deepEqual([row(flood).note_line, row(link).note_line], ["Removed with 1 more message from Mika, for No scam links.", "Removed with 1 more message from Mika, for No flooding."]);
+    assert.deepEqual([row(flood).note_line, row(link).note_line], ["Removed with 1 more message, for No scam links.", "Removed with 1 more message, for No flooding."]);
     for (const id of [flood, link]) assert.match(String(row(id).undo_line), /^The message goes back up and their timeout is lifted, unless it was changed since\. This also puts back the other message removed with it\. /, `case ${id}`);
     const window = await rig.pageAs("owner", "data", "moderation_case", { case: flood });
     ok(window);
@@ -456,6 +456,8 @@ test("A card of three removals, one put back alone and one whose appeal was kept
     decideWith(rig, {});
     const before = await rowsOf(rig, { view: "open", limit: 25 });
     assert.match(String(before.find(row => row.case_id === first)!.undo_line), /This also puts back the other 2 messages removed with it\./);
+    // Look ruling 6: the same rule, so the line says only what the row doesn't.
+    assert.equal(before.find(row => row.case_id === first)!.note_line, "Removed with 2 more messages.");
     ok(await rig.click("moderation:back", { values: [String(back)] }));
     ok(await appealFrom(rig, kept, BO));
     ok(await method(rig, "appeal", { case: kept, answer: "keep" }));
