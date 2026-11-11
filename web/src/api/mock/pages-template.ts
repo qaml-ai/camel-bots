@@ -1,7 +1,7 @@
 import type { PageViewer } from "@shared/pages";
 import { ApiError } from "../types";
 import { kit2Book } from "./pages-kit2";
-import { APPEAL, CARD, DONE, PAGE, RAID_TEXT, REPLY, agoWords, lengthWords, leftWords, reasonFor, stepWords } from "./pages-template-words";
+import { APPEAL, CARD, DONE, PAGE, RAID_TEXT, REPLY, actsFrom, agoWords, lengthWords, leftWords, reasonFor, stepWords } from "./pages-template-words";
 
 /**
  * The moderation template's own dashboard, on bot_mochi (`?mockPages=template`): the tree of
@@ -58,6 +58,8 @@ export interface ModCase {
   length: string;
   /** The ban case a strike's step made (notes.ban), else 0. */
   ban: number;
+  /** A scam's cleanup: how many of the member's other messages it deleted (notes.swept), whose words are kept with the case's. */
+  swept: number;
   at: number; handled_by: string;
 }
 interface ModMember { user_id: string; name: string; avatar: string; joined_at: number | null; timedOutUntil: number; banUntil: number; noAppeals: boolean; aboveBot: boolean }
@@ -120,14 +122,15 @@ function refuse(words: string): never { throw new ApiError(400, "refused", words
 function blankCase(fields: Partial<ModCase> & Pick<ModCase, "case_id" | "user_id" | "kind" | "at">): ModCase {
   return {
     user_name: "", user_avatar: "", rule_id: "", strikes: 0, cleared: false, by_id: "", by_name: "", reason: "", why: "", channel_id: "", message_id: "",
-    text: "", files: 0, score: 0, status: "right", card: null, deleted: false, card_case: 0, appeal: null, timed_out_until: 0, length: "", ban: 0, handled_by: "",
+    text: "", files: 0, score: 0, status: "right", card: null, deleted: false, card_case: 0, appeal: null, timed_out_until: 0, length: "", ban: 0, swept: 0, handled_by: "",
     ...fields,
   };
 }
 
 /** The open cases Needs a look starts with: each kind of card the bot posts, as minutes ago. */
-const OPEN: ReadonlyArray<{ id: number; member: number; rule: string; card: CardKind; text: string; sure?: number; files?: number; channel: number; onto?: number }> = [
-  { id: 1240, member: 5, rule: "scam", card: "removal", text: "Free skins here, sign in through the link before the offer ends: steamcommunlty.com/gift", channel: 0 },
+const OPEN: ReadonlyArray<{ id: number; member: number; rule: string; card: CardKind; text: string; sure?: number; files?: number; channel: number; onto?: number; swept?: number }> = [
+  // gift4u's scam link: the bot's cleanup deleted their two other messages of the last 10 minutes with it.
+  { id: 1240, member: 5, rule: "scam", card: "removal", text: "Free skins here, sign in through the link before the offer ends: steamcommunlty.com/gift", channel: 0, swept: 2 },
   { id: 1238, member: 2, rule: "minors", card: "urgent", text: "how old are you? add me on snap and don't tell your parents", sure: 0.97, channel: 1 },
   { id: 1237, member: 3, rule: "selfharm", card: "safety", text: "I've had a rough week and could use someone to talk to.", sure: 0.82, channel: 4 },
   { id: 1236, member: 0, rule: "respect", card: "removal", text: "you're so bad at this game, just uninstall already", sure: 0.93, files: 1, channel: 2 },
@@ -164,8 +167,12 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
     });
   }
   const people = kit.members;
+  // The raid's 37 accounts are new to the server: kit 2's records of earlier visits go to members who stayed (never
+  // the first 14, whom the open cases name), so each member's oldest case comes after they joined.
+  const raiders = new Set(kit.raid?.members ?? []), stayed = people.length - raiders.size - 14;
+  const ownerOf = (record: { case_id: number; user_id: string }) => (raiders.has(record.user_id) ? people[14 + record.case_id % stayed]!.user_id : record.user_id);
   for (const record of kit.cases) {
-    const member = book.members.get(record.user_id)!;
+    const userId = ownerOf(record), member = book.members.get(userId)!;
     const staffId = record.actor === "staff" ? (record.by === "by Rowan" ? ROWAN : KAI) : "";
     const ruleId = record.rule ? KIT_RULES[record.rule] ?? "" : "";
     const rule = RULES[ruleId];
@@ -176,7 +183,7 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
     } : null;
     // Kit 2's bot removals were all looked at (kai's right calls); its staff actions still stand.
     const status: Status = record.undoneAt !== null && record.appeal?.state !== "accepted" ? "undone" : appeal?.answer ?? "right";
-    const common = { case_id: record.case_id, user_id: record.user_id, user_name: member.name, user_avatar: member.avatar, at: record.at, appeal, status };
+    const common = { case_id: record.case_id, user_id: userId, user_name: member.name, user_avatar: member.avatar, at: record.at, appeal, status };
     if (record.actor === "bot") {
       const kind = ruleId === "minors" ? "urgent" : "remove";
       const sure = rule?.kind === "ai" ? 0.9 + (record.case_id % 10) / 100 : 0;
@@ -207,29 +214,28 @@ export function templateBook(now = Date.now(), mode: TemplateMode = { empty: fal
       why: rule.kind === "ai" ? unsure ? CARD.whyUnsure(Math.round(sure * 100), ACT_LINE) : CARD.whyAi(Math.round(sure * 100), 2)
         : open.rule === "scam" ? CARD.whyScam("steamcommunlty.com", "Steam") : open.rule === "files" ? "Found free_skins.exe." : open.rule === "flood" ? "They sent 7 messages in 8 seconds." : "Found discord.gg/tradehub.",
       channel_id: channelId(open.channel), message_id: messageId(c.case_id), text: open.text, files: open.files ?? 0, status: "open", card: open.card,
-      timed_out_until: rule.timeoutFor && !unsure ? c.at + rule.timeoutFor : 0, card_case: open.onto ?? 0,
+      timed_out_until: rule.timeoutFor && !unsure ? c.at + rule.timeoutFor : 0, card_case: open.onto ?? 0, swept: open.swept ?? 0,
     }));
     const member = book.members.get(person.user_id)!;
     if (c.timed_out_until > now) member.timedOutUntil = Math.max(member.timedOutUntil, c.timed_out_until);
   }
   for (const id of STALE) Object.assign(byId.get(id)!, { status: "open", handled_by: "" });
-  // Kit 2 gave some members a kick or a ban and cases after it. As the server would have it: whoever's newest case
-  // is a standing kick or ban is out of the server; an earlier ban was lifted (undone by kai), and they joined again
-  // after it, as those kicked earlier did. The raid's accounts have just joined again.
-  const raiders = new Set(kit.raid?.members ?? []);
+  // Kit 2 gave some members a kick or a ban with cases after it. As the server would have it, with every member in the
+  // server joined before their oldest case (Discord's joined_at is the latest join, so nobody here ever left and came
+  // back): whoever's newest case is a kick or a ban is out of the server (still banned, or unbanned and not back), and
+  // an earlier one was an hour's staff timeout, as kit 2's timeouts are. A staff timeout still running is on them.
   for (const member of book.members.values()) {
     const own = book.cases.filter(c => c.user_id === member.user_id).sort((a, b) => a.at - b.at || a.case_id - b.case_id);
     for (const c of own) {
-      if (!c.by_id || (c.kind !== "ban" && c.kind !== "kick") || c.status !== "right") continue;
-      if (c === own.at(-1) && !raiders.has(member.user_id)) {
-        Object.assign(member, { joined_at: null, timedOutUntil: 0 });
-        continue;
-      }
-      if (c.kind === "ban") Object.assign(c, { status: "undone", handled_by: KAI });
-      if (member.joined_at !== null && member.joined_at < c.at) member.joined_at = Math.min(now - MINUTE, c.at + 30 * MINUTE);
+      if (!c.by_id || (c.kind !== "ban" && c.kind !== "kick")) continue;
+      if (c === own.at(-1)) Object.assign(member, { joined_at: null, timedOutUntil: 0 });
+      else Object.assign(c, { kind: "timeout", card: "staff", length: "", timed_out_until: c.at + HOUR });
     }
+    if (member.joined_at === null || !own.length) continue;
+    member.joined_at = Math.min(member.joined_at, own[0]!.at - DAY);
+    for (const c of own) if (c.kind === "timeout" && c.by_id && c.status === "right" && c.timed_out_until > now) member.timedOutUntil = Math.max(member.timedOutUntil, c.timed_out_until);
   }
-  // The raid: kit 2's 37 accounts, joined again in the last few minutes.
+  // The raid: kit 2's 37 accounts, new, joined in the last few minutes.
   if (kit.raid) {
     book.raid = {
       raid_id: 1, started_at: now - 4 * MINUTE, signs: RAID_TEXT.signs.joins(kit.raid.accounts, 2),
@@ -265,17 +271,18 @@ function next(strikes: number): string {
   return step ? PAGE.upper(stepWords(step)) : PAGE.justStrike;
 }
 
+/** What happened, in the board's words: the action alone ("Removed and timed out", "Warned"); the rule is its own part. */
 function caseWords(c: ModCase): { what: string; headline: string; by: string; case_line: string } {
   const who = c.by_name ? PAGE.staffName(bare(c.by_name)) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
-  const rule = ruleName(c);
   let what: string, headline: string;
-  if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [PAGE.removedFor(rule), PAGE.removedByBot];
-  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.unsureAbout(rule) : PAGE.flaggedFor(rule), PAGE.flaggedByBot];
+  // A held Protect minors message, still up: what its card says, up for 10 minutes so staff can report it, then gone.
+  if (c.card === "minorsHeld" && messageUp(c)) [what, headline] = [c.timed_out_until ? PAGE.what.timeout! : PAGE.tag.urgent, c.status === "open" ? PAGE.heldByBot : PAGE.flaggedByBot];
+  else if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [c.timed_out_until ? PAGE.removedTimedOut : PAGE.tag.removed, PAGE.removedByBot];
+  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.tag.unsure : PAGE.tag.checkOn, PAGE.flaggedByBot];
   else {
     what = PAGE.what[c.kind] ?? PAGE.staffAction;
     if (c.kind === "timeout" && c.timed_out_until) what = PAGE.withLength(what, lengthWords(Math.round((c.timed_out_until - c.at) / MINUTE) * MINUTE));
     else if (c.kind === "ban" && c.length) what = PAGE.withLength(what, c.length);
-    else if (c.kind === "note") what = PAGE.noteFrom(who);
     headline = PAGE.withName(PAGE.headline[c.kind] ?? PAGE.staffActionBy, who);
   }
   return { what, headline, by: PAGE.by(who), case_line: PAGE.caseLine(c.case_id) };
@@ -291,6 +298,7 @@ function stands(c: ModCase, who: string): string {
     case "undone": return PAGE.stands.undone(who);
     case "accepted": return PAGE.stands.accepted(name);
     case "kept": return PAGE.stands.kept(name);
+    default: return PAGE.stands.still;
   }
 }
 
@@ -303,11 +311,16 @@ function statusTag(c: ModCase): { tag?: string; tone?: Tone } {
 
 /** The cards whose Undo undoes every removal on them (undoCase's `merged`). */
 const MERGED_UNDO = ["removal", "urgent", "minorsHeld"];
-/** What an Undo of a case reaches: a removal's card and the removals merged onto it; any other case, itself. */
+/** Whether a case is still as its card shows it, so Undo can take it back (cases.ts openOnCard). */
+const openOnCard = (c: ModCase) => c.status === "open" || c.status === "right";
+/**
+ * What an Undo of a case reaches (dashboard.ts undoReach `of`): a removal's card and the removals merged onto it, any
+ * other case itself; of those, only the ones still open on the card.
+ */
 function reachOf(book: ModBook, c: ModCase): ModCase[] {
-  if (!MERGED_UNDO.includes(c.card ?? "")) return [c];
+  if (!MERGED_UNDO.includes(c.card ?? "")) return [c].filter(openOnCard);
   const owner = c.card_case || c.case_id;
-  return book.cases.filter(one => one.case_id === owner || one.card_case === owner).sort((a, b) => a.case_id - b.case_id);
+  return book.cases.filter(one => one.case_id === owner || one.card_case === owner).sort((a, b) => a.case_id - b.case_id).filter(openOnCard);
 }
 /** Whether undoing or accepting a case lifts a ban: a ban's own case, or a strike whose step's ban still stands (cases.ts unbans). */
 const unbans = (book: ModBook, c: ModCase) => c.kind === "ban" || (c.ban > 0 && book.cases.some(one => one.case_id === c.ban && one.status === "right"));
@@ -316,12 +329,17 @@ const lifts = (book: ModBook, c: ModCase) => reachOf(book, c).some(one => unbans
 const staffTimeout = (c: ModCase, now: number) => (c.timed_out_until > now ? PAGE.timeoutUnlessChanged : PAGE.timeoutEnded);
 /** Whether Undo puts a removed message back (buttons.ts putBack). */
 const goesBack = (c: ModCase, now: number) => c.kind === "remove" && c.text !== "" && c.rule_id !== "minors" && c.at >= now - TEXT_MS;
+/** A message with files and no words, inside the 30 days words are kept: it never had words, so it says its files. */
+const onlyFiles = (c: ModCase, now: number) => !c.text && c.files > 0 && c.at >= now - TEXT_MS;
+/** How many of a scam's cleanup Undo and Accept still put back: those whose words are kept (dashboard.ts sweptBack). */
+const sweptBack = (reach: readonly ModCase[], now: number) => reach.reduce((n, one) => n + (one.at >= now - TEXT_MS ? one.swept : 0), 0);
 
 function undoParts(c: ModCase, now: number, lifting: boolean, reach: readonly ModCase[] = [c]): string[] {
   const strikes = reach.reduce((n, one) => n + (one.strikes > 0 && !one.cleared ? one.strikes : 0), 0);
+  // The timeout last: its "unless it was changed since" closes the sentence.
   return [
-    goesBack(c, now) ? PAGE.undo.message : "", strikes ? PAGE.undo.strikes(strikes) : "",
-    reach.some(one => one.timed_out_until > now) ? PAGE.undo.timeout : "", lifting ? PAGE.undo.ban : "",
+    goesBack(c, now) ? PAGE.undo.message : "", strikes ? PAGE.undo.strikes(strikes) : "", lifting ? PAGE.undo.ban : "",
+    reach.some(one => one.timed_out_until > now) ? PAGE.undo.timeout : "",
   ].filter(Boolean);
 }
 
@@ -337,6 +355,8 @@ function undoLine(book: ModBook, c: ModCase, name: string): string {
   // The other removals on its card are undone with it (their messages put back too).
   const others = reach.filter(one => one.case_id !== c.case_id), back = others.filter(one => goesBack(one, book.now)).length;
   if (others.length) lines.push(back ? PAGE.alsoBack(back, others.length) : PAGE.alsoUndone(others.length));
+  const swept = sweptBack(reach, book.now);
+  if (swept) lines.push(PAGE.sweptBack(swept));
   if (book.dm && (c.kind === "remove" || c.kind === "urgent")) lines.push(PAGE.sorry(name));
   const rule = RULES[c.rule_id];
   if (!c.by_id && rule?.kind === "ai" && !NEVER_LEARNS.includes(rule.id)) lines.push(PAGE.learns);
@@ -361,8 +381,9 @@ function acceptLine(book: ModBook, c: ModCase, name: string, gone: boolean): str
   else if (c.kind === "timeout") line = staffTimeout(c, book.now);
   else if (c.kind === "warn") line = [PAGE.strikeOff, c.timed_out_until > book.now ? PAGE.accept.timeoutToo : "", unbans(book, c) ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   else if (!c.by_id) {
-    const parts = undoParts(c, book.now, unbans(book, c));
-    line = parts.length ? PAGE.sentence(joinList(parts)) : PAGE.accept.takenBack;
+    // Accept undoes the case alone, its own scam cleanup with it (appeals.ts answerAppeal).
+    const parts = undoParts(c, book.now, unbans(book, c)), swept = sweptBack([c], book.now);
+    line = [parts.length ? PAGE.sentence(joinList(parts)) : PAGE.accept.takenBack, swept ? PAGE.sweptBack(swept) : ""].filter(Boolean).join(" ");
   }
   return [line, PAGE.keepLine(name, gone)].filter(Boolean).join(" ");
 }
@@ -377,10 +398,21 @@ const mayAccept = (book: ModBook, viewer: PageViewer, c: ModCase, can_answer: bo
   can_answer && (!unbans(book, c) || may(book, viewer, "ban")) && (c.kind !== "timeout" || may(book, viewer, "timeout"));
 /** core.mayActOn and botMayActOn: the viewer's roles are above everyone's here; the bot's are below mika's. */
 const mayActOn = (book: ModBook, member: string) => member !== book.viewer.id;
+/** A take-back's own-case check (staff.ts mayTakeBack): never the viewer's own case. */
+const mine = (book: ModBook, c: { user_id: string }) => c.user_id === book.viewer.id;
 const botMayActOn = (book: ModBook, member: string) => !book.members.get(member)?.aboveBot || book.members.get(member)?.joined_at === null;
 
 function identity(book: ModBook, c: ModCase) {
   return { id: c.case_id, case_id: c.case_id, user_id: c.user_id, name: nameOf(book, c), avatar: avatarOf(c.user_id, c.user_avatar), at: c.at };
+}
+
+/**
+ * Who the raid's Ban takes (dashboard.ts banLine): up to five of its accounts by the names they posted under, the first
+ * caught first, then how many more. Every raider posted here, under their member name.
+ */
+function banLine(book: ModBook, left: readonly string[]): string {
+  const named = left.slice(0, 5).map(id => fitText(bare(cleanText(book.members.get(id)?.name ?? "")).trim(), 32)).filter(Boolean);
+  return fitText(PAGE.raidWho(named, left.length - named.length), 500);
 }
 
 function overview(book: ModBook, viewer: PageViewer) {
@@ -390,13 +422,13 @@ function overview(book: ModBook, viewer: PageViewer) {
   const undone = book.cases.filter(c => c.by_id === "" && c.at >= since && c.status === "undone").length;
   const people = new Set(book.cases.filter(c => counts(c, now)).map(c => c.user_id)).size;
   const raid = book.raid?.state === "on" ? book.raid : null;
-  const accounts = raid ? raid.raiders.length - raid.counts.ban : 0;
+  const left = raid ? raid.raiders.slice(raid.counts.ban) : [], accounts = left.length;
   return {
     open, removed, undone, people, help_line: PAGE.help(`/${book.prefix} mod rules`, `/${book.prefix} settings`),
     ...(raid ? { raid: {
       raid_id: String(raid.raid_id), accounts, started_line: PAGE.raidStarted(agoWords(now - raid.started_at), raid.signs),
       done_line: PAGE.raidDone(RAID_TEXT.done(raid.counts.deleted, raid.counts.timedOut, raid.counts.held, raid.counts.banned, raid.counts.ban)),
-      ban_title: PAGE.banTitle(accounts), can_ban: accounts > 0 && may(book, viewer, "ban"),
+      ban_title: PAGE.banTitle(accounts), ban_line: banLine(book, left), can_ban: accounts > 0 && may(book, viewer, "ban"),
     } } : {}),
   };
 }
@@ -434,6 +466,12 @@ function pageOf(args: Record<string, unknown>, most: number) {
 const search = (args: Record<string, unknown>) => textArg(args.q).trim().slice(0, 100);
 const matches = (c: ModCase, q: string) => !q || String(c.case_id) === q || c.user_id === q || c.user_name.toLowerCase().includes(q.toLowerCase());
 
+/** The other removals' rules, when one of them broke another rule than this row's (which the row shows). */
+function mergedRules(c: ModCase, others: readonly ModCase[]): string {
+  const rules = [...new Set(others.map(ruleName))];
+  return rules.every(rule => rule === ruleName(c)) ? "" : joinList(rules);
+}
+
 function openRows(book: ModBook, cases: ModCase[], viewer: PageViewer) {
   const { now } = book;
   const staff = staffSettled(viewer);
@@ -444,21 +482,21 @@ function openRows(book: ModBook, cases: ModCase[], viewer: PageViewer) {
       ...identity(book, c), username: c.user_id,
       tag: urgent ? PAGE.tag.urgent : kind === "unsure" ? PAGE.tag.unsure : kind === "safety" ? PAGE.tag.checkOn : PAGE.tag.removed,
       tone: urgent ? "danger" : kind === "unsure" || kind === "safety" ? "warning" : "default",
-      ...(c.text ? { text: fitText(cleanText(c.text), 500) } : { gone_line: PAGE.textGone }), rule: ruleName(c),
+      ...(c.text ? { text: fitText(cleanText(c.text), 500) } : { gone_line: onlyFiles(c, now) ? PAGE.files(c.files) : PAGE.textGone }), rule: ruleName(c),
       channel_id: c.channel_id, channel_name: channelName(book, c.channel_id),
       can_right: staff && (kind === "removal" || kind === "urgent"),
-      can_undo: staff && MERGED_UNDO.includes(kind ?? "") && (!lifts(book, c) || may(book, viewer, "ban")),
+      can_undo: staff && !mine(book, c) && MERGED_UNDO.includes(kind ?? "") && (!lifts(book, c) || may(book, viewer, "ban")),
       can_remove: staff && kind === "unsure", can_fine: staff && kind === "unsure",
       can_onit: staff && kind === "safety", can_joke: staff && kind === "safety", can_delete: staff && kind === "minorsHeld" && !c.deleted,
     };
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
     if (c.score > 0) row.ai_line = PAGE.ai(Math.round(c.score * 100));
     const flagged = new Set(book.cases.filter(other => other.user_id === c.user_id && other.at > now - 30 * DAY && other.by_id === "" && ["remove", "unsure", "urgent"].includes(other.kind)).map(other => other.message_id)).size;
-    if (flagged >= 2) row.times_line = PAGE.times(name, flagged);
+    if (flagged >= 2) row.times_line = PAGE.times(flagged);
     const same = c.text ? new Set(book.cases.filter(other => other.status === "open" && other.text === c.text).map(other => other.user_id)).size : 0;
     const others = reachOf(book, c).filter(one => one.case_id !== c.case_id);
     const note = kind === "safety" ? PAGE.safety : kind === "minorsHeld" ? c.deleted ? PAGE.heldGone : PAGE.held
-      : others.length ? PAGE.merged(others.length, name, joinList([...new Set(others.map(ruleName))]))
+      : others.length ? PAGE.merged(others.length, mergedRules(c, others))
         : same >= 2 ? PAGE.sameText(same) : kind === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
     if (note) row.note_line = note;
     if (row.can_undo) row.undo_line = undoLine(book, c, name);
@@ -475,7 +513,7 @@ function appealRows(book: ModBook, cases: ModCase[], viewer: PageViewer) {
     return {
       ...identity(book, c), headline: caseWords(c).headline, case_line: PAGE.caseLine(c.case_id), appeal_at: appeal.at,
       appeal: fitText(cleanText(appeal.what), 500), what: PAGE.short[c.kind] ?? PAGE.tag.removed,
-      ...(!c.by_id ? { rule: ruleName(c) } : {}), can_answer, can_accept: mayAccept(book, viewer, c, can_answer),
+      ...(!c.by_id ? { rule: ruleName(c) } : {}), can_answer, can_accept: !mine(book, c) && mayAccept(book, viewer, c, can_answer),
       ...(can_answer ? { accept_line: acceptLine(book, c, name, appeal.gone), keep_line: PAGE.keepLine(name, appeal.gone) } : {}),
       ...(ticket ? { ticket_id: appeal.ticketChannel!, ticket_name: channelName(book, appeal.ticketChannel!, `ticket ${appeal.ticket}`) } : {}),
     };
@@ -491,14 +529,26 @@ function recordRows(book: ModBook, cases: ModCase[], viewer: PageViewer) {
   const staff = cases.some(c => counts(c, book.now)) && staffSettled(viewer);
   const active = staff ? activeStrikes(book, cases[0]!.user_id) : 0;
   return cases.map(c => {
-    const words = caseWords(c), reason = c.by_id || c.kind === "note" ? reasonOf(c) : ruleName(c), counted = staff && counts(c, book.now);
+    // The bot's rule as its own small part (the board's "Removed and timed out · No scam links"), staff's reason as theirs.
+    const words = caseWords(c), rule = !c.by_id && c.kind !== "note" ? ruleName(c) : "";
+    const reason = c.by_id || c.kind === "note" ? reasonOf(c) : "", counted = staff && !mine(book, c) && counts(c, book.now);
     const step = stepFor(active - c.strikes + 1);
     return {
       id: c.case_id, case_id: c.case_id, at: c.at, what: words.what, by: words.by, case_line: words.case_line, ...statusTag(c),
-      ...(reason ? { reason: fitText(cleanText(reason), 500) } : {}), counts: counted,
+      ...(rule ? { rule: fitText(cleanText(rule), 500) } : {}), ...(reason ? { reason: fitText(cleanText(reason), 500) } : {}), counts: counted,
       ...(counted ? { unstrike_line: PAGE.unstrike(step ? stepWords(step) : "") } : {}),
     };
   });
+}
+
+/**
+ * History's rows. An Unsure flag still open says whether Remove it gives a strike (`gives_strike`, as its Needs a look
+ * row does): its case window's Give a strike switch reads it from the row, as a window's Field must.
+ */
+function historyRows(book: ModBook, cases: ModCase[]) {
+  const unsure = (c: ModCase) => c.card === "unsure" && c.status === "open";
+  return cases.map(c => ({ ...identity(book, c), ...caseWords(c), ...statusTag(c),
+    ...(unsure(c) ? { gives_strike: removeLine(c, nameOf(book, c), activeStrikes(book, c.user_id)).gives_strike } : {}) }));
 }
 
 function cases(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) {
@@ -529,7 +579,7 @@ function cases(book: ModBook, args: Record<string, unknown>, viewer: PageViewer)
   const total = found.length, shown = found.slice(offset, offset + limit);
   if (!shown.length) return { rows: [], total };
   const rows = view === "open" ? openRows(book, shown, viewer) : view === "appeals" ? appealRows(book, shown, viewer)
-    : view === "member" ? recordRows(book, shown, viewer) : shown.map(c => ({ ...identity(book, c), ...caseWords(c), ...statusTag(c) }));
+    : view === "member" ? recordRows(book, shown, viewer) : historyRows(book, shown);
   return { rows, total };
 }
 
@@ -567,10 +617,10 @@ function person(book: ModBook, args: Record<string, unknown>, viewer: PageViewer
     told_line: book.dm ? PAGE.toldOn : PAGE.toldOff(`/${book.prefix} settings`),
     ...(now_line ? { now_line } : {}),
     can_warn: may(book, viewer, "timeout") && mayActOn(book, id),
-    can_timeout: Boolean(found) && may(book, viewer, "timeout") && mayActOn(book, id),
+    can_timeout: Boolean(found) && may(book, viewer, "timeout") && mayActOn(book, id) && botMayActOn(book, id),
     can_kick: Boolean(found) && may(book, viewer, "kick") && mayActOn(book, id) && botMayActOn(book, id),
     can_ban: may(book, viewer, "ban") && mayActOn(book, id) && botMayActOn(book, id),
-    can_allow: staffSettled(viewer) && Boolean(member?.noAppeals),
+    can_allow: id !== book.viewer.id && staffSettled(viewer) && Boolean(member?.noAppeals),
   };
 }
 
@@ -583,19 +633,30 @@ function caseDetail(book: ModBook, args: Record<string, unknown>, viewer: PageVi
   const name = nameOf(book, c), handled = handledName(book, c), staff = staffSettled(viewer);
   const removal = kind === "removal" || kind === "urgent";
   const undoable = ((removal || kind === "minorsHeld") && c.status === "open") || (kind === "staff" && c.status === "right");
-  const can_undo = undoable && staff && (!lifts(book, c) || may(book, viewer, "ban")) && (kind !== "staff" || c.kind !== "timeout" || may(book, viewer, "timeout"));
-  const can_answer = Boolean(appeal && !appeal.answer && !inTicket(appeal)) && staff;
+  // Never on one's own case, nor beside Accept while an appeal the page can answer waits: Accept is the undo there, and
+  // tells them (one in a ticket keeps Undo).
+  const waits = Boolean(appeal && !appeal.answer && !inTicket(appeal));
+  const can_undo = undoable && !mine(book, c) && !waits && staff && (!lifts(book, c) || may(book, viewer, "ban")) && (kind !== "staff" || c.kind !== "timeout" || may(book, viewer, "timeout"));
+  const can_answer = waits && staff;
   const has_message = !c.by_id && LOOKED.includes(c.kind);
   const row: Record<string, string | boolean> = {
     has_message, can_right: removal && c.status === "open" && staff, can_undo, can_answer,
-    can_accept: mayAccept(book, viewer, c, can_answer),
+    can_accept: !mine(book, c) && mayAccept(book, viewer, c, can_answer),
     can_stop: Boolean(appeal) && staff && !book.members.get(c.user_id)?.noAppeals, stands_line: stands(c, handled),
   };
-  if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : { gone_line: PAGE.textGone });
+  // A flag still open has the buttons its Needs a look row has, with their lines (openRows).
+  const flag = c.status === "open" && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && staff;
+  Object.assign(row, { can_remove: flag && kind === "unsure", can_fine: flag && kind === "unsure", can_onit: flag && kind === "safety", can_joke: flag && kind === "safety",
+    can_delete: flag && kind === "minorsHeld" && !c.deleted });
+  if (row.can_remove) Object.assign(row, removeLine(c, name, activeStrikes(book, c.user_id)));
+  if (row.can_delete) row.delete_line = PAGE.deleteLine(name);
+  // A message that had only files says so in its files line alone.
+  if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : onlyFiles(c, book.now) ? {} : { gone_line: PAGE.textGone });
   if (c.files) row.files_line = PAGE.files(c.files);
   if (!c.by_id) {
     row.rule = ruleName(c);
-    const why = [plain(c.reason), plain(c.why)].filter(Boolean).join(" ");
+    // An Unsure card kept from before version 20 says "It acts from 90%.": the page says it as cards do now.
+    const why = [plain(c.reason), plain(c.why).replace(/\bIt acts from (\d+)%\./, (_, line: string) => actsFrom(Number(line)))].filter(Boolean).join(" ");
     if (why) row.why_line = why;
   }
   if ((c.by_id || c.kind === "note") && c.reason) row.reason = reasonOf(c);
@@ -606,9 +667,12 @@ function caseDetail(book: ModBook, args: Record<string, unknown>, viewer: PageVi
   }
   if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent", c.user_id);
   if (appeal) {
-    row.appeal_what = appeal.what;
-    if (appeal.why) row.appeal_why = appeal.why;
-    if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, appeal.note ?? "");
+    // The member's words and staff's note, without control characters, as every row's text.
+    row.appeal_what = cleanText(appeal.what);
+    if (cleanText(appeal.why)) row.appeal_why = cleanText(appeal.why);
+    if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, cleanText(appeal.note ?? ""));
+    // In a ticket, as its Appeals row says: answered there.
+    else if (inTicket(appeal)) Object.assign(row, { ticket_id: appeal.ticketChannel!, ticket_name: channelName(book, appeal.ticketChannel!, `ticket ${appeal.ticket}`) });
     if (can_answer) Object.assign(row, { accept_line: acceptLine(book, c, name, appeal.gone), keep_line: PAGE.keepLine(name, appeal.gone) });
   }
   if (can_undo) row.undo_line = undoLine(book, c, name);
@@ -694,6 +758,8 @@ function undo(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) 
     // Unbanning takes Ban Members and lifting a timeout Timeout Members, asked before anything changes (undoStaff).
     if (unbans(book, c) && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
     if (c.kind === "timeout" && !may(book, viewer, "timeout")) refuse(PAGE.refusal.permission("Timeout Members"));
+    // Then who it is about: never their own case (staff.ts mayTakeBack; the viewer is above everyone else here).
+    if (mine(book, c)) refuse(REPLY.ownCase);
     const lift = c.kind === "timeout" && liftTimeout(book, c);
     const timedOut = lift ? "Their timeout is lifted." : c.timed_out_until > book.now ? REPLY.timeoutChanged : REPLY.timeoutOver;
     Object.assign(c, { status: "undone", handled_by: book.viewer.id });
@@ -704,8 +770,9 @@ function undo(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) 
   }
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") refuse(PAGE.refusal.cannotUndo);
   if (lifts(book, c) && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
+  if (mine(book, c)) refuse(REPLY.ownCase);
+  // Only the cases still open on the card: one put back alone, or whose appeal was answered, stays as it is.
   for (const one of reachOf(book, c)) {
-    if (one.status !== "open" && one.status !== "right") continue;
     Object.assign(one, { status: "undone", handled_by: book.viewer.id });
     liftTimeout(book, one);
   }
@@ -717,6 +784,7 @@ function unstrike(book: ModBook, args: Record<string, unknown>) {
   const id = caseArg(args.case), c = book.cases.find(one => one.case_id === id);
   if (!c || c.strikes <= 0) refuse(PAGE.strikeGone);
   if (!counts(c, book.now)) refuse(PAGE.strikeDone);
+  if (mine(book, c)) refuse(REPLY.ownCase);
   c.cleared = true;
   addCase(book, { user_id: c.user_id, user_name: c.user_name, kind: "unstrike", by_id: book.viewer.id, by_name: book.viewer.name, reason: `#${c.case_id}` });
   return done(PAGE.done);
@@ -746,7 +814,9 @@ function act(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) {
   if (action === "warn") {
     const c = addCase(book, { ...fields, kind: "warn", strikes: 1, card: "staff" });
     const step = stepFor(activeStrikes(book, id));
-    if (step?.kind === "timeout" && here) {
+    // Discord won't time out a member above the bot: the strike stands, and the page says only "Done." (resultWords
+    // finds no "Discord refused to" in REPLY.botRefused's words).
+    if (step?.kind === "timeout" && here && !here.aboveBot) {
       c.timed_out_until = book.now + step.ms;
       here.timedOutUntil = Math.max(here.timedOutUntil, c.timed_out_until);
     }
@@ -778,6 +848,7 @@ function appeal(book: ModBook, args: Record<string, unknown>, viewer: PageViewer
   // Unbanning takes Ban Members and lifting a timeout Timeout Members, asked first (answerAppeal).
   if (what === "accept" && unbans(book, c) && !may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
   if (what === "accept" && c.kind === "timeout" && !may(book, viewer, "timeout")) refuse(PAGE.refusal.permission("Timeout Members"));
+  if (what === "accept" && mine(book, c)) refuse(REPLY.ownCase);
   const accepted = what === "accept";
   if (accepted && c.kind !== "ban" && c.kind !== "kick") liftTimeout(book, c);
   Object.assign(c, { status: accepted ? "accepted" : "kept", handled_by: book.viewer.id });
@@ -788,6 +859,7 @@ function appeal(book: ModBook, args: Record<string, unknown>, viewer: PageViewer
 function allowAppeals(book: ModBook, args: Record<string, unknown>) {
   const id = memberArg(args.member), member = book.members.get(id);
   if (!member?.noAppeals) refuse(PAGE.notStopped);
+  if (id === book.viewer.id) refuse(REPLY.ownCase);
   member.noAppeals = false;
   addCase(book, { user_id: id, user_name: named(book, id).name, kind: "allowappeals", by_id: book.viewer.id, by_name: book.viewer.name });
   return done("They can appeal again.");
@@ -803,7 +875,8 @@ function raid(book: ModBook, args: Record<string, unknown>, viewer: PageViewer) 
     // Not a raid lifts the raiders' timeouts, which takes Timeout Members (endRaid).
     if (what === "not" && !may(book, viewer, "timeout")) refuse(PAGE.refusal.permission("Timeout Members"));
     row.state = what === "not" ? "not" : "ended";
-    if (what === "not") for (const user of row.raiders) { const member = book.members.get(user); if (member) member.timedOutUntil = 0; }
+    // Only the raid's own day-long timeouts: one staff made longer since stays (runJob reads it against `until`).
+    if (what === "not") for (const user of row.raiders) { const member = book.members.get(user); if (member && member.timedOutUntil <= book.now + DAY + MINUTE) member.timedOutUntil = 0; }
     return done(what === "not" ? RAID_TEXT.notRaid("You") : RAID_TEXT.ended("you"));
   }
   if (!may(book, viewer, "ban")) refuse(PAGE.refusal.permission("Ban Members"));
