@@ -556,7 +556,8 @@ export const mockApi: Api = {
     const at = new URL(window.location.href);
     at.searchParams.delete("mock");
     at.searchParams.delete("mockTerms");
-    window.location.assign(options?.referral ? "/?referred=1&mockReferrals=granted" : signInReturn(at));
+    // A friend's invite waits for their first camel-builder message (src/app/referrals.ts), so it lands pending.
+    window.location.assign(options?.referral ? "/?referred=1&mockReferrals=pending" : signInReturn(at));
   },
   frontDoor(event, source) {
     // What the front door counted (`view:direct`, say), across page loads, in sessionStorage.

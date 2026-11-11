@@ -170,7 +170,7 @@ function BotsItem({ bots, today }: { bots: readonly Bot[]; today: CreditsToday |
   const color = usage?.state === "out" ? "text-dc-red-soft" : usage?.state === "credits" ? "text-gold" : ringed(usage) ? "text-dc-blurple-text" : "text-dc-text";
   return <>
     <RailItem tip={t("Your bots' AI")} active={false} card={sheet ? undefined : card}>
-      <Link ref={link} {...settingsLink("credits")} aria-label={t("Your bots' AI")} data-slot="bots-bolt" className={cn("grid size-11 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-ring", color)}
+      <Link ref={link} {...settingsLink("credits")} aria-label={t("Your bots' AI")} data-slot="bots-bolt" className={cn("grid size-11 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring", color)}
         onClick={event => { if (window.matchMedia("(max-width: 767px)").matches && card) { event.preventDefault(); setSheet(true); } }}>
         {ringed(usage) ? <UsageRing usage={usage} avatar={32} gap={1.5} thickness={3} pill><span className="grid size-8 place-items-center rounded-full bg-muted"><Zap className="size-[18px]" strokeWidth={2.2} /></span></UsageRing>
           : <span className="grid size-11 place-items-center rounded-full bg-muted"><Zap className="size-[22px]" /></span>}

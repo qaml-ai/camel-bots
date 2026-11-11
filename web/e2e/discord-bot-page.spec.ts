@@ -851,7 +851,7 @@ test("All channels: one of two cards in Add to a channel, picked after a warning
   await expect(one).not.toBeChecked();
   await expect(dialog.getByRole("combobox", { name: "Channel" })).toHaveCount(0);
   await expect(dialog.getByRole("note")).toContainText("mochi reads every message in every channel camel bots can view in Cozy Corner, channels made later too.");
-  await expect(dialog.getByRole("note")).toContainText("counts toward its daily AI budget");
+  await expect(dialog.getByRole("note")).toContainText("its AI uses its owner’s shared free AI, then their credits");
   await expect(dialog.getByRole("note")).toContainText("It takes the place of the channels it's in there.");
   await expect(dialog.getByText(/^Private channels camel bots can't view stay unheard/)).toBeVisible();
   // Back to One channel by the arrow keys: the channel picked there is still picked; and over again.
