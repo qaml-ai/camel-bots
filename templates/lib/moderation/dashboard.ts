@@ -86,24 +86,33 @@ function stands(c: Case, who: string, safety: boolean): string {
   }
 }
 
-/** What an Undo or Accept takes back. `lifts`: a ban goes with it (unbans), so "their ban is lifted" only when it will be. */
-function undoParts(c: Case, now: number, lifts: boolean): string[] {
+/** Whether Undo puts a removed message back (buttons.ts putBack). */
+const goesBack = (c: Case, now: number) => c.kind === "remove" && c.text !== "" && c.rule_id !== "minors" && c.at >= now - CASE_TEXT_DAYS * DAY;
+
+/**
+ * What an Undo or Accept takes back, over the cases it reaches (`reach`: the removals on the card an Undo undoes
+ * together, or the case alone). `lifts`: a ban goes with it (unbans), so "their ban is lifted" only when it will be.
+ */
+function undoParts(c: Case, now: number, lifts: boolean, reach: readonly Case[] = [c]): string[] {
+  const strikes = reach.reduce((n, one) => n + (one.strikes > 0 && !one.cleared ? one.strikes : 0), 0);
   return [
-    c.kind === "remove" && c.text !== "" && c.rule_id !== "minors" && c.at >= now - CASE_TEXT_DAYS * DAY ? PAGE.undo.message : "",
-    c.strikes > 0 && !c.cleared ? PAGE.undo.strikes(c.strikes) : "",
-    c.timed_out_until > now ? PAGE.undo.timeout : "", lifts ? PAGE.undo.ban : "",
+    goesBack(c, now) ? PAGE.undo.message : "", strikes ? PAGE.undo.strikes(strikes) : "",
+    reach.some(one => one.timed_out_until > now) ? PAGE.undo.timeout : "", lifts ? PAGE.undo.ban : "",
   ].filter(Boolean);
 }
 
-function undoLine(c: Case, name: string, rule: Rule | undefined, settings: ModSettings, now: number, lifts: boolean): string {
+function undoLine(c: Case, name: string, rule: Rule | undefined, settings: ModSettings, now: number, lifts: boolean, reach: readonly Case[] = [c]): string {
   const notes = notesOf(c);
   if (notes.kind === "staff") {
     if (c.kind === "ban") return PAGE.unbannedInvite;
     if (c.kind === "timeout") return PAGE.timeoutLifted;
     if (c.kind === "warn") return [PAGE.strikeOff, c.timed_out_until > now ? PAGE.timeoutLifted : "", lifts ? PAGE.banLifted : ""].filter(Boolean).join(" ");
   }
-  const parts = undoParts(c, now, lifts);
+  const parts = undoParts(c, now, lifts, reach);
   const lines = parts.length ? [PAGE.sentence(joinList(parts))] : [];
+  // The other removals on its card are undone with it (their messages put back too), though their rows say nothing of it.
+  const others = reach.filter(one => one.case_id !== c.case_id), back = others.filter(one => goesBack(one, now)).length;
+  if (others.length) lines.push(back ? PAGE.alsoBack(back, others.length) : PAGE.alsoUndone(others.length));
   if (settings.dm && (c.kind === "remove" || c.kind === "urgent")) lines.push(PAGE.sorry(name));
   if (!c.by_id && rule?.kind === "ai" && !NEVER_LEARNS.includes(rule.id)) lines.push(PAGE.learns);
   return lines.join(" ") || PAGE.nothingChanges;
@@ -388,10 +397,12 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
     if (c.score > 0) row.ai_line = PAGE.ai(Math.round(c.score * 100));
     const n = flags.get(c.user_id) ?? 0, same = repeats.get(c.text) ?? 0;
     if (n >= 2) row.times_line = PAGE.times(name, n);
+    const others = reach.of(c).filter(one => one.case_id !== c.case_id);
     const note = shown === "safety" ? PAGE.safety : kind === "minorsHeld" ? deleted ? PAGE.heldGone : PAGE.held
-      : same >= 2 ? PAGE.sameText(same) : shown === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
+      : others.length ? PAGE.merged(others.length, name, joinList([...new Set(others.map(one => ruleName(server, one)))]))
+        : same >= 2 ? PAGE.sameText(same) : shown === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
     if (note) row.note_line = note;
-    if (row.can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c));
+    if (row.can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c));
     if (row.can_remove) Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
     if (row.can_delete) row.delete_line = PAGE.deleteLine(name);
     rows.push(row);
@@ -564,7 +575,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     if (appeal.answer) row.answer_line = PAGE.answered(appeal.answer === "accepted", handled, appeal.note ?? "");
     if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.standing));
   }
-  if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c));
+  if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c));
   return row;
 }
 

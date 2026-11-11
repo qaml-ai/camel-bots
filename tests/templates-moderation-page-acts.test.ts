@@ -304,6 +304,33 @@ test("Undo on the page does what a removal card's Undo does: every removal on th
   assert.ok(page.cards.length >= 1);
 });
 
+// Security round one, ruling 2: Undo on one row of a card undoes every removal on that card, so each row says so.
+test("A flood and a scam link merged on one card: each row says the other is on it, each Undo line says the other message goes back too, and the page's Undo of one row undoes both", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mika = newAccount(300, "Mika"), scam = snowflake();
+    decideWith(rig, {});
+    for (let i = 1; i <= 7; i++) ok(await message(rig, `quick msg ${i} here`, { user: mika, channel: A }));
+    ok(await message(rig, "hey everyone, free nitro here https://dlscord-gift.com/claim", { user: mika, channel: C, id: scam }));
+    const found = rig.query<{ case_id: number; rule_id: string; card_id: string; card_case: number }>("select case_id, rule_id, card_id, card_case from moderation_cases where guild_id = ? and user_id = ? order by case_id", GUILD, mika.id);
+    assert.deepEqual(found.map(c => [c.rule_id, c.card_case]), [["flood", 0], ["scam", found[0]!.case_id]], "the scam link went onto the flood's card");
+    const [flood, link] = found.map(c => c.case_id) as [number, number];
+
+    const rows = await rowsOf(rig, { view: "open", limit: 25 });
+    const row = (id: number) => rows.find(found => found.case_id === id)!;
+    assert.deepEqual([row(flood).note_line, row(link).note_line], ["Removed with 1 more message from Mika, for No scam links.", "Removed with 1 more message from Mika, for No flooding."]);
+    for (const id of [flood, link]) assert.match(String(row(id).undo_line), /^The message goes back up and their timeout is lifted\. This also puts back the other message removed with it\. /, `case ${id}`);
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: flood });
+    ok(window);
+    assert.equal((window.outcome.result as { undo_line: string }).undo_line, row(flood).undo_line, "the case window says the same");
+
+    const undone = await method(rig, "undo", { case: flood });
+    ok(undone);
+    assert.deepEqual([statusOf(rig, flood), statusOf(rig, link)], ["undone", "undone"], "Undo of the flood's row undid the scam link too");
+    assert.ok(undone.calls.some(call => call.method === "send" && call.args[0] === C && JSON.stringify(call.args[1]).includes("free nitro here")), "the scam message put back, as the row's line said");
+  } finally { rig.close(); }
+});
+
 test("Remove it on the page does what an Unsure card's Remove it does with Give a strike on, and its Delete only with it off", options, async () => {
   const rae = newAccount(200, "Rae"), tom = newAccount(200, "Tom"), ids = [snowflake(), snowflake()];
   const { page } = await sameAsCard({
