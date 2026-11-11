@@ -67,7 +67,7 @@ for (const width of [1440, 768, 390]) {
     await expect(page.getByRole("heading", { name: "What mochi sees", level: 2 })).toBeVisible();
     await shot(page, "text-02-privacy", width);
     await page.goto("/b/demo/privacy?fast&mockPublicTexts=edited");
-    await expect(page.getByText("Written by mochi's maker, not camelAI.")).toBeVisible();
+    await expect(page.getByText("Written by mochi's maker, not camelAI.").first()).toBeVisible();
     await shot(page, "text-03-privacy-edited", width);
 
     // juniper, on its own app (`?mock=apps`): its page and its owner's card.
@@ -76,7 +76,7 @@ for (const width of [1440, 768, 390]) {
     await shot(page, "about-07-own-app", width);
     const tab = page.getByRole("region", { name: "Dashboard", exact: true });
     await page.goto("/bots/bot_juniper?mock=apps&fast&tab=dashboard");
-    await expect(tab.getByText("Paste both in the Developer Portal, under General Information.")).toBeVisible();
+    await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.")).toBeVisible();
     await tab.scrollIntoViewIfNeeded();
     await shot(page, "owner-03-own-app", width, false);
     await tab.getByRole("button", { name: "Edit Privacy Policy" }).click();
@@ -88,5 +88,13 @@ for (const width of [1440, 768, 390]) {
     await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
     await expect(page.getByRole("dialog", { name: "Edit Terms of Service" }).getByRole("button", { name: "Use the ready-made one" })).toBeVisible();
     await shot(page, "owner-05-edit-edited", width, false);
+    // Asked first: their text would be deleted.
+    await page.getByRole("dialog", { name: "Edit Terms of Service" }).getByRole("button", { name: "Use the ready-made one" }).click();
+    await expect(page.getByRole("alertdialog", { name: "Go back to the ready-made one?" })).toBeVisible();
+    await shot(page, "owner-06-reset-ask", width, false);
+    // An owner's Terms pasted from an AI chat, as strangers read them.
+    await page.goto("/b/demo/terms?fast&mockPublicTexts=edited");
+    await expect(page.getByRole("heading", { name: "2. No cheating", level: 2 })).toBeVisible();
+    await shot(page, "text-04-terms-markdown", width);
   });
 }

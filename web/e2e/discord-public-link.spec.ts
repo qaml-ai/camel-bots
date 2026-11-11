@@ -182,7 +182,7 @@ test("Dashboard tab: a bot on its own app has its page, its address for good, an
   await expect(tab.getByRole("button", { name: /Replace/ })).toHaveCount(0);
   await expect(tab.getByText("Ready-made terms. Discord asks for a link to these when you get juniper verified.")).toBeVisible();
   await expect(tab.getByText("Ready-made policy. Discord asks for a link to this too.")).toBeVisible();
-  await expect(tab.getByText("Paste both in the Developer Portal, under General Information.")).toBeVisible();
+  await expect(tab.getByText("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.")).toBeVisible();
   await expect(tab.getByRole("link", { name: "Open Developer Portal" })).toHaveAttribute("href", "https://discord.com/developers/applications/1300000000000000099/information");
   await expect(tab.getByRole("button", { name: "Copy link to Terms of Service" })).toBeVisible();
 });
@@ -192,7 +192,9 @@ test("Dashboard tab: edit its Terms of Service, then go back to the ready-made o
   const tab = page.getByRole("region", { name: "Dashboard", exact: true });
   await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
   const edit = page.getByRole("dialog", { name: "Edit Terms of Service" });
-  await expect(edit).toContainText("Anyone can read this. Plain text: a short line on its own becomes a heading.");
+  await expect(edit).toContainText("Anyone can read this. It shows as plain text, with no links. A short line on its own becomes a heading.");
+  await expect(edit).toContainText("Your link stays the same, and changes show on it right away. You're responsible for what you write here.");
+  await expect(edit).toContainText("The ready-made one updates itself when you publish changes. You can go back to it anytime.");
   const field = edit.getByRole("textbox", { name: "Terms of Service" });
   // The ready-made one to start from, and nothing to save until it changes; no ready-made one to go back to yet.
   await expect(field).toHaveValue(/^Using juniper\n\njuniper is a Discord bot made with camelAI\./);
@@ -216,11 +218,24 @@ test("Dashboard tab: edit its Terms of Service, then go back to the ready-made o
   // Opened again: what's saved, and the ready-made one is a click away.
   await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
   await expect(field).toHaveValue("House rules\n\nBe kind to juniper and to each other.");
+  // Their text is deleted: asked first. Cancel keeps it.
   await edit.getByRole("button", { name: "Use the ready-made one" }).click();
+  let ask = page.getByRole("alertdialog", { name: "Go back to the ready-made one?" });
+  await expect(ask).toContainText("Your text is deleted. The ready-made one takes its place.");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(field).toHaveValue("House rules\n\nBe kind to juniper and to each other.");
+  await edit.getByRole("button", { name: "Use the ready-made one" }).click();
+  ask = page.getByRole("alertdialog", { name: "Go back to the ready-made one?" });
+  await ask.getByRole("button", { name: "Use the ready-made one" }).click();
   await expect(page.getByText("The ready-made Terms of Service are back")).toBeVisible();
   await expect(edit).toHaveCount(0);
   await expect(tab.getByText("Ready-made terms. Discord asks for a link to these when you get juniper verified.")).toBeVisible();
   await expect(tab.getByText(/^Written by you/)).toHaveCount(0);
+  // Opened again right after: the ready-made one, never the text from before.
+  await tab.getByRole("button", { name: "Edit Terms of Service" }).click();
+  await expect(field).toHaveValue(/^Using juniper\n\n/);
+  await expect(edit.getByRole("button", { name: "Use the ready-made one" })).toHaveCount(0);
 });
 
 test("Dashboard tab: a page the team turned off says so, with no links", async ({ page }) => {

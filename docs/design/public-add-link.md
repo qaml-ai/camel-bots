@@ -249,15 +249,19 @@ expiry is the 30-day retention requested of camelRun; copied or posted files fol
 Separate databases do not promise that bot code cannot copy or share data. The AI sentence is conditional and always
 present: the manifest cannot reveal `ctx.ai` calls. The sentence about other websites and services is always present
 too. Maker access includes editors, usage for 30 days, logs deleted after 7 days and copies the maker and editors can keep.
-They see server names on either app; only Camel's app adds the installer's Discord name.
+They see server names on either app; only Camel's app adds the installer's Discord name. On its own app, the policy
+also says its maker holds the app and can read past and new messages in every channel it can see, outside camelAI.
 The host policy is the existing `PRIVACY_URL` in shared/legal.ts.
 The proposed AI-chat retention sentence is omitted: the local camelRun code/docs do not specify a 30-day chat rule.
 camel-bots has its own 30-day idle-agent sweep (`src/app/turns.ts`, `src/app/agents.ts`); that is not a camelRun default.
 
 Discord's fetcher receives fixed Terms/Privacy title tags, never the owner's policy in tags. Other GETs receive
-the web app with a fixed title, `robots noindex`, and an escaped `<noscript>` copy of the text, date and, for an
-edited text, "Written by {name}'s maker, not camelAI." Owner text is plain text; HTML, Markdown and web addresses
-are never interpreted or linked. Dead Terms/Privacy URLs and failed preview reads fall through to the plain web app,
+the web app with a fixed title, `robots noindex`, `format-detection` off (no phone, email or address links), and an
+escaped `<noscript>` copy of the text, date and, for an edited text, "Written by {name}'s maker, not camelAI." before
+and after it. Owner text is plain text; HTML and web addresses are never interpreted or linked. Both copies keep at
+most 500 line breaks (`PUBLIC_TEXT_BREAKS`; the rest are spaces), and saving turns a run of more than 8 blanks inside
+a line (NBSP, U+3000, U+2800, other spaces) into one space. The web page reads pasted Markdown as its words: `#` lines
+are headings, `- ` and `* ` lines a bullet list, `**bold**` and `__bold__` plain words; never a link. Dead Terms/Privacy URLs and failed preview reads fall through to the plain web app,
 including percent-encoded paths; malformed public paths return 404 before reaching the web server. Public API reads
 return 404 for dead links, and page/live lookups reject codes outside `^[a-z0-9]{1,32}$` before querying.
 W1/W2 add the readers, translations and editing controls after this server work.
@@ -300,9 +304,10 @@ can also match. Repeat this check after any rollback and redeploy. Include it as
 Own-app pages map 0 to o, 1 to l and rn to m on both the name and every known name, with comparison sets built once.
 Whole-name `knownName` matches (including an optional `bot` suffix) use that mapping after `nameKey` normalization.
 For Camel's names, split the normalized name into words on non-letters/digits and map each word: refuse a word or
-two neighbouring mapped words joined equal to `camelbot`, `camelbots`, `camelai` or `camelbuilder`. The public
-reserved names still apply. `camel` alone, `camel-dice`, `camel-support`, `camel-bottle`, `camel-botany`, `camel-aid`,
-`camel-air` and `camelaiofficial` are allowed; `camel-bot`, `camel-ai`, `official-camelbot`, `carnelbot`, `rnidjourney`
+two neighbouring mapped words joined equal to `camelbot`, `camelbots`, `camelai` or `camelbuilder`, and a single
+mapped word that contains `camelbot`, `camelai` or `camelbuilder`. The public reserved names still apply. `camel`
+alone, `camel-dice`, `camel-support`, `camel-bottle`, `camel-botany`, `camel-aid` and `camel-air` are allowed;
+`camel-bot`, `camel-ai`, `official-camelbot`, `carnelbot`, `camelaiofficial`, `camelbot2`, `camelBot™`, `rnidjourney`
 and `midjoumey` are refused. Other known names match only as a whole, so `mee6-premium` stays allowed. No other
 look-alike mappings or role-word rules apply. Camel's-app links keep their existing name checks; the own-app checks
 do not disable existing Camel's-app links.

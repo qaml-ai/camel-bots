@@ -1,19 +1,17 @@
-import { legalText, type LegalFacts, type LegalSay, type PublicTextKind } from "@shared/bot-legal";
+import { capPublicTextBreaks, legalText, type LegalFacts, type LegalSay, type PublicTextKind } from "@shared/bot-legal";
 import type { PublicBotText } from "@/api/types";
 
 /**
- * A bot's Terms of Service and Privacy Policy as blocks to draw (pages/public-bot-text-page.tsx): headings and
- * paragraphs, text only. Ours (the ready-made words of src/shared/bot-legal.ts, in the reader's language) or its
+ * A bot's Terms of Service and Privacy Policy as blocks to draw (pages/public-bot-text-page.tsx): headings, paragraphs
+ * and bullet lists, text only. Ours (the ready-made words of src/shared/bot-legal.ts, in the reader's language) or its
  * owner's (plain text they wrote, never a link, never markup).
  */
-export interface TextBlock {
-  heading: boolean;
-  /** Its words; a paragraph keeps its line breaks. */
-  text: string;
-}
+export type TextBlock =
+  | { kind: "heading"; text: string }
+  /** Its words, with their line breaks. */
+  | { kind: "paragraph"; text: string }
+  | { kind: "list"; items: string[] };
 
-/** How many line breaks an owner's text keeps: any after these are spaces, so it can't push the page's end away. */
-export const TEXT_BREAKS = 500;
 /** A heading is a short line: at most this many characters. */
 export const HEADING_MAX = 60;
 /**
@@ -29,41 +27,65 @@ const NOT_HEADING = /[.,;:!?…。．！？、，；：।॥]$|^[-*•·–—>
 const chars = (text: string) => Array.from(text).length;
 
 /** Short, a word in it, not a sentence, a list item, a web address or an email address. */
-function headingLike(line: string) {
-  const text = line.trim();
+function headingLike(text: string) {
   return !!text && chars(text) <= HEADING_MAX && /\p{L}/u.test(text) && !NOT_HEADING.test(text) && !text.includes("://") && !text.includes("@");
 }
 
 /**
+ * One line of an owner's text, with what Markdown pasted from an AI chat means by it, its marks gone: `#` to `######`
+ * and a space start a heading; `- ` or `* ` a list item; `**bold**` and `__bold__` are plain words, and a line that
+ * starts with a bold label ("**Last updated:** May 1") is never a heading.
+ */
+type Line = { text: string; mark: "heading" | "item" | "label" | null };
+function lineOf(line: string): Line {
+  const label = /^(\*\*|__)[^*_]+(?::\1|\1:)\s/.test(line);
+  const text = line.replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "$1").replace(/(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, "$1");
+  const heading = /^#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/.exec(text);
+  if (heading?.[1]) return { text: heading[1], mark: chars(heading[1]) <= HEADING_MAX ? "heading" : null };
+  const item = /^[-*][ \t]+(.+)$/.exec(text);
+  if (item) return { text: item[1]!, mark: "item" };
+  return { text, mark: label ? "label" : null };
+}
+
+/**
  * An owner's plain text as blocks. Every kind of line break is one; lines nobody can see are empty; at most one empty
- * line in a row; at most `TEXT_BREAKS` breaks. A short line on its own is a heading: after an empty line or a sentence's
- * end, with more text after it, and not the first of several short lines (an address, a list).
+ * line in a row; at most PUBLIC_TEXT_BREAKS breaks (the rest are spaces, as in the no-JavaScript copy). A short line on
+ * its own is a heading: after an empty line or a sentence's end, with more text after it, and not the first of several
+ * short lines (an address, a list). Pasted Markdown reads as its words (`lineOf`), still plain text with no links.
  */
 export function ownerBlocks(text: string): TextBlock[] {
-  let breaks = 0;
-  const lines = text.replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, "\n").split("\n").map((line) => (BLANK_LINE.test(line) ? "" : line.trimEnd()))
-    .join("\n").replace(/\n{3,}/g, "\n\n").trim()
-    .replace(/\n/g, () => (++breaks > TEXT_BREAKS ? " " : "\n"))
-    .split("\n");
-  const lastText = lines.findLastIndex((line) => line !== "");
+  const raw = capPublicTextBreaks(text.replace(/\r\n?|[\u2028\u2029\u0085\v\f]/g, "\n").split("\n")
+    .map((line) => (BLANK_LINE.test(line) ? "" : line.trimEnd())).join("\n").replace(/\n{3,}/g, "\n\n").trim()).split("\n");
+  const lines = raw.map((line) => (line === "" ? null : lineOf(line)));
+  const lastText = lines.findLastIndex((line) => line !== null);
   const heading = (index: number) => {
     const line = lines[index]!, before = lines[index - 1], after = lines[index + 1];
-    return headingLike(line) && index < lastText
-      && (before === undefined || before === "" || SENTENCE_END.test(before))
-      && (after === "" || !headingLike(after!));
+    if (line.mark === "heading") return true;
+    if (line.mark !== null) return false;
+    return headingLike(line.text.trim()) && index < lastText
+      && (before === undefined || before === null || SENTENCE_END.test(before.text))
+      && (after === null || after!.mark === "item" || after!.mark === "label" || (after!.mark !== "heading" && !headingLike(after!.text.trim())));
   };
   const blocks: TextBlock[] = [];
-  let paragraph: string[] = [];
+  let paragraph: string[] = [], items: string[] = [];
   const end = () => {
-    if (paragraph.length) blocks.push({ heading: false, text: paragraph.join("\n") });
+    if (paragraph.length) blocks.push({ kind: "paragraph", text: paragraph.join("\n") });
+    if (items.length) blocks.push({ kind: "list", items });
     paragraph = [];
+    items = [];
   };
   lines.forEach((line, index) => {
-    if (line === "") return end();
+    if (line === null) return end();
     if (heading(index)) {
       end();
-      blocks.push({ heading: true, text: line.trim() });
-    } else paragraph.push(line);
+      blocks.push({ kind: "heading", text: line.text.trim() });
+    } else if (line.mark === "item") {
+      if (paragraph.length) end();
+      items.push(line.text);
+    } else {
+      if (items.length) end();
+      paragraph.push(line.text);
+    }
   });
   end();
   return blocks;
@@ -83,7 +105,8 @@ export function readyMadeText(kind: PublicTextKind, value: Pick<PublicBotText, "
 }
 
 /** The ready-made text as blocks: each section is its heading, then its sentences (bot-legal.ts's `section`). */
-export const readyMadeBlocks = (text: string): TextBlock[] => text.split("\n\n").map((part, index) => ({ heading: index % 2 === 0, text: part }));
+export const readyMadeBlocks = (text: string): TextBlock[] =>
+  text.split("\n\n").map((part, index) => (index % 2 === 0 ? { kind: "heading", text: part } : { kind: "paragraph", text: part }));
 
 /** The query both a reading page and its owner's edit window read (pages/discord/bot/page/text-edit.tsx). */
 export const publicTextKey = (code: string, kind: PublicTextKind) => ["public-bots", code, kind] as const;

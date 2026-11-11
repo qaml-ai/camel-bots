@@ -55,7 +55,7 @@ it("on its own app: its address never changes, Discord's notes, and where to pas
   expect(html).not.toContain("Post the link anywhere");
   expect(html).toContain("Ready-made terms. Discord asks for a link to these when you get juniper verified.");
   expect(html).toContain("Ready-made policy. Discord asks for a link to this too.");
-  expect(html).toContain("Paste both in the Developer Portal, under General Information.");
+  expect(html).toContain("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.");
   expect(html).toContain(`href="${page.portalUrl}"`);
   expect(html).toContain("Open Developer Portal");
   // No Replace: Discord keeps these addresses.
@@ -72,7 +72,8 @@ it("says a text is its owner's, with the day it changed", () => {
 it("says why an own app's page can't be there", () => {
   for (const [why, words] of [
     ["not_live", "Once juniper is live, it gets a page on the web with its Terms of Service and Privacy Policy."],
-    ["name_reserved", OWN_APP_PUBLIC_NAME_RESERVED.replace(/'/g, "&#x27;")],
+    // The server's own words after the state.
+    ["name_reserved", `juniper&#x27;s page is off. ${OWN_APP_PUBLIC_NAME_RESERVED.replace(/'/g, "&#x27;")}`],
     ["team_blocked", "The camelBots team turned off juniper&#x27;s page, and its Terms of Service and Privacy Policy with it."],
   ] as const) {
     state.link = link({ canTurnOn: false, why: "own_app", page: { url: null, ownApp: true, portalUrl: null, terms: null, privacy: null, why } } as Partial<PublicLink>);
@@ -81,6 +82,18 @@ it("says why an own app's page can't be there", () => {
     expect(html, why).toContain("juniper&#x27;s page");
     expect(html, why).not.toContain("Copy");
   }
+});
+
+it("shows nothing from a read made before a move between apps, until it's read again", () => {
+  const page = { url: URL_, ownApp: true, portalUrl: "https://discord.com/developers/applications/1/information", terms: text("terms"), privacy: text("privacy") };
+  // Moved back to Camel's app: the own app's page would be offered, but that address stopped working.
+  state.link = link({ canTurnOn: false, why: "own_app", page } as Partial<PublicLink>);
+  expect(render(camel)).toBe("");
+  // Moved to its own app: the Camel's-app page from before.
+  state.link = link({ on: true, url: URL_, page: { ...page, ownApp: false, portalUrl: null } });
+  expect(render(own)).toBe("");
+  state.link = link({ canTurnOn: false, why: "own_app", page: { url: null, ownApp: true, portalUrl: null, terms: null, privacy: null, why: "team_blocked" } } as Partial<PublicLink>);
+  expect(render(camel)).toBe("");
 });
 
 it("shows nothing to an editor, after a failed read, or when the server offers no pages", () => {

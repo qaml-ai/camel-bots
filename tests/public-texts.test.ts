@@ -88,31 +88,39 @@ test("ready-made facts follow handlers, storage and capabilities; every sentence
   const privacy = legalText("privacy", "mochi", all);
   for (const phrase of [
     "It can read messages in the channels it works in, and messages anywhere in the server that mention it, use its name or reply to it.",
-    "It can receive DMs you send it.", "It can read older messages in channels it works in.", "It can read the server's member list.",
+    "It can receive DMs you send it.", "It can read past messages in the channels it works in.", "It can read the server's member list.",
     "It can see who's online and their status.", "It can see reactions in the channels it works in.",
     "It can see when messages are edited or deleted there.", "It can see who joins and leaves voice channels.",
     "Each server's data is kept apart.", "Some data, like a leaderboard, is shared by all its servers.",
     "Saved data stays until mochi or its maker deletes it, or mochi itself is deleted.",
     "It says so in the call's chat first.", "Recordings are deleted 30 days after they end.",
-    "Its maker, and people they let edit it, can see what mochi saves, and who used it and when for 30 days.",
-    "They can also see what its code writes to its logs. The logs are deleted after 7 days.",
+    "Its maker, and people they let edit it, can see what mochi saves. For 30 days they can also see who used it and when.",
+    "They can also see the notes its code writes, called logs. Logs are deleted after 7 days.",
     "Its maker, and people they let edit it, can keep copies of what they see.",
     "If you add mochi to a server, its maker and people they let edit it see the server's name and your Discord name.",
     "mochi can also send data to other websites and services its maker connects it to.",
-    "To ask for your data to be removed, use Report this bot below.", PRIVACY_URL,
+    "mochi may use AI to answer. If it does, it sends what that answer needs to an AI company.",
+    "To ask for your data to be removed, use Report this bot below, pick Something else, and say which server it's about. Reports go to the camelBots team.",
+    PRIVACY_URL,
   ]) assert.ok(privacy.includes(phrase), phrase);
+  // Only its own app's maker holds the token that reads messages outside camelAI.
+  assert.doesNotMatch(privacy, /runs on its maker's own Discord app/);
   const addressed = legalText("privacy", "mochi", legalFacts({ messageEvents: "addressed" }, ["message"], true));
   assert.match(addressed, /It gets messages that mention it, use its name or command word, or reply to it\./);
   assert.doesNotMatch(addressed, /If you add mochi to a server/);
   assert.ok(addressed.includes("Its maker, and people they let edit it, see the names of the servers mochi is in."));
   assert.ok(addressed.includes("Its maker, and people they let edit it, can keep copies of what they see."));
+  assert.ok(addressed.includes("mochi runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI."));
   assert.doesNotMatch(privacy, /see the names of the servers mochi is in/);
   const plain = legalText("privacy", "mochi", none);
-  assert.doesNotMatch(plain, /older messages|member list|Voice recordings|DMs|reactions|edited or deleted|joins and leaves|who's online/);
-  assert.match(plain, /If mochi uses AI/); assert.match(plain, /All its servers share the same data/);
+  assert.doesNotMatch(plain, /past messages|member list|Voice recordings|DMs|reactions|edited or deleted|joins and leaves|who's online/);
+  assert.match(plain, /mochi may use AI to answer/); assert.match(plain, /All its servers share the same data/);
   assert.match(plain, /mochi can also send data to other websites and services its maker connects it to/);
   assert.match(plain, /Its maker, and people they let edit it, can keep copies of what they see/);
-  assert.match(legalText("terms", "mochi", none), /What you send to mochi stays yours/);
+  const terms = legalText("terms", "mochi", none);
+  assert.match(terms, /What you send to mochi stays yours/);
+  assert.ok(terms.includes("It comes as it is. Don't rely on it for anything important."));
+  assert.ok(terms.includes("If something looks wrong, use Report this bot below. Reports go to the camelBots team."));
   const seen: string[] = [];
   const translated = legalText("privacy", "mochi", all, (key, values) => { seen.push(key); return key.replaceAll("{name}", values?.name ?? "").toUpperCase(); });
   assert.ok(seen.includes("camelAI hosts {name}.")); assert.match(translated, /CAMELAI HOSTS MOCHI/);
@@ -139,6 +147,12 @@ test("public texts normalize Unicode and whitespace without treating markup or a
     assert.equal(normalizePublicText(line), "");
   }
   assert.equal(normalizePublicText("a\u2028\u00a0\u2029\u2007\n\u202fb"), "a\n\n\u202fb");
+  // A run of more than 8 blanks inside a line is one space (F4): NBSP, U+3000, U+2800, mixed; 8 stay.
+  for (const blank of ["\u00a0", "\u3000", "\u2800", "\u00a0\u3000\u2800 "]) {
+    assert.equal(normalizePublicText(`Terms${blank.repeat(9_000).slice(0, 9_000)}Privacy\nnext`), "Terms Privacy\nnext", JSON.stringify(blank));
+  }
+  assert.equal(normalizePublicText(`a${"\u00a0".repeat(8)}b`), `a${"\u00a0".repeat(8)}b`);
+  assert.equal(normalizePublicText(`a${"\u00a0".repeat(9)}b`), "a b");
   assert.equal(normalizePublicText(`x${"\u030d".repeat(12)} y${"\u030d".repeat(2)}`), `x${"\u030d".repeat(3)} y${"\u030d".repeat(2)}`);
   const cleaned = normalizePublicText(`e${invisible}${"\u0301".repeat(12)}\u2028\u2029end`);
   assert.equal(normalizePublicText(cleaned), cleaned);
@@ -682,6 +696,9 @@ test("policy HTML escapes hostile text and has fixed tags; ordinary fetchers rec
   assert.match(html, /<title>Terms of Service · mochi<\/title>/); assert.match(html, /name="robots" content="noindex"/);
   assert.match(html, /<div id="root"><\/div>/); assert.match(html, /src="\/app.js"/);
   assert.match(html, /Written by mochi&#39;s maker, not camelAI/);
+  // Under the date and again after the text (F5); no phone, email or address links (F3).
+  assert.equal(html.split("Written by mochi&#39;s maker, not camelAI.").length, 3);
+  assert.match(html, /<meta name="format-detection" content="telephone=no,email=no,address=no">/);
   assert.match(html, /&lt;\/noscript&gt;&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.ok(!html.includes('<img src=x')); assert.ok(!html.includes('href="https://phish.test"'));
   assert.ok(!html.split("</head>")[0].includes("phish")); assert.match(html, /\$&amp;/);
@@ -691,6 +708,13 @@ test("policy HTML escapes hostile text and has fixed tags; ordinary fetchers rec
   const ready = await (await web(request(`/b/${code}/privacy`)))!.text();
   assert.match(ready, /camelAI hosts mochi/); assert.ok(ready.includes(PRIVACY_URL));
   assert.doesNotMatch(ready, /Written by mochi/);
+  // The web page's break cap: a text of 600 one-letter lines keeps 500 breaks there too (F3).
+  await links.setText(BOT, OWNER, "privacy", Array.from({ length: 600 }, () => "x").join("\n"));
+  const lines = await (await web(request(`/b/${code}/privacy`)))!.text();
+  const pre = /<pre[^>]*>([\s\S]*?)<\/pre>/.exec(lines)![1]!;
+  assert.equal(pre.split("\n").length, 501);
+  assert.ok(pre.endsWith(Array.from({ length: 100 }, () => "x").join(" ")));
+  await links.setText(BOT, OWNER, "privacy", null);
   const encoded = request(`/%62/${code}/terms`);
   assert.equal(await api(encoded), null);
   assert.equal(await (await web(encoded))!.text(), html);
@@ -794,6 +818,8 @@ test("team blocks, rollback and release/name checks protect own-app pages; unblo
     "came1bot-support", "carnelbot", "official-camelbot", "dyn0", "rnee6", "carnel-ai", "the-camelai", "pr0bot", "midj0urney",
     "camel-bot", "camel-ai", "rnidjourney", "midjoumey", "rnidjourney-bot", "midjoumey-bot", "official_camel_ai",
     "official.camel.bots", "the-camel-builder-helper",
+    // One word with a camel word in it (F2).
+    "camelaiofficial", "camelbotofficial", "camelbot2", "officialcamelbot", "camelBot\u2122", "carnelbuilderhelper",
   ]) {
     await db.query("update discord_bots set name = $2 where bot = $1", [BOT, name]);
     assert.equal((await links.view(BOT)).page?.why, "name_reserved", name);
@@ -803,7 +829,7 @@ test("team blocks, rollback and release/name checks protect own-app pages; unblo
   }
   for (const name of [
     "mee6-premium", "camel", "camel-dice", "camel-support", "camel-bottle", "camel-botany", "camel-aid", "camel-air",
-    "camel-aim", "camel-aisle", "came-lair", "camelaiofficial", "midjourney-helper", "mee6-official", "corner-bot", "turnip",
+    "camel-aim", "camel-aisle", "came-lair", "midjourney-helper", "mee6-official", "corner-bot", "turnip",
     "learn-bot", "camel-staff", "camel-official", "camel-team", "vvick", "clyno", "nnee6", "m1djourney", "d1scord",
   ]) {
     await db.query("update discord_bots set name = $2 where bot = $1", [BOT, name]);

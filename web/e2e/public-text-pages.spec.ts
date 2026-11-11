@@ -16,6 +16,9 @@ test("The ready-made Terms and Privacy Policy on Camel's app, from its page and 
   await expect(page.getByRole("heading", { name: "Using mochi", level: 2 })).toBeVisible();
   await expect(page.getByText("mochi is a Discord bot made with camelAI. By using it you agree to these terms.")).toBeVisible();
   await expect(page.getByText("Written by")).toHaveCount(0);
+  // "Privacy Policy" in the Terms opens the bot's own.
+  await expect(page.getByRole("article").getByRole("link")).toHaveCount(1);
+  await expect(page.getByRole("article").getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/b/demo/privacy");
   await expect(page).toHaveTitle("Terms of Service · mochi");
   const tabs = page.getByRole("navigation", { name: "Terms and Privacy" });
   await expect(tabs.getByRole("link", { name: "Terms" })).toHaveAttribute("aria-current", "page");
@@ -26,7 +29,7 @@ test("The ready-made Terms and Privacy Policy on Camel's app, from its page and 
   await expect(tabs.getByRole("link", { name: "Privacy" })).toHaveAttribute("aria-current", "page");
   await expect(tabs.getByRole("link", { name: "Terms" })).not.toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "What mochi sees", level: 2 })).toBeVisible();
-  await expect(page.getByText("It can read older messages in channels it works in.", { exact: false })).toBeVisible();
+  await expect(page.getByText("It can read past messages in the channels it works in.", { exact: false })).toBeVisible();
   await expect(page.getByText("If you add mochi to a server, its maker and people they let edit it see the server's name and your Discord name.", { exact: false })).toBeVisible();
   // Our own Privacy Policy is its one link.
   await expect(page.getByRole("article").getByRole("link")).toHaveCount(1);
@@ -51,7 +54,8 @@ test("Its owner's text: plain text with headings, said to be theirs under the da
   await page.goto("/b/demo/privacy?fast&mockPublicTexts=edited");
   await expect(page.getByRole("heading", { name: "Privacy Policy", level: 1 })).toBeVisible();
   await expect(page.getByText("Last updated November 9, 2026")).toBeVisible();
-  await expect(page.getByText("Written by mochi's maker, not camelAI.")).toBeVisible();
+  // Under the date, and again after the last of their words.
+  await expect(page.getByText("Written by mochi's maker, not camelAI.")).toHaveCount(2);
   for (const heading of ["Dice Goblins privacy notice", "What we keep", "What we never do", "Questions"]) {
     await expect(page.getByRole("heading", { name: heading, level: 2 })).toBeVisible();
   }
@@ -64,9 +68,15 @@ test("Its owner's text: plain text with headings, said to be theirs under the da
   await expect(page.getByText("camelAI hosts mochi.")).toHaveCount(0);
 
   await page.getByRole("navigation", { name: "Terms and Privacy" }).getByRole("link", { name: "Terms" }).click();
-  await expect(page.getByRole("heading", { name: "Rules for using mochi", level: 2 })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "1. Be kind", level: 2 })).toBeVisible();
-  await expect(page.getByText("Written by mochi's maker, not camelAI.")).toBeVisible();
+  // Markdown from an AI chat: its words, without the marks.
+  for (const heading of ["Rules for using mochi", "1. Be kind", "2. No cheating", "Changes"]) {
+    await expect(page.getByRole("heading", { name: heading, level: 2 })).toBeVisible();
+  }
+  await expect(page.getByRole("article").getByRole("listitem")).toHaveText(["Rolls are random.", "Trying to break the dice gets you taken off the scoreboard."]);
+  await expect(page.getByText("Last updated: November 8, 2026")).toBeVisible();
+  await expect(page.getByRole("article").getByText(/\*\*|^#/)).toHaveCount(0);
+  await expect(page.getByRole("article").getByRole("link")).toHaveCount(0);
+  await expect(page.getByText("Written by mochi's maker, not camelAI.")).toHaveCount(2);
 });
 
 test("On its own app: the Privacy Policy and About page say what's true there", async ({ page }) => {

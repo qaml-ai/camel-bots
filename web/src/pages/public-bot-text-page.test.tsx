@@ -37,6 +37,9 @@ it("shows the ready-made Terms: the way back, Terms and Privacy, the title, the 
   expect(html).toContain('<p class="ab-updated">Last updated November 10, 2026</p>');
   expect(html).toContain("<h2>Using mochi</h2><p>mochi is a Discord bot made with camelAI.");
   expect(html).toContain("<h2>Contact</h2>");
+  // Its first heading, and "Privacy Policy" in its sentence: a link to the bot's own Privacy Policy, in the reader's language.
+  expect(html).toContain('<div class="ab-prose-text"><h2>Using mochi</h2>');
+  expect(html).toContain('What you send to mochi stays yours. The <a href="/b/demo/privacy" class="ab-link ab-focus">Privacy Policy</a> says what mochi sees and keeps.');
   expect(html).not.toContain("Written by");
   expect(html).not.toContain("ab-theirs");
   expect(html).toMatch(/<nav class="ab-foot-links" aria-label="About this page"><a href="\/b\/demo\/terms"[^>]*>Terms<\/a><a href="\/b\/demo\/privacy"[^>]*>Privacy<\/a><button type="button" class="ab-focus">Report this bot<\/button><\/nav>/);
@@ -62,13 +65,18 @@ it("shows the ready-made Privacy Policy from the facts, with our own policy's ad
 });
 
 it("shows its owner's text as plain text, says who wrote it under the date, and never makes a link of it", () => {
-  const text = "Dice Goblins privacy notice\nWe keep little.\n\n<a href=\"https://evil.example\">Claim Nitro</a> https://evil.example\n<script>alert(1)</script>\nEmail privacy@dicegoblins.gg";
+  const text = "Dice Goblins privacy notice\nWe keep little.\n\n<a href=\"https://evil.example\">Claim Nitro</a> https://evil.example\n<script>alert(1)</script>\nEmail privacy@dicegoblins.gg\n\n## What we keep\n- **Your rolls**\n- [The Privacy Policy](https://evil.example) says what mochi sees and keeps.";
   loaded("privacy", text, { updatedAt: "2026-11-09" });
   const html = renderToStaticMarkup(<PublicBotTextPage code="demo" kind="privacy" />);
   expect(html).toContain('<p class="ab-updated">Last updated November 9, 2026</p><p class="ab-updated ab-by">Written by mochi&#x27;s maker, not camelAI.</p>');
   expect(html).toContain('<div class="ab-prose-text ab-theirs"><h2>Dice Goblins privacy notice</h2><p>We keep little.</p>');
   expect(html).toContain("<p>&lt;a href=&quot;https://evil.example&quot;&gt;Claim Nitro&lt;/a&gt; https://evil.example\n&lt;script&gt;alert(1)&lt;/script&gt;\nEmail privacy@dicegoblins.gg</p>");
+  // Pasted Markdown: a heading and a list of its words, still never a link.
+  expect(html).toContain("<h2>What we keep</h2><ul><li>Your rolls</li><li>[The Privacy Policy](https://evil.example) says what mochi sees and keeps.</li></ul></div>");
+  // And whose they are again after the last of them.
+  expect(html).toContain('</ul></div><p class="ab-updated ab-by-end">Written by mochi&#x27;s maker, not camelAI.</p>');
   expect(html).not.toContain('href="https://evil.example"');
+  expect(html).not.toContain('href="/b/demo/privacy" class="ab-link');
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("camelai.com/bot/privacy");
   // Not our words: none of the ready-made sentences.

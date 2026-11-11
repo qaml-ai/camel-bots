@@ -10,7 +10,8 @@ import { legalFacts, legalTextUpdatedAt, normalizePublicText, PUBLIC_TEXT_MAX, p
  * `?mockPublicCommands=<n>` gives the page n made-up commands ("/mochi cmd1" …, an emoji in each description) instead
  * of its four. A released bot on its own app has its page from the start (in `?mock=apps`, juniper's is /b/k3j9x0qz2m).
  * `?mockPublicTexts=edited`: every bot's Terms of Service and Privacy Policy start as its owner wrote them (made-up
- * texts with headings, a list, an address, a web address and an email address), not the ready-made ones.
+ * texts with headings, lists, an address, a web address and an email address; the Terms in Markdown, as an AI chat
+ * writes it), not the ready-made ones.
  */
 type MockBot = Pick<Bot, "id" | "name" | "avatarEmoji" | "app" | "releasedVersion" | "sharing"> & { avatarColor?: string | null; picture?: string | null };
 interface MockLink { code: string; on: boolean; removed: Set<string>; servers: PublicServer[] }
@@ -21,15 +22,19 @@ const links = new Map<string, MockLink>();
 const texts = new Map<string, Partial<Record<PublicTextKind, { text: string; updatedAt: string }>>>();
 /** Bots whose made-up texts `?mockPublicTexts=edited` has given them (once, so saving and resetting stick). */
 const seeded = new Set<string>();
-const ownerTerms = (name: string) => `Rules for using ${name}
+const ownerTerms = (name: string) => `# Rules for using ${name}
 
-1. Be kind
+**Last updated:** November 8, 2026
+
+## 1. Be kind
 Don't use ${name} to spam or bully anyone. The Dice Goblins mods can block people who do.
 
-2. No cheating
-Rolls are random. Trying to break the dice gets you taken off the scoreboard.
+## 2. No cheating
+- Rolls are random.
+- Trying to break the dice gets you taken off the **scoreboard**.
 
-3. Changes
+**Changes**
+
 We may change these rules. We'll post in #announcements when we do.`;
 const ownerPrivacy = (name: string) => `Dice Goblins privacy notice
 ${name} is run by the Dice Goblins server team. We keep as little about you as we can.

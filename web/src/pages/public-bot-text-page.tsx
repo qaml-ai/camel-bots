@@ -110,6 +110,7 @@ function Doc({ data, kind, heading, blocks, ours, titleRef }: { data: PublicBotT
   const tint = tintOf(bot);
   // A date, not a time (YYYY-MM-DD): read as the day it names wherever the reader is.
   const updated = date(`${data.updatedAt.slice(0, 10)}T00:00:00Z`, { dateStyle: "long", timeZone: "UTC" });
+  const maker = t("Written by {name}'s maker, not camelAI.", { name: bot.name });
   const back = (
     // Exact: this address starts with its page's, and the router would mark that one as the page people are on.
     <Link to="/b/$code" params={{ code: data.code }} activeOptions={{ exact: true }} className="ab-back ab-focus" aria-label={t("Back to {name}", { name: bot.name })}>
@@ -127,21 +128,39 @@ function Doc({ data, kind, heading, blocks, ours, titleRef }: { data: PublicBotT
         <article className="ab-prose" aria-labelledby="ab-doc-title">
           <h1 id="ab-doc-title" ref={titleRef} tabIndex={-1}>{heading}</h1>
           <p className="ab-updated">{t("Last updated {date}", { date: updated })}</p>
-          {/* Its owner's words, never ours: said under the date, before any of them. */}
-          {ours ? null : <p className="ab-updated ab-by">{t("Written by {name}'s maker, not camelAI.", { name: bot.name })}</p>}
+          {/* Its owner's words, never ours: said under the date, before any of them, and again after the last. */}
+          {ours ? null : <p className="ab-updated ab-by">{maker}</p>}
           <div className={cn("ab-prose-text", !ours && "ab-theirs")}>
-            {blocks.map((block, index) => block.heading
-              ? <h2 key={index}>{block.text}</h2>
-              : <p key={index}>{ours ? withOurLink(block.text) : block.text}</p>)}
+            {blocks.map((block, index) => block.kind === "heading" ? <h2 key={index}>{block.text}</h2>
+              : block.kind === "list" ? <ul key={index}>{block.items.map((item, at) => <li key={at}>{item}</li>)}</ul>
+              : <p key={index}>{ours ? <OurLinks text={block.text} code={data.code} name={bot.name} /> : block.text}</p>)}
           </div>
+          {ours ? null : <p className="ab-updated ab-by-end">{maker}</p>}
         </article>
       </div>
     </main>
   );
 }
 
-/** Our Privacy Policy's address in the ready-made text, as a link: the only one. An owner's text never has any. */
-function withOurLink(text: string) {
+/**
+ * The ready-made text's two links, ours alone: in the Terms, "Privacy Policy" in the sentence that names it opens the
+ * bot's own Privacy Policy, in the reader's language; in the Privacy Policy, camelAI's address. An owner's text never
+ * reaches here.
+ */
+function OurLinks({ text, code, name }: { text: string; code: string; name: string }) {
+  const { t } = useI18n();
+  const sentence = t("The Privacy Policy says what {name} sees and keeps.", { name }), term = t("Privacy Policy");
+  const at = text.indexOf(sentence), inSentence = at < 0 ? -1 : sentence.indexOf(term);
+  if (inSentence >= 0) {
+    const start = at + inSentence;
+    return (
+      <>
+        {text.slice(0, start)}
+        <Link to="/b/$code/privacy" params={{ code }} className="ab-link ab-focus">{term}</Link>
+        {text.slice(start + term.length)}
+      </>
+    );
+  }
   const [before, after] = text.split(PRIVACY_URL);
   if (after === undefined) return text;
   return (

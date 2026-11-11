@@ -1581,8 +1581,16 @@
   .ab-by { margin-top: 2px; }
   .ab-prose-text > h2 { margin-top: 36px; font-size: 20px; line-height: 28px; font-weight: 600; color: var(--dc-strong); text-wrap: pretty; }
   .ab-prose-text > p { margin-top: 16px; font-size: 16px; line-height: 26px; color: var(--dc-text); white-space: pre-line; text-wrap: pretty; }
-  .ab-prose-text > :first-child { margin-top: 28px; }
-  .ab-prose-text > h2 + p { margin-top: 8px; }
+  /* Bullet lists from an owner's pasted Markdown ("- " lines), in the paragraphs' type. */
+  .ab-prose-text > ul { margin-top: 16px; padding-left: 24px; list-style: disc; font-size: 16px; line-height: 26px; color: var(--dc-text); }
+  .ab-prose-text > ul > li + li { margin-top: 4px; }
+  .ab-prose-text > ul > li::marker { color: var(--muted-foreground); }
+  .ab-prose-text > :first-child { margin-top: 24px; }
+  /* The first heading sits as far under the date as the boards draw it. */
+  .ab-prose-text > h2:first-child { margin-top: 36px; }
+  .ab-prose-text > h2 + p, .ab-prose-text > h2 + ul { margin-top: 8px; }
+  /* Its owner's words end with whose they are, as they start. */
+  .ab-by-end { margin-top: 28px; }
   /* Its owner's words: a long word or address wraps, and marks stacked on a letter never paint outside their line's box. */
   .ab-theirs > * { overflow-wrap: anywhere; overflow: clip; }
   .ab-foot-links { display: flex; flex-wrap: wrap; gap: 0 24px; }

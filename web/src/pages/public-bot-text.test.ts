@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { legalText, publicTextTitle, type LegalFacts } from "@shared/bot-legal";
-import { HEADING_MAX, ownerBlocks, readyMadeBlocks, readyMadeText, TEXT_BREAKS } from "./public-bot-text";
+import { legalText, PUBLIC_TEXT_BREAKS, publicTextTitle, type LegalFacts } from "@shared/bot-legal";
+import { HEADING_MAX, ownerBlocks, readyMadeBlocks, readyMadeText } from "./public-bot-text";
 
-const headings = (text: string) => ownerBlocks(text).filter((block) => block.heading).map((block) => block.text);
+const headings = (text: string) => ownerBlocks(text).flatMap((block) => (block.kind === "heading" ? [block.text] : []));
+const h = (text: string) => ({ kind: "heading", text });
+const p = (text: string) => ({ kind: "paragraph", text });
 const every = (on: boolean, ownApp: boolean, storage: LegalFacts["storage"], messages: LegalFacts["messages"]): LegalFacts => ({
   storage, sharedData: on, messages, dms: on, history: on, members: on, presence: on, listen: on, recordVoice: on, ownApp, reactions: on, edits: on, voice: on,
 });
@@ -15,11 +17,7 @@ const allFacts = (["bot", "server"] as const).flatMap((storage) => (["none", "al
 describe("an owner's text", () => {
   it("makes a short line on its own a heading, after an empty line or a sentence's end, with text after it", () => {
     expect(ownerBlocks("Rules for using mochi\n\n1. Be kind\nDon't spam.\n\nChanges\n\nWe may change these.")).toEqual([
-      { heading: true, text: "Rules for using mochi" },
-      { heading: true, text: "1. Be kind" },
-      { heading: false, text: "Don't spam." },
-      { heading: true, text: "Changes" },
-      { heading: false, text: "We may change these." },
+      h("Rules for using mochi"), h("1. Be kind"), p("Don't spam."), h("Changes"), p("We may change these."),
     ]);
     // Pasted from a document: one break between everything. A heading still follows a sentence's end.
     expect(headings("Privacy notice\nWe keep little.\nWhat we keep\nYour rolls.\nQuestions\nAsk us.")).toEqual(["Privacy notice", "What we keep", "Questions"]);
@@ -30,8 +28,9 @@ describe("an owner's text", () => {
 
   it("keeps sentences, lists, addresses, web and email addresses, long lines and its last line out of headings", () => {
     const address = "Our address:\nDice Goblins LLC\n123 Main Street\nAustin, TX 78701";
-    expect(ownerBlocks(address)).toEqual([{ heading: false, text: address }]);
+    expect(ownerBlocks(address)).toEqual([p(address)]);
     expect(headings("We keep:\n- your ID\n- your rolls\n\nMore.")).toEqual([]);
+    expect(headings("We keep:\n• your ID\n• your rolls\n\nMore.")).toEqual([]);
     expect(headings("We keep:\nyour ID\n\nMore text.")).toEqual([]);
     // The line before an email address can be a heading; the email and web addresses never are.
     expect(headings("Write to us\nprivacy@dicegoblins.gg\n\nhttps://dicegoblins.gg/privacy\n\nThanks.")).toEqual(["Write to us"]);
@@ -44,24 +43,66 @@ describe("an owner's text", () => {
   });
 
   it("is plain text: whatever looks like markup or a link is only its characters", () => {
-    const text = "<a href=\"https://evil.example\">Claim Nitro</a>\n\n[click](https://evil.example) **now**";
-    expect(ownerBlocks(text)).toEqual([{ heading: false, text: "<a href=\"https://evil.example\">Claim Nitro</a>" }, { heading: false, text: "[click](https://evil.example) **now**" }]);
+    const text = "<a href=\"https://evil.example\">Claim Nitro</a>\n\n[click](https://evil.example) **now** ** and snake__case__word";
+    expect(ownerBlocks(text)).toEqual([p("<a href=\"https://evil.example\">Claim Nitro</a>"), p("[click](https://evil.example) now ** and snake__case__word")]);
+  });
+
+  it("reads Markdown pasted from an AI chat as its words: headings, lists and bold without their marks, still no links", () => {
+    const policy = [
+      "# Privacy Policy for Juniper",
+      "",
+      "**Last Updated:** November 10, 2026",
+      "",
+      "Juniper (\"we\", \"our\") respects your privacy.",
+      "",
+      "## 1. Information We Collect",
+      "",
+      "- **Discord user ID:** to keep your score.",
+      "* **Messages:** only [commands](https://juniper.example/cmds) you send.",
+      "",
+      "**Contact Us**",
+      "",
+      "If you have questions, email __support@juniper.gg__.",
+      "###### Small print ######",
+      `# ${"x".repeat(HEADING_MAX + 1)}`,
+    ].join("\n");
+    expect(ownerBlocks(policy)).toEqual([
+      h("Privacy Policy for Juniper"),
+      // A bold label is a line of text, never a heading.
+      p("Last Updated: November 10, 2026"),
+      p("Juniper (\"we\", \"our\") respects your privacy."),
+      h("1. Information We Collect"),
+      { kind: "list", items: ["Discord user ID: to keep your score.", "Messages: only [commands](https://juniper.example/cmds) you send."] },
+      h("Contact Us"),
+      p("If you have questions, email support@juniper.gg."),
+      h("Small print"),
+      // Too long for a heading: its words, without the mark.
+      p("x".repeat(HEADING_MAX + 1)),
+    ]);
+    // A list ends at a line that isn't an item; "#" without a space is a word.
+    expect(ownerBlocks("- one\n- two\nAfter them.\n#hashtag")).toEqual([{ kind: "list", items: ["one", "two"] }, p("After them.\n#hashtag")]);
+    // A heading-like line before a list or a bold label is a heading.
+    expect(headings("Intro.\nWhat we keep\n- rolls")).toEqual(["What we keep"]);
+    expect(headings("Privacy Policy\n**Effective Date:** Jan 1, 2026\n\nText.")).toEqual(["Privacy Policy"]);
   });
 
   it("makes every line break one, empties lines nobody can see, keeps one empty line at most, and trims", () => {
     for (const separator of ["\n", "\r\n", "\r", "\u2028", "\u2029", "\u0085", "\v", "\f"]) {
       expect(ownerBlocks(`  Rolls dice.${separator}${separator}${separator}\u200b${separator}\u3164${separator}\u2800\u0301${separator}Flips coins.  `), JSON.stringify(separator))
-        .toEqual([{ heading: false, text: "Rolls dice." }, { heading: false, text: "Flips coins." }]);
+        .toEqual([p("Rolls dice."), p("Flips coins.")]);
     }
   });
 
-  it(`keeps at most ${TEXT_BREAKS} line breaks: the rest are spaces, so the page's end stays in reach`, () => {
-    const lines = Array.from({ length: TEXT_BREAKS + 50 }, (_, index) => `line ${index + 1}.`);
+  it(`keeps at most ${PUBLIC_TEXT_BREAKS} line breaks, as the no-JavaScript copy: the rest are spaces, so the page's end stays in reach`, () => {
+    const lines = Array.from({ length: PUBLIC_TEXT_BREAKS + 50 }, (_, index) => `line ${index + 1}.`);
     const [block, ...more] = ownerBlocks(lines.join("\n"));
-    const kept = block!.text.split("\n");
+    const kept = block!.kind === "paragraph" ? block!.text.split("\n") : [];
     expect(more).toEqual([]);
-    expect(kept).toHaveLength(TEXT_BREAKS + 1);
-    expect(kept.at(-1)).toBe(lines.slice(TEXT_BREAKS).join(" "));
+    expect(kept).toHaveLength(PUBLIC_TEXT_BREAKS + 1);
+    expect(kept.at(-1)).toBe(lines.slice(PUBLIC_TEXT_BREAKS).join(" "));
+    // A list's lines count too.
+    const items = ownerBlocks(Array.from({ length: PUBLIC_TEXT_BREAKS + 50 }, () => "- x").join("\n"));
+    expect(items).toEqual([{ kind: "list", items: [...Array.from({ length: PUBLIC_TEXT_BREAKS }, () => "x"), Array.from({ length: 51 }, () => "x").join(" - ")] }]);
   });
 });
 
@@ -71,13 +112,14 @@ describe("the ready-made text", () => {
       for (const kind of ["terms", "privacy"] as const) {
         const blocks = readyMadeBlocks(legalText(kind, "mochi", facts));
         expect(blocks.length % 2).toBe(0);
-        expect(blocks.filter((block) => block.heading).every((block) => !block.text.endsWith("."))).toBe(true);
-        expect(blocks.filter((block) => !block.heading).every((block) => /[./a-z]$/.test(block.text))).toBe(true);
+        expect(blocks.every((block, index) => block.kind === (index % 2 ? "paragraph" : "heading"))).toBe(true);
+        expect(blocks.every((block) => block.kind !== "heading" || !block.text.endsWith("."))).toBe(true);
+        expect(blocks.every((block) => block.kind !== "paragraph" || /[./a-z]$/.test(block.text))).toBe(true);
       }
     }
     expect(readyMadeBlocks(legalText("terms", "mochi", allFacts[0]!)).slice(0, 2)).toEqual([
-      { heading: true, text: "Using mochi" },
-      { heading: false, text: "mochi is a Discord bot made with camelAI. By using it you agree to these terms. Follow Discord's rules and your server's rules, and don't use mochi to spam, scam or bully anyone." },
+      h("Using mochi"),
+      p("mochi is a Discord bot made with camelAI. By using it you agree to these terms. Follow Discord's rules and your server's rules, and don't use mochi to spam, scam or bully anyone."),
     ]);
   });
 
@@ -93,6 +135,7 @@ describe("the ready-made text", () => {
     expect(text.replace(/«[^»]*»/g, "").replace("https://camelai.com/bot/privacy", "").trim()).toMatch(/^[\s]*$/);
     // The page says whether it's on its own app when the facts don't.
     expect(said).toContain("Its maker, and people they let edit it, see the names of the servers {name} is in.");
+    expect(said).toContain("{name} runs on its maker's own Discord app, so its maker can also read past and new messages in every channel it can see, outside camelAI.");
     expect(readyMadeText("privacy", value, say)).toBeNull();
     expect(readyMadeText("terms", value, say)).toContain("«Using mochi»");
   });
@@ -111,5 +154,14 @@ describe("the ready-made text", () => {
     const catalogue = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../i18n/en.json"), "utf8")) as Record<string, string>;
     const missing = [...said].filter((sentence) => !Object.hasOwn(catalogue, sentence));
     expect(missing).toEqual([]);
+  });
+
+  it("names the Privacy Policy in the Terms in each language as the page's tab does, so the link to it is there in all seven", () => {
+    const sentence = "The Privacy Policy says what {name} sees and keeps.";
+    for (const locale of ["en", "es", "pt-BR", "fr", "de", "ja", "hi"]) {
+      const catalogue = JSON.parse(readFileSync(path.resolve(import.meta.dirname, `../i18n/${locale}.json`), "utf8")) as Record<string, string>;
+      const term = locale === "en" ? "Privacy Policy" : catalogue["Privacy Policy"]!;
+      expect((locale === "en" ? sentence : catalogue[sentence]!).includes(term), locale).toBe(true);
+    }
   });
 });

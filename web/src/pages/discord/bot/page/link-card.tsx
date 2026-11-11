@@ -40,13 +40,15 @@ export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "n
   // A read that failed shows nothing, as Settings' row does: never a link that may have been turned off or replaced since.
   if (!owner || link.isError || !found?.available) return null;
   const page = found.page;
+  // A read from before a move between apps: it would offer an address that changed or stopped working. Wait for the next.
+  if (page && page.ownApp !== !!bot.app) return null;
   // A server from before pages (no `page`): the link of Camel's app, as before.
   const url = page ? page.url : page === undefined && !bot.app && found.on ? found.url : null;
   if (url) return <PageCard bot={bot} url={url} page={page ?? null} />;
   if (page?.why) {
     const why = page.why === "not_live" ? t("Once {name} is live, it gets a page on the web with its Terms of Service and Privacy Policy.", { name: bot.name })
-      // The server's words (OWN_APP_PUBLIC_NAME_RESERVED, src/shared/known-names.ts), in the owner's language.
-      : page.why === "name_reserved" ? t("Pick a name that doesn't look like camelBot's, Discord's or another bot's.")
+      // The server's words (OWN_APP_PUBLIC_NAME_RESERVED, src/shared/known-names.ts) after the state, in the owner's language.
+      : page.why === "name_reserved" ? t("{name}'s page is off. Pick a name that doesn't look like camelBot's, Discord's or another bot's.", { name: bot.name })
       : page.why === "team_blocked" ? t("The camelBots team turned off {name}'s page, and its Terms of Service and Privacy Policy with it. Ask in the camelAI server if you think that's wrong.", { name: bot.name })
       : t("{name} has no page on the web right now.", { name: bot.name });
     return (
@@ -106,7 +108,7 @@ function PageCard({ bot, url, page }: { bot: Pick<Bot, "id" | "name">; url: stri
       ) : null}
       {ownApp && page?.portalUrl && texts.length ? (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-4 py-3">
-          <p className="min-w-0 flex-[1_1_240px] text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("Paste both in the Developer Portal, under General Information.")}</p>
+          <p className="min-w-0 flex-[1_1_240px] text-[13px] leading-[18px] text-pretty text-muted-foreground">{t("In the Developer Portal, under General Information, paste the Terms link into Terms of Service URL and the Privacy link into Privacy Policy URL.")}</p>
           <Button asChild variant="grey" size="sm" className={`${GREY} gap-1 max-sm:h-10 max-sm:w-full`}>
             <a href={page.portalUrl} target="_blank" rel="noreferrer">{t("Open Developer Portal")}<ArrowUpRight aria-hidden className="size-3.5 text-dc-subtle" /></a>
           </Button>

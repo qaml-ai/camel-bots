@@ -29,13 +29,16 @@ export const PUBLIC_NAME_RESERVED = "Pick a name that isn't another bot's or Dis
 const ownAppNameKey = (name: string) => nameKey(name).replace(/0/g, "o").replace(/1/g, "l").replace(/rn/g, "m");
 const OWN_APP_KNOWN_NAMES = new Set(KNOWN_NAMES.map(known => ownAppNameKey(known.name)));
 const OWN_APP_CAMEL_WORDS = new Set(["camelbot", "camelbots", "camelai", "camelbuilder"].map(ownAppNameKey));
+/** A single word with one of these in it is ours too (camelaiofficial, camelbot2); camel-bottle and camel-aid aren't one word. */
+const OWN_APP_CAMEL_PARTS = ["camelbot", "camelai", "camelbuilder"].map(ownAppNameKey);
 function ownAppNameReserved(name: string): boolean {
   const key = ownAppNameKey(name);
   if (key === "camel") return false;
   // Compare both sides with the same mapping: Midjourney itself contains "rn".
   if (OWN_APP_KNOWN_NAMES.has(key) || (key.endsWith("bot") && OWN_APP_KNOWN_NAMES.has(key.slice(0, -3)))) return true;
   const words = name.normalize("NFKD").replace(/[\p{M}\p{Cf}]/gu, "").split(/[^\p{L}\p{N}]+/gu).filter(Boolean).map(ownAppNameKey);
-  return words.some((word, index) => OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
+  return words.some((word, index) => OWN_APP_CAMEL_PARTS.some(part => word.includes(part))
+    || OWN_APP_CAMEL_WORDS.has(word) || OWN_APP_CAMEL_WORDS.has(word + (words[index + 1] ?? "")));
 }
 export const LINK_OFF = "This link doesn't work anymore.";
 export type PublicLinkWhy = "not_live" | "own_app" | "needs_server_storage" | "name_reserved" | "team_blocked";

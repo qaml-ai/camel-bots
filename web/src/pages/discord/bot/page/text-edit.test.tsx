@@ -21,10 +21,14 @@ vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ open, children }: { open: boolean; children: ReactNode }) => (open ? <div role="dialog">{children}</div> : null),
   DialogContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   DialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
-  DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
+  DialogDescription: ({ children, asChild }: { children: ReactNode; asChild?: boolean }) => (asChild ? <>{children}</> : <p>{children}</p>),
 }));
 vi.mock("../people", () => ({ ModalX: () => null }));
-vi.mock("../public-link", () => ({ publicLinkKey: (id: string) => ["bots", id, "public-link"] }));
+// The confirm window, drawn in place while open, so its words can be read.
+vi.mock("../public-link", () => ({
+  publicLinkKey: (id: string) => ["bots", id, "public-link"],
+  Confirm: ({ open, title, line, action }: { open: boolean; title: string; line: string; action: string }) => (open ? <div role="alertdialog"><h3>{title}</h3><p>{line}</p><button>{action}</button></div> : null),
+}));
 
 const render = (kind: "terms" | "privacy", edited: boolean) =>
   renderToStaticMarkup(<TextEditDialog bot={{ id: "bot_mochi", name: "mochi" }} code="demo" kind={kind} edited={edited} open onClose={() => {}} />);
@@ -40,7 +44,16 @@ beforeEach(() => {
 it("starts from the ready-made text in the owner's language, says what plain text does, and has nothing to save yet", () => {
   const html = render("terms", false);
   expect(html).toContain("<h2>Edit Terms of Service</h2>");
-  expect(html).toContain("Anyone can read this. Plain text: a short line on its own becomes a heading.");
+  // Three short lines: who reads it and how it shows, the link and who answers for it, the ready-made one.
+  expect(html).toContain("<p>Anyone can read this. It shows as plain text, with no links. A short line on its own becomes a heading.</p>"
+    + "<p>Your link stays the same, and changes show on it right away. You&#x27;re responsible for what you write here.</p>"
+    + "<p>The ready-made one updates itself when you publish changes. You can go back to it anytime.</p>");
+  // 16px on a phone (no iPhone zoom); the box fills a phone's free height; no room kept for the counter until it shows.
+  expect(html).toMatch(/<textarea[^>]*class="[^"]*max-sm:text-base/);
+  expect(html).toMatch(/<textarea[^>]*class="[^"]*max-sm:h-full/);
+  expect(html).toMatch(/<p id="[^"]*-count" aria-live="polite" class="[^"]*empty:hidden[^"]*"><\/p>/);
+  // The confirm window waits for "Use the ready-made one".
+  expect(html).not.toContain("alertdialog");
   expect(html).toMatch(/<textarea[^>]*>Using mochi\n\nmochi is a Discord bot made with camelAI\./);
   expect(html).not.toContain("Use the ready-made one");
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save<\/button>/);
