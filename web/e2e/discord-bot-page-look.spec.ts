@@ -95,12 +95,20 @@ test("a Tag on its own on a page is as wide as its words, not stretched to 160px
   }
 });
 
-test("a table's tag column gives its tag 120px: 152px with the cell's sides", async ({ page }) => {
+// Kit 3 round 1 (critic M4): a table scrolls sideways rather than cut anything, so a tag in it is never cut with "…".
+test("a table's tag is whole: its column is at least its widest tag and the cell's 16px sides", async ({ page }) => {
   await fixture(page, "columns");
   const head = page.locator("th.dash-tag-col");
   await expect(head).toHaveText("Status");
-  expect((await rect(head)).width).toBe(152);
-  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
+  const tags = page.locator("td.dash-tag-col .dash-tag");
+  await expect(tags.first()).toBeVisible();
+  let widest = 0;
+  for (const tag of await tags.all()) {
+    expect(await tag.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    widest = Math.max(widest, (await rect(tag)).width);
+  }
+  // A table as wide as its card shares the room it doesn't need among its columns, so the column may be wider.
+  expect(Math.round((await rect(head)).width)).toBeGreaterThanOrEqual(Math.round(widest + 32));
 });
 
 test("on a phone a table stays a table: it scrolls sideways at its own sizes, its first column pinned and marked", async ({ page }) => {
@@ -109,12 +117,14 @@ test("on a phone a table stays a table: it scrolls sideways at its own sizes, it
   const first = page.locator("tbody tr").first().locator("td").first();
   await expect(page.getByRole("columnheader", { name: "Status" })).toBeVisible();
   await expect(first).toBeVisible();
-  // Wider than its card, so it scrolls; nothing squeezed: the tag column keeps its 152px, the row its 48px.
+  // Wider than its card, so it scrolls; nothing squeezed or cut: every tag whole, the row 48px. Its right edge fades
+  // while more is off to the right.
   const sizes = await wrap.evaluate(el => ({ scroll: el.scrollWidth, client: el.clientWidth }));
   expect(sizes.scroll).toBeGreaterThan(sizes.client);
-  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
+  for (const tag of await page.locator("td.dash-tag-col .dash-tag").all()) expect(await tag.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(Math.round((await rect(first)).height)).toBe(48);
   await expect(wrap).not.toHaveAttribute("data-scrolled");
+  await expect(wrap).toHaveAttribute("data-more", "");
   const before = await rect(first);
   await wrap.evaluate(el => { el.scrollLeft = 160; });
   await expect(wrap).toHaveAttribute("data-scrolled", "");
@@ -159,9 +169,13 @@ test("People's heading row is 36px, as the board's, and so is its loading stand-
   await expect(people.getByRole("columnheader", { name: "Member" })).toBeVisible();
   // A heading row's box takes one of its 1px lines with it: 36px between the lines here (Mod-People: y 281 and 318).
   expect(Math.round((await rect(people.locator("thead tr"))).height)).toBe(37);
-  // Another table's: 32px between them.
+  // Another table's: 32px between them. A table's borders are drawn on its cells, each whole (separate borders, so a
+  // pinned column keeps its lines as the rest scroll): the line under this heading row is the first row's own top line,
+  // so the heading row's box is the 32px alone. (Collapsed borders used to put half that line in it: 33px.)
   await fixture(page, "columns");
-  expect(Math.round((await rect(page.locator("thead tr"))).height)).toBe(33);
+  expect(Math.round((await rect(page.locator("thead tr"))).height)).toBe(32);
+  const line = await page.locator("tbody tr").first().locator("td").first().evaluate(el => getComputedStyle(el).borderTopWidth);
+  expect(line).toBe("1px");
 });
 
 test("a person with nothing under the name has the name on the picture's middle; with a quote, at its top", async ({ page }) => {

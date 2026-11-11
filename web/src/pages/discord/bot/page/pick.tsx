@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Hash, X } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronDown, Folder, Hash, Image, Megaphone, MessagesSquare, Radio, Volume2, X, type LucideIcon } from "lucide-react";
 import { Popover } from "radix-ui";
 import { ApiError } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -14,19 +14,26 @@ import { Avatar } from "./cells";
  * so; when there is no list to show (the viewer isn't in the server, Discord didn't answer), an id or a mention can be
  * pasted, and the server checks it.
  *
- * Two closed looks. `settings`: the first chosen one, then "+2" for the rest (Settings' rows, and a page's channel and
- * role fields). `chips`: every chosen one as a chip in the box with a cross, Discord's multi-pick select (a select or
- * a member field with `multiple`). Its lines then end on a check box rather than a tick.
+ * Two closed looks. `settings`: the first chosen one, then "+2" for the rest (Settings' rows, and a page's single
+ * channel and role fields). `chips`: every chosen one as a chip in the box with a cross, Discord's multi-pick select
+ * (every page field with `multiple`). Its lines then end on a check box rather than a tick.
+ *
+ * A page's field (`inForm`) draws as Discord's own selects do: a role as a colour dot and its name (Settings keeps its
+ * pills), a channel with its kind's mark (#, a megaphone, a speaker…) under its category's heading, the list searchable,
+ * a chosen one nobody can name as "Unknown channel", and its list opening downward on a lifted surface.
  */
 export type PickLook = "channel" | "role" | "member" | "choice";
 
-/** From this many choices the list can be searched. */
+/** From this many choices the list can be searched (Settings, and a page's select of several). */
 const SEARCH_FROM = 9;
 
 type Line = { key: string; id: string; target?: PickerTarget; none?: true };
 
 /** Discord's colour for a role as CSS; a role with none keeps the pill's own grey. */
 const roleColour = (color: number | undefined): CSSProperties | undefined => (color ? { "--role": `#${color.toString(16).padStart(6, "0")}` } as CSSProperties : undefined);
+
+/** A channel's mark by its kind, as Discord's channel list draws it. */
+const KIND_MARK: Readonly<Record<string, LucideIcon>> = { text: Hash, announcement: Megaphone, voice: Volume2, stage: Radio, forum: MessagesSquare, media: Image, category: Folder };
 
 /** The people whose name or username has what was typed (case aside, an "@" before it or not), or whose id it is. */
 export function searchPeople(people: PickerTarget[], query: string): PickerTarget[] {
@@ -44,6 +51,21 @@ function PersonName({ target, size, user = true }: { target: PickerTarget; size:
   </>;
 }
 
+/**
+ * Where a page field's list opens (kit 3): under its field, as tall as the room down to the screen's foot (`most` at
+ * most), and over it only when under 200px are left below and more is above. In a window it never covers the
+ * window's title.
+ */
+export function roomUnder(element: Element | null, most = 360): { side: "bottom" | "top"; height: number } {
+  if (!element || typeof window === "undefined") return { side: "bottom", height: most };
+  const box = element.getBoundingClientRect();
+  const title = element.closest(".dash-modal")?.querySelector(".dash-modal-title")?.getBoundingClientRect();
+  const below = window.innerHeight - 8 - box.bottom - 6;
+  const above = box.top - 6 - Math.max(8, title ? title.bottom + 8 : 8);
+  const side = below >= 200 || below >= above ? "bottom" : "top";
+  return { side, height: Math.max(120, Math.min(most, side === "bottom" ? below : above)) };
+}
+
 export interface PickWords {
   /** The list on its way. */
   loading: string;
@@ -57,6 +79,10 @@ export interface PickWords {
   search: string;
   paste: string;
   pasteProblem: string;
+  /** A page's field: the line that offers the paste ("Or paste a channel ID or #mention."). */
+  pasteLead?: string;
+  /** A page's field: a chosen one nobody can name ("Unknown channel"). */
+  unknown?: string;
 }
 
 export interface PickProps {
@@ -75,6 +101,12 @@ export interface PickProps {
   /** The server searches: what is typed is asked for (`onQuery`), and `known` is its answer. */
   search?: boolean;
   onQuery?: (q: string) => void;
+  /** A search the server runs: who the chosen ones are, asked for by their ids (a default, or one picked before). */
+  named?: PickerTarget[];
+  /** Those are still on their way. */
+  naming?: boolean;
+  /** The list didn't come: ask for it again (a page's field). */
+  onRetry?: () => void;
   /** A line at the top for "nothing chosen" (one pick only), with these words. */
   none?: string;
   /** What the closed field says with nothing chosen. */
@@ -89,31 +121,33 @@ export interface PickProps {
   pasteKind?: "channel" | "role" | "member";
   /** "Up to 3." under the list. A page's field with no `max` of its own stops at 25 and says nothing. */
   showMax?: boolean;
-  /** A page's field (kit 3), not a Settings row: its list's notes sit under a hairline (index.css). */
+  /** A page's field (kit 3), not a Settings row: Discord's selects' look (above). */
   inForm?: boolean;
   /** Our words: the app's (Settings) or the page's host (a page's field). */
   t: (source: string, values?: Record<string, string | number>) => string;
 }
 
-export function Pick({ id, look, many, max, label, value, onChange, known, loading, error, search: remote = false, onQuery, none, placeholder, closed = "settings", words, invalid, describedBy, busy = false, pasteKind, showMax = true, inForm = false, t }: PickProps) {
+export function Pick({ id, look, many, max, label, value, onChange, known, loading, error, search: remote = false, onQuery, named, naming = false, onRetry, none, placeholder,
+  closed = "settings", words, invalid, describedBy, busy = false, pasteKind, showMax = true, inForm = false, t }: PickProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [pasted, setPasted] = useState("");
   const [pasteProblem, setPasteProblem] = useState("");
+  const [place, setPlace] = useState<{ side: "bottom" | "top"; height: number } | null>(null);
   const listId = useId();
   const chosenId = useId();
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const paste = useRef<HTMLInputElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLElement | null>(null);
   // Everyone a search has shown, so a chosen person keeps their name when the next search doesn't find them.
   const seen = useRef(new Map<string, PickerTarget>());
-  for (const target of known ?? []) seen.current.set(target.id, target);
+  for (const target of [...(known ?? []), ...(named ?? [])]) seen.current.set(target.id, target);
 
   const chips = closed === "chips";
   const chosen = [...value];
-  const searchable = remote || (!!known && known.length >= SEARCH_FROM);
+  const searchable = remote || (!!known && (inForm && look !== "choice" ? known.length > 0 : known.length >= SEARCH_FROM));
   const full = many && max !== undefined && chosen.length >= max;
   const find = (entry: string) => known?.find(candidate => candidate.id === entry) ?? (remote ? seen.current.get(entry) : undefined);
   const typed = query.trim();
@@ -140,6 +174,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
   // Nothing is typed while the list is closed, so `lines` here is the whole list the next opening shows.
   const show = (next: boolean) => {
     if (next && busy) return;
+    if (next && inForm) setPlace(roomUnder(box.current));
     setOpen(next);
     setQuery("");
     onQuery?.("");
@@ -177,13 +212,31 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
     else if (!chosen.includes(found)) onChange([...chosen, found]);
   };
 
+  /** A role's dot in its colour; a role with none, or one nobody can name, a grey one. */
+  const dot = (color?: number) => <span className="dash-pick-dot" style={roleColour(color)} aria-hidden="true" />;
   /** A chosen one as the closed field and the list name it. */
   const name = (entry: string, target?: PickerTarget, where: "field" | "line" | "chip" = "field") => {
     const found = target ?? find(entry);
-    if (!found) return <span className="dash-pick-gone">{known && !remote ? t("Unavailable ({id})", { id: entry }) : entry}</span>;
+    if (!found) {
+      if (!inForm) return <span className="dash-pick-gone">{known && !remote ? t("Unavailable ({id})", { id: entry }) : entry}</span>;
+      // A page's field never shows a bare id: who it is is on its way, or nobody can say.
+      if (naming || (loading && !known && !remote)) return <span className="dash-pick-none">{words.loading}</span>;
+      const unknown = <span className="dash-pick-gone">{words.unknown ?? entry}</span>;
+      if (look === "channel") return <><Hash className="dash-pick-hash" aria-hidden="true" />{unknown}</>;
+      if (look === "role") return <>{dot()}{unknown}</>;
+      if (look === "member") return <><Avatar name="?" src={null} size={where === "line" ? 24 : 20} className="dash-pick-face" />{unknown}</>;
+      return unknown;
+    }
     if (look === "member") return <PersonName target={found} size={where === "line" ? 24 : 20} user={where !== "chip"} />;
     if (look === "choice") return <span className="dash-pick-name">{found.name}</span>;
-    if (look === "role") return <span className="dash-role" style={roleColour(found.color)}><span className="dash-role-name">{found.name.replace(/^@/, "")}</span></span>;
+    if (look === "role") {
+      const roleName = <span className={inForm ? "dash-pick-name" : "dash-role-name"}>{found.name.replace(/^@/, "")}</span>;
+      return inForm ? <>{dot(found.color)}{roleName}</> : <span className="dash-role" style={roleColour(found.color)}>{roleName}</span>;
+    }
+    if (inForm) {
+      const Mark = KIND_MARK[found.kind ?? "text"] ?? Hash;
+      return <><Mark className="dash-pick-hash" aria-hidden="true" /><span className="dash-pick-name">{found.name.replace(/^#/, "")}</span></>;
+    }
     // A category has no "#" in Discord either.
     return found.name.startsWith("#")
       ? <><Hash className="dash-pick-hash" aria-hidden="true" /><span className="dash-pick-name">{found.name.slice(1)}</span></>
@@ -191,7 +244,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
   };
   const plainName = (entry: string) => {
     const found = find(entry);
-    return found ? found.name.replace(/^@/, "") : entry;
+    return found ? found.name.replace(/^[@#]/, "") : inForm ? words.unknown ?? entry : entry;
   };
   const first = chosen[0];
   // While the list is on its way a chosen id would flash as digits: say what is happening instead.
@@ -206,7 +259,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
 
   const field = chips
     ? <Popover.Anchor asChild>
-      <div className={cn("dash-input dash-chips", open && "is-open", busy && "is-busy", invalid && "is-invalid")}>
+      <div ref={element => { box.current = element; }} className={cn("dash-input dash-chips", open && "is-open", busy && "is-busy", invalid && "is-invalid")}>
         {chosen.length ? <ul className="dash-chips-list" aria-label={t("Chosen for {setting}", { setting: label })}>
           {chosen.map(entry => <li key={entry} className={cn("dash-chip", look === "member" && "is-person")}>
             {name(entry, undefined, "chip")}
@@ -217,7 +270,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
         </ul> : <span className="dash-pick-none dash-chips-hint">{placeholder}</span>}
         <span id={chosenId} className="sr-only">{chosen.map(plainName).join(", ")}</span>
         <Popover.Trigger asChild>
-          <button ref={trigger} id={id} type="button" role="combobox" className="dash-chips-open" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
+          <button id={id} type="button" role="combobox" className="dash-chips-open" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
             aria-invalid={invalid || undefined} aria-disabled={busy || undefined} aria-describedby={[chosen.length ? chosenId : "", describedBy ?? ""].filter(Boolean).join(" ") || undefined} {...pointer}>
             <ChevronDown className="dash-pick-arrow" aria-hidden="true" />
           </button>
@@ -225,7 +278,7 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
       </div>
     </Popover.Anchor>
     : <Popover.Trigger asChild>
-      <button id={id} type="button" role="combobox" className="dash-input dash-pick dash-focus" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
+      <button ref={element => { box.current = element; }} id={id} type="button" role="combobox" className="dash-input dash-pick dash-focus" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? listId : undefined}
         aria-invalid={invalid || undefined} aria-disabled={busy || undefined} aria-describedby={describedBy} {...pointer}>
         <span className="dash-pick-value">
           {first === undefined ? <span className="dash-pick-none">{placeholder}</span>
@@ -243,11 +296,15 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
   if (remote && loading && !lines.length) note = <p className="dash-pick-note" role="status">{words.loading}</p>;
   else if (known && !lines.length) note = <p className="dash-pick-note">{typed ? t("Nothing matches.") : remote ? words.type : words.nothing}</p>;
   else if (remote && !typed && words.type) note = <p className="dash-pick-note">{words.type}</p>;
+  // A channel's category is a heading over its channels (a page's field, with nothing typed); a screen reader hears it
+  // with each channel.
+  const groups = inForm && look === "channel" && !typed;
 
   return <Popover.Root open={open} onOpenChange={show}>
     {field}
     <Popover.Portal>
-      <Popover.Content className={cn("dash-pick-menu", chips && "is-chips", inForm && "is-field")} align="start" sideOffset={4} collisionPadding={8} aria-label={label}
+      <Popover.Content className={cn("dash-pick-menu", chips && "is-chips", inForm && "is-field")} align="start" sideOffset={inForm ? 6 : 4} collisionPadding={8} aria-label={label}
+        {...(inForm && place ? { side: place.side, avoidCollisions: false, style: { maxHeight: place.height } } : {})}
         onOpenAutoFocus={event => { event.preventDefault(); (searchable ? search.current : known ? list.current : paste.current ?? list.current)?.focus(); }}>
         {searchable ? <input ref={search} type="text" role="combobox" className="dash-input dash-pick-search" autoComplete="off" spellCheck={false}
           aria-label={words.search} placeholder={words.search}
@@ -256,19 +313,29 @@ export function Pick({ id, look, many, max, label, value, onChange, known, loadi
         {/* With no list and nothing chosen there are no lines, and an empty box would only be a stop for the Tab key. */}
         {known || lines.length ? <div ref={list} id={listId} role="listbox" className="dash-pick-list" tabIndex={searchable ? undefined : 0} aria-label={t("Choices for {setting}", { setting: label })}
           aria-multiselectable={many || undefined} aria-activedescendant={searchable ? undefined : activeId} onKeyDown={searchable ? undefined : keys}>
-          {lines.map((line, index) => <div key={line.key} id={`${listId}-${index}`} role="option" className={cn("dash-pick-line", look === "member" && "is-person")} aria-selected={picked(line)} aria-disabled={blocked(line) || undefined}
-            data-active={index === at || undefined} onPointerMove={() => { if (!blocked(line)) setActive(index); }} onClick={() => pick(line)}>
-            <span className="dash-pick-value">{line.none ? <span className="dash-pick-name">{none}</span> : name(line.id, line.target, "line")}</span>
-            {line.target?.detail && look !== "member" ? <span className="dash-pick-detail">{line.target.detail}</span> : null}
-            {chips ? <span className={cn("dash-pick-box", picked(line) && "is-on")} aria-hidden="true">{picked(line) ? <Check /> : null}</span>
-              : picked(line) ? <Check className="dash-pick-tick" aria-hidden="true" /> : null}
-          </div>)}
+          {lines.map((line, index) => {
+            const group = groups && line.target?.group ? line.target.group : null;
+            const head = group && group !== (lines[index - 1]?.target?.group ?? null) ? <div className="dash-pick-head" aria-hidden="true">{group}</div> : null;
+            return <Fragment key={line.key}>
+              {head}
+              <div id={`${listId}-${index}`} role="option" className={cn("dash-pick-line", look === "member" && "is-person")} aria-selected={picked(line)} aria-disabled={blocked(line) || undefined}
+                data-active={index === at || undefined} onPointerMove={() => { if (!blocked(line)) setActive(index); }} onClick={() => pick(line)}>
+                <span className="dash-pick-value">{line.none ? <span className="dash-pick-name">{none}</span> : name(line.id, line.target, "line")}</span>
+                {group ? <span className="sr-only">, {group}</span> : null}
+                {line.target?.detail && look !== "member" && !inForm ? <span className="dash-pick-detail">{line.target.detail}</span> : null}
+                {chips ? <span className={cn("dash-pick-box", picked(line) && "is-on")} aria-hidden="true">{picked(line) ? <Check /> : null}</span>
+                  : picked(line) ? <Check className="dash-pick-tick" aria-hidden="true" /> : null}
+              </div>
+            </Fragment>;
+          })}
         </div> : null}
         {!failed
           ? waiting ? <p className="dash-pick-note" role="status">{words.loading}</p> : note
           : <div className="dash-pick-paste">
             {/* No list (not in that server, or Discord couldn't say): an id can still be pasted, and the server checks it. */}
-            <p className="dash-pick-note">{notInServer ? words.outside : words.down}</p>
+            <p className="dash-pick-note">{notInServer ? words.outside : words.down}
+              {!notInServer && onRetry ? <> <button type="button" className="dash-pick-retry dash-focus" onClick={onRetry}>{t("Try again")}</button></> : null}</p>
+            {words.pasteLead ? <p className="dash-pick-note is-lead">{words.pasteLead}</p> : null}
             <div className="dash-pick-paste-row">
               <input ref={paste} type="text" className="dash-input" autoComplete="off" aria-label={words.paste} placeholder={words.paste}
                 aria-invalid={pasteProblem ? true : undefined} value={pasted} onChange={event => { setPasted(event.target.value); setPasteProblem(""); }}

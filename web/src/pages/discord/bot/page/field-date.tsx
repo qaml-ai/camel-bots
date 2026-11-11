@@ -1,13 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Popover } from "radix-ui";
-import { formatDuration, parseDuration } from "@shared/bot-config";
 import { cn } from "@/lib/utils";
+import { DashSelect } from "./dash-select";
 import {
-  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel, nextHalfHour, parseClock, parseDay,
-  parseTypedClock, sameDay, splitWall, weekdayNames, weekStart, zonedParts, zonedToUtc, zoneName, type Clock, type Day,
+  addDays, addMonths, clock24, clockLabel, clockText, dayLabel, dayLong, dayText, DURATION_UNITS, durationAmount, durationValue, HALF_HOURS, joinWall, localZone, monthGrid, monthLabel,
+  nextHalfHour, parseClock, parseDay, parseTypedClock, readDuration, sameDay, splitWall, unitWord, weekdayNames, weekStart, zonedParts, zoneShort,
+  type Clock, type Day, type DurationUnit,
 } from "./dates";
 import { usePageHost } from "./host";
+import { roomUnder } from "./pick";
 
 /**
  * A page's `date` and `datetime` fields (kit 3), after Discord's Create Event window: the day in a field that opens a
@@ -140,7 +142,6 @@ export function DateTimeField({ id, labelId, label, value, busy, invalid, descri
   const { t, locale } = usePageHost();
   const { day, time } = splitWall(value);
   const picked = parseDay(day), clock = parseClock(time);
-  const at = picked && clock ? zonedToUtc(picked, clock, zone) : Date.now();
   const zoneId = `${id}-zone`;
   const described = [describedBy, zoneId].filter(Boolean).join(" ");
   // What a problem is about: the day when there is none, else the time when there is none, else both.
@@ -152,32 +153,34 @@ export function DateTimeField({ id, labelId, label, value, busy, invalid, descri
       <TimeBox id={`${id}-time`} label={t("{field}, time", { field: label })} value={time} busy={busy} invalid={timeBad} describedBy={described} locale={locale}
         onChange={next => onChange(joinWall(day, next))} />
     </div>
-    <p id={zoneId} className="dash-when-zone">{t("Shown in your time zone, {zone}.", { zone: zoneName(zone, locale, at) })}</p>
+    {/* One short name in every language: "UTC", or the zone's city. */}
+    <p id={zoneId} className="dash-when-zone">{t("Times are in your time zone ({zone}).", { zone: zoneShort(zone) })}</p>
   </div>;
 }
 
 /**
- * `duration` (kit 3): a length of time typed the way people say it ("10m", "1h 30m", "2d"), as Settings' duration
- * rows take it, with what it reads as in the small line under it. The method gets whole milliseconds.
+ * `duration` (kit 3): a length of time as Discord's timeout and invite pickers say one, an amount and its unit in the
+ * person's words ("3" "days", "3" "jours", "3" "日"), never "3d". The method gets whole milliseconds. Enter in the
+ * amount presses the window's action. Settings' own duration rows are another thing and stay as they are.
  */
-export function DurationField({ id, value, busy, invalid, describedBy, problemShown, onChange, onEnter }: {
-  id: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; problemShown: boolean; onChange: (next: string) => void; onEnter?: () => void;
+export function DurationField({ id, label, value, busy, invalid, describedBy, onChange, onEnter, inWindow }: {
+  id: string; label: string; value: string; busy: boolean; invalid?: boolean; describedBy?: string; onChange: (next: string) => void; onEnter?: () => void; inWindow?: boolean;
 }) {
-  const { t } = usePageHost();
-  const read = parseDuration(value);
-  const readsId = `${id}-reads`;
-  // What it reads as, when that says more than what is typed ("90m" reads as 1h 30m; "3d" is just 3d), or that it
-  // can't be read. A problem takes the line's place.
-  const hint = !value.trim() || problemShown ? null
-    : read === null ? t("Type a time like 30s, 10m, 2h or 1d.")
-    : formatDuration(read) !== value.trim().replace(/\s+/g, " ") ? t("Reads as {duration}.", { duration: formatDuration(read) }) : null;
-  return <>
-    <input id={id} type="text" className="dash-input" autoComplete="off" spellCheck={false} value={value} placeholder={t("Like 10m, 2h or 1d")} readOnly={busy}
-      aria-invalid={invalid || undefined} aria-describedby={[describedBy, hint ? readsId : ""].filter(Boolean).join(" ") || undefined}
-      onChange={event => onChange(event.target.value)}
+  const { t, locale } = usePageHost();
+  const { amount, unit } = readDuration(value);
+  const n = durationAmount(amount);
+  const units = unit === "second" ? ["second" as const, ...DURATION_UNITS] : DURATION_UNITS;
+  return <div className="dash-when dash-dur">
+    <input id={id} type="text" inputMode="decimal" className="dash-input dash-dur-amount" autoComplete="off" spellCheck={false} value={amount} readOnly={busy}
+      aria-invalid={invalid || undefined} aria-describedby={describedBy}
+      onChange={event => onChange(durationValue(event.target.value, unit))}
       onKeyDown={event => { if (onEnter && event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); onEnter(); } }} />
-    {hint ? <p id={readsId} className="dash-field-hint">{hint}</p> : null}
-  </>;
+    <label className="sr-only" htmlFor={`${id}-unit`}>{t("{field}, unit", { field: label })}</label>
+    <div className="dash-dur-unit">
+      <DashSelect id={`${id}-unit`} value={unit} disabled={busy} size={inWindow ? "window" : "page"} onChange={next => onChange(durationValue(amount, next as DurationUnit))}
+        choices={units.map(one => ({ value: one, label: unitWord(one, n, locale) }))} />
+    </div>
+  </div>;
 }
 
 /** The time a field shows for what it holds: the time in the person's words, nothing, or what they typed. */
@@ -212,8 +215,11 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
   }, [value, locale]);
   const set = (next: string) => { held.current = next; onChange(next); };
   const nearest = (clock: Clock | null) => (clock ? Math.min(HALF_HOURS.length - 1, Math.round((clock.h * 60 + clock.min) / 30)) : 18);
+  // Its list opens under the box, as tall as the room below (pick.tsx's rule).
+  const [place, setPlace] = useState<{ side: "bottom" | "top"; height: number } | null>(null);
   const openList = () => {
     if (busy) return;
+    setPlace(roomUnder(input.current?.parentElement ?? null, 272));
     setOpen(true);
     setActive(nearest(parseClock(value) ?? parseTypedClock(text, locale)));
   };
@@ -240,7 +246,7 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
     const clock = parseTypedClock(typed, locale);
     set(!typed.trim() ? "" : clock ? clockText(clock) : "?");
     if (clock) setActive(nearest(clock));
-    if (!open) setOpen(true);
+    if (!open) openList();
   };
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -276,7 +282,9 @@ function TimeBox({ id, label, value, busy, invalid, describedBy, locale, onChang
       </div>
     </Popover.Anchor>
     <Popover.Portal>
-      <Popover.Content className="dash-pick-menu dash-time-menu" align="start" sideOffset={4} collisionPadding={8}
+      {/* As wide as its box (120px at least) and lined up with its right edge, so it never hangs past the window. */}
+      <Popover.Content className="dash-pick-menu dash-time-menu is-field" align="end" sideOffset={6} collisionPadding={8}
+        {...(place ? { side: place.side, avoidCollisions: false, style: { maxHeight: place.height } } : {})}
         onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}
         // The box is outside the list: pressing it again must not close what it opens.
         onInteractOutside={event => { if (event.target instanceof Node && input.current?.parentElement?.contains(event.target)) event.preventDefault(); }}>

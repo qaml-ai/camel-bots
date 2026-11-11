@@ -130,11 +130,13 @@ export function weekStart(locale: string): number {
   return ["fr", "de", "es", "it", "nl", "pl", "ru", "sv"].includes(locale.split("-")[0]!) ? 1 : 0;
 }
 
-/** A month as the calendar shows it: six weeks of seven days, from the week the 1st is in. */
+/** A month as the calendar shows it: the weeks it needs (four to six) of seven days, from the week the 1st is in. */
 export function monthGrid(y: number, m: number, firstDay: number): Day[][] {
   const first = { y, m, d: 1 };
-  const start = addDays(first, -((weekdayOf(first) - firstDay + 7) % 7));
-  return Array.from({ length: 6 }, (_, week) => Array.from({ length: 7 }, (_, at) => addDays(start, week * 7 + at)));
+  const before = (weekdayOf(first) - firstDay + 7) % 7;
+  const start = addDays(first, -before);
+  const weeks = Math.ceil((before + daysIn(y, m)) / 7);
+  return Array.from({ length: weeks }, (_, week) => Array.from({ length: 7 }, (_, at) => addDays(start, week * 7 + at)));
 }
 
 /** A day as a Date for `Intl` to write in UTC (it is a calendar day: no zone moves it). */
@@ -179,11 +181,65 @@ export function zoneName(zone: string, locale: string, at = Date.now()): string 
   return zone.replace(/_/g, " ");
 }
 
+/**
+ * A zone's short name, the same in every language: "UTC", or its city ("Paris", "New York", "Tokyo"), as the time
+ * zone settings of most apps name one.
+ */
+export function zoneShort(zone: string): string {
+  if (/^(Etc\/)?(UTC|GMT|Universal|Zulu)$/i.test(zone)) return "UTC";
+  const city = zone.split("/").pop() ?? zone;
+  return city.replace(/_/g, " ");
+}
+
 /** The next half hour on `zone`'s clock after `ms`: the time a picked day starts with, as Discord's events do. */
 export function nextHalfHour(ms: number, zone: string): Clock {
   const { clock } = zonedParts(ms, zone);
   const next = ((Math.floor((clock.h * 60 + clock.min) / 30) + 1) * 30) % (24 * 60);
   return { h: Math.floor(next / 60), min: next % 60 };
+}
+
+/**
+ * A `duration` field (kit 3): an amount and a unit, as Discord's own timeout and invite pickers say a length of time
+ * ("3 days", "3 jours", "3 日"), never "3d". The field holds "3|day"; the method gets whole milliseconds.
+ */
+export type DurationUnit = "second" | "minute" | "hour" | "day" | "week";
+const UNIT_MS: Readonly<Record<DurationUnit, number>> = { second: 1000, minute: MINUTE, hour: 60 * MINUTE, day: DAY_MS, week: 7 * DAY_MS };
+/** The units a field offers, shortest first. Seconds only for a length that needs them. */
+export const DURATION_UNITS: readonly DurationUnit[] = ["minute", "hour", "day", "week"];
+const BIG_FIRST: readonly DurationUnit[] = ["week", "day", "hour", "minute", "second"];
+
+export const durationValue = (amount: string, unit: DurationUnit) => `${amount}|${unit}`;
+/** A length in ms as the field first shows it: in the largest unit it is a whole number of ("3 days", "90 minutes"). */
+export function durationOf(ms: number): string {
+  const unit = BIG_FIRST.find(one => ms > 0 && ms % UNIT_MS[one] === 0) ?? (ms % 1000 === 0 || ms === 0 ? "minute" : "second");
+  return durationValue(ms === 0 ? "0" : String(Math.round((ms / UNIT_MS[unit]) * 1000) / 1000), unit);
+}
+/** What a field holds, read: its amount as typed and its unit. */
+export function readDuration(value: string): { amount: string; unit: DurationUnit } {
+  const [amount = "", unit = "minute"] = value.split("|");
+  return { amount, unit: (BIG_FIRST as readonly string[]).includes(unit) ? unit as DurationUnit : "minute" };
+}
+/** The amount as a number ("1,5" too); null when it isn't one, or is below 0. */
+export function durationAmount(amount: string): number | null {
+  const text = amount.trim().replace(",", ".");
+  if (!text || !/^\d*\.?\d+$/.test(text)) return null;
+  return Number(text);
+}
+/** What the method gets: whole milliseconds; null when the amount can't be read. */
+export function durationMs(value: string): number | null {
+  const { amount, unit } = readDuration(value);
+  const n = durationAmount(amount);
+  return n === null ? null : Math.round(n * UNIT_MS[unit]);
+}
+/** A unit's word for an amount, in the person's language: "days", "jours", "日"; the plural one for no amount. */
+export function unitWord(unit: DurationUnit, amount: number | null, locale: string): string {
+  const parts = new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long" }).formatToParts(amount ?? 2);
+  return parts.filter(part => part.type === "unit").map(part => part.value).join("").trim() || unit;
+}
+/** A length in words, in its largest unit: "1 hour", "3 days", "1,5 heure". For "Enter 1 hour or more." */
+export function durationWords(ms: number, locale: string): string {
+  const unit = BIG_FIRST.find(one => ms >= UNIT_MS[one]) ?? "second";
+  return new Intl.NumberFormat(locale, { style: "unit", unit, unitDisplay: "long", maximumFractionDigits: 1 }).format(ms / UNIT_MS[unit]);
 }
 
 /** The times the time list offers: every half hour of the day. */

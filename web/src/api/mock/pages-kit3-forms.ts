@@ -42,6 +42,8 @@ export const KIT3_PEOPLE: readonly ServerMember[] = PEOPLE.map((_, index) => per
 
 /** The member search (`GET …/members?q=`): names and usernames that start with what was typed, then those that have it. */
 export function searchKit3People(q: string): ServerMember[] {
+  // An id finds that one person, or nobody: how a field names someone already chosen.
+  if (/^\d{17,20}$/.test(q.trim())) return KIT3_PEOPLE.filter(one => one.id === q.trim()).map(one => ({ ...one }));
   const typed = q.trim().toLowerCase().replace(/^@/, "");
   if (!typed) return [];
   const starts = KIT3_PEOPLE.filter(one => one.name.toLowerCase().startsWith(typed) || one.username.startsWith(typed));
@@ -127,21 +129,21 @@ export function kit3Call(book: Kit3Book, method: string, args: Record<string, un
       for (const id of idsOf(args.channel)) if (!channelOk(id, ["text", "announcement"])) invalid("channel", "That channel isn't in this server. Pick another.");
       for (const id of idsOf(args.roles)) if (!roleOk(id)) invalid("roles", "That role isn't in this server. Pick another.");
       book.giveaway = { ...book.giveaway, prize, endsAt: ends, entries: 0, ended: false };
-      return { ok: true };
+      return { ok: true, done: `Started. ${prize} is up for grabs.` };
     }
     case "giveaway_end":
       book.giveaway = { ...book.giveaway, ended: true, endsAt: Date.now() };
-      return { ok: true };
+      return { ok: true, done: "Ended early. The winners were told by DM." };
     case "giveaway_hosts_save": {
       const hosts = idsOf(args.hosts);
       if (hosts.some(id => !lists.members.some(one => one.id === id))) invalid("hosts", "Someone in that list isn't in this server. Take them off.");
       if (typeof args.winner_role === "string" && !roleOk(args.winner_role)) invalid("winner_role", "That role isn't in this server. Pick another.");
       book.hosts = hosts;
-      return { ok: true };
+      return { ok: true, done: `Saved. ${hosts.length === 1 ? "1 host" : `${hosts.length} hosts`} can run giveaways.` };
     }
     case "giveaway_give_role": {
       if (typeof args.role !== "string" || !roleOk(args.role)) invalid("role", "That role isn't in this server. Pick another.");
-      return { ok: true };
+      return { ok: true, done: "Gave them the role." };
     }
     default: throw new ApiError(404, "not_found", `No method named "${method}"`);
   }
@@ -181,7 +183,7 @@ export const GIVEAWAYS_TREE: PageTree = {
     ]),
     node("Section", { title: lit("Hosts"), description: lit("Hosts can start and end giveaways.") }, [
       node("Form", { action: lit("giveaway_hosts_save"), submit: lit("Save") }, [
-        field({ name: "hosts", label: "Hosts", type: "member", multiple: true, max: 5 }),
+        field({ name: "hosts", label: "Who hosts", type: "member", multiple: true, max: 5, default: [KIT3_PEOPLE[1]!.id, KIT3_PEOPLE[7]!.id] }),
         field({ name: "draw_day", label: "Next draw", type: "date" }),
         field({ name: "cooldown", label: "Time between giveaways", type: "duration", default: 3 * DAY, min: HOUR }),
         field({ name: "winner_role", label: "Winners get", type: "role" }),

@@ -5,7 +5,7 @@ import { api } from "@/api";
 import { keys } from "@/api/queries";
 import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageMentions, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
-import { fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost, type PickKind, type PickList } from "./host";
+import { doneWords, fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost, type PickKind, type PickList } from "./host";
 
 /** A fetch the server answered with an error (not a failed request): its error as the page shows it. */
 class PageFailure extends Error {
@@ -116,9 +116,11 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
 
   const call = useCallback<PageHost["call"]>(async (method, args, id) => {
     try {
-      await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), version, id, method, args });
+      const answer = await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), version, id, method, args });
       await client.invalidateQueries({ queryKey: keys.pageData(botId) });
-      return { outcome: "ok" };
+      // Kit 3: the method's own words for what it did (`{ done: "…" }`), shown where it was pressed. Nothing else.
+      const done = doneWords(answer.result);
+      return done ? { outcome: "ok", done } : { outcome: "ok" };
     } catch (error) {
       const failure = errorOf(error);
       const words = refusalOf(failure);
@@ -130,7 +132,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     }
   }, [botId, guild, preview, as, version, client]);
 
-  const usePickList = useCallback((kind: PickKind, q: string) => usePickSource(botId, guild, preview, kind, q), [botId, guild, preview]);
+  const usePickList = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids), [botId, guild, preview]);
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
@@ -143,7 +145,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
  * fetch each for the whole page, shared with Settings) and the member search for what is typed; in the preview, the
  * test server's, people included, all in one. Kept 30 seconds; not asked again on its own.
  */
-function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string): PickList {
+function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string, ids: readonly string[]): PickList {
   const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
   const typed = q.trim().slice(0, 100);
   const live = !preview && guild !== null;
@@ -151,8 +153,17 @@ function usePickSource(botId: string, guild: string | null, preview: boolean, ki
   const channels = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "channels"), queryFn: () => api.serverBotChannels(guild!, botId), enabled: live && kind === "channel", ...options });
   const roles = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "roles"), queryFn: () => api.serverBotRoles(guild!, botId), enabled: live && kind === "role", ...options });
   const members = useQuery({ queryKey: keys.serverMembers(botId, guild ?? "", typed), queryFn: () => api.serverBotMembers(guild!, botId, typed), enabled: live && kind === "member" && typed !== "", placeholderData: keepPreviousData, ...options });
-  if (preview) return { channels: previewed.data?.channels, roles: previewed.data?.roles, members: previewed.data ? previewed.data.members ?? [] : undefined, loading: previewed.isPending, error: previewed.error };
+  // Who the chosen people are: the search takes an id and answers that one person, or nobody. Asked once per id.
+  const looked = useQueries({
+    queries: (live && kind === "member" ? ids.filter(id => /^\d{17,20}$/.test(id)) : []).map(id => ({
+      queryKey: keys.serverMembers(botId, guild ?? "", id), queryFn: () => api.serverBotMembers(guild!, botId, id), staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false,
+    })),
+  });
+  if (preview) return { channels: previewed.data?.channels, roles: previewed.data?.roles, members: previewed.data ? previewed.data.members ?? [] : undefined, loading: previewed.isPending, error: previewed.error, retry: () => void previewed.refetch() };
   const query = kind === "channel" ? channels : kind === "role" ? roles : members;
-  if (kind === "member") return { members: typed ? members.data : [], loading: typed !== "" && members.isFetching, error: members.error, search: true };
-  return { channels: channels.data, roles: roles.data, loading: query.isPending && query.fetchStatus !== "idle", error: guild === null ? new Error("no server") : query.error };
+  if (kind === "member") {
+    return { members: typed ? members.data : [], loading: typed !== "" && members.isFetching, error: members.error, search: true,
+      named: looked.flatMap(result => result.data ?? []), naming: looked.some(result => result.isPending), retry: () => void members.refetch() };
+  }
+  return { channels: channels.data, roles: roles.data, loading: query.isPending && query.fetchStatus !== "idle", error: guild === null ? new Error("no server") : query.error, retry: () => void query.refetch() };
 }

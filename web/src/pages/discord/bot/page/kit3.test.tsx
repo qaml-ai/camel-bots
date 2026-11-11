@@ -4,11 +4,12 @@ import { pageErrorOf } from "@/api/pages";
 import { ApiError } from "@/api/types";
 import { GIVEAWAYS_TREE, kit3Book, kit3Call, kit3Data, searchKit3People, setKit3Lists, KIT3_PEOPLE } from "@/api/mock/pages-kit3-forms";
 import { pastedId, pastedOf } from "../config-pickers";
-import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, problemOf, windowArgs } from "./actions";
+import { fieldProblem, fieldsOf, formArgs, MOST_PICKS, pressEnded, problemOf, windowArgs } from "./actions";
 import {
-  addMonths, clockLabel, dayFrom, monthGrid, nextHalfHour, parseDay, parseTypedClock, splitWall, utcIso, wallFrom, weekStart, zonedParts, zonedToUtc, zoneName,
+  addMonths, clockLabel, dayFrom, durationMs, durationOf, monthGrid, nextHalfHour, parseDay, parseTypedClock, readDuration, splitWall, unitWord, utcIso, wallFrom, weekStart,
+  zonedParts, zonedToUtc, zoneName, zoneShort,
 } from "./dates";
-import type { PickList } from "./host";
+import { doneWords, type PickList } from "./host";
 import { searchPeople } from "./pick";
 import { progressCount, progressOf } from "./progress";
 import { html, lit, ready, treeOf } from "./test-host";
@@ -150,7 +151,13 @@ describe("dates and times on the person's own clock", () => {
     expect(weekStart("fr")).toBe(1);
     expect(monthGrid(2026, 11, 0)[0]![0]).toEqual({ y: 2026, m: 11, d: 1 });
     expect(monthGrid(2026, 11, 1)[0]![0]).toEqual({ y: 2026, m: 10, d: 26 });
-    expect(monthGrid(2026, 11, 1).flat()).toHaveLength(42);
+    // Only the weeks the month needs: five for November 2026 from Sunday, six from Monday; four for February 2026.
+    expect(monthGrid(2026, 11, 0)).toHaveLength(5);
+    expect(monthGrid(2026, 11, 1)).toHaveLength(6);
+    expect(monthGrid(2026, 2, 0)).toHaveLength(4);
+    expect(zoneShort("Etc/UTC")).toBe("UTC");
+    expect(zoneShort(NY)).toBe("New York");
+    expect(zoneShort(TOKYO)).toBe("Tokyo");
     expect(addMonths({ y: 2026, m: 1, d: 31 }, 1)).toEqual({ y: 2026, m: 2, d: 28 });
     expect(addMonths({ y: 2026, m: 1, d: 15 }, -2)).toEqual({ y: 2025, m: 11, d: 15 });
     expect(parseDay("2026-11-31")).toBeNull();
@@ -159,14 +166,31 @@ describe("dates and times on the person's own clock", () => {
     expect(nextHalfHour(Date.UTC(2026, 10, 12, 20, 10), NY)).toEqual({ h: 15, min: 30 });
     expect(nextHalfHour(Date.UTC(2026, 10, 12, 20, 30), NY)).toEqual({ h: 16, min: 0 });
   });
-  it("sends a duration as whole milliseconds, held to its min and max", () => {
+  it("holds a duration as an amount and a unit in words, and sends whole milliseconds, held to its min and max", () => {
     const length = spec({ type: "duration", min: 60_000, max: 86_400_000 });
-    expect(formArgs([length], { f: "1h 30m" }, {})).toEqual({ f: 5_400_000 });
-    expect(spec({ type: "duration", default: 7_200_000 }).initial).toBe("2h");
-    expect(fieldProblem(length, "soon", say)).toBe("Type a time like 30s, 10m, 2h or 1d.");
-    expect(fieldProblem(length, "30s", say)).toBe("Enter 1m or more.");
-    expect(fieldProblem(length, "2d", say)).toBe("Enter 1d or less.");
-    expect(fieldProblem(length, "10m", say)).toBeUndefined();
+    expect(formArgs([length], { f: "90|minute" }, {})).toEqual({ f: 5_400_000 });
+    expect(formArgs([length], { f: "1,5|hour" }, {})).toEqual({ f: 5_400_000 });
+    expect(formArgs([length], { f: "|minute" }, {})).toEqual({});
+    // A default in ms shows in its largest whole unit: 3 days, 90 minutes; Settings' "10m" reads too.
+    expect(spec({ type: "duration", default: 3 * 86_400_000 }).initial).toBe("3|day");
+    expect(spec({ type: "duration", default: 5_400_000 }).initial).toBe("90|minute");
+    expect(spec({ type: "duration", default: "10m" }).initial).toBe("10|minute");
+    expect(spec({ type: "duration", default: 14 * 86_400_000 }).initial).toBe("2|week");
+    expect(spec({ type: "duration" }).initial).toBe("|minute");
+    expect(fieldProblem(length, "soon|minute", say)).toBe("Enter a number.");
+    expect(fieldProblem(length, "30|second", say, false, "en")).toBe("Enter 1 minute or more.");
+    expect(fieldProblem(length, "2|day", say, false, "en")).toBe("Enter 1 day or less.");
+    // French puts a narrow space between the number and its unit.
+    expect(fieldProblem(length, "2|day", say, false, "fr")?.replace(/\s/gu, " ")).toBe("Enter 1 jour or less.");
+    expect(fieldProblem(length, "10|minute", say)).toBeUndefined();
+    expect(fieldProblem(spec({ type: "duration", required: true }), "|hour", say)).toBe("This field is required.");
+    // The unit's word follows the amount, in the person's language.
+    expect(unitWord("day", 3, "en")).toBe("days");
+    expect(unitWord("day", 1, "en")).toBe("day");
+    expect(unitWord("day", 3, "fr")).toBe("jours");
+    expect(unitWord("hour", null, "ja")).toBe("時間");
+    expect(readDuration(durationOf(0))).toEqual({ amount: "0", unit: "minute" });
+    expect(durationMs("2|week")).toBe(14 * 86_400_000);
   });
 });
 
@@ -252,20 +276,43 @@ describe("picker fields on the page", () => {
     members: KIT3_PEOPLE.slice(0, 3).map(one => ({ ...one })), loading: false, error: null,
   };
   const draw = (fields: PageNode[], pick?: PickList) => html({ tree: treeOf([form(...fields)]), pick: pick ? () => pick : undefined });
-  it("draws a channel and a role as Settings' pickers do, naming what is chosen", () => {
-    const out = draw([field({ name: "c", label: "Post it in", type: "channel", default: C1 }), field({ name: "r", label: "Who can enter", type: "role", multiple: true, default: [R1, R2] })], LISTS);
+  it("draws one channel with its kind's mark, and several roles as chips with their colour's dot (one multi-pick look)", () => {
+    const out = draw([field({ name: "c", label: "Post it in", type: "channel", default: C1 }), field({ name: "v", label: "Where to talk", type: "channel", default: C2 }),
+      field({ name: "r", label: "Who can enter", type: "role", multiple: true, default: [R1, R2] })], LISTS);
     expect(out).toContain('role="combobox" class="dash-input dash-pick dash-focus" aria-haspopup="listbox"');
-    expect(out).toContain('<span class="dash-pick-name">giveaways</span>');
-    expect(out).toMatch(/class="dash-role" style="--role:#3498db"><span class="dash-role-name">Mods<\/span><\/span><span class="dash-pick-more">\+1<\/span>/);
+    const marked = (mark: string, name: string) => new RegExp(`lucide-${mark} dash-pick-hash"[^>]*>(?:(?!</svg>).)*</svg><span class="dash-pick-name">${name}</span>`, "s");
+    expect(out).toMatch(marked("hash", "giveaways"));
+    // A voice channel: the speaker, never the word "voice".
+    expect(out).toMatch(marked("volume-2", "Lounge"));
+    expect(out).not.toContain(">voice<");
+    expect(out.match(/<li class="dash-chip">/g)).toHaveLength(2);
+    expect(out).toContain('<span class="dash-pick-dot" style="--role:#3498db" aria-hidden="true"></span><span class="dash-pick-name">Mods</span>');
+    expect(out).not.toContain("dash-role-name");
+    expect(out).not.toContain("dash-pick-more");
     expect(out).toContain('<label class="dash-label" id=');
   });
-  it("says what to pick with nothing chosen, and with no list says the id is all it has", () => {
+  it("says what to pick with nothing chosen, and never shows a bare id: one nobody can name is unknown", () => {
     const out = draw([field({ name: "c", label: "Post it in", type: "channel" }), field({ name: "m", label: "Host", type: "member" }), field({ name: "r", label: "Roles", type: "role", multiple: true })]);
     expect(out).toContain('<span class="dash-pick-none">Pick a channel</span>');
     expect(out).toContain('<span class="dash-pick-none">Pick a member</span>');
-    expect(out).toContain('<span class="dash-pick-none">Pick roles</span>');
-    // An id with no list to name it shows as it is.
-    expect(draw([field({ name: "c", label: "C", type: "channel", default: C1 })])).toContain(`<span class="dash-pick-gone">${C1}</span>`);
+    expect(out).toContain('<span class="dash-pick-none dash-chips-hint">Pick roles</span>');
+    const unknown = draw([field({ name: "c", label: "C", type: "channel", default: C1 })]);
+    expect(unknown).toContain('<span class="dash-pick-gone">Unknown channel</span>');
+    expect(unknown).not.toContain(`>${C1}<`);
+    // A person named by the search while it looks them up: on the way, then their name.
+    const [a] = KIT3_PEOPLE;
+    const pending = draw([field({ name: "m", label: "Host", type: "member", default: a!.id })], { members: [], loading: false, error: null, search: true, naming: true });
+    expect(pending).toContain('<span class="dash-pick-none">Loading members…</span>');
+    const named = draw([field({ name: "m", label: "Host", type: "member", default: a!.id })], { members: [], loading: false, error: null, search: true, named: [{ ...a! }] });
+    expect(named).toContain(`<bdi class="dash-pick-name">${a!.name}</bdi>`);
+  });
+  it("asks the member search for who a chosen id is", () => {
+    const asked: Array<readonly string[] | undefined> = [];
+    const [a] = KIT3_PEOPLE;
+    html({ tree: treeOf([form(field({ name: "m", label: "Host", type: "member", default: a!.id }))]), pick: (_kind, _q, ids) => { asked.push(ids); return { loading: false, error: null, search: true }; } });
+    expect(asked).toContainEqual([a!.id]);
+    expect(searchKit3People(a!.id)).toEqual([a]);
+    expect(searchKit3People("999999999999999999")).toEqual([]);
   });
   it("draws several people or choices as chips in the box, each with a cross for a pointer", () => {
     const [a, b] = KIT3_PEOPLE;
@@ -285,7 +332,39 @@ describe("picker fields on the page", () => {
     expect(out).toContain(">Nov 12, 2026<");
     expect(out).toContain('<span class="dash-pick-none">Pick a date</span>');
     expect(out).toContain('aria-label="Ends, time"');
-    expect(out).toMatch(/class="dash-when-zone">Shown in your time zone, [^<]+\.<\/p>/);
+    expect(out).toMatch(/class="dash-when-zone">Times are in your time zone \([^<]+\)\.<\/p>/);
+  });
+  it("draws a length of time as an amount and its unit in words", () => {
+    const out = draw([field({ name: "d", label: "Time between giveaways", type: "duration", default: 3 * 86_400_000 })]);
+    expect(out).toMatch(/class="dash-input dash-dur-amount"[^>]* value="3"/);
+    expect(out).toContain(">days<");
+    expect(out).toContain('<label class="sr-only" for=');
+    expect(out).not.toContain("3d");
+  });
+});
+
+describe("done words (docs/design/pages.md, Done words)", () => {
+  it("are a result's `done` alone, plain, cut at 200 characters", () => {
+    expect(doneWords({ done: " Banned. Told them by DM. " })).toBe("Banned. Told them by DM.");
+    expect(doneWords({ done: "x".repeat(250) })).toHaveLength(200);
+    expect([...doneWords({ done: "😀".repeat(201) })!]).toHaveLength(200);
+    for (const none of [undefined, null, "Banned", ["done"], { done: 3 }, { done: "  " }, { ok: true, message: "shown?" }]) expect(doneWords(none)).toBeUndefined();
+  });
+  it("show by the button that was pressed, and only while it is there; a no still says no", () => {
+    const host = { t: say, isOwner: true, botName: "mochi" };
+    const done: string[] = [], said: string[] = [];
+    pressEnded({ outcome: "ok", done: "Banned. Told them by DM." }, true, host, words => said.push(words), words => done.push(words));
+    pressEnded({ outcome: "ok", done: "Gone." }, false, host, words => said.push(words), words => done.push(words));
+    pressEnded({ outcome: "ok" }, true, host, words => said.push(words), words => done.push(words));
+    pressEnded({ outcome: "refused", words: "You need Ban Members." }, true, host, words => said.push(words), words => done.push(words));
+    expect(done).toEqual(["Banned. Told them by DM."]);
+    expect(said).toEqual(["You need Ban Members."]);
+  });
+  it("come back from the mock's methods", () => {
+    setKit3Lists(() => ({ channels: [], roles: [{ id: R1, name: "Mods", color: 0 }], members: KIT3_PEOPLE }));
+    const scope = { guild: "900000000000000002", preview: false };
+    expect(doneWords(kit3Call(kit3Book(0), "giveaway_give_role", { role: R1, user: KIT3_PEOPLE[0]!.id }, "guildAdmin", scope))).toBe("Gave them the role.");
+    expect(doneWords(kit3Call(kit3Book(0), "giveaway_hosts_save", { hosts: [KIT3_PEOPLE[0]!.id, KIT3_PEOPLE[1]!.id] }, "guildAdmin", scope))).toBe("Saved. 2 hosts can run giveaways.");
   });
 });
 
