@@ -203,7 +203,7 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
 }
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
-export async function recordStaffAction(event: AuditEvent, ctx: Ctx, core: ModCore): Promise<void> {
+export async function recordStaffAction(event: AuditEvent, ctx: Ctx, core?: ModCore): Promise<void> {
   const { entry } = event;
   // This bot's own: camel writes "camel bot <name> (<its id>)", and its reasons carry "[case N]".
   if (!entry.target || (entry.reason && (entry.reason.includes(`(${event.bot})`) || entry.reason.includes("[case ")))) return;

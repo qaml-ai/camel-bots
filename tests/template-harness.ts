@@ -304,6 +304,8 @@ export class TemplateRig {
    * does (Ada everything). `pageAs` sets it for the person it calls as; change it between calls to try a role taken away.
    */
   readonly inServer = new Map<string, readonly CommandPermission[] | null>();
+  /** People with no shared server: the live host cannot open a new DM to them. */
+  readonly noSharedServer = new Set<string>();
   /** The bot's secrets by name (ctx.secrets holds a stand-in for each): empty, so a module that reads one sees none. */
   readonly secrets = new Set<string>();
   /** Every ctx.fetch the bot made, in order: what it asked, so a test can see it never reached the network. */
@@ -646,7 +648,7 @@ export class TemplateRig {
       ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
-    const botRole = this.botRole, inServer = this.inServer;
+    const botRole = this.botRole, inServer = this.inServer, noSharedServer = this.noSharedServer;
     // The live host counts reads too, and shares the 200 actions across all work in this event.
     let discordActions = 0;
     const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
@@ -660,6 +662,7 @@ export class TemplateRig {
           if (!uncounted.has(String(property)) && ++discordActions > actionCap()) {
             throw new Error("a handler can make at most 200 Discord actions per event");
           }
+          if (property === "dm" && noSharedServer.has(String(args[0]))) throw new Error("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
           const refusal = refusalFor(String(property), args);
           if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           if (property === "botRole" && botRole !== undefined) return botRole;

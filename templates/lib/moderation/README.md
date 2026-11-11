@@ -153,6 +153,12 @@ cache, 24 hours by default), `moderation_members` (new accounts, appeal blocks),
 `moderation_raids`, `moderation_joins`, `moderation_join_days`. Each has one `create table` in `MIGRATIONS`. Once a
 bot made from the module has shipped, add a column with a new migration at the end, and never edit one that shipped.
 
+With server storage, DM appeal submissions use a shared inbox; the case and staff records stay in
+the server's database. The server checks the inbox every five minutes while cases remain open to
+appeals. New cases do not postpone that check, and a failed DM cannot undo a submitted appeal.
+Answered DM receipts remain available for 30 days after the answer; expired receipts are removed
+by the daily sweep.
+
 ## For other modules
 
 - Bus: `moderation:case` after each case; `moderation:deleted` and `moderation:edited` for the server log. It asks

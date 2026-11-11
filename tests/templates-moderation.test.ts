@@ -597,6 +597,7 @@ test("32, 33: a banned member appeals from their DM: the card shows who decided 
     const dm = calls(banned, "dm")[0]!.args[1] as Sent;
     const appeal = components(dm).find(found => found.label === "Appeal")!;
     assert.equal(appeal.modal, "moderation-appeal");
+    rig.noSharedServer.add(IDS.bo); // Banned members cannot receive a new DM from the live host.
     const dmId = snowflake();
     const submitted = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", messageId: dmId, fields: { what: "I posted <@300000000000000003> https://x.example once", why: "It was a mistake" } });
     ok(submitted);
@@ -610,15 +611,40 @@ test("32, 33: a banned member appeals from their DM: the card shows who decided 
     assert.equal(field(card, "Decided by"), `<@${IDS.ada}>`);
     assert.match(field(card, "Their words"), /^```\nI posted <@300000000000000003> https:\/\/x\.example once\n\nIt was a mistake\n```$/);
     const again = await inDm(rig, String(appeal.customId), { modal: "moderation-appeal", fields: { what: "again" } });
-    assert.match(replyText(again), /You.ll see the answer|Your appeal/);
+    assert.equal(replyText(again), "You already appealed this.");
 
     const cardId = (sent.actions.find(action => action.type === "send" && (action as { channel?: string }).channel === ALERTS) as { id: string }).id;
     const accepted = await rig.click(`moderation:acc:${cases(rig, IDS.bo)[0]!.case_id}`, { messageId: cardId, modal: "moderation-answer", fields: { note: "Welcome back" }, user: ADA });
     ok(accepted);
     assert.deepEqual(calls(accepted, "unban").map(call => call.args[1]), [IDS.bo]);
     assert.match(replyText(accepted), /Accepted by <@300000000000000001>\. They'll see it when they press Check my appeal\./);
+    // Answered status outlives the 30-day submission window.
+    rig.execIn(null, "update kv set value = json_set(value, '$.expires', ?) where key = ?", Date.now() - 1, `moderation:appeal:${IDS.guildA}:${cases(rig, IDS.bo)[0]!.case_id}`);
     const check = await inDm(rig, `moderation:check:${IDS.guildA}:${cases(rig, IDS.bo)[0]!.case_id}`, { messageId: dmId });
     assert.match(replyText(check), /\*\*Good news\.\*\* The staff of \*\*Test server\*\* accepted your appeal\. You're unbanned\. You can join again with an invite\.\nThey said this\.\n```\nWelcome back\n```/);
+  } finally { rig.close(); }
+});
+
+test("appeal polling is not postponed by new cases, and a broken entry does not block a banned member", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
+    const first = rig.alarms.get("moderation:appeals");
+    assert.ok(first && first >= Date.now() + 290_000, "idle polling is every five minutes");
+    ok(await rig.command("mod warn", { member: IDS.cy, reason: "spam" }));
+    assert.equal(rig.alarms.get("moderation:appeals"), first, "another case must not delay queued appeals");
+    const id = cases(rig, IDS.bo)[0]!.case_id;
+    rig.noSharedServer.add(IDS.bo);
+    ok(await inDm(rig, `moderation:appeal:${IDS.guildA}:${id}`, { modal: "moderation-appeal", fields: { what: "Please reconsider" } }));
+    rig.execIn(null, "insert into kv (key, value) values (?, ?)", `moderation:appeal-pending:${IDS.guildA}:0`, JSON.stringify({ user: null }));
+    const run = (await rig.alarm("moderation:appeals"))!;
+    ok(run);
+    assert.ok(rig.query<{ appeal: string }>("select appeal from moderation_cases where case_id = ?", id)[0]!.appeal, "the valid appeal commits despite the bad entry and refused DM");
+    assert.equal(cards(run).length, 1);
+    assert.ok(rig.alarms.has("moderation:appeals"), "poll re-arms before processing entries");
+    const retry = (await rig.alarm("moderation:appeals"))!;
+    ok(retry);
+    assert.equal(cards(retry).length, 0, "an imported appeal must not create orphan cards on the next poll");
   } finally { rig.close(); }
 });
 

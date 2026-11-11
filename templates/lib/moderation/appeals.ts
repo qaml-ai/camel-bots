@@ -33,7 +33,8 @@ async function saveAppeal(ctx: Ctx, c: Case, appeal: Appeal): Promise<void> {
 /** The member's Appeal form, submitted from their DM: checked, then a ticket or an appeal card. */
 export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
   if (core.storage === "server" && !event.guild) {
-    await ctx.reply({ ...privately(await queueAppeal(ctx, guild, caseId, event)), components: [checkRow(guild, caseId)] });
+    const text = await queueAppeal(ctx, guild, caseId, event);
+    await ctx.reply({ ...privately(text), ...(text === APPEAL.already ? {} : { components: [checkRow(guild, caseId)] }) });
     return;
   }
   const settings = await core.settings(guild);
@@ -164,7 +165,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const answered: Appeal = { ...appeal, answer: accept ? "accepted" : "kept", note, ...(done?.unbanned ? { unbanned: true } : {}) };
   await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
-  await appealStatus(ctx, guild, caseId, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift));
+  await appealStatus(ctx, guild, caseId, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift), true);
   let told = APPEAL.toldCheck;
   if (!appeal.gone) told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, c.kind === "timeout" && !lift))) ? APPEAL.toldDm : APPEAL.toldNot;
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
@@ -185,7 +186,7 @@ function answerText(c: Case, accept: boolean, note: string, server: string, unba
 /** Check my appeal (the member's press on their DM): where it stands, privately, and the DM edited to match. */
 export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
   if (core.storage === "server" && !event.guild) {
-    const shared = await receipt(ctx, guild, caseId, event.user.id);
+    const shared = await receipt(ctx, guild, caseId, event.user.id, true);
     await ctx.reply(privately(shared ? shared.status ?? "Your appeal is waiting for the server to receive it." : "That appeal is gone."));
     return;
   }
@@ -226,8 +227,8 @@ export async function receiveAppeals(ctx: Ctx, core: ModCore, guild: string): Pr
     const reply = (async (message: Parameters<Ctx["reply"]>[0]) => {
       const text = typeof message === "string" ? message : message.content;
       if (text) await appealStatus(ctx, guild, id, text);
-      if (typeof message === "string") return ctx.discord.dm(pending.user.id, { content: message, components: [checkRow(guild, id)] });
-      return ctx.discord.dm(pending.user.id, { content: text ?? "", components: [checkRow(guild, id)] });
+      await tell(ctx, pending.user.id, { content: text ?? "", components: [checkRow(guild, id)] });
+      return null;
     }) as Ctx["reply"];
     const event = { guild, at: pending.at, user: pending.user, fields: pending.fields } as InteractionEvent;
     await submitAppeal(event, { ...ctx, reply }, core, guild, id);

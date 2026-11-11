@@ -4,13 +4,21 @@
 // camel's word for who is calling. An action asks Discord about the person every time, and then the plain functions
 // the cards call check the action's own permission (Ban Members to ban, unban, accept a ban's appeal or ban a raid's
 // accounts). Nothing the page sends names the server or the person, and one server's ids reach nothing in the other.
-import { test } from "node:test";
+import { describe, test } from "node:test";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import assert from "node:assert/strict";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith, rowValue, send, setRow, skip, snowflake,
+  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith as originalRigWith, rowValue, send, setRow, skip, snowflake,
   type Person,
 } from "./templates-moderation-rig.ts";
+
+for (const storage of ["bot", "server"] as const) describe(`moderation page permissions: ${storage} storage`, () => {
+const rigWith = async () => {
+  const { files, modules } = await assembleTemplate(["moderation"]);
+  files["bot.ts"] = botTs(modules, true, storage);
+  return originalRigWith(files);
+};
 
 const options = { skip, timeout: 240_000 };
 const GUILD_A = IDS.guildA, GUILD_B = IDS.guildB;
@@ -125,7 +133,7 @@ async function seeded() {
   };
   const joBan = caseOf(jo, "ban");
   ok(await appealFrom(rig, jo, joBan));
-  const received = (await rig.alarm("moderation:appeals"))!;
+  const received = storage === "server" ? (await rig.alarm("moderation:appeals"))! : rig.runs.at(-1)!;
   ok(received);
   assert.ok(rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, joBan)[0]?.appeal, `Jo's appeal is waiting: ${JSON.stringify(received.logs)}`);
   rig.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", GUILD_A, lee.id, Date.now());
@@ -657,4 +665,6 @@ test("method arguments a page could never send: camel's schema turns some away, 
     ] as Array<[string, Args]>) said(await as("method", short, args), WORDS.reload);
     assert.equal(stateOf(rig), before, "nothing was kept");
   } finally { rig.close(); }
+});
+
 });
