@@ -231,7 +231,7 @@ export function breakerNotice(bot: { id: string; name: string }, trip: Pick<Brea
   const until = `${trip.until.toISOString().slice(0, 16).replace("T", " ")} UTC`;
   const subject = `@${bot.name}: its ${stoppedActions(!!trip.scope)} are stopped until ${until}`;
   const page = new URL(`/bots/${bot.id}`, publicUrl).toString();
-  const linkOff = "Its link anyone can post is off now. Turn it on again in Settings.";
+  const linkOff = "Its link anyone can post is off now. You can turn it on again on its Share tab.";
   const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
   return {
     subject,

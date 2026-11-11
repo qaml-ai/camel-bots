@@ -19,6 +19,19 @@ vi.mock("@/pages/bot/add/pickers", () => ({ GuildIcon: () => null }));
 
 const render = () => renderToStaticMarkup(<PublicLinkSection bot={{ id: "mochi", name: "mochi" }} owner fallback={<p>Set up your own app</p>} />);
 
+describe("a link turned off", () => {
+  it("still lists the servers that kept the bot, beside the switch", () => {
+    Object.assign(state, { available: true, on: false, canTurnOn: true, servers: 2 });
+    const html = render();
+    expect(html).toContain('role="switch"');
+    expect(html).toContain("In 2 other servers");
+    expect(html).not.toContain("Replace link");
+    Object.assign(state, { servers: 0 });
+    expect(render()).not.toContain("other servers");
+    Object.assign(state, { available: false, on: true, servers: 3 });
+  });
+});
+
 describe("public links unavailable", () => {
   it("shows the fallback and other-server removal entry, without link controls", () => {
     state.servers = 3;

@@ -80,5 +80,5 @@ export const UNKNOWN_BOT = "the person has no bot";
 export const otherServerReason = (uninstall = false) =>
   "That is someone else's server. They added the bot with its public link, so camel-builder can't change anything there. " +
   (uninstall
-    ? "You can remove it on the website: the bot's Settings, Let people use, other servers. That also stops that server adding it again."
-    : "You manage those servers in the bot's Settings on the website.");
+    ? "You can remove it on the website, on the bot's Share tab under its other servers. That also stops that server adding it again."
+    : "You manage those servers on the bot's Share tab on the website.");

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { chatsInDms } from "@shared/no-server";
-import { api, ApiError, type Bot } from "@/api";
+import { api, ApiError, collaborates, type Bot } from "@/api";
 import { errorText, useBot, useCheck, useCreditsToday, useEvents, useMe, useVersions } from "@/api/queries";
 import { BotPicture } from "@/components/discord/bot-picture";
 import { CommunityCard } from "@/components/discord/community-card";
@@ -35,6 +35,7 @@ import { BotProblems } from "./problems";
 import { showRow, showUseRow } from "./invite-link";
 import { SECRETS_ROW_ID } from "./secrets";
 import { SettingsPanel } from "./settings";
+import { SharePanel } from "./share";
 import { EditorsSection, sharingKey } from "./sharing";
 import { SwitchAppDialog } from "./switch-app";
 import { useAppServers } from "./use-app-servers";
@@ -42,7 +43,7 @@ import { VersionsPanel } from "./versions";
 
 import {T, useI18n} from "@/i18n";
 
-type Section = "activity" | "versions" | "dashboard" | "channels" | "settings" | "editors";
+type Section = "activity" | "versions" | "dashboard" | "channels" | "share" | "settings" | "editors";
 /** The tab a link names. The Dashboard tab was called "page": links made then still open it. */
 const sectionOf = (tab: Section | "page"): Section => (tab === "page" ? "dashboard" : tab);
 /** Discord's small grey count, as beside a list's name. */
@@ -51,7 +52,7 @@ const count = "h-4 min-w-4 rounded-full bg-dc-grey-hover px-1 text-center text-x
 /**
  * A bot's page in the Discord-style UI (docs/discord-ui.md): the page is its dashboard, with no Build | Dashboard tabs.
  * Who it is and how it's doing, Build and Publish changes, what stops it answering (with the fix), its uses, and its
- * Activity, Versions, Channels and Settings.
+ * Activity, Versions, Dashboard, Channels, Share (its owner's), Settings and Editors.
  */
 export function DiscordBotPage({ botId }: { botId: string }) {
   const { t: translateMessage } = useMessageTranslation();
@@ -103,7 +104,7 @@ function Page({ bot }: { bot: Bot }) {
     : search.installError ? { error: search.installError }
     : null;
   const [adding, setAdding] = useState(!!returned || !!search.pick);
-  // Add to Discord opened by following the invite link (Settings): it watches for the app to join a server.
+  // Add to Discord opened by following the invite link (Share): it watches for the app to join a server.
   const [invited, setInvited] = useState(false);
   // From a link that asks camel-builder about it (a hello's DM card): the chat, with the words in its box.
   useEffect(() => {
@@ -118,7 +119,7 @@ function Page({ bot }: { bot: Bot }) {
     if (search.tab) setSection(sectionOf(search.tab));
   }, [search.tab]);
   // A press on a tab that leaves the one the address names takes `tab` out of the address in the same step (no new
-  // history entry). Left in, a link to that tab again (Channels' "Show in Settings") would lead to the address the
+  // history entry). Left in, a link to that tab again (Channels' "Open Share") would lead to the address the
   // page is already at, and nothing would happen.
   const press = (next: Section) => {
     setSection(next);
@@ -127,7 +128,7 @@ function Page({ bot }: { bot: Bot }) {
   // Its editors (the Editors tab's list): the tab counts them once anyone besides its owner has access.
   // Only a shared bot has editors (the bot itself says whether it's shared), so an unshared bot's page asks nothing more.
   const editors = useQuery({ queryKey: sharingKey(bot.id), queryFn: () => api.sharing(bot.id), refetchOnWindowFocus: true, enabled: !!bot.sharing }).data?.collaborators.length ?? 0;
-  // Settings' "Add to a server" (Camel's app) starts what the header's Add to Discord does.
+  // Share's "Add to a server" (Camel's app) starts what the header's Add to Discord does.
   const addToDiscord = useAddToDiscord(bot, () => setAdding(true));
   const { servers, waiting, waitFor } = useAppServers(bot);
   const status = statusLine(bot, servers);
@@ -141,11 +142,18 @@ function Page({ bot }: { bot: Bot }) {
   const usage = botsUsage(today, Date.now(), locale);
   const usesAi = bot.status !== "draft" && today?.bots.some(row => row.bot === bot.id && row.usesAi);
   const poolStatus = usage && usesAi && usage.state !== "free" ? usage : null;
-  // Versions only matter from the second one.
+  // Versions only matter from the second one. Share is its owner's: only they turn its link on, and an editor adds it
+  // with the header's Add to Discord.
+  const owner = !collaborates(bot);
   const sections: Array<[Section, string]> = [
     ["activity", "Activity"], ...(versions.length > 1 ? [["versions", "Versions"] as [Section, string]] : []), ["dashboard", "Dashboard"], ["channels", "Channels"],
-    ["settings", "Settings"], ["editors", "Editors"],
+    ...(owner ? [["share", "Share"] as [Section, string]] : []), ["settings", "Settings"], ["editors", "Editors"],
   ];
+  // Share's "Let people use {name}", from another tab: open it there, then scroll to the row and light it up.
+  const showShare = () => {
+    flushSync(() => setSection("share"));
+    showUseRow();
+  };
   const shown = sections.some(([id]) => id === section) ? section : "activity";
 
   return (
@@ -242,25 +250,31 @@ function Page({ bot }: { bot: Bot }) {
           <TabsContent value="dashboard">
             <PageTab
               bot={bot}
-              // Its link card's "Open Settings": the row that turns the link on.
-              onUse={() => {
-                flushSync(() => setSection("settings"));
-                showUseRow();
-              }}
+              // Its link card's "Open Share": the row that turns the link on.
+              onUse={showShare}
             />
           </TabsContent>
           <TabsContent value="channels">
             <ChannelsPanel bot={bot} onAdd={() => setAdding(true)} />
           </TabsContent>
+          <TabsContent value="share">
+            <SharePanel
+              bot={bot}
+              onSwitchApp={() => setSwitching(true)}
+              onInvite={() => {
+                setInvited(true);
+                setAdding(true);
+              }}
+              onAdd={addToDiscord.start}
+              adding={addToDiscord.go.isPending}
+            />
+          </TabsContent>
           <TabsContent value="editors">
             <div className="rounded-xl border bg-card">
               <EditorsSection
                 bot={bot}
-                // "Let people use it": that row is on Settings, so open it there first.
-                onUse={() => {
-                  flushSync(() => setSection("settings"));
-                  showUseRow();
-                }}
+                // "Let people use it": that row is on Share, so open it there first.
+                onUse={showShare}
                 // From the add dialog, which closes: after Radix has put the focus back, so it stays on Secrets.
                 onSecrets={() => {
                   flushSync(() => setSection("settings"));
@@ -273,12 +287,6 @@ function Page({ bot }: { bot: Bot }) {
             <SettingsPanel
               bot={bot}
               onSwitchApp={() => setSwitching(true)}
-              onInvite={() => {
-                setInvited(true);
-                setAdding(true);
-              }}
-              onAdd={addToDiscord.start}
-              adding={addToDiscord.go.isPending}
               secret={search.secret}
               secretHosts={search.hosts}
               secretInBody={search.inBody === undefined ? undefined : search.inBody === "true"}

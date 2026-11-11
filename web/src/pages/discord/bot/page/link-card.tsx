@@ -18,7 +18,7 @@ const quiet = "gap-[3px] text-dc-subtle hover:bg-dc-tile hover:text-dc-strong ha
 const rowAction = "gap-1.5 text-dc-subtle hover:bg-dc-tile hover:text-dc-strong has-[>svg]:px-2 dark:hover:bg-dc-tile max-sm:h-10 [&>svg]:size-3.5 [&>svg]:text-muted-foreground hover:[&>svg]:text-current";
 
 /**
- * The card's read of the page: the query Settings' row reads, only for the bot's owner (on Camel's app or its own).
+ * The card's read of the page: the query Share's row reads, only for the bot's owner (on Camel's app or its own).
  * PageTab reads it too, so its rows wait for the card the first time (page-tab.tsx).
  */
 export const publicPageQuery = (bot: Pick<Bot, "id">, owner: boolean) =>
@@ -26,18 +26,18 @@ export const publicPageQuery = (bot: Pick<Bot, "id">, owner: boolean) =>
 
 /**
  * The bot's page on the web (`/b/<code>`, pages/public-bot-page.tsx), first on its Dashboard tab, with its Terms of
- * Service and Privacy Policy (pages/public-bot-text-page.tsx). On Camel's app it is the link Settings' "Anyone can add
+ * Service and Privacy Policy (pages/public-bot-text-page.tsx). On Camel's app it is the link Share's "Anyone can add
  * {name}" turns on, read from the same query, so turning it on or off there shows here at once; off, for its owner,
- * what turning it on gives and the way to Settings. On its own app the page is always there and its address never
+ * what turning it on gives and the way to Share. On its own app the page is always there and its address never
  * changes, so its owner can paste the two texts' links in Discord's Developer Portal; when it can't have one, the card
- * says why. Nothing when it can't be on yet (Settings says why), or when the server doesn't offer links, and nothing
+ * says why. Nothing when it can't be on yet (Share says why), or when the server doesn't offer links, and nothing
  * for an editor.
  */
 export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "name" | "app">; owner: boolean; onUse?: () => void }) {
   const { t } = useI18n();
   const link = useQuery(publicPageQuery(bot, owner));
   const found = link.data;
-  // A read that failed shows nothing, as Settings' row does: never a link that may have been turned off or replaced since.
+  // A read that failed shows nothing, as Share's row does: never a link that may have been turned off or replaced since.
   if (!owner || link.isError || !found?.available) return null;
   const page = found.page;
   // A read from before a move between apps: it would offer an address that changed or stopped working. Wait for the next.
@@ -64,10 +64,10 @@ export function PublicPageCard({ bot, owner, onUse }: { bot: Pick<Bot, "id" | "n
       <div className="grid gap-1">
         <h3 className="text-base leading-5 font-semibold text-dc-strong">{t("A page anyone can open")}</h3>
         <p className="text-[13px] leading-[18px] text-pretty text-muted-foreground">
-          {t("Turn on “Anyone can add {name}” in Settings to get a link you can post anywhere. Anyone who opens it can add {name} to their server.", { name: bot.name })}
+          {t("Turn on “Anyone can add {name}” on the Share tab to get a link you can post anywhere. Anyone who opens it can add {name} to their server.", { name: bot.name })}
         </p>
       </div>
-      <Button type="button" variant="grey" size="sm" className={`${GREY} max-sm:h-10 max-sm:w-full`} onClick={onUse}>{t("Open Settings")}</Button>
+      <Button type="button" variant="grey" size="sm" className={`${GREY} max-sm:h-10 max-sm:w-full`} onClick={onUse}>{t("Open Share")}</Button>
     </div>
   );
 }

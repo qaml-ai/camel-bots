@@ -23,7 +23,7 @@ test("the header: who it is, how it's doing, Build, and Publish changes once the
   await expect(header).not.toContainText("Unpublished changes");
   await expect(page.getByRole("button", { name: "Publish changes" })).toHaveCount(0);
   // The bot's pages are one tab, Dashboard (once "Page").
-  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Dashboard", "Channels", "Settings", "Editors"]);
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Versions", "Dashboard", "Channels", "Share", "Settings", "Editors"]);
   await expect(page.getByText("Last 24 hours")).toBeVisible();
   // 14 seeded, and the mock's live traffic may add some.
   await expect(page.getByText(/^1\d uses$/)).toBeVisible();
@@ -596,7 +596,7 @@ test("Versions (from the second), Channels and Settings", async ({ page }) => {
   await expect(page.getByRole("tabpanel").getByLabel("Name", { exact: true })).toHaveValue("quizzy");
   // A single version: no Versions tab.
   await page.goto("/bots/bot_penny?fast");
-  await expect(page.getByRole("tab")).toHaveText(["Activity", "Dashboard", "Channels", "Settings", "Editors"]);
+  await expect(page.getByRole("tab")).toHaveText(["Activity", "Dashboard", "Channels", "Share", "Settings", "Editors"]);
 });
 
 test("Add to a channel: when a server's channels don't load, it says why and what to do", async ({ page }) => {
@@ -694,10 +694,10 @@ const appJoins = (page: Page, botId: string, ...guilds: string[]) =>
     const all = JSON.parse(localStorage.getItem(key) ?? "{}") as Record<string, string[]>;
     localStorage.setItem(key, JSON.stringify({ ...all, [appId]: [...(all[appId] ?? []), ...guilds] }));
   }, [botId, ...guilds]);
-/** Settings' invite link, followed: Discord's screen stays out of the test. */
+/** Share's invite link, followed: Discord's screen stays out of the test. */
 const followInvite = async (page: Page, context: BrowserContext) => {
   await context.route("https://discord.com/**", (route) => route.fulfill({ body: "Discord" }));
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Share" }).click();
   await expect(page.getByText("After you add it, come back to this tab.")).toBeVisible();
   // "Let people use" names the link for its app (#738) and shows it without its https://; it still goes to Discord's
   // add screen.

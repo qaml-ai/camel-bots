@@ -46,7 +46,7 @@ export const sharingKey = (bot: string) => ["bots", bot, "sharing"] as const;
  * owner, its editors, the links not used yet). Its owner adds an editor by Discord username (a link that works once,
  * for them alone), makes a new link, cancels or clears one, removes one editor or all of them; an editor sees whose bot
  * it is and who else edits it, and can leave. Never "share" or "invite" here: those words mean letting people use the
- * bot (Settings' "Let people use {name}", `onUse`). `onSecrets`: Settings' Secrets row, from the add dialog.
+ * bot (the Share tab's "Let people use {name}", `onUse`). `onSecrets`: Settings' Secrets row, from the add dialog.
  */
 export function EditorsSection({ bot, onUse, onSecrets }: { bot: Bot; onUse: () => void; onSecrets: () => void }) {
   const { t, locale } = useI18n();
