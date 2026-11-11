@@ -228,7 +228,7 @@ export async function receiveAppeals(ctx: Ctx, core: ModCore, guild: string): Pr
       const text = typeof message === "string" ? message : message.content;
       if (text) await appealStatus(ctx, guild, id, text);
       await tell(ctx, pending.user.id, { content: text ?? "", components: [checkRow(guild, id)] });
-      return null;
+      return { id: null };
     }) as Ctx["reply"];
     const event = { guild, at: pending.at, user: pending.user, fields: pending.fields } as InteractionEvent;
     await submitAppeal(event, { ...ctx, reply }, core, guild, id);
