@@ -838,6 +838,15 @@ function NoMatches({ onClear }: { onClear: () => void }) {
   </div>;
 }
 
+/** Where what can be seen of `element` starts: the top of the nearest box it scrolls in, or the screen's top (0). */
+function seenTop(element: Element): number {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at);
+    if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return Math.max(0, at.getBoundingClientRect().top);
+  }
+  return 0;
+}
+
 /**
  * A Table or List with a search, filters or numbered pages (docs/design/pages.md, Kit 2; spec 5.4), in one card: the
  * bar over the rows, the pager under them. Its fetch is its own, sent with what the person set; each search, filter
@@ -887,9 +896,10 @@ function ControlledList({ node, scope }: { node: PageNode; scope: Scope }) {
   const onPage = (page: number) => {
     steps.current = 0;
     set({ ...latest.current, page });
-    // The list's top comes into view when it is above the screen.
-    const top = box.current?.getBoundingClientRect().top;
-    if (top !== undefined && top < 0) box.current?.scrollIntoView({ block: "start" });
+    // The list's top comes into view when it is above what can be seen: the screen's top, or the top of the box the
+    // page scrolls in (the chat's preview panel starts lower down the screen).
+    const list = box.current;
+    if (list && list.getBoundingClientRect().top < seenTop(list)) list.scrollIntoView({ block: "start" });
   };
   const clear = () => { steps.current = 0; timer.cancel(); set({ typed: "", q: "", filters: Object.fromEntries(controls.filters.map(filter => [filter.name, String(filter.choices[0]!.value)])), page: 1 }); };
   const failed = [list, ...others].find((one): one is Extract<DataState, { status: "error" }> => one?.status === "error");

@@ -552,3 +552,47 @@ test("the Dashboard side opens on the page that changed", async ({ page }) => {
   await expect(panel(page, "mochi").getByText("No open tickets")).toBeVisible();
   await expect(fullSize(page, "mochi")).toHaveAttribute("href", "/bots/bot_mochi/dashboard?preview=true&page=tickets");
 });
+
+test("Next and a page's number bring the list's top back into view, in the window's page that starts well down the screen", async ({ page }) => {
+  await open(page, "mochi", "&mockPages=kit2");
+  const mochi = panel(page, "mochi");
+  await dashboardSide(page, "mochi").click();
+  await tab(page, "mochi", "Moderation").click();
+  await mochi.getByRole("tab", { name: "History" }).click();
+  const history = mochi.getByRole("tabpanel", { name: "History" });
+  const count = history.getByText(/^Showing \d/);
+  await expect(count).toHaveText(/^Showing 1–10 of /);
+  await expect(mochi.locator('[aria-busy="true"]')).toHaveCount(0);
+  const box = async (of: Locator) => (await of.boundingBox())!;
+  // The page scrolls in its own box, under the window's top rows (the bot's name and its pages), so what can be seen
+  // of it starts well down the screen.
+  const room = mochi.locator(".dash-main");
+  const seen = await box(room);
+  expect(seen.y).toBeGreaterThan(100);
+  const windowTop = (await box(mochi)).y;
+  const search = history.getByRole("searchbox");
+  const first = history.getByRole("listitem").first();
+  for (const [press, shows, firstCase] of [["Next", "11–20", "Case 1230"], ["Page 3", "21–30", "Case 1220"]] as const) {
+    // Scrolled down to the pager, as someone does to press it: the list's top (its search) is above what the box
+    // shows, though still on the screen, which is what a check against the screen's top alone missed.
+    await history.locator(".dash-pager-row").evaluate((pager) => {
+      const main = pager.closest(".dash-main")!;
+      main.scrollTop += pager.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom + 8;
+    });
+    const above = (await box(search)).y;
+    expect(above, "the search is above the page's box before the press").toBeLessThan(seen.y);
+    expect(above, "the search is still on the screen before the press").toBeGreaterThan(0);
+
+    await history.getByRole("navigation", { name: "Pages" }).getByRole("button", { name: press, exact: true }).click();
+    await expect(count).toHaveText(new RegExp(`^Showing ${shows} of `));
+    await expect(history.locator('[aria-busy="true"]')).toHaveCount(0);
+    await expect(first).toContainText(firstCase);
+    // The list's top came into view: the search and the new page's first row are inside what the box shows.
+    await expect.poll(async () => (await box(search)).y - seen.y, { message: "the search's top, below the box's top" }).toBeGreaterThanOrEqual(-1);
+    const row = await box(first);
+    expect(row.y + row.height, "the first row's bottom, above the box's bottom").toBeLessThanOrEqual(seen.y + seen.height);
+    // Only the page moved: the window and the page's box are where they were.
+    expect((await box(mochi)).y).toBe(windowTop);
+    expect((await box(room)).y).toBe(seen.y);
+  }
+});
