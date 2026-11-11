@@ -133,9 +133,10 @@ export class PageRoutes {
       const remaining = Math.min(candidates.length, 60) - 1;
       if (remaining > 0) this.guard.take(bot, session.user.id, remaining);
       const allowed = await this.access.memberPageRights(bot, candidates);
+      const available = allowed.size ? await this.access.pageAvailability(bot) : null;
       for (const guild of candidates) {
         const rights = allowed.get(guild.id);
-        if (!rights) continue;
+        if (!rights || !available?.[rights]) continue;
         servers.push({ id: guild.id, name: guild.name ?? guild.id,
           iconUrl: guild.icon ? `https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=256` : null, rights });
       }
@@ -151,6 +152,7 @@ export class PageRoutes {
     const actor = scope.preview ? (await this.bots.worked(session.user.id, bot), null)
       : await this.rights(session, bot, scope.guild ?? "");
     const build = await this.bots.pageBuild(session.user.id, bot, scope.preview, scope.guild);
+    if (!scope.preview && build.version !== actor!.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     // Only after the owner check above, and only ever narrower than the owner: a server admin's rights or a member's.
     const rights = actor?.rights ?? VIEW_AS_RIGHTS[scope.as ?? "owner"];
     const me = { id: session.user.id, name: session.user.name };

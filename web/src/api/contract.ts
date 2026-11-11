@@ -136,7 +136,7 @@ export interface Api {
   /** The public page's bot, for anyone (no sign-in): 404 `link_off` once its link is off or replaced. */
   publicBot(code: string): Promise<import("./types").PublicBot>;
   /**
-   * The servers someone signed in shares with a public bot, for its dashboard (`/b/<code>/dashboard`): 401 signed out,
+   * The servers where someone signed in has a page to open for a public bot, for its dashboard (`/b/<code>/dashboard`): 401 signed out,
    * 404 `link_off` (its page is off, or no such code), 404 `pages_off`, 503 or 429 while Discord doesn't answer.
    */
   publicDashboard(code: string): Promise<import("./types").PublicDashboard>;

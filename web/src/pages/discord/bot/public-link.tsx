@@ -190,7 +190,7 @@ function Block({ title, line, children }: { title: string; line: string; childre
   );
 }
 
-/** Before the link goes on: what turning it on means, in five lines. */
+/** Before the link goes on: what turning it on means. */
 function TurnOnDialog({ name, open, busy, onConfirm, onClose }: { name: string; open: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
   const { t } = useI18n();
   // Who pays for AI there (founder, 2026-11-09): the owner's shared bots pool each day, then their
@@ -201,6 +201,8 @@ function TurnOnDialog({ name, open, busy, onConfirm, onClose }: { name: string; 
     t("A popular bot can use up its free AI fast. What it does without AI costs nothing."),
     t("It uses its secrets, like API keys, there too. Any cost or limit on those keys is yours."),
     t("Changes you publish go there too."),
+    t("Anyone in those servers can use its member pages."),
+    t("Their admins also get its admin pages and settings."),
     t("You can take it out of any server, or turn the link off."),
   ];
   return (

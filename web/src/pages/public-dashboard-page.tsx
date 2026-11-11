@@ -24,7 +24,7 @@ import { GateLoading, PublicLoading, PublicShell } from "./public-shell";
 
 /**
  * A bot's dashboard for the people in its servers (`/b/<code>/dashboard`, from its public page). Signed out: the bot's
- * card (About-Private's look) and Sign in with Discord. Signed in: the pages of a server they share with it, as its
+ * card (About-Private's look) and Sign in with Discord. Signed in: the pages of a server where they have one to open, as its
  * owner's frame draws them (Dash-Member), with their own rights there ("Member" or "Admin"): no Edit, Settings for a
  * server's managers only, Sign out after their name, and the way back to its page ("{name}'s page"). Its owner and editors go to
  * their own full view. Someone in no server with it is told so, and how to sign in as the account that is.

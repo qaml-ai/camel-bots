@@ -700,8 +700,8 @@ export const publicBotSchema = z.object({
 });
 export type PublicBot = z.output<typeof publicBotSchema>;
 /**
- * Where someone signed in can open a public bot's dashboard (`GET /api/public-bots/:code/dashboard`): the servers they
- * share with it, from their own Discord list, each with their rights there. Its owner and editors get `owner` and the
+ * Where someone signed in can open a public bot's dashboard (`GET /api/public-bots/:code/dashboard`): the servers where
+ * they have a page to open, from their own Discord list, each with their rights there. Its owner and editors get `owner` and the
  * bot's id (the web sends them to their own dashboard). `botId` is null unless they manage one of the servers: a plain
  * member never learns it.
  */

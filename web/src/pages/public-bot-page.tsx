@@ -181,16 +181,17 @@ function aboutOf(about: string | null) {
   return text || null;
 }
 
-/** Whether someone has a page to open: they own the bot, or share a server with it. */
+/** Whether someone has a page to open: they own the bot, or the list has a server where they can open one. */
 export const hasPagesToOpen = (shared: PublicDashboard | undefined) => !!shared && (shared.owner || shared.servers.length > 0);
 
 function About({ data, titleRef, onReport }: { data: PublicBot; titleRef: Ref<HTMLHeadingElement>; onReport: () => void }) {
   const { t } = useI18n();
   const { bot } = data;
-  // The dashboard line shows only to a signed-in person with a page to open (until members of link-added servers get
-  // pages, "Open your dashboard" would lead to "No pages for you here yet"). It reads the dashboard page's own query,
-  // so pressing it opens at once. Signed out, loading or any error: no line and nothing said here. No read is made
-  // without a session (useMe is null then, with no redirect). P7b brings the line back for signed-out visitors.
+  // The dashboard line shows only to a signed-in person with a page to open: they own the bot, or the server's list
+  // has a server where they can open one (members of servers that added it through the link included, on a bot with
+  // per-server storage and a member page). It reads the dashboard page's own query, so pressing it opens at once.
+  // Signed out, loading or any error: no line and nothing said here. No read is made without a session (useMe is
+  // null then, with no redirect).
   const me = useMe();
   const viewer = me.data?.id;
   const shared = useQuery({

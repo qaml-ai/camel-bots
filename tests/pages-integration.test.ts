@@ -4,10 +4,15 @@ import { readFileSync } from "node:fs";
 import type { BotManifest } from "../src/types.ts";
 import { Bots, sourceHash } from "../src/api/bots.ts";
 import type { Drafts } from "../src/api/drafts.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
+import { PageRoutes } from "../src/api/page-routes.ts";
 import { compilePages, GENERATED_PAGE_HASHES, isGeneratedPage } from "../src/api/pages.ts";
+import { createNode } from "../src/app/index.ts";
 import { V8Exec } from "../src/runtime/index.ts";
 import { Versions } from "../src/app/versions.ts";
-import { testDatabase } from "./storage-helpers.ts";
+import { MemoryObjectStore } from "../src/storage/index.ts";
+import { FakeRest, ed25519, snowflake } from "./discord/fakes.ts";
+import { tempDir, testDatabase } from "./storage-helpers.ts";
 
 const { pool } = await testDatabase();
 const db = pool();
@@ -216,4 +221,60 @@ test("preview pageBuild records draft-only pages once, including preview_ui's su
   (api as any).deps.db = db;
   await api.pageBuild("page-preview-owner", "page-preview-failed", true, null, { draft, build });
   assert.ok(await madeAt("page-preview-failed"), "a later read retries the failed write");
+});
+
+test("members of two link-added servers read only their own server's rows without a SQL filter", { timeout: 120_000 }, async t => {
+  const rest = await new FakeRest().start();
+  rest.handler = req => /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  const node = await createNode({ node: "member-page-data", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0,
+    internalSecret: "test", pool: executor,
+    discord: { token: "fake", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); await rest.stop(); });
+  const bot = "member-pages", owner = "300000000000000011", member = "300000000000000012";
+  const guilds = ["100000000000000011", "100000000000000012"];
+  await node.directory.upsertBot({ id: bot, name: bot, description: "Member pages" });
+  await node.db.query("insert into users (id, name) values ($1, 'Owner'), ($2, 'Member')", [owner, member]);
+  await node.db.query("insert into app_bots (bot, owner) values ($1, $2)", [bot, owner]);
+  await node.db.query('insert into bot_public_links (bot, code, "on", made_by) values ($1, $2, true, $3)', [bot, "memberdata1", owner]);
+  for (const guild of guilds) {
+    await node.directory.bind(bot, guild, ["200000000000000011"]);
+    await node.db.query("insert into discord_guilds (guild, name, installed) values ($1, $1, true)", [guild]);
+    await node.db.query("insert into bot_public_servers (bot, guild) values ($1, $2)", [bot, guild]);
+  }
+  const api = new Bots({ db: node.db, pool: executor, versions: node.versions, dispatcher: node.dispatcher, rest: {} } as any);
+  const build = await api.bundle(bot, {
+    "bot.ts": `
+      export const manifest = { storage: "server",
+        migrations: ["create table notes (id integer primary key, value text)"],
+        sharedMigrations: ["create table notes (id integer primary key, value text)"] };
+      export default { async message(event, ctx) {
+        await ctx.sql.exec("insert into notes (value) values (?)", event.message.content);
+        await ctx.shared.sql.exec("insert into notes (value) values (?)", event.message.content);
+      } };
+      export const ui = { data: { rows: { access: "member", async run(_args, ctx, call) {
+        return { rows: await ctx.sql.query("select value from notes order by id"),
+          shared: await ctx.shared.sql.query("select value from notes order by id"), rights: call.rights };
+      } } } };
+    `,
+    "ui/index.tsx": 'import { Page, Text, bot } from "@camel/ui"; export default <Page title="Notes" access="member"><Text>{bot.data("rows")}</Text></Page>;',
+  });
+  assert.ok(build.ok);
+  const { version } = await node.versions.create(bot, build.script, build.manifest, { pages: build.pages });
+  await node.release(bot, version);
+  for (const guild of guilds) {
+    const seeded = await node.dispatcher.dispatch({ kind: "message", bot, guild, channel: "200000000000000011", at: Date.now(),
+      user: { id: member, name: "Member" }, message: { id: snowflake(), content: guild, mentionsBot: true } });
+    assert.ok(seeded.ran && seeded.outcome.ok, JSON.stringify(seeded));
+  }
+  const auth = { accessToken: async () => "fake", discord: async () => guilds.map(id => ({ id, name: id, permissions: "0" })) };
+  const routes = new PageRoutes(api, new GuildAccess({ db: node.db, auth: auth as any }));
+  const session = { id: "member-data-session", user: { id: member, name: "Member", avatarUrl: null } };
+  const dashboard = await routes.shared(session, bot);
+  assert.equal(dashboard.botId, null);
+  assert.deepEqual(dashboard.servers.map(server => [server.id, server.rights]), guilds.map(guild => [guild, "member"]));
+  for (const guild of guilds) {
+    const data = await routes.data(session, bot, { guild, preview: false, version, fetches: [{ name: "rows", args: {} }] });
+    assert.deepEqual(data, [{ ok: true, value: { rows: [{ value: guild }], shared: guilds.map(value => ({ value })), rights: "member" } }]);
+  }
 });
