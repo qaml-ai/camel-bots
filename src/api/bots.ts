@@ -91,6 +91,11 @@ export const PREVIEW_PEOPLE = Object.freeze({ alex: { id: "200000000000000101", 
 export function previewPageViewer(rights: PageRights, owner: { id: string; name: string }): { id: string; name: string } {
   return rights === "member" ? PREVIEW_PEOPLE.sam : owner;
 }
+/** The same people for preview pickers, checks and mention names, including the person trying the bot. */
+export function previewPagePeople(owner: { id: string; name: string; username?: string | null; avatarUrl?: string | null }): ConfigMember[] {
+  return [{ id: owner.id, name: owner.name, username: owner.username ?? owner.name, avatar: owner.avatarUrl ?? null },
+    ...Object.values(PREVIEW_PEOPLE).map(person => ({ ...person, username: person.name.toLowerCase(), avatar: null }))];
+}
 /** The server tag Sam shows on their profile (event.user.serverTag), to try a bot that reads one; nobody else shows one. */
 export const PREVIEW_SERVER_TAG = Object.freeze({ text: "TEST", guild: "100000000000000099" });
 /** Another camel bot in the test server, whose messages a bot with `hearBots` hears (`as: "pip"`; src/discord/hear-bots.ts). */
@@ -1730,7 +1735,7 @@ export class Bots {
    */
   async check(bot: string, draft?: Draft) {
     const files = draft ?? { files: await this.saved(bot), problems: [], ignored: [] };
-    const checked = await this.checkDraft(files);
+    const checked = await this.checkDraft(files, bot);
     const storageProblem = checked.manifest && await publicStorageProblem(this.deps.db, bot, checked.manifest);
     if (storageProblem) return { ...checked, ok: false, problems: [...checked.problems, { message: storageProblem }] };
     const warnings = [...(checked.warnings ?? []), ...await this.botWarnings(bot, checked, files.files)];
@@ -1803,13 +1808,14 @@ export class Bots {
   }
 
   /** check, of a draft's files. */
-  async checkDraft(draft: Draft) {
+  async checkDraft(draft: Draft, bot?: string) {
     const sources = codeOf(draft.files);
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
     const types = bundled.ok ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
+    if (bot) void recordPageRefusals(this.deps.db, bot, problems);
     const warnings = [...("warnings" in bundled ? bundled.warnings ?? [] : []), ...(bundled.ok ? modelWarnings(bundled.manifest, sources) : []), ...voice.warnings];
     return {
       ok: !problems.length, ...(bundled.ok ? { manifest: bundled.manifest, handlers: bundled.handlers, pages: bundled.pages } : {}), problems,
@@ -2592,7 +2598,7 @@ export class Bots {
     const after = files ?? (await this.deps.drafts.saved(bot)).files;
     const reason = healDiffReason(diffFiles(codeOf(before), codeOf(after)));
     if (reason) return reason;
-    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] });
+    const checked = await this.checkDraft({ files: after, problems: [], ignored: [] }, bot);
     return checked.ok ? null : "The heal check failed";
   }
 
@@ -2659,6 +2665,7 @@ export class Bots {
     const bundled = sizes.length ? { ok: false as const, problems: sizes } : await this.bundle(bot, files);
     const problems = bundled.ok ? await this.types(sources) : bundled.problems;
     if (!bundled.ok || problems.length) {
+      void recordPageRefusals(this.deps.db, bot, problems);
       throw new ApiError(422, "draft_invalid", `The draft has ${problems.length} problem${problems.length === 1 ? "" : "s"}: ${problems.slice(0, 3).map(problem => problem.message.split("\n")[0]).join("; ")}`, problems);
     }
     const storageProblem = await publicStorageProblem(this.deps.db, bot, bundled.manifest);
@@ -3117,7 +3124,9 @@ export class Bots {
     const named = (channel: RawGuildChannel) => ({ id: channel.id, name: channel.name, category: (channel.parent_id && !isObfuscated(categories.get(channel.parent_id)) && categories.get(channel.parent_id)?.name) || null });
     const listed = (list: RawGuildChannel[]) => sorted(list).map(named);
     // A setting's channels fail closed: one whose view check couldn't be made isn't offered, nor accepted at save.
-    const all: ConfigChannel[] = sorted(kinds).filter(channel => !unsure.has(channel.id)).map(channel => ({ ...named(channel), kind: PICKER_KINDS[channel.type]! }));
+    const all: ConfigChannel[] = sorted(kinds).filter(channel => !unsure.has(channel.id)).map(channel => ({ ...named(channel), kind: PICKER_KINDS[channel.type]!,
+      ...(channel.permission_overwrites ? { everyoneCanView: !channel.permission_overwrites.some(entry => entry.id === guild && (BigInt(entry.deny) & Permissions.VIEW_CHANNEL) !== 0n) } : {}),
+    }));
     return { channels: listed(text), voice: listed(voice), all, viewChecked: unsure.size === 0, hidden, rest, app: app ?? null };
   }
 
@@ -3147,6 +3156,17 @@ export class Bots {
         .map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 }));
       return { value: listed, keep: true };
     });
+  }
+
+  /** Search Guild Members needs no GUILD_MEMBERS intent. List Guild Members does. */
+  async configMembers(guild: string, bot: string, q: string): Promise<ConfigMember[]> {
+    const { rest, app } = await this.guildChannels(guild, bot);
+    type Member = { nick?: string | null; avatar?: string | null; user: { id: string; username: string; global_name?: string | null; avatar?: string | null } };
+    let members: Member[];
+    try { members = await rest.get(`/guilds/${guild}/members/search?${new URLSearchParams({ query: q, limit: "25" })}`); }
+    catch (error) { throw channelsError(error, !!app); }
+    return members.slice(0, 25).map(member => ({ id: member.user.id, name: member.nick || member.user.global_name || member.user.username,
+      username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }
 
   private async labels<T>(kind: "channels" | "roles", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
@@ -3195,20 +3215,22 @@ export class Bots {
   }
 
   /**
-   * The test server's channels and roles, for the Preview settings' pickers: the made-up one's, or the copied server's,
-   * with what the bot made in its test data (previewPick's list). A preview's ids are passed on as they are, so a save
-   * there isn't checked against it.
+   * The test server's channels, roles and people for Preview pickers. Channels and roles include the copied server
+   * and what the bot made in its test data. People are the owner, Alex and Sam. Settings keep their existing checks;
+   * page calls check ids against these lists.
    */
-  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[] }> {
+  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[]; members: ConfigMember[] }> {
     // A shared bot's collaborators set its settings too (src/api/sharing.ts), with its pickers.
     const { previewGeneration } = await this.worked(user, bot);
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
     const made = await this.made(bot, previewGeneration, copied?.copy ?? undefined);
     const targets = previewTargets(made);
+    const { rows: [person] } = await this.deps.db.query<{ name: string; username: string | null; avatar_url: string | null }>("select name, username, avatar_url from users where id = $1", [user]);
     return {
       channels: targets.channels.filter((channel): channel is typeof channel & { kind: ConfigChannelKind } => (CONFIG_CHANNEL_KINDS as readonly string[]).includes(channel.kind))
         .map(channel => ({ id: channel.id, name: channel.name, kind: channel.kind, category: null })),
       roles: targets.roles.filter(role => !role.managed).map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 })),
+      members: previewPagePeople({ id: user, name: person?.name ?? "You", username: person?.username, avatarUrl: person?.avatar_url }),
     };
   }
 
@@ -3380,8 +3402,20 @@ export class Bots {
 const PICKER_KINDS: Record<number, ConfigChannelKind> = { 0: "text", 2: "voice", 4: "category", 5: "announcement", 13: "stage", 15: "forum", 16: "media" };
 /** How long settings' pickers reuse a server's channel and role names. */
 export const CONFIG_LABELS_MS = 30_000;
-export interface ConfigChannel { id: string; name: string; kind: ConfigChannelKind; category: string | null }
+export interface ConfigChannel {
+  id: string; name: string; kind: ConfigChannelKind; category: string | null;
+  /** Internal only. Missing overwrites cannot establish that every member may see a mention's name. */
+  everyoneCanView?: boolean;
+}
 export interface ConfigRole { id: string; name: string; color: number }
+export interface ConfigMember { id: string; name: string; username: string; avatar: string | null }
+
+/** Refusals are counted by kind and part, never by their words, source, values or paths. */
+export async function recordPageRefusals(db: Db, bot: string, problems: readonly { message: string; code?: string; part?: string; prop?: string }[]): Promise<void> {
+  await Promise.all(problems.filter(problem => problem.code && problem.part).map(problem => opsEvent(db, "page_refused", bot, {
+    code: problem.code ?? "unknown", part: problem.part!, ...(problem.prop ? { prop: problem.prop } : {}),
+  })));
+}
 
 interface RawGuildChannel {
   id: string;

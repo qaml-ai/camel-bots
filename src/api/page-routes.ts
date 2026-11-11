@@ -1,4 +1,5 @@
 import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
+import { pageMentionIds, pageMessagePaths, pagePickerFields, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -7,7 +8,7 @@ import { refusalWords } from "../runtime/run.ts";
 import { PAGE_CALL_ID, PAGE_NAME } from "../shared/bot-ui.ts";
 import { mayAccess, prunePage, resolveValue, type PageNode, type PageTree } from "../shared/pages/tree.ts";
 import type { Session } from "./auth.ts";
-import { previewPageViewer, type Bots } from "./bots.ts";
+import { previewPagePeople, previewPageViewer, type Bots } from "./bots.ts";
 import type { GuildAccess } from "./guild-access.ts";
 import { ApiError, badRequest, notFound } from "./http.ts";
 import { compilePages, isGeneratedPage, sortPages } from "./pages.ts";
@@ -132,7 +133,7 @@ export class PageRoutes {
         const fetch = tree.data[tree.title.data];
         const args = Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, resolveValue(value, { config: build.config })]));
         this.guard.take(bot, session.user.id);
-        data[tree.title.data] = await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version));
+        data[tree.title.data] = (await this.run(session, bot, scope, build.version, "data", fetch.name, args, randomUUID(), this.userNames(session, bot, scope, build.version))).value;
       }
       // `sourceHash` is the tree's own, from the one build above: a reader can tell which pages changed without opening each.
       return { id: tree.id, title: String(resolveValue(tree.title, { config: build.config, data }) ?? "—"), access: tree.access,
@@ -159,13 +160,13 @@ export class PageRoutes {
     const shown = await formatPageTreeUsers(tree, build.config, this.userNames(session, bot, scope, build.version), id => this.bots.pageMember(event, build.manifest, id));
     // A tab from before kits draws what it knows of a newer page and nothing for the rest, with no word about it. So it
     // is told, first on the page, in a part every tab can draw. Only what is sent has the line: the kept tree does not.
-    const root = (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
+    const root = kit < 2 && (shown.kit ?? 1) > kit ? { ...shown.root, c: [RELOAD_LINE, ...(shown.root.c ?? [])] } : shown.root;
     return { tree: { ...shown, root, configKeys: [...keys] }, version: build.version,
       config: Object.fromEntries([...keys].map(key => [key, build.config[key]])),
       ...(scope.preview && "warnings" in build ? { warnings: build.warnings } : {}) };
   }
 
-  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map()) {
+  private async run(session: Session, bot: string, scope: Scope, version: number, op: "data" | "method", name: string, args: Record<string, unknown>, id: string, names: PageUserNames = new Map()): Promise<{ value: unknown; mentions?: PageMentions }> {
     const loaded = await this.load(session, bot, scope);
     if (version !== loaded.build.version) throw new ApiError(409, "version_changed", "This page was updated. Reload");
     const spec = (op === "data" ? loaded.build.manifest.ui?.data : loaded.build.manifest.ui?.methods)?.[name];
@@ -175,6 +176,7 @@ export class PageRoutes {
       const current = await this.rights(session, bot, loaded.guild.id, op === "method");
       if (!mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       loaded.rights = current.rights;
+      loaded.level = current.rights === "manager" ? "guildAdmin" : current.rights;
     } else await this.bots.worked(session.user.id, bot);
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
       user: loaded.viewer, rights: loaded.rights,
@@ -184,6 +186,32 @@ export class PageRoutes {
       guilds: (await (this.guilds.get(session) ?? Promise.resolve([]))).filter(guild => guild.id === loaded.guild.id), access: spec.access ?? "owner",
       ...(loaded.build.generation !== undefined ? { generation: loaded.build.generation, savedHash: loaded.build.savedHash } : {}),
       ...(scope.preview && loaded.rights !== "owner" ? { viewAs: { owner: session.user.id, rights: loaded.rights } } : {}) };
+    const people = previewPagePeople(session.user);
+    const member = async (id: string) => (await this.bots.pageMember(event, loaded.build.manifest, id))
+      ?? (scope.preview ? people.find(person => person.id === id)?.name ?? null : null);
+    if (op === "method") {
+      const fields = pagePickerFields(loaded.build.pages ?? [], name).filter(field => Object.hasOwn(args, field.name));
+      if (loaded.rights === "member" && fields.some(serverPicker)) throw new ApiError(403, "page_forbidden", "You no longer have access.");
+      const refuse = (problem: string | null) => { if (problem) throw new ApiError(400, "field_invalid", problem); };
+      for (const field of fields) refuse(pagePickerProblem(field, args[field.name]));
+      const targets: PagePickerTargets = scope.preview && fields.some(serverPicker) ? {
+        ...await this.bots.previewConfigTargets(session.user.id, bot), members: new Set(people.map(person => person.id)),
+      } : {};
+      for (const field of fields) {
+        if (field.type === "channel") targets.channels ??= await this.bots.configChannels(loaded.guild.id, bot, true);
+        if (field.type === "role") targets.roles ??= await this.bots.configRoles(loaded.guild.id, bot, true);
+        if (field.type === "member" && !scope.preview) {
+          targets.members ??= new Set();
+          for (const id of field.multiple ? args[field.name] as string[] : [args[field.name] as string]) {
+            let found: string | null;
+            try { found = await member(id); }
+            catch { throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly."); }
+            if (found !== null) (targets.members as Set<string>).add(id);
+          }
+        }
+        refuse(pagePickerProblem(field, args[field.name], targets));
+      }
+    }
     const start = Date.now();
     let outcome;
     try { outcome = await this.bots.runPage(bot, session.user.id, loaded.build, event); }
@@ -204,7 +232,36 @@ export class PageRoutes {
         event.call.rights === "owner" ? outcome.error ?? "Couldn't load this. Try again." : "Couldn't load this. Try again.", undefined,
         reason === "page_unavailable" ? 5 : reason === "page_calls_queued" ? 1 : undefined);
     }
-    return op === "data" ? formatPageUsers(loaded.pages, name, outcome.result ?? null, names, id => this.bots.pageMember(event, loaded.build.manifest, id)) : outcome.result ?? null;
+    if (op === "method") return { value: outcome.result ?? null };
+    const raw = outcome.result ?? null;
+    const value = await formatPageUsers(loaded.pages, name, raw, names, member);
+    const ids = pageMentionIds(raw, pageMessagePaths(loaded.pages, name));
+    const mentions: PageMentions = {};
+    for (const id of ids.users) {
+      if (!names.has(id)) {
+        if (names.size >= 100) continue;
+        names.set(id, member(id).then(name => name ? `@${name}` : id).catch(() => id));
+      }
+      const found = await names.get(id)!;
+      if (found.startsWith("@")) (mentions.users ??= {})[id] = found.slice(1);
+    }
+    const preview = scope.preview && (ids.roles.size || ids.channels.size)
+      ? await this.bots.previewConfigTargets(session.user.id, bot).catch(() => null) : null;
+    if (ids.roles.size) {
+      const roles = scope.preview ? preview?.roles ?? [] : await this.bots.configRoles(loaded.guild.id, bot).catch(() => []);
+      for (const id of ids.roles) {
+        const role = roles.find(role => role.id === id);
+        if (role) (mentions.roles ??= {})[id] = { name: role.name, color: role.color };
+      }
+    }
+    if (ids.channels.size) {
+      const channels = scope.preview ? preview?.channels ?? [] : await this.bots.configChannels(loaded.guild.id, bot).catch(() => []);
+      for (const id of ids.channels) {
+        const channel = channels.find(channel => channel.id === id);
+        (mentions.channels ??= {})[id] = channel && (loaded.level !== "member" || channel.everyoneCanView === true) ? channel.name : null;
+      }
+    }
+    return { value, ...(Object.keys(mentions).length ? { mentions } : {}) };
   }
 
   async data(session: Session, bot: string, input: z.infer<typeof PageDataInput>) {
@@ -214,7 +271,7 @@ export class PageRoutes {
     this.guard.take(bot, session.user.id, input.fetches.length);
     const names = this.userNames(session, bot, input, input.version);
     return Promise.all(input.fetches.map(async fetch => {
-      try { return { ok: true as const, value: await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names) }; }
+      try { return { ok: true as const, ...await this.run(session, bot, input, input.version, "data", fetch.name, fetch.args, randomUUID(), names) }; }
       catch (error) {
         if (!(error instanceof ApiError)) throw error;
         return { ok: false as const, error: { status: error.status, code: error.code, message: error.message,
@@ -225,7 +282,7 @@ export class PageRoutes {
   async call(session: Session, bot: string, input: z.infer<typeof PageCallInput>) {
     session = { ...session };
     this.guard.take(bot, session.user.id);
-    return { ok: true, result: await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id) };
+    return { ok: true, result: (await this.run(session, bot, input, input.version, "method", input.method, input.args, input.id)).value };
   }
 }
 
@@ -254,7 +311,11 @@ export const PageSummary = z.object({
 }).meta({ id: "PageSummary" });
 export const PageView = z.object({ tree: z.unknown(), version: z.number(), config: z.record(z.string(), z.unknown()), warnings: z.array(z.string()).optional(), imageHost: z.string().optional() }).meta({ id: "PageView" });
 export const PageDataResult = z.union([
-  z.object({ ok: z.literal(true), value: z.unknown() }),
+  z.object({ ok: z.literal(true), value: z.unknown(), mentions: z.object({
+    users: z.record(z.string(), z.string()).optional(),
+    roles: z.record(z.string(), z.object({ name: z.string(), color: z.number().int() })).optional(),
+    channels: z.record(z.string(), z.string().nullable()).optional(),
+  }).optional().describe("Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null.") }),
   z.object({ ok: z.literal(false), error: z.object({ status: z.number(), code: z.string(), message: z.string(), retryAfterMs: z.number().optional() }) }),
 ]).meta({ id: "PageDataResult" });
 export const PageCallResult = z.object({ ok: z.literal(true), result: z.unknown().optional() }).meta({ id: "PageCallResult" });

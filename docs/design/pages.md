@@ -741,3 +741,10 @@ A page's tree is made when the bot is saved and kept with that version. Nothing 
 older version's own tree again, which has no `kit` and no `order`, and that is fine. Rolling the web back is safe at
 any time: it is the old tab. Rolling the API back after bots have saved pages with the new parts still serves the
 stored trees, but the older compiler refuses those page files at the next save.
+
+Page refusals at check and save are counted in ops only, for the last 14 days. They keep no source or words.
+
+```sql
+select detail->>'code' as code, detail->>'part' as part, count(*) from ops_events
+where kind = 'page_refused' and at >= now() - interval '14 days' group by 1, 2 order by count(*) desc;
+```
