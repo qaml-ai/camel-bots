@@ -449,6 +449,21 @@ test("Needs a look holds the open cases of the last 30 days: a removal and an ur
   assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
 });
 
+// Look ruling 3 (and security ruling 39): a message with only a file never had words to lose.
+test("a removal of a message with only a file says it had a file, in its row and its case window, never that its text is no longer kept; past the 30 days words are kept, it says so", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), card = JSON.stringify({ kind: "removal", embed: { title: "Removed · No risky files", fields: [] } });
+  for (const [id, days] of [[1, 1], [2, 31]] as const) insertCase(rig, { case_id: id, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "files", status: "open", channel_id: A,
+    message_id: `21000000000000030${id}`, text: "", files: JSON.stringify(["setup.exe"]), notes: card, at: now - days * DAY });
+  const row = (await read(rig, "cases", { view: "open", limit: 25 })).rows.find((found: Answer) => found.case_id === 1);
+  assert.deepEqual([row.text, row.gone_line], [undefined, "It had 1 file."]);
+  const window = await read(rig, "case", { case: 1 });
+  assert.deepEqual([window.has_message, window.text, window.gone_line, window.files_line], [true, undefined, undefined, "It had 1 file."]);
+  const old = await read(rig, "case", { case: 2 });
+  assert.deepEqual([old.gone_line, old.files_line], ["The text is no longer kept.", "It had 1 file."]);
+});
+
 test("a name with bidi controls (U+202E turns what follows around) goes into each line without them, so the sentences staff read before Undo read as written (security round one, ruling 17)", options, async () => {
   const rig = await rigWith();
   opened.push(rig);

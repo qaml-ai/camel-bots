@@ -94,6 +94,11 @@ function stands(c: Case, who: string, safety: boolean): string {
 /** What Undo or Accept does to a staff timeout: lifts it while it is the case's own (undoStaff, answerAppeal). */
 const staffTimeout = (c: Case, now: number) => c.timed_out_until > now ? PAGE.timeoutUnlessChanged : PAGE.timeoutEnded;
 
+/** How many files a case's message had. */
+const filesOf = (c: Case) => (JSON.parse(c.files || "[]") as string[]).length;
+/** A message with files and no words, inside the 30 days words are kept: it never had words, so it says its files. */
+const onlyFiles = (c: Case, now: number) => !c.text && filesOf(c) > 0 && c.at >= now - CASE_TEXT_DAYS * DAY;
+
 /** Whether Undo puts a removed message back (buttons.ts putBack). */
 const goesBack = (c: Case, now: number) => c.kind === "remove" && c.text !== "" && c.rule_id !== "minors" && c.at >= now - CASE_TEXT_DAYS * DAY;
 
@@ -445,7 +450,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
       ...identity(c, view), username: c.user_id,
       tag: urgent ? PAGE.tag.urgent : shown === "unsure" ? PAGE.tag.unsure : shown === "safety" ? PAGE.tag.checkOn : PAGE.tag.removed,
       tone: urgent ? "danger" : shown === "unsure" || shown === "safety" ? "warning" : "default",
-      ...(c.text ? { text: cut(cleanText(c.text), 500) } : { gone_line: PAGE.textGone }), rule: ruleName(server, c),
+      ...(c.text ? { text: cut(cleanText(c.text), 500) } : { gone_line: onlyFiles(c, now) ? PAGE.files(filesOf(c)) : PAGE.textGone }), rule: ruleName(server, c),
       channel_id: c.channel_id, channel_name: await view.channel(c.channel_id),
       can_right: staff && (kind === "removal" || kind === "urgent"),
       can_undo: staff && c.user_id !== who.user.id && MERGED_UNDO.includes(kind ?? "") && (!reach.lifts(c) || await view.viewer.may("ban")),
@@ -616,9 +621,9 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
     can_stop: Boolean(appeal) && await view.staff() && !await stopped(ctx, guild, c.user_id),
     stands_line: stands(c, handled, kind === "safety") };
-  if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : { gone_line: PAGE.textGone });
-  const files = JSON.parse(c.files || "[]") as string[];
-  if (files.length) row.files_line = PAGE.files(files.length);
+  // A message that had only files says so in its files line alone.
+  if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : onlyFiles(c, now) ? {} : { gone_line: PAGE.textGone });
+  if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));
   if (!c.by_id) {
     row.rule = ruleName(server, c);
     const why = [plain(c.reason), plain(fieldOf(c, "Why"))].filter(Boolean).join(" ");
