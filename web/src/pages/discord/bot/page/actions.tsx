@@ -141,6 +141,14 @@ function ProblemLine({ problem, className }: { problem: Problem; className?: str
 export const InWindowContext = createContext(false);
 
 /**
+ * Whether a window with fields opens with its first field focused: only with a mouse (a fine pointer). On a phone or a
+ * tablet a field with the focus brings up the screen's keyboard over the window's words and buttons, which Discord's
+ * own phone windows never do, so there it opens on Cancel, as a window without fields does (public-link.tsx's search
+ * does the same). With no way to ask (an old browser, a test), a mouse.
+ */
+export const fieldFirst = (media: ((query: string) => { matches: boolean }) | undefined = globalThis.matchMedia?.bind(globalThis)) => media?.("(pointer: fine)").matches ?? true;
+
+/**
  * The dashboard's one confirm window, to the measure of Discord's own (index.css): a title, a cross at the top right,
  * a line of text under the title, then the window's body (more lines, a person, fields), and under that two buttons of
  * one width, the one that acts on the right. When the action's words need more than half the line, nothing shrinks:
@@ -149,7 +157,8 @@ export const InWindowContext = createContext(false);
  * at full width (index.css, by the screen's width, because the window opens outside the page).
  *
  * The cross does what Cancel does and is always named `close` ("Close window"), never the action's word. It is the
- * last thing in the window, so the keyboard still starts on Cancel, or on the first field when there is one.
+ * last thing in the window, so the keyboard still starts on Cancel, or with a mouse on the first field when there is
+ * one (`fieldFirst`: on a touch screen a field with the focus brings up the keyboard over the window).
  *
  * The window stays open while its action's call runs (`busy`): the button that acts shows the dots at its own width
  * and fill, and nothing in the window takes a press (Cancel, the cross and Escape included) until the caller closes
@@ -177,10 +186,10 @@ export function ConfirmWindow({ title, text, hidden, body, problem, action, canc
     <AlertDialogPortal>
       <AlertDialogOverlay className={cn("dash-dim bg-black/70", stacked && "is-stacked")} />
       <AlertDialogPrimitive.Content ref={box} className="dash-modal duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
-        // Read before the dialog moves focus to Cancel (ours runs first). With fields, the first one has it.
+        // Read before the dialog moves focus to Cancel (ours runs first). With fields and a mouse, the first one has it.
         onOpenAutoFocus={event => {
           opener.current = document.activeElement;
-          const field = first?.();
+          const field = fieldFirst() ? first?.() : null;
           if (field) { event.preventDefault(); field.focus(); }
         }}
         onEscapeKeyDown={event => { given.current = event; if (busy) event.preventDefault(); }}
