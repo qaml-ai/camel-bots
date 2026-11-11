@@ -203,10 +203,11 @@ test("a record's tag follows the time 8px after it on a computer, and stays at t
   expect((await rect(row.locator(".dash-tag"))).right).toBeCloseTo((await rect(row.locator(".dash-row-first"))).right, 0);
 });
 
-test("a window's tile shows its whole value on a phone; a page's tile keeps one line", async ({ page }) => {
+test("a window's tile shows its whole value on a phone, and a page's tile too: its number gets smaller, never cut", async ({ page }) => {
   await moderation(page, 390, 844);
   const tile = page.locator(".dash-page .dash-stat-value").first();
-  await expect(tile).toHaveCSS("white-space", "nowrap");
+  await expect(tile).toHaveCSS("text-overflow", "clip");
+  expect(await tile.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.getByRole("tab", { name: "People" }).click();
   const people = page.getByRole("tabpanel", { name: "People" });
   await people.getByRole("searchbox").fill("tov");
