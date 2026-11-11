@@ -1191,7 +1191,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     await auth.communityCard(user.id, (await body(request, S.CommunityCardEvent)).action);
     return new Response(null, { status: 204 });
   });
-  // An announcement above the chat's message box (src/api/announcements.ts): what happened with it, each the first time only.
+  // An announcement in the chat (src/api/announcements.ts): what happened with it, each the first time only.
   route("POST", "/api/me/announcement", async (request, _params, context) => {
     const { user } = signedIn(context);
     const { announcement, action } = await body(request, S.AnnouncementEvent);
@@ -1922,7 +1922,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "POST", path: "/api/me/announcement", body: S.AnnouncementEvent, status: 204,
-    summary: "What happened with an announcement above the chat (one of the signed-in user's announcements): each action is kept the first time only; one they don't have now changes nothing. tried and dismissed close it for good. 204",
+    summary: "What happened with an announcement in the chat: each action is kept the first time only. Windows show once; tried and dismissed can still close a shown window while it is running. Other announcements must be in the signed-in user's audience now. 204",
   },
   { method: "POST", path: "/api/me/paywall", body: S.PaywallEvent, response: S.Ok, summary: "Record what happened in the signed-in person's paywall: shown, buy or invite, with its trigger and optional product" },
   { method: "GET", path: "/api/camel-bot", summary: "camelBot, the camel app's own Discord user as Discord shows it (DMs, other servers, and a look's missing banner or About me); 502 discord when Discord can't say", response: S.CamelBot },
@@ -1940,12 +1940,12 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   },
   {
     method: "GET", path: "/api/ops/{tool}", response: S.OpsRows,
-    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
+    summary: "The team's dashboard (OPS_MCP_USERS only: 403 not_team for anyone else), or a bearer OPS_READ_TOKEN (401 invalid_token for another; 429 rate_limited past 60 a minute; 403 not_for_read_token for spend, purchases, money, referrals, rewards, creators, blockers, triage and triage_problem): what /ops/mcp's tool of that name answers (users, bots, signups_daily, after_signin, events_hourly, findings, health, voice, dms, test_servers, front_door_daily, daily, actives, servers, bot_insights, prompt_categories, reports, errors, cohorts, bot_cohorts, first_users, template_starts, announcements, spend, purchases, money, referrals, creators, blockers, bio_test, triage, triage_problem), with its arguments from the query; blockers takes days (1 to 14 UTC days, today's included; 7 by default) and parts (all, the default, or days: the days alone); triage_problem takes key (a problem's key, or its issue's number; 404 triage_off where the triage agent is off)",
     query: {
       days: "signups_daily and daily: 1 to 365 (90 by default); dms, test_servers and front_door_daily: 1 to 365 (30 by default); findings: resolved ones from 1 to 30 days back (7 by default); events_hourly by day, actives and spend: 1 to 90 UTC days (30 by default); reports: 1 to 30 (7 by default)",
       hours: "events_hourly by hour: 1 to 168 (72 by default); errors: 1 to 720 (24 by default)", by: "events_hourly: hour (rows per UTC hour, the default) or day (per UTC day)",
       weeks: "cohorts: 1 to 12 sign-up weeks; bot_cohorts: 1 to 12 go-live weeks (12 by default)", category: "bot_insights: only this category", risk: "bot_insights: review, only bots that need a look",
-      team: "spend and test_servers: true to include the team's accounts (false by default); spend also lists them",
+      team: "announcements, template_starts, spend and test_servers: true to include the team's accounts (false by default); spend also lists them",
     },
   },
   { method: "GET", path: "/api/guilds", summary: "Servers the user manages, and whether the camel app is in each", response: S.Guild.array() },

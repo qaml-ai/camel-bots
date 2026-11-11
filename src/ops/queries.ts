@@ -8,6 +8,7 @@ import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
 import { commandPath } from "../discord/commands.ts";
 import { raisedText, safetyLimitsChanged, safetyLimitsFrom } from "../shared/safety-limits.ts";
 import { listChanges, type BotChangeRow } from "../api/bot-changes.ts";
+import { DASHBOARDS_ANNOUNCEMENT } from "../shared/announcements.ts";
 
 /**
  * What the operator API answers (src/ops/api.ts), read from Postgres. Every query names its columns: tokens, client
@@ -1245,6 +1246,28 @@ export async function voice(db: Db, seconds: number) {
     bots: rows,
     listening: uses.map(row => ({ bot: row.bot as string, name: row.name as string | null, speak: row.speak as boolean, speech: row.speech as boolean, say: row.say as boolean, converse: row.converse as boolean, stop: row.stop as boolean, removedKeys: row.removed_keys as string[] })),
   };
+}
+
+/** Announcement results survive ops_events' retention. Page adoption counts people, even if they made several pages. */
+export async function announcements(db: Db, team: string[], includeTeam = false) {
+  const { rows } = await db.query(`
+    with shown as (
+      select a.*,
+        case when a.announcement = $3 then exists (
+          select 1 from app_bots b where b.owner = a.user_id
+            and b.page_made_at >= a.shown_at and b.page_made_at < a.shown_at + interval '7 days'
+        ) end as made_page
+      from user_announcements a where ($2 or not ${TEAM_SQL("a.user_id")}))
+    select announcement, count(*)::int as shown,
+      count(*) filter (where closed = 'tried')::int as tried,
+      count(*) filter (where closed = 'dismissed')::int as dismissed,
+      count(*) filter (where closed is null)::int as open,
+      min(shown_at) as first_shown, max(shown_at) as last_shown,
+      case when announcement = $3 then count(*) filter (where made_page)::int end as made_page_7d,
+      case when announcement = $3 then round(100.0 * count(*) filter (where made_page) / count(*), 1)::float8 end as made_page_7d_pct,
+      case when announcement = $3 then count(*) filter (where shown_at <= now() - interval '7 days')::int end as full_window
+    from shown group by announcement order by announcement`, [team, includeTeam, DASHBOARDS_ANNOUNCEMENT]);
+  return rows;
 }
 
 /** Template-page assignments and their first seven days. Daily counters use the start's UTC day and six after. */

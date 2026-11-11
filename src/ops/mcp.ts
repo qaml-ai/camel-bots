@@ -61,7 +61,7 @@ export interface OpsMcpConfig {
 /** Miguel, Illiana and lettucee, when OPS_MCP_USERS isn't set. */
 export const OPS_MCP_USERS = ["770463394590490624", "358061924421861378", "1040097008746238112"];
 /** The tools, in the order tools/list gives them. */
-export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "test_servers", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "template_starts", "spend", "purchases", "money", "creators", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
+export const OPS_TOOL_NAMES = ["users", "bots", "signups_daily", "after_signin", "events_hourly", "findings", "voice", "dms", "test_servers", "front_door_daily", "journey", "journey_funnel", "journey_accounts", "journey_account", "health", "daily", "actives", "servers", "bot_insights", "prompt_categories", "reports", "errors", "fetch_hosts", "cohorts", "bot_cohorts", "used_by_others", "first_users", "template_starts", "announcements", "spend", "purchases", "money", "creators", "rewards", "referrals", "blockers", "bio_test", "triage", "triage_problem"] as const;
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const CORS = {
   "access-control-allow-origin": "*", "access-control-allow-methods": "POST, OPTIONS",
@@ -478,6 +478,20 @@ export function opsTools(db: Db, team: string[], options: OpsToolsOptions = {}):
         .describe("Include the team's accounts (for the team rollout)"),
     }),
     async run(args) { return { rows: await Q.templateStarts(db, team, args.days, args.team) }; },
+  });
+
+  define({
+    name: "announcements", title: "Announcements",
+    description: "Announcement results kept in user_announcements, outside the team unless team is true. One row per announcement with rows: " +
+      "announcement, shown (people with a row), tried, dismissed, open (neither), first_shown and last_shown. " +
+      "For dashboards-2026-11: made_page_7d (people shown who own a bot whose first page was made from shown_at until seven days later), " +
+      "made_page_7d_pct (of everyone shown), and full_window (people shown at least seven days ago). Those fields are null for other announcements. " +
+      "Recent people count so far; wait seven days for their full window. Deleted bots no longer count as having made a page.",
+    input: z.object({
+      team: z.union([z.boolean(), z.enum(["true", "false"]).transform(value => value === "true")]).default(false)
+        .describe("Include the team's accounts"),
+    }),
+    async run(args) { return { rows: await Q.announcements(db, team, args.team) }; },
   });
 
   define({

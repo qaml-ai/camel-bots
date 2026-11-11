@@ -1,9 +1,8 @@
 /**
- * Announcements: a bar above the message box in the chat with camel-builder (web/src/lib/announcement.ts) that tells
- * builders about something new, until they try it or close it. One at a time, and the chat's own bar (LiveBar: changes
- * not live, not in a channel) goes first. The server says who gets each now (/api/me's `announcements`,
- * src/api/announcements.ts) and keeps, per account, what happened (user_announcements): closed on one device, it's
- * closed on all of them. Each has an id, which names its row and its ops events, and a time it ends by itself.
+ * Announcements in the chat with camel-builder (web/src/lib/announcement.ts). Bars above the message box wait for
+ * LiveBar and close on their button or dismissal. Windows show once per account. The server says who gets each now
+ * (/api/me's announcements, src/api/announcements.ts) and keeps what happened in user_announcements. Each has an id
+ * for its row and ops events, and a time it ends by itself.
  *
  * No imports: the web app imports this file too, as `@shared/announcements`.
  */
@@ -19,12 +18,19 @@ export const INVITE_ANNOUNCEMENT_ENDS = Date.parse("2027-01-01T00:00:00Z");
 export const CREATOR_ANNOUNCEMENT = "creator-2026-11";
 export const CREATOR_ANNOUNCEMENT_ENDS = Date.parse("2027-03-01T00:00:00Z");
 
-export const ANNOUNCEMENTS = [CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
-export type Announcement = (typeof ANNOUNCEMENTS)[number];
-/** When each stops showing, in epoch ms. */
-export const ANNOUNCEMENT_ENDS: Record<Announcement, number> = { [CREATOR_ANNOUNCEMENT]: CREATOR_ANNOUNCEMENT_ENDS, [INVITE_ANNOUNCEMENT]: INVITE_ANNOUNCEMENT_ENDS, [VOICE_ANNOUNCEMENT]: VOICE_ANNOUNCEMENT_ENDS };
+export const DASHBOARDS_ANNOUNCEMENT = "dashboards-2026-11";
+export const DASHBOARDS_ANNOUNCEMENT_ENDS = Date.parse("2026-12-03T00:00:00Z");
 
-/** What the page tells the server: the bar showed, its button (Try it), its ×. The button and × close it for good. */
+export const ANNOUNCEMENTS = [DASHBOARDS_ANNOUNCEMENT, CREATOR_ANNOUNCEMENT, INVITE_ANNOUNCEMENT, VOICE_ANNOUNCEMENT] as const;
+export type Announcement = (typeof ANNOUNCEMENTS)[number];
+/** A window shows at most once per account, even if it wasn't closed before the page left. */
+export const WINDOW_ANNOUNCEMENTS = [DASHBOARDS_ANNOUNCEMENT] as const;
+export type WindowAnnouncement = (typeof WINDOW_ANNOUNCEMENTS)[number];
+export const isWindowAnnouncement = (id: string): id is WindowAnnouncement => WINDOW_ANNOUNCEMENTS.some(announcement => announcement === id);
+/** When each stops showing, in epoch ms. */
+export const ANNOUNCEMENT_ENDS: Record<Announcement, number> = { [DASHBOARDS_ANNOUNCEMENT]: DASHBOARDS_ANNOUNCEMENT_ENDS, [CREATOR_ANNOUNCEMENT]: CREATOR_ANNOUNCEMENT_ENDS, [INVITE_ANNOUNCEMENT]: INVITE_ANNOUNCEMENT_ENDS, [VOICE_ANNOUNCEMENT]: VOICE_ANNOUNCEMENT_ENDS };
+
+/** What the page tells the server: it showed, its button, its dismissal. Windows show once; bars stay until closed. */
 export const ANNOUNCEMENT_ACTIONS = ["shown", "tried", "dismissed"] as const;
 export type AnnouncementAction = (typeof ANNOUNCEMENT_ACTIONS)[number];
 
@@ -38,10 +44,17 @@ export interface AnnouncementFacts {
   creatorOffer?: boolean;
   /** A bot of theirs joins voice calls already (its live version's manifest has `listen: true`). */
   voiceBot: boolean;
+  /** A bot of theirs has had a ui/ file, in its saved code or draft. */
+  ownPage: boolean;
+  /** The signed-in web app first loaded at least 12 hours ago. */
+  webBefore: boolean;
+  /** Every announcement with a user_announcements row, whether closed or not. */
+  shown: readonly string[];
   closed: readonly string[];
 }
-/** Invite: builders with a live bot. Voice: the same, with none that uses voice yet. */
+/** Each announcement's audience, before shown/closed and the end date are checked. */
 const AUDIENCE: Record<Announcement, (facts: AnnouncementFacts) => boolean> = {
+  [DASHBOARDS_ANNOUNCEMENT]: (facts) => facts.liveBot && !facts.ownPage && facts.webBefore,
   [CREATOR_ANNOUNCEMENT]: (facts) => facts.creatorOffer === true,
   [INVITE_ANNOUNCEMENT]: (facts) => facts.liveBot,
   [VOICE_ANNOUNCEMENT]: (facts) => facts.liveBot && !facts.voiceBot,
@@ -49,5 +62,7 @@ const AUDIENCE: Record<Announcement, (facts: AnnouncementFacts) => boolean> = {
 
 /** The announcements someone gets at `now`: theirs by AUDIENCE, still running, and not closed. */
 export function announcementsFor(facts: AnnouncementFacts, now: number): Announcement[] {
-  return ANNOUNCEMENTS.filter((announcement) => !facts.closed.includes(announcement) && announcementRunning(announcement, now) && AUDIENCE[announcement](facts));
+  return ANNOUNCEMENTS.filter((announcement) => !facts.closed.includes(announcement)
+    && !(isWindowAnnouncement(announcement) && facts.shown.includes(announcement))
+    && announcementRunning(announcement, now) && AUDIENCE[announcement](facts));
 }

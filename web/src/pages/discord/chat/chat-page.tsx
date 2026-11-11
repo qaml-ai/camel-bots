@@ -23,6 +23,7 @@ import { templateAnswers } from "@/lib/template-starts";
 import { ChatLog, TeamMessage, TemplateStartMessage } from "./chat-log";
 import { buildInChat, openDashboard, openServerPicker, setDraftText, setPinned, setTrying, showBot, takeRequest, useChatUi } from "./chat-store";
 import { BoxBar } from "./announcement-bar";
+import { AnnouncementWindow } from "./announcement-window";
 import { Composer } from "./composer";
 import { addPageStart } from "./dashboard-side";
 import { TestPanel } from "./test-panel";
@@ -269,6 +270,9 @@ export function ChatPage({ me, copyServer, onCopyServer }: {
 
   return (
     <div className="flex h-dvh min-w-0">
+      <AnnouncementWindow me={me} bots={list} panel={panel} newest={newest}
+        botsLoaded={!!bots.data} historyRead={snapshot.loaded} builderPending={builder.isPending} status={snapshot.status}
+        copyServer={!!copyServer} templateWaiting={!!pendingStart && !deliveredStart} />
       <div data-chat-status={snapshot.status} className="flex min-w-0 flex-[1_1_0] flex-col">
         <header className="flex h-[52px] flex-none items-center gap-2.5 border-b pr-3 pl-4">
           <CamelAvatar className="size-6" />

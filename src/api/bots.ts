@@ -932,6 +932,11 @@ export class Bots {
       this.checkConfigGuild(guild, choices.guilds);
       const revision = await this.pageRevision(bot);
       const draft = source?.draft ?? await reach(() => this.deps.drafts.read(bot));
+      // Draft files live in camelRun. Keep only when this bot first had a page of its own, even before it is saved.
+      if (!revision?.pageMadeAt && Object.keys(draft.files).some(path => path.startsWith("ui/"))) {
+        await this.deps.db.query("update app_bots set page_made_at = now() where bot = $1 and page_made_at is null", [bot])
+          .catch(error => console.error(JSON.stringify({ type: "bot_page_made_failed", bot, error: (error as Error).message })));
+      }
       if (draft.problems.length) throw badRequest("Fix the draft before opening its preview");
       const build = source?.build ?? await this.bundle(bot, draft.files);
       if (!build.ok) throw badRequest("Fix the draft before opening its preview");
@@ -962,8 +967,8 @@ export class Bots {
 
   /** Only database metadata is read while a page owns a turn; never source or a bundle. */
   async pageRevision(bot: string) {
-    const { rows: [row] } = await this.deps.db.query<{ generation: number; savedHash: string | null; version: number | null }>(
-      'select b.preview_generation as generation, b.saved_hash as "savedHash", r.version from app_bots b left join bot_releases r on r.bot = b.bot where b.bot = $1', [bot]);
+    const { rows: [row] } = await this.deps.db.query<{ generation: number; savedHash: string | null; version: number | null; pageMadeAt: Date | null }>(
+      'select b.preview_generation as generation, b.saved_hash as "savedHash", b.page_made_at as "pageMadeAt", r.version from app_bots b left join bot_releases r on r.bot = b.bot where b.bot = $1', [bot]);
     return row;
   }
 
@@ -1678,8 +1683,9 @@ export class Bots {
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
     const hash = sourceHash(files);
     const { rowCount } = await this.deps.db.query(`
-      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now()
-      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash]);
+      update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
+        page_made_at = case when $5 then coalesce(page_made_at, now()) else page_made_at end
+      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash, Object.keys(files).some(path => path.startsWith("ui/"))]);
     const saved = !!rowCount;
     // Its sources' hash, as bot_versions.source_hash has it once released: never the code.
     if (saved) await recordChange(this.deps.db, bot, by, "code_saved", { hash: hash.slice(0, 12), files: Object.keys(files).length });
