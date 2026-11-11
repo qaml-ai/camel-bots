@@ -219,7 +219,7 @@ test("12, 13, 14: the second look reads the conversation; it decides (removes fr
     assert.deepEqual(deletedIds(unsure), []);
     const card = cards(unsure)[0]!;
     assert.equal(card.embeds?.[0]?.title, "Unsure · Be respectful");
-    assert.equal(field(card, "Why"), "The AI was 82% sure. It acts from 90%.");
+    assert.equal(field(card, "Why"), "The AI was 82% sure. It removes a message on its own when it's 90% sure.");
     assert.ok(components(card).some(found => found.label === "Remove it") && components(card).some(found => found.label === "It's fine"));
     setRow(rig, IDS.guildA, "unsure", { hour: Math.floor(Date.now() / HOUR), n: 20 });
     const held = await message(rig, "honestly you're a total clown", { user: newAccount(300, "Fay"), channel: C });

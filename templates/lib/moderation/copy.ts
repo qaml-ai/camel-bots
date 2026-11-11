@@ -128,6 +128,9 @@ export const APPEAL = {
 
 // ── Staff: cards ──
 
+/** Where an AI rule acts on its own, in plain words (cards before version 20 said "It acts from 90%."). */
+export const actsFrom = (line: number) => `It removes a message on its own when it's ${line}% sure.`;
+
 export const CARD = {
   removed: (rule: string) => `Removed · ${rule}`,
   removedTimedOut: (rule: string) => `Removed and timed out · ${rule}`,
@@ -143,7 +146,7 @@ export const CARD = {
   flagged: (n: number, undone: number) => `${n === 1 ? "Once" : `${n} times`} in 30 days${undone ? `, ${undone} undone` : ""}`,
   account: (made: number, joined: number | null) => `Made ${agoWords(Date.now() - made)}${joined ? ` · joined ${agoWords(Date.now() - joined)}` : ""}`,
   whyAi: (sure: number, before: number) => `The AI was ${sure}% sure${before ? `, after reading the ${before === 1 ? "message" : `${before} messages`} before it` : ""}.`,
-  whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. It acts from ${line}%.`,
+  whyUnsure: (sure: number, line: number) => `The AI was ${sure}% sure. ${actsFrom(line)}`,
   whyScam: (site: string, brand?: string) => (brand ? `Found ${site}, which looks like ${brand} but isn't.` : `Found ${site} with a free-gift line.`),
   /** Why a built-in check caught it, from what it found: a word, a count, a site. */
   whyCode: (id: string, rule: string, found: string) => (found ? (({

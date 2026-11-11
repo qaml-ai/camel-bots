@@ -473,6 +473,19 @@ test("Needs a look holds the open cases of the last 30 days: a removal and an ur
   assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
 });
 
+// Look ruling 18: an Unsure case says where the AI acts in plain words, on its card and in its window, a card kept
+// from before (its Why field) too.
+test("an Unsure case window says \"It removes a message on its own when it's 90% sure.\", for a card drawn now and one kept with the old words", options, async () => {
+  const { rig } = await board();
+  const now = await read(rig, "case", { case: 12 });
+  assert.match(now.why_line, /^It breaks the rule Be respectful\. The AI was \d+% sure\. It removes a message on its own when it's \d+% sure\.$/);
+  const fresh = await rigWith();
+  opened.push(fresh);
+  insertCase(fresh, { case_id: 1, user_id: IDS.cy, user_name: "Cy", kind: "unsure", rule_id: "respect", status: "open", channel_id: B, message_id: "210000000000000401", text: CY_TEXT,
+    notes: JSON.stringify({ kind: "unsure", embed: { title: "Unsure · Be respectful", fields: [{ name: "Why", value: "The AI was 82% sure. It acts from 90%." }] } }), at: Date.now() - HOUR });
+  assert.equal((await read(fresh, "case", { case: 1 })).why_line, "The AI was 82% sure. It removes a message on its own when it's 90% sure.");
+});
+
 // Look ruling 3 (and security ruling 39): a message with only a file never had words to lose.
 test("a removal of a message with only a file says it had a file, in its row and its case window, never that its text is no longer kept; past the 30 days words are kept, it says so", options, async () => {
   const rig = await rigWith();

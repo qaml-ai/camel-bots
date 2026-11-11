@@ -2,7 +2,7 @@
 // plain functions as the cards, which check the person again. copy.ts keeps the page's words.
 import type { Ctx, JsonSchema } from "camel-bots";
 import { fitText, joinList, localDate, zonedTime, type ModuleUi, type PageCaller } from "../core/index.ts";
-import { PAGE, RAID_TEXT, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
+import { PAGE, RAID_TEXT, actsFrom, agoWords, leftWords, lengthWords, stepWords } from "./copy.ts";
 import { CASE_TEXT_DAYS, GENTLE, NEVER_LEARNS, RAID } from "./config.ts";
 import { getCase, openOnCard, ruleNameOf, standingBans, unbans, type Case, type CardNotes } from "./cases.ts";
 import { gentleUntil, readServer, type Rule, type Server } from "./server.ts";
@@ -658,7 +658,8 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));
   if (!c.by_id) {
     row.rule = ruleName(server, c);
-    const why = [plain(c.reason), plain(fieldOf(c, "Why"))].filter(Boolean).join(" ");
+    // An Unsure card kept from before version 20 says "It acts from 90%.": the page says it as cards do now.
+    const why = [plain(c.reason), plain(fieldOf(c, "Why")).replace(/\bIt acts from (\d+)%\./, (_, line: string) => actsFrom(Number(line)))].filter(Boolean).join(" ");
     if (why) row.why_line = why;
   }
   if ((c.by_id || c.kind === "note") && c.reason) row.reason = reasonOf(c);
