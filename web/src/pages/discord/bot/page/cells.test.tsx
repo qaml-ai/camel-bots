@@ -88,7 +88,7 @@ describe("Person", () => {
     const today = new Date();
     today.setHours(15, 12, 0, 0);
     const out = person({ name: lit("mika"), time: lit(today.getTime()) });
-    expect(out).toMatch(/<time[^>]*class="dash-time"[^>]*>Today at 3:12\sPM<\/time>/);
+    expect(out).toMatch(/<time[^>]*class="dash-stamp"[^>]*>Today at 3:12\sPM<\/time>/);
     expect(person({ name: lit("mika"), time: lit("soon") })).not.toContain("<time");
   });
 });

@@ -1494,7 +1494,14 @@
   .dash-person.is-head .dash-person-name { font-size: 20px; line-height: 24px; font-weight: 600; }
   .dash-person-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
   .dash-person.is-head .dash-person-sub { font-size: 14px; line-height: 20px; }
-  .dash-time { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
+  /* A person's time (cells.tsx, `PersonTime`). Its own class: `.dash-time` is a date field's time box (field-date.tsx),
+     whose flex box would keep "…" from showing. */
+  .dash-stamp { flex: none; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 400; white-space: nowrap; }
+  /* A name and its time on one line (a person, a message's head): the name keeps its room and the time gives way
+     first, cut with "…" (its tip says the whole date). The name is cut only once the time has no room left, so a phone
+     shows "oleander Today at 10:…", never "ole… Today at 10:05 PM", as Discord lets the time go first. */
+  :is(.dash-person-line, .dash-msg-head) > :is(.dash-person-name, .dash-msg-name) { flex: none; max-width: 100%; }
+  :is(.dash-person-line, .dash-msg-head) > .dash-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
   /* A label (`<Tag>`): one grey pill. A tone is an 8px dot before the word; danger is the one filled tag. Cut with
      "…" when it is wider than its room (160px at most, or its column). */
