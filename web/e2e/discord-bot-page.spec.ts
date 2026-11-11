@@ -1182,7 +1182,24 @@ test("two presses at once on a Form send one call: its button opens one confirm,
   const confirm = page.getByRole("alertdialog", { name: "Close ticket" });
   await expect(confirm).toHaveCount(1);
   expect(await pageCalls(page)).toBe(before);
-  expect(await pressTwice(confirm.getByRole("button", { name: "Close ticket", exact: true }))).toBeNull();
+  // The second press does nothing, and the confirm stays until the first one's call has ended: as it leaves the page,
+  // the call has reached the mock (which answers after a moment), not before.
+  const pressed = await confirm.getByRole("button", { name: "Close ticket", exact: true }).evaluate(el => new Promise(resolve => {
+    const box = el.closest('[role="alertdialog"]')!;
+    const calls = () => (window as unknown as { mockCalls?: Record<string, number> }).mockCalls?.pageCall ?? 0;
+    const start = calls();
+    let busy: string | null = null;
+    const watch = new MutationObserver(() => {
+      if (box.isConnected) return;
+      watch.disconnect();
+      resolve({ busy, callsAsItCloses: calls() - start });
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    (el as HTMLElement).click();
+    busy = el.getAttribute("aria-busy");
+    (el as HTMLElement).click();
+  }));
+  expect(pressed).toEqual({ busy: null, callsAsItCloses: 1 });
   await expect(confirm).toHaveCount(0);
   await expect(close).toHaveCount(2);
   expect(await pageCalls(page)).toBe(before + 1);

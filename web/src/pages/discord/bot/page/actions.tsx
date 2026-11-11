@@ -564,13 +564,16 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
   const base = useId();
   const submitLabel = typeof props.submit === "string" && props.submit ? props.submit : t("Submit");
   const confirm = typeof props.confirm === "string" && props.confirm ? props.confirm : undefined;
-  const run = async () => {
+  /** Sends the form; false when a call of it was already running, so this press did nothing. */
+  const run = async (): Promise<boolean> => {
     setRefused(null);
     const result = await action.run(formArgs(fields, values, props.args));
+    if (result === null) return false;
     // The values stay if the call fails, so nothing typed is lost.
-    if (result?.outcome === "ok") setValues(initial);
-    else if (result?.outcome === "refused") setRefused(result.words);
+    if (result.outcome === "ok") setValues(initial);
+    else if (result.outcome === "refused") setRefused(result.words);
     else toastProblem(problemOf(result, host));
+    return true;
   };
   // In a row, one short field says what it is inside itself, as a field in a Discord list row does. Its label stays
   // for screen readers. Several fields in a row get small labels over them, and the button drops to their line.
@@ -624,6 +627,6 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
       <Words busy={action.busy}>{submitLabel}</Words>
     </Button>
     {refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null}
-    {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().finally(() => setAsking(false))} /> : null}
+    {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}
   </form>;
 }
