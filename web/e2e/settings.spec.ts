@@ -257,8 +257,8 @@ test("Credits and usage: one pool open at a time, the one on credits first, and 
   await page.goto("/settings/credits?mock=seeded&fast&mockCredits=1590&mockUsage=busy");
   const rows = settings(page).getByRole("region", { name: "Free AI today" }).getByRole("button");
   await expect(rows.first()).toHaveAttribute("aria-expanded", "true");
-  await expect(rows.first()).toContainText("0 of 175 left. 42 from your credits.");
-  await expect(settings(page)).toContainText("217 in all. The first 175 were free. Then 42 came from your credits.");
+  await expect(rows.first()).toContainText("0 of 45 left. 42 from your credits.");
+  await expect(settings(page)).toContainText("87 in all. The first 45 were free. Then 42 came from your credits.");
   await rows.nth(1).click();
   await expect(rows.nth(1)).toHaveAttribute("aria-expanded", "true");
   await expect(rows.first()).toHaveAttribute("aria-expanded", "false");

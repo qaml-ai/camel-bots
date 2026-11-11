@@ -556,7 +556,8 @@ export const mockApi: Api = {
     const at = new URL(window.location.href);
     at.searchParams.delete("mock");
     at.searchParams.delete("mockTerms");
-    window.location.assign(options?.referral ? "/?referred=1&mockReferrals=granted" : signInReturn(at));
+    // A friend's invite waits for their first camel-builder message (src/app/referrals.ts), so it lands pending.
+    window.location.assign(options?.referral ? "/?referred=1&mockReferrals=pending" : signInReturn(at));
   },
   frontDoor(event, source) {
     // What the front door counted (`view:direct`, say), across page loads, in sessionStorage.
@@ -1180,8 +1181,9 @@ export const mockApi: Api = {
   },
   async builderBudget() {
     await latency();
+    // ?mockBudget=<fraction of the day's free AI used>: 0.85 is the low bar, 1 the out bar.
     const fraction = new URLSearchParams(window.location.search).get("mockBudget");
-    return fraction === null ? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: Number(fraction) || 0, previewsUsd: 0 };
+    return fraction === null ? mockRuns.budget() : { dailyUsd: FREE_TIER.builderDailyUsd, spentUsd: (Number(fraction) || 0) * FREE_TIER.builderDailyUsd, previewsUsd: 0 };
   },
   async stopWorker() {
     await latency();

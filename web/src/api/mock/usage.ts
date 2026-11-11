@@ -12,7 +12,7 @@ import type { MockState } from "./db";
  * - low: busy's day with 120 credits at 52 an hour: they run out in about 2 hours, before the reset in 6.
  * - out: camel-builder and the first bot used all of theirs and the credits are gone; the next bot has 31 left, the
  *   others 40 and 45; the reset in 42 minutes.
- * - nearly: busy's, with camel-builder at 15 left.
+ * - nearly: busy's, with camel-builder at 10 left (the bar shows at a fifth of its free AI or less).
  * Without `mockUsage`, the balance is /api/me's mock one (`?mockCredits=<n>`), so the two always agree.
  */
 export const USAGE_SCENARIOS = ["busy", "fresh", "low", "out", "nearly"] as const;
@@ -32,7 +32,7 @@ const SHAPES: Record<UsageScenario, Shape> = {
   fresh: { hours: 23, balance: 100, pace: 0, builder: [FREE_TIER.builderCredits, 0], bots: [] },
   low: { hours: 6, balance: 120, pace: 52, builder: [18, 0], bots: BUSY_BOTS },
   out: { hours: 42 / 60, balance: 0, pace: 0, builder: [0, 18], bots: [[0, 42], [31, 0], [40, 0], [FREE_TIER.botCredits, 0]] },
-  nearly: { hours: 6, balance: 1590, pace: 30, builder: [15, 0], bots: BUSY_BOTS },
+  nearly: { hours: 6, balance: 1590, pace: 30, builder: [10, 0], bots: BUSY_BOTS },
 };
 
 export function usageScenario(search: string): { scenario: UsageScenario; explicit: boolean } {
