@@ -157,7 +157,7 @@ function resultWords(fn: string, result: Result, permission: string): string {
     case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
     case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning : PAGE.handled;
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
-    case "target": return fn === "actOnMember" ? clean ? text : PAGE.refusal.target : PAGE.reload;
+    case "target": return fn === "actOnMember" || fn === "removeFlagged" ? clean ? text : PAGE.refusal.target : PAGE.reload;
     case "bot": return fn === "actOnMember" ? clean ? text : PAGE.refusal.bot : PAGE.reload;
     case "limit": return clean ? text : PAGE.refusal.limit;
     case "discord": return clean ? text : PAGE.refusal.discord;

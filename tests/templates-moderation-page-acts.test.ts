@@ -304,6 +304,30 @@ test("Undo on the page does what a removal card's Undo does: every removal on th
   assert.ok(page.cards.length >= 1);
 });
 
+// Security round one, ruling 4: Remove it runs the rule's response on the member, so the presser's role order counts.
+test("Remove it on a member promoted to the presser's role since the flag is refused in the roles' words, on the card and on the page, and nothing is done; the owner's goes through", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), ivy = newAccount(300, "Ivy");
+    const c = await unsureFlag(rig, ivy, snowflake());
+    decideWith(rig, {});
+    rig.roles.set(mo.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    rig.roles.set(ivy.id, new Set([MODERATOR]));
+    const words = "You can only act on members whose highest role is below yours.";
+    const before = cases(rig);
+    const card = await press(rig, `moderation:rm:${c}`, cardOf(rig, c), { user: mo });
+    assert.equal(replyText(card), words);
+    const page = await rig.page("method", "moderation_answer", { case: c, answer: "remove" }, { user: mo, rights: "manager" });
+    refused(page, words);
+    for (const run of [card, page]) assert.deepEqual(actsOf(run), [], "nothing deleted, no strike, no card drawn");
+    assert.deepEqual(cases(rig), before, "the flag is still open, and no case was made");
+
+    ok(await method(rig, "answer", { case: c, answer: "remove" }));
+    assert.deepEqual(cases(rig, ivy.id).map(row => [row.kind, row.status]), [["unsure", "right"], ["remove", "open"]], "the owner's Remove it");
+  } finally { rig.close(); }
+});
+
 // Security round one, ruling 2: Undo on one row of a card undoes every removal on that card, so each row says so.
 test("A flood and a scam link merged on one card: each row says the other is on it, each Undo line says the other message goes back too, and the page's Undo of one row undoes both", options, async () => {
   const rig = await rigWith();
