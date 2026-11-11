@@ -1,9 +1,9 @@
-import { Page, Button, Chart, Field, Progress, Section, Table, Text, bot, config } from "@camel/ui";
+import { Page, Button, Chart, Field, Progress, Section, List, Text, bot, config } from "@camel/ui";
 
 export default (
   <Page title="Giveaways" access="guildAdmin">
     <Section columns={2}>
-      <Progress label="Entries" value={bot.data("overview").entries} max={bot.data("overview").goal} icon="gift" format="number" />
+      <Progress label="Entries" value={bot.data("overview").entries} max={bot.data("overview").goal} icon="gift" format="number" unit="entries" />
       <Chart of={bot.data("entriesByPrize")} kind="donut" x="prize" y="entries" label="Entries by prize" />
     </Section>
     <Button action={bot.method("createGiveaway")} label="New giveaway" confirm="The giveaway is posted in the chosen channel.">
@@ -13,8 +13,12 @@ export default (
       <Field name="channel" label="Post in" type="channel" channelTypes={["text", "announcement"]} default={config.giveawayChannel} required />
       <Field name="roles" label="Eligible roles" type="role" multiple max={5} />
     </Button>
-    <Table of={bot.data("giveaways")} empty="No giveaways yet" columns={[
-      { key: "prize", label: "Prize" }, { key: "ends", label: "Ends", format: "datetime" }, { key: "entries", label: "Entries", format: "number" }
-    ]} />
+    <List of={bot.data("giveaways")} columns={2} empty="No giveaways yet">
+      {(row) => <Section title={row.prize}>
+        <Text format="relative">{row.ends}</Text>
+        <Progress label="Entries" value={row.entries} max={row.goal} unit="entries" />
+        <Button action={bot.method("enterGiveaway")} args={{ id: row.id }} label="Enter" when={!row.entered} />
+      </Section>}
+    </List>
   </Page>
 );

@@ -387,3 +387,17 @@ test("a fold keeps its props and row values and disappears when its contents are
   assert.deepEqual(pruned.root, rows.root);
   assert.equal(pruned.kit, 3);
 });
+
+test("unless stays an ordinary value for resolution and access pruning", () => {
+  const page = node('<Text when={!bot.data("secret").hidden}>Secret</Text><Stat label="Points" value={bot.data("public").points} unit="XP" when={!bot.data("public").hidden} />');
+  const member = prunePage(page, "member", { data: { secret: "owner", public: "member" } })!;
+  assert.equal(member.kit, 3);
+  assert.deepEqual(member.data.map(fetch => fetch.name), ["public"]);
+  assert.equal(inside(member).length, 1);
+  const stat = inside(member)[0]!;
+  assert.deepEqual(stat.p!.unless, { data: 0, path: ["hidden"] });
+  assert.deepEqual(resolveProps(stat, { data: [{ points: 10, hidden: false }] }), { label: "Points", value: 10, unit: "XP", unless: false });
+  assert.equal(prunePage(node('<Text when={!bot.data("secret").hidden}>Secret</Text>'), "member", { data: { secret: "owner" } }), null);
+  assert.deepEqual(resolveProp({ row: ["entered"] }, { row: { entered: true } }), true);
+  assert.deepEqual(resolveProp({ config: "hidden" }, { config: { hidden: false } }), false);
+});

@@ -9,11 +9,11 @@ const GENERATED_PAGE = 'import { Page, Settings } from "@camel/ui"; export defau
 export function compilePages(files: Record<string, string>, manifest: BotManifest) {
   const pages: PageTree[] = [];
   const compiled: Array<{ path: string; result: Extract<PageCompileResult, { ok: true }> }> = [];
-  const problems: { file: string; line: number; message: string }[] = [];
+  const problems: { file: string; line: number; message: string; code: string; part: string; prop?: string }[] = [];
   const warnings: string[] = [];
   const entries = Object.entries(files).filter(([path]) => path.startsWith("ui/")).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length > PAGE_LIMITS.pages) {
-    problems.push({ file: entries[PAGE_LIMITS.pages][0], line: 1, message: `A bot can have at most ${PAGE_LIMITS.pages} pages; combine or remove pages.` });
+    problems.push({ file: entries[PAGE_LIMITS.pages][0], line: 1, code: "pages_limit", part: "Page", message: `A bot can have at most ${PAGE_LIMITS.pages} pages; combine or remove pages.` });
     return { pages, problems, warnings };
   }
   if (!entries.length) entries.push(["ui/index.tsx", GENERATED_PAGE]);
@@ -26,12 +26,12 @@ export function compilePages(files: Record<string, string>, manifest: BotManifes
     });
     warnings.push(...result.warnings.map(warning => `${warning.path}:${warning.line}: ${warning.message}`));
     if (result.ok) { pages.push(result.tree); compiled.push({ path, result }); }
-    else problems.push(...result.problems.map(({ path, line, message }) => ({ file: path, line, message })));
+    else problems.push(...result.problems.map(({ path, line, message, code, part, prop }) => ({ file: path, line, message, code, part, ...(prop ? { prop } : {}) })));
   }
   for (const sending of compiled) for (const showing of compiled) {
     if (sending === showing) continue;
     checkPageUserPaths(showing.result.shownUsers, sending.result.sentValues, (sent, message) => {
-      problems.push({ file: sent.source.path, line: sent.source.line, message });
+      problems.push({ file: sent.source.path, line: sent.source.line, code: "user_name_sent", part: "Page", message });
     }, showing.path);
   }
   // The server validates a method against every page that asks for its fields. A field must mean the same thing

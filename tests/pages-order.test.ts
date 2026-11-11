@@ -108,3 +108,32 @@ test("consistent fields and separate methods compile without changing page order
   const otherName = compilePages({ "ui/one.tsx": askingPage(asks("channel") + asks("role").replace('name="target"', 'name="role"')) }, manifest);
   assert.deepEqual(otherName.problems, []);
 });
+
+test("compilePages keeps every structured problem and continues with the other pages", () => {
+  const result = compilePages({
+    "ui/bad.tsx": askingPage('<Text bogus>Bad</Text><Field name="a" label="A" type="text" /><Text colour="red">Bad</Text>'),
+    "ui/good.tsx": page("Good"),
+    "ui/also-bad.tsx": askingPage('<List of={bot.data("rows")} columns={4}>{(row) => <Text>{row.name}</Text>}</List>'),
+  }, manifest);
+  assert.deepEqual(result.pages.map(page => page.id), ["good"]);
+  assert.deepEqual(result.problems.map(item => [item.file, item.code, item.part, item.prop]), [
+    ["ui/also-bad.tsx", "list_columns", "List", "columns"],
+    ["ui/bad.tsx", "unknown_prop", "Text", "bogus"],
+    ["ui/bad.tsx", "field_parent", "Field", undefined],
+    ["ui/bad.tsx", "unknown_prop", "Text", "colour"],
+  ]);
+});
+
+test("duration has the same type in every ask for one method field", () => {
+  const result = compilePages({
+    "ui/a.tsx": askingPage(asks("duration")),
+    "ui/b.tsx": askingPage(asks("duration", false, "save", "Button")),
+  }, { ui: { data: {}, methods: { save: { ...handler, access: "member" } } } });
+  assert.deepEqual(result.problems, []);
+  assert.ok(result.pages.every(page => page.kit === 3));
+  const conflicting = compilePages({
+    "ui/a.tsx": askingPage(asks("duration")),
+    "ui/b.tsx": askingPage(asks("number")),
+  }, manifest);
+  assert.equal(conflicting.problems[0]!.code, "field_conflict");
+});

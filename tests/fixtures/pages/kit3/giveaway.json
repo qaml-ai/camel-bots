@@ -22,7 +22,8 @@
     }
   ],
   "methods": [
-    "createGiveaway"
+    "createGiveaway",
+    "enterGiveaway"
   ],
   "configKeys": [
     "giveawayChannel"
@@ -69,6 +70,9 @@
               },
               "format": {
                 "lit": "number"
+              },
+              "unit": {
+                "lit": "entries"
               }
             }
           },
@@ -205,33 +209,91 @@
         ]
       },
       {
-        "t": "Table",
+        "t": "List",
         "p": {
           "of": {
             "data": 2,
             "path": []
           },
+          "columns": {
+            "lit": 2
+          },
           "empty": {
             "lit": "No giveaways yet"
-          },
-          "columns": {
-            "lit": [
-              {
-                "key": "prize",
-                "label": "Prize"
-              },
-              {
-                "key": "ends",
-                "label": "Ends",
-                "format": "datetime"
-              },
-              {
-                "key": "entries",
-                "label": "Entries",
-                "format": "number"
-              }
-            ]
           }
+        },
+        "row": {
+          "t": "Section",
+          "p": {
+            "title": {
+              "row": [
+                "prize"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "format": {
+                  "lit": "relative"
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "ends"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Progress",
+              "p": {
+                "label": {
+                  "lit": "Entries"
+                },
+                "value": {
+                  "row": [
+                    "entries"
+                  ]
+                },
+                "max": {
+                  "row": [
+                    "goal"
+                  ]
+                },
+                "unit": {
+                  "lit": "entries"
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "enterGiveaway"
+                },
+                "args": {
+                  "args": {
+                    "id": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Enter"
+                },
+                "unless": {
+                  "row": [
+                    "entered"
+                  ]
+                }
+              }
+            }
+          ]
         }
       }
     ]

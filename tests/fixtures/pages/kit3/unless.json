@@ -1,0 +1,138 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "unless",
+  "title": {
+    "lit": "Entries"
+  },
+  "access": "member",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "status",
+      "args": {}
+    },
+    {
+      "name": "giveaways",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "enter"
+  ],
+  "configKeys": [
+    "closed"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Entries"
+      },
+      "access": {
+        "lit": "member"
+      }
+    },
+    "c": [
+      {
+        "t": "Text",
+        "p": {
+          "unless": {
+            "config": "closed"
+          }
+        },
+        "c": [
+          {
+            "lit": "Entries are open."
+          }
+        ]
+      },
+      {
+        "t": "Text",
+        "p": {
+          "unless": {
+            "data": 0,
+            "path": [
+              "ready"
+            ]
+          }
+        },
+        "c": [
+          {
+            "lit": "Waiting for the next giveaway."
+          }
+        ]
+      },
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {
+            "title": {
+              "row": [
+                "prize"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "enter"
+                },
+                "label": {
+                  "lit": "Enter"
+                },
+                "args": {
+                  "args": {
+                    "id": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                },
+                "unless": {
+                  "row": [
+                    "entered"
+                  ]
+                },
+                "confirm": {
+                  "lit": "Enter this giveaway?"
+                }
+              },
+              "c": [
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "note"
+                    },
+                    "label": {
+                      "lit": "Note"
+                    },
+                    "type": {
+                      "lit": "text"
+                    },
+                    "unless": {
+                      "row": [
+                        "note_hidden"
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

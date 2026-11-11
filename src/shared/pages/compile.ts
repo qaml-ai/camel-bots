@@ -12,8 +12,8 @@
  * - a fetch's arg can be `{row: path}`, inside a Window only: a field of the row that was pressed. Such a fetch is that
  *   Window's own, and a tab from before kit 2 never runs it, because it never draws the Window.
  *
- * It fails fast, with the first problem: later ones are often guesses about code that won't be written once the first
- * is fixed. `sourceHash` is a local FNV-1a hash of the page's source (no `node:crypto` in `src/shared`), enough to tell
+ * It skips a refused element and continues with its siblings, reporting independent problems together.
+ * `sourceHash` is a local FNV-1a hash of the page's source (no `node:crypto` in `src/shared`), enough to tell
  * one version of a page from another.
  */
 import ts from "typescript";
@@ -136,6 +136,17 @@ const PART_SUGGESTIONS: Readonly<Record<string, string>> = {
   PieChart: 'Write <Chart of={bot.data("entries")} kind="donut" x="name" y="count" />.',
   Select: 'Write <Field name="choice" label="Choice" type="select" choices={[{ label: "First", value: "first" }]} /> inside a Form or Button.',
   Input: 'Write <Field name="name" label="Name" type="text" /> inside a Form or Button.',
+  Grid: 'Write <Section columns={2}> instead. Put the cards inside the Section.',
+  Card: 'Write <Section title="Details"> instead. For many cards, write <List of={bot.data("items")} columns={3}>{(row) => <Text>{row.name}</Text>}</List>.',
+  ...Object.fromEntries(["Alert", "Callout", "Notice"].map(name => [name, 'Write <Section tone="warning" title="Check this"><Text>Details</Text></Section> instead.'])),
+  ...Object.fromEntries(["Countdown", "Timer"].map(name => [name, 'Write <Text format="relative">{row.ends_at}</Text> instead.'])),
+  Timeline: 'Write a List whose rows start with <Person time> instead. For example, write <List of={bot.data("events")}>{(row) => <Section><Person name={row.name} time={row.at} /><Text>{row.text}</Text></Section>}</List>.',
+  Avatar: 'Write <Person name={row.name} avatar={row.avatar} /> instead.',
+  ...Object.fromEntries(["Divider", "Separator", "Hr"].map(name => [name, 'Start a new Section instead. Write <Section title="More"><Text>Details</Text></Section>.'])),
+  ...Object.fromEntries(["Switch", "Toggle", "Checkbox"].map(name => [name, 'Write <Field name="enabled" label="Enabled" type="boolean" /> inside a Form or Button instead.'])),
+  Code: 'Write <Text>Words to copy</Text> instead.',
+  ...Object.fromEntries(["Heading", "Title", "H1", "H2", "H3", "H4", "H5", "H6"].map(name => [name, 'Write <Section title="Details"><Text>Details go here.</Text></Section> instead.'])),
+  ...Object.fromEntries(["Link", "A"].map(name => [name, 'A page can\'t hold web addresses. Write <DiscordLink channel={row.channel_id} label="Open" /> instead.'])),
 };
 type Component = (typeof COMPONENTS)[number];
 const isComponent = (name: string): name is Component => (COMPONENTS as readonly string[]).includes(name);
@@ -172,7 +183,7 @@ const FORMATS: readonly PageFormat[] = ["number", "percent", "date", "datetime",
 const TONES = ["default", "muted", "success", "warning", "danger"] as const;
 const SIZES = ["sm", "md", "lg"] as const;
 const ALIGNS = ["start", "end"] as const;
-const FIELD_TYPES = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime"] as const;
+const FIELD_TYPES = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration"] as const;
 const CHART_KINDS = ["line", "bar", "donut"] as const;
 const BUTTON_TONES = ["default", "danger"] as const;
 
@@ -194,19 +205,33 @@ const integerOf = (what: string, min: number, max: number): Check => value =>
 const ORDER: Check = value =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 999 ? null : refusal("page_order", `order is a whole number from 0 to 999, written as order={10}, not ${show(value)}.`);
 
+const UNIT_WORDS = 'unit is fixed words, 1 to 16 characters. Write unit="coins".';
+const UNIT: Check = value => typeof value === "string" && value.trim().length > 0 && value.length <= 16
+  ? null : refusal("unit_words", UNIT_WORDS);
+const UNIT_FORMATS: readonly PageLiteral[] = ["duration", "date", "datetime", "relative", "user"];
+const LIST_COLUMNS = 'A List has 2 or 3 columns. Write columns={2}, or leave columns out for one column.';
+
 /** A column's kit 2 keys. Each names another field of the row; beside each, an example of one for the messages. */
 const COLUMN_FIELDS = { avatar: "avatar", tag: "tone", channel: "channel_id", message: "message_id", progress: "goal" } as const;
 const COLUMN_KINDS = ["avatar", "tag", "channel", "progress"] as const;
-const COLUMN_SHAPE = "{ key, label, format?, align?, avatar?, tag?, channel?, message?, progress? }";
+const COLUMN_SHAPE = "{ key, label, format?, align?, avatar?, tag?, channel?, message?, progress?, unit? }";
 const isFieldName = (value: PageLiteral | undefined): value is string => typeof value === "string" && !!value && value.split(".").every(part => part);
 
 const COLUMNS: Check = value => {
   if (!Array.isArray(value) || !value.length) return refusal("columns_list", "columns is a list like [{ key: \"points\", label: \"Points\" }].");
   for (const entry of value) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return refusal("column_shape", `each column is ${COLUMN_SHAPE}. Write columns={[{ key: "points", label: "Points" }]}.`);
-    const extra = Object.keys(entry).find(key => !["key", "label", "format", "align"].includes(key) && !Object.hasOwn(COLUMN_FIELDS, key));
+    const extra = Object.keys(entry).find(key => !["key", "label", "format", "align", "unit"].includes(key) && !Object.hasOwn(COLUMN_FIELDS, key));
+    if (extra === "width" || extra === "truncate") return refusal("column_prop", `The table sizes itself. Leave ${extra} out. Write columns={[{ key: "points", label: "Points" }]}.`);
+    if (extra === "currency") return refusal("column_prop", 'Write unit instead of currency. For example, write columns={[{ key: "coins", label: "Balance", unit: "coins" }]}.');
     if (extra) return refusal("column_prop", `a column is ${COLUMN_SHAPE}, not "${extra}". Write columns={[{ key: "points", label: "Points" }]}.`);
     const column = entry as Record<string, PageLiteral>;
+    if (column.unit !== undefined) {
+      const problem = UNIT(column.unit);
+      if (problem) return problem;
+      if (["avatar", "tag", "channel", "message"].some(kind => column[kind] !== undefined)) return refusal("column_unit", 'A column with avatar, tag, channel or message has no unit. Put the number in another column. Write { key: "points", label: "Points", unit: "XP" }.');
+      if (UNIT_FORMATS.includes(column.format)) return refusal("unit_format", 'unit goes with a number. Leave format out, or write { key: "points", label: "Points", format: "number", unit: "XP" }.');
+    }
     if (typeof column.key !== "string" || !column.key) return refusal("column_key", "a column's key is a field's name, in quotes. Write { key: \"points\", label: \"Points\" }.");
     if (!column.key.split(".").every(part => part)) return refusal("column_key", "a column's key is a field's name, like \"points\" or \"user.id\".");
     if (typeof column.label !== "string") return refusal("column_label", "a column's label is text, in quotes. Write { key: \"points\", label: \"Points\" }.");
@@ -321,17 +346,19 @@ const TEXT_RULE: PropRule = { form: "literal", check: textOf("it") };
 const FLAG_RULE: PropRule = { form: "literal", check: value => typeof value === "boolean" ? null : refusal("prop_boolean", `it is true or false, not ${show(value)}. For example, write required={true}.`) };
 /** `opens="id"` on a Table or a List: a press on a row opens that Window. An old tab ignores it, and its rows don't open. */
 const OPENS_RULE: PropRule = {
-  form: "literal", kit: 2, check: OPENS,
+  // Check a string after Windows are read, so a refused id is not reported again at each opener.
+  form: "literal", kit: 2, check: value => typeof value === "string" ? null : OPENS(value),
   fixed: "opens is a Window's id, in quotes. Write opens=\"member\". It can't come from data, config or the row. Every row of the list opens the same Window.",
 };
 
 const ICON_RULE: PropRule = { form: "literal", kit: 3, check: oneOf("icon", PAGE_ICONS),
   fixed: 'icon is a fixed name. Write icon="users".' };
+const UNIT_RULE: PropRule = { form: "literal", kit: 3, check: UNIT, fixed: UNIT_WORDS };
 const CHANNEL_TYPES: Check = value => Array.isArray(value) && value.every(kind =>
   typeof kind === "string" && (CONFIG_CHANNEL_KINDS as readonly string[]).includes(kind)) ? null
   : refusal("channel_types", `channelTypes is a list of ${list(CONFIG_CHANNEL_KINDS)}. Write channelTypes={["text", "announcement"]}.`);
 const PICKER_TYPES: readonly string[] = ["channel", "role", "member"];
-const KIT3_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "date", "datetime"];
+const KIT3_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "date", "datetime", "duration"];
 
 const SECTION_TONE = "A Section's tone is \"danger\" or \"warning\". Write <Section tone=\"warning\"><Text>Check this.</Text></Section>.";
 const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Record<string, PropRule>> }>> = {
@@ -360,13 +387,13 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
   },
   Stat: {
     children: "none",
-    props: { label: { form: "value", required: true }, value: { form: "value", required: true }, format: FORMAT_RULE, hint: { form: "value" }, icon: ICON_RULE },
+    props: { label: { form: "value", required: true }, value: { form: "value", required: true }, format: FORMAT_RULE, hint: { form: "value" }, icon: ICON_RULE, unit: UNIT_RULE },
   },
   Progress: {
     children: "none",
     props: {
       value: { form: "value", required: true, check: numberOf("value") }, max: { form: "value", check: numberOf("max") }, label: { form: "value" },
-      hint: { form: "value" }, tone: { form: "value", check: oneOf("tone", TONES) }, format: FORMAT_RULE, icon: ICON_RULE,
+      hint: { form: "value" }, tone: { form: "value", check: oneOf("tone", TONES) }, format: FORMAT_RULE, icon: ICON_RULE, unit: UNIT_RULE,
     },
   },
   Message: { children: "none", props: { of: { form: "value", required: true } } },
@@ -388,6 +415,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     children: "list",
     props: {
       of: { form: "data", required: true }, empty: TEXT_RULE, limit: { form: "literal", check: integerOf("limit", 1, PAGE_LIMITS.rows) },
+      columns: { form: "literal", kit: 3, fixed: LIST_COLUMNS, check: value => value === 2 || value === 3 ? null : refusal("list_columns", LIST_COLUMNS) },
       paged: { form: "bare", write: "<List paged>", kit: 2 },
       search: { form: "literal", fixed: SEARCH_WORDS, check: SEARCH, kit: 2 },
       filters: { form: "literal", fixed: FILTERS_FIXED, check: FILTERS, kit: 2 },
@@ -398,7 +426,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     children: "none",
     props: {
       of: { form: "data", required: true },
-      kind: { form: "literal", required: true, check: value => value === "pie" ? refusal("chart_kind", 'Write kind="donut" with one value field, like <Chart of={bot.data("entries")} kind="donut" x="name" y="count" />.') : oneOf("kind", CHART_KINDS)(value) },
+      kind: { form: "literal", required: true, check: value => value === "pie" ? refusal("chart_kind", 'Write kind="donut" with one value field, like <Chart of={bot.data("entries")} kind="donut" x="name" y="count" />.') : value === "area" ? refusal("chart_kind", 'Write kind="line" instead. For example, write <Chart of={bot.data("days")} kind="line" x="day" y="points" />.') : oneOf("kind", CHART_KINDS)(value) },
       x: { form: "literal", required: true, check: textOf("x") },
       y: { form: "literal", required: true, check: SERIES },
       label: TEXT_RULE,
@@ -415,7 +443,7 @@ const RULES: Readonly<Record<Component, { children: Children; props: Readonly<Re
     props: {
       name: { form: "literal", required: true, check: textOf("name") },
       label: { form: "literal", required: true, check: textOf("label") },
-      type: { form: "literal", required: true, check: oneOf("type", FIELD_TYPES) },
+      type: { form: "literal", required: true, check: value => value === "user" || value === "time" ? refusal("field_type", `Write type="${value === "user" ? "member" : "datetime"}" instead. For example, write <Field name="target" label="${value === "user" ? "Member" : "Time"}" type="${value === "user" ? "member" : "datetime"}" />.`) : oneOf("type", FIELD_TYPES)(value) },
       default: { form: "value" },
       choices: { form: "literal", check: CHOICES },
       min: { form: "literal", check: numberOf("min") },
@@ -566,6 +594,11 @@ class PageFailure {
   }
 }
 
+/** A refused import already explains this use. A full report stops the walk, not the process. */
+class SkippedElement {}
+class ProblemLimit {}
+const MAX_PROBLEMS = 20;
+
 /** JSX text as written, without the indentation of the lines around it; newlines are kept (Text keeps them). */
 function cleanText(raw: string): string {
   const lines = raw.split(/\r\n|\n|\r/);
@@ -681,12 +714,17 @@ class Compiler {
   private readonly context: PageContext;
   private readonly path: string;
   private readonly imported = new Set<string>();
+  private readonly refusedImports = new Set<string>();
+  private readonly refusedWindows = new Set<string>();
+  private readonly incomplete = new WeakSet<PageNode>();
+  readonly problems: PageProblem[] = [];
   private readonly data: PageDataFetch[] = [];
   private readonly meta: Array<{ name: string; output?: PageSchema; at: ts.Node; controlled: boolean }> = [];
   private readonly indexes = new Map<string, number>();
   private readonly methods: string[] = [];
   private readonly configKeys: string[] = [];
   private readonly warnings: PageWarning[] = [];
+  private readonly unchecked: Array<{ name: string; field: string; at: ts.Node; warningIndex: number }> = [];
   private readonly warnedMemberRowData = new Set<string>();
   /** The highest kit used. A page that uses nothing new compiles as before. */
   private usesKit = 1;
@@ -708,24 +746,64 @@ class Compiler {
   readonly methodFields: PageMethodField[] = [];
   shownUsers: PageDataPath[] = [];
 
-  get treeWarnings(): PageWarning[] { return this.warnings; }
+  get treeWarnings(): PageWarning[] {
+    const items = new Map<string, { at: ts.Node; fields: Set<string>; warningIndex: number }>();
+    for (const read of this.unchecked) {
+      let item = items.get(read.name);
+      if (!item) { item = { at: read.at, fields: new Set(), warningIndex: read.warningIndex }; items.set(read.name, item); }
+      if (read.field && item.fields.size < 5) item.fields.add(read.field);
+    }
+    const warnings = [...this.warnings];
+    let inserted = 0;
+    for (const [name, { at, fields, warningIndex }] of items) {
+      const names = [...fields].map(show).join(", ");
+      const subject = fields.size === 1 ? `${names} isn't checked` : fields.size ? `${names} aren't checked` : "Its fields aren't checked";
+      warnings.splice(warningIndex + inserted++, 0, { path: this.path, ...position(this.file, at.getStart(this.file)), code: "unchecked_output", ...problemPart(this.file, at),
+        message: `${subject}. Give bot.data("${name}") an output in ui.data. For example, declare an output like { type: "object", properties: { name: { type: "string" } } }.` });
+    }
+    return warnings;
+  }
 
-  compile(): PageTree {
+  private attempt<T>(read: () => T): T | undefined {
+    try { return read(); }
+    catch (error) {
+      if (error instanceof SkippedElement) return;
+      if (!(error instanceof PageFailure)) throw error;
+      this.recordProblem(error);
+    }
+  }
+
+  recordProblem(error: PageFailure): void {
+    const at = position(this.file, error.start);
+    if (this.problems.some(problem => problem.code === error.code && problem.line === at.line && problem.column === at.column)) return;
+    if (this.problems.length === MAX_PROBLEMS) {
+      this.problems.push({ path: this.path, ...position(this.file, error.start), code: "more_problems", part: "Page", message: "There are more problems. Fix these first." });
+      throw new ProblemLimit();
+    }
+    this.problems.push({ path: this.path, ...position(this.file, error.start), code: error.code, part: error.part,
+      ...(error.prop ? { prop: error.prop } : {}), message: error.message });
+  }
+
+  compile(): PageTree | undefined {
     let root: PageNode | undefined;
+    let exported = false;
     for (const statement of this.file.statements) {
-      if (ts.isImportDeclaration(statement)) { this.readImport(statement); continue; }
+      if (ts.isImportDeclaration(statement)) { this.attempt(() => this.readImport(statement)); continue; }
       if (ts.isExportAssignment(statement) && !statement.isExportEquals) {
-        if (root) this.fail(statement, "duplicate_export", "a page has one default export. Write export default (<Page title=\"Overview\" />) once.");
-        root = this.readRoot(statement.expression);
+        this.attempt(() => {
+          if (exported) this.fail(statement, "duplicate_export", "a page has one default export. Write export default (<Page title=\"Overview\" />) once.");
+          exported = true;
+          root = this.readRoot(statement.expression);
+        });
         continue;
       }
-      this.fail(statement, "top_level", TOP_LEVEL);
+      this.attempt(() => this.fail(statement, "top_level", TOP_LEVEL));
     }
-    if (!root) this.fail(0, "missing_export", "a page is export default (<Page>…</Page>). this file has no default export.");
+    if (!exported) this.fail(0, "missing_export", "a page is export default (<Page>…</Page>). this file has no default export.");
+    if (!root) return;
     const page = root;
-    this.checkSettings(page);
+    this.attempt(() => this.checkSettings(page));
     this.checkWindows();
-    this.checkFetchArgs();
     const id = pageIdOf(this.path)!;
     const title = page.p?.title;
     if (!title || "args" in title) this.fail(0, "page_title", "Page's title is a value. text, config.KEY or bot.data(\"name\"). Write <Page title=\"Overview\">.");
@@ -740,8 +818,8 @@ class Compiler {
       data: this.data, methods: this.methods, configKeys: this.configKeys, sourceHash: sourceHash(this.file.text), root: page,
     };
     this.shownUsers = shownPageUserPaths(tree);
-    checkPageUserPaths(this.shownUsers, this.sentValues, (sent, message) => this.fail(sent.source.start, "user_name_sent", message));
-    this.checkLimits(tree, page);
+    checkPageUserPaths(this.shownUsers, this.sentValues, (sent, message) => this.attempt(() => this.fail(sent.source.start, "user_name_sent", message)));
+    this.attempt(() => this.checkLimits(tree, page));
     return tree;
   }
 
@@ -750,12 +828,19 @@ class Compiler {
     if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) {
       this.fail(node, "page_expression", "a page is the page itself. export default (<Page>…</Page>).");
     }
-    const root = this.readElement(node, undefined, [], 0);
-    if (root.t !== "Page") this.fail(node, "page_root", "a page's root is <Page>…</Page>, which sets its title and who may open it. Write export default (<Page title=\"Overview\" />).");
-    return root;
+    const opening = ts.isJsxElement(node) ? node.openingElement : node;
+    if (this.tag(opening.tagName) !== "Page") this.fail(node, "page_root", "a page's root is <Page>…</Page>, which sets its title and who may open it. Write export default (<Page title=\"Overview\" />).");
+    return this.readElement(node, undefined, [], 0);
   }
 
   private readImport(statement: ts.ImportDeclaration): void {
+    // If the declaration is refused, its uses add nothing useful to the report.
+    const declared = statement.importClause;
+    if (declared?.name) this.refusedImports.add(declared.name.text);
+    if (declared?.namedBindings) {
+      if (ts.isNamedImports(declared.namedBindings)) for (const item of declared.namedBindings.elements) this.refusedImports.add(item.name.text);
+      else this.refusedImports.add(declared.namedBindings.name.text);
+    }
     const module = ts.isStringLiteral(statement.moduleSpecifier) ? statement.moduleSpecifier.text : "?";
     if (module !== "@camel/ui") this.fail(statement, "import_source", `${IMPORT_ONLY}, not from ${show(module)}. For example, write import { Page, Text } from "@camel/ui".`);
     const clause = statement.importClause;
@@ -764,18 +849,28 @@ class Compiler {
     }
     const bindings = clause.namedBindings;
     if (!bindings || !ts.isNamedImports(bindings)) this.fail(statement, "import_named", "import the components by name. import { Page, Text } from \"@camel/ui\" (not * as ui).");
+    const unknown: ts.ImportSpecifier[] = [];
     for (const element of bindings.elements) {
       if (element.isTypeOnly) this.fail(element, "import_type", "a page imports components, not types. Write import { Page, Text } from \"@camel/ui\".");
       if (element.propertyName) this.fail(element, "import_alias", `import ${element.propertyName.getText(this.file)} without a second name (no "as"). For example, write import { Page } from "@camel/ui".`);
       const name = element.name.text;
       if (!isComponent(name) && name !== "bot" && name !== "config") {
-        this.fail(element, "unknown_part", (Object.hasOwn(PART_SUGGESTIONS, name) ? PART_SUGGESTIONS[name] : undefined) ?? `${show(name)} isn't part of @camel/ui (${COMPONENTS.join(", ")}, bot, config). For example, import { Page, Text } from "@camel/ui" and write <Text>Hello</Text>.`);
+        unknown.push(element);
+        continue;
       }
       this.imported.add(name);
+      this.refusedImports.delete(name);
     }
+    if (unknown.length) this.fail(unknown[0]!, "unknown_part", unknown.map(element => {
+      const name = element.name.text;
+      const suggestion = Object.hasOwn(PART_SUGGESTIONS, name) ? PART_SUGGESTIONS[name] : undefined;
+      return suggestion ? `${show(name)} isn't part of @camel/ui. ${suggestion}`
+        : `${show(name)} isn't part of @camel/ui (${COMPONENTS.join(", ")}, bot, config). For example, import { Page, Text } from "@camel/ui" and write <Text>Hello</Text>.`;
+    }).join(" "));
   }
 
   private requireImport(name: string, node: ts.Node): void {
+    if (this.refusedImports.has(name)) throw new SkippedElement();
     if (!this.imported.has(name)) this.fail(node, "missing_import", `${name} isn't imported. Add it to the import from "@camel/ui". For example, write import { Page, Text } from "@camel/ui".`);
   }
 
@@ -806,6 +901,8 @@ class Compiler {
   }
 
   private tag(tag: ts.JsxTagNameExpression): Component {
+    const base = tag.getText(this.file).split(".")[0]!;
+    if (this.refusedImports.has(base)) throw new SkippedElement();
     if (!ts.isIdentifier(tag)) this.fail(tag, "unknown_part", `only @camel/ui components can be used here. <${tag.getText(this.file)}> isn't one. Write <Text>Hello</Text>.`);
     const name = tag.text;
     if (!isComponent(name)) {
@@ -818,6 +915,9 @@ class Compiler {
   }
 
   private unknownProp(component: Component, name: string): string {
+    if (component === "Stat" && ["suffix", "units", "postfix", "unitLabel", "unitText"].includes(name)) return 'Write unit instead. For example, write <Stat label="Balance" value={10} unit="coins" />.';
+    if (component === "Stat" && ["trend", "delta"].includes(name)) return 'Write hint instead. For example, write <Stat label="Balance" value={10} hint="Up this week" />.';
+    if (component === "Page" && name === "description") return 'Put the description in a Section or Text instead. Write <Section description="This week"> or <Text>This week</Text> inside the Page.';
     if (name === "collapsible" || name === "collapsed") return 'Write <Section title="Rules" fold>. A fold starts closed and opens when pressed.';
     if (name === "style" || name === "className") return `<${component}> takes no ${name}. pages have no styling of their own (use tone, size, format, and Section's columns). For example, write <Text tone="muted">Details</Text>.`;
     if (name === "dangerouslySetInnerHTML") return `<${component}> takes no dangerouslySetInnerHTML. A page shows plain text only (a Text's children). Write <Text>Hello</Text>.`;
@@ -828,7 +928,41 @@ class Compiler {
     return props.length ? `<${component}> takes ${props.join(", ")}, not "${name}". Leave that prop out. For example, write <Text>Hello</Text> for plain words.` : `<${component}> takes no props, not "${name}". Leave that prop out. For example, write <Settings />.`;
   }
 
-  private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number): PageNode {
+  private readElement(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number, method?: string): PageNode {
+    // Failed elements must not leave fetches, row reads or openers for the later checks to diagnose again.
+    const arrays = [this.data, this.meta, this.methods, this.configKeys, this.openers, this.sentValues, this.methodFields];
+    const lengths = arrays.map(array => array.length);
+    const indexes = new Map(this.indexes);
+    const windows = new Map(this.windows);
+    const scopes = [...windows.values()].map(({ scope }) => ({ scope, reads: scope.reads.length, sent: scope.sent.length, titles: scope.titles.length }));
+    const kit = this.usesKit;
+    try { return this.readElementBody(element, parent, rows, depth, method); }
+    catch (error) {
+      if (error instanceof ProblemLimit) throw error;
+      arrays.forEach((array, index) => { array.length = lengths[index]!; });
+      this.indexes.clear(); for (const [key, value] of indexes) this.indexes.set(key, value);
+      this.windows.clear(); for (const [key, value] of windows) this.windows.set(key, value);
+      for (const { scope, reads, sent, titles } of scopes) { scope.reads.length = reads; scope.sent.length = sent; scope.titles.length = titles; }
+      this.usesKit = kit;
+      this.noteRefusedWindows(element);
+      throw error;
+    } finally { this.ownFetch = false; }
+  }
+
+  /** Only remember declarations in a skipped subtree. Do not validate or walk its values. */
+  private noteRefusedWindows(node: ts.Node): void {
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && node.tagName.getText(this.file) === "Window") {
+      for (const attribute of node.attributes.properties) if (ts.isJsxAttribute(attribute) && attribute.name.getText(this.file) === "id") {
+        const value = attribute.initializer;
+        if (value && ts.isStringLiteral(value)) this.refusedWindows.add(value.text);
+        else if (value && ts.isJsxExpression(value) && value.expression && ts.isStringLiteral(value.expression)) this.refusedWindows.add(value.expression.text);
+      }
+    }
+    ts.forEachChild(node, child => this.noteRefusedWindows(child));
+  }
+
+  private readElementBody(element: ts.JsxElement | ts.JsxSelfClosingElement, parent: Component | undefined, rows: readonly RowScope[], depth: number, method?: string): PageNode {
+    const fetchStart = this.data.length;
     const opening = ts.isJsxElement(element) ? element.openingElement : element;
     if (depth >= PAGE_LIMITS.depth) this.fail(opening, "component_depth", `the page nests more than ${PAGE_LIMITS.depth} components deep. put parts of it in a Section at the top, or in more pages. For example, move a Section to ui/details.tsx.`);
     const name = this.tag(opening.tagName);
@@ -863,17 +997,27 @@ class Compiler {
     const props: Record<string, PageProp> = {};
     const at = new Map<string, ts.Node>();
     const given = new Set<string>();
+    const conditions = opening.attributes.properties.filter((attribute): attribute is ts.JsxAttribute => ts.isJsxAttribute(attribute)
+      && ["when", "unless"].includes(attribute.name.getText(this.file)));
+    if (conditions.some(attribute => attribute.name.getText(this.file) === "when") && conditions.some(attribute => attribute.name.getText(this.file) === "unless")) {
+      this.fail(conditions[1]!, "condition_conflict", 'Pick when or unless, not both. Write when={row.visible} to show the part, or when={!row.hidden} to hide it.');
+    }
     for (const attribute of opening.attributes.properties) {
       if (ts.isJsxSpreadAttribute(attribute)) this.fail(attribute, "spread_prop", `spread props aren't allowed. Write each prop out, as ${name} takes them. For example, write <Stat label="Points" value={10} />.`);
       const propName = ts.isIdentifier(attribute.name) ? attribute.name.text : this.fail(attribute.name, "unknown_prop", "a prop's name is a plain name. Write a name like title=\"Overview\".");
       const spec = Object.hasOwn(rule.props, propName) ? rule.props[propName] : undefined;
-      if (!spec && propName !== "when") this.fail(attribute, "unknown_prop", this.unknownProp(name, propName));
+      if (!spec && propName !== "when" && propName !== "unless") this.fail(attribute, "unknown_prop", this.unknownProp(name, propName));
       if (given.has(propName)) this.fail(attribute, "duplicate_prop", `${name}'s ${propName} is written twice. Write that prop once. For example, write title="Overview" once.`);
       given.add(propName);
       at.set(propName, attribute);
       // `when` goes on any part but the ones that always show, so it is read here and not in each part's rules.
       this.ownFetch = controlled && propName === "of";
-      props[propName] = spec ? this.readProp(name, propName, spec, attribute, rows) : this.readWhen(name, parent, attribute, rows);
+      if (spec) props[propName] = this.readProp(name, propName, spec, attribute, rows);
+      else {
+        const condition = this.readWhen(name, parent, attribute, rows);
+        props[condition.unless ? "unless" : "when"] = condition.value;
+        if (condition.unless) this.usesKit = 3;
+      }
       this.ownFetch = false;
       if (!spec || spec.kit) this.usesKit = Math.max(this.usesKit, spec?.kit ?? 2);
     }
@@ -886,16 +1030,34 @@ class Compiler {
     this.where.set(node, opening);
     if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given, node, rows);
     if (name === "Field") this.checkField(node, at, given);
+    if (name === "Field" && method && this.context.methods?.[method]?.access === "member" && PICKER_TYPES.includes(String(this.literalProp(node, "type")))) {
+      this.fail(opening, "picker_access", `A picker lists the server, so bot.method("${method}") cannot have access "member". Give the method { access: "guildAdmin" }, or ask with <Field name="id" label="Discord id" type="text" />.`);
+    }
+    if (given.has("unit") && UNIT_FORMATS.includes(this.literalProp(node, "format") ?? null)) {
+      this.fail(at.get("unit")!, "unit_format", 'unit goes with a number. Leave format out, or write format="number" unit="coins".');
+    }
+    if (name === "Section") this.checkSection(opening, node, at, given, rows, false);
+    if (name === "Chart") this.checkChart(node, at);
     const of = this.dataRefOf(props.of);
     if (controlled && of && (name === "Table" || name === "List")) this.checkControls(name, node, at, given, of);
     const rowSchema = of ? this.rowSchema(of) : undefined;
-    if ((name === "Table" || name === "Chart" || name === "List") && of) this.warnUnchecked(name, of, at.get("of")!);
+    if ((name === "Table" || name === "Chart" || name === "List") && of) this.noteUnchecked(of.index, [], at.get("of")!);
     if (given.has("opens")) {
       if (inWindow) this.fail(at.get("opens")!, "window_opens", "a Table or List inside a Window can't open a Window. one window at a time. Take opens out, and show what the row needs in the row. For example, show <Text>{row.name}</Text>.");
       this.openers.push({ id: String(this.literalProp(node, "opens")), at: at.get("opens")!, schema: rowSchema, data: of ? this.meta[of.index]!.name : "", of });
     }
     const windowScope = name === "Window" ? this.startWindow(opening, node, at) : undefined;
+    if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
+    if (name === "Chart") this.checkChartKeys(props, at, rowSchema);
+    // Controls have written their initial args. Refuse this part before walking its children if the fetch is bad.
+    this.checkFetchArgs(fetchStart);
+    if (name === "Button" && ts.isJsxElement(element) && element.children.some(child => ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child))) {
+      const confirm = this.literalProp(node, "confirm");
+      if (!(typeof confirm === "string" && confirm.trim())) this.fail(opening, "button_confirm", "a Button with parts inside needs confirm. Add confirm=\"…\", one sentence that says what happens.");
+    }
     this.readChildren(element, name, rule.children, node, rows, of, rowSchema, depth, windowScope);
+    // Text can introduce fetches in its words, after the prop checks above.
+    if (name === "Text") this.checkFetchArgs(fetchStart);
     // A part reads the row of the template it is right inside, never a surrounding template's row.
     const row = rows[rows.length - 1];
     if (this.literalProp(node, "format") === "user") {
@@ -906,11 +1068,9 @@ class Compiler {
       for (const word of words) if (!isPageNode(word) && "row" in word) paths.push(word.row);
       if (row?.window && paths.length) this.fail(at.get("format")!, "window_row_user", WINDOW_ROW_USER);
     }
-    if (windowScope) this.checkWindow(opening, node, windowScope);
-    if (name === "Table") this.checkTableKeys(props, at.get("columns")!, rowSchema);
+    if (windowScope && !this.incomplete.has(node)) this.checkWindow(opening, node, windowScope);
     if (name === "Table") this.checkRowButtons(opening, node);
-    if (name === "Chart") { this.checkChart(node, at); this.checkChartKeys(props, at, rowSchema); }
-    if (name === "List" && !node.row) this.fail(opening, "missing_template", "<List> needs a (row) => <…> template as its child. Write <List of={bot.data(\"rows\")}>{(row) => <Text>{row.name}</Text>}</List>.");
+    if (name === "List" && !node.row && !this.incomplete.has(node)) this.fail(opening, "missing_template", "<List> needs a (row) => <…> template as its child. Write <List of={bot.data(\"rows\")}>{(row) => <Text>{row.name}</Text>}</List>.");
     if (name === "Text" && given.has("title") && !node.c) this.fail(opening, "title_empty", "a title Text needs its words. <Text title>Ban {row.name}?</Text>.");
     if (name === "Button" || name === "Form") {
       this.checkPickerAccess(node);
@@ -918,7 +1078,7 @@ class Compiler {
       if (args && "args" in args) for (const value of Object.values(args.args)) this.recordSend(value, opening, rows);
     }
     if (name === "Button") this.checkButton(opening, node, given);
-    if (name === "Section") this.checkSection(opening, node, at, given, rows);
+    if (name === "Section" && !this.incomplete.has(node)) this.checkSection(opening, node, at, given, rows, true);
     return node;
   }
 
@@ -926,7 +1086,7 @@ class Compiler {
   private checkSettings(page: PageNode): void {
     const walk = (node: PageNode, earlier: boolean): boolean => {
       if (node.t === "Settings") {
-        if (earlier) this.fail(this.where.get(node)!, "duplicate_settings", "a page shows one Settings block at a time. put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx).");
+        if (earlier) this.attempt(() => this.fail(this.where.get(node)!, "duplicate_settings", "a page shows one Settings block at a time. put every setting this page needs in one <Settings fields={[…]} />, or move the other block into another Tab or onto its own page (ui/<id>.tsx)."));
         return true;
       }
       let found = earlier;
@@ -1007,22 +1167,28 @@ class Compiler {
   private checkWindows(): void {
     const ids = [...this.windows.keys()];
     for (const opener of this.openers) {
-      const found = this.windows.get(opener.id);
-      if (!found) {
-        this.fail(opener.at, "unknown_window", ids.length
-          ? `opens="${opener.id}" names no Window on this page (have ${ids.join(", ")}). Use one of those, or write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page.`
-          : `opens="${opener.id}" names no Window: this page has none. Write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`);
-      }
-      found.opened = true;
-      for (const read of found.scope.reads) {
-        const problem = missingField(opener.schema, read.path);
-        if (!problem) continue;
-        const fields = problem.fields.length ? problem.fields.join(", ") : "none";
-        this.fail(read.node, "window_field", `the Window "${opener.id}" reads ${read.param}.${read.path.join(".")}, and the rows of bot.data("${opener.data}"), which opens it, have no "${problem.missing}" (fields ${fields}). Add it to that data's rows, or fetch it in the Window with bot.data. For example, return a name field and show <Text>{row.name}</Text>.`);
-      }
-      if (opener.of) for (const sent of found.scope.sent) {
-        this.recordDataSend(opener.of.index, [...opener.of.path, "*", ...sent.path], sent.node, this.rowValue(sent.path));
-      }
+      if (this.refusedWindows.has(opener.id)) continue;
+      this.attempt(() => {
+        const invalid = OPENS(opener.id);
+        if (invalid) this.fail(opener.at, invalid.code, invalid.message);
+        const found = this.windows.get(opener.id);
+        if (!found) {
+          this.fail(opener.at, "unknown_window", ids.length
+            ? `opens="${opener.id}" names no Window on this page (have ${ids.join(", ")}). Use one of those, or write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page.`
+            : `opens="${opener.id}" names no Window: this page has none. Write <Window id="${opener.id}" title="…">{(row) => <Section>…</Section>}</Window> inside the Page, or take opens out.`);
+        }
+        found.opened = true;
+        for (const read of found.scope.reads) {
+          if (opener.of) this.noteUnchecked(opener.of.index, [...opener.of.path, "*", ...read.path], read.node);
+          const problem = missingField(opener.schema, read.path);
+          if (!problem) continue;
+          const fields = problem.fields.length ? problem.fields.join(", ") : "none";
+          this.attempt(() => this.fail(read.node, "window_field", `the Window "${opener.id}" reads ${read.param}.${read.path.join(".")}, and the rows of bot.data("${opener.data}"), which opens it, have no "${problem.missing}" (fields ${fields}). Add it to that data's rows, or fetch it in the Window with bot.data. For example, return a name field and show <Text>{row.name}</Text>.`));
+        }
+        if (opener.of) for (const sent of found.scope.sent) {
+          this.recordDataSend(opener.of.index, [...opener.of.path, "*", ...sent.path], sent.node, this.rowValue(sent.path));
+        }
+      });
     }
     for (const [id, found] of this.windows) {
       if (!found.opened) this.warn(found.at, "unopened_window", `nothing opens the Window "${id}". Add opens="${id}" to the Table or List whose rows open it, or take the Window out.`);
@@ -1049,9 +1215,10 @@ class Compiler {
     }
   }
 
-  /** Check literal args after every list has written its first state. Row and config values check at call time. */
-  private checkFetchArgs(): void {
+  /** Check this part's new fetches after its controls have written their first state. Dynamic values check at call time. */
+  private checkFetchArgs(start: number): void {
     for (const [index, fetch] of this.data.entries()) {
+      if (index < start) continue;
       const declared = this.context.data?.[fetch.name];
       if (!declared) continue;
       const input: PageSchema = schemaOf(declared.input) ?? (DEFAULT_INPUT as unknown as PageSchema);
@@ -1150,7 +1317,7 @@ class Compiler {
   }
 
   /** `fact` and `tone` on a Section: a fact is a title over one part, and a box with a tone holds words, links and buttons. */
-  private checkSection(opening: ts.JsxOpeningLikeElement, node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, rows: readonly RowScope[]): void {
+  private checkSection(opening: ts.JsxOpeningLikeElement, node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, rows: readonly RowScope[], children: boolean): void {
     const parts = (node.c ?? []).filter(isPageNode);
     if (given.has("fold")) {
       if (given.has("fact") || given.has("tone")) this.fail(at.get("fold")!, "fold_conflict", 'A fold has no fact or tone. Write <Section title="Rules" fold>.');
@@ -1174,6 +1341,7 @@ class Compiler {
       if (given.has("columns")) this.fail(at.get("columns")!, "fact_columns", "A fact has no columns. Put the facts in a Section with columns. Write <Section columns={2}> around the facts.");
       if (given.has("tone")) this.fail(at.get("tone")!, "fact_tone", "A fact has no tone. Put the tone on the Text inside. Write <Text tone=\"warning\">Check this.</Text> inside the fact.");
       if (given.has("description")) this.fail(at.get("description")!, "fact_description", "A fact is a title and one part. Leave description out. Write <Section title=\"Joined\" fact><Text>Today</Text></Section>.");
+      if (!children) return;
       const other = parts.find(part => !FACT_PARTS.has(part.t));
       if (other) this.fail(this.where.get(other) ?? opening, "fact_child", "A fact holds a Text, Tag, DiscordLink or Person. A Button goes after the fact, not in it. Write <Section title=\"Status\" fact><Tag text=\"Ready\" /></Section>.");
       const second = parts[1];
@@ -1183,6 +1351,7 @@ class Compiler {
     if (!given.has("tone")) return;
     if (given.has("columns")) this.fail(at.get("columns")!, "tone_columns", "A Section with a tone has no columns. Take columns out. Write <Section tone=\"warning\"><Text>Check this.</Text></Section>.");
     if (rows.length && !rows[rows.length - 1]!.window) this.fail(at.get("tone")!, "tone_row", "A Section with a tone goes on the page or in a Window, not in a row. In a row, put the tone on a Text. Write <Text tone=\"warning\">Check this.</Text>.");
+    if (!children) return;
     const other = parts.find(part => !TONED_PARTS.has(part.t));
     if (other) this.fail(this.where.get(other) ?? opening, "tone_child", `A Section with a tone holds Text, DiscordLink and Button. Put <${other.t}> after the Section. For example, write <Section tone="warning"><Text>Check this.</Text></Section>.`);
   }
@@ -1218,7 +1387,21 @@ class Compiler {
     if (this.literalProp(node, "type") === "text" && max !== undefined && !(typeof max === "number" && Number.isInteger(max) && max >= 1 && max <= TEXT_FIELD_MAX)) {
       this.fail(at.get("max")!, "field_text_max", `max on a text Field is the most characters. A whole number from 1 to 4,000, not ${show(max)}. Write max={500}.`);
     }
-    if (given.has("when") && this.literalProp(node, "required") === true) {
+    if (type === "duration") {
+      for (const prop of ["min", "max", "default"]) {
+        const value = this.literalProp(node, prop);
+        if (value !== undefined && !(typeof value === "number" && Number.isInteger(value) && value >= 0)) {
+          this.fail(at.get(prop)!, "duration_value", `A duration is 0 or more whole milliseconds. Write ${prop}={60000} for one minute.`);
+        }
+      }
+      const min = this.literalProp(node, "min");
+      const value = this.literalProp(node, "default");
+      if (typeof min === "number" && typeof max === "number" && min > max) this.fail(at.get("max")!, "duration_bounds", 'A duration\'s max must be at least min. Write min={0} max={60000} for up to one minute.');
+      if (typeof value === "number" && ((typeof min === "number" && value < min) || (typeof max === "number" && value > max))) {
+        this.fail(at.get("default")!, "duration_default", 'A duration\'s default must be within min and max. Write min={0} max={60000} default={30000}.');
+      }
+    }
+    if ((given.has("when") || given.has("unless")) && this.literalProp(node, "required") === true) {
       this.fail(at.get("required")!, "hidden_required", "a Field that can be hidden can't be required. check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />.");
     }
   }
@@ -1231,8 +1414,6 @@ class Compiler {
       this.methodFields.push({ method, name: String(this.literalProp(field, "name")), type,
         multiple: this.literalProp(field, "multiple") === true,
         source: { path: this.path, ...position(this.file, this.where.get(field)!.getStart(this.file)) } });
-      if (this.context.methods?.[method]?.access !== "member" || !PICKER_TYPES.includes(type)) continue;
-      this.fail(this.where.get(field)!, "picker_access", `A picker lists the server, so bot.method("${method}") cannot have access "member". Give the method { access: "guildAdmin" }, or ask with <Field name="id" label="Discord id" type="text" />.`);
     }
   }
 
@@ -1299,21 +1480,30 @@ class Compiler {
   }
 
   /** `when={value}`: the part shows only while the value is something. Fixed words would show it always or never. */
-  private readWhen(component: Component, parent: Component | undefined, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageValue {
+  private readWhen(component: Component, parent: Component | undefined, attribute: ts.JsxAttribute, rows: readonly RowScope[]): { value: PageValue; unless: boolean } {
+    const directUnless = attribute.name.getText(this.file) === "unless";
+    const words = (message: string) => directUnless ? message.replaceAll("when", "unless") : message;
     const refused = NO_WHEN[component];
-    if (refused) this.fail(attribute, "when_part", refused);
+    if (refused) this.fail(attribute, "when_part", words(refused));
     if (component === "Field" && parent === "Form") {
-      this.fail(attribute, "field_when_form", "when on a Field works only inside a Button's window. A Form shows every Field. Take when out, or put the Field in a Button. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" /> in the Form.");
+      this.fail(attribute, "field_when_form", words("when on a Field works only inside a Button's window. A Form shows every Field. Take when out, or put the Field in a Button. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" /> in the Form."));
     }
     const initializer = attribute.initializer;
-    if (!initializer || !ts.isJsxExpression(initializer) || !initializer.expression) this.fail(attribute, "when_value", WHEN_VALUE);
+    if (!initializer || !ts.isJsxExpression(initializer) || !initializer.expression) this.fail(attribute, "when_value", words(WHEN_VALUE));
     if (ts.isSpreadElement(initializer.expression)) this.fail(initializer.expression, "spread", NO_SPREAD);
-    const value = this.value(initializer.expression, rows);
-    if ("lit" in value) this.fail(attribute, "when_value", WHEN_VALUE);
-    if (component === "Field" && "data" in value) {
-      this.fail(attribute, "field_when_data", "a Field's when reads the row or config, not bot.data. The window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}.");
+    let expression = initializer.expression;
+    let unless = directUnless;
+    if (!directUnless && ts.isPrefixUnaryExpression(expression) && expression.operator === ts.SyntaxKind.ExclamationToken) {
+      unless = true;
+      expression = expression.operand;
+      if (ts.isPrefixUnaryExpression(expression) || ts.isParenthesizedExpression(expression)) this.fail(expression, "compute", COMPUTE);
     }
-    return value;
+    const value = this.value(expression, rows);
+    if ("lit" in value) this.fail(attribute, "when_value", words(WHEN_VALUE));
+    if (component === "Field" && "data" in value) {
+      this.fail(attribute, "field_when_data", words("a Field's when reads the row or config, not bot.data. The window must know it the moment it opens. Return the yes or no in the row, like when={row.gives_strike}."));
+    }
+    return { value, unless };
   }
 
   private readProp(component: Component, name: string, spec: PropRule, attribute: ts.JsxAttribute, rows: readonly RowScope[]): PageProp {
@@ -1390,7 +1580,8 @@ class Compiler {
         if (ts.isArrowFunction(this.unwrap(child.expression))) {
           if (children !== "list" && children !== "table" && children !== "row") this.fail(child, "template_place", TEMPLATE_ONLY);
           if (node.row) this.fail(child, "duplicate_template", `<${name}> has one (row) => <…> template. Write one template, like {(row) => <Section><Text>{row.name}</Text></Section>}.`);
-          node.row = this.readTemplate(child.expression, rows, of, rowSchema, name, depth + 1, windowScope);
+          node.row = this.attempt(() => this.readTemplate(child.expression!, rows, of, rowSchema, name, depth + 1, windowScope));
+          if (!node.row || this.incomplete.has(node.row)) this.incomplete.add(node);
           continue;
         }
         if (children !== "text") this.fail(child, "value_child", `a value belongs inside <Text>…</Text>. <${name}> holds components.`);
@@ -1401,7 +1592,10 @@ class Compiler {
         if (children === "text") this.fail(child, "text_component", "Text shows text and values only. A component goes in a Section. Write <Section><Text>Hello</Text></Section>.");
         if (children === "row") this.fail(child, "window_template", "a Window's content is one template. <Window id=\"member\" title=\"Member\">{(row) => <Section>…</Section>}</Window>. row is the row that was pressed.");
         if (children !== "content" && children !== "fields" && children !== "tabs" && children !== "window") this.fail(child, "component_child", `<${name}> holds no components. ${children === "none" ? "it is a leaf" : "its child is its (row) => <…> template"}. Put a Text beside it, like <Text>Details</Text>.`);
-        items.push(this.readElement(child, name, rows, depth + 1));
+        const method = this.literalProp(node, "action");
+        const part = this.attempt(() => this.readElement(child, name, rows, depth + 1, typeof method === "string" ? method : undefined));
+        if (part) items.push(part);
+        if (!part || this.incomplete.has(part)) this.incomplete.add(node);
         continue;
       }
       if (ts.isJsxFragment(child)) this.fail(child, "fragment", "a fragment (<>) isn't a @camel/ui component. wrap its children in <Section> or <Tabs>. For example, write <Section><Text>Hello</Text></Section>.");
@@ -1695,11 +1889,9 @@ class Compiler {
     return schemaOf(at.items);
   }
 
-  private warnUnchecked(component: Component, of: DataRef, node: ts.Node): void {
-    const meta = this.meta[of.index]!;
-    if (this.context.data && Object.hasOwn(this.context.data, meta.name) && !meta.output) {
-      this.warn(node, "unchecked_output", `${component}'s fields aren't checked. Give bot.data("${meta.name}") an output in ui.data, then check it again. For example, declare an output like { type: "array", items: { type: "object", properties: { name: { type: "string" } } } }.`);
-    }
+  private noteUnchecked(index: number, path: PagePath, at: ts.Node): void {
+    const meta = this.meta[index]!;
+    if (this.context.data && Object.hasOwn(this.context.data, meta.name) && !meta.output) this.unchecked.push({ name: meta.name, field: path.join("."), at, warningIndex: this.warnings.length });
   }
 
   private checkDataPath(index: number, path: PagePath, node: ts.Node): void {
@@ -1707,13 +1899,14 @@ class Compiler {
     const declared = this.context.data ? Object.hasOwn(this.context.data, meta.name) : false;
     if (!declared) return;
     if (!meta.output) {
-      if (path.length) this.warn(node, "unchecked_output", `"${String(path[0])}" isn't checked. Give bot.data("${meta.name}") an output in ui.data. For example, declare an output like { type: "object", properties: { name: { type: "string" } } }.`);
+      this.noteUnchecked(index, path, node);
       return;
     }
     this.reportMissing(meta.output, path, meta.name, node);
   }
 
   private checkRowPath(row: RowScope, path: PagePath, node: ts.Node): void {
+    if (row.of) this.noteUnchecked(row.of.index, [...row.of.path, "*", ...path], node);
     if (!row.output) return;
     this.reportMissing(row.output, path, row.name, node);
   }
@@ -1731,18 +1924,20 @@ class Compiler {
     for (const entry of prop.lit) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
       const column = entry as Record<string, PageLiteral>;
+      if (column.unit !== undefined) this.usesKit = 3;
       // A column's key, and the kit 2 keys beside it (avatar, tag, channel, message), each name a field of the row.
       for (const name of ["key", ...Object.keys(COLUMN_FIELDS)]) {
         const field = column[name];
         if (typeof field !== "string") continue;
         if (name !== "key") this.usesKit = Math.max(this.usesKit, name === "progress" ? 3 : 2);
+        const of = this.dataRefOf(props.of);
+        if (of) this.noteUnchecked(of.index, [...of.path, "*", ...field.split(".")], columns);
         if (row) this.reportMissing(row, field.split("."), this.dataNameOf(props.of), columns);
       }
     }
   }
 
   private checkChartKeys(props: Record<string, PageProp>, at: ReadonlyMap<string, ts.Node>, row: PageSchema | undefined): void {
-    if (!row) return;
     const dataName = this.dataNameOf(props.of);
     for (const name of ["x", "y"] as const) {
       const prop = props[name];
@@ -1750,7 +1945,9 @@ class Compiler {
       const fields: PageLiteral[] = typeof prop.lit === "string" ? [prop.lit] : Array.isArray(prop.lit) ? prop.lit : [];
       for (const field of fields) {
         if (typeof field !== "string") continue;
-        this.reportMissing(row, field.split("."), dataName, at.get(name)!);
+        const of = this.dataRefOf(props.of);
+        if (of) this.noteUnchecked(of.index, [...of.path, "*", ...field.split(".")], at.get(name)!);
+        if (row) this.reportMissing(row, field.split("."), dataName, at.get(name)!);
       }
     }
   }
@@ -1815,7 +2012,7 @@ function depthOf(node: PageNode): number {
 }
 
 /**
- * Compile one page: `ui/<id>.tsx`'s source to its tree, or the problem that stops it. `context` is what `bot.ts`
+ * Compile one page: `ui/<id>.tsx`'s source to its tree, or up to 20 independent problems and a final overflow marker. `context` is what `bot.ts`
  * declares (the config keys and the described `ui` export); without it, names and fields can only be checked for
  * shape, not against the bot.
  */
@@ -1843,10 +2040,14 @@ export function compilePage(path: string, source: string, context: PageContext =
   }
   const compiler = new Compiler(file, context, path);
   try {
-    return { ok: true, tree: compiler.compile(), warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, methodFields: compiler.methodFields };
+    const tree = compiler.compile();
+    if (compiler.problems.length || !tree) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
+    return { ok: true, tree, warnings: compiler.treeWarnings, shownUsers: compiler.shownUsers, sentValues: compiler.sentValues, methodFields: compiler.methodFields };
   } catch (error) {
+    if (error instanceof ProblemLimit) return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
     if (error instanceof RangeError) return { ok: false, problems: [{ path, line: 1, column: 1, code: "page_complexity", part: "Page", message: TOO_COMPLEX }], warnings: compiler.treeWarnings };
     if (!(error instanceof PageFailure)) throw error;
-    return { ok: false, problems: [{ path, ...position(file, error.start), code: error.code, part: error.part, ...(error.prop ? { prop: error.prop } : {}), message: error.message }], warnings: compiler.treeWarnings };
+    try { compiler.recordProblem(error); } catch (limit) { if (!(limit instanceof ProblemLimit)) throw limit; }
+    return { ok: false, problems: compiler.problems, warnings: compiler.treeWarnings };
   }
 }

@@ -15,6 +15,10 @@
     {
       "name": "leaders",
       "args": {}
+    },
+    {
+      "name": "rewards",
+      "args": {}
     }
   ],
   "methods": [],
@@ -75,6 +79,9 @@
               },
               "format": {
                 "lit": "number"
+              },
+              "unit": {
+                "lit": "XP"
               }
             }
           },
@@ -104,6 +111,9 @@
               },
               "format": {
                 "lit": "number"
+              },
+              "unit": {
+                "lit": "XP"
               }
             }
           }
@@ -148,10 +158,69 @@
                   {
                     "key": "points",
                     "label": "Next level",
-                    "progress": "nextLevel"
+                    "progress": "nextLevel",
+                    "unit": "XP"
                   }
                 ]
               }
+            }
+          }
+        ]
+      },
+      {
+        "t": "Section",
+        "p": {
+          "title": {
+            "lit": "Level rewards"
+          }
+        },
+        "c": [
+          {
+            "t": "List",
+            "p": {
+              "of": {
+                "data": 2,
+                "path": []
+              },
+              "columns": {
+                "lit": 3
+              }
+            },
+            "row": {
+              "t": "Section",
+              "p": {
+                "title": {
+                  "row": [
+                    "name"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "t": "Stat",
+                  "p": {
+                    "label": {
+                      "lit": "Level needed"
+                    },
+                    "value": {
+                      "row": [
+                        "level"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "row": [
+                        "description"
+                      ]
+                    }
+                  ]
+                }
+              ]
             }
           }
         ]

@@ -322,7 +322,7 @@ test("expressions that compute are refused", () => {
 test("only @camel/ui imports and export default belong at a page's top level", () => {
   const cases: Array<[string, RegExp]> = [
     [`import { useState } from "react";\nimport { Page } from "@camel/ui";\nexport default (<Page title="x" />);\n`, /pages import only from "@camel\/ui".*"react"/],
-    [`import { Card, Page } from "@camel/ui";\nexport default (<Page title="x" />);\n`, /"Card" isn't part of @camel\/ui/],
+    [`import { Card, Page } from "@camel/ui";\nexport default (<Page title="x" />);\n`, /Write <Section title="Details">/],
     [`import { Page as P } from "@camel/ui";\nexport default (<P title="x" />);\n`, /without a second name \(no "as"\)/],
     [`import * as ui from "@camel/ui";\nexport default (<ui.Page title="x" />);\n`, /import the components by name/],
     [`import { Page } from "@camel/ui";\nconst x = 1;\nexport default (<Page title="x" />);\n`, /top level/],
@@ -336,8 +336,8 @@ test("only @camel/ui imports and export default belong at a page's top level", (
 test("only @camel/ui components and their props can be written", () => {
   const cases: Array<[string, RegExp]> = [
     [`<div>hi</div>`, /only @camel\/ui components can be used here\. <div> → use Section or Text/],
-    [`<Card />`, /only @camel\/ui components can be used here\. Card isn't one/],
-    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, not "colour"/],
+    [`<Card />`, /Write <Section title="Details">/],
+    [`<Stat label="a" value={1} colour="red" />`, /<Stat> takes label, value, format, hint, icon, unit, not "colour"/],
     [`<Text style="color: red">a</Text>`, /<Text> takes no style/],
     [`<Section className="row"><Text>a</Text></Section>`, /<Section> takes no className/],
     [`<Text dangerouslySetInnerHTML={{ __html: "a" }} />`, /<Text> takes no dangerouslySetInnerHTML/],
@@ -530,7 +530,7 @@ test("when: a part shows only while a value from data, config or the row is some
   assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when\. A page always shows\. Put when on the parts inside/);
   // Tabs itself may come and go; a part's other props are told as before.
   assert.equal(compiled(page(`<Tabs when={config.on}><Tab title="T"><Text>a</Text></Tab></Tabs>`)).tree.kit, 2);
-  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, not "colour"/);
+  assert.match(problem(page(`<Stat label="a" value={1} when={config.on} colour="red" />`)).message, /<Stat> takes label, value, format, hint, icon, unit, not "colour"/);
 });
 
 test("order: a Page's place among the bot's pages, a whole number from 0 to 999", () => {
@@ -668,8 +668,8 @@ test("a Table column can be a person, a tag or a link into Discord: one kind a c
   assert.equal(refused(`[{ key: "where", label: "Where", message: "message_id" }]`), "a column's message needs its channel. Write { key: \"name\", label: \"Message\", channel: \"channel_id\", message: \"message_id\" }.");
   assert.equal(refused(`[{ key: "name", label: "Member", avatar: true }]`), "a column's avatar is a field's name, in quotes, like \"avatar\", not true.");
   assert.equal(refused(`[{ key: "status", label: "Status", tag: "" }]`), "a column's tag is a field's name, in quotes, like \"tone\", not \"\".");
-  assert.equal(refused(`[{ key: "name", label: "Member", href: "url" }]`), "a column is { key, label, format?, align?, avatar?, tag?, channel?, message?, progress? }, not \"href\". Write columns={[{ key: \"points\", label: \"Points\" }]}.");
-  assert.equal(refused(`["name"]`), "each column is { key, label, format?, align?, avatar?, tag?, channel?, message?, progress? }. Write columns={[{ key: \"points\", label: \"Points\" }]}.");
+  assert.equal(refused(`[{ key: "name", label: "Member", href: "url" }]`), "a column is { key, label, format?, align?, avatar?, tag?, channel?, message?, progress?, unit? }, not \"href\". Write columns={[{ key: \"points\", label: \"Points\" }]}.");
+  assert.equal(refused(`["name"]`), "each column is { key, label, format?, align?, avatar?, tag?, channel?, message?, progress?, unit? }. Write columns={[{ key: \"points\", label: \"Points\" }]}.");
   // The new keys name fields of the row, so a declared output checks them as it checks `key`.
   const context: PageContext = { data: { cases: { output: { type: "array", items: { type: "object", properties: { name: {}, avatar: {}, status: {}, tone: {} } } } } } };
   const good = table(`[{ key: "name", label: "Member", avatar: "avatar" }, { key: "status", label: "Status", tag: "tone", align: "end" }]`, context);
@@ -1769,4 +1769,269 @@ test("kit 3 survives later kit 2 parts and folds also work in table row template
   assert.equal(tree.kit, 3);
   onlyKnownShapes(tree);
   assert.deepEqual(childrenOf(tree.root)[0]!.row!.p, { title: { row: ["name"] }, fold: { lit: true } });
+});
+
+const problems = (source: string, context: PageContext = {}) => {
+  const result = compilePage("ui/index.tsx", source, context);
+  assert.equal(result.ok, false, source);
+  if (result.ok) throw new Error("expected problems");
+  return result.problems;
+};
+
+test("independent problems are collected across siblings and refused subtrees are skipped", () => {
+  const source = page(`<Section fold><Stat /></Section>
+    <Stat label="Points" value={1 + 1} />
+    <Section><Text color="red">Bad</Text><Progress /></Section>
+    <Form action={bot.method("save")}><Field name="a" label="A" type="user" /><Field name="b" label="B" type="time" /></Form>
+    <Button action={bot.method("save")} label="Save"><Field /></Button>
+    <Text>Still checked</Text><List of={bot.data("rows")} columns={4}>{(row) => <Unknown />}</List>`);
+  const found = problems(source);
+  assert.deepEqual(found.map(item => [item.code, item.part, item.prop]), [
+    ["fold_title", "Section", "fold"], ["compute", "Stat", "value"], ["unknown_prop", "Text", "color"],
+    ["required_prop", "Progress", undefined], ["field_type", "Field", "type"], ["field_type", "Field", "type"],
+    ["button_confirm", "Button", undefined], ["list_columns", "List", "columns"],
+  ]);
+  assert.ok(found.every(item => item.path === "ui/index.tsx" && item.line >= 5));
+});
+
+test("one import problem lists every unknown name and their uses do not cascade", () => {
+  const found = problems(`import { Page, Text, Grid, Card, Timer, UnknownThing } from "@camel/ui";
+    export default <Page title="Test"><Grid><Stat /></Grid><Card /><Timer /><UnknownThing /><Text bad /></Page>;`);
+  assert.deepEqual(found.map(item => item.code), ["unknown_part", "unknown_prop"]);
+  for (const name of ["Grid", "Card", "Timer", "UnknownThing"]) assert.ok(found[0]!.message.includes(`"${name}"`));
+  for (const example of ['columns={2}', 'columns={3}', 'format="relative"']) assert.ok(found[0]!.message.includes(example));
+  for (const source of [
+    'import { Page, Text } from "elsewhere"; export default <Page title="Test"><Text /></Page>;',
+    'import { Page, Text as Words } from "@camel/ui"; export default <Page title="Test"><Words /><Words /></Page>;',
+    'import * as ui from "@camel/ui"; export default <ui.Page title="Test"><ui.Text /></ui.Page>;',
+  ]) assert.equal(problems(source).length, 1, source);
+});
+
+test("refused Windows, templates and partial fetches produce no follow-on problems", () => {
+  const opener = '<List of={bot.data("rows")} opens="constructor">{(row) => <Text>{row.name}</Text>}</List>';
+  assert.deepEqual(problems(page(`${opener}${opener}<Window id="constructor" title="Bad">{(row) => <Unknown />}</Window>`)).map(item => item.code), ["window_id"]);
+  for (const id of ["bad id", "bad/id", "a".repeat(33)]) {
+    const named = opener.replace('opens="constructor"', `opens="${id}"`);
+    assert.deepEqual(problems(page(`${named}${named}<Window id="${id}" title="Bad">{(row) => <Unknown />}</Window>`)).map(item => item.code), ["window_id"]);
+  }
+  const goodId = opener.replace('opens="constructor"', 'opens="details"');
+  assert.deepEqual(problems(page(`${goodId}<Window id="details" title="Details">{(row) => <Text title>{bot.data("secret").name}</Text>}</Window>`)).map(item => item.code), ["window_head_data"]);
+});
+
+test("recovery rolls back partial references and avoids empty-container cascades", () => {
+  const found = problems(page(`<Stat label={bot.data("bad", { x: 1 }).name} value={1 + 1} />
+    <Text>{bot.data("good").name}</Text><Text>{bot.data("good").missing}</Text>
+    <List of={bot.data("good")}>{(row) => <Unknown />}</List>
+    <Section fact title="Fact"><Unknown /></Section>
+    <Window id="detail" title="Detail">{(row) => <Unknown />}</Window>`), {
+      data: { bad: {}, good: { output: { type: "object", properties: { name: {} } } } },
+    });
+  assert.deepEqual(found.map(item => item.code), ["compute", "unknown_field", "unknown_part", "unknown_part", "unknown_part"]);
+  assert.deepEqual(problems(fieldPage("role"), { methods: { save: { access: "member" } } }).map(item => item.code), ["picker_access"]);
+  const fields = page('<Form action={bot.method("save")}><Field name="a" label="A" type="role" /><Field name="b" label="B" type="channel" /></Form>');
+  assert.deepEqual(problems(fields, { methods: { save: { access: "member" } } }).map(item => item.code), ["picker_access", "picker_access"]);
+});
+
+test("a page reports 20 problems and one final marker only when there are more", () => {
+  for (const count of [1, 19, 20, 21, 50]) {
+    const found = problems(page('<Text unknown>Words</Text>'.repeat(count)));
+    assert.equal(found.length, Math.min(count, 21));
+    assert.ok(found.slice(0, 20).every(item => item.code === "unknown_prop"));
+    if (count > 20) assert.deepEqual(found.at(-1), {
+      path: "ui/index.tsx", line: 5, column: found.at(-1)!.column, code: "more_problems", part: "Page",
+      message: "There are more problems. Fix these first.",
+    });
+  }
+});
+
+test("round 2 names suggest working parts at both the import and the use site", () => {
+  const names: Record<string, string> = {
+    Grid: 'columns={2}', Card: 'columns={3}', Alert: 'tone="warning"', Callout: 'tone="warning"', Notice: 'tone="warning"',
+    Countdown: 'format="relative"', Timer: 'format="relative"', Timeline: '<Person time>', Avatar: '<Person',
+    Divider: '<Section', Separator: '<Section', Hr: '<Section', Switch: 'type="boolean"', Toggle: 'type="boolean"',
+    Checkbox: 'type="boolean"', Code: '<Text>', Heading: '<Section title=', Title: '<Section title=',
+    H1: '<Section title=', H2: '<Section title=', H3: '<Section title=', H4: '<Section title=', H5: '<Section title=', H6: '<Section title=',
+    Link: '<DiscordLink', A: '<DiscordLink',
+  };
+  for (const [name, example] of Object.entries(names)) for (const source of [
+    page(`<${name} />`), `import { Page, ${name} } from "@camel/ui"; export default <Page title="Test"><${name} /></Page>;`,
+  ]) {
+    const found = problems(source);
+    assert.equal(found.length, 1);
+    assert.deepEqual([found[0]!.code, found[0]!.part], ["unknown_part", name]);
+    assert.ok(found[0]!.message.includes(example), found[0]!.message);
+    assert.match(found[0]!.message, /instead/);
+    if (name === "Link" || name === "A") assert.match(found[0]!.message, /can't hold web addresses/);
+  }
+  for (const prop of ["suffix", "units", "postfix", "unitLabel", "unitText"]) {
+    const found = problem(page(`<Stat label="Balance" value={1} ${prop}="coins" />`));
+    assert.deepEqual([found.code, found.part, found.prop], ["unknown_prop", "Stat", prop]);
+    assert.match(found.message, /unit="coins"/);
+  }
+  for (const prop of ["trend", "delta"]) assert.match(problem(page(`<Stat label="Balance" value={1} ${prop}="Up" />`)).message, /hint="Up this week"/);
+  assert.match(problem(page("", 'title="Test" description="About"')).message, /Section description=.*<Text>/);
+  for (const prop of ["width", "truncate", "currency"]) {
+    const found = problem(page(`<Table of={bot.data("rows")} columns={[{ key: "amount", label: "Amount", ${prop}: "coins" }]} />`));
+    assert.deepEqual([found.code, found.part, found.prop], ["column_prop", "Table", "columns"]);
+    assert.match(found.message, prop === "currency" ? /unit: "coins"/ : /table sizes itself/);
+  }
+  for (const [kind, instead] of [["area", "line"], ["pie", "donut"]]) assert.ok(problem(page(`<Chart of={bot.data("rows")} kind="${kind}" x="name" y="amount" />`)).message.includes(`kind="${instead}"`));
+  for (const [type, instead] of [["user", "member"], ["time", "datetime"]]) assert.ok(problem(fieldPage(type)).message.includes(`type="${instead}"`));
+});
+
+test("List columns is a literal 2 or 3 and works with every row control and a Window", () => {
+  const body = (columns: string) => `<List of={bot.data("rows")} ${columns}>{(row) => <Text>{row.name}</Text>}</List>`;
+  for (const count of [2, 3]) {
+    const tree = compiled(page(body(`columns={${count}}`))).tree;
+    assert.equal(tree.kit, 3);
+    assert.deepEqual(childrenOf(tree.root)[0]!.p!.columns, { lit: count });
+    onlyKnownShapes(tree);
+  }
+  for (const value of ['{0}', '{1}', '{4}', '{2.5}', '"2"', '{true}', '{null}', '{[2]}', '{config.columns}', '{bot.data("stats").columns}']) {
+    const found = problem(page(body(`columns=${value}`)));
+    assert.equal(found.code, value.includes("config.") || value.includes("bot.data") ? "prop_literal" : "list_columns");
+    assert.match(found.message, /columns=\{2\}/);
+  }
+  assert.equal(problem(page(body("columns"))).code, "list_columns");
+  const result = compiled(fixtureText("kit3/list-columns.tsx.txt"));
+  assert.equal(result.tree.kit, 3);
+  const list = partsOf(result.tree.root).find(part => part.t === "List")!;
+  assert.deepEqual(list.p!.columns, { lit: 3 });
+  assert.deepEqual(list.p!.limit, { lit: 25 });
+  assert.equal(result.tree.data[0]!.args.page && "lit" in result.tree.data[0]!.args.page && result.tree.data[0]!.args.page.lit, 1);
+});
+
+test("a single leading not in when writes unless using the original value shapes", () => {
+  for (const expression of ['config.hidden', 'bot.data("stats").hidden']) {
+    const tree = compiled(page(`<Text when={!${expression}}>Shown</Text>`)).tree;
+    assert.equal(tree.kit, 3);
+    const props = childrenOf(tree.root)[0]!.p!;
+    assert.equal(props.when, undefined);
+    assert.deepEqual(props.unless, expression.startsWith("config") ? { config: "hidden" } : { data: 0, path: ["hidden"] });
+    onlyKnownShapes(tree);
+  }
+  const row = compiled(page('<List of={bot.data("rows")}>{(row) => <Button action={bot.method("enter")} label="Enter" when={!row.entered} />}</List>')).tree;
+  assert.deepEqual(childrenOf(row.root)[0]!.row!.p!.unless, { row: ["entered"] });
+  assert.equal(compiled(page('<Text unless={config.hidden}>Shown</Text>')).tree.kit, 3);
+  assert.equal(compiled(page('<Text when={config.visible}>Shown</Text>')).tree.kit, 2);
+  for (const expression of ['!!config.hidden', '!(config.hidden)', '(!config.hidden)', '!config.hidden && config.enabled', 'config.hidden === false']) {
+    assert.equal(problem(page(`<Text when={${expression}}>Shown</Text>`)).code, "compute", expression);
+  }
+  assert.equal(problem(page('<Stat label="Hidden" value={!config.hidden} />')).code, "compute");
+  for (const props of ['when={config.visible} unless={config.hidden}', 'unless={config.hidden} when={!config.hidden}']) {
+    const found = problem(page(`<Text ${props}>Shown</Text>`));
+    assert.equal(found.code, "condition_conflict");
+    assert.match(found.message, /Pick when or unless/);
+  }
+});
+
+test("unless has the same placement and Field rules as when", () => {
+  for (const condition of ['when={!config.hidden}', 'unless={config.hidden}']) {
+    assert.equal(problem(page("", `title="Test" ${condition}`)).code, "when_part");
+    assert.equal(problem(page(`<Tabs><Tab title="Tab" ${condition} /></Tabs>`)).code, "when_part");
+    assert.equal(problem(page(`<Window id="row" title="Row" ${condition}>{(row) => <Text>{row.name}</Text>}</Window>`)).code, "when_part");
+    assert.equal(problem(fieldPage("text", condition)).code, "field_when_form");
+    const result = compiled(fieldPage("text", condition, "Button"));
+    assert.deepEqual(partsOf(result.tree.root).find(part => part.t === "Field")!.p!.unless, { config: "hidden" });
+    assert.equal(problem(fieldPage("text", `${condition} required`, "Button")).code, "hidden_required");
+  }
+  for (const condition of ['when={!bot.data("stats").hidden}', 'unless={bot.data("stats").hidden}']) assert.equal(problem(fieldPage("text", condition, "Button")).code, "field_when_data");
+  for (const condition of ['when={!true}', 'unless={false}', 'unless', 'unless="hidden"']) assert.equal(problem(page(`<Text ${condition}>Shown</Text>`)).code, "when_value");
+  const rowField = compiled(page('<List of={bot.data("rows")}>{(row) => <Button action={bot.method("save")} label="Save" confirm="Save?"><Field name="note" label="Note" type="text" when={!row.hidden} /></Button>}</List>')).tree;
+  assert.deepEqual(partsOf(rowField.root).find(part => part.t === "Field")!.p!.unless, { row: ["hidden"] });
+});
+
+test("duration Fields use whole nonnegative milliseconds and are available to member methods", () => {
+  for (const container of ["Form", "Button"] as const) for (const bounds of ["", 'min={0} max={3600000} default={60000}', 'default={config.duration}']) {
+    const result = compiled(fieldPage("duration", bounds, container), { methods: { save: { access: "member" } } });
+    assert.equal(result.tree.kit, 3);
+    assert.equal(result.methodFields[0]!.type, "duration");
+    assert.equal(result.methodFields[0]!.multiple, false);
+    onlyKnownShapes(result.tree);
+  }
+  for (const prop of ["min", "max", "default"]) for (const value of [-1, 0.5]) {
+    const found = problem(fieldPage("duration", `${prop}={${value}}`));
+    assert.deepEqual([found.code, found.part, found.prop], ["duration_value", "Field", prop]);
+    assert.match(found.message, /0 or more whole milliseconds/);
+  }
+  assert.equal(problem(fieldPage("duration", 'default="10m"')).code, "duration_value");
+  assert.equal(problem(fieldPage("duration", 'min={1000} max={0}')).code, "duration_bounds");
+  assert.equal(problem(fieldPage("duration", 'min={1000} default={0}')).code, "duration_default");
+  assert.equal(problem(fieldPage("duration", 'max={1000} default={2000}')).code, "duration_default");
+  assert.equal(problem(fieldPage("duration", 'multiple')).code, "field_multiple");
+  assert.equal(problem(fieldPage("duration", 'channelTypes={["text"]}')).code, "field_channel_types");
+});
+
+test("units are fixed words on Stat, Progress and numeric or progress columns", () => {
+  const column = (props: string) => page(`<Table of={bot.data("rows")} columns={[{ key: "points", label: "Points", ${props} }]} />`);
+  for (const unit of ['XP', '/ 5', 'x'.repeat(16)]) for (const part of ["Stat", "Progress"]) {
+    const tree = compiled(page(`<${part} label="Points" value={10} unit="${unit}" />`)).tree;
+    assert.equal(tree.kit, 3);
+    assert.deepEqual(childrenOf(tree.root)[0]!.p!.unit, { lit: unit });
+    onlyKnownShapes(tree);
+  }
+  for (const format of ["number", "percent"]) {
+    assert.equal(compiled(column(`format: "${format}", unit: "XP"`)).tree.kit, 3);
+    assert.equal(compiled(page(`<Stat label="Points" value={10} format="${format}" unit="XP" />`)).tree.kit, 3);
+  }
+  assert.equal(compiled(column('unit: "XP"')).tree.kit, 3);
+  assert.equal(compiled(column('progress: "goal", unit: "XP"')).tree.kit, 3);
+  for (const value of ['""', '" "', '"12345678901234567"', 'true', '1', 'null', '[]']) {
+    for (const part of ["Stat", "Progress"]) assert.equal(problem(page(`<${part} label="Points" value={10} unit={${value}} />`)).code, "unit_words");
+    assert.equal(problem(column(`unit: ${value}`)).code, "unit_words");
+  }
+  for (const part of ["Stat", "Progress"]) {
+    assert.equal(problem(page(`<${part} label="Points" value={10} unit />`)).code, "unit_words");
+    const dynamic = problem(page(`<${part} label="Points" value={10} unit={config.unit} />`));
+    assert.equal(dynamic.code, "prop_literal");
+    assert.match(dynamic.message, /unit="coins"/);
+    for (const format of ["duration", "date", "datetime", "relative", "user"]) {
+      const found = problem(page(`<${part} label="Points" value={10} format="${format}" unit="XP" />`));
+      assert.deepEqual([found.code, found.part, found.prop], ["unit_format", part, "unit"]);
+      assert.equal(problem(column(`format: "${format}", unit: "XP"`)).code, "unit_format");
+    }
+  }
+  for (const kind of ["avatar", "tag", "channel", "message"]) assert.equal(problem(column(`${kind}: "field", unit: "XP"`)).code, "column_unit");
+});
+
+test("unchecked output warns once per data item and names at most five fields", () => {
+  const source = page(`${["a", "b", "c", "d", "e", "f", "a"].map(field => `<Text>{bot.data("stats").${field}}</Text>`).join("")}
+    <List of={bot.data("stats").rows}>{(row) => <Text>{row.name}</Text>}</List>
+    <Table of={bot.data("people")} columns={[{ key: "name", label: "Name", avatar: "avatar" }]} />
+    <Chart of={bot.data("people")} kind="bar" x="name" y="points" />
+    <List of={bot.data("people")}>{(row) => <Text>{row.detail}</Text>}</List>`);
+  const plain = compiled(source);
+  const checked = compiled(source, { data: { stats: {}, people: {} } });
+  assert.deepEqual(checked.tree, plain.tree);
+  assert.equal(checked.warnings.length, 2);
+  const stats = checked.warnings[0]!;
+  assert.equal(stats.code, "unchecked_output");
+  for (const field of ["a", "b", "c", "d", "e"]) assert.ok(stats.message.includes(`"${field}"`));
+  assert.ok(!stats.message.includes('"f"'));
+  const people = checked.warnings[1]!;
+  for (const field of ["*.name", "*.avatar", "*.points", "*.detail"]) assert.ok(people.message.includes(`"${field}"`), people.message);
+  assert.equal(compiled(page('<Text>{bot.data("stats", { id: 1 }).a}</Text><Text>{bot.data("stats", { id: 2 }).b}</Text>'), {
+    data: { stats: { input: { type: "object", properties: { id: { type: "integer" } } } } },
+  }).warnings.length, 1);
+});
+
+
+test("fetches, Windows and Settings report independent problems", () => {
+  const source = page(`<Text>{bot.data("a", { extra: 1 }).name}</Text><Text>{bot.data("b", { extra: 1 }).name}</Text>
+    <List of={bot.data("rows")} opens="details">{(row) => <Text>{row.name}</Text>}</List>
+    <Window id="details" title="Details">{(row) => <Section><Text>{row.missing}</Text><Text>{row.other}</Text></Section>}</Window>
+    <Settings /><Settings /><Settings />`);
+  const found = problems(source, { data: { a: {}, b: {}, rows: { output: { type: "array", items: { type: "object", properties: { name: {} } } } } } });
+  assert.deepEqual(found.map(item => item.code), ["data_input", "data_input", "duplicate_settings", "duplicate_settings", "window_field", "window_field"]);
+});
+
+
+test("bad fetch args skip a part's children and keep the existing warnings", () => {
+  const result = compilePage("ui/index.tsx", page(`<List of={bot.data("rows", { extra: 1 })}>{(row) => <Unknown />}</List><Progress />`), { data: { rows: {} } });
+  assert.equal(result.ok, false);
+  if (result.ok) throw new Error("expected problems");
+  assert.deepEqual(result.problems.map(item => item.code), ["data_input", "required_prop"]);
+  assert.equal(result.warnings.filter(item => item.code === "unchecked_output").length, 1);
+  const root = problems('import { Section } from "@camel/ui"; export default <Section><Unknown /></Section>;');
+  assert.deepEqual(root.map(item => item.code), ["page_root"]);
 });
