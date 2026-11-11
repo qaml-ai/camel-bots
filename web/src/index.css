@@ -2536,7 +2536,7 @@
   .dash-tag.is-muted::before { background: color-mix(in srgb, var(--dc-faint) 55%, transparent); }
   .dash-tag.is-danger { background: var(--dc-tile); color: var(--dc-subtle); }
   .dash-tag.is-danger::before { background: var(--dc-red-text); }
-  .dash-table :is(td, th).dash-tag-col { width: 1%; max-width: none; white-space: nowrap; }
+  .dash-table :is(td, th).dash-tag-col { width: 1%; min-width: 152px; max-width: none; white-space: nowrap; }
   .dash-table td.dash-tag-col .dash-tag { max-width: none; }
 
   /* A heading with an icon: its grey line starts under its words, not under the icon. A titled group of parts stands
@@ -2565,6 +2565,11 @@
   }
   .dash-donut-share { min-width: 40px; font-size: 13px; line-height: 20px; font-weight: 400; }
   .dash-donut.is-wide .dash-donut-legend { max-width: 340px; }
+  /* Beside its legend the ring is a little smaller, so a name like "Dungeon masters" keeps its words in a half-width card. */
+  .dash-donut.is-wide { gap: 24px; }
+  .dash-donut.is-wide .dash-donut-ring { width: 152px; height: 152px; }
+  .dash-donut-ring svg { width: 100%; height: 100%; }
+  .dash-donut.is-wide .dash-donut-mid { inset: 20px; }
 
   /* Messages: inline code as Discord's (85% of the words, a brighter fill); a picture the preview can't have is a soft
      fill, smaller; at a phone's width the card around a message gives it more room. */

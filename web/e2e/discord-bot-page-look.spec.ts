@@ -95,12 +95,14 @@ test("a Tag on its own on a page is as wide as its words, not stretched to 160px
   }
 });
 
-test("a table's tag column gives its tag 120px: 152px with the cell's sides", async ({ page }) => {
+test("a table's tag column is as wide as its widest tag, 152px at least with the cell's sides, and no tag is cut", async ({ page }) => {
   await fixture(page, "columns");
   const head = page.locator("th.dash-tag-col");
   await expect(head).toHaveText("Status");
-  expect((await rect(head)).width).toBe(152);
-  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
+  const width = (await rect(head)).width;
+  expect(width).toBeGreaterThanOrEqual(152);
+  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(width);
+  for (const tag of await page.locator("td.dash-tag-col .dash-tag").all()) expect(await tag.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
 test("on a phone a table stays a table: it scrolls sideways at its own sizes, its first column pinned and marked", async ({ page }) => {
@@ -109,10 +111,10 @@ test("on a phone a table stays a table: it scrolls sideways at its own sizes, it
   const first = page.locator("tbody tr").first().locator("td").first();
   await expect(page.getByRole("columnheader", { name: "Status" })).toBeVisible();
   await expect(first).toBeVisible();
-  // Wider than its card, so it scrolls; nothing squeezed: the tag column keeps its 152px, the row its 48px.
+  // Wider than its card, so it scrolls; nothing squeezed: the tag column keeps its 152px or more, the row its 48px.
   const sizes = await wrap.evaluate(el => ({ scroll: el.scrollWidth, client: el.clientWidth }));
   expect(sizes.scroll).toBeGreaterThan(sizes.client);
-  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
+  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBeGreaterThanOrEqual(152);
   expect(Math.round((await rect(first)).height)).toBe(48);
   await expect(wrap).not.toHaveAttribute("data-scrolled");
   const before = await rect(first);
