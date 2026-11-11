@@ -21,6 +21,10 @@ const options = { skip, timeout: 120_000 };
 const DEE = PAGE_PEOPLE.staff.user.id, EVE = PAGE_PEOPLE.editor.user.id, FLO = PAGE_PEOPLE.otherServer.user.id;
 const NEEDS_MANAGE = /Only people with Manage Server in Guild A can use this\./;
 const NEEDS_BAN = /Only people with Ban Members in Guild A can use this\./;
+const DO_MANAGE = /You need Manage Server in this server to do that\./;
+const DO_BAN = /You need Ban Members in this server to do that\./;
+const DO_BOTH = /You need Manage Server and Ban Members in this server to do that\./;
+const CANT_CHECK = /The bot can't check your permissions in this server\./;
 const NOT_IN_SERVER = /Only people in Guild A can use this\./;
 /** The one read a data handler starts with: are the module's tables there. */
 const READY = "select module, count from core_migrations";
@@ -46,7 +50,7 @@ function turnedAway(run: Run, pattern: RegExp) {
 /** The module's gate refused the person, before the module's code: nothing was read from or written to the database. */
 function refused(run: Run, pattern: RegExp) {
   assert.equal(run.outcome.ok, false);
-  assert.equal(run.outcome.reason, "code", run.outcome.error);
+  assert.equal(run.outcome.reason, "refused", run.outcome.error);
   assert.match(run.outcome.error ?? "", pattern);
   assert.deepEqual(run.sql, []);
 }
@@ -130,7 +134,7 @@ test("a handler that needs Manage Server: its action runs for those who hold it 
       assert.deepEqual(read.calls, [], who);
       for (const [name, args] of [["pagedemo_add", { body: "no" }], ["pagedemo_remove", { id: 1 }]] as const) {
         const run = await rig.pageAs(who, "method", name, args, { rights: "owner" });
-        refused(run, NEEDS_MANAGE);
+        refused(run, who === "editor" ? CANT_CHECK : DO_MANAGE);
         assert.deepEqual(asked(run), [[IDS.guildA, id]], `${who} ${name}`);
       }
     }
@@ -153,6 +157,22 @@ const GATE_WORDS: Record<Gate, RegExp> = {
   open: NOT_IN_SERVER, manage: NEEDS_MANAGE, staff: NEEDS_BAN,
   bans: /Only people with Manage Server and Ban Members in Guild A can use this\./,
 };
+const METHOD_WORDS: Record<"server" | "preview", Record<Exclude<PagePerson, "otherServer">, Record<Gate, RegExp>>> = {
+  server: {
+    owner: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
+    editor: { open: NOT_IN_SERVER, manage: CANT_CHECK, bans: CANT_CHECK, staff: CANT_CHECK },
+    manager: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BAN, staff: DO_BAN },
+    staff: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_MANAGE, staff: DO_BAN },
+    member: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
+  },
+  preview: {
+    owner: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
+    editor: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
+    manager: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BAN, staff: DO_BAN },
+    staff: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
+    member: { open: NOT_IN_SERVER, manage: DO_MANAGE, bans: DO_BOTH, staff: DO_BAN },
+  },
+};
 /**
  * What becomes of a call, and what it asked of Discord: "runs" (the module's code ran), "refused" (the module's gate
  * said no, with the words for that handler, before any read of the database) or "camel" (camel-bots' own first door:
@@ -161,17 +181,21 @@ const GATE_WORDS: Record<Gate, RegExp> = {
 type Became = [what: string, discord: string[]];
 type GateTable = Record<Exclude<PagePerson, "otherServer">, Record<Gate, Became>>;
 const P = ["memberPermissions"], M = ["fetchMember"], NONE: string[] = [];
-function became(run: Run, name: Gate): Became {
+function became(run: Run, name: Gate, words = GATE_WORDS[name]): Became {
   const error = run.outcome.error ?? "";
   if (run.outcome.ok) return [JSON.stringify(run.outcome.result) === '{"ran":true}' ? "runs" : `answered ${JSON.stringify(run.outcome.result)}`, discord(run)];
   if (run.outcome.reason === "request") return [/server managers only/.test(error) && !run.sql.length ? "camel" : `camel: ${error}`, discord(run)];
-  return [GATE_WORDS[name].test(error) && !run.sql.length ? "refused" : `failed: ${error}`, discord(run)];
+  return [run.outcome.reason === "refused" && words.test(error) && !run.sql.length ? "refused" : `failed: ${error}`, discord(run)];
 }
 async function gateTable(rig: TemplateRig, op: "data" | "method", args: Record<string, unknown>, as: PageAs = {}): Promise<GateTable> {
   const table: Record<string, Record<string, Became>> = {};
+  const methodWords = METHOD_WORDS[as.preview ? "preview" : "server"];
   for (const who of ["owner", "editor", "manager", "staff", "member"] as const) {
     const row: Record<string, Became> = table[who] = {};
-    for (const name of Object.keys(GATE) as Gate[]) row[name] = became(await rig.pageAs(who, op, `gate_${name}`, args, as), name);
+    for (const name of Object.keys(GATE) as Gate[]) {
+      const words = op === "data" ? GATE_WORDS[name] : methodWords[who][name];
+      row[name] = became(await rig.pageAs(who, op, `gate_${name}`, args, as), name, words);
+    }
   }
   return table as GateTable;
 }
@@ -255,9 +279,9 @@ test("a handler names the permission its action takes: staff who can ban may fla
     assert.deepEqual(ok(staff), { flagged: 1 });
     assert.deepEqual(asked(staff), [[IDS.guildA, DEE]]);
     // Manage Server alone isn't Ban Members; neither is editing the bot.
-    refused(await rig.pageAs("manager", "method", "pagedemo_flag", { id: 1 }), NEEDS_BAN);
-    refused(await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }), NEEDS_BAN);
-    refused(await rig.pageAs("editor", "method", "pagedemo_flag", { id: 1 }), NEEDS_BAN);
+    refused(await rig.pageAs("manager", "method", "pagedemo_flag", { id: 1 }), DO_BAN);
+    refused(await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }), DO_BAN);
+    refused(await rig.pageAs("editor", "method", "pagedemo_flag", { id: 1 }), CANT_CHECK);
     assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_flag", { id: 1 })), { flagged: 1 });
     assert.deepEqual(rig.query("select body from pagedemo_notes"), [{ body: "one (flagged) (flagged)" }]);
   } finally { rig.close(); }
@@ -285,7 +309,7 @@ test("the server and the person are camel's, never an argument", options, async 
     // What a handler is given: camel's record of the call (no rights on it), and the arguments it declared.
     assert.deepEqual(ok(await rig.pageAs("member", "data", "pagedemo_seen", { note: "hi" })), {
       ready: true, guild: { id: IDS.guildA, name: "Guild A" }, user: { id: IDS.cy, name: "Cy" }, channel: null, preview: false,
-      keys: ["can", "channel", "guild", "preview", "user"], args: { note: "hi" },
+      keys: ["can", "channel", "guild", "preview", "refuse", "user"], args: { note: "hi" },
     });
     // A page that sends a server or a person is turned away by camel-bots: the handler declared no such argument.
     for (const args of [{ guild_id: IDS.guildB }, { user: IDS.ada }, { guild: IDS.guildB }, { note: "hi", user_id: IDS.ada }]) {
@@ -333,7 +357,7 @@ test("from a second server, the first server's ids reach nothing", options, asyn
     // request), so only camel's call can open server A to her, never what her page sends.
     rig.inServer.set(`${IDS.guildA}:${FLO}`, null);
     const reach = await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 1 }, { guild: IDS.guildA });
-    refused(reach, NEEDS_MANAGE);
+    refused(reach, CANT_CHECK);
     assert.deepEqual(asked(reach), [[IDS.guildA, FLO]]);
     const read = await rig.pageAs("otherServer", "data", "pagedemo_notes", {}, { guild: IDS.guildA });
     assert.deepEqual(ok(read), { rows: [{ id: 1, author: IDS.ada, body: "A's note" }] });
@@ -353,7 +377,7 @@ test("an action is checked on every call, once per call, and a failed read of Di
     // The role is taken away: the very next action is refused. Nothing was kept from the call before.
     rig.inServer.set(key, []);
     const after = await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" });
-    refused(after, NEEDS_MANAGE);
+    refused(after, DO_MANAGE);
     assert.deepEqual(asked(after), [[IDS.guildA, IDS.bo]]);
     // A read goes by what camel says of them, and Discord is not asked: while camel still calls them a manager (in
     // life it reads that from Discord in the same request, so it would not), they read.
@@ -363,12 +387,12 @@ test("an action is checked on every call, once per call, and a failed read of Di
     turnedAway(await rig.pageAs("manager", "data", "pagedemo_notes", {}, { rights: "member" }), /server managers only/);
     // They leave the server.
     rig.inServer.set(key, null);
-    refused(await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" }), NEEDS_MANAGE);
+    refused(await rig.pageAs("manager", "method", "pagedemo_add", { body: "no" }), CANT_CHECK);
     // The role is given back.
     rig.inServer.set(key, ["manageServer"]);
     assert.deepEqual(ok(await rig.pageAs("manager", "method", "pagedemo_add", { body: "two" })), { id: 2 });
     // Both of two permissions are needed.
-    refused(await rig.pageAs("manager", "method", "pagedemo_purge"), /Only people with Manage Server and Ban Members in Guild A can use this\./);
+    refused(await rig.pageAs("manager", "method", "pagedemo_purge"), DO_BAN);
 
     // Within one call Discord is asked once, however often the handler asks `who.can`.
     rig.inServer.set(key, ["manageServer", "ban"]);
@@ -453,12 +477,12 @@ test("a page never says nothing when there is something: tables that are behind 
     ];
     for (const run of waiting) {
       assert.equal(run.outcome.ok, false);
-      assert.equal(run.outcome.reason, "code", run.outcome.error);
+      assert.equal(run.outcome.reason, "refused", run.outcome.error);
       assert.match(run.outcome.error ?? "", /Getting this ready\. Try again in a moment\./);
       assert.deepEqual([run.sql, run.calls], [[READY], []]);
     }
     // Someone the gate stops is told so, not this: the gate comes first.
-    refused(await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }), NEEDS_BAN);
+    refused(await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }), DO_BAN);
 
     // The bot's next event brings the tables up (here a press on the page; a message or a command does the same),
     // and the read answers what is there.
@@ -514,7 +538,7 @@ test("in the builder's preview the dashboard works without Discord: it follows w
 
     // Viewing as a member: what needs a permission is refused, what anyone may do runs. Still no Discord.
     const member = await rig.pageAs("member", "method", "pagedemo_flag", { id: 1 }, preview);
-    refused(member, NEEDS_BAN);
+    refused(member, DO_BAN);
     assert.deepEqual(member.calls, []);
     const jot = await rig.pageAs("member", "method", "pagedemo_jot", { body: "three" }, preview);
     assert.deepEqual(ok(jot), { id: 3 });

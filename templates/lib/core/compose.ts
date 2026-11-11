@@ -586,23 +586,23 @@ function describedPage(entry: PageEntry): Pick<PageHandler, "access" | "input" |
 function dataRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageData<any>): PageHandler["run"] {
   return async (args, raw, pageCall) => {
     const scope = newScope(raw, all);
-    const who = callerOf(scope, pageCall);
-    await admit("data", entry, who, pageCall);
+    const caller = callerOf(scope, pageCall);
+    await admit("data", entry, caller, pageCall);
     const tables = await tablesOf(scope, all, module);
     if (tables === "none") return JSON.parse(JSON.stringify(entry.empty));
     if (tables === "behind") refuse(pageCall, "Getting this ready. Try again in a moment.");
-    return entry.run(args, who, scope.ctx, coreFor(scope, module));
+    return entry.run(args, caller.who, scope.ctx, coreFor(scope, module));
   };
 }
 
 function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePageMethod<any>): PageHandler["run"] {
   return async (args, raw, pageCall) => {
     const scope = newScope(raw, all);
-    const who = callerOf(scope, pageCall);
-    await admit("methods", entry, who, pageCall);
+    const caller = callerOf(scope, pageCall);
+    await admit("methods", entry, caller, pageCall);
     await applyMigrations(scope);
     if (scope.broken.has(module.id)) throw new Error(`[${module.id}] its tables couldn't be updated (a migration failed: see the logs)`);
-    return entry.run(args, who, scope.ctx, coreFor(scope, module));
+    return entry.run(args, caller.who, scope.ctx, coreFor(scope, module));
   };
 }
 
@@ -614,7 +614,7 @@ function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePa
  * ask (its people are stand-ins, and a copied server answers for the builder's own account), so `can` follows who the
  * builder is viewing as: camel sets `preview` itself, only on a preview run, whose actions are recorded and not sent.
  */
-function callerOf(scope: Scope, pageCall: PageCall): PageCaller {
+function callerOf(scope: Scope, pageCall: PageCall): { who: PageCaller; permissions(): Promise<readonly CommandPermission[] | null> } {
   const guild = pageCall.guild.id, user = pageCall.user.id;
   const real = SNOWFLAKE.test(guild) && SNOWFLAKE.test(user);
   let held: Promise<readonly CommandPermission[] | null> | undefined;
@@ -626,11 +626,12 @@ function callerOf(scope: Scope, pageCall: PageCall): PageCaller {
     read.catch(() => { if (held === read) held = undefined; });
     return read;
   };
-  return Object.freeze({
+  const who: PageCaller = Object.freeze({
     guild: Object.freeze({ id: guild, name: pageCall.guild.name }),
     user: Object.freeze({ id: user, name: pageCall.user.name }),
     channel: pageCall.channel,
     preview: pageCall.preview,
+    refuse: (words: string) => pageCall.refuse(words),
     async can(...wanted: CommandPermission[]) {
       if (pageCall.preview) return pageCall.rights !== "member" || wanted.length === 0;
       if (!real) return false;
@@ -639,14 +640,12 @@ function callerOf(scope: Scope, pageCall: PageCall): PageCaller {
       return list !== null && wanted.every(permission => list.includes(permission));
     },
   });
+  return { who, permissions };
 }
 
-/**
- * Every refusal a page handler makes of the person using the page (they may not, or it isn't ready), and nothing else:
- * a thrown error is the call's answer, and its words are what the person is told.
- */
-function refuse(_pageCall: PageCall, words: string): never {
-  throw new Error(words);
+/** Say no to the person using the page. Anything else thrown stays a fault. */
+function refuse(pageCall: PageCall, words: string): never {
+  return pageCall.refuse(words);
 }
 
 /**
@@ -665,11 +664,16 @@ function readSettled(rights: PageCall["rights"], needs: readonly CommandPermissi
  * person's own permissions in the server, fresh, whatever camel calls them. So is a read that `readSettled` doesn't
  * settle. Only the call's own `rights` are read here, never the page's arguments.
  */
-async function admit(op: PageOp, entry: PageEntry, who: PageCaller, pageCall: PageCall): Promise<void> {
+async function admit(op: PageOp, entry: PageEntry, caller: ReturnType<typeof callerOf>, pageCall: PageCall): Promise<void> {
+  const { who, permissions } = caller;
   if (op === "data" && readSettled(pageCall.rights, entry.needs)) return;
   if (await who.can(...entry.needs)) return;
-  const words = entry.needs.map(permission => PERMISSION_WORDS[permission] ?? permission);
-  refuse(pageCall, words.length ? `Only people with ${joinList(words)} in ${who.guild.name} can use this.` : `Only people in ${who.guild.name} can use this.`);
+  if (!entry.needs.length) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
+  const held = who.preview ? [] : await permissions();
+  if (held === null) refuse(pageCall, "The bot can't check your permissions in this server.");
+  const needs = op === "methods" ? entry.needs.filter(permission => !held.includes(permission)) : entry.needs;
+  const words = needs.map(permission => PERMISSION_WORDS[permission] ?? permission);
+  refuse(pageCall, op === "methods" ? `You need ${joinList(words)} in this server to do that.` : `Only people with ${joinList(words)} in ${who.guild.name} can use this.`);
 }
 
 /**

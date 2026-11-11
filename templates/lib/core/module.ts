@@ -203,6 +203,11 @@ export interface PageCaller {
    * a member can't), since the test server isn't on Discord.
    */
   can(...permissions: CommandPermission[]): Promise<boolean>;
+  /**
+   * Say no in plain words the person reads (at most 200 characters, cleaned on the server). Stops the handler and
+   * undoes its database writes. Never pass an error's message.
+   */
+  refuse(words: string): never;
 }
 
 interface ModulePageHandler<S extends Settings> {

@@ -113,6 +113,8 @@ ui: {
   for), `who.user` (the person using it), `who.channel` and `who.preview`. Keep every read and write to
   `who.guild.id`. An input can't take an argument named like the server or that person (`guild_id`, `user`, `actor`…):
   name someone acted on `member` or `target`.
+- `who.refuse(words)` stops the handler and undoes its database writes. Use plain words for the person (200 characters
+  at most), never an error's message.
 - **`needs` is checked before `run`.** A method (an action) is checked on every call against what the person holds
   in that server as Discord has it at that moment, the bot's owner too: owning or editing the bot is not a permission
   to act, and someone who isn't in the server can do nothing. A read (data) goes by what camel already knows of the
