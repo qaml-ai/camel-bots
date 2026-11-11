@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { prunePage, type PageNode, type PageTree } from "@shared/pages";
 import { KIT2_TREES } from "@/api/mock/pages-kit2-trees";
-import { rowKeys } from "./render";
+import { KIT, rowKeys } from "./render";
 import { bidiParts, html, lit, ready, treeOf } from "./test-host";
 import { windowLayout, windowsOf } from "./window";
 
@@ -294,7 +294,8 @@ describe("a Window (6.4)", () => {
 
 describe("the reload line (1.3)", () => {
   it("shows above a page that needs a newer kit than this tab's, and not on one it knows", () => {
-    expect(html({ tree: { ...tree([text("hi")]), kit: 3 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the page.");
+    expect(html({ tree: { ...tree([text("hi")]), kit: KIT + 1 } })).toContain("This page has parts this tab can&#x27;t show yet. Reload the page.");
+    expect(html({ tree: { ...tree([text("hi")]), kit: KIT } })).not.toContain("Reload the page");
     expect(html({ tree: { ...tree([text("hi")]), kit: 2 } })).not.toContain("Reload the page");
   });
 });

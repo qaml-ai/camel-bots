@@ -3,6 +3,7 @@ import type { PageFormat } from "@shared/pages";
 import { cn } from "@/lib/utils";
 import { toneOf, type TagTone } from "./cells";
 import { durationText, plain } from "./format";
+import { PageIcon } from "./icons";
 
 /**
  * `<Progress>` and a Table's `progress` column (kit 3, docs/design/pages.md): Discord's own progress bar, as Server
@@ -72,17 +73,16 @@ function Track({ math, label, labelId, text, tone, small }: { math: ProgressMath
  * A `<Progress>`. On the page by itself it is a card (`card`), anywhere else it lies in what holds it. Its parts:
  * the label and the count over the bar, the hint under it; with neither label nor count only the bar shows.
  */
-export function ProgressView({ value, max, label, hint, tone, format, unit, locale, t, card, row }: {
-  value: unknown; max: unknown; label?: string; hint?: string; tone: unknown; format?: PageFormat; unit?: string; locale: string; t: Translate; card?: boolean; row?: boolean;
+export function ProgressView({ value, max, label, hint, tone, format, unit, icon, locale, t, card, row }: {
+  value: unknown; max: unknown; label?: string; hint?: string; tone: unknown; format?: PageFormat; unit?: string; icon?: unknown; locale: string; t: Translate; card?: boolean; row?: boolean;
 }) {
   const labelId = useId();
   const math = progressOf(value, max);
   const count = progressCount(math, format, locale);
   const kind = toneOf(tone);
-  // TODO(kit 3 icons): the `icon` prop goes before the label here, at integration.
   const bar = <div className={cn("dash-progress", row && "is-row")}>
     <div className="dash-progress-head">
-      {label ? <span id={labelId} className="dash-progress-label">{label}</span> : <span />}
+      {label ? <span className="dash-progress-name"><PageIcon name={icon} /><span id={labelId} className="dash-progress-label">{label}</span></span> : <span />}
       <span className="dash-progress-count" aria-hidden="true">{count}{unit && format !== "percent" ? <span className="dash-progress-unit"> {unit}</span> : null}</span>
     </div>
     <Track math={math} label={label} labelId={label ? labelId : undefined} text={spoken(math, format, locale, unit, t)} tone={kind} />

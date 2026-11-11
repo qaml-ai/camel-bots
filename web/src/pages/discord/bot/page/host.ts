@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
-import type { PageError } from "@/api/pages";
+import type { PageError, PageMentions } from "@/api/pages";
 import type { ConfigChannel, ConfigRole, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
@@ -31,8 +31,11 @@ export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load"
 export type DataState =
   | { status: "loading" }
   | { status: "error"; error: PageError }
-  /** `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages). */
-  | { status: "ready"; value: unknown; stale?: boolean };
+  /**
+   * `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages).
+   * `mentions` (kit 3): the names the server sent for the ids in it, for a Message's mentions (mentions.tsx).
+   */
+  | { status: "ready"; value: unknown; stale?: boolean; mentions?: PageMentions };
 
 /** How a set of fetches is asked for, besides their compiled args. */
 export interface FetchOptions {
@@ -111,6 +114,11 @@ export interface PageHost {
    * asked has gone) is titled with it, so the bot's words never read as the app's own (spec 9.2).
    */
   botName: string;
+  /**
+   * The bot's picture, for a Message drawn as the bot sent it (kit 3): its Discord picture or uploaded one, else its
+   * emoji on its colour. Our own data, never the bot's. Without it the Message shows the name's first letter.
+   */
+  botFace?: { picture?: string | null; emoji?: string | null; color?: string | null };
   /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;
@@ -179,7 +187,7 @@ function valueIndexes(prop: PageProp | undefined, into: Set<number>) {
  */
 export function dataIndexes(node: PageNode): number[] {
   const into = new Set<number>();
-  for (const [name, prop] of Object.entries(node.p ?? {})) if (name !== "when") valueIndexes(prop, into);
+  for (const [name, prop] of Object.entries(node.p ?? {})) if (name !== "when" && name !== "unless") valueIndexes(prop, into);
   for (const child of node.c ?? []) {
     if (!isPageNode(child)) valueIndexes(child, into);
     else if (node.t === "Form" && child.t === "Field") for (const prop of Object.values(child.p ?? {})) valueIndexes(prop, into);

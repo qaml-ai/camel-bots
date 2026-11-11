@@ -2191,6 +2191,8 @@
   .dash-progress { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .dash-progress-card { display: flex; flex-direction: column; gap: 20px; padding: 16px; }
   .dash-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+  .dash-progress-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .dash-progress-name > .dash-icon { align-self: center; }
   .dash-progress-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
   .dash-progress-count { flex: none; color: var(--dc-subtle); font-size: 14px; line-height: 20px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .dash-progress-unit { color: var(--muted-foreground); font-weight: 400; }
@@ -2208,6 +2210,309 @@
   .dash-progress-cell { display: inline-flex; align-items: center; gap: 10px; min-width: 0; max-width: 100%; vertical-align: middle; }
   .dash-progress-track.is-small { flex: none; width: 96px; height: 6px; border-radius: 3px; }
   .dash-table td.dash-progress-col { white-space: nowrap; }
+  /* ---- Kit 3: charts, fold, icons, message (docs/design/pages.md, Kit 3). Surfaces inside a message are tints of
+     its words' colour over whatever is under them, so a message reads the same on a card, in a window, light or dark. */
+
+  /* Icons (icons.tsx): small and muted, beside the words they go with. */
+  .dash-icon { flex: none; width: 16px; height: 16px; color: var(--dc-subtle); }
+  :is(.dash-card-title, .dash-row-title, .dash-win-section-title).has-icon { display: flex; align-items: center; gap: 8px; }
+  .dash-card-title > .dash-title-icon { width: 18px; height: 18px; }
+  .dash-win-section-title > .dash-title-icon { width: 14px; height: 14px; }
+
+  /* A tile's icon before its label, and the words after its number ("2,500 coins"). The number is never cut: it gets
+     smaller to fit its tile (`--chars`, render.tsx), down to 20px, and past that wraps between words. */
+  .dash-stat { container-type: inline-size; }
+  .dash-stat-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .dash-stat-top > .dash-stat-label { flex: 1 1 auto; min-width: 0; }
+  .dash-stat-value {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: break-word;
+    font-size: clamp(20px, calc(100cqi / (var(--chars, 6) * 0.62)), 28px);
+    line-height: calc(1em + 8px);
+  }
+  .dash-stat-unit { margin-left: 0.22em; color: var(--muted-foreground); font-size: 0.58em; font-weight: 500; letter-spacing: 0; }
+
+  /* A list's rows start at its left edge, and a titled row that opens a window takes the row's width up to its chevron. */
+  .dash-item.is-opens:not(.dash-msg) { justify-content: flex-start; }
+  .dash-item.is-opens:not(.dash-msg) > .dash-row { flex: 1 1 auto; }
+
+  /* A List's rows as cards (`columns`, or a List alone in `<Section columns>`): one column in a narrow window and on a
+     phone, two from 560px of page, three from 760px when asked for three. A row's last Buttons sit at its foot, so the
+     cards of a row line up. */
+  .dash-list.dash-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow: visible; border-top: 0; }
+  @container dash (min-width: 560px) {
+    .dash-list:is(.dash-cards-2, .dash-cards-3) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container dash (min-width: 760px) {
+    .dash-list.dash-cards-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  .dash-listbox > .dash-list.dash-cards { padding: 16px; border-top: 1px solid var(--border); }
+  .dash-listbox > .dash-list.dash-cards:first-child { border-top: 0; }
+  .dash-list.dash-cards > .dash-item { justify-content: flex-start; min-height: 0; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  .dash-list.dash-cards > .dash-item + .dash-item { border-top: 1px solid var(--border); }
+  .dash-list.dash-cards > .dash-item:hover { background: var(--card); }
+  .dash-list.dash-cards > .dash-item.is-opens { align-items: stretch; }
+  .dash-list.dash-cards > .dash-item.is-opens:hover { background: color-mix(in srgb, var(--dc-text) 3%, var(--card)); }
+  .dash-list.dash-cards > .dash-item.has-end { display: flex; flex-direction: column; align-items: stretch; }
+  .dash-list.dash-cards > .dash-item > :is(.dash-row, .dash-row-body) { flex: 1 1 auto; }
+  .dash-list.dash-cards :is(.dash-row-end, .dash-row > .dash-btns:last-child) { flex-wrap: wrap; justify-content: flex-start; margin-top: auto; padding-top: 4px; }
+  .dash-list.dash-cards .dash-row-title { font-size: 16px; line-height: 20px; }
+  .dash-list.dash-cards > .dash-item > .dash-msg-go { align-self: center; }
+
+  /* Charts: about 240px tall at full size (chart.tsx, `chartHeight`), so the loading shape and the empty state are too.
+     One line gets a soft fill; a line of many points shows a point's dot only where it is pointed at. */
+  .dash-skel-chart { width: 100%; height: 168px; background: var(--muted); }
+  @container dash (min-width: 592px) {
+    .dash-skel-chart { height: 240px; }
+    .dash-empty.is-chart { min-height: 268px; }
+  }
+  .dash-chart-area { pointer-events: none; }
+  .dash-chart .is-dense .dash-chart-dot { fill-opacity: 0; }
+  .dash-chart .is-dense .dash-chart-dot:hover { fill-opacity: 1; }
+
+  /* The donut (donut.tsx): the ring with its total in the middle, the legend under it, or beside it with room. */
+  .dash-donut { display: flex; flex-direction: column; align-items: center; gap: 20px; min-width: 0; padding: 16px 16px 20px; }
+  .dash-donut.is-wide { flex-direction: row; justify-content: center; gap: 32px; padding: 16px 20px 20px; }
+  .dash-donut-ring { position: relative; flex: none; width: 168px; height: 168px; }
+  .dash-donut-ring svg { display: block; overflow: visible; }
+  .dash-donut-slice { transition: opacity 0.15s ease; }
+  .dash-donut.is-lit .dash-donut-slice:not(.is-on) { opacity: 0.35; }
+  .dash-donut-mid { position: absolute; inset: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; text-align: center; }
+  .dash-donut-total { max-width: 100%; overflow: hidden; color: var(--dc-strong); font-size: 24px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-donut-what { margin-top: 2px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  /* One grid, its rows' cells lined up by subgrid; the space between them is padding, so it is the same wherever a
+     subgrid's gap is or isn't taken from its parent. */
+  .dash-donut-legend { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; align-content: center; gap: 0; width: 100%; max-width: 360px; min-width: 0; }
+  .dash-donut.is-wide .dash-donut-legend { flex: 1 1 auto; max-width: 400px; }
+  .dash-donut-key { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; gap: 0; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 6px; }
+  .dash-donut-key > .dash-donut-name { padding-left: 10px; }
+  .dash-donut-key > .dash-donut-value { padding-left: 16px; }
+  .dash-donut-key > .dash-donut-share { padding-left: 10px; }
+  .dash-donut-key.is-on { background: color-mix(in srgb, var(--dc-text) 6%, transparent); }
+  .dash-donut-dot { width: 10px; height: 10px; border-radius: 3px; }
+  .dash-donut-name { min-width: 0; overflow: hidden; color: var(--dc-text); font-size: 14px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-donut-value { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+  .dash-donut-share { min-width: 36px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+  .dash-donut.is-loading .dash-donut-legend { display: flex; flex-direction: column; padding: 0 8px; }
+  .dash-skel-ring { width: 168px; height: 168px; border: 22px solid var(--dc-tile); border-radius: 50%; background: none; }
+
+  /* A fold (fold.tsx): Discord's expandable row. One button for its head; the chevron turns as it opens; it slides open
+     (no slide with reduced motion: the global rule). A box on the page and in a card; in a List's row (a FAQ) bare, the
+     list's lines between the questions. Folds that follow each other sit 8px apart, as Discord's do. */
+  .dash-fold { min-width: 0; }
+  .dash-fold.is-boxed { overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  :is(.dash-page, .dash-stack, .dash-tab-panel) > .dash-fold.is-boxed + .dash-fold.is-boxed { margin-top: -8px; }
+  .dash-fold-h { margin: 0; font: inherit; }
+  .dash-fold-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 12px 16px; color: inherit; text-align: start; cursor: pointer; }
+  .dash-fold.is-boxed > .dash-fold-h > .dash-fold-head:hover { background: color-mix(in srgb, var(--dc-text) 3%, transparent); }
+  .dash-fold-icon { width: 20px; height: 20px; }
+  .dash-fold-words { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+  .dash-fold-title { color: var(--dc-strong); font-size: 16px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-fold-note { color: var(--muted-foreground); font-size: 14px; line-height: 18px; overflow-wrap: anywhere; }
+  .dash-fold-chev { flex: none; width: 20px; height: 20px; color: var(--dc-subtle); transition: rotate 0.2s ease; }
+  .dash-fold.is-open .dash-fold-chev { rotate: 180deg; }
+  .dash-fold-body { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 0.2s ease, visibility 0s 0.2s; }
+  .dash-fold.is-open > .dash-fold-body { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows 0.2s ease, visibility 0s; }
+  .dash-fold-in { min-width: 0; min-height: 0; overflow: hidden; }
+  .dash-fold.is-still > .dash-fold-body > .dash-fold-in { overflow: visible; }
+  /* Inside the box: as a card's inside (tables and lists edge to edge), a line under the head. */
+  .dash-fold.is-boxed .dash-fold-in > :is(.dash-card-body, .dash-chart, .dash-form):first-child { padding-top: 16px; border-top: 1px solid var(--border); }
+  .dash-fold.is-boxed .dash-fold-in > :is(.dash-table-wrap, .dash-list, .dash-empty, .dash-chart, .dash-form, .dash-card-body) + :is(.dash-card-body, .dash-chart, .dash-form) { padding-top: 16px; border-top: 1px solid var(--border); }
+  .dash-fold.is-boxed .dash-fold-in > .dash-table-wrap:first-child { border-top: 1px solid var(--border); }
+  .dash-fold.is-boxed .dash-fold-in > .dash-table-wrap:first-child tbody tr:first-child > td { border-top: 0; }
+  /* A FAQ: each question a row of the list, its answer under it. */
+  .dash-item.has-fold { padding: 0; }
+  .dash-item.has-fold:hover { background: none; }
+  .dash-fold.is-bare > .dash-fold-h > .dash-fold-head { min-height: 52px; padding: 14px 16px; }
+  .dash-fold.is-bare > .dash-fold-h > .dash-fold-head:hover { background: rgb(255 255 255 / 3%); }
+  .dash-fold.is-bare .dash-fold-title { font-weight: 500; }
+  .dash-fold.is-bare .dash-fold-in > .dash-row { padding: 0 48px 16px 16px; color: var(--dc-text); }
+  .dash-fold.is-bare.has-icon .dash-fold-in > .dash-row { padding-left: 48px; }
+  .dash-fold.is-loading .dash-fold-head { cursor: default; }
+
+  /* A message (discord-message.tsx), drawn as Discord draws it: the 40px picture, the name, the APP tag and the time on
+     the first line, then the words (16/22), embeds, rows; or a layout. Inert: nothing in it reacts to a pointer. */
+  .dash-dcm {
+    --dcm-tint: var(--dc-text);
+    --dcm-soft: color-mix(in srgb, var(--dcm-tint) 5%, transparent);
+    --dcm-edge: color-mix(in srgb, var(--dcm-tint) 9%, transparent);
+    --dcm-line: color-mix(in srgb, var(--dcm-tint) 12%, transparent);
+    --dcm-grey: color-mix(in srgb, var(--dcm-tint) 17%, transparent);
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    column-gap: 16px;
+    min-width: 0;
+    color: var(--dc-text);
+    font-size: 16px;
+    line-height: 22px;
+    font-weight: 400;
+    text-align: start;
+  }
+  .dash-dcm-card { padding: 16px 16px 18px; }
+  .dash-dcm-pic { --size: 40px; margin-top: 2px; }
+  .dash-dcm.is-loading > .dash-dcm-pic { width: 40px; height: 40px; border-radius: 50%; }
+  .dash-dcm.is-loading > .dash-skel-lines { display: flex; flex-direction: column; }
+  .dash-dcm-main { container: dcm / inline-size; display: flex; flex-direction: column; min-width: 0; }
+  .dash-dcm-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 4px; min-width: 0; }
+  .dash-dcm-name { min-width: 0; color: var(--dc-strong); font-size: 16px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; }
+  .dash-dcm-app { align-self: center; display: inline-flex; flex: none; align-items: center; height: 15px; margin-top: 1px; padding: 0 4px; border-radius: 4px; background: var(--brand); color: #fff; font-size: 10px; line-height: 15px; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+  .dash-dcm-time { margin-left: 2px; color: var(--dc-muted); font-size: 12px; line-height: 22px; font-weight: 500; white-space: nowrap; }
+
+  /* Markdown (markdown-view.tsx). */
+  .dash-dcm-md { min-width: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+  .dash-dcm-md.is-small { font-size: 14px; line-height: 18px; }
+  .dash-dcm-b { font-weight: 700; }
+  .dash-dcm-md :is(strong, em, u, s) { color: inherit; }
+  .dash-dcm-h { margin: 16px 0 8px; color: var(--dc-strong); font-weight: 700; overflow-wrap: anywhere; }
+  .dash-dcm-h:first-child { margin-top: 4px; }
+  .dash-dcm-h:last-child { margin-bottom: 0; }
+  .dash-dcm-h1 { font-size: 24px; line-height: 33px; }
+  .dash-dcm-h2 { font-size: 20px; line-height: 27px; }
+  .dash-dcm-h3 { font-size: 16px; line-height: 22px; }
+  .dash-dcm-sub { display: block; color: var(--dc-muted); font-size: 13px; line-height: 18px; }
+  .dash-dcm-quote { display: flex; max-width: 90%; }
+  .dash-dcm-quote-bar { flex: none; width: 4px; border-radius: 4px; background: color-mix(in srgb, var(--dcm-tint) 30%, transparent); }
+  .dash-dcm-quote > blockquote { min-width: 0; margin: 0; padding: 0 8px 0 12px; }
+  .dash-dcm-pre { max-width: 90%; margin: 6px 0 2px; padding: 7px; border: 1px solid var(--dcm-edge); border-radius: 4px; background: var(--dcm-soft); color: var(--dc-text); font-family: var(--font-mono); font-size: 14px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .dash-dcm-pre:first-child { margin-top: 2px; }
+  .dash-dcm-code { margin: -0.2em 0; padding: 0 0.2em; border-radius: 4px; background: color-mix(in srgb, var(--dcm-tint) 9%, transparent); font-family: var(--font-mono); font-size: 0.85em; line-height: 1.125rem; white-space: pre-wrap; }
+  .dash-dcm-list { margin: 4px 0 0 16px; padding: 0; list-style: disc outside; white-space: normal; }
+  ol.dash-dcm-list { margin-left: calc(0.4em + 0.6em * var(--digits, 1)); list-style: decimal outside; }
+  .dash-dcm-list .dash-dcm-list { margin-top: 0; }
+  ul.dash-dcm-list ul.dash-dcm-list { list-style-type: circle; }
+  ul.dash-dcm-list ul.dash-dcm-list ul.dash-dcm-list { list-style-type: square; }
+  .dash-dcm-list > li { white-space: pre-wrap; }
+  .dash-dcm-list > li::marker { color: var(--dc-text); }
+  .dash-dcm-link { color: var(--dc-link); }
+  .dash-dcm-uemoji { font-size: 1.375em; line-height: 0; vertical-align: -0.17em; }
+  .dash-dcm-emoji { display: inline-block; width: 1.375em; height: 1.375em; object-fit: contain; vertical-align: bottom; }
+  .dash-dcm-md.is-jumbo { line-height: 48px; }
+  .dash-dcm-md.is-jumbo .dash-dcm-uemoji { font-size: 48px; vertical-align: bottom; line-height: 48px; }
+  .dash-dcm-md.is-jumbo .dash-dcm-emoji { width: 48px; height: 48px; }
+  .dash-dcm-mention { padding: 0 2px; border-radius: 3px; background: var(--dc-mention); color: var(--dc-mention-text); font-weight: 500; white-space: nowrap; unicode-bidi: plaintext; }
+  .dash-dcm-mention.is-role { background: color-mix(in srgb, var(--role) 10%, transparent); color: var(--role); }
+  .dash-dcm-mention-icon { display: inline-block; width: 1em; height: 1em; margin: 0 1px 0 0; vertical-align: -0.15em; }
+  .dash-dcm-spoiler { border-radius: 4px; background: var(--dcm-grey); box-decoration-break: clone; cursor: pointer; }
+  .dash-dcm-spoiler:hover { background: color-mix(in srgb, var(--dcm-tint) 24%, transparent); }
+  .dash-dcm-spoiler-in { visibility: hidden; }
+  .dash-dcm-spoiler.is-shown { background: color-mix(in srgb, var(--dcm-tint) 10%, transparent); cursor: auto; }
+  .dash-dcm-stamp-chip { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--dcm-tint) 8%, transparent); }
+
+  /* Embeds and rows under the words: 4px apart, as Discord's. */
+  .dash-dcm-extras { display: grid; justify-items: start; row-gap: 4px; min-width: 0; padding: 2px 0; }
+  .dash-dcm-content + .dash-dcm-extras { padding-top: 4px; }
+  .dash-dcm-embed { --bar: var(--dcm-grey); display: grid; box-sizing: border-box; max-width: min(520px, 100%); min-width: 0; border: 1px solid var(--dcm-edge); border-left: 4px solid var(--bar); border-radius: 4px; background: var(--dcm-soft); }
+  .dash-dcm-embed-grid { display: grid; grid-template-columns: minmax(0, auto); min-width: 0; padding: 0 16px 16px 12px; }
+  .dash-dcm-embed.has-thumb .dash-dcm-embed-grid { grid-template-columns: minmax(0, auto) auto; }
+  .dash-dcm-embed-grid > * { grid-column: 1; min-width: 0; margin-top: 8px; }
+  .dash-dcm-embed-grid > :first-child { margin-top: 12px; }
+  .dash-dcm-embed-author { display: flex; align-items: center; color: var(--dc-strong); font-size: 14px; line-height: 18px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dcm-embed-author-icon { flex: none; width: 24px; height: 24px; margin-right: 8px; border-radius: 50%; object-fit: cover; }
+  .dash-dcm-embed-title { color: var(--dc-strong); font-size: 16px; line-height: 22px; font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dcm-embed-title.is-link { color: var(--dc-link); }
+  .dash-dcm-embed-fields { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; }
+  .dash-dcm-field { min-width: 0; font-size: 14px; line-height: 18px; }
+  .dash-dcm-field.is-12 { grid-column: span 12; }
+  .dash-dcm-field.is-6 { grid-column: span 6; }
+  .dash-dcm-field.is-4 { grid-column: span 4; }
+  .dash-dcm-field-name { margin-bottom: 2px; color: var(--dc-strong); font-weight: 600; overflow-wrap: anywhere; }
+  .dash-dcm-embed-grid > .dash-dcm-embed-thumb { grid-column: 2; grid-row: 1 / 8; justify-self: end; width: 80px; height: 80px; margin: 12px 0 0 16px; border-radius: 4px; }
+  .dash-dcm-embed-grid > .dash-dcm-embed-image { grid-column: 1 / -1; width: 400px; max-width: 100%; margin-top: 16px; border-radius: 4px; }
+  .dash-dcm-embed-image.is-ph { aspect-ratio: 16 / 9; }
+  .dash-dcm-embed-footer { grid-column: 1 / -1; display: flex; align-items: center; color: var(--dc-subtle); font-size: 12px; line-height: 16px; font-weight: 500; }
+  .dash-dcm-embed-footer-icon { flex: none; width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; object-fit: cover; }
+  .dash-dcm-embed-dot { margin: 0 4px; }
+
+  /* Pictures: real ones fit their box; one a page can't show is a grey box with a picture mark. */
+  .dash-dcm-media { position: relative; display: block; overflow: hidden; min-width: 0; }
+  .dash-dcm-media > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .dash-dcm-embed-image > img { height: auto; max-height: 300px; object-fit: contain; }
+  .dash-dcm-ph { display: grid; place-items: center; width: 100%; height: 100%; background: var(--dcm-soft); color: var(--dc-faint); }
+  .dash-dcm-ph > svg { width: 24px; height: 24px; }
+  .dash-dcm-media.is-ph { background: var(--dcm-soft); box-shadow: inset 0 0 0 1px var(--dcm-edge); }
+
+  /* A spoiler picture or box: blurred under the "Spoiler" chip until pressed. */
+  .dash-dcm-cover { position: relative; overflow: hidden; container: dcm-cover / inline-size; cursor: pointer; }
+  @container dcm-cover (max-width: 120px) {
+    .dash-dcm-cover > .dash-dcm-cover-chip { padding: 3px 7px; font-size: 11px; line-height: 14px; letter-spacing: 0.02em; }
+  }
+  .dash-dcm-cover-in { width: 100%; height: 100%; filter: blur(16px); }
+  .dash-dcm-cover-in > .dash-dcm-media { width: 100%; height: 100%; margin: 0; }
+  .dash-dcm-cover-chip { position: absolute; top: 50%; left: 50%; translate: -50% -50%; padding: 6px 12px; border-radius: 20px; background: rgb(0 0 0 / 60%); color: #fff; font-size: 14px; line-height: 18px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
+  .dash-dcm-cover:hover .dash-dcm-cover-chip { background: rgb(0 0 0 / 90%); }
+  .dash-dcm-box-cover { border-radius: 8px; }
+
+  /* Buttons and selects, inert, in Discord's colours: blurple, grey, green, red; a link with its "opens outside" mark. */
+  .dash-dcm-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  .dash-dcm-extras > .dash-dcm-row { justify-self: stretch; margin-top: 4px; }
+  .dash-dcm-extras > .dash-dcm-row:first-child { margin-top: 0; }
+  .dash-dcm-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; max-width: 100%; height: 32px; min-width: 60px; padding: 2px 16px; border-radius: 8px; color: #fff; font-size: 14px; line-height: 16px; font-weight: 500; white-space: nowrap; user-select: none; }
+  .dash-dcm-btn.is-primary { background: #5865f2; }
+  .dash-dcm-btn:is(.is-secondary, .is-link) { background: var(--dcm-grey); color: var(--dc-strong); }
+  .dash-dcm-btn.is-success { background: #248046; }
+  .dash-dcm-btn.is-danger { background: #da373c; }
+  .dash-dcm-btn.is-off { opacity: 0.5; }
+  .dash-dcm-btn-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .dash-dcm-btn-emoji { flex: none; }
+  .dash-dcm-btn-emoji.is-text { font-size: 18px; line-height: 18px; }
+  img.dash-dcm-btn-emoji { width: 18px; height: 18px; object-fit: contain; }
+  .dash-dcm-btn-away { flex: none; width: 16px; height: 16px; margin-left: 2px; }
+  .dash-dcm-select { display: flex; flex: 1 1 100%; align-items: center; justify-content: space-between; gap: 8px; max-width: 400px; min-height: 40px; padding: 0 8px 0 12px; border: 1px solid var(--dcm-line); border-radius: 8px; background: var(--dcm-soft); color: var(--dc-muted); font-size: 14px; line-height: 18px; font-weight: 500; user-select: none; }
+  .dash-dcm-select.is-off { opacity: 0.5; }
+  .dash-dcm-select-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-dcm-select-chev { flex: none; width: 20px; height: 20px; color: var(--dc-subtle); }
+
+  /* A layout (Components V2): its parts 8px apart; a container is a box with its accent bar at the left. */
+  .dash-dcm-layout { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 2px 0; }
+  .dash-dcm-layout > * { max-width: 100%; }
+  .dash-dcm-layout > :is(.dash-dcm-md, .dash-dcm-section, .dash-dcm-sep) { align-self: stretch; }
+  .dash-dcm-box { --bar: transparent; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 100%; max-width: 560px; min-width: 0; padding: 16px; border: 1px solid var(--dcm-edge); border-radius: 8px; background: var(--dcm-soft); }
+  .dash-dcm-box.has-accent { border-left: 4px solid var(--bar); padding-left: 14px; }
+  .dash-dcm-box-cover { width: 100%; max-width: 560px; }
+  .dash-dcm-box-cover > .dash-dcm-cover-in { filter: blur(12px); }
+  .dash-dcm-sep { flex: none; align-self: stretch; height: 1px; background: var(--dcm-line); }
+  .dash-dcm-sep.is-large { margin: 8px 0; }
+  .dash-dcm-sep.is-space { height: 0; background: none; }
+  .dash-dcm-sep.is-space.is-large { height: 16px; margin: 0; }
+  .dash-dcm-section { display: flex; align-items: flex-start; gap: 16px; min-width: 0; }
+  .dash-dcm-section.has-button { align-items: center; }
+  .dash-dcm-section-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 8px; min-width: 0; }
+  .dash-dcm-section-thumb { flex: none; width: 84px; height: 84px; border-radius: 8px; }
+  .dash-dcm-section-act { flex: none; }
+  .dash-dcm-gallery { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 520px; overflow: hidden; border-radius: 8px; }
+  .dash-dcm-gallery-row { display: grid; gap: 4px; }
+  .dash-dcm-gallery-row.is-1 { grid-template-columns: minmax(0, 1fr); }
+  .dash-dcm-gallery-row.is-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-dcm-gallery-row.is-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dash-dcm-gallery-row.is-1 > .dash-dcm-tile { aspect-ratio: 16 / 9; }
+  .dash-dcm-gallery-row:is(.is-2, .is-3) > .dash-dcm-tile { aspect-ratio: 1; }
+  .dash-dcm-gallery.is-three { display: grid; grid-template-columns: 2fr 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); aspect-ratio: 2; }
+  .dash-dcm-gallery.is-three > :first-child { grid-row: 1 / 3; }
+  .dash-dcm-tile { min-width: 0; min-height: 0; border-radius: 0; }
+  .dash-dcm-file { display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; max-width: 432px; min-width: 0; padding: 14px 16px; border: 1px solid var(--dcm-edge); border-radius: 8px; background: var(--dcm-soft); }
+  .dash-dcm-file-icon { flex: none; width: 28px; height: 36px; color: var(--dc-subtle); stroke-width: 1.5; }
+  .dash-dcm-file-name { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--dc-link); font-size: 16px; line-height: 22px; text-overflow: ellipsis; white-space: nowrap; }
+  .dash-dcm-file-get { flex: none; width: 20px; height: 20px; color: var(--dc-subtle); }
+  .dash-dcm-file-cover { width: 100%; max-width: 432px; border-radius: 8px; }
+
+  /* Narrow (a phone, the chat's window): Discord's mobile gutter, and no part squeezed. An embed's thumbnail gets
+     smaller and its inline fields go two to a row, or one to a row beside a thumbnail, never cut mid-word. */
+  @container dash (max-width: 479.98px) {
+    .dash-dcm { column-gap: 12px; }
+    .dash-dcm-card { padding: 12px 12px 14px; }
+  }
+  @container dcm (max-width: 380px) {
+    .dash-dcm-embed-grid { padding-right: 12px; }
+    .dash-dcm-embed-grid > .dash-dcm-embed-thumb { width: 64px; height: 64px; margin-left: 12px; }
+    .dash-dcm-field:is(.is-4, .is-6) { grid-column: span 6; }
+    .dash-dcm-embed.has-thumb .dash-dcm-field { grid-column: span 12; }
+    .dash-dcm-section-thumb { width: 64px; height: 64px; }
+  }
+  @container dcm (max-width: 260px) {
+    .dash-dcm-fields > .dash-dcm-field { grid-column: span 12; }
+  }
 }
 /* ==== end bot dashboards ==== */
 

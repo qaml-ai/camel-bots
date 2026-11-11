@@ -81,9 +81,27 @@ export interface PageDataRequest extends PageScope {
   version: number;
   fetches: Array<{ name: string; args: Record<string, unknown> }>;
 }
-export type PageDataResult = { ok: true; value: unknown } | { ok: false; error: PageError };
+
+/**
+ * Kit 3 (spec 6): the names a Message's mentions show, which the server looks up for the ids in what a fetch answered
+ * (`<@id>`, `<@&id>`, `<#id>`), never taken from the bot's data. A channel is `null` when this viewer can't see it
+ * (Discord's "No Access"). An id with no entry is one the server couldn't name (Discord's "@unknown-user").
+ */
+export interface PageMentions {
+  users?: Record<string, string>;
+  roles?: Record<string, { name: string; color: number }>;
+  channels?: Record<string, string | null>;
+}
+/** A malformed part is dropped, never the answer: names are extra, the data is what counts. */
+export const pageMentionsSchema = z.object({
+  users: z.record(z.string(), z.string()).optional().catch(undefined),
+  roles: z.record(z.string(), z.object({ name: z.string(), color: z.number() })).optional().catch(undefined),
+  channels: z.record(z.string(), z.string().nullable()).optional().catch(undefined),
+});
+
+export type PageDataResult = { ok: true; value: unknown; mentions?: PageMentions } | { ok: false; error: PageError };
 export const pageDataResultSchema = z.union([
-  z.object({ ok: z.literal(true), value: z.unknown() }),
+  z.object({ ok: z.literal(true), value: z.unknown(), mentions: pageMentionsSchema.optional().catch(undefined) }),
   z.object({ ok: z.literal(false), error: pageErrorSchema }),
 ]);
 

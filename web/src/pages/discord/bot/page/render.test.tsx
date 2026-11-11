@@ -124,15 +124,16 @@ describe("Section and Stat", () => {
     // A section that asks for two across and has more than two tiles gets two across.
     expect(html({ tree: treeOf([node("Section", { columns: lit(2) }, [stat("a"), stat("b"), stat("c")])]) })).toContain('class="dash-stats"');
   });
-  it("gives each line of a tile the app's own tip for when it is cut, never the browser's", () => {
+  it("gives a tile's label and small line the app's own tip for when they are cut, never the browser's", () => {
     const out = one(node("Stat", { label: lit("Median time to close"), value: data(0, "n"), format: lit("number"), hint: lit("over the last seven days") }), { 0: ready({ n: 1234 }) });
     expect(out).not.toContain("title=");
-    for (const [line, text] of [["label", "Median time to close"], ["value", "1,234"], ["hint", "over the last seven days"]]) {
+    for (const [line, text] of [["label", "Median time to close"], ["hint", "over the last seven days"]]) {
       expect(out).toMatch(new RegExp(`<div (?=[^>]*data-slot="tooltip-trigger")[^>]*class="dash-stat-${line}"[^>]*>${text}</div>`));
     }
-    // A tile with no hint has two lines, so two tips.
+    // The number is never cut (it gets smaller to fit, then wraps), so it has no tip. A tile with no hint has one.
+    expect(out).toMatch(/<div class="dash-stat-value" style="--chars:5">1,234<\/div>/);
     const two = one(node("Stat", { label: lit("Open"), value: lit(3) }));
-    expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(2);
+    expect(two.match(/data-slot="tooltip-trigger"/g)).toHaveLength(1);
   });
   it("draws a titled section as one card, with a table or list flush inside it", () => {
     const out = html({ tree: treeOf([node("Section", { title: lit("Recent"), description: lit("Newest first") }, [
