@@ -15,17 +15,22 @@ people's servers. A successful storage migration can restore their custom pages.
 
 | Bot | Other people's servers reported | Note |
 | --- | ---: | --- |
-| `b6520e830dac47996` | 36 | Largest impact; inspect the mixed database before proposing a move. |
+| `b6520e830dac47996` | 37 | Largest impact; inspect the mixed database before proposing a move. |
 | `b3d4634a393743d79` | 6 | Inspect table ownership and code. |
 | `b313eaf2c54445bc9` | 3 | Inspect table ownership and code. |
 | `b89749a124bffa07e` | 2 | Reported to already filter to its own server; verify. |
 | `bba8fdc5b270bc8b1` | 2 | Reported to already filter to its own server; verify. |
 | `b32185b75a5b10984` | 1 | Inspect table ownership and code. |
 | `b002bfa5a2f8a59fb` | 1 | Inspect table ownership and code. |
+| `b0cfd0885e1c30eb1` | 1 | Static member page; added by the dashboards lead's recount. |
 
-These counts describe 51 affected servers, not proof that all seven bots can be moved safely.
+The dashboards lead's reconciled snapshot reports eight bots in 53 affected servers. This includes
+servers owned by someone else and 28 with a missing or null owner row. The largest bot grew from
+36 to 37 servers between the two counts. Recount before a dry run and verify ownership; these
+figures do not prove that all eight bots can be moved safely. Bots `b0e3f64cb0c410192` and
+`b4245445d1c751552` have owner-only pages and are excluded from this candidate list.
 Choose the simplest verified candidate for the first canary, then consider impact when ordering
-later batches. Moving the 36-server bot first without understanding its tables would be premature.
+later batches. Moving the 37-server bot first without understanding its tables would be premature.
 
 ## Per-bot review and dry run
 
