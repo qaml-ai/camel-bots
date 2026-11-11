@@ -67,7 +67,8 @@ test("a bot with no pages still gets its generated Settings page, alone", () => 
 const asks = (type: string, multiple = false, method = "save", container: "Form" | "Button" = "Form") =>
   `<${container} action={bot.method("${method}")}${container === "Button" ? ' label="Save" confirm="Save settings?"' : ""}><Field name="target" label="Target" type="${type}"${multiple ? " multiple" : ""} /></${container}>`;
 const askingPage = (body: string) => `import { Page, Section, List, Window, Text, Form, Button, Field, bot } from "@camel/ui"; export default <Page title="Settings">${body}</Page>;`;
-const manifest = { ui: { methods: { save: { access: "guildAdmin" as const }, other: { access: "guildAdmin" as const } }, data: { rows: {} } } };
+const handler = { access: "guildAdmin" as const, input: { type: "object" as const, properties: {}, additionalProperties: false as const } };
+const manifest = { ui: { methods: { save: handler, other: handler }, data: { rows: handler } } };
 
 test("one method field has one type and multiple across pages, Forms, Button windows and row templates", () => {
   const wrappers = [
