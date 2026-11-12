@@ -990,8 +990,7 @@ test("security 11: text-only methods and live data fetches load their builds onc
   for (const route of ["call", "data"] as const) {
     const h = fieldInvocationHarness("text");
     await h[route]("Hello");
-    const rights = route === "call" ? 1 : 2;
-    assert.deepEqual(h.state, { version: 1, builds: 1, versions: 1, pointers: 1 + rights, rights, lookups: 0, runs: 1 }, route);
+    assert.deepEqual(h.state, { version: 1, builds: 1, versions: 1, pointers: 3, rights: 2, lookups: 0, runs: 1 }, route);
   }
 });
 
@@ -1001,17 +1000,17 @@ test("security 11: a waiting live call rechecks the release pointer without load
   try {
     await tick();
     assert.equal(h.state.lookups, 1);
-    assert.equal(h.state.pointers, 2);
+    assert.equal(h.state.pointers, 3);
     assert.equal(h.state.runs, 0);
   } finally { h.release(); }
   assert.deepEqual(await pending, { ok: true, result: { value: U } });
-  assert.equal(h.state.pointers, 3, "the post-wait permissions read includes the fresh release pointer");
+  assert.equal(h.state.pointers, 4, "the post-wait permissions read includes the fresh release pointer");
   assert.equal(h.state.versions, 1);
   assert.equal(h.state.builds, 1);
   // A previously checked member has no pending lookup: neither an extra rights read nor a reload is needed.
   await h.call(U, "security-11-known-member");
   assert.equal(h.state.lookups, 1);
-  assert.equal(h.state.rights, 3);
+  assert.equal(h.state.rights, 5);
   assert.equal(h.state.versions, 2);
 });
 
@@ -1036,7 +1035,7 @@ test("security 11: known picker targets do not recheck; shared pending picker re
     const value = [{ id: G, name: "General", kind: "text", color: 0 }];
     (h.bots as any).configLabels.set(key, { at: Date.now(), value });
     await h.call(G);
-    assert.equal(h.state.rights, 1, `${type}: a cached target needs no post-check read`);
+    assert.equal(h.state.rights, 2, `${type}: a cached target needs no post-check read`);
     assert.equal(h.state.builds, 1);
     (h.bots as any).configLabels.clear();
     h.refs.length = 0;
@@ -1060,7 +1059,7 @@ test("security 11: known picker targets do not recheck; shared pending picker re
     await Promise.all(pending);
     assert.equal(reads, 1);
     assert.equal(h.state.runs, 3);
-    assert.equal(h.state.rights, 6, `${type}: both waiting routes recheck rights`);
+    assert.equal(h.state.rights, 8, `${type}: both waiting routes recheck rights`);
     assert.equal(h.state.builds, 3);
   }
 });
@@ -1219,7 +1218,8 @@ test("security 13: a live method waiting for fresh Discord rights holds no build
   } finally { release(); }
   assert.deepEqual(await pending, { ok: true, result: { value: "Hello" } });
   assert.equal(h.state.builds, 2);
-  assert.equal(h.state.rights, 2, "the warmup and method each read rights once");
+  assert.equal(h.state.rights, 3, "the warmup reads rights once, the method before and after its load");
+  assert.equal(reads, 2, "the check after the load reuses the fresh answer: Discord is not asked with the build held");
 });
 
 test("security 13: live methods refuse failed rights before loading or comparing versions", async () => {
