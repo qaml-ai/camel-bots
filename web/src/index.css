@@ -348,7 +348,12 @@
     width: 100%;
     height: 100%;
     min-height: 0;
+    /* It clips and never scrolls; only `.dash-main` does. A page's screen-reader lines (`sr-only`, absolute) take this
+       box as theirs and sit at the page's foot, so with `hidden` (a box a script can scroll) the frame held the page's
+       whole height: a scroll to a list's start (paging it near the page's end, on a phone) moved the frame, top bar
+       and all, and left a black band under it that the person couldn't scroll back. `hidden` first for old browsers. */
     overflow: hidden;
+    overflow: clip;
     background: var(--dash-bg, var(--background));
     color: var(--foreground);
     font-size: 14px;
@@ -2922,11 +2927,15 @@
   :is(.dash-table tr.is-held, .dash-table.dash-drag-copy tr) > td.dash-pin-right { background: var(--popover); }
 
   /* Kit 4, probe re-run R1: a table too wide for its box first uses its width (render.tsx, `fitMarkdownColumns`):
-     tight, with 480px of room or more, its plain words wrap down to their longest word and a label column is only as
-     wide as its widest label. Only past that does it scroll. A phone keeps every column whole and scrolls. */
-  .dash-table-wrap[data-tight] td.dash-text-col .dash-cell-text:where([data-room~="480"] *) { width: auto; overflow-wrap: anywhere; }
+     tight, with 480px of room or more. A column that doesn't wrap (a person, a label, a mention, a time, a number, the
+     row's buttons) is as wide as what it holds; a label column only as wide as its widest label. What is left goes to
+     the columns of words, by how much each holds (no 240px cap: the table's own sharing, min-content to max-content),
+     none narrower than its longest word (a link breaks only where words do, as after a hyphen). Cells sit 20px apart,
+     not 24. Only past that does it scroll. A phone keeps every column whole and scrolls. */
+  .dash-table-wrap[data-tight] td.dash-text-col .dash-cell-text:where([data-room~="480"] *) { width: auto; max-width: none; }
   .dash-table-wrap[data-tight] :is(td, th).dash-tag-col:where([data-room~="480"] *) { min-width: 0; }
   .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:last-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-right: 8px; }
+  .dash-table-wrap[data-tight] > .dash-table :is(td, th):not(:first-child):where([data-room~="480"] *):where(:not(.dash-window-body *)) { padding-left: 12px; }
 
   /* Kit 4, probe re-run (welcome): an embed with a thumbnail and a big picture, as Discord lays it out. Its words on
      the left, the thumbnail at the top right in a column of its own fixed width, and the picture under both, at most

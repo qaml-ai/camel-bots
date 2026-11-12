@@ -204,6 +204,9 @@ for (const width of [1920, 1440, 1100, 390]) {
     await part(roles, `k4p-29-roles-moved-${width}`);
     await page.setViewportSize({ width, height });
     await shot(page, `k4p-05-roles-refused-${width}`);
+    // Its toast gone (the pointer away, so it doesn't wait), so the Reports pictures show only their own.
+    await page.mouse.move(1, 1);
+    await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 });
 
     // The Reports tab: markdown in cells on one line, and a table too wide for its card says so.
     await page.getByRole("tab", { name: /Reports/ }).click();
@@ -217,6 +220,32 @@ for (const width of [1920, 1440, 1100, 390]) {
     await expect(log.locator("tbody tr").first()).toBeVisible();
     const logFits = await log.locator(".dash-table-wrap").evaluate(wrap => wrap.scrollWidth <= wrap.clientWidth + 1);
     if (width >= 1440) expect(logFits).toBe(true);
+    // Tight (probe re-run R2): a column that doesn't wrap is as wide as what it holds, and the rest goes to the words,
+    // none of them broken inside a word.
+    if (width >= 1440) {
+      const columns = await log.locator(".dash-table-wrap").evaluate(wrap => {
+        const ths = [...wrap.querySelectorAll<HTMLElement>(":scope > table > thead th")];
+        const rows = [...wrap.querySelectorAll<HTMLTableRowElement>(":scope > table > tbody > tr")];
+        const slack = ths.flatMap((th, at) => {
+          if (th.matches(".dash-text-col, .dash-md-col")) return [];
+          const cells = rows.map(row => row.cells[at]).filter((cell): cell is HTMLTableCellElement => !!cell);
+          const style = getComputedStyle(cells[0] ?? th);
+          const held = Math.max(...cells.map(cell => cell.firstElementChild?.getBoundingClientRect().width ?? 0));
+          return [Math.round(th.getBoundingClientRect().width - held - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))];
+        });
+        const broken = [...wrap.querySelectorAll<HTMLElement>("td.dash-text-col .dash-cell-text")].filter(words => {
+          const probe = words.cloneNode(true) as HTMLElement;
+          probe.style.cssText = "position: absolute; width: min-content; max-width: none; overflow-wrap: normal; visibility: hidden";
+          words.parentElement!.append(probe);
+          const least = probe.getBoundingClientRect().width;
+          probe.remove();
+          return least > words.getBoundingClientRect().width + 1;
+        }).map(words => words.textContent);
+        return { slack, broken };
+      });
+      expect(columns.slack.every(px => px <= 1)).toBe(true);
+      expect(columns.broken).toEqual([]);
+    }
     await log.evaluate(card => card.scrollIntoView({ block: "start" }));
     await part(log, `k4p-34-log-${width}`);
     await log.getByRole("combobox", { name: "Rule" }).click();
