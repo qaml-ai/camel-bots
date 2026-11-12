@@ -1,7 +1,8 @@
 // The economy shop never sells staff powers (templates/lib/economy/manage.ts roleProblem, shop.ts shopper): an item's
-// role can't have a staff power, nor sit at or above the presser's own highest role (the server's owner may pick any),
-// and a buy reads the role again, so an item set up before the check, or a role given powers since, isn't sold. Each
-// case runs through the real staff card and shop, as a preview runs a bot (tests/template-harness.ts).
+// role can't have a staff power or be one of the bot's staff roles, nor sit at or above the presser's own highest role
+// (the server's owner may pick any), and a buy reads the role again, so an item set up before the check, or a role
+// changed since, isn't sold. Each case runs through the real staff card and shop, as a preview runs a bot
+// (tests/template-harness.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
@@ -22,15 +23,16 @@ const MANAGER: CommandPermission[] = ["manageServer"];
 
 /**
  * The test server's roles besides the preview's, under the bot's own (position 10): Head above Bo, Staff his highest,
- * one role for each staff power below him, and VIP, a plain role. Tests change a role's permissions in place (a role
- * given powers after it went in the shop), so each test starts them again.
+ * Mods (no permissions: a staff role only by the bot's setting), one role for each staff power below him, and VIP, a
+ * plain role. Tests change a role's permissions in place (a role given powers after it went in the shop), so each test
+ * starts them again.
  */
-const HEAD = "400000000000000011", STAFF = "400000000000000012";
+const HEAD = "400000000000000011", STAFF = "400000000000000012", MODS = "400000000000000013";
 const powerRole = (power: string) => `4000000000000002${String(POWERS.indexOf(power)).padStart(2, "0")}`;
 const role = (id: string, name: string, position: number, permissions: CommandPermission[] = []): GuildRole =>
   ({ id, name, position, color: 0, managed: false, permissions, mentionable: false, hoist: false });
 const fresh = () => [
-  role(HEAD, "Head", 8), role(STAFF, "Staff", 7),
+  role(HEAD, "Head", 8), role(STAFF, "Staff", 7), role(MODS, "Mods", 5),
   ...POWERS.map(power => role(powerRole(power), `Power ${power}`, 4, [power as CommandPermission])),
   role(IDS.roleA, "VIP", 3),
 ];
@@ -80,6 +82,9 @@ async function addItem(rig: TemplateRig, msg: string, who: Person, name: string,
 async function pickRole(rig: TemplateRig, msg: string, who: Person, id: number, roleId: string): Promise<string> {
   return reply(ok(await rig.click(`economy:mi:${id}:role`, { messageId: msg, values: [roleId], ...as(who) })));
 }
+/** The bot's staff roles (core's General setting, as /settings stores it). */
+const staffRoles = (rig: TemplateRig, roles: string[]) =>
+  rig.exec("insert into core_settings (guild, module, value) values (?, 'core', ?) on conflict (guild, module) do update set value = excluded.value", A, JSON.stringify({ staffRoles: roles }));
 /** Coins the way staff give them. */
 const fund = async (rig: TemplateRig, user: string, amount: number) =>
   ok(await rig.command("coins change", { action: "give", member: user, amount, reason: "Test funds" }, { user: ada }));
@@ -196,6 +201,49 @@ test("an item whose role has staff powers now isn't sold: from before the check,
     assert.ok(again.confirm, reply(again.click));
     ok(await rig.click(again.confirm, { messageId: again.msg, user: cy }));
     assert.equal(balance(rig, IDS.cy), 4_000);
+    assert.equal(rig.roles.get(IDS.cy)?.has(IDS.roleA), true);
+  } finally { rig.close(); }
+});
+
+test("one of the bot's staff roles can't be put in the shop or bought, even by the owner, and sells once it isn't one", { skip }, async () => {
+  const rig = await startRig();
+  try {
+    const msg = await manage(rig, bo);
+    staffRoles(rig, [MODS]);
+    const id = await addItem(rig, msg, bo, "Mod for a day", "1000");
+    const refusal = /@Mods is one of the bot's staff roles, so the shop can't sell it\. Pick another role\./;
+    assert.match(await pickRole(rig, msg, bo, id, MODS), refusal);
+    assert.match(await pickRole(rig, msg, ada, id, MODS), refusal, "the owner too");
+    assert.equal(item(rig, id).role_id, null);
+
+    // Set up before the check: the row names Mods already.
+    rig.exec("update economy_items set role_id = ?, role_name = ? where guild_id = ? and id = ?", MODS, "Mods", A, id);
+    await fund(rig, IDS.cy, 3_000);
+    const press = await pressBuy(rig, id, cy);
+    assert.equal(press.confirm, undefined, "no confirm is offered");
+    assert.match(reply(press.click), /Its role is one of the bot's staff roles, so it can't be bought until staff change the item\. They have been told\./);
+    assert.match(problems(rig), /@Mods, the role of Mod for a day, is one of the bot's staff roles, so it can't be bought\. Give the item another role with \/\S*manage\./);
+
+    // A plain role made a staff role after the confirm was opened: the confirm reads it again, and charges nothing.
+    const vip = await addItem(rig, msg, bo, "VIP pass", "1000");
+    assert.match(await pickRole(rig, msg, bo, vip, IDS.roleA), /Saved\./);
+    const opened = await pressBuy(rig, vip, cy);
+    assert.ok(opened.confirm, `a buy asks to confirm: ${reply(opened.click)}`);
+    staffRoles(rig, [MODS, IDS.roleA]);
+    const refused = ok(await rig.click(opened.confirm, { messageId: opened.msg, user: cy }));
+    assert.match(reply(refused), /Its role is one of the bot's staff roles/);
+    assert.equal(called(refused, "addRole").length, 0, "no role is given");
+    assert.equal(rig.roles.get(IDS.cy)?.has(IDS.roleA) ?? false, false);
+    assert.equal(balance(rig, IDS.cy), 3_000, "nothing is charged");
+    assert.equal(bought(rig, IDS.cy), 0);
+    assert.equal(item(rig, vip).sold, 0);
+
+    // No longer a staff role, it sells.
+    staffRoles(rig, [MODS]);
+    const again = await pressBuy(rig, vip, cy);
+    assert.ok(again.confirm, reply(again.click));
+    ok(await rig.click(again.confirm, { messageId: again.msg, user: cy }));
+    assert.equal(balance(rig, IDS.cy), 2_000);
     assert.equal(rig.roles.get(IDS.cy)?.has(IDS.roleA), true);
   } finally { rig.close(); }
 });

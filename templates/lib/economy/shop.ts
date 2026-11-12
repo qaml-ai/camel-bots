@@ -73,18 +73,18 @@ export async function ensureSeeded(h: Here): Promise<void> {
 
 /**
  * What one member can and can't buy: their wallet, what they hold, their roles (when an item needs them), gone roles,
- * and roles with staff powers.
+ * and roles the shop can't sell (staff powers, or one of the bot's staff roles), with why.
  */
-interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: Set<string>; powered: Set<string>; shop: ShopRole[] }
+interface Shopper { w: Wallet; held: Map<number, Held>; roles: string[]; gone: Set<string>; barred: Map<string, string>; shop: ShopRole[] }
 
 async function shopper(h: Here, user: string, items: readonly Item[]): Promise<Shopper> {
   const held = new Map((await inventory(h.ctx, h.guild, user)).map(row => [row.item_id, row]));
   // Their Discord roles: for an item that needs one, and for a role item, since a timed role they got elsewhere is not
   // sold to them (its end would take it away).
   const roles = items.some(item => item.needs_role || item.role_id) ? (await h.core.member(h.guild, user))?.roles ?? [] : [];
-  const gone = new Set<string>(), powered = new Set<string>();
+  const gone = new Set<string>(), barred = new Map<string, string>();
   if (items.some(item => item.role_id)) {
-    const known = new Map((await h.ctx.discord.listRoles(h.guild)).map(role => [role.id, role]));
+    const known = new Map((await h.ctx.discord.listRoles(h.guild)).map(role => [role.id, role])), staff = await h.core.staffRoles(h.guild);
     for (const item of items) {
       if (!item.role_id) continue;
       const role = known.get(item.role_id);
@@ -93,22 +93,27 @@ async function shopper(h: Here, user: string, items: readonly Item[]): Promise<S
         await h.core.problem(h.guild, "shop-roles", `The role of ${safe(item.name)} was deleted, so it can't be bought. Change or delete it with ${cmd(h, "manage")}.`);
         continue;
       }
-      // Read now, not when staff picked it (manage.ts refuses it there): an item set up before that check, or a role
-      // given staff powers since, must not sell them for coins.
-      const powers = staffPowers(role.permissions);
-      if (!powers) continue;
-      powered.add(item.role_id);
-      await h.core.problem(h.guild, "shop-roles", `${roleName(item.role_id, role.name)}, the role of ${safe(item.name)}, has staff powers (${powers}), so it can't be bought. Give the item a role without staff powers with ${cmd(h, "manage")}.`);
+      // Read now, not when staff picked it (manage.ts refuses both there): an item set up before that check, a role
+      // given staff powers since, or one made a staff role since, must not sell them for coins.
+      const powers = staffPowers(role.permissions), named = `${roleName(item.role_id, role.name)}, the role of ${safe(item.name)},`;
+      if (powers) {
+        barred.set(item.role_id, "Its role has staff powers, so it can't be bought until staff change the item. They have been told.");
+        await h.core.problem(h.guild, "shop-roles", `${named} has staff powers (${powers}), so it can't be bought. Give the item a role without staff powers with ${cmd(h, "manage")}.`);
+      } else if (staff.includes(item.role_id)) {
+        barred.set(item.role_id, "Its role is one of the bot's staff roles, so it can't be bought until staff change the item. They have been told.");
+        await h.core.problem(h.guild, "shop-roles", `${named} is one of the bot's staff roles, so it can't be bought. Give the item another role with ${cmd(h, "manage")}.`);
+      }
     }
   }
-  return { w: await wallet(h.ctx, h.guild, user), held, roles, gone, powered, shop: await shopRoles(h.ctx, h.guild, user) };
+  return { w: await wallet(h.ctx, h.guild, user), held, roles, gone, barred, shop: await shopRoles(h.ctx, h.guild, user) };
 }
 
 /** Why `item` can't be bought now ("" when it can). */
 function whyNot(h: Here, item: Item, p: Shopper): string {
   if (p.w.frozen) return "Staff froze your coins, so you can't buy.";
   if (item.role_id && p.gone.has(item.role_id)) return "Its role is gone. Staff have been told.";
-  if (item.role_id && p.powered.has(item.role_id)) return "Its role has staff powers, so it can't be bought until staff change the item. They have been told.";
+  const barred = item.role_id && p.barred.get(item.role_id);
+  if (barred) return barred;
   if (item.stock !== null && item.stock <= 0) return "Sold out.";
   if (item.needs_role && !p.roles.includes(item.needs_role)) return `Only for <@&${item.needs_role}>.`;
   if (item.per_member !== null && (p.held.get(item.id)?.bought ?? 0) >= item.per_member) return "You have this.";
