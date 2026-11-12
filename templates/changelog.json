@@ -450,6 +450,18 @@
       ],
       "data": false,
       "summary": "The shop no longer sells a role above the setter's own, a role with staff powers, the bot's staff roles or the Verified role, and old items like that stop selling, so nobody can buy powers they weren't given."
+    },
+    {
+      "version": 23,
+      "kind": "normal",
+      "files": [
+        "lib/moderation/README.md",
+        "lib/moderation/appeal-inbox.ts",
+        "lib/moderation/appeals.ts",
+        "lib/moderation/copy.ts"
+      ],
+      "data": false,
+      "summary": "Moderation appeals now always say the answer is read with Check my appeal, and staff see when the member couldn't be sent a DM."
     }
   ]
 }
