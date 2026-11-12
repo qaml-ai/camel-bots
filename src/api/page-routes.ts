@@ -361,8 +361,11 @@ export class PageRoutes {
       if (live) this.guard.charge(bot, session.user.id);
       return turn(() => member(id));
     };
+    // User formatting takes its names from the 100 first, as in kit 3, then the Message's people take what is left.
+    // formatPageUsers reserves its names before it first waits, so every lookup is started before any is waited for.
+    const formatting = formatPageUsers(loaded.pages, name, raw, names, lookup);
     for (const id of ids.users) pageUserName(names, id, lookup);
-    const value = await formatPageUsers(loaded.pages, name, raw, names, lookup);
+    const value = await formatting;
     const mentions: PageMentions = {};
     for (const id of ids.users) {
       const found = names.has(id) ? await names.get(id)! : id;

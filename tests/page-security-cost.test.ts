@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compilePages } from "../src/api/pages.ts";
 import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMessagePaths, pageNormalizedArgs, pageVisibleArgs } from "../src/api/page-fields.ts";
+import { PAGE_ARGS_BYTES, PageRoutes } from "../src/api/page-routes.ts";
 import { formatPageUsers, pageUserPaths } from "../src/api/page-users.ts";
 import type { PageMentionPath } from "../src/api/page-fields.ts";
 import type { BotManifest } from "../src/types.ts";
@@ -94,21 +95,47 @@ test("B2 method attack: 4,250 declared cells never multiply 16,000 submitted row
   }
 });
 
-test("B2 controller attack: 3,000 dependents reject a 16,300-entry select before visibility", t => {
-  const choices = range(24).map(i => `{label:"${i+1}",value:${i+1}}`).join(",");
-  const equals = range(24).map(i => i+1).join(",");
-  const pages = compile(range(10).map(p => `<Form action={bot.method("save")}> <Field name="mode" label="Mode" type="select" multiple choices={[${choices}]} />`
-    + range(300).map(i => `<Field name="f${p}_${i}" label="F" type="text" showIf={{key:"mode",equals:[${equals}]}} />`).join("") + '</Form>'));
-  const args = { mode: Array(16_300).fill(0) };
-  assert.ok(JSON.stringify(args).length < 32_768);
-  const start = performance.now();
-  const fields = offeredFields(pages, pages, "save");
-  assert.equal(pageBoundedArgs(fields, args)?.field, "mode");
-  const ms = performance.now() - start;
-  t.diagnostic(`B2 controller attack (cold declarations + refusal): ${ms.toFixed(2)} ms`);
-  assert.ok(ms < 250, `controller work took ${ms.toFixed(2)} ms`);
+test("B2 controller attack: 3,000 dependents reject a 16,300-entry select before visibility", async t => {
+  // The review's probe p14: on each of ten pages, a Form with one select of 25 choices and 300 text Fields shown for 24
+  // of them. A sent array no choice matches makes a visibility pass scan all of it for each dependent it was sent.
+  const choices = range(25).map(i => `{label:"C${i}",value:${i}}`).join(",");
+  const equals = range(24).map(i => i + 1).join(",");
+  const names = range(10).flatMap(p => range(300).map(i => `f${p}_${i}`));
+  const pages = compile(range(10).map(p => `<Form action={bot.method("save")}><Field name="mode" label="Mode" type="select" choices={[${choices}]} />`
+    + names.slice(p * 300, p * 300 + 300).map(name => `<Field name="${name}" label="F" type="text" showIf={{key:"mode",equals:[${equals}]}} />`).join("") + "</Form>"));
+  assert.equal(JSON.stringify(pages).match(/"showIf"/g)?.length, 3_000);
+  // Through the route, which bounds what was sent before visibility, normalisation or the field checks.
+  const G = "100000000000000001", events: unknown[] = [];
+  const manifest = { ui: { data: {}, methods: { save: { access: "owner" } } } };
+  const bots = { setPageAuthorizer() {}, worked: async () => {},
+    pageBuild: async () => ({ version: 1, manifest, pages, config: {}, guild: { id: G, name: "Server" } }),
+    runPage: async (_bot: string, _user: string, _build: unknown, event: { args: unknown }) => { events.push(event.args); return { ok: true, result: event.args }; } };
+  const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: "owner", guild: { id: G, name: "Server" }, version: 1 }) };
+  const routes = new PageRoutes(bots as any, access as any);
+  const session = { id: "cost-session", user: { id: "300000000000000001", name: "Owner", avatarUrl: null } };
+  let n = 0;
+  const call = (args: Record<string, unknown>) => routes.call(session, "bot", { guild: G, preview: false, version: 1, id: `cost-call-${++n}`, method: "save", args });
+  const zeros = (length: number) => Array(length).fill(0);
+  // The review's body, cold (the version's pages pruned and its fields declared on this call). Then, warm, one that also
+  // sends 1,400 dependents: a visibility pass on that reads 8,000 entries 24 ways for each (360 ms on a laptop, 560 ms
+  // on a pool sprite), so a refusal within 50 ms means the bound ran before it.
+  const attacks: Array<[string, Record<string, unknown>, number]> = [
+    ["16,300 zeros, cold", { mode: zeros(16_300) }, 250],
+    ["8,000 zeros and 1,400 dependents, warm", { ...Object.fromEntries(names.slice(0, 1_400).map(name => [name, 0])), mode: zeros(8_000) }, 50],
+  ];
+  for (const [what, args, most] of attacks) {
+    assert.ok(Buffer.byteLength(JSON.stringify(args)) <= PAGE_ARGS_BYTES, `${what}: under the size cap, so the cap is not what refuses it`);
+    const start = performance.now();
+    await assert.rejects(call(args), (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === "mode" && error.message === "Pick from the list.");
+    const ms = performance.now() - start;
+    t.diagnostic(`B2 controller attack, ${what}: refused in ${ms.toFixed(2)} ms`);
+    assert.ok(ms < most, `${what}: controller work took ${ms.toFixed(2)} ms`);
+  }
+  assert.equal(events.length, 0, "the bot never ran");
+  // A bounded value still goes through visibility: a choice the dependents don't show hides them, one they do keeps them.
+  assert.deepEqual(await call({ mode: 0, f0_0: "hello" }), { ok: true, result: { mode: 0 } });
+  assert.deepEqual(await call({ mode: 1, f0_0: "hello" }), { ok: true, result: { mode: 1, f0_0: "hello" } });
 });
-
 
 test("overlapping wildcard and explicit paths visit once and keep format meanings separate", async () => {
   let reads = 0;

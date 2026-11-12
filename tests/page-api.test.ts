@@ -342,10 +342,12 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.deepEqual((await request("/index?preview=true&kit=2")).value, whole.value);
   // The same pages marked as needing kit 2: a tab that asks without `kit` (one from before kits) is told to reload,
   // first on the page, in the draft and in a server; a tab that says its kit gets the page as it is.
+  // Pages that need another kit come from other source, so they carry another sourceHash: the server keeps what one
+  // version's pages show, by each page's source.
   const pageBuild = bots.pageBuild.bind(bots);
   (bots as any).pageBuild = async (...given: Parameters<typeof pageBuild>) => {
     const built: any = await pageBuild(...given);
-    return { ...built, pages: built.pages?.map((tree: object) => ({ ...tree, kit: 2 })) };
+    return { ...built, pages: built.pages?.map((tree: { sourceHash: string }) => ({ ...tree, kit: 2, sourceHash: `${tree.sourceHash}-kit2` })) };
   };
   const reloadLine = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
   for (const where of ["preview=true", `guild=${G}`]) {

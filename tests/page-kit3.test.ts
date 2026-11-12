@@ -136,14 +136,17 @@ test("data answers add only Message mentions, resolve roles and hide private or 
   assert.deepEqual((await read()).body[0].mentions.channels, { [C]: "general", [PRIVATE]: "staff", [UNKNOWN]: "unknown" });
   state.rights = "owner";
   assert.deepEqual((await read()).body[0].mentions.channels, { [C]: "general", [PRIVATE]: "staff", [UNKNOWN]: "unknown" });
-  state.pages[0].root.c = [{ t: "Text", c: [{ data: 0, path: ["rows"] }] }];
+  // Each change below is a new page source (a new sourceHash), as a new draft or release is: the server keeps what one
+  // version's pages show, so a tree changed in place under the same version and source would not be seen.
+  const text = tree({ t: "Page", c: [{ t: "Text", c: [{ data: 0, path: ["rows"] }] }] });
+  state.pages = [text];
   const before = [...state.listCalls], lookups = [...state.lookups];
   assert.ok(!("mentions" in (await read()).body[0]));
   assert.deepEqual(state.listCalls, before); assert.deepEqual(state.lookups, lookups);
   // Dynamic titles still receive the value, not the new envelope around it.
-  state.pages[0].title = { data: 0, path: ["title"] };
+  state.pages = [{ ...text, title: { data: 0, path: ["title"] }, sourceHash: `${text.sourceHash}-title` }];
   assert.equal((await request(`?guild=${G}`)).body[0].title, "Welcome");
-  state.pages[0].root.c = [message({ data: 0, path: [] })];
+  state.pages = [{ ...tree({ t: "Page", c: [message({ data: 0, path: [] })] }), title: { data: 0, path: ["title"] } }];
   state.result = { content: `<@${U}> <@${PREVIEW_PEOPLE.sam.id}> <#100000000000000002> <@&100000000000000010>` };
   assert.deepEqual((await read({ guild: null, preview: true })).body[0].mentions, {
     users: { [U]: "Owner", [PREVIEW_PEOPLE.sam.id]: "Sam" }, roles: { "100000000000000010": { name: "Moderator", color: 0 } }, channels: { "100000000000000002": "general" },

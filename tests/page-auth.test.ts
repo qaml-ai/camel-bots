@@ -343,10 +343,13 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
   const { compilePages } = await import("../src/api/pages.ts");
   const manifest = { ui: { data: {}, methods: {} } } as any;
   const compiled = compilePages({ "ui/index.tsx": 'import { Page, Section, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Open cases</Text><Section><Text>None today</Text></Section></Page>;' }, manifest).pages;
-  let pages = compiled;
+  // A draft's version follows its files, so pages marked with another kit come as another version (`mark`): the server
+  // keeps what one version's pages show.
+  let pages = compiled, version = 1;
+  const mark = (kit: number) => { pages = compiled.map(tree => ({ ...tree, kit })); version++; };
   const bots = {
     setPageAuthorizer() {}, owned: async () => {}, worked: async () => {},
-    pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
+    pageBuild: async () => ({ version, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
     pageRevision: async () => ({ generation: 0, savedHash: null }),
     pageMember: async () => null,
   };
@@ -359,7 +362,7 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
   assert.deepEqual(await shown("?kit=2"), plain);
   assert.doesNotMatch(JSON.stringify(plain), /Reload/);
   // The same page marked as needing kit 2: a tab that says no kit gets the line, first; one that says its kit does not.
-  pages = compiled.map(tree => ({ ...tree, kit: 2 }));
+  mark(2);
   const line = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
   for (const as of [undefined, "member"] as const) {
     for (const query of ["", "?kit=1", "?kit=", "?kit=abc", "?kit=0", "?kit=-1", "?kit=1.5", "?kit=Infinity"]) {
@@ -371,12 +374,12 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
   }
   // The response checks above guard the line's placement; pruning already copies the stored nodes.
   // A kit 2 tab draws its own line for a newer kit. The server only tells tabs from before kits.
-  pages = compiled.map(tree => ({ ...tree, kit: 3 }));
+  mark(3);
   assert.deepEqual((await shown("?kit=1")).root.c, [line, ...plain.root.c!]);
   assert.deepEqual(await shown("?kit=2"), { ...plain, kit: 3 });
   assert.deepEqual(await shown("?kit=3"), { ...plain, kit: 3 });
   // A kit of 1 is the first kit: nothing to reload for.
-  pages = compiled.map(tree => ({ ...tree, kit: 1 }));
+  mark(1);
   assert.doesNotMatch(JSON.stringify(await shown("")), /Reload/);
 });
 
