@@ -673,8 +673,10 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
   const has_message = !c.by_id && ["remove", "unsure", "urgent", "safety"].includes(c.kind);
   const row: Row = { has_message, can_right, can_undo, can_answer, can_accept: !mine && await mayAccept(c, can_answer, view, reach.standing),
     can_stop: Boolean(appeal) && !mine && await view.staff() && !await stopped(ctx, guild, c.user_id),
-    // A ban a newer case changed since doesn't stand, whatever its own status (standingBans).
-    stands_line: c.kind === "ban" && c.status === "right" && !reach.standing.has(c.case_id) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
+    // While an appeal waits, that is where it stands ("Appealed 3 hours ago.", as the board); a ban a newer case changed
+    // since doesn't stand, whatever its own status (standingBans).
+    stands_line: appeal && !appeal.answer ? PAGE.appealed(agoWords(now - appeal.at))
+      : c.kind === "ban" && c.status === "right" && !reach.standing.has(c.case_id) ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
   // A flag still open has the buttons its Needs a look row has, with their lines (openRows), while Needs a look holds it
   // (its 30 days: older ones are History's alone).
   const flag = c.status === "open" && c.at > now - LOOK_MS && ["unsure", "safety", "minorsHeld"].includes(kind ?? "") && await view.staff();

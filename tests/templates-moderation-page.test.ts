@@ -891,14 +891,19 @@ test("the case window, field by field: the message and its rule, where it was, w
   // Still up: an Unsure flag's and a safety flag's message are linked.
   assert.deepEqual([(await detail(12)).message_id, (await detail(13)).message_id], [messages.cy, messages.sam]);
 
-  assert.deepEqual(await detail(16), { has_message: false, reason: "Raiding", stands_line: "It still stands.", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
+  // Look ruling 7: while an appeal waits, that is where the case stands, in relative words.
+  const appealed = ({ stands_line, ...rest }: Answer) => {
+    assert.match(stands_line, /^Appealed (just now|\d+ minutes? ago)\.$/);
+    return rest;
+  };
+  assert.deepEqual(appealed(await detail(16)), { has_message: false, reason: "Raiding", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
     ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.", keep_line: "Bo sees it when they press Check my appeal." });
   assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN });
-  assert.deepEqual(await detail(15), { has_message: false, reason: "Too loud", stands_line: "It still stands.", appeal_what: "I was quiet", appeal_why: "Please",
+  assert.deepEqual(appealed(await detail(15)), { has_message: false, reason: "Too loud", appeal_what: "I was quiet", appeal_why: "Please",
     ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
   // An older removal Ada marked a right call, now appealed: its text is gone, and its card kept no Why, so none.
-  assert.deepEqual(await detail(2), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A), stands_line: "You said it was the right call.",
+  assert.deepEqual(appealed(await detail(2)), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A),
     appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." });
   assert.deepEqual(await detail(8), { has_message: true, gone_line: gone, rule: "No invites to other servers", stands_line: "You kept the decision after their appeal.",

@@ -412,6 +412,8 @@ export const PAGE = {
     accepted: (who: string) => `${who} accepted their appeal.`,
     kept: (who: string) => `${who} kept the decision after their appeal.`,
   },
+  /** Where a case stands while its appeal waits: "Appealed 3 hours ago." */
+  appealed: (ago: string) => `Appealed ${ago}.`,
   answered: (accepted: boolean, who: string, note: string) => `${accepted ? "Accepted" : "Kept"} by ${who}.${note ? ` Their note: ${note}` : ""}`,
   undo: {
     message: "the message goes back up",
