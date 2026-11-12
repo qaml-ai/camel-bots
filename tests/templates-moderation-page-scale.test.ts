@@ -215,8 +215,13 @@ const reads: Read[] = [];
  * worked out then); botRole is the bot's member and the roles.
  */
 const GETS: Record<string, number> = { memberPermissions: 3, listChannels: 3, fetchMember: 1, getServer: 1, listRoles: 1, botRole: 2 };
-/** A person's window reads role order for its flags (core.mayActOn, botMayActOn); a case's, the name of who handled it. */
-const ALSO: Record<string, readonly string[]> = { person: ["fetchMember", "getServer", "listRoles", "botRole"], case: ["fetchMember"] };
+/**
+ * A person's window reads role order for its flags (core.mayActOn, botMayActOn); a case's, the name of who handled it,
+ * and (code review ruling 22) whether the bot's role is above a member whose staff timeout is still on, as the
+ * Appeals list does for such a timeout's appeal.
+ */
+const ROLE_ORDER = ["fetchMember", "getServer", "listRoles", "botRole"];
+const ALSO: Record<string, readonly string[]> = { person: ROLE_ORDER, case: ROLE_ORDER, "cases appeals": ROLE_ORDER };
 /**
  * Security round one, ruling 14: a fetch makes at most one permission read (for the flags that take Ban, Kick or
  * Timeout Members, or staff for someone camel doesn't call a manager) and one channel list; History and People ask
@@ -229,7 +234,8 @@ function heldToTheBound(handler: string, args: Record<string, unknown>, run: Run
   assert.ok((asked.get("memberPermissions") ?? 0) <= 1, `${at}: ${asked.get("memberPermissions")} permission reads`);
   assert.ok((asked.get("listChannels") ?? 0) <= 1, `${at}: ${asked.get("listChannels")} channel lists`);
   if (handler === "case") assert.ok((asked.get("fetchMember") ?? 0) <= 1, `${at}: ${asked.get("fetchMember")} members`);
-  assert.deepEqual([...asked.keys()].filter(method => method !== "memberPermissions" && method !== "listChannels" && !(ALSO[handler] ?? []).includes(method)), [], `${at}: nothing else`);
+  const also = [...(ALSO[handler] ?? []), ...(ALSO[`${handler} ${String(args.view)}`] ?? [])];
+  assert.deepEqual([...asked.keys()].filter(method => method !== "memberPermissions" && method !== "listChannels" && !also.includes(method)), [], `${at}: nothing else`);
   return run.calls.reduce((gets, call) => gets + (GETS[call.method] ?? 1), 0);
 }
 
