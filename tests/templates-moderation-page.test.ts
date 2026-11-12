@@ -624,7 +624,7 @@ test("each NOT_DONE pattern finds the copy.ts words of the part it names, and a 
     timeout: [DONE.noTimeout, REPLY.botRefused("time out", "Mika", "Timeout Members"), REPLY.notIn("Mika")],
     kick: [REPLY.botRefused("kick", "Mika", "Kick Members")], ban: [REPLY.botRefused("ban", "Mika", "Ban Members")],
     unban: [REPLY.stillBanned("Unbanning needs Ban Members.")], back: [CARD.putBackFailed("<#200000000000000031>", "hi")],
-    banStays: [REPLY.banChanged("/mod unban")], lift: [REPLY.timeoutStays(REPLY.botBelow), REPLY.timeoutStays("")],
+    lift: [REPLY.timeoutStays(REPLY.botBelow), REPLY.timeoutStays("")],
   };
   assert.deepEqual([...patterns.keys()].sort(), [...Object.keys(words), "delete"].sort(), "every pattern is read");
   for (const [part, texts] of Object.entries(words)) for (const text of texts) assert.match(text, patterns.get(part)!, `${part}: ${text}`);

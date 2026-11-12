@@ -469,8 +469,9 @@ test("Right call, It's fine and Remove it on one's own flag (flagged before they
   } finally { rig.close(); }
 });
 
-// Security round three, ruling 42: an old ban case lifts only its own ban, never one a newer case made.
-test("A 1-day ban that ran out, then a 7-day ban: Undo on the old ban's card and Accept on its appeal on the page lift nothing, and say the ban changed since; the window says so before; the new ban stands", options, async () => {
+// Security round three, ruling 42, and the final check's ruling 53: an old ban case never lifts a ban a newer case
+// made, and its Undo and Accept are refused, so the member is never told "accepted" while banned.
+test("A 1-day ban that ran out, then a 7-day ban: Undo on the old ban's card and Accept on its appeal on the page are refused, saying the ban changed since; the window offers neither and says why; the new ban stands and the appeal still waits", options, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -480,28 +481,32 @@ test("A 1-day ban that ran out, then a 7-day ban: Undo on the old ban's card and
     ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam again", for: "7" }));
     const now = lastCase(rig, IDS.bo);
     assert.ok(now > old, "a newer ban");
-    const changed = "Their ban changed since, so it stays as it is. To lift it, use /unban in Discord or the newer case.";
+    ok(await appealFrom(rig, old, BO));
     const window = await rig.pageAs("owner", "data", "moderation_case", { case: old });
     ok(window);
     const detail = window.outcome.result as Record<string, unknown>;
-    assert.deepEqual([detail.stands_line, detail.can_undo, detail.undo_line], ["A newer case changed this ban.", true, changed]);
-
-    ok(await appealFrom(rig, old, BO));
+    assert.deepEqual([detail.stands_line, detail.can_undo, detail.can_answer, detail.can_accept, detail.missing_line],
+      ["Appealed just now.", false, true, false, "The ban was changed since. Unban with /unban in Discord, or answer the newer case."]);
     const [row] = (await rowsOf(rig, { view: "appeals" })).filter(found => found.case_id === old);
-    assert.equal(row?.accept_line, `${changed} Bo sees it when they press Check my appeal.`);
+    assert.deepEqual([row?.can_answer, row?.can_accept], [true, false]);
+
     const unbans = (run: Run) => run.calls.filter(call => call.method === "unban");
     const card = await press(rig, `moderation:sundo:${old}`, cardOf(rig, old));
-    assert.equal(replyText(card), "Undone. Their ban changed since, so it stays as it is. To lift it, use /unban or the newer case.");
+    assert.equal(replyText(card), "The ban was changed since. Unban with /unban, or answer the newer case.");
+    const accepted = await press(rig, `moderation:acc:${old}`, appealCardOf(rig, old), { modal: "moderation-answer", fields: { note: "" } });
+    assert.equal(replyText(accepted), "The ban was changed since. Unban with /unban, or answer the newer case.");
     const accept = await method(rig, "appeal", { case: old, answer: "accept" });
-    ok(accept);
-    assert.equal(answerText(accept), "Done. Their ban changed since, so it stays as it is.");
-    assert.deepEqual([...unbans(card), ...unbans(accept)], [], "the newer ban is left as it is");
-    assert.deepEqual([statusOf(rig, old), statusOf(rig, now)], ["undone", "right"]);
+    refused(accept, "The ban was changed since. Unban them in Discord, or answer the newer case.");
+    assert.deepEqual([...unbans(card), ...unbans(accepted), ...unbans(accept)], [], "the newer ban is left as it is");
+    assert.deepEqual([card, accepted, accept].flatMap(run => run.calls.filter(call => call.method === "dm")), [], "nothing is sent");
+    assert.deepEqual([statusOf(rig, old), statusOf(rig, now)], ["right", "right"]);
+    assert.equal(appealOf(rig, old)?.answer, undefined, "the appeal still waits");
     assert.equal(rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'moderation' and kind = 'unban'")[0]!.n, 1, "the new ban's 7 days still end it");
-    // The member reads the answer without "You're unbanned": the ban that stands is the newer one.
     const checked = await send(rig, { kind: "interaction", guild: null, channel: "200000000000000077", user: BO, customId: `moderation:check:${GUILD}:${old}`, interaction: { id: snowflake(), token: "rig" } });
-    assert.doesNotMatch(replyText(checked), /unbanned/);
-    assert.match(replyText(checked), /accepted your appeal/);
+    assert.doesNotMatch(replyText(checked), /Good news|accepted/);
+    // Keep it is still theirs to press: what was done stays, and it is true.
+    ok(await method(rig, "appeal", { case: old, answer: "keep" }));
+    assert.equal(appealOf(rig, old)?.answer, "kept");
   } finally { rig.close(); }
 });
 

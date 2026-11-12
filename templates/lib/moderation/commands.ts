@@ -12,7 +12,7 @@ import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, orNull, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, slash, banStates, timedOut, timeoutNow, timeoutStillOn, unbans, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, slash, banStates, timedOut, timeoutNow, timeoutStillOn, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
@@ -179,10 +179,12 @@ async function staffCard(ctx: Ctx, core: ModCore, server: Server, settings: ModS
 
 /** Undo a staff action (its card's Undo; undoCase in buttons.ts is the way in): lift the timeout, unban, or take the strike back. */
 export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case, by: Actor): Promise<Result> {
-  // Unbanning (a ban, or the ban a strike's step made) takes the presser's own Ban Members, as the card's Ban does:
-  // asked first, so nothing is half done. Only a ban that still stands is lifted: one a newer case changed is that case's.
-  const bans = await banStates(ctx, server.guild, [c]), unban = c.kind === "ban" && unbans(c, bans);
-  if (unbans(c, bans) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // A ban's case (a ban, or a strike whose step banned them) takes the presser's own Ban Members, as the card's Ban
+  // does, whether or not that ban still stands: asked first, so nothing is half done. One a newer ban or unban replaced
+  // is that case's: refused.
+  const ban = (await banStates(ctx, server.guild, [c]))(c), unban = c.kind === "ban" && ban?.standing === true;
+  if (ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  if (ban?.replaced) return refuse("handled", REPLY.banReplaced(slash(core, "unban")));
   // Lifting a timeout takes Timeout Members, as setting one does.
   if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).
@@ -202,14 +204,13 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
     await handle(ctx, server.guild, [c.case_id], ["undone"], "right", "");
     return refuse("discord", refusedWords(refused, "Press Undo again in a minute."));
   }
-  // The time-up timer is the member's: a newer ban's, when this one no longer stands.
   if (unban) await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
   // A strike from staff may have pushed them to a timeout or a ban step: that goes with it.
   const lifted = await liftStepBan(ctx, core, server, c, by, "undone");
   const timeout = c.kind === "warn" ? await liftOwnTimeout(ctx, core, server, c, by, now) : false;
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
   const timeoutLine = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
-  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? unban ? "They're unbanned." : REPLY.banChanged(slash(core, "unban")) : timeoutLine}${timeout === true ? " Their timeout is lifted too." : timeout ? ` ${timeout}` : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
+  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timeoutLine}${timeout === true ? " Their timeout is lifted too." : timeout ? ` ${timeout}` : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
 
 /**

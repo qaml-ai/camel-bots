@@ -118,8 +118,9 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   waits in a ticket), `undo_line`, `accept_line`, `keep_line`, `missing_line`, and `can_right can_undo can_answer
   can_accept can_stop`; for a flag still open (within the 30 days), its row's `can_remove can_fine can_onit can_joke
   can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
-  `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false when accepting would unban
-  and the viewer lacks Ban Members, or lift a timeout and they lack Timeout Members. `can_undo` is false on the same
+  `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false on a ban's case (a ban, or a
+  strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban, or when it
+  would lift a timeout and they lack Timeout Members. `can_undo` is false on the same
   terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
   Allow appeals, Stop appeals, Right call, It's fine, Remove it and Delete it never show on the viewer's own case.
 
@@ -131,17 +132,18 @@ after the press; a part that didn't go is named after "Done.":
 - `moderation_answer`: `case`, `answer` (right, fine, remove, onit, joke, delete), `strike`. Staff; Remove it only on a
   member below the presser; Right call, It's fine, Remove it and Delete it never on the person's own message. The card's
   Right call, It's fine, Remove it (with or without the strike), I'm on it, It was a joke, Delete it.
-- `moderation_undo`: `case`. Staff; what would unban (a ban, or a strike whose step banned them) needs Ban Members, a
+- `moderation_undo`: `case`. Staff; a ban's case (a ban, or a strike whose step banned them) needs Ban Members, a
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
-  answer that read, nothing is done). A ban is lifted only while it is the member's newest ban or unban: one a newer
-  case changed is left as it is, and Undo and Accept say so. The card's Undo: on a removal card, every removal on it
-  still open.
+  answer that read, nothing is done). A ban stands while it is the member's newest ban or unban: Undo and Accept on
+  one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
+  so the member is never told their appeal was accepted while they stay banned. The card's Undo: on a removal card,
+  every removal on it still open.
 - `moderation_unstrike`: `case`. Staff. History's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,
   and the action's own: Timeout Members (warn, timeout), Kick Members, Ban Members; a note needs staff only; a bot gets
   no strike. `/mod warn`,
   `timeout`, `kick`, `ban`, the card's forms, History's Add a note.
-- `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting what would unban needs Ban
+- `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
   Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").

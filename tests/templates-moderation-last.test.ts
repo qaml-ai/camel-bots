@@ -97,6 +97,79 @@ const asManager = (rig: TemplateRig, person: Person, op: "data" | "method", name
 
 void [BO, CY, DAY, HOUR, TIMED_OUT, all, fireTimers, BOT_BELOW, RUDER, unsureFlag, aiRemoval, appealFrom, checkAppeal, acceptOnCard, rowsOf, answerText, refused, moderator, asManager, dms, statusOf, lastCase, cardOf, method, read];
 
+// ── Security ruling 53: a replaced ban takes Ban Members like any ban, and is never "accepted" while banned ──
+
+const REPLACED_CARD = "The ban was changed since. Unban with /unban, or answer the newer case.";
+const REPLACED_PAGE = "The ban was changed since. Unban them in Discord, or answer the newer case.";
+const REPLACED_LINE = "The ban was changed since. Unban with /unban in Discord, or answer the newer case.";
+const NEEDS_BAN = "You need Discord's Ban Members permission to unban from a card.";
+
+test("53: Undo and Accept on a ban's case a newer ban replaced ask for Ban Members first, on the card and the page (a moderator without it is told so), and then are refused by everyone; nothing is lifted, marked or sent", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
+    const old = lastCase(rig, IDS.bo);
+    ok(await appealFrom(rig, old, BO));
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam again" }));
+    const kai = moderator(rig, "Kai", ["manageServer", "timeout", "kick"]);
+    const runs = [
+      await press(rig, `moderation:sundo:${old}`, cardOf(rig, old), { user: kai }), await acceptOnCard(rig, old, { user: kai }),
+    ];
+    for (const run of runs) assert.equal(replyText(run), NEEDS_BAN);
+    refused(await asManager(rig, kai, "method", "undo", { case: old }), "You need Ban Members in this server to do that.");
+    refused(await asManager(rig, kai, "method", "appeal", { case: old, answer: "accept" }), "You need Ban Members in this server to do that.");
+    const window = await asManager(rig, kai, "data", "case", { case: old });
+    ok(window);
+    assert.deepEqual([(window.outcome.result as Record<string, unknown>).can_accept, (window.outcome.result as Record<string, unknown>).missing_line], [false, REPLACED_LINE]);
+    // Ada holds Ban Members: refused all the same, before anything changes.
+    const owner = [await press(rig, `moderation:sundo:${old}`, cardOf(rig, old)), await acceptOnCard(rig, old)];
+    for (const run of owner) assert.equal(replyText(run), REPLACED_CARD);
+    refused(await method(rig, "appeal", { case: old, answer: "accept" }), REPLACED_PAGE);
+    assert.deepEqual([...runs, ...owner].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), []);
+    assert.deepEqual([statusOf(rig, old), appealOf(rig, old)?.answer], ["right", undefined]);
+    assert.doesNotMatch(replyText(await checkAppeal(rig, old, BO)), /Good news/, "Check my appeal still says it waits");
+  } finally { rig.close(); }
+});
+
+test("53: a strike whose step banned them, then a newer ban: its Undo is refused (the page hides it and says why) and its Accept too; a step ban Discord won't lift leaves the appeal unanswered and sends nothing, and the strike stands", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    decideWith(rig, {});
+    for (const person of [BO, CY]) ok(await rig.command("mod warn", { member: person.id, reason: "spam" }));
+    const [bo, cy] = [cases(rig, IDS.bo)[0]!.case_id, cases(rig, IDS.cy)[0]!.case_id];
+    ok(all(await fireTimers(rig, "queue")));
+    assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["warn", "ban"], ["warn", "ban"]], "each step banned them");
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) ok(await appealFrom(rig, id, person));
+
+    // Bo: unbanned with /mod unban since. His strike's ban was replaced.
+    ok(await rig.command("mod unban", { member: IDS.bo }));
+    const undo = await press(rig, `moderation:sundo:${bo}`, cardOf(rig, bo));
+    assert.equal(replyText(undo), REPLACED_CARD);
+    refused(await method(rig, "appeal", { case: bo, answer: "accept" }), REPLACED_PAGE);
+    const window = await read(rig, "case", { case: bo });
+    assert.deepEqual([window.can_accept, window.missing_line], [false, REPLACED_LINE]);
+    assert.equal(statusOf(rig, bo), "right");
+
+    // Cy: Discord won't unban. Accept answers nothing, and tells Cy nothing.
+    rig.refusals.set("unban", "Discord is not letting the bot unban that member");
+    const accept = await acceptOnCard(rig, cy);
+    assert.match(replyText(accept), /^Discord refused to unban Cy\./);
+    const page = await method(rig, "appeal", { case: cy, answer: "accept" });
+    refused(page, "Discord said no. Try again in a minute.");
+    assert.deepEqual([...dms(accept), ...dms(page)], []);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.status), ["right", "right"], "the strike and its ban stand");
+    assert.equal(appealOf(rig, cy)?.answer, undefined);
+    // Once Discord lets it: unbanned, the strike gone, and told so.
+    rig.refusals.delete("unban");
+    const went = await acceptOnCard(rig, cy);
+    assert.deepEqual(calls(went, "unban").map(call => call.args[1]), [IDS.cy], "one unban, not two");
+    assert.deepEqual(cases(rig, IDS.cy).map(c => c.status), ["accepted", "accepted"]);
+    assert.match(dms(went).join(""), /Good news.*The strike is gone\. You're unbanned\./);
+  } finally { rig.close(); }
+});
+
 // ── Code review M6: a step's ban is its own member's, and a dropped one leaves its strike ──
 
 test("M6: a strike's step ban Discord refuses for good leaves the strike with no ban; the server's next case (Cy's warn, under the same number) is never claimed by the strike's Undo, nor is a number kept from before", options, async () => {
