@@ -136,7 +136,9 @@ test("mentions come from rendered message text, with 50 distinct ids of each kin
     layout: [{ type: "text", content: at(7) }, { type: "section", text: at(8) }, { type: "container", components: [{ type: "section", text: [at(9), at(10)] }, { type: "container", components: [{ type: "text", content: at(11) }] }] }],
     arbitrary: "<@300000000000000099>", components: [{ label: "<@300000000000000098>" }], url: "<@300000000000000097>" };
   assert.deepEqual(pageMentionIds(value, [[]]).users, new Set(marks));
-  const many = Array.from({ length: 70 }, (_, i) => String(BigInt(U) + BigInt(i))).map(id => `<@${id}><@!${id}><@&${id}><#${id}>`).join(" ");
+  // 200 ids about 190 characters apart (38,000 in all): the 50th of each kind sits past one token's 6,000 steps, and
+  // all of them within 30 tokens' 50,000.
+  const many = Array.from({ length: 200 }, (_, i) => String(BigInt(U) + BigInt(i))).map(id => `<@${id}><@!${id}><@&${id}><#${id}> ${"x".repeat(96)}`).join(" ");
   const ids = pageMentionIds([many, "<@123><#1234567890123456789012>"], [[PAGE_EACH]], pageNameBudget(30));
   for (const set of Object.values(ids)) assert.equal(set.size, 50);
   const oneFetch = pageMentionIds([many], [[PAGE_EACH]], pageNameBudget(1));
