@@ -243,7 +243,7 @@ test("10. A go-live posts one alert in each server's channel with the ping in it
     // The row is live with its alert, and a refresh is 5 minutes out.
     for (const guild of [IDS.guildA, IDS.guildB]) {
       const row = rowFor(rig, "twitch", "sam", guild)!;
-      assert.equal(row.live, 1);
+      assert.equal(row.live, 1, JSON.stringify(run.logs));
       assert.equal(row.stream_id, live.id);
       assert.match(row.alert_id ?? "", /^\d+$/);
       assert.equal(row.title, "Speedruns");
@@ -273,7 +273,7 @@ test("11. A channel's own ping role is pinged instead of the server's, and Notif
     ok(await rig.click("streams:role", { messageId: card.id }));
     const role = streamsSettings(rig).pingRole as string;
     assert.match(role, /^\d{17,20}$/);
-    rig.exec("update streams_channels set ping_role = ?, last_ping_at = null, live = 0, ended_at = ?, alert_id = null where key = 'jo'", role, Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set ping_role = ?, last_ping_at = null, live = 0, ended_at = ?, alert_id = null where key = 'jo'", role, Date.now() - HOUR);
     twitch.goLive("jo", { id: "st-jo-2" });
     const second = await rig.twitch("online", "jo", { id: "st-jo-2", name: "Jo" });
     const alertText = sent(second, ALERTS);
@@ -317,7 +317,7 @@ test("Notify me refuses a role the bot didn't make, and one that carries permiss
     // @Moderator carries permissions (staff edited the role the bot made, or an old alert's button names it): never given
     // out, and the setup card says so as it opens.
     setStreams(rig, { pingRole: PING });
-    rig.exec("insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", `streams:join:${IDS.guildA}`, JSON.stringify(PING));
+    rig.execIn(null, "insert into kv (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", `streams:join:${IDS.guildA}`, JSON.stringify(PING));
     const card = await setup(rig);
     assert.match(said(card.run), /⚠️ @Moderator carries permissions, so 🔔 Notify me can't give it out\./);
     // And the card offers the button again, so staff can make a role members may join.
@@ -360,7 +360,7 @@ test("13. The refresh edits the alert with the title Twitch gave late, its game 
     ok(await rig.twitch("online", "sam", { id: "st-1", name: "Sam", title: "Speedruns", game: "Minecraft" }));
     // Five minutes in, Twitch has a new title and a fresh preview.
     twitch.goLive("sam", { id: "st-1", title: "Speedruns 2", game: "Minecraft", thumbnail: "https://static-cdn.jtvnw.net/previews-ttv/live_user_sam-1280x720-b.jpg" });
-    const refresh = ok(await rig.alarm());
+    const refresh = ok(await rig.alarm("core:timer", null));
     assert.match(textOf(edits(refresh)[0]!.message), /Speedruns 2/);
     assert.match(JSON.stringify(edits(refresh)[0]!.message), /1280x720-b\.jpg/);
     assert.equal(rowFor(rig, "twitch", "sam")!.title, "Speedruns 2");
@@ -426,14 +426,14 @@ test("15. A stream back 6 minutes after its end edits the same alert to Back liv
     assert.equal(edits(back)[0]!.id, alert);
     // Ended, then live again half an hour later: a new alert, without the ping (Ping again only after is 2 hours).
     const endedAt = Date.now() - 30 * 60_000;
-    rig.exec("update streams_channels set live = 0, ended_at = ?, alert_id = null, last_ping_at = ? where platform = 'twitch' and key = 'sam'", endedAt, Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ?, alert_id = null, last_ping_at = ? where platform = 'twitch' and key = 'sam'", endedAt, Date.now() - HOUR);
     twitch.goLive("sam", { id: "st-3" });
     const later = await rig.twitch("online", "sam", { id: "st-3", name: "Sam" });
     const fresh = sent(later, ALERTS);
     assert.match(fresh, /\*\*Sam\*\* is live on Twitch!/);
     assert.deepEqual(mentions(fresh), []);
     // Past 2 hours: the ping is back.
-    rig.exec("update streams_channels set live = 0, ended_at = ?, alert_id = null, last_ping_at = ? where platform = 'twitch' and key = 'sam'", Date.now() - 60 * 60_000, Date.now() - 3 * HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ?, alert_id = null, last_ping_at = ? where platform = 'twitch' and key = 'sam'", Date.now() - 60 * 60_000, Date.now() - 3 * HOUR);
     twitch.goLive("sam", { id: "st-4" });
     const next = await rig.twitch("online", "sam", { id: "st-4", name: "Sam" });
     assert.deepEqual(mentions(sent(next, ALERTS)), [PING]);
@@ -469,8 +469,8 @@ test("17. The sweep ends a live row whose offline never came, from one read, and
     const online = await rig.twitch("online", "sam", { id: "st-1", name: "Sam", title: "Speedruns" });
     assert.equal(sends(online).length, 1);
     // Two hours later no end ever came for Sam, and Jo's read says she is still live with a new title.
-    rig.exec("update streams_channels set started_at = ?, checked_at = ? where guild_id = ? and key = 'sam'", Date.now() - 2 * HOUR, Date.now() - 2 * HOUR, IDS.guildA);
-    rig.exec("update streams_channels set live = 1, stream_id = 'st-2', started_at = ?, checked_at = ? where guild_id = ? and key = 'jo'", Date.now() - HOUR, Date.now() - 2 * HOUR, IDS.guildA);
+    rig.execIn(null, "update streams_channels set started_at = ?, checked_at = ? where guild_id = ? and key = 'sam'", Date.now() - 2 * HOUR, Date.now() - 2 * HOUR, IDS.guildA);
+    rig.execIn(null, "update streams_channels set live = 1, stream_id = 'st-2', started_at = ?, checked_at = ? where guild_id = ? and key = 'jo'", Date.now() - HOUR, Date.now() - 2 * HOUR, IDS.guildA);
     twitch.offline("sam").video("sam", { id: "v1", createdAt: Date.now() - 2 * HOUR });
     twitch.goLive("jo", { id: "st-2", title: "Art", game: "Art" });
     const run = await sweep(rig);
@@ -522,10 +522,10 @@ test("18. A channel followed in 40 servers: 10 alerts post in the event, 30 fan 
     assert.ok(fans.every(timer => timer.due <= Date.now() + 1_000));
     const fired = await fireAll(rig, 40);
     assert.equal(fired.reduce((all, one) => all + sends(one).length, 0), 30);
-    const withAlert = rig.query("select guild_id from streams_channels where live = 1 and alert_id is not null");
+    const withAlert = rig.queryIn(null, "select guild_id from streams_channels where live = 1 and alert_id is not null");
     assert.equal(withAlert.length, 40);
     assert.equal(new Set(withAlert.map(row => (row as { guild_id: string }).guild_id)).size, 40);
-    assert.equal(rig.query("select id from probe_streams where name = 'streams:live'").length, 40);
+    assert.equal(rig.queryIn(null, "select id from probe_streams where name = 'streams:live'").length, 40);
   } finally { rig.close(); }
 });
 
@@ -919,9 +919,9 @@ test("/stream list names who is live and the channels followed, asks a member to
     assert.match(answer(again), /You just asked\. Try again in a few seconds\./);
     // Nobody live, and nothing followed at all.
     rig.exec("delete from core_cooldowns");
-    rig.exec("update streams_channels set live = 0");
+    rig.execIn(null, "update streams_channels set live = 0");
     assert.match(said(await rig.command("stream list", {}, { user: bo })), /Nobody is live right now\./);
-    rig.exec("delete from streams_channels");
+    rig.execIn(null, "delete from streams_channels");
     rig.exec("delete from core_cooldowns");
     assert.match(said(await rig.command("stream list", {}, { user: bo })), /No channels yet\. Staff add them with \/stream setup\./);
   } finally { rig.close(); }
@@ -956,7 +956,7 @@ test("Removing a channel from setup deletes the row and stops hearing it, unless
     setStreams(rig, { memberAdds: true });
     assert.match(answer(await rig.click("streams:linkform", { user: bo, modal: "streams-link", fields: { link: "twitch.tv/bo_live" } })), /Staff removed that channel from this server's alerts\. Ask them if you'd like it back\./);
     // A blocked row older than 90 days is deleted by the daily sweep.
-    rig.exec("update streams_channels set added_at = ? where key = 'bo_live' and state = 'blocked'", Date.now() - 91 * DAY);
+    rig.execIn(null, "update streams_channels set added_at = ? where key = 'bo_live' and state = 'blocked'", Date.now() - 91 * DAY);
     ok(await sweep(rig));
     assert.equal(rowFor(rig, "twitch", "bo_live"), undefined);
   } finally { rig.close(); }
@@ -1023,7 +1023,7 @@ test("The daily check respects the event's call budget when many feeds are due: 
     const run = await sweep(full.rig);
     assert.equal(full.feeds.reads.length, 20);
     assert.equal(new Set(full.feeds.reads).size, 20);
-    assert.equal(full.rig.query<{ n: number }>("select count(*) as n from streams_channels where platform = 'youtube'")[0]!.n, 20);
+    assert.equal(full.rig.queryIn<{ n: number }>(null, "select count(*) as n from streams_channels where platform = 'youtube'")[0]!.n, 20);
     assert.ok(run.outcome.ok);
   } finally { full.rig.close(); }
 });
@@ -1057,7 +1057,7 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     const taken = await rig.click("streams:linkform", { user: cy, modal: "streams-link", fields: { link: "twitch.tv/bo_live" } });
     assert.match(answer(taken), /That channel is already linked to another member here\. If it's yours, ask the staff\./);
     ok(await rig.click("streams:linkform", { user: cy, modal: "streams-link", fields: { link: "twitch.tv/cy_live" } }));
-    rig.exec("update kv set value = ? where key = ?", JSON.stringify({ login: "cy_live", code: "cb-ABCDE", at: Date.now() - 31 * 60_000 }), `streams:proof:${IDS.guildA}:${IDS.cy}`);
+    rig.execIn(null, "update kv set value = ? where key = ?", JSON.stringify({ login: "cy_live", code: "cb-ABCDE", at: Date.now() - 31 * 60_000 }), `streams:proof:${IDS.guildA}:${IDS.cy}`);
     assert.match(answer(await rig.click("streams:proof", { user: cy })), /That code ran out\. Press Link my channel to start again\./);
     // His go-live: the members' channel, no ping and no Notify me, and streams:live says it is a member's.
     twitch.goLive("bo_live", { id: "st-bo-1", title: "Minecraft with viewers" });
@@ -1068,14 +1068,14 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     assert.equal(events(rig, "streams:live").at(-1)!.data.list, "members");
     // Twitch marks his next one mature and the server doesn't post those: held back, and his card says why.
     twitch.goLive("bo_live", { id: "st-bo-2", mature: true, title: "Late night" });
-    rig.exec("update streams_channels set live = 0, ended_at = ? where key = 'bo_live'", Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ? where key = 'bo_live'", Date.now() - HOUR);
     const mature = await rig.twitch("online", "bo_live", { id: "st-bo-2", name: "Bo Live", title: "Late night", game: "Minecraft" });
     assert.deepEqual(sends(mature), []);
     assert.equal(rowFor(rig, "twitch", "bo_live")!.skipped, "mature");
     const mine = await rig.click("streams:link", { user: bo });
     assert.match(said(mine), /Twitch marks it for mature audiences, and this server doesn't post those/);
     // An AI look at the title that says it breaks the rules holds it back, and Bo's card says so.
-    rig.exec("update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
     rig.decide = async () => ({ answers: { unsafe: { type: "noul" as const, noul: 0.95 } } });
     twitch.goLive("bo_live", { id: "st-bo-3", title: "Something awful" });
     const unsafe = await rig.twitch("online", "bo_live", { id: "st-bo-3", name: "Bo Live", title: "Something awful", game: "Minecraft" });
@@ -1083,7 +1083,7 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     assert.equal(rowFor(rig, "twitch", "bo_live")!.skipped, "unsafe");
     assert.match(said(await rig.click("streams:link", { user: bo })), /Its title or name looked against the rules here\./);
     // A topic the server asks about: the AI says it doesn't fit, so it's held back and Bo's card says what it wanted.
-    rig.exec("update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
     setStreams(rig, { memberTopic: "Minecraft on our server" });
     rig.decide = async () => ({ answers: { unsafe: { type: "noul" as const, noul: 0.01 }, fits: { type: "noul" as const, noul: 0.2 } } });
     twitch.goLive("bo_live", { id: "st-bo-5", title: "A different game" });
@@ -1091,7 +1091,7 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     assert.equal(rowFor(rig, "twitch", "bo_live")!.skipped, "topic");
     assert.match(said(await rig.click("streams:link", { user: bo })), /It didn't seem to be about Minecraft on our server\./);
     // The AI out of budget or busy: the alert still posts, without the title.
-    rig.exec("update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
     rig.decide = async () => { throw new Error("This bot has used today's AI budget ($2.00); it resets at midnight UTC"); };
     twitch.goLive("bo_live", { id: "st-bo-6", title: "Minecraft on our server" });
     const untitled = await rig.twitch("online", "bo_live", { id: "st-bo-6", name: "Bo Live", title: "Minecraft on our server" });
@@ -1102,7 +1102,7 @@ test("23-29. With members link their own on, Bo proves his channel with a code i
     rig.exec("delete from core_cooldowns");
     ok(await rig.click("streams:link", { user: bo }));
     setStreams(rig, { memberRole: PING });
-    rig.exec("update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
+    rig.execIn(null, "update streams_channels set live = 0, ended_at = ?, skipped = null where key = 'bo_live'", Date.now() - HOUR);
     twitch.goLive("bo_live", { id: "st-bo-4", title: "Minecraft" });
     const gated = await rig.twitch("online", "bo_live", { id: "st-bo-4", name: "Bo Live", title: "Minecraft", game: "Minecraft" });
     assert.deepEqual(sends(gated), []);

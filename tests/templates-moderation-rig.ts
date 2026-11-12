@@ -90,8 +90,15 @@ export const rowValue = (rig: TemplateRig, guild: string, key: string) => {
   const [row] = rig.query<{ value: string }>("select value from moderation_server where guild_id = ? and key = ?", guild, key);
   return row ? JSON.parse(row.value) : undefined;
 };
-export const setRow = (rig: TemplateRig, guild: string, key: string, value: unknown) =>
+export const setRow = (rig: TemplateRig, guild: string, key: string, value: unknown) => {
+  if (rig.version.manifest.storage === "server" && !guild && ["ai_paused_until", "ai_budget_until", "ai_failures"].includes(key)) {
+    rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
+    const old = rig.queryIn<{ value: string }>(null, "select value from kv where key = 'moderation:ai-pause'")[0];
+    const pause = old ? JSON.parse(old.value) : {};
+    rig.execIn(null, "insert into kv (key, value) values ('moderation:ai-pause', ?) on conflict (key) do update set value = excluded.value", JSON.stringify({ ...pause, [key]: value }));
+  }
   rig.exec("insert into moderation_server (guild_id, key, value) values (?, ?, ?) on conflict (guild_id, key) do update set value = excluded.value", guild, key, JSON.stringify(value));
+};
 
 /** Moderation's settings in a server, as /settings stores them (the alerts channel set, unless given). */
 export function setMod(rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) {

@@ -193,8 +193,9 @@ a stream of changes can't keep pushing back, or arming a daily timer once). `cor
 
 ## The sweep
 
-`sweep(sweep, ctx, core)` runs hourly for every module that has one, from one manifest schedule (`core:sweep`; a bot has
-25 schedules in all). `sweep.daily` is true on the first one of each UTC day. Tidy up, delete old rows, catch what a
+`sweep(sweep, ctx, core)` runs hourly for every module that has one. New server-storage bots use a
+`core:server-sweep` alarm in each server and the `core:sweep` manifest schedule for shared work. Legacy bots use
+that manifest schedule for their single database (a bot has 25 manifest schedules in all). `sweep.daily` is true on the first one of each UTC day. Tidy up, delete old rows, catch what a
 timer missed, across every server (its tables have `guild_id`). A sweep cut short goes on a second later: core runs
 each module's sweep in turn while the run has time and has made under 600 platform calls, and the modules left go on
 from a core timer. A sweep over many rows checks `core.callsLeft()` as well as `core.timeLeft()`.
@@ -320,3 +321,24 @@ Typed times (`when.ts`): `parseWhen(text, now, zone, { ampm, time })` reads what
 - No `let`, `var` or empty `[]`/`{}`/`Map`/`Set` at a file's top level: each event runs in a fresh sandbox.
 - The message handler runs for every message: few queries, no Discord call unless it acts.
 - A loop over many rows or members checks `core.callsLeft()` (and `core.timeLeft()`) and goes on in a timer.
+
+
+## Storage
+
+New template starts use `compose(modules, { storage: "server" })` in `bot.ts`. Keep that option when
+changing the bot. Module updates leave `bot.ts` alone so an existing bot's data is never moved by an update.
+
+`ctx.sql` and `ctx.kv` belong to the event's server. A DM, webhook, feed or manifest schedule has no
+server and uses the shared store instead. Module migrations run independently in each database;
+never combine the modules' lists into `manifest.migrations`. `sharedMigrations` on a module creates
+only its deliberately shared tables. A server event's core helpers reject a different server id.
+
+Sweeps have one hourly alarm per server, as well as the shared sweep for global work. A page uses the
+selected server's database. Page data handlers stay read-only.
+
+Streams keep follow and delivery state in `ctx.shared`; settings stay in each server, with the
+stream delivery settings mirrored for global notifications. Character and economy data stay in
+the current server. Character DMs have their own memory, without notes from other servers.
+Moderation case records stay in their server; a small shared receipt and inbox carry a member's DM
+appeal to it. The server checks the case and current settings before accepting the appeal, then
+notifies the member. No full case record is copied to the shared store.

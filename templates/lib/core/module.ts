@@ -74,6 +74,8 @@ export interface Sweep { at: number; daily: boolean }
 
 /** The helpers a module's handlers get as their third argument, scoped to that module and this event. */
 export interface Core<S extends Settings = Settings> {
+  /** The composed bot's storage mode. */
+  readonly storage: "server" | "bot";
   /** The module's id. */
   readonly id: string;
   /** The module's settings in a server, defaults where nobody changed them (one query per event for every module). */
@@ -270,6 +272,10 @@ export interface Module<S extends Settings = Settings> {
   manifest?: Manifest;
   /** SQL run once each, in order, never edited after release: add a new one to change a table. */
   migrations?: readonly string[];
+  /** Deliberate cross-server state for global events, migrated separately in ctx.shared.sql. */
+  sharedMigrations?: readonly string[];
+  /** Public delivery settings mirrored for this module's global events. */
+  sharedSettings?: boolean;
   settings?: S;
   /** It checks staff with core.isStaff: /settings then shows the server's staff roles (General page). */
   staff?: boolean;
@@ -288,7 +294,7 @@ export interface Module<S extends Settings = Settings> {
   settingsChanged?(guild: string, changed: ReadonlyArray<Extract<keyof S, string> | GeneralKey>, ctx: Ctx, core: Core<S>): Result;
   /** /settings' Recheck on one of its problems (post()'s stop is cleared first): resume what it paused. A text to show. */
   recheck?(guild: string, purpose: string, ctx: Ctx, core: Core<S>): Result<string | void>;
-  /** Hourly, across every server (one manifest schedule for all modules): tidy up, catch what timers missed. */
+  /** Hourly in each server database and in the shared database: tidy up, catch what timers missed. */
   sweep?(sweep: Sweep, ctx: Ctx, core: Core<S>): Result;
   /** Bus listeners, by event name ("tickets:open"): run in compose order, in the emitter's event (events.ts). */
   on?: { [K in EventName]?: Listener<K, S> };

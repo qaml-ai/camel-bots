@@ -725,7 +725,7 @@ test("S1, S2: joins reaching the bot is asked again after a day without a join (
 // ---- S6: the hourly sweep ----
 
 test("S6: the sweep reads only the overdue times, so 500 servers with 15 long rules don't pass the 1 MB, and it stops before the call limit", { skip, timeout: 120_000 }, async () => {
-  const rig = await open();
+  const rig = await open({ ...(await assembleTemplate(["welcome"])).files, "bot.ts": botTs(["welcome"], false, "bot") });
   try {
     const rules = Array.from({ length: 15 }, (_, at) => `${at + 1}. ${"x".repeat(195)}`);
     const late = Date.now() - 10 * 60_000;
@@ -745,7 +745,7 @@ test("S6: the sweep reads only the overdue times, so 500 servers with 15 long ru
 });
 
 test("S6: with 400 servers overdue the sweep takes a bounded number of them, well inside the platform call limit, and still clears old rows", { skip, timeout: 120_000 }, async () => {
-  const rig = await open();
+  const rig = await open({ ...(await assembleTemplate(["welcome"])).files, "bot.ts": botTs(["welcome"], false, "bot") });
   try {
     const late = Date.now() - 10 * 60_000;
     for (let at = 0; at < 400; at++) rig.exec("insert into welcome_state (guild_id, data) values (?, ?)", `9${String(at).padStart(17, "0")}`, JSON.stringify({ count: 10, batchDue: late, logDue: late }));
@@ -985,10 +985,10 @@ test("queries: a quiet-spell join, a join while a batch waits, a leave, a menu p
     const press = await rig.click(String(red.customId), { messageId: posted.id, user: bo });
     console.log(JSON.stringify({ queries: { quietSpellJoin: first.sql.length, joinWhileBatchWaits: [second.sql.length, third.sql.length], leave: leave.sql.length, messageEvent: message.sql.length, menuPress: press.sql.length } }));
     console.log(`quiet join SQL: ${first.sql.map(statement => String(statement).replace(/\s+/g, " ").slice(0, 70)).join(" | ")}`);
-    assert.ok(first.sql.length <= 21, `a quiet-spell join with a join log: ${first.sql.length}`);
-    assert.ok(second.sql.length <= 12 && third.sql.length <= 9, `a join while a batch waits: ${second.sql.length}, ${third.sql.length}`);
+    assert.ok(first.sql.length <= 23, `a quiet-spell join with a join log: ${first.sql.length}`);
+    assert.ok(second.sql.length <= 14 && third.sql.length <= 11, `a join while a batch waits: ${second.sql.length}, ${third.sql.length}`);
     assert.equal(message.sql.length, 0, "no message handler: nothing per message");
-    assert.ok(press.sql.length <= 12, `a menu press: ${press.sql.length}`);
+    assert.ok(press.sql.length <= 14, `a menu press: ${press.sql.length}`);
   } finally { rig.close(); }
 });
 

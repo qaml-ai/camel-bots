@@ -76,7 +76,7 @@ async function rig(existing: Record<string, string> = {}) {
 test("use_template records every new lib/ file's exact hash and templates version, without bot.ts or NOTES.md", async () => {
   const { db, bot, files, use } = await rig();
   await use();
-  assert.match(files["bot.ts"], /compose\(\[dice\]\)/);
+  assert.match(files["bot.ts"], /compose\(\[dice\], \{ storage: "server" \}\)/);
   assert.ok(files["NOTES.md"]);
   const copies = await readCopies(db, bot);
   assert.deepEqual(withoutTime(copies), originals({ ...templateFiles("core"), ...templateFiles("dice") }));

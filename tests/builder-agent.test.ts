@@ -568,7 +568,7 @@ test("previews' AI comes out of the person's camel-builder budget, with their bu
   volume.files.set("/bot.ts", {
     content: Buffer.from(`
       import type { Bot, Manifest } from "camel-bots";
-      export const manifest = { commands: [{ name: "ask", description: "Ask" }] } satisfies Manifest;
+      export const manifest = { storage: "server", commands: [{ name: "ask", description: "Ask" }] } satisfies Manifest;
       export default { async command(event, ctx) { await ctx.reply((await ctx.ai("what's up?")).text); } } satisfies Bot;`),
     version: ++volume.seq,
   });

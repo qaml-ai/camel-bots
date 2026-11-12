@@ -275,7 +275,7 @@ test("9-11. ignore-me and ignore member: toggles, applied to the call at once an
   } finally { grouped.close(); }
 });
 
-test("12-14. A call's first speech starts its record (camel's start, the ignore list, the how-to line); the next costs four queries and no call; the how-to line every 6 hours, the notes line every call; a tuned-out speaker heard is applied at once", { skip, timeout: 90_000 }, async () => {
+test("12-14. A call's first speech starts its record (camel's start, the ignore list, the how-to line); the next costs five queries and no call; the how-to line every 6 hours, the notes line every call; a tuned-out speaker heard is applied at once", { skip, timeout: 90_000 }, async () => {
   const rig = await TemplateRig.start(["voice"], pool);
   try {
     // 12. Bo asked not to be heard before the call.
@@ -293,7 +293,7 @@ test("12-14. A call's first speech starts its record (camel's start, the ignore 
     assert.deepEqual(second.actions, []);
     assert.deepEqual(second.calls, []);
     assert.deepEqual(second.voice, []);
-    assert.ok(second.sql.length <= 4, `${second.sql.length} queries: ${second.sql.join(" | ")}`);
+    assert.ok(second.sql.length <= 5, `${second.sql.length} queries: ${second.sql.join(" | ")}`);
     console.log(JSON.stringify({ speechQueries: second.sql.length }));
 
     // 13. A new call two hours after the how-to line: none; with notes on, the notes line at its start, and the next's.
@@ -426,7 +426,7 @@ test("23. Text replies: the voice agent, streamed, one conversation a channel, a
     // The first event made the tables; a later one in a chat seen before is the cheap path.
     const cheap = await rig.message("mochi, and you?", { user: bo, mentionsBot: true });
     assert.equal(cheap.agentSends.length, 1);
-    assert.ok(cheap.sql.length <= 4, `${cheap.sql.length} queries: ${cheap.sql.join(" | ")}`);
+    assert.ok(cheap.sql.length <= 5, `${cheap.sql.length} queries: ${cheap.sql.join(" | ")}`);
     console.log(JSON.stringify({ textReplyQueries: cheap.sql.length }));
     assert.equal((await rig.message("not for it", { user: ada })).outcome.reason, "not_delivered");
     // Within 3 seconds: nothing.

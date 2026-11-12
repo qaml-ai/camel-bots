@@ -152,9 +152,9 @@ test("2, 4, 22. no AI for chat, outside help channels unless addressed, or durin
     // #spam isn't a help channel: nothing, and no query beyond core's.
     const elsewhere = await rig.message("how do I verify?", { user: bo, channel: RULES });
     assert.deepEqual(helpdeskSql(elsewhere), []);
-    // The cheap path: core's two queries (its migrations, the server's settings), nothing of the help desk's.
-    assert.equal(elsewhere.sql.length, 2, elsewhere.sql.join("\n"));
-    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 2, "a help-channel message the skip rules catch: core's two");
+    // The cheap path: core's migration checks and settings (its migrations, the server's settings), nothing of the help desk's.
+    assert.equal(elsewhere.sql.length, 4, elsewhere.sql.join("\n"));
+    assert.equal((await rig.message("lol ok", { user: bo })).sql.length, 4, "a help-channel message the skip rules catch: core's two");
     assert.equal(asked.length, 0);
     const addressed = await rig.message("mochi, how do I verify?", { user: bo, channel: RULES, mentionsBot: true });
     ok(addressed);

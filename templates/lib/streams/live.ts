@@ -201,7 +201,7 @@ export async function liveSafetyNet(ctx: Ctx, core: StreamsCore): Promise<void> 
     for (const row of rows.filter(found => found.key === login)) {
       // Each server alone; one Discord asked to wait with is read again next hour.
       try {
-        await ctx.sql.transaction(async () => {
+        await ctx.shared.sql.transaction(async () => {
           if (!stream) return goOffline(ctx, core, row, Date.now(), replay);
           return applyRead(ctx, row, stream, notifyRole(row, await core.settings(row.guild_id), await joinRole(ctx, row.guild_id)));
         });
@@ -221,12 +221,12 @@ export async function dailyTwitch(ctx: Ctx, core: StreamsCore): Promise<void> {
   let following;
   try { following = await ctx.twitch.following(); } catch (error) { console.warn(`[streams] couldn't list the Twitch channels heard: ${errorText(error)}`); return; }
   const keys = new Set(await followedKeys(ctx, "twitch"));
-  const gone = new Set((await ctx.sql.query<{ key: string }>("select distinct key from streams_channels where platform = 'twitch' and state = 'gone'")).map(row => row.key));
+  const gone = new Set((await ctx.shared.sql.query<{ key: string }>("select distinct key from streams_channels where platform = 'twitch' and state = 'gone'")).map(row => row.key));
   // Up to 100 channels heard, an exec and maybe an unfollow each: past the room left, the rest wait for the next sweep.
   for (const heard of following) {
     if (core.callsLeft() < 300) return;
-    if (heard.status === "not_found") await ctx.sql.exec("update streams_channels set state = 'gone' where platform = 'twitch' and key = ? and state = 'on'", heard.login);
-    if (heard.status === "listening" && gone.has(heard.login)) await ctx.sql.exec("update streams_channels set state = 'on' where platform = 'twitch' and key = ? and state = 'gone'", heard.login);
+    if (heard.status === "not_found") await ctx.shared.sql.exec("update streams_channels set state = 'gone' where platform = 'twitch' and key = ? and state = 'on'", heard.login);
+    if (heard.status === "listening" && gone.has(heard.login)) await ctx.shared.sql.exec("update streams_channels set state = 'on' where platform = 'twitch' and key = ? and state = 'gone'", heard.login);
     if (heard.from === "follow" && !keys.has(heard.login)) await stopHearing(ctx, heard.login);
   }
   const heard = new Set(following.map(entry => entry.login));

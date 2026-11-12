@@ -31,7 +31,9 @@ export function isBusy(error: unknown): boolean {
 /** Run `run` as `module`'s part of the event: its result, or BUSY or FAILED (its writes undone, logged, counted). */
 export async function isolated<T>(s: Scope, module: AnyModule, what: string, guild: string | null | undefined, run: () => T | Promise<T>, failed?: (error: unknown) => Promise<void>): Promise<T | typeof BUSY | typeof FAILED> {
   try {
-    return await s.ctx.sql.transaction(async () => await run());
+    return await s.ctx.sql.transaction(async () => s.serverStorage && s.guild !== null
+      ? s.ctx.shared.sql.transaction(async () => await run())
+      : await run());
   } catch (error) {
     forget(s);
     if (isBusy(error)) {

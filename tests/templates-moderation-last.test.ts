@@ -5,12 +5,20 @@
 // tests' (templates-moderation-rig.ts); a page call is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { assembleTemplate } from "../src/templates/assemble.ts";
 import type { CommandPermission } from "../src/types.ts";
 import { IDS, type PageAs, type PagePerson, type Run, type TemplateRig } from "./template-harness.ts";
 import {
-  all, ALERTS, BO, cases, CY, DAY, decideWith, fireTimers, host, HOUR, message, MODERATOR, newAccount, ok, replyText, rigWith, send, skip, snowflake, TIMED_OUT,
+  all, ALERTS, BO, cases, CY, DAY, decideWith, fireTimers, host, HOUR, message, MODERATOR, newAccount, ok, replyText, rigWith as baseRigWith, send, skip, snowflake, TIMED_OUT,
   type Person,
 } from "./templates-moderation-rig.ts";
+
+// These v20 regressions exercise legacy synchronous DM appeals, including checking a
+// current ban from the DM database. Server-mode inbox delivery is covered separately.
+async function rigWith(ids: string[] | Record<string, string> = ["moderation"], settings: Record<string, unknown> = {}, options: { gentle?: boolean } = {}) {
+  const files = Array.isArray(ids) ? (await assembleTemplate(ids)).files : { ...ids };
+  return baseRigWith({ ...files, "bot.ts": files["bot.ts"]!.replace(', { storage: "server" }', '') }, settings, options);
+}
 
 const options = { skip, timeout: 180_000 };
 const GUILD = IDS.guildA;

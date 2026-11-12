@@ -79,7 +79,7 @@ a day, Daily question channel and time, Daily questions from, Daily topic, Weekl
 
 ## Tables (`store.ts`, append-only migrations)
 
-`trivia_questions` (own questions; `guild_id ''` is the bot-wide AI cache, 3,000 at most), `trivia_ids` (the last id given,
+`trivia_questions` (own questions; `guild_id ''` is the AI cache in this server's database, 3,000 at most; legacy bots share that cache), `trivia_ids` (the last id given,
 so a removed question's id never comes back), `trivia_seen` (no repeats
 until a pool runs out), `trivia_benched`, `trivia_reports`, `trivia_rounds` (one row a channel), `trivia_round_questions`,
 `trivia_answers`, `trivia_guesses` (people's messages: deleted at the reveal), `trivia_scores`, `trivia_periods`

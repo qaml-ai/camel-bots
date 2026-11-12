@@ -234,7 +234,7 @@ export const UI_EXPORT = "export const ui = bot.ui satisfies Ui;";
  * too. Without it bot.ts is what it has always been: a bot with no page gets no `ui` export (even an empty one would
  * change its manifest).
  */
-export function botTs(ids: readonly string[], ui = false): string {
+export function botTs(ids: readonly string[], ui = false, storage: "server" | "bot" = "server"): string {
   return [
     "// This bot is put together from modules in lib/ (NOTES.md lists them; lib/core/README.md says how they work).",
     "// The bot's own features go in a module of their own, last in the list (lib/core/README.md, \"This bot's own code\").",
@@ -242,7 +242,7 @@ export function botTs(ids: readonly string[], ui = false): string {
     'import { compose } from "./lib/core/index.ts";',
     ...ids.map(importLine),
     "",
-    `const bot = compose([${ids.map(importName).join(", ")}]);`,
+    `const bot = compose([${ids.map(importName).join(", ")}]${storage === "server" ? ', { storage: "server" }' : ""});`,
     "",
     "export const manifest = bot.manifest satisfies Manifest;",
     "export default bot.handlers satisfies Bot;",
@@ -365,11 +365,12 @@ export async function addModules(existing: Readonly<Record<string, string>>, ids
   const before = resolveModules(present.map(entry => entry.id), catalog).modules.map(entry => entry.id);
   const after = resolveModules([...before, ...added.map(entry => entry.id)], catalog).modules.map(entry => entry.id);
   // A generated bot.ts exports `ui` once a module with a page is in it, and keeps the export from then on.
-  const exported = existing["bot.ts"] === botTs(before, true);
-  const rewritten = exported || existing["bot.ts"] === botTs(before);
+  const storage = [false, true].some(ui => existing["bot.ts"] === botTs(before, ui, "bot")) ? "bot" : "server";
+  const exported = existing["bot.ts"] === botTs(before, true, storage);
+  const rewritten = exported || existing["bot.ts"] === botTs(before, false, storage);
   const paged = added.filter(entry => Object.hasOwn(templateFiles(entry.id, dir), pagePath(entry.id))).map(entry => entry.id);
   const pages = paged.length > 0;
-  if (rewritten && added.length) files["bot.ts"] = botTs(after, exported || pages);
+  if (rewritten && added.length) files["bot.ts"] = botTs(after, exported || pages, storage);
   const core = { bot: Object.hasOwn(existing, "lib/core/index.ts") ? coreVersion(existing["lib/core/version.ts"]) ?? 1 : null, templates: templatesCoreVersion(dir) };
   // A lib/core from before pages can't hold a module's page, and an add never writes over it: the bot updates first.
   const behind = pagesProblem(core.bot, paged);

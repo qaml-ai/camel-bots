@@ -81,5 +81,5 @@ export async function requirePublicCapability(consent: PublicConsent | undefined
 export async function publicStorageProblem(sql: Pick<Sql, "query"> | Db, bot: string, manifest: BotManifest): Promise<string | null> {
   if (manifest.storage === "server") return null;
   const { rows: [row] } = await sql.query("select name from discord_bots where bot = $1 and exists (select 1 from bot_public_servers where bot = $1)", [bot]);
-  return row ? `${row.name} is in other servers, so each server must keep its own data. Keep storage: "server".` : null;
+  return row ? `${row.name} is in other servers, so each server must keep its own data. Keep each server's data separate.` : null;
 }

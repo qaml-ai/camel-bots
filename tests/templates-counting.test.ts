@@ -52,7 +52,7 @@ test("counting: the intro, turns, a twice-in-a-row reset, a save, a save earned,
     // 44: talk is ignored, with no Discord call and no query of counting's.
     const talk = await rig.message("hello", { user: bo });
     assert.deepEqual(talk.calls, []);
-    assert.equal(talk.sql.length, 2, talk.sql.join("\n"));
+    assert.equal(talk.sql.length, 3, talk.sql.join("\n"));
 
     // 40: Ada twice in a row: the count starts again (the run is under 5, so no look-back).
     const twice = await rig.message("4", { user: ada });

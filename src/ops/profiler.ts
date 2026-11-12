@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Db } from "../db.ts";
 import type { BotManifest } from "../types.ts";
 import type { Claim, Ownership } from "../storage/index.ts";
-import { TEMPLATE_HASH } from "../api/bots.ts";
+import { LEGACY_TEMPLATE_HASH, TEMPLATE_HASH } from "../api/bots.ts";
 import { containsToken } from "../discord/apps.ts";
 import { CamelRun, type CamelRunModel } from "../app/camelrun.ts";
 import { providerRefusal } from "../app/refusal.ts";
@@ -434,10 +434,10 @@ async function dueBots(db: Db, model: string, limit: number): Promise<Due[]> {
       where (p.input_hash is distinct from l.hash or p.version is distinct from l.version) and (p.failed_hash is distinct from l.hash or p.retry_at <= now())
       order by p.profiled_at nulls first, l.released_at limit $4
     )
-    select due.bot, due.version, d.name, coalesce(d.description, '') as description, due.hash, due.source_hash = $5 as starter, due.refused_before,
+    select due.bot, due.version, d.name, coalesce(d.description, '') as description, due.hash, due.source_hash = any($5::text[]) as starter, due.refused_before,
       v.manifest, v.script
     from due join bot_versions v using (bot, version) join discord_bots d using (bot) order by due.profiled_at nulls first, due.released_at`,
-  [PROMPT_VERSION, model, PROFILER_LIMITS.settleMin, limit, TEMPLATE_HASH]);
+  [PROMPT_VERSION, model, PROFILER_LIMITS.settleMin, limit, [TEMPLATE_HASH, LEGACY_TEMPLATE_HASH]]);
   return rows.map(row => ({
     bot: row.bot, version: row.version, name: row.name, description: row.description, manifest: row.manifest, script: row.script ?? "",
     hash: row.hash, starter: row.starter === true, refusedBefore: row.refused_before === true,

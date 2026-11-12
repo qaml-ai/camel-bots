@@ -1,6 +1,7 @@
 // Moderation: the server's rules in its own words (built-in checks and AI rules, each with its own response), cards
 // for staff with one-click Undo, Time out, Kick and Ban, strikes that add up to timeouts and fade, appeals, raid
 // protection. A server log is the Logs module's. README.md says what to change where.
+import { APPEAL_POLL } from "./appeal-inbox.ts";
 import type { Manifest, Modal } from "camel-bots";
 import { defineModule, idParts, privately } from "../core/index.ts";
 import { ROLE_PINGS } from "./config.ts";
@@ -11,7 +12,7 @@ import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
 import { queueStepAgain, runJob } from "./respond.ts";
 import { cardButton, deleteHeld } from "./buttons.ts";
-import { answerAppeal, appealTicketClosed, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
+import { answerAppeal, appealTicketClosed, checkAppeal, stopAppeals, submitAppeal, receiveAppeals } from "./appeals.ts";
 import { COMMANDS, banTimeUp, command, recordStaffAction } from "./commands.ts";
 import { rulesClick } from "./rules.ts";
 import { setupClick } from "./setup.ts";
@@ -80,7 +81,7 @@ export default defineModule({
   async member(event, ctx, core) {
     await onJoin(event, ctx, core, await core.settings(event.guild));
   },
-  audit: (event, ctx, core) => recordStaffAction(event, ctx),
+  audit: (event, ctx, core) => recordStaffAction(event, ctx, core),
   command: (event, ctx, core) => command(event, ctx, core),
 
   async interaction(event, ctx, core) {
@@ -101,6 +102,10 @@ export default defineModule({
       return void (await ctx.reply(privately(result.text || UNUSED)));
     }
     if (!(await cardButton(event, ctx, core, parts))) await ctx.reply(privately(UNUSED));
+  },
+
+  async schedule(event, ctx, core) {
+    if (event.name === APPEAL_POLL && event.guild) await receiveAppeals(ctx, core, event.guild);
   },
 
   async timer(timer, ctx, core) {

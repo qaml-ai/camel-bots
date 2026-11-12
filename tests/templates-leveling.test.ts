@@ -79,16 +79,16 @@ test("XP once per cooldown in three queries; bots earn none; another camel bot's
     assert.ok(xp >= 15 && xp <= 25);
     const second = await rig.message("again");
     assert.equal(memberXp(rig, A, IDS.ada)!.xp, xp);
-    assert.equal(second.sql.length, 3);
+    assert.equal(second.sql.length, 4);
     assert.deepEqual(second.calls, []);
     const bot = await rig.message("beep", { user: bo, fromBot: true });
-    assert.equal(bot.sql.length, 1);
+    assert.equal(bot.sql.length, 2);
     assert.equal(memberXp(rig, A, bo.id), undefined);
     await rig.message("other bot", { user: bo, forOtherBot: true });
     assert.ok(memberXp(rig, A, bo.id)!.xp >= 15);
     setLeveling(rig, A, { bonusRoles: [IDS.roleA] });
     const cooling = await rig.message("more", { user: bo });
-    assert.equal(cooling.sql.length, 3);
+    assert.equal(cooling.sql.length, 4);
     assert.deepEqual(cooling.calls, []);
   } finally { rig.close(); }
 });
@@ -275,7 +275,7 @@ test("walks hold in raids and never put roles ahead of another module or server'
     export default defineModule({ id: "probe", title: "Probe", async command(e,c,k) {},
       async message(e,c,k) { if(e.message.content === "raid") { await k.raid.start(${JSON.stringify(A)}, {by:"probe",reason:"test",force:true}); await k.queue.add(e.guild,"timeout",[{}],"moderation"); } },
       async job(j,c,k) { k.log("MODERATION RAN"); } });`);
-  const rig = await TemplateRig.start(files, pool);
+  const rig = await TemplateRig.start({ ...files, "bot.ts": botTs(["leveling", "probe"], false, "bot") }, pool);
   try {
     await rig.command("help"); seed(rig, 5000);
     await rig.command("level-reward", { level: 1, role: IDS.roleA });
@@ -361,11 +361,11 @@ test("role flags cache for fifteen minutes; no-XP fresh messages do no writes or
     assert.equal(called(first, "fetchMember").length, 1);
     assert.equal(memberXp(rig, A, bo.id)!.xp, 0);
     const cool = await rig.message("cooldown", { user: bo });
-    assert.equal(cool.sql.length, 3);
+    assert.equal(cool.sql.length, 4);
     rig.exec("update leveling_members set last_at = 0");
     for (let n = 0; n < 5; n++) {
       const cached = await rig.message("cached", { user: bo });
-      assert.equal(cached.sql.length, 3);
+      assert.equal(cached.sql.length, 4);
       assert.equal(cached.calls.length, 0);
       assert.ok(cached.sql.every(sql => /^select/.test(sql)));
     }
@@ -376,7 +376,7 @@ test("role flags cache for fifteen minutes; no-XP fresh messages do no writes or
     assert.equal(memberXp(rig, A, bo.id)!.xp, 20);
     rig.exec("update leveling_members set last_at = 0");
     const bonus = await rig.message("cached bonus", { user: bo });
-    assert.equal(bonus.sql.length, 4);
+    assert.equal(bonus.sql.length, 5);
     assert.equal(bonus.calls.length, 0);
     assert.equal(memberXp(rig, A, bo.id)!.xp, 40);
   } finally { rig.close(); }
@@ -410,9 +410,9 @@ test("query counts per message are pinned", { skip }, async () => {
     cost("no XP fresh", await rig.message("none", { user: cy }));
     console.log("message costs", JSON.stringify(costs));
     assert.deepEqual(Object.fromEntries(Object.entries(costs).map(([name, value]) => [name, value.sql])), {
-      "past cooldown": 3, "on cooldown": 3, bot: 1, "level up, no rewards": 6,
-      "level up, reward": 8, "level up, busy reward": 9,
-      "bonus stale": 5, "bonus cooldown": 3, "bonus fresh": 4, "no XP stale": 4, "no XP fresh": 3,
+      "past cooldown": 4, "on cooldown": 4, bot: 2, "level up, no rewards": 7,
+      "level up, reward": 9, "level up, busy reward": 10,
+      "bonus stale": 6, "bonus cooldown": 4, "bonus fresh": 5, "no XP stale": 5, "no XP fresh": 4,
     });
     assert.deepEqual(costs["level up, reward"]!.discord, ["fetchMember", "addRole", "send"]);
   } finally { rig.close(); }
@@ -560,7 +560,8 @@ test("rank and paged leaderboard show computed levels, separate servers and safe
   try {
     await rig.command("help");
     for (let n = 1; n <= 23; n++) rig.exec("insert into leveling_members (guild_id, user_id, name, xp, level) values (?, ?, ?, ?, 0)", A, String(500000000000000000n + BigInt(n)), `Member ${n}`, 10000 - n * 100);
-    rig.exec("insert into leveling_members (guild_id, user_id, name, xp) values (?, ?, 'Elsewhere', 99999)", B, IDS.ada);
+    await rig.command("help", {}, { guild: B });
+    rig.execIn(B, "insert into leveling_members (guild_id, user_id, name, xp) values (?, ?, 'Elsewhere', 99999)", B, IDS.ada);
     const board = await rig.command("leaderboard");
     assert.match(reply(board), new RegExp(`Member 1 · Level ${levelFor(9900)} · 9,900 XP`));
     assert.doesNotMatch(reply(board), /Member 11|Elsewhere|<@/);
@@ -797,7 +798,7 @@ test("Recheck over 350 members who need no changes finishes under the Discord ac
 });
 
 test("two walks in one alarm both progress under the shared action cap without failures", { skip }, async () => {
-  const rig = await TemplateRig.start(["leveling"], pool);
+  const rig = await TemplateRig.start({ ...(await assembleTemplate(["leveling"])).files, "bot.ts": botTs(["leveling"], false, "bot") }, pool);
   try {
     await rig.command("help"); reward(rig, 1, IDS.roleA); reward(rig, 1, IDS.roleB, "Silver", B);
     seed(rig, 350); seed(rig, 350, 5, 2000, 600000000000000000n, B);
@@ -1093,7 +1094,7 @@ test("heal timers hitting the shared Discord action cap rearm without failures",
     rig.refuseRoles.clear();
     rig.exec("update core_timers set due = 0");
     const first = (await rig.alarm())!; ok(first);
-    assert.ok(first.calls.length > 200, "the alarm reaches the cap");
+    assert.ok(first.calls.length >= 200, "the alarm reaches the cap");
     assert.equal(count(rig, "core_failures"), 0);
     assert.equal(count(rig, "core_timers", "where tries != 0"), 0);
     for (let i = 0; i < 10 && count(rig, "core_timers"); i++) {

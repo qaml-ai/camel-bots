@@ -51,9 +51,11 @@ test("server stores, shared fallback, previews, append-only migrations and legac
   const source = (storage: string, migrations = ['create table items (id integer primary key, value text)']) => `
     export const manifest = ${JSON.stringify({ storage, migrations, sharedMigrations: ['create table items (id integer primary key, value text)'] })};
     export default { async message(e,ctx) {
-      await ctx.sql.exec('insert into items (value) values (?)', e.message.content);
-      await ctx.kv.set('local', e.message.content);
-      await ctx.shared.kv.set('shared', e.message.content);
+      await ctx.sql.transaction(async () => {
+        await ctx.sql.exec('insert into items (value) values (?)', e.message.content);
+        await ctx.kv.set('local', e.message.content);
+        await ctx.shared.sql.transaction(async () => { await ctx.shared.kv.set('shared', e.message.content); });
+      });
       if (e.message.content === 'A') await ctx.schedule.every('from-A', 60000);
       ctx.log(JSON.stringify({local:await ctx.kv.get('local'), shared:await ctx.shared.kv.get('shared')}));
     }, async schedule(e,ctx) { await ctx.kv.set('alarm-guild', e.guild); }};`;

@@ -4,15 +4,23 @@
 // camel's word for who is calling. An action asks Discord about the person every time, and then the plain functions
 // the cards call check the action's own permission (Ban Members to ban, unban, accept a ban's appeal or ban a raid's
 // accounts). Nothing the page sends names the server or the person, and one server's ids reach nothing in the other.
-import { test } from "node:test";
+import { describe, test } from "node:test";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import assert from "node:assert/strict";
 import { Permissions } from "../src/discord/api.ts";
 import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake,
+  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith as originalRigWith, rowValue, send, setRow, setStaff, skip, snowflake,
   TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
+
+for (const storage of ["bot", "server"] as const) describe(`moderation page permissions: ${storage} storage`, () => {
+const rigWith = async () => {
+  const { files, modules } = await assembleTemplate(["moderation"]);
+  files["bot.ts"] = botTs(modules, true, storage);
+  return originalRigWith(files);
+};
 
 const options = { skip, timeout: 240_000 };
 const GUILD_A = IDS.guildA, GUILD_B = IDS.guildB;
@@ -93,7 +101,7 @@ const TABLES = [
   ["moderation_server", "guild_id", "key"], ["core_queue", "guild", "id"], ["core_timers", "guild", "module, kind, key"],
 ] as const;
 const stateOf = (rig: TemplateRig, guild: string = GUILD_A) =>
-  JSON.stringify(TABLES.map(([table, column, order]) => rig.query(`select * from ${table} where ${column} = ? order by ${order}`, guild)));
+  JSON.stringify(TABLES.map(([table, column, order]) => rig.queryIn(guild, `select * from ${table} where ${column} = ? order by ${order}`, guild)));
 const statusOf = (rig: TemplateRig, id: number) => rig.query<{ status: string }>("select status from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, id)[0]?.status;
 
 // ── The server ──
@@ -131,14 +139,17 @@ async function seeded() {
   };
   const joBan = caseOf(jo, "ban");
   ok(await appealFrom(rig, jo, joBan));
-  assert.ok(rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, joBan)[0]?.appeal, "Jo's appeal is waiting");
+  const received = storage === "server" ? (await rig.alarm("moderation:appeals"))! : rig.runs.at(-1)!;
+  ok(received);
+  assert.ok(rig.query<{ appeal: string }>("select appeal from moderation_cases where guild_id = ? and case_id = ?", GUILD_A, joBan)[0]?.appeal, `Jo's appeal is waiting: ${JSON.stringify(received.logs)}`);
   rig.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", GUILD_A, lee.id, Date.now());
   const joiners = Array.from({ length: 12 }, (_, i) => newAccount(1, `J${i}`));
   for (const user of joiners) await rig.member("join", { user });
   for (const user of joiners.slice(0, 3)) await message(rig, "join https://discord.gg/abcdefg", { user, channel: CHANNEL_A });
   const [raid] = rig.query<{ raid_id: number; state: string }>("select raid_id, state from moderation_raids where guild_id = ? order by raid_id desc", GUILD_A);
   assert.equal(raid?.state, "on", "a raid is on");
-  rig.exec("insert into moderation_cases (guild_id, case_id, user_id, user_name, kind, rule_id, strikes, status, notes, at) values (?, 700, ?, 'Max', 'remove', 'respect', 1, 'open', ?, ?)",
+  ok(await rig.command("mod history", { member: max.id }, { guild: GUILD_B }));
+  rig.execIn(GUILD_B, "insert into moderation_cases (guild_id, case_id, user_id, user_name, kind, rule_id, strikes, status, notes, at) values (?, 700, ?, 'Max', 'remove', 'respect', 1, 'open', ?, ?)",
     GUILD_B, max.id, JSON.stringify({ kind: "removal", embed: { title: "Removed · Be respectful" } }), Date.now());
   return {
     rig, hal, ivy, sam, jo, kim, lee, max, raidId: raid!.raid_id, inB: 700,
@@ -550,7 +561,7 @@ test("from the second server, every method given the first server's ids is refus
   const noted = await flo("method", "act", { member: w.hal.id, what: "note", note: "seen in server B" });
   assert.deepEqual(answered(noted), { done: "Note added." });
   assert.deepEqual(touches(noted, marks), []);
-  assert.deepEqual(rig.query("select guild_id, by_id from moderation_cases where user_id = ? and kind = 'note'", w.hal.id), [{ guild_id: GUILD_B, by_id: PAGE_PEOPLE.otherServer.user.id }]);
+  assert.deepEqual(rig.queryIn(GUILD_B, "select guild_id, by_id from moderation_cases where user_id = ? and kind = 'note'", w.hal.id), [{ guild_id: GUILD_B, by_id: PAGE_PEOPLE.otherServer.user.id }]);
   assert.equal(stateOf(rig), before, "the note is B's");
 });
 
@@ -749,4 +760,6 @@ test("method arguments a page could never send: camel's schema turns some away, 
     ] as Array<[string, Args]>) said(await as("method", short, args), WORDS.reload);
     assert.equal(stateOf(rig), before, "nothing was kept");
   } finally { rig.close(); }
+});
+
 });

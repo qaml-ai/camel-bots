@@ -38,6 +38,8 @@ export default defineModule({
   title: "Stream alerts",
   description: "Posts when a Twitch channel goes live or a YouTube channel posts a video.",
   migrations: MIGRATIONS,
+  sharedMigrations: MIGRATIONS,
+  sharedSettings: true,
   settings: SETTINGS,
   // No `mentionRoles`: an alert names the one role it may ping (`pingRoles`), which reaches a persona too while the
   // role is mentionable. `roles`: Notify me and Make a ping role. Twitch hears go-lives and their ends; FEATURED's
@@ -94,11 +96,11 @@ export default defineModule({
   async sweep(sweep, ctx, core) {
     if (TWITCH) await liveSafetyNet(ctx, core);
     if (!sweep.daily) return;
-    await ctx.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
+    await ctx.shared.sql.exec("delete from streams_channels where state = 'blocked' and added_at < ?", Date.now() - BLOCK_MS);
     // A code's kv row is one delete each: a pile started by a raid waits for the next day rather than eat the sweep.
-    for (const { key, value } of await ctx.kv.list<{ at?: number }>("streams:proof:")) {
+    for (const { key, value } of await ctx.shared.kv.list<{ at?: number }>("streams:proof:")) {
       if (core.callsLeft() < 300) break;
-      if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.kv.delete(key);
+      if (Date.now() - (value.at ?? 0) > 86_400_000) await ctx.shared.kv.delete(key);
     }
     if (TWITCH) await dailyTwitch(ctx, core);
     await dailyFeeds(ctx, core);
@@ -117,7 +119,7 @@ export default defineModule({
     }
     if (changed.includes("shorts")) {
       // Shorts are watched bot-wide while any server following the channel wants them.
-      await ctx.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", settings.shorts ? 1 : 0, guild);
+      await ctx.shared.sql.exec("update streams_channels set shorts = ? where guild_id = ? and platform = 'youtube'", settings.shorts ? 1 : 0, guild);
       for (const row of (await serverRows(ctx, guild)).filter(found => found.platform === "youtube")) await syncWatch(ctx, row.key);
     }
   },

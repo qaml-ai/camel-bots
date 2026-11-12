@@ -29,7 +29,7 @@ const replies = (run: Run) => run.actions.filter(action => action.type === "repl
 const posts = (run: Run, channel?: string) => run.actions.filter(action => action.type === "send" && (!channel || action.channel === channel)).map(action => textOf((action as { message: unknown }).message));
 const did = (run: Run) => ({ replies: replies(run), posts: posts(run), sends: run.agentSends.length });
 const resting = (rig: TemplateRig, until = Date.now() + HOUR) =>
-  rig.exec("insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
+  rig.execIn(null, "insert into kv (key, value) values ('character:rest', ?) on conflict (key) do update set value = excluded.value", String(until));
 const timers = (rig: TemplateRig) => rig.query<{ kind: string; key: string; data: string | null }>("select kind, key, data from core_timers where kind <> 'starter' order by kind, key");
 const pendingRows = (rig: TemplateRig) => rig.query<{ key: string }>("select key from character_pending").length;
 const setSettings = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) =>
@@ -153,7 +153,7 @@ test("should-fix 6: a DM's message queued behind a running turn gets no timer (a
     await dm(rig, "hello", jo);
     const second = await dm(rig, "are you there?", jo);
     assert.equal(second.agentSends.length, 0);
-    assert.deepEqual(rig.query("select * from core_timers where kind = 'drain'"), []);
+    assert.deepEqual(rig.queryIn(null, "select * from core_timers where kind = 'drain'"), []);
   } finally { rig.close(); }
 });
 
@@ -167,16 +167,16 @@ test("a preview's 'camel-builder's own daily limit is used up' rests the charact
     rig.refusals.set("agent.send", PREVIEW);
     const first = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     assert.deepEqual(replies(first), [REST_LINE()], "not 'I can't think straight'");
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
     // A turn that ends with it also rests; one that reached its own limit doesn't.
-    rig.exec("delete from kv where key = 'character:rest'");
+    rig.execIn(null, "delete from kv where key = 'character:rest'");
     rig.refusals.delete("agent.send");
     await rig.message("mochi, hello", { user: alex, channel: HANGOUT, mentionsBot: true });
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", message: "This turn used its own budget ($0.1) before answering" } });
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 0);
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 0);
     await rig.message("mochi, hello again", { user: alex, channel: HANGOUT, mentionsBot: true });
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", message: PREVIEW } });
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
   } finally { rig.close(); }
 });
 
@@ -187,16 +187,16 @@ test("the character reads day metadata before words, and a turn limit never rest
     rig.refusals.set("agent.send", new HostError("credit unavailable", "day"));
     const refused = await rig.message("mochi, hi", { user: alex, channel: TRY, mentionsBot: true });
     assert.deepEqual(replies(refused), [REST_LINE()]);
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1);
-    rig.exec("delete from kv where key = 'character:rest'");
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1);
+    rig.execIn(null, "delete from kv where key = 'character:rest'");
     rig.refusals.delete("agent.send");
 
     await rig.message("mochi, hello", { user: alex, channel: HANGOUT, mentionsBot: true });
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", limit: "turn", message: BUDGET } });
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 0, "turn metadata overrides day-like words");
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 0, "turn metadata overrides day-like words");
     await rig.message("mochi, hello again", { user: sam, channel: HANGOUT, mentionsBot: true });
     await rig.agent({ key: `c:${HANGOUT}`, channel: HANGOUT, error: { code: "budget", limit: "day", message: "credit unavailable" } });
-    assert.equal(rig.query("select * from kv where key = 'character:rest'").length, 1, "day metadata does not require old words");
+    assert.equal(rig.queryIn(null, "select * from kv where key = 'character:rest'").length, 1, "day metadata does not require old words");
   } finally { rig.close(); }
 });
 

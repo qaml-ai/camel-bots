@@ -19,7 +19,7 @@ const ada = { id: IDS.ada, name: "Ada" };
 /** The module set up as the spec's server: group 500 "Ace Military", a role for linked members, the log channels. */
 const setup = (rig: Parameters<typeof setRoblox>[0], extra: Record<string, unknown> = {}, guild: string = IDS.guildA) => {
   setRoblox(rig, { group: GROUP, ready: true, linkedRole: ROLE.linked, logChannel: LOG, rankLog: RANKS, ...extra }, guild);
-  rig.exec("insert into roblox_servers (guild_id, group_name, setup_at) values (?, 'Ace Military', ?) on conflict (guild_id) do update set group_name = excluded.group_name, setup_at = excluded.setup_at", guild, Date.now());
+  rig.execIn(guild, "insert into roblox_servers (guild_id, group_name, setup_at) values (?, 'Ace Military', ?) on conflict (guild_id) do update set group_name = excluded.group_name, setup_at = excluded.setup_at", guild, Date.now());
 };
 
 test("a first link reads the account once, gives the roles its rank and the link fit, and logs it (spec 11)", { skip, timeout: 120_000 }, async () => {
@@ -392,9 +392,10 @@ test("storage: the module's own tables, one row per member per server, and a rel
     const rows = rig.query<{ guild_id: string; roblox_id: number }>("select guild_id, roblox_id from roblox_people where user_id = ?", IDS.bo);
     assert.deepEqual(rows, [{ guild_id: IDS.guildA, roblox_id: 21 }], "a second link replaces the row, it doesn't add one");
     // Another server keeps its own row about the same person.
+    await rig.command("help", {}, { guild: IDS.guildB });
     setup(rig, {}, IDS.guildB);
     ok(await rig.command("roblox verify", {}, { user: bo, guild: IDS.guildB }));
-    assert.deepEqual(rig.query<{ guild_id: string }>("select guild_id from roblox_people where user_id = ? order by guild_id", IDS.bo).map(row => row.guild_id), [IDS.guildA, IDS.guildB]);
+    assert.deepEqual([IDS.guildA, IDS.guildB].flatMap(guild => rig.queryIn<{ guild_id: string }>(guild, "select guild_id from roblox_people where user_id = ?", IDS.bo).map(row => row.guild_id)), [IDS.guildA, IDS.guildB]);
     assert.equal(person(rig, IDS.bo, IDS.guildB)!.roblox_id, 21);
     assert.equal(server(rig, IDS.guildB)!.group_name, "Ace Military");
   } finally { rig.close(); }
@@ -656,12 +657,13 @@ test("the sweep queues no checks for a server the bot was removed from", { skip,
   const { rig } = await robloxBot();
   try {
     setup(rig);
+    await rig.command("help", {}, { guild: IDS.guildB });
     setup(rig, {}, IDS.guildB);
     ok(await press(rig, bo));
     ok(await rig.command("roblox verify", {}, { user: bo, guild: IDS.guildB }));
-    rig.exec("update roblox_people set checked_at = ?", Date.now() - 2 * DAY);
+    for (const guild of [IDS.guildA, IDS.guildB]) rig.execIn(guild, "update roblox_people set checked_at = ?", Date.now() - 2 * DAY);
     rig.refusals.set(`getServer:${IDS.guildB}`, "camelBot isn't in this server anymore");
-    ok(await rig.schedule("core:sweep"));
+    for (const guild of [IDS.guildA, IDS.guildB]) ok(await rig.schedule("core:server-sweep", guild));
     const jobs = rig.query<{ guild: string }>("select guild from core_queue where module = 'roblox'").map(row => row.guild);
     assert.ok(jobs.includes(IDS.guildA), "the server it is in is still checked");
     assert.ok(!jobs.includes(IDS.guildB), "nothing is queued for the server it left");

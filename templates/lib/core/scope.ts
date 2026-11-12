@@ -25,6 +25,9 @@ export const STOP_CALLS = 600;
 
 export interface Scope {
   ctx: Ctx;
+  /** The current server, enforced only for server-scoped composed bots. */
+  guild: string | null;
+  serverStorage: boolean;
   modules: readonly AnyModule[];
   started: number;
   /** Platform calls made through `ctx` so far this event (counted as the ctx above hands them out). */
@@ -47,8 +50,8 @@ export interface Scope {
 }
 
 /** A fresh Scope, whose `ctx` is the runtime's with each call counted: modules and core go through it. */
-export function newScope(ctx: Ctx, modules: readonly AnyModule[]): Scope {
-  const scope: Scope = { ctx, modules, started: Date.now(), calls: 0, broken: new Set(), settings: new Map(), timerDue: undefined, cores: new Map(), apis: new Map(), depth: 0, members: new Map(), servers: new Map() };
+export function newScope(ctx: Ctx, modules: readonly AnyModule[], guild: string | null = null, serverStorage = false): Scope {
+  const scope: Scope = { ctx, guild, serverStorage, modules, started: Date.now(), calls: 0, broken: new Set(), settings: new Map(), timerDue: undefined, cores: new Map(), apis: new Map(), depth: 0, members: new Map(), servers: new Map() };
   scope.ctx = counting(ctx, scope);
   return scope;
 }
@@ -78,7 +81,10 @@ function counting(ctx: Ctx, scope: Scope): Ctx {
     ...(wrap(ctx.sql as unknown as Record<string, unknown>) as unknown as Sql),
     transaction: <T>(fn: (sql: Sql) => Promise<T>) => { scope.calls += 2; return ctx.sql.transaction(() => fn(sql)); },
   });
-  return Object.freeze({ ...wrap(ctx as unknown as Record<string, unknown>, ["log", "secrets", "sql"]), log: ctx.log, secrets: ctx.secrets, sql }) as unknown as Ctx;
+  const counted = wrap(ctx as unknown as Record<string, unknown>, ["log", "secrets", "sql"]);
+  // Preserve the runtime's alias in legacy bots and global events: both names use the same database.
+  const shared = ctx.shared.sql === ctx.sql ? Object.freeze({ ...counted.shared as object, sql }) : counted.shared;
+  return Object.freeze({ ...counted, shared, log: ctx.log, secrets: ctx.secrets, sql }) as unknown as Ctx;
 }
 
 /** Milliseconds left before the event should stop working, with KEEP_MS kept to answer. */
@@ -104,4 +110,11 @@ export function forget(scope: Scope): void {
 
 export function moduleById(scope: Scope, id: string): AnyModule | undefined {
   return scope.modules.find(module => module.id === id);
+}
+
+/** Server events must never read or write another server through core helpers. */
+export function requireGuild(scope: Scope, guild: string): void {
+  if (scope.serverStorage && scope.guild !== null && guild !== scope.guild) {
+    throw new Error("This event can only use its own server's data");
+  }
 }

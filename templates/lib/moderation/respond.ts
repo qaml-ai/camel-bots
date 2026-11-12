@@ -92,7 +92,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
     rule_id: rule.id, strikes: plan.strikes, channel_id: message.channel, message_id: message.id, reply_to: message.replyTo, text: message.text,
     files: message.files.length ? JSON.stringify(message.files) : "", score: hit.verdict?.sure ?? 0, status: "open", at: message.at,
     reason: reasonFor(rule),
-  });
+  }, core);
   if (plan.delete) done.unshift(refusal?.why === "gone" ? DONE.theyDeleted : DONE.deleted);
   // A scam also takes the rest of their last 10 minutes; the card keeps which, so Undo can put them back.
   let swept: string[] = [];
@@ -298,7 +298,7 @@ async function stepRemoval(ctx: Ctx, core: ModCore, server: Server, data: StepJo
   if (!data.own && removalsNow(server) >= BREAKER.queuedRemovals) throw new Error("slow down: the bot keeps its kicks and bans under camel's 20 in 10 minutes");
   let own = data.own ?? 0;
   if (!own) {
-    own = await newCase(ctx, guild, { user_id: data.user, user_name: data.name, kind: data.action, rule_id: strike?.rule_id ?? "", reason: data.reason, status: "right" });
+    own = await newCase(ctx, guild, { user_id: data.user, user_name: data.name, kind: data.action, rule_id: strike?.rule_id ?? "", reason: data.reason, status: "right" }, core);
     // The strike keeps the ban's case, so Undo on its card lifts the ban too.
     if (ban && strike?.notes) await setCaseNotes(ctx, guild, strike.case_id, { ...(JSON.parse(strike.notes) as CardNotes), ban: own });
     const appeal = ban ? appealFor(await core.settings(guild), guild, own, true) : null;

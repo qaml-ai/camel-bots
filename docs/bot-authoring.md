@@ -4,7 +4,7 @@ Per-server setup (channels, roles): `manifest.config` (`ctx.config`), set by adm
 
 ## The API
 
-A bot has a SQLite database (`ctx.sql`) and key-value store (`ctx.kv`): `read_guide` storage; a new multi-server bot: `read_guide` server-data.
+A bot has a SQLite database (`ctx.sql`) and key-value store (`ctx.kv`): `read_guide` storage; every new bot: `read_guide` server-data.
 Values go in `?` parameters, not the text. Await each call: they run one at a time.
 `ctx.commandPrefix`: the bot's name on the shared app ("mochi" for `/mochi end`), "" on its own app (`/end`).
 AI errors' `error.limit === "day"`: today's budget is used up (`read_guide` ai).

@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { assembleTemplate } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A, all, ALERTS, B, BO, C, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, HOUR, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
+  A, all, ALERTS, B, BO, C, calls, cases, CY, DAY, decideWith, deletedIds, fireTimers, host, HOUR, message, MODERATOR, newAccount, NSFW, ok, pastStrike,
   replyText, rigWith, send, setRow, skip, snowflake, TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
@@ -212,10 +212,14 @@ const heldFiles = () => (held ??= assembleTemplate(["moderation"]).then(({ files
 }));
 
 /** The member's Appeal form, sent from their DM (which has no server). */
-const appealFrom = (rig: TemplateRig, caseId: number, user: Person) => send(rig, {
-  kind: "interaction", guild: null, channel: "200000000000000077", user, customId: `moderation:appeal:${GUILD}:${caseId}`, interaction: { id: snowflake(), token: "rig" },
-  modal: "moderation-appeal", fields: { what: "I didn't mean it", why: "It won't happen again" },
-});
+const appealFrom = async (rig: TemplateRig, caseId: number, user: Person) => {
+  const submitted = await send(rig, {
+    kind: "interaction", guild: null, channel: "200000000000000077", user, customId: `moderation:appeal:${GUILD}:${caseId}`, interaction: { id: snowflake(), token: "rig" },
+    modal: "moderation-appeal", fields: { what: "I didn't mean it", why: "It won't happen again" },
+  });
+  ok(submitted);
+  return (await rig.alarm("moderation:appeals"))!;
+};
 
 /** Twelve 1-day-old accounts joining, three of them posting an invite: the raiders. Made once, for both twins. */
 function raiders() {
@@ -1102,7 +1106,7 @@ test("Allow appeals on the page undoes Stop their appeals: a later appeal is tak
     assert.equal(noAppeals(rig, IDS.cy), 1);
     ok(await rig.command("mod warn", { member: IDS.cy, reason: "again" }));
     const second = lastCase(rig, IDS.cy);
-    assert.equal(replyText(await appealFrom(rig, second, CY)), "Test server isn't taking appeals from you.", "stopped");
+    assert.equal((calls(await appealFrom(rig, second, CY), "dm").at(-1)?.args[1] as { content: string }).content, "Test server isn't taking appeals from you.", "stopped");
     assert.equal(appealOf(rig, second), null);
 
     const allowed = await method(rig, "allow_appeals", { member: IDS.cy });
@@ -1114,7 +1118,7 @@ test("Allow appeals on the page undoes Stop their appeals: a later appeal is tak
 
     const again = await appealFrom(rig, second, CY);
     ok(again);
-    assert.equal(replyText(again), "Your appeal is with the staff of **Test server**. You'll hear back here.");
+    assert.equal((calls(again, "dm").at(-1)?.args[1] as { content: string }).content, "Your appeal is with the staff of **Test server**. You'll hear back here.");
     assert.ok(appealOf(rig, second), "their appeal is kept");
   } finally { rig.close(); }
 });

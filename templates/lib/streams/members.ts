@@ -1,7 +1,7 @@
 // Members' own Twitch channels (with Members link their own, off by default): from the panel a member links one
 // channel, proved theirs by a code in their Twitch bio, and their go-lives post in the members' channel, pinging
 // nobody, after a few checks (still a member, the role, 18+, and a cheap AI look at the title and channel name). A
-// channel staff remove stays blocked for that member and that channel. Codes live in ctx.kv for 30 minutes.
+// channel staff remove stays blocked for that member and that channel. Codes live in ctx.shared.kv for 30 minutes.
 import type { Ctx, InteractionEvent, Questions } from "camel-bots";
 import { errorText, isBusy, isDayBudget, privately } from "../core/index.ts";
 import { CODE_MS, CODES_PER_HOUR, COOLDOWN, LIMITS, TITLE_CHECK, TWITCH } from "./config.ts";
@@ -73,7 +73,7 @@ type Proof = { login: string; code: string; at: number };
 const proofKey = (guild: string, user: string) => `streams:proof:${guild}:${user}`;
 
 async function openProof(ctx: Ctx, guild: string, user: string): Promise<Proof | null> {
-  const proof = await ctx.kv.get<Proof>(proofKey(guild, user));
+  const proof = await ctx.shared.kv.get<Proof>(proofKey(guild, user));
   return proof && Date.now() - proof.at <= CODE_MS ? proof : null;
 }
 
@@ -111,12 +111,12 @@ export async function linkForm(event: InteractionEvent, ctx: Ctx, core: StreamsC
   if (mine?.state !== "on" && (await counts(ctx, guild)).members >= LIMITS.members) return void await say("The server's list of members' channels is full. Ask the staff.");
   // 20 codes a server an hour: a raid can't flood Check's Twitch reads.
   const hour = Math.floor(Date.now() / 3_600_000);
-  const started = (await ctx.kv.get<{ hour: number; count: number }>(`streams:proofs:${guild}`)) ?? { hour, count: 0 };
+  const started = (await ctx.shared.kv.get<{ hour: number; count: number }>(`streams:proofs:${guild}`)) ?? { hour, count: 0 };
   const count = started.hour === hour ? started.count : 0;
   if (count >= CODES_PER_HOUR) return void await say("Lots of people are linking channels right now. Try again in a few minutes.");
-  await ctx.kv.set(`streams:proofs:${guild}`, { hour, count: count + 1 });
+  await ctx.shared.kv.set(`streams:proofs:${guild}`, { hour, count: count + 1 });
   const code = `cb-${Array.from({ length: 5 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 32)]).join("")}`;
-  await ctx.kv.set(proofKey(guild, user), { login, code, at: Date.now() });
+  await ctx.shared.kv.set(proofKey(guild, user), { login, code, at: Date.now() });
   await ctx.reply(proofCard(code));
 }
 
@@ -154,12 +154,12 @@ export async function checkProof(event: InteractionEvent, ctx: Ctx, core: Stream
   await saveRow(ctx, newRow(guild, "twitch", proof.login, {
     source: "member", member_id: user, added_by: user, ext_id: channel.id, name: channel.name, url: channel.url, avatar: channel.avatar || null,
   }));
-  await ctx.kv.delete(proofKey(guild, user));
+  await ctx.shared.kv.delete(proofKey(guild, user));
   await say(`Done. I'll post in ${destination(settings)} when **${proof.login}** goes live. You can take the code out of your bio now.`);
 }
 
 export async function cancelProof(event: InteractionEvent, ctx: Ctx, guild: string): Promise<void> {
-  await ctx.kv.delete(proofKey(guild, event.user.id));
+  await ctx.shared.kv.delete(proofKey(guild, event.user.id));
   await ctx.reply(privately("Okay. Nothing changed."));
 }
 

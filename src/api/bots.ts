@@ -183,6 +183,7 @@ export const TEMPLATE = `// This bot's code: an ES module with its manifest (sla
 import type { Bot, Manifest } from "camel-bots";
 
 export const manifest = {
+  storage: "server",
   commands: [{ name: "hello", description: "Say hello" }],
 } satisfies Manifest;
 
@@ -325,6 +326,8 @@ const USER_INSTALL_SHARED = "userInstall: \"Add to my apps\" is only for a bot o
 
 /** The template's sources' hash: a bot never saved has the template as its saved code. */
 export const TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE });
+/** Recognize already-created starters after the default storage change. */
+export const LEGACY_TEMPLATE_HASH = sourceHash({ [ENTRY]: TEMPLATE.replace('  storage: "server",\n', "") });
 
 /** A draft's code: its files but its notes and its pages (the pages' trees are compiled from them, and the bundle and
  * typecheck never see JSX). */
@@ -1245,7 +1248,7 @@ export class Bots {
     // Its own row first: should anything after fail for good, the bot is its owner's to see and delete, and no profile
     // holds an app without an owner.
     const columns: Record<string, unknown> = {
-      bot, owner: user, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
+      bot, owner: user, server_storage_required: true, ...(input.avatarEmoji ? { avatar_emoji: input.avatarEmoji } : {}), ...(input.avatarColor ? { avatar_color: input.avatarColor } : {}),
       ...(picture ? { picture: picture.bytes, picture_type: picture.type, picture_hash: picture.hash } : {}),
     };
     await this.deps.db.query(`insert into app_bots (${Object.keys(columns).join(", ")}) values (${Object.keys(columns).map((_, at) => `$${at + 1}`).join(", ")})`, Object.values(columns));
@@ -1777,11 +1780,15 @@ export class Bots {
    * changes nothing: `saved` false.
    */
   async saveDraft(bot: string, files: Record<string, string>, snapshot: { id: string; seq: number }, by?: string): Promise<{ saved: boolean; files: string[] }> {
+    const built = await this.bundle(bot, files);
+    if (!built.ok) throw badRequest(built.problems.map(problem => problem.message).join("; "));
     const hash = sourceHash(files);
     const { rowCount } = await this.deps.db.query(`
       update app_bots set saved_snapshot = $2, saved_seq = $3, saved_hash = $4, saved_at = now(), updated_at = now(),
-        page_made_at = case when $5 then coalesce(page_made_at, now()) else page_made_at end
-      where bot = $1 and (saved_seq is null or saved_seq <= $3)`, [bot, snapshot.id, snapshot.seq, hash, Object.keys(files).some(path => path.startsWith("ui/"))]);
+        server_storage_required = server_storage_required or $5,
+        page_made_at = case when $6 then coalesce(page_made_at, now()) else page_made_at end
+      where bot = $1 and (saved_seq is null or saved_seq <= $3)
+        and (not server_storage_required or $5)`, [bot, snapshot.id, snapshot.seq, hash, built.manifest.storage === "server", Object.keys(files).some(path => path.startsWith("ui/"))]);
     const saved = !!rowCount;
     // Its sources' hash, as bot_versions.source_hash has it once released: never the code.
     if (saved) await recordChange(this.deps.db, bot, by, "code_saved", { hash: hash.slice(0, 12), files: Object.keys(files).length });
@@ -1805,6 +1812,8 @@ export class Bots {
     try {
       const files = sources ?? await this.saved(bot);
       const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
+      const storageProblem = bot && await this.storageProblem(bot, bundled.manifest);
+      if (storageProblem) return { ok: false, problems: [{ file: ENTRY, message: storageProblem }] };
       const compiled = compilePages(files, bundled.manifest);
       const warnings = [...compiled.warnings, ...uiWarnings(bundled.manifest.ui)];
       if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings, built: bundled };
@@ -1814,6 +1823,17 @@ export class Bots {
         ...(/^(The bot does not load|The check took too long)(:|$)/.test(error.message) ? { transient: true as const } : {}) };
       throw error;
     }
+  }
+
+  /** Once a bot uses separate server databases, saving or rolling back must not join them again. */
+  private async storageProblem(bot: string, manifest: BotManifest): Promise<string | null> {
+    if (manifest.storage === "server") return null;
+    const { rows: [state] } = await this.deps.db.query(`select server_storage_required or exists (
+      select 1 from bot_versions where bot = $1 and manifest ->> 'storage' = 'server'
+    ) as required from app_bots where bot = $1`, [bot]);
+    return state?.required
+      ? "This change would mix data from different servers. Keep each server's data separate."
+      : null;
   }
 
   /** Typecheck the draft's files: what the compiler says, or the limit the check ran into. */
@@ -1906,9 +1926,9 @@ export class Bots {
   }
 
   /** check, of a draft's files. */
-  async checkDraft(draft: Draft, bot?: string) {
+  async checkDraft(draft: Draft, bot = "") {
     const sources = codeOf(draft.files);
-    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
+    const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle(bot, draft.files);
     // Page refusals still block preview and release, but a JS bundle that built can report its type errors now too.
     const types = bundled.ok || ("built" in bundled && bundled.built) ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
@@ -2518,15 +2538,18 @@ export class Bots {
    * The bot's test data: its tables (columns, how many rows) without `sql`; with it, what a read-only statement
    * (SELECT or WITH) finds, run on its owner in an event that is rolled back, so nothing it does is kept.
    * `where` (camel-builder's preview_data) picks a database of a bot with per-server storage: one server's
-   * (`server`), else the shared one, whose table list then names the servers that have test data (`servers`).
+   * (`server`), or explicitly the shared one. Otherwise use the current test server when it has data.
    */
   async previewData(user: string, bot: string, sql?: string, where?: { server?: string; shared?: boolean; draft?: Draft }): Promise<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string }>; rows: number }>; servers?: string[] } | PreviewQueryResult> {
     const { previewGeneration } = await this.worked(user, bot);
     const root = previewStore(bot, previewGeneration);
     if (where?.server !== undefined && where.shared) throw badRequest("server or shared, not both");
-    const servers = where ? await this.previewServers(root) : [];
+    const servers = await this.previewServers(root);
     if (where?.shared && !servers.length) await this.serverStorage(bot, where.draft);
-    const store = where?.server === undefined ? root : await this.previewServerStore(bot, root, where.server, servers, where);
+    const copied = !where?.server && !where?.shared && servers.length ? await this.deps.copies?.read(user, bot).catch(() => null) : null;
+    const current = copied?.copy?.guild ?? PREVIEW_GUILD;
+    const store = where?.server !== undefined ? await this.previewServerStore(bot, root, where.server, servers, where)
+      : !where?.shared && servers.includes(current) ? `${root}--g${current}` : root;
     // A server with no test data yet has no database: say so, without making one.
     if (store === null) {
       if (sql !== undefined) throw badRequest(`Server ${where!.server} has no test data yet: preview an event there first`);
@@ -2544,7 +2567,7 @@ export class Bots {
     const columns = await query(`select m.name as tbl, p.name as col, p.type as type from sqlite_schema m join pragma_table_info(m.name) p where m.type = 'table' and m.name not like 'sqlite\\_%' escape '\\' and m.name not like '\\_camel\\_%' escape '\\' order by m.name, p.cid`);
     const tables = new Map<string, Array<{ name: string; type: string }>>();
     for (const [table, column, type] of columns.rows) tables.set(String(table), [...(tables.get(String(table)) ?? []), { name: String(column), type: String(type ?? "") }]);
-    const listed = store === root && servers.length ? { servers } : {};
+    const listed = where && store === root && servers.length ? { servers } : {};
     if (!tables.size) return { tables: [], ...listed };
     const counts = await query([...tables.keys()].map(name => `select '${name.replace(/'/g, "''")}' as tbl, count(*) as n from "${name.replace(/"/g, '""')}"`).join(" union all "));
     const rows = new Map(counts.rows.map(([table, count]) => [String(table), Number(count)]));
@@ -2847,7 +2870,7 @@ export class Bots {
   private async publish(bot: string, version: number, healBase?: number) {
     const target = await this.deps.versions.get(bot, version);
     if (target) {
-      const problem = await publicStorageProblem(this.deps.db, bot, target.manifest);
+      const problem = await this.storageProblem(bot, target.manifest) ?? await publicStorageProblem(this.deps.db, bot, target.manifest);
       if (problem) throw new ApiError(422, "needs_server_storage", problem);
     }
     try { await this.deps.release(bot, version, healBase); }

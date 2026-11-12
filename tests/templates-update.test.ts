@@ -39,6 +39,8 @@ async function v1(modules: string[] = []) {
     if (!Object.hasOwn(files, path) && module !== "core" && !modules.includes(module)) continue;
     files[path] = readFileSync(new URL(`${path}.txt`, V1_FIXTURES), "utf8");
   }
+  // A historical bot must use the historical composer signature and module types.
+  files["bot.ts"] = files["bot.ts"]!.replace(', { storage: "server" }', '');
   return files;
 }
 
@@ -174,7 +176,7 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   const current = (await assembleTemplate(["helpdesk", "character"])).files;
   const w = await rig(t, { files: old, real: true });
   const plan = await w.service.plan(BOT);
-  assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => old[path] !== current[path]).sort());
+  assert.deepEqual(plan.files.map(file => file.path), Object.keys(old).filter(path => path !== "bot.ts" && old[path] !== current[path]).sort());
   // Every file the templates still have is an update; the ones they removed since (crisis.ts) go from the bot.
   assert.deepEqual(plan.files.filter(file => file.action !== "update").map(file => [file.path, file.action]), [["lib/character/crisis.ts", "removed"], ["lib/helpdesk/crisis.ts", "removed"]]);
   // Which entries are pending is the product's arithmetic over what the bot has; the fixtures' own derivation broke as soon
@@ -186,6 +188,7 @@ test("all v1 fixtures are recognized; the character normal fix holds the safety 
   assert.equal((await w.rows())[0].notified_at, null);
   assert.equal((await w.service.apply(BOT, { mode: "request", user: OWNER })).status, "applied");
   const files = await w.liveFiles();
+  assert.equal(files["bot.ts"], old["bot.ts"], "updating a legacy bot must preserve its storage mode");
   for (const fix of readChangelog().entries) for (const path of fix.files) if (Object.hasOwn(files, path)) assert.equal(files[path], readFileSync(join(TEMPLATES, path), "utf8"));
 });
 
@@ -409,7 +412,7 @@ test("a mixed bot moves its old core and newer module together", options, async 
   assert.ok(plan.files.some(file => file.path.startsWith("lib/core/")), "the core moves");
   assert.ok(!plan.files.some(file => file.path.startsWith("lib/dice/")), "the dice files are current already");
   assert.equal((await w.service.apply(BOT, { mode: "auto" })).status, "applied");
-  assert.deepEqual(await w.liveFiles(), (await assembleTemplate(["dice"])).files);
+  assert.deepEqual(await w.liveFiles(), { ...(await assembleTemplate(["dice"])).files, "bot.ts": files["bot.ts"] });
 });
 
 test("two concurrent sweeps make one release", options, async t => {

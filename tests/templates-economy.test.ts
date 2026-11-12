@@ -387,13 +387,13 @@ test("a message earns once a minute in a day row, the same text earns nothing, a
     assert.equal(day(rig, IDS.ada)!.chats, 1);
     assert.equal(balance(rig, IDS.ada), earned);
     assert.equal(paid.calls.length, 0, "chat coins say nothing");
-    assert.equal(paid.sql.length, 4, "core's two queries, the paying one and its day row");
+    assert.equal(paid.sql.length, 6, "core's four queries, the paying one and its day row");
 
     // Within the minute: one statement, no row.
     const cooling = await rig.message("another thing");
     ok(cooling);
     assert.equal(day(rig, IDS.ada)!.chat, earned);
-    assert.equal(cooling.sql.length, 3, "core's two queries and the one that doesn't pay");
+    assert.equal(cooling.sql.length, 5, "core's four queries and the one that doesn't pay");
 
     // 61 s later different words pay; the same words as the last paid message don't.
     ago(rig, IDS.ada, "chat_at", 61_000);
@@ -439,7 +439,7 @@ test("chat coins stop at the day's cap and in the no-coin channels, and two memb
     const off = await rig.message("hello again", { channel: IDS.general });
     ok(off);
     assert.equal(day(rig, IDS.ada)!.chat, 120);
-    assert.equal(off.sql.length, 2, "core's two queries: the module stops at its settings");
+    assert.equal(off.sql.length, 4, "core's four queries: the module stops at its settings");
     assertLedger(rig);
   } finally { rig.close(); }
 });

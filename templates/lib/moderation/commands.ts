@@ -94,7 +94,7 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
     const refused = await core.botMayActOn(guild, target.id, what.action);
     if (refused) return refuse("bot", refused);
   }
-  const caseId = await newCase(ctx, guild, { user_id: target.id, user_name: target.name, user_avatar: target.avatar ?? "", kind: lifting ? "untimeout" : what.action, by_id: actor.id, by_name: actor.name, reason: what.reason, strikes: what.action === "warn" ? 1 : 0, status: "right" });
+  const caseId = await newCase(ctx, guild, { user_id: target.id, user_name: target.name, user_avatar: target.avatar ?? "", kind: lifting ? "untimeout" : what.action, by_id: actor.id, by_name: actor.name, reason: what.reason, strikes: what.action === "warn" ? 1 : 0, status: "right" }, core);
   const audit = auditReason(what.reason || "No reason given", actor.name, caseId);
   const told = (embed: Embed, appeal = false) => (settings.dm ? tell(ctx, target.id, dmCard(embed, appeal ? appealFor(settings, guild, caseId) : null)) : Promise.resolve(false));
   const given = what.reason ? `\n${DM.staffReason}\n${quoted(what.reason)}` : "";
@@ -241,7 +241,7 @@ const MARKED: Readonly<Record<string, readonly string[]>> = {
 };
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
-export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<void> {
+export async function recordStaffAction(event: AuditEvent, ctx: Ctx, core?: ModCore): Promise<void> {
   const { entry } = event;
   // This bot's own: camel writes "camel bot <name> (<its id>): " before every reason.
   if (!entry.target || entry.reason?.includes(`(${event.bot})`)) return;
@@ -253,7 +253,7 @@ export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<vo
   const mark = /^camel bot .+ \(\d{15,21}\): .* \[case ([1-9]\d{0,9})\]$/s.exec(entry.reason ?? "");
   const marked = mark ? await getCase(ctx, event.guild, Number(mark[1])) : null;
   if (marked && marked.user_id === entry.target && MARKED[timeout ? "timeout" : entry.action]!.includes(marked.kind)) return;
-  await newCase(ctx, event.guild, { user_id: entry.target, kind: `discord-${timeout ? "timeout" : entry.action}`, by_id: entry.user ?? "", reason: entry.reason ?? "", status: "right" });
+  await newCase(ctx, event.guild, { user_id: entry.target, kind: `discord-${timeout ? "timeout" : entry.action}`, by_id: entry.user ?? "", reason: entry.reason ?? "", status: "right" }, core);
 }
 
 // ── History ──
@@ -321,7 +321,7 @@ export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor
   const theirs = await mayTakeBack(core, guild, actor.id, member, "remove strikes of");
   if (theirs) return theirs;
   await ctx.sql.exec("update moderation_cases set cleared = 1 where guild_id = ? and case_id = ?", guild, caseId);
-  await newCase(ctx, guild, { user_id: member, user_name: c.user_name, kind: "unstrike", by_id: actor.id, by_name: actor.name, reason: `#${caseId}`, status: "right" });
+  await newCase(ctx, guild, { user_id: member, user_name: c.user_name, kind: "unstrike", by_id: actor.id, by_name: actor.name, reason: `#${caseId}`, status: "right" }, core);
   const left = await activeStrikes(ctx, guild, member, settings.strikesLast);
   if (settings.dm) await core.queue.add(guild, "dm", [{ user: member, message: DM.strikeRemoved((await serverFacts(ctx, server)).name, left), at: Date.now() }], "dm");
   return { ok: true, text: "", left };
@@ -333,7 +333,7 @@ export async function addNote(ctx: Ctx, core: ModCore, guild: string, actor: Act
   if (stop) return stop;
   const text = note.trim();
   if (!text || !isId(member)) return refuse("nothing", "");
-  await newCase(ctx, guild, { user_id: member, kind: "note", by_id: actor.id, by_name: actor.name, reason: fitText(text, 500), status: "right" });
+  await newCase(ctx, guild, { user_id: member, kind: "note", by_id: actor.id, by_name: actor.name, reason: fitText(text, 500), status: "right" }, core);
   return { ok: true, text: REPLY.noted };
 }
 
@@ -351,7 +351,7 @@ async function purge(event: CommandEvent, ctx: Ctx, core: ModCore, server: Serve
   const { deleted, done, refusal } = await deleteMessages(ctx, server, new Map([[event.channel, ids]]), auditReason("Purge", event.user.name));
   if (deleted) {
     // Kept as a case (on the member's record, when it was theirs) and told to the server log, as any bulk delete is.
-    await newCase(ctx, server.guild, { user_id: only ?? "", kind: "purge", by_id: event.user.id, by_name: event.user.name, reason: `${plural(deleted, "message")} in ${channelMention(event.channel)}`, status: "right" });
+    await newCase(ctx, server.guild, { user_id: only ?? "", kind: "purge", by_id: event.user.id, by_name: event.user.name, reason: `${plural(deleted, "message")} in ${channelMention(event.channel)}`, status: "right" }, core);
     await core.emit("moderation:deleted", { guild: server.guild, channel: event.channel, messages: fetched.filter(message => done.has(message.id)).map(message => ({ id: message.id, user: message.author.id, name: message.author.name, text: message.content, at: message.at })) });
   }
   await ctx.reply(privately(refusal && !deleted ? refusal.text || REPLY.purgeNone : REPLY.purged(deleted)));

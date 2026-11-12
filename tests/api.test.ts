@@ -346,6 +346,9 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   const created = await call(ana, "POST", "/api/bots", { name: "Counter Bot", description: "Counts things" });
   assert.equal(created.status, 201);
   const bot = created.body;
+  assert.equal((await db.query("select server_storage_required from app_bots where bot = $1", [bot.id])).rows[0].server_storage_required, true);
+  // The long lifecycle below exercises a legacy one-database bot.
+  await db.query("update app_bots set server_storage_required = false where bot = $1", [bot.id]);
   assert.deepEqual({ ...bot, id: undefined, updatedAt: undefined }, { id: undefined, name: "counter-bot", description: "Counts things", avatarEmoji: "🤖", avatarColor: null, picture: null, status: "draft", releasedVersion: null, draftChanged: true, lastActivityAt: null, usesLast24h: 0, bindings: [], notAddedChannels: [], pausedSchedules: [], app: null, chatsInDms: false, voice: "rachel", updatedAt: undefined });
   assert.equal(camelRun.agents.size, 0);
   const definition = camelRun.calls.find(entry => entry.path === "/v1/definitions")!.body;
@@ -381,7 +384,7 @@ test("the web API: sign-in, owners only, drafts, preview isolation, release and 
   assert.equal(volume.files.get("/bot.ts")!.content.toString(), (await call(ana, "GET", `/api/bots/${bot.id}/files/bot.ts`)).body.content);
   assert.equal((await call(ana, "POST", "/api/bots", { name: "Bad Name!", description: "x" })).status, 400);
   // The template bundles and typechecks against the bot SDK; it answers messages and its command.
-  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "hello", description: "Say hello" }] }, handlers: ["message", "command"], problems: [] });
+  assert.deepEqual((await call(ana, "POST", `/api/bots/${bot.id}/check`)).body, { ok: true, manifest: { commands: [{ name: "hello", description: "Say hello" }], storage: "server" }, handlers: ["message", "command"], problems: [] });
 
   // Nobody else sees or touches it: every route answers 404, as for a bot that does not exist.
   assert.deepEqual((await call(bo, "GET", "/api/bots")).body, []);
@@ -1399,6 +1402,7 @@ async function appsNode(t: { after(fn: () => Promise<void>): void }, options: { 
   };
   const create = async (cookie: string, name: string) => {
     const created = await call(cookie, "POST", "/api/bots", { name, description: "Does things" });
+    await pool().query("update app_bots set server_storage_required = false where bot = $1", [created.body.id]);
     assert.equal(created.status, 201, JSON.stringify(created.body));
     return created.body.id as string;
   };

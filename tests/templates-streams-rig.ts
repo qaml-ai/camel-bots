@@ -371,13 +371,14 @@ export const mentions = (text: string): string[] => [...text.matchAll(/<@&(\d+)>
 
 /** The module's settings for a server: the ones given, changed; the rest as they were (or their defaults). */
 export const setStreams = (rig: TemplateRig, values: Record<string, unknown>, guild: string = IDS.guildA) => {
-  const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'streams'", guild);
+  rig.execIn(guild, "create table if not exists core_settings (guild text not null, module text not null, value text not null, primary key (guild, module))");
+  const [row] = rig.queryIn<{ value: string }>(guild, "select value from core_settings where guild = ? and module = 'streams'", guild);
   const merged = { ...(row ? JSON.parse(row.value) as Record<string, unknown> : {}), ...values };
-  rig.exec("insert into core_settings (guild, module, value) values (?, 'streams', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(merged));
+  for (const store of [guild, null]) rig.execIn(store, "insert into core_settings (guild, module, value) values (?, 'streams', ?) on conflict (guild, module) do update set value = excluded.value", guild, JSON.stringify(merged));
 };
 /** The module's settings as they are saved (what staff changed; nothing for the defaults). */
 export const streamsSettings = (rig: TemplateRig, guild: string = IDS.guildA): Record<string, unknown> => {
-  const [row] = rig.query<{ value: string }>("select value from core_settings where guild = ? and module = 'streams'", guild);
+  const [row] = rig.queryIn<{ value: string }>(guild, "select value from core_settings where guild = ? and module = 'streams'", guild);
   return row ? JSON.parse(row.value) as Record<string, unknown> : {};
 };
 
@@ -391,9 +392,9 @@ export type Row = {
 };
 /** A server's rows, its own channels first as serverRows orders them. */
 export const rows = (rig: TemplateRig, guild: string = IDS.guildA): Row[] =>
-  rig.query<Row>("select * from streams_channels where guild_id = ? order by source = 'member', state = 'blocked', platform desc, name collate nocase", guild);
+  rig.queryIn<Row>(null, "select * from streams_channels where guild_id = ? order by source = 'member', state = 'blocked', platform desc, name collate nocase", guild);
 export const rowFor = (rig: TemplateRig, platform: "twitch" | "youtube", key: string, guild: string = IDS.guildA): Row | undefined =>
-  rig.query<Row>("select * from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key)[0];
+  rig.queryIn<Row>(null, "select * from streams_channels where guild_id = ? and platform = ? and key = ?", guild, platform, key)[0];
 
 /** A row put there as an earlier event would have: a channel the server followed (for tests that skip the form). */
 export const addRow = (rig: TemplateRig, fields: Partial<Row> & { platform: "twitch" | "youtube"; key: string }, guild: string = IDS.guildA): Row => {
@@ -406,7 +407,7 @@ export const addRow = (rig: TemplateRig, fields: Partial<Row> & { platform: "twi
     alert_id: fields.alert_id ?? null, alert_channel: fields.alert_channel ?? null, alert_line: fields.alert_line ?? null, last_ping_at: fields.last_ping_at ?? null,
     burst_at: fields.burst_at ?? null, burst_n: fields.burst_n ?? 0, burst_message: fields.burst_message ?? null, skipped: fields.skipped ?? null, shorts: fields.shorts ?? 0,
   };
-  rig.exec(`insert into streams_channels (guild_id, platform, key, ext_id, name, url, source, member_id, post_channel, ping_role, message, state, added_at,
+  rig.execIn(null, `insert into streams_channels (guild_id, platform, key, ext_id, name, url, source, member_id, post_channel, ping_role, message, state, added_at,
       live, stream_id, started_at, ended_at, back_at, title, game, alert_id, alert_channel, alert_line, last_ping_at, burst_at, burst_n, burst_message, skipped, shorts)
     values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   full.guild_id, full.platform, full.key, full.ext_id, full.name, full.url, full.source, full.member_id, full.post_channel, full.ping_role, full.message,
@@ -417,26 +418,26 @@ export const addRow = (rig: TemplateRig, fields: Partial<Row> & { platform: "twi
 
 /** The module's problems in a server (what /settings shows), by purpose. */
 export const problems = (rig: TemplateRig, guild: string = IDS.guildA): Array<{ purpose: string; detail: string; failures: number }> =>
-  rig.query("select purpose, detail, failures from core_problems where guild = ? and module = 'streams' order by purpose", guild);
-/** The module's timers (`fan`, `refresh`), by kind. */
+  [guild, null].flatMap(store => rig.queryIn<{ purpose: string; detail: string; failures: number }>(store, "select purpose, detail, failures from core_problems where guild = ? and module = 'streams' order by purpose", guild));
+/** The module's timers, across the server and global delivery contexts. */
 export const timers = (rig: TemplateRig, kind?: string): Array<{ kind: string; key: string; guild: string; due: number; data: string }> =>
-  rig.query(`select kind, key, guild, due, data from core_timers where module = 'streams'${kind ? " and kind = ?" : ""} order by kind, key`, ...(kind ? [kind] : []));
+  [IDS.guildA, null].flatMap(store => rig.queryIn<{ kind: string; key: string; guild: string; due: number; data: string }>(store, `select kind, key, guild, due, data from core_timers where module = 'streams'${kind ? " and kind = ?" : ""} order by kind, key`, ...(kind ? [kind] : [])));
 /** A ctx.kv value (the module keeps which feed it watches there). */
 export const kv = <T = unknown>(rig: TemplateRig, key: string): T | undefined => {
-  const [row] = rig.query<{ value: string }>("select value from kv where key = ?", key);
+  const [row] = rig.queryIn<{ value: string }>(null, "select value from kv where key = ?", key);
   return row ? JSON.parse(row.value) as T : undefined;
 };
 /** The bus events the probe recorded, in order. */
 export const events = (rig: TemplateRig, name?: string): Array<{ name: string; data: Record<string, unknown> }> =>
-  rig.query<{ name: string; data: string }>(`select name, data from probe_streams${name ? " where name = ?" : ""} order by id`, ...(name ? [name] : []))
+  rig.queryIn<{ name: string; data: string }>(null, `select name, data from probe_streams${name ? " where name = ?" : ""} order by id`, ...(name ? [name] : []))
     .map(row => ({ name: row.name, data: JSON.parse(row.data) as Record<string, unknown> }));
 /** The roles someone holds in the test server. */
 export const held = (rig: TemplateRig, user: string): string[] => [...(rig.roles.get(user) ?? [])].sort();
 
 /** core's sweep, as the first of the day (its daily work) unless `daily: false`; `daily` again is forced for a next day. */
 export async function sweep(rig: TemplateRig, options: { daily?: boolean } = {}): Promise<Run> {
-  if (options.daily !== false) rig.exec("delete from core_state where name = 'sweep_day'");
-  return ok(await rig.schedule("core:sweep"));
+  if (options.daily !== false) rig.execIn(null, "delete from core_state where name = 'sweep_day'");
+  return ok(await rig.schedule("core:sweep", null));
 }
 
 /** The setup card's message id (its buttons are pressed on it). */
@@ -459,7 +460,7 @@ export async function addChannels(rig: TemplateRig, links: string[], options: { 
 export async function fireAll(rig: TemplateRig, most = 10): Promise<Run[]> {
   const runs: Run[] = [];
   for (let i = 0; i < most; i++) {
-    const run = await rig.alarm();
+    const run = await rig.alarm("core:timer", null) ?? await rig.alarm();
     if (!run) break;
     ok(run);
     runs.push(run);

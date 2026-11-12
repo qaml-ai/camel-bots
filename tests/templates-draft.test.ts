@@ -94,7 +94,7 @@ test("a bot made from templates gets modules added: new files only, bot.ts rewri
   assert.ok(generated.writes["lib/leveling/index.ts"] && !generated.writes["lib/core/index.ts"]);
   assert.match(generated.writes["NOTES.md"]!, /## Modules[\s\S]*\*\*Leveling\*\*/);
   // bot.ts the builder changed: the lines to add, never a rewrite; a changed core file: a conflict.
-  const own = { ...files, "bot.ts": files["bot.ts"]!.replace("compose([])", "compose([custom])"), "lib/core/text.ts": "// mine\n", "NOTES.md": `${files["NOTES.md"]}\n## Own notes\n\n- Kept.\n` };
+  const own = { ...files, "bot.ts": files["bot.ts"]!.replace("compose([]", "compose([custom]"), "lib/core/text.ts": "// mine\n", "NOTES.md": `${files["NOTES.md"]}\n## Own notes\n\n- Kept.\n` };
   const added = await plan(own, ["leveling"]);
   assert.equal(added.writes["bot.ts"], undefined);
   assert.equal(added.writes["lib/core/text.ts"], undefined);

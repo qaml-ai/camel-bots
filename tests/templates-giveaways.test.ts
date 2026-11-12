@@ -258,7 +258,7 @@ test("times, options and limits: bad times, lengths of time, staff only, 25 at o
     const before = timers(rig).length;
     const blocked = await rig.command("giveaway start", { prize: "Nitro", duration: "1h" }, { guild: IDS.guildB, channel: IDS.otherGeneral });
     assert.match(said(blocked), /^I couldn't post the giveaway\. The bot isn't added to <#200000000000000011>\. Add it there, or pick another channel\.$/);
-    assert.equal(rig.query("select count(*) as n from giveaways_giveaways where guild_id = ?", IDS.guildB)[0]!.n, 1);
+    assert.equal(rig.queryIn(IDS.guildB, "select count(*) as n from giveaways_giveaways where guild_id = ?", IDS.guildB)[0]!.n, 1);
     assert.equal(timers(rig).length, before);
   } finally { rig.close(); }
 });
@@ -747,15 +747,21 @@ test("many at once in two servers: 30 ends, each announced once in its own serve
         ok(await rig.click(`giveaways:join:${n}`, { messageId: post, user: bo, guild, channel }));
       }
     }
-    rig.exec("update giveaways_entries set entered_at = ?", Date.now() - 2_000);
-    rig.exec("update giveaways_giveaways set ends_at = ?", Date.now() - 1_000);
-    rig.exec("update core_timers set due = ? where kind = 'end'", Date.now() - 1_000);
-    const runs = await fireUntil(rig, () => rig.query<{ n: number }>("select count(*) as n from giveaways_giveaways where status = 'running' or step <> ''")[0]!.n === 0);
+    const runs: Run[] = [];
+    for (const guild of [IDS.guildA, IDS.guildB]) {
+      rig.execIn(guild, "update giveaways_entries set entered_at = ?", Date.now() - 2_000);
+      rig.execIn(guild, "update giveaways_giveaways set ends_at = ?", Date.now() - 1_000);
+      rig.execIn(guild, "update core_timers set due = ? where kind = 'end'", Date.now() - 1_000);
+      for (let n = 0; n < 30 && rig.queryIn(guild, "select 1 from giveaways_giveaways where status = 'running' or step <> ''").length; n++) {
+        const run = await rig.alarm("core:timer", guild);
+        if (run) { ok(run); runs.push(run); }
+      }
+    }
     const announced = runs.flatMap(sends);
     assert.equal(announced.length, 30);
     for (const channel of [IDS.general, IDS.otherGeneral]) assert.equal(announced.filter(send => send.type === "send" && send.channel === channel).length, 15);
     assert.doesNotMatch(textOf(announced.map(send => send.message)), /Sorry for the wait/);
-    assert.equal(rig.query<{ n: number }>("select count(*) as n from giveaways_winners where status = 'won'")[0]!.n, 30);
+    assert.equal([IDS.guildA, IDS.guildB].reduce((n, guild) => n + Number(rig.queryIn<{ n: number }>(guild, "select count(*) as n from giveaways_winners where status = 'won'")[0]!.n), 0), 30);
   } finally { rig.close(); }
 });
 
@@ -764,7 +770,7 @@ test("the builder-eval path: the only alarm is core's timer, 3 days out; alex jo
   try {
     // 30.
     const { run, post } = await start(rig, { prize: "a sticker", duration: "3d", winners: 1 });
-    assert.deepEqual([...rig.alarms.keys()], ["core:timer"]);
+    assert.deepEqual([...rig.alarms.keys()].sort(), ["core:server-sweep", "core:timer"]);
     assert.ok(Math.abs(rig.alarms.get("core:timer")! - (Date.now() + 3 * DAY)) < 10_000);
     assert.ok(components(sends(run)[0]!.message).some(button => button.customId === "giveaways:join:1" && button.label === "Join" && button.emoji === "🎉"));
     const alex = { id: "200000000000000101", name: "alex" };

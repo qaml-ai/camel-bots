@@ -614,7 +614,7 @@ test("times in a zone: skipped and doubled local times, repeats by day, week, ot
 
 test("core's version is in NOTES.md, and adding modules says which core the bot has", async () => {
   const version = templatesCoreVersion();
-  assert.equal(version, 4);
+  assert.equal(version, 5);
   const { files } = await assembleTemplate(["leveling"]);
   assert.match(files["NOTES.md"]!, new RegExp(`lib/core is version ${version} \\(\`lib/core/version\\.ts\`\\)`));
   assert.deepEqual((await addModules(files, ["tickets"])).core, { bot: version, templates: version });
@@ -673,8 +673,8 @@ test("the platform's newer parts compose: flags like mentionRoles kept, webhooks
     ok(await rig.twitch("offline", "somechan"));
     ok(await rig.feed("https://example.com/feed.xml", { title: "New video", link: "https://example.com/v/1" }));
     ok(await rig.erlc([{ type: "modcall", at: Date.now(), caller: { name: "Pat", id: 2 }, moderator: null }]));
-    assert.deepEqual(rig.query("select what from hooks_log order by n").map(row => row.what), ["hook hooks-game {\"kills\":3}", "hooks online somechan", "hooks offline somechan"]);
-    assert.deepEqual(rig.query("select what from watch_log order by n").map(row => row.what), ["watch online", "watch offline", "feed New video", "erlc 1"]);
+    assert.deepEqual(rig.queryIn(null, "select what from hooks_log order by n").map(row => row.what), ["hook hooks-game {\"kills\":3}", "hooks online somechan", "hooks offline somechan"]);
+    assert.deepEqual(rig.queryIn(null, "select what from watch_log order by n").map(row => row.what), ["watch online", "watch offline", "feed New video", "erlc 1"]);
     assert.equal(textOf(lastMessage(await rig.command("hooks where"))), "Use /hooks where");
   } finally { rig.close(); }
 
@@ -765,7 +765,7 @@ const leftIn = (run: Run) => logged(run, /^info: \[burst\] left \d+$/).map(line 
 
 /** Make the rig's database refuse statements that match (a write that fails); the function that puts it right. */
 function refuseWrites(rig: TemplateRig, pattern: RegExp): () => void {
-  const db = (rig as unknown as { db: Record<"exec" | "query", (statement: string, params: unknown[]) => unknown> }).db;
+  const db = (rig as unknown as { store(guild: string): Record<"exec" | "query", (statement: string, params: unknown[]) => unknown> }).store(IDS.guildA);
   const kept = { exec: db.exec, query: db.query };
   for (const name of ["exec", "query"] as const) {
     db[name] = (statement, params) => {

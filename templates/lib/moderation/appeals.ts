@@ -5,6 +5,7 @@
 // appeal card. A kicked or banned member sees the answer with Check my appeal on their DM. Moderators are never named
 // to the member. Answering an appeal and stopping a member's appeals are plain functions (answerAppeal, stopAppeals:
 // see staff.ts), which take no Discord event.
+import { appealStatus, markAppealSubmitted, queueAppeal, receipt, takeAppeals } from "./appeal-inbox.ts";
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
 import { COLORS, fitText, privately, userMention, type Events } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
@@ -23,11 +24,19 @@ const appealOf = (c: Case): Appeal | null => (c.appeal ? (JSON.parse(c.appeal) a
 const goneKinds = ["kick", "ban"];
 
 async function saveAppeal(ctx: Ctx, c: Case, appeal: Appeal): Promise<void> {
+  await appealStatus(ctx, c.guild_id, c.case_id, appeal.answer
+    ? `Your appeal was ${appeal.answer === "accepted" ? "accepted" : "kept"}.${appeal.note ? ` ${appeal.note}` : ""}`
+    : "Your appeal is waiting for the server's staff to review it.");
   await ctx.sql.exec("update moderation_cases set appeal = ? where guild_id = ? and case_id = ?", JSON.stringify(appeal), c.guild_id, c.case_id);
 }
 
 /** The member's Appeal form, submitted from their DM: checked, then a ticket or an appeal card. */
 export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
+  if (core.storage === "server" && !event.guild) {
+    const text = await queueAppeal(ctx, guild, caseId, event);
+    await ctx.reply({ ...privately(text), ...(text === APPEAL.already ? {} : { components: [checkRow(guild, caseId)] }) });
+    return;
+  }
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const { name } = await serverFacts(ctx, server);
@@ -45,7 +54,7 @@ export async function submitAppeal(event: InteractionEvent, ctx: Ctx, core: ModC
             : c.at < Date.now() - APPEAL_DAYS * 86_400_000 ? APPEAL.tooOld
               : blocked[0]?.n ? APPEAL.blocked(name) : null;
   if (refusal || !c) return void (await ctx.reply(privately(refusal ?? APPEAL.undone)));
-  const appeal: Appeal = { what: fitText(event.fields?.what ?? "", 1000), why: fitText(event.fields?.why ?? "", 500), at: Date.now(), dm: event.message?.id ?? "", gone: goneKinds.includes(c.kind) };
+  const appeal: Appeal = { what: fitText(event.fields?.what ?? "", 1000), why: fitText(event.fields?.why ?? "", 500), at: event.at ?? Date.now(), dm: event.message?.id ?? "", gone: goneKinds.includes(c.kind) };
   await saveAppeal(ctx, c, appeal);
   if (!appeal.gone && APPEALS_AS_TICKETS) {
     const ticket = await deliverAppeal(ctx, core, c, appeal, event.user.name, name);
@@ -186,11 +195,13 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const answered: Appeal = { ...appeal, answer: accept ? "accepted" : "kept", note, ...(done?.unbanned || stepBan ? { unbanned: true } : {}) };
   await saveAppeal(ctx, c, answered);
   const { name } = await serverFacts(ctx, server);
+  const banned = accept && (await banStands(ctx, core, guild, c.user_id));
+  const answer = answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(liftedNow || done?.lifted), banned);
+  await appealStatus(ctx, guild, caseId, answer, true);
   let told = APPEAL.toldCheck;
   if (!appeal.gone) {
     // Told now, so whether a ban of theirs stands (one the answer didn't lift) is read now: never "Good news" while banned.
-    const banned = accept && (await banStands(ctx, core, guild, c.user_id));
-    told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(liftedNow || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
+    told = (await tell(ctx, c.user_id, answer)) ? APPEAL.toldDm : APPEAL.toldNot;
   }
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
   // An appeal Accept only closed lifted nothing: staff read why (they were unbanned since).
@@ -229,6 +240,16 @@ async function banStands(ctx: Ctx, core: ModCore, guild: string, user: string): 
 
 /** Check my appeal (the member's press on their DM): where it stands, privately, and the DM edited to match. */
 export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
+  if (core.storage === "server" && !event.guild) {
+    const shared = await receipt(ctx, guild, caseId, event.user.id, true);
+    const status = shared?.status ?? "Your appeal is waiting for the server to receive it.";
+    // A DM cannot inspect the server database. Present the answer as a historical receipt,
+    // never as a fresh claim that the member is still unbanned or their timeout is lifted.
+    await ctx.reply(privately(shared ? shared.answered
+      ? `Recorded staff answer. Later bans or timeouts may have changed your access.\n\n${status}`
+      : status : "That appeal is gone."));
+    return;
+  }
   const c = await getCase(ctx, guild, caseId);
   const appeal = c && c.user_id === event.user.id ? appealOf(c) : null;
   if (!c || !appeal) return void (await ctx.reply(privately("That appeal is gone.")));
@@ -277,6 +298,21 @@ export async function allowAppeals(ctx: Ctx, core: ModCore, guild: string, actor
   if (!changes) return refuse("nothing", "");
   const [named] = await ctx.sql.query<{ user_name: string }>(
     "select user_name from moderation_cases where guild_id = ? and user_id = ? and user_name != '' order by case_id desc limit 1", guild, member);
-  await newCase(ctx, guild, { user_id: member, user_name: named?.user_name ?? "", kind: "allowappeals", by_id: actor.id, by_name: actor.name, status: "right" });
+  await newCase(ctx, guild, { user_id: member, user_name: named?.user_name ?? "", kind: "allowappeals", by_id: actor.id, by_name: actor.name, status: "right" }, core);
   return { ok: true, text: "They can appeal again." };
+}
+
+/** The server's alarm imports a DM request, using the same permission and case checks as the old flow. */
+export async function receiveAppeals(ctx: Ctx, core: ModCore, guild: string): Promise<void> {
+  await takeAppeals(ctx, guild, async (id, pending) => {
+    const reply = (async (message: Parameters<Ctx["reply"]>[0]) => {
+      const text = typeof message === "string" ? message : message.content;
+      if (text) await appealStatus(ctx, guild, id, text);
+      await tell(ctx, pending.user.id, { content: text ?? "", components: [checkRow(guild, id)] });
+      return { id: null };
+    }) as Ctx["reply"];
+    const event = { guild, at: pending.at, user: pending.user, fields: pending.fields } as InteractionEvent;
+    await submitAppeal(event, { ...ctx, reply }, core, guild, id);
+    if ((await getCase(ctx, guild, id))?.appeal) await markAppealSubmitted(ctx, guild, id);
+  });
 }

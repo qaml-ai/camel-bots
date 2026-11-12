@@ -1,6 +1,7 @@
 // The hourly sweep, across every server: today's AI spend added up from the cache rows, then tidying. Message text
 // goes after "Keep message text for" (each row knows when), the cache stays under its row cap, a removed message's
 // text leaves its case after 30 days and cases after a year, and joins, raids and the log buffer go when old.
+import { cleanAppeals } from "./appeal-inbox.ts";
 import type { Ctx } from "camel-bots";
 import type { Sweep } from "../core/index.ts";
 import { CACHE_ROWS, CASE_DAYS, CASE_TEXT_DAYS, YOUNG_MS } from "./config.ts";
@@ -13,6 +14,7 @@ const DAY = 86_400_000;
 export async function sweep(run: Sweep, ctx: Ctx, core: ModCore): Promise<void> {
   await tallySpend(ctx, await readServer(ctx, ""));
   const now = run.at;
+  if (core.storage === "server" && run.daily) await cleanAppeals(ctx, null, now);
   // Old message text, 5,000 rows a statement while the sweep has time.
   for (let i = 0; i < 20 && core.timeLeft() > 6_000; i++) {
     const { changes } = await ctx.sql.exec("delete from moderation_messages where rowid in (select rowid from moderation_messages where until < ? limit 5000)", now);

@@ -9,8 +9,14 @@ import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
 import { components, IDS, TemplateRig, type Run } from "./template-harness.ts";
 import {
   A, ADA, ALERTS, B, BO, C, calls, cards, cases, CY, DAY, decideWith, deletedIds, edits, field, fireTimers, HOUR, jobs, message, MODERATOR, newAccount, ok,
-  pastStrike, replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake, TIMED_OUT, type Person, type Sent,
+  pastStrike, replyText, rigWith as baseRigWith, rowValue, send, setRow, setStaff, skip, snowflake, TIMED_OUT, type Person, type Sent,
 } from "./templates-moderation-rig.ts";
+
+// These scenarios include intentional cross-server staff calls supported by legacy bots.
+async function rigWith(ids: string[] | Record<string, string> = ["moderation"], settings: Record<string, unknown> = {}, options: { gentle?: boolean } = {}) {
+  const files = Array.isArray(ids) ? (await assembleTemplate(ids)).files : { ...ids };
+  return baseRigWith({ ...files, "bot.ts": files["bot.ts"]!.replace(', { storage: "server" }', '') }, settings, options);
+}
 
 // ── The tool: the plain functions, reachable from an event with no press ──
 

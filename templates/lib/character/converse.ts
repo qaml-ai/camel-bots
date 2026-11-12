@@ -55,11 +55,11 @@ export const postIn = (core: CharacterCore, to: Pick<Convo, "guild_id" | "channe
 // The day's AI budget used up: it rests, trying again every hour (kv, read only when an AI call is about to happen).
 
 export async function restingUntil(ctx: Ctx, now: number): Promise<number | null> {
-  const until = await ctx.kv.get<number>(REST_KEY);
+  const until = await ctx.shared.kv.get<number>(REST_KEY);
   return typeof until === "number" && until > now ? until : null;
 }
 
-export const markRest = (ctx: Ctx, now: number) => ctx.kv.set(REST_KEY, now + RETRY_MS);
+export const markRest = (ctx: Ctx, now: number) => ctx.shared.kv.set(REST_KEY, now + RETRY_MS);
 
 /** A limit's line once per conversation a day (`limits_told`, written first), else 💤 at most once a minute when `react`. */
 export async function limitLine(ctx: Ctx, place: Place, what: string, text: string, react: boolean, now: number): Promise<void> {

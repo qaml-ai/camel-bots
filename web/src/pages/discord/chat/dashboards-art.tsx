@@ -337,4 +337,3 @@ export function DashboardsArt({ me, bot, freezeAt, className }: { me: Me; bot: {
     </TooltipProvider> : null}
   </div>;
 }
-

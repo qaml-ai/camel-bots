@@ -1,7 +1,7 @@
 // YouTube: camel watches the feeds (ctx.feeds) and sends each new video as one `feed` event; the bot fetches nothing.
 // One watch per channel for the whole bot: its uploads-only feed (long videos, no Shorts, no lives), its Shorts feed
 // while a server following it wants Shorts, or its channel feed as the fallback when the uploads feed fails two days
-// running. Which one is in ctx.kv (`streams:yt:<id>`). camel's first poll of a watch is silent and it keeps what it
+// running. Which one is in ctx.shared.kv (`streams:yt:<id>`). camel's first poll of a watch is silent and it keeps what it
 // sent, so there is no seen list here. The daily sweep reads each feed once, since camel says nothing when one fails.
 import type { Ctx, FeedEvent } from "camel-bots";
 import { errorText, isBusy } from "../core/index.ts";
@@ -25,7 +25,7 @@ const DEFAULT_STATE: FeedState = { feed: "uploads", shorts: false, fails: 0 };
 const wantedFeeds = (state: FeedState): FeedKind[] => [state.feed, ...(state.shorts && state.feed === "uploads" ? ["shorts" as const] : [])];
 
 export async function feedState(ctx: Ctx, id: string): Promise<FeedState> {
-  return (await ctx.kv.get<FeedState>(stateKey(id))) ?? DEFAULT_STATE;
+  return (await ctx.shared.kv.get<FeedState>(stateKey(id))) ?? DEFAULT_STATE;
 }
 
 /** A new item in one of our feeds (another module's are left alone): posted in every server that follows the channel. */
@@ -98,7 +98,7 @@ async function moreLine(ctx: Ctx, core: StreamsCore, row: Channel, channel: stri
  * say instead.
  */
 export async function startWatching(ctx: Ctx, id: string): Promise<{ name: string | null } | { refused: string }> {
-  if (await ctx.kv.get(stateKey(id))) return { name: null };
+  if (await ctx.shared.kv.get(stateKey(id))) return { name: null };
   let feed: FeedState["feed"] = "uploads";
   let items;
   try {
@@ -117,7 +117,7 @@ export async function startWatching(ctx: Ctx, id: string): Promise<{ name: strin
   } catch (error) {
     return { refused: await feedCapText(ctx, error) };
   }
-  await ctx.kv.set(stateKey(id), { feed, shorts: false, fails: 0 });
+  await ctx.shared.kv.set(stateKey(id), { feed, shorts: false, fails: 0 });
   return { name: items[0]?.author ?? null };
 }
 
@@ -151,17 +151,17 @@ async function setWatch(ctx: Ctx, url: string, on: boolean): Promise<boolean> {
  * Shorts feed while a server wants Shorts, and nothing once no server follows it. FEATURED's are the manifest's.
  */
 export async function syncWatch(ctx: Ctx, id: string): Promise<void> {
-  const state = await ctx.kv.get<FeedState>(stateKey(id));
+  const state = await ctx.shared.kv.get<FeedState>(stateKey(id));
   if (!state) return;
   if (!(await anyFollow(ctx, "youtube", id)) && !isFeatured(id)) {
     // The state goes only once camel has let go of every URL: a failed unwatch is tried again (the daily sweep, by URL).
     const feed = await setWatch(ctx, feedUrl(id, state.feed), false);
     const shorts = !state.shorts || await setWatch(ctx, feedUrl(id, "shorts"), false);
-    if (feed && shorts) await ctx.kv.delete(stateKey(id));
+    if (feed && shorts) await ctx.shared.kv.delete(stateKey(id));
     return;
   }
   const shorts = state.feed === "uploads" && await anyShorts(ctx, id);
-  if (shorts !== state.shorts && await setWatch(ctx, feedUrl(id, "shorts"), shorts)) await ctx.kv.set(stateKey(id), { ...state, shorts });
+  if (shorts !== state.shorts && await setWatch(ctx, feedUrl(id, "shorts"), shorts)) await ctx.shared.kv.set(stateKey(id), { ...state, shorts });
 }
 
 /**
@@ -191,7 +191,7 @@ export async function dailyFeeds(ctx: Ctx, core: StreamsCore): Promise<void> {
         if (state.feed === "uploads" && await reads(ctx, feedUrl(id, "all"))) await switchFeed(ctx, id, state, "all");
       }
     }
-    await ctx.kv.set(stateKey(id), { ...state });
+    await ctx.shared.kv.set(stateKey(id), { ...state });
     await syncWatch(ctx, id);
   }
   await reconcile(ctx, core, ids);
@@ -239,11 +239,11 @@ async function reconcile(ctx: Ctx, core: StreamsCore, ids: readonly string[]): P
     if (await setWatch(ctx, url, false)) watching.delete(url);
   }
   // A channel nobody follows whose URLs are all gone: its state goes too (a removal's unwatch, done at last).
-  for (const { key } of await ctx.kv.list<FeedState>("streams:yt:")) {
+  for (const { key } of await ctx.shared.kv.list<FeedState>("streams:yt:")) {
     if (core.callsLeft() < 150 || core.timeLeft() < 4_000) return;
     const id = key.slice("streams:yt:".length);
     const left = urls.some(url => readFeedUrl(url)?.id === id && watching.has(url));
-    if (!followed.has(id) && !isFeatured(id) && !left) await ctx.kv.delete(key);
+    if (!followed.has(id) && !isFeatured(id) && !left) await ctx.shared.kv.delete(key);
   }
 }
 
@@ -262,8 +262,8 @@ export async function leftServer(ctx: Ctx, guild: string, problem: string): Prom
     // server's channels are not deleted over one.
     if (!/reads only servers the bot is added to|isn't in this server/.test(errorText(error))) return false;
   }
-  const rows = await ctx.sql.query<Channel>("select * from streams_channels where guild_id = ?", guild);
-  await ctx.sql.exec("delete from streams_channels where guild_id = ?", guild);
+  const rows = await ctx.shared.sql.query<Channel>("select * from streams_channels where guild_id = ?", guild);
+  await ctx.shared.sql.exec("delete from streams_channels where guild_id = ?", guild);
   for (const row of rows) {
     if (row.platform === "twitch") await stopHearing(ctx, row.key);
     else await syncWatch(ctx, row.key);

@@ -105,6 +105,9 @@ async function seedBoard() {
     { case_id: 10, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "words", status: "undone", handled_by: IDS.ada, channel_id: A, message_id: "210000000000000004", notes: card("removal", "Undone · Removed · No blocked words"), at: now },
   ];
   for (const fields of past) insertCase(rig, fields);
+  rig.execIn(null, "create table if not exists kv (key text primary key not null, value text not null)");
+  // Existing cases have receipts created when their original member DM was sent.
+  for (const fields of past) rig.execIn(null, "insert into kv (key, value) values (?, ?)", `moderation:appeal:${GUILD}:${fields.case_id}`, JSON.stringify({ user: fields.user_id, expires: now + 30 * DAY }));
 
   decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
   const bo = snowflake();
@@ -124,6 +127,7 @@ async function seedBoard() {
   ok(await inDm(rig, `moderation:appeal:${GUILD}:16`, { modal: "moderation-appeal", messageId: snowflake(), fields: { what: "I posted a link once", why: "It was a mistake" } }));
   ok(await inDm(rig, `moderation:appeal:${GUILD}:15`, { user: CY, modal: "moderation-appeal", fields: { what: "I was quiet", why: "Please" } }));
   ok(await inDm(rig, `moderation:appeal:${GUILD}:2`, { modal: "moderation-appeal", fields: { what: "That word was a name", why: "" } }));
+  ok((await rig.alarm("moderation:appeals"))!);
   ok(await rig.pageAs("owner", "method", "moderation_act", { member: FAY, what: "ban", length: "7d", reason: "Spam" }));
   rig.exec("insert into moderation_members (guild_id, user_id, first_seen, no_appeals) values (?, ?, ?, 1) on conflict (guild_id, user_id) do update set no_appeals = 1", GUILD, SAM.id, now);
 

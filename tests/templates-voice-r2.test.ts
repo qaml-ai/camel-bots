@@ -374,7 +374,7 @@ test("S8, text chats are kept with when they were used: a new one is added, a kn
     rig.exec("delete from core_cooldowns where name = 'text'");
     const again = await rig.message("mochi again", { user: bo, mentionsBot: true });
     ok(again);
-    assert.ok(again.sql.length <= 4, `${again.sql.length} queries: ${again.sql.join(" | ")}`);
+    assert.ok(again.sql.length <= 5, `${again.sql.length} queries: ${again.sql.join(" | ")}`);
     assert.ok(rig.query<{ at: number }>("select at from voice_chats where channel_id = ?", IDS.general)[0]!.at > 1);
     assert.equal(rig.query("select * from voice_chats where channel_id = '400000000000000099'").length, 1, "an update drops nothing");
     rig.exec("delete from core_cooldowns where name = 'text'");

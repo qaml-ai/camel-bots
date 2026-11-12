@@ -396,6 +396,48 @@
       ],
       "data": false,
       "summary": "New moderation bots come with a dashboard on the bot's page, and every moderation bot gets the card fixes, such as lifting a ban or a timeout now asking for the right permission first."
+    },
+    {
+      "version": 21,
+      "kind": "normal",
+      "files": [
+        "lib/character/README.md",
+        "lib/character/cards.ts",
+        "lib/character/converse.ts",
+        "lib/character/copy.ts",
+        "lib/core/README.md",
+        "lib/core/compose.ts",
+        "lib/core/core.ts",
+        "lib/core/guard.ts",
+        "lib/core/migrations.ts",
+        "lib/core/module.ts",
+        "lib/core/post.ts",
+        "lib/core/scope.ts",
+        "lib/core/settings.ts",
+        "lib/core/version.ts",
+        "lib/helpdesk/agent.ts",
+        "lib/helpdesk/store.ts",
+        "lib/moderation/README.md",
+        "lib/moderation/appeal-inbox.ts",
+        "lib/moderation/appeals.ts",
+        "lib/moderation/cases.ts",
+        "lib/moderation/commands.ts",
+        "lib/moderation/index.ts",
+        "lib/moderation/respond.ts",
+        "lib/moderation/server.ts",
+        "lib/moderation/sweep.ts",
+        "lib/streams/deliver.ts",
+        "lib/streams/index.ts",
+        "lib/streams/live.ts",
+        "lib/streams/members.ts",
+        "lib/streams/pings.ts",
+        "lib/streams/setup.ts",
+        "lib/streams/store.ts",
+        "lib/streams/youtube.ts",
+        "lib/trivia/README.md"
+      ],
+      "data": false,
+      "summary": "New bots keep each server\u2019s data separate while stream notifications and private appeals continue to work."
     }
   ]
 }

@@ -387,16 +387,13 @@ test("AI questions: written in a timer, checked by code and six AI checks, cache
     // A topic that names a category plays the bank.
     assert.match(reply(await rig.command("trivia play", { topic: "movies" }, { channel: IDS.levels })), /## Film & TV trivia/);
 
-    // 26: another server's round on the same topic uses the cache: no writing.
+    // 26: another server generates its own questions and never reads this server's cache.
     rig.decide = decideWith(0.97);
-    for (let n = 0; n < 5; n++) {
-      rig.exec(`insert into trivia_questions (guild_id, id, source, topic, language, category, difficulty, kind, question, answer, also, wrong, why, at)
-        values ('', ?, 'ai', 'volcanoes', 'English', '', 'e', 'any', ?, ?, '[]', ?, 'x', 0)`, 100 + n, `Cached volcano question ${n}?`, `Answer ${n}`, JSON.stringify([`W${n}a`, `W${n}b`, `W${n}c`]));
-    }
-    ok(await rig.command("trivia play", { topic: "Volcanoes", questions: 5 }, { guild: IDS.guildB, channel: IDS.otherGeneral }));
-    await fireUntil(rig, () => rig.query("select 1 from trivia_round_questions where guild_id = ?", IDS.guildB).length > 0);
-    assert.equal(wrote, 1);
-    assert.equal(rig.query("select 1 from trivia_round_questions where guild_id = ?", IDS.guildB).length, 5);
+    ok(await rig.command("trivia play", { topic: "Volcanoes", questions: 3 }, { guild: IDS.guildB, channel: IDS.otherGeneral }));
+    ok((await rig.alarm("core:timer", IDS.guildB))!);
+    assert.equal(wrote, 2);
+    assert.equal(rig.queryIn(IDS.guildB, "select 1 from trivia_round_questions where guild_id = ?", IDS.guildB).length, 3);
+    assert.equal(rig.query("select 1 from trivia_round_questions where guild_id = ?", IDS.guildB).length, 0);
 
     // 27: the AI fails: the lobby says so and Mixed bank questions follow.
     rig.ai = async () => { throw new Error("the model didn't answer in time"); };
@@ -581,7 +578,7 @@ test("the games combo: grouped names, history and no other flags, the hot path, 
     await rig.command("help");
     const plain = await rig.message("hello everyone", { user: bo });
     ok(plain);
-    assert.equal(plain.sql.length, 3, plain.sql.join("\n"));
+    assert.equal(plain.sql.length, 5, plain.sql.join("\n"));
     assert.deepEqual(plain.calls, []);
     // In the combo, copy names grouped commands.
     assert.match(reply(await rig.click("trivia:me", { user: cy })), /`\/trivia play`/);

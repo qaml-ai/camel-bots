@@ -66,7 +66,10 @@ export const isBudget = (error: unknown) => isDayBudget(error, /^(?=[\s\S]*(?:bu
 /** Whether AI is paused today in this server's state row: the bot's allowance ran out (until midnight UTC). */
 export const aiPaused = (state: Pick<State, "ai_off"> | null) => state?.ai_off === utcDay();
 /** The allowance is the bot's, so every server's row says so at once. */
-export const pauseAi = (ctx: Ctx) => ctx.sql.exec("update helpdesk_state set ai_off = ?", utcDay());
+export async function pauseAi(ctx: Ctx): Promise<void> {
+  await ctx.shared.kv.set("helpdesk:ai-off", utcDay());
+  await ctx.sql.exec("update helpdesk_state set ai_off = ?", utcDay());
+}
 
 /**
  * Send a question's turn: "sent"; "waiting" (4 turns running, so it waits in line for `drain`); "full" (the line has

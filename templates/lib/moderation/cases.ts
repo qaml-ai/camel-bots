@@ -3,6 +3,7 @@
 // minutes go onto their open card. Removal cards stop at 30 an hour and Unsure cards at 20 (the rest go into the hourly
 // summary, where Put one back can still undo them); urgent, safety, raid and staff cards, and long timeouts, never wait.
 // The first card makes a private #mod-alerts when no channel is set.
+import { offerAppeal } from "./appeal-inbox.ts";
 import type { Button, Ctx, Embed, Row } from "camel-bots";
 import { COLORS, channelMention, fitText, isBusy, joinList, plural, userMention, zonedParts } from "../core/index.ts";
 import { CARDS_PER_HOUR, MERGE_MS, PINGS_MAX, SPOILERED, UNSURE_PER_HOUR } from "./config.ts";
@@ -24,12 +25,13 @@ export type NewCase = Partial<Case> & { user_id: string; kind: string };
 const COLUMNS = ["user_id", "user_name", "user_avatar", "kind", "rule_id", "strikes", "by_id", "by_name", "reason", "channel_id", "message_id", "reply_to", "text", "files", "score", "status", "summed", "timed_out_until", "at"] as const;
 
 /** Keep a case, numbered after the server's last: its number. */
-export async function newCase(ctx: Ctx, guild: string, fields: NewCase): Promise<number> {
+export async function newCase(ctx: Ctx, guild: string, fields: NewCase, core?: ModCore): Promise<number> {
   const values = COLUMNS.map(column => (fields as Record<string, unknown>)[column] ?? (column === "at" ? Date.now() : column === "status" ? "open" : ["strikes", "score", "summed", "timed_out_until"].includes(column) ? 0 : "")) as Array<string | number>;
   const [row] = await ctx.sql.query<{ case_id: number }>(
     `insert into moderation_cases (guild_id, case_id, user_id, user_name, user_avatar, kind, rule_id, strikes, by_id, by_name, reason, channel_id, message_id, reply_to, text, files, score, status, summed, timed_out_until, at)
      select ?, coalesce(max(case_id), 0) + 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? from moderation_cases where guild_id = ? returning case_id`,
     guild, ...values, guild);
+  if (core?.storage === "server") await offerAppeal(ctx, guild, row!.case_id, String(fields.user_id), Number(fields.at ?? Date.now()));
   return row!.case_id;
 }
 

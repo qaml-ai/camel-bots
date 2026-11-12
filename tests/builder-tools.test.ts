@@ -403,7 +403,7 @@ const byAna = { via: "api", from: USERS.ana.id };
 
 test("publish_bot, rollback_bot and delete_bot wait for the person's approval, take ids, and act once per call", async () => {
   // Not approved yet: the tool server asks for it (camelRun then shows the person the call), and nothing happens.
-  const version = await node.versions.create(dice, "export default {}", { commands: [] });
+  const version = await node.versions.create(dice, "export default {}", { commands: [], storage: "server" });
   const asked = await tool("publish_bot", { bot: dice, version: version.version }, { key: "pub-1" });
   assert.ok(asked.inputRequired, JSON.stringify(asked));
   assert.equal((await named(dice)).releasedVersion, null);
@@ -433,7 +433,7 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
     // One that chats in DMs answers there with no server: the result never says it needs one for that, only that nobody
     // in a server can use it yet. Try it here only from a camelBot DM's turn (its run, or the one resuming it after the
     // card), where camelBot posts it after this.
-    const chats = await node.versions.create(dice, "export default {}", { commands: [], dmChat: true }, { handlers: ["message"] });
+    const chats = await node.versions.create(dice, "export default {}", { storage: "server", commands: [], dmChat: true }, { handlers: ["message"] });
     const web = (await tool("publish_bot", { bot: dice, version: chats.version }, { key: "pub-dm-1", approvedBy: byAna, request: "chat_web1" })).value;
     assert.match(web.nowhere, /^It chats in DMs, so they can talk to it in their Discord DMs with camelBot\. It is in no channel yet, so nobody in a server can use it\. Say both in one line\. .*don't call request_install unless they ask/);
     assert.doesNotMatch(web.nowhere, /Try it here|answers nobody/);
@@ -453,10 +453,10 @@ test("publish_bot, rollback_bot and delete_bot wait for the person's approval, t
   // person to pick its channels there, with the page's picker; one that reads none says nothing of it.
   await db.query("update discord_bindings set channels = '{}', all_channels = true, all_auto = true where bot = $1", [dice]);
   try {
-    const voice = await node.versions.create(dice, "export default {}", { commands: [], listen: true }, { handlers: ["command", "speech"] });
+    const voice = await node.versions.create(dice, "export default {}", { storage: "server", commands: [], listen: true }, { handlers: ["command", "speech"] });
     const quiet = (await tool("publish_bot", { bot: dice, version: voice.version }, { key: "pub-v1", approvedBy: byAna })).value;
     assert.equal(quiet.pickChannels, undefined, JSON.stringify(quiet));
-    const reads = await node.versions.create(dice, "export default {}", { commands: [], listen: true }, { handlers: ["command", "speech", "message"] });
+    const reads = await node.versions.create(dice, "export default {}", { storage: "server", commands: [], listen: true }, { handlers: ["command", "speech", "message"] });
     const asks = (await tool("publish_bot", { bot: dice, version: reads.version }, { key: "pub-v2", approvedBy: byAna })).value;
     assert.match(asks.pickChannels, /went into a server as a voice bot, with no channel picked\. This version reads messages, reactions or edits/);
     assert.ok(asks.pickChannels.includes(`/bots/${dice}?installed=1&guildId=${bindings[0]!.guild}`), asks.pickChannels);
@@ -653,7 +653,7 @@ test("check and save warn about ElevenLabs access and preserve searched ownershi
   const bot = made.value.bot.id;
   const volume = (await db.query("select draft_volume from app_bots where bot = $1", [bot])).rows[0].draft_volume;
   const files = camelRun.volumes.get(volume)!;
-  const write = (id: string) => files.files.set("/bot.ts", { content: Buffer.from(`export const manifest = { voiceCharacter: { provider: "elevenlabs", id: "${id}", name: "Cat", publicOwnerId: "owner" } }; export default { async message() {} };`), version: ++files.seq });
+  const write = (id: string) => files.files.set("/bot.ts", { content: Buffer.from(`export const manifest = { storage: "server", voiceCharacter: { provider: "elevenlabs", id: "${id}", name: "Cat", publicOwnerId: "owner" } }; export default { async message() {} };`), version: ++files.seq });
   write("retired");
   const checked = await tool("check", { bot });
   assert.equal(checked.value.ok, true);

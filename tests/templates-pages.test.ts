@@ -379,15 +379,16 @@ test("the server and the person are camel's, never an argument", options, async 
 test("from a second server, the first server's ids reach nothing", options, async () => {
   const rig = await TemplateRig.start(await pagedBot(), pool);
   try {
-    assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_add", { body: "A's note" })), { id: 1 });
-    assert.deepEqual(ok(await rig.pageAs("otherServer", "method", "pagedemo_add", { body: "B's note" })), { id: 2 });
+    ok(await rig.pageAs("owner", "method", "pagedemo_add", { body: "A's earlier note" }));
+    assert.deepEqual(ok(await rig.pageAs("owner", "method", "pagedemo_add", { body: "A's note" })), { id: 2 });
+    assert.deepEqual(ok(await rig.pageAs("otherServer", "method", "pagedemo_add", { body: "B's note" })), { id: 1 });
 
     // Flo manages server B. A's note id, sent from B, removes nothing: the server is the call's.
-    const remove = await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 1 });
+    const remove = await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 2 });
     assert.deepEqual(ok(remove), { removed: 0 });
     assert.deepEqual(asked(remove), [[IDS.guildB, FLO]]);
-    assert.deepEqual(ok(await rig.pageAs("otherServer", "data", "pagedemo_notes")), { rows: [{ id: 2, author: FLO, body: "B's note" }] });
-    assert.deepEqual(ok(await rig.pageAs("owner", "data", "pagedemo_notes")), { rows: [{ id: 1, author: IDS.ada, body: "A's note" }] });
+    assert.deepEqual(ok(await rig.pageAs("otherServer", "data", "pagedemo_notes")), { rows: [{ id: 1, author: FLO, body: "B's note" }] });
+    assert.deepEqual(ok(await rig.pageAs("owner", "data", "pagedemo_notes")), { rows: [{ id: 1, author: IDS.ada, body: "A's earlier note" }, { id: 2, author: IDS.ada, body: "A's note" }] });
 
     // Naming server A in what the page sends is turned away.
     turnedAway(await rig.pageAs("otherServer", "method", "pagedemo_remove", { id: 1, guild_id: IDS.guildA }), /no such field/);
@@ -402,9 +403,10 @@ test("from a second server, the first server's ids reach nothing", options, asyn
     refused(reach, NOT_IN_SERVER);
     assert.deepEqual(asked(reach), [[IDS.guildA, FLO]]);
     const read = await rig.pageAs("otherServer", "data", "pagedemo_notes", {}, { guild: IDS.guildA });
-    assert.deepEqual(ok(read), { rows: [{ id: 1, author: IDS.ada, body: "A's note" }] });
+    assert.deepEqual(ok(read), { rows: [{ id: 1, author: IDS.ada, body: "A's earlier note" }, { id: 2, author: IDS.ada, body: "A's note" }] });
     assert.deepEqual(read.calls, []);
-    assert.deepEqual(rig.query("select id, guild_id from pagedemo_notes order by id"), [{ id: 1, guild_id: IDS.guildA }, { id: 2, guild_id: IDS.guildB }]);
+    assert.deepEqual(rig.query("select id, guild_id from pagedemo_notes order by id"), [{ id: 1, guild_id: IDS.guildA }, { id: 2, guild_id: IDS.guildA }]);
+    assert.deepEqual(rig.queryIn(IDS.guildB, "select id, guild_id from pagedemo_notes"), [{ id: 1, guild_id: IDS.guildB }]);
   } finally { rig.close(); }
 });
 

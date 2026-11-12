@@ -264,11 +264,11 @@ test("round 2: storage and reserved names remain protected with the link off", a
   const versions = new Versions(db);
   await db.query("insert into bot_public_servers (bot, guild) values ('mochi', $1)", [GUILD]);
   const version = await versions.create("mochi", "", { storage: "bot" });
-  await assert.rejects(versions.release("mochi", version.version), /mochi is in other servers.*Keep storage: "server"/);
+  await assert.rejects(versions.release("mochi", version.version), /mochi is in other servers.*Keep each server's data separate/);
   const bots = new Bots({ db } as ConstructorParameters<typeof Bots>[0]);
   bots.checkDraft = async () => ({ ok: true, manifest: { storage: "bot" }, problems: [] });
   const checked = await bots.check("mochi", { files: {}, problems: [], ignored: [] });
-  assert.equal(checked.ok, false); assert.match(checked.problems[0].message, /Keep storage: "server"/);
+  assert.equal(checked.ok, false); assert.match(checked.problems[0].message, /Keep each server's data separate/);
   await assert.rejects(directory.upsertBot({ id: "mochi", name: "dyno" }), /Pick a name/);
 });
 

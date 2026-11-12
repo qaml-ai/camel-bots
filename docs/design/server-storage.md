@@ -235,8 +235,9 @@ bot-wide store. T4 owns new-bot defaults and all builder instruction changes. Pa
 
 Still opt-in: nothing changes for a bot without `storage: "server"`.
 
-- **Builder tools.** `preview_data` takes `server` (a server's id) or `shared: true`. Without either it reads the shared
-  database, and its table list names the servers that have test data (`servers`). A server without test data is not
+- **Builder tools.** `preview_data` takes `server` (a server's id) or `shared: true`. Without either it reads the current
+  test server when it has data, otherwise the shared database. The shared table list names the servers that have
+  test data (`servers`). A server without test data is not
   given a database by being asked about. `reset_test_data` takes `server` to empty one server's database (and the
   preview schedules set there); without it everything is reset, as before. A bot with one database is told so.
 - **Self-healing.** The replay (`src/ops/heal-replay.ts`) runs each event as `EventStores` does: in a copy of its

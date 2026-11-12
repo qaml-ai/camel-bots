@@ -233,7 +233,7 @@ export const TYPECHECK_WARM_MS = 6_000 * CI_SLACK;
 export const TYPECHECK_COLD_MS = 12_000 * CI_SLACK;
 
 /** One `ctx.agent(key, name).send(text, options)`: which agent, the conversation's key, the turn's id. */
-export interface AgentSend { name: string | null; key: string; text: string; options: AgentSendOptions; turn: string }
+export interface AgentSend { name: string | null; key: string; text: string; options: AgentSendOptions; turn: string; guild: string | null; channel: string | null }
 
 /**
  * What one event did: its outcome, the Discord actions recorded, every Discord call made (`calls`, refused ones too),
@@ -304,6 +304,8 @@ export class TemplateRig {
    * does (Ada everything). `pageAs` sets it for the person it calls as; change it between calls to try a role taken away.
    */
   readonly inServer = new Map<string, readonly CommandPermission[] | null>();
+  /** People with no shared server: the live host cannot open a new DM to them. */
+  readonly noSharedServer = new Set<string>();
   /** The bot's secrets by name (ctx.secrets holds a stand-in for each): empty, so a module that reads one sees none. */
   readonly secrets = new Set<string>();
   /** Every ctx.fetch the bot made, in order: what it asked, so a test can see it never reached the network. */
@@ -314,6 +316,8 @@ export class TemplateRig {
     return "items" in request ? { results: request.items.map(answer) } : answer(request);
   };
   private readonly db: LocalDatabase;
+  private readonly serverDbs = new Map<string, LocalDatabase>();
+  private readonly otherAlarms = new Map<string, Map<string, number>>();
   private readonly dir: string;
   private readonly sent = new Set<string>();
   private readonly layouts = new Set<string>();
@@ -344,6 +348,7 @@ export class TemplateRig {
 
   close() {
     this.db.close();
+    for (const db of this.serverDbs.values()) db.close();
     rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -429,7 +434,7 @@ export class TemplateRig {
     const send = [...this.agentSends].reverse().find(found => reply.key === undefined || found.key === reply.key);
     const name = reply.name ?? send?.name ?? Object.keys(this.version.manifest.agents ?? {})[0] ?? "agent";
     return this.run({
-      kind: "agent", bot: BOT, at: Date.now(), guild: reply.guild ?? IDS.guildA, channel: reply.channel ?? IDS.general, user: reply.user ?? send?.options.user ?? null,
+      kind: "agent", bot: BOT, at: Date.now(), guild: reply.guild ?? send?.guild ?? (send ? null : IDS.guildA), channel: reply.channel ?? send?.channel ?? IDS.general, user: reply.user ?? send?.options.user ?? null,
       agent: { name, key: reply.key ?? send?.key ?? "rig" }, turn: send?.turn ?? "turn-0", phase: reply.phase ?? (reply.error ? "error" : "done"),
       text: reply.text ?? "", messages: reply.messages ?? [], data: reply.data ?? send?.options.data ?? {},
       ...(reply.error ? { error: reply.error } : {}), ...(reply.stopped ? { stopped: reply.stopped } : {}), ...(reply.stoppedBy ? { stoppedBy: reply.stoppedBy } : {}),
@@ -492,9 +497,9 @@ export class TemplateRig {
   }
 
   /** A manifest schedule firing (core's hourly sweep, `core:sweep`, say), whatever its time. */
-  schedule(name: string): Promise<Run> {
+  schedule(name: string, guild: string | null = IDS.guildA): Promise<Run> {
     const now = Date.now();
-    return this.run({ kind: "schedule", bot: BOT, name, at: now, guild: null, channel: null, user: null, scheduledAt: now, firedAt: now } as BotEvent);
+    return this.run({ kind: "schedule", bot: BOT, name, at: now, guild, channel: null, user: null, scheduledAt: now, firedAt: now } as BotEvent);
   }
 
   /** A POST to one of the bot's webhooks (its `webhook` handler), with a text body. */
@@ -543,29 +548,58 @@ export class TemplateRig {
   }
 
   /** Fire an alarm (core's timer by default) as if its time had come; undefined when it isn't set. */
-  async alarm(name = "core:timer"): Promise<Run | undefined> {
-    const when = this.alarms.get(name);
+  async alarm(name = "core:timer", guild: string | null = IDS.guildA): Promise<Run | undefined> {
+    const alarms = this.alarmsFor(guild);
+    const when = alarms.get(name);
     if (when === undefined) return undefined;
-    this.alarms.delete(name);
-    return this.run({ kind: "schedule", bot: BOT, name, at: Date.now(), guild: null, channel: null, user: null, once: true, scheduledAt: when, firedAt: Date.now() } as BotEvent);
+    alarms.delete(name);
+    return this.run({ kind: "schedule", bot: BOT, name, at: Date.now(), guild, channel: null, user: null, once: true, scheduledAt: when, firedAt: Date.now() } as BotEvent);
+  }
+
+  private alarmsFor(guild: string | null): Map<string, number> {
+    if (this.version.manifest.storage !== "server" || guild === IDS.guildA) return this.alarms;
+    const key = guild ?? "shared";
+    let alarms = this.otherAlarms.get(key);
+    if (!alarms) { alarms = new Map(); this.otherAlarms.set(key, alarms); }
+    return alarms;
+  }
+
+  private store(guild: string | null): LocalDatabase {
+    if (this.version.manifest.storage !== "server" || !guild) return this.db;
+    let db = this.serverDbs.get(guild);
+    if (!db) {
+      db = new LocalDatabase(join(this.dir, `server-${guild}.sqlite`), DEFAULT_LIMITS);
+      db.restore({ rows: [] });
+      this.serverDbs.set(guild, db);
+    }
+    return db;
+  }
+
+  /** Read one server's database, or the deliberate shared store with null. */
+  queryIn<T = SqlRow>(guild: string | null, sql: string, ...params: SqlValue[]): T[] {
+    const db = this.store(guild);
+    db.begin();
+    try { return db.query(sql, params) as T[]; } finally { db.abort(); }
   }
 
   /** Read the bot's database between events. */
   query<T = SqlRow>(sql: string, ...params: SqlValue[]): T[] {
-    this.db.begin();
-    try { return this.db.query(sql, params) as T[]; } finally { this.db.abort(); }
+    return this.queryIn<T>(IDS.guildA, sql, ...params);
   }
 
   /** Change the bot's database between events (a test moving time on). */
-  exec(sql: string, ...params: SqlValue[]): void {
-    this.db.begin();
-    this.db.exec(sql, params);
-    this.commit();
+  exec(sql: string, ...params: SqlValue[]): void { this.execIn(IDS.guildA, sql, ...params); }
+
+  execIn(guild: string | null, sql: string, ...params: SqlValue[]): void {
+    const db = this.store(guild);
+    db.begin();
+    db.exec(sql, params);
+    this.commit(db);
   }
 
-  private commit() {
-    const prepared = this.db.prepareCommit();
-    if (prepared) this.db.finishCommit({ seq: prepared.seq, hash: prepared.hash });
+  private commit(db: LocalDatabase) {
+    const prepared = db.prepareCommit();
+    if (prepared) db.finishCommit({ seq: prepared.seq, hash: prepared.hash });
   }
 
   /** The last reply's or send's message ids (to click on its components). */
@@ -614,7 +648,7 @@ export class TemplateRig {
       ?? (method === "addRole" || method === "removeRole" ? refuseRoles.get(String(args[2])) : undefined)
       ?? args.filter((arg): arg is string => typeof arg === "string").map(arg => refusals.get(`${method}:${arg}`)).find(Boolean)
       ?? refusals.get(method);
-    const botRole = this.botRole, inServer = this.inServer;
+    const botRole = this.botRole, inServer = this.inServer, noSharedServer = this.noSharedServer;
     // The live host counts reads too, and shares the 200 actions across all work in this event.
     let discordActions = 0;
     const uncounted = new Set(["keep", "takeResponse", "authorizeLink", "progress", "finalize"]);
@@ -628,6 +662,7 @@ export class TemplateRig {
           if (!uncounted.has(String(property)) && ++discordActions > actionCap()) {
             throw new Error("a handler can make at most 200 Discord actions per event");
           }
+          if (property === "dm" && noSharedServer.has(String(args[0]))) throw new Error("that user isn't a member of any server this bot is added to: a bot DMs only its servers' members");
           const refusal = refusalFor(String(property), args);
           if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
           if (property === "botRole" && botRole !== undefined) return botRole;
@@ -643,8 +678,9 @@ export class TemplateRig {
     });
     const agentSends = this.agentSends, inVoice = this.inVoice, inCalls = this.calls;
     let turns = this.agentSends.length;
-    const db = this.db;
-    const alarms = this.alarms;
+    const db = this.store(event.guild);
+    const shared = this.db;
+    const alarms = this.alarmsFor(event.guild);
     const host: BotHost = {
       commandPrefix: async () => this.commandPrefix,
       discord: discord as unknown as BotHost["discord"],
@@ -657,6 +693,13 @@ export class TemplateRig {
         commit: async depth => db.commitTransaction(depth),
         rollback: async depth => db.rollbackTransaction(depth),
       },
+      shared: { sql: {
+        exec: async (statement, params) => { sql.push(statement); return shared.exec(statement, params); },
+        query: async (statement, params) => { sql.push(statement); return shared.query(statement, params); },
+        begin: async () => shared.beginTransaction(),
+        commit: async depth => shared.commitTransaction(depth),
+        rollback: async depth => shared.rollbackTransaction(depth),
+      } },
       // Nothing here reaches the network: a fetch answers 404, and is kept for a test to read (`fetches`).
       fetch: async (url, init) => { this.fetches.push({ url, method: init?.method ?? "GET" }); return { status: 404, headers: {}, body: "" }; },
       ...(this.roblox ? { roblox: this.roblox } : {}),
@@ -679,7 +722,7 @@ export class TemplateRig {
         send: async (name, key, text, options) => {
           const refusal = refusals.get("agent.send");
           if (refusal) throw typeof refusal === "string" ? new Error(refusal) : refusal;
-          const send = { name, key, text, options, turn: `turn-${++turns}` };
+          const send = { name, key, text, options, turn: `turn-${++turns}`, guild: event.guild, channel: event.channel };
           sends.push(send);
           agentSends.push(send);
           return { turn: send.turn };
@@ -708,12 +751,15 @@ export class TemplateRig {
       // The outcome has the event's logs.
       log: () => {},
     };
-    // A page's data reads only, as on the live host: its database is opened read-only, and nothing is committed.
+    // Global events use the same SQL host for both views, matching EventStores.
+    if (shared === db) host.shared = { sql: host.sql };
+    // Both stores enforce read-only page data calls, just as the live host does.
     const readOnly = event.kind === "page" && event.op === "data";
     db.begin(readOnly);
+    if (shared !== db) shared.begin(readOnly);
     const outcome = await runEvent({ version: this.version, event, host, pool: this.pool });
-    if (outcome.ok && !readOnly) this.commit();
-    else db.abort();
+    if (outcome.ok && !readOnly) { this.commit(db); if (shared !== db) this.commit(shared); }
+    else { db.abort(); if (shared !== db) shared.abort(); }
     for (const action of recording.actions) {
       if (action.type === "reply" || action.type === "send") {
         this.sent.add(action.id);
