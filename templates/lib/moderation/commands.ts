@@ -151,8 +151,9 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
       await takeBackRemoval(ctx, server, caseId, target.id, ban, sent);
       return refuse("discord", refused.text);
     }
+    // Its time's end lifts this ban only (banTimeUp): the timer carries its case.
     if (ban && what.banFor) {
-      await core.timers.set({ guild, kind: "unban", key: target.id, when: new Date(Date.now() + what.banFor), data: { name: target.name } });
+      await core.timers.set({ guild, kind: "unban", key: target.id, when: new Date(Date.now() + what.banFor), data: { name: target.name, case: caseId } });
     }
     const deleted = what.deleteSeconds === 3600 ? "the last hour" : what.deleteSeconds === 86_400 ? "the last day" : what.deleteSeconds ? "the last 7 days" : null;
     reply = ban ? REPLY.banned(mention, deleted) : REPLY.kicked(mention);
@@ -219,8 +220,16 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
 /**
  * A timed ban's time is up: the bot unbans them and keeps the case, as /mod unban keeps one, so the ended ban no
  * longer stands (Undo or Accept on it then lifts nothing) and History says it ended. One Discord refused is dropped.
+ * Only while the timer's own ban (`ban`, its case) still stands: not undone or accepted, and no newer ban or unban of
+ * them since, in Discord too. A ban lifted early and given again is that newer case's, and stays. A timer set before
+ * timers carried their case unbans as before.
  */
-export async function banTimeUp(ctx: Ctx, server: Server, user: string, name: string): Promise<void> {
+export async function banTimeUp(ctx: Ctx, server: Server, user: string, name: string, ban = 0): Promise<void> {
+  if (ban) {
+    const c = await getCase(ctx, server.guild, ban);
+    const own = c && c.user_id === user && c.status !== "undone" && c.status !== "accepted" ? (await banStates(ctx, server.guild, [c]))(c) : null;
+    if (!own?.standing) return;
+  }
   const caseId = await newCase(ctx, server.guild, { user_id: user, user_name: name, kind: "unban", reason: "The ban's time is up", status: "right" });
   const refused = await removeMember(ctx, server, "unban", { id: user, name: name || "them" }, auditReason("The ban's time is up", null, caseId));
   if (refused) await dropCase(ctx, server.guild, caseId);

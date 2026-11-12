@@ -31,7 +31,8 @@ past its bounds, never the safety rules, and staff see and remove what it learne
 ## Commands (group `mod`)
 
 `setup` and `rules` (Manage Server), `warn`, `timeout`, `history` (Timeout Members), `kick` (Kick Members), `ban`
-(with how much to delete and how long), `unban` (Ban Members), `purge` (Manage Messages). In a bot of moderation alone
+(with how much to delete and how long: its end lifts that ban only, so one lifted early and given again stays),
+`unban` (Ban Members), `purge` (Manage Messages). In a bot of moderation alone
 they have no group (`/setup`, `/warn`). Copy that names one uses `slash(core, "setup")` (cases.ts).
 
 ## Where to change what

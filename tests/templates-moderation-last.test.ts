@@ -639,3 +639,35 @@ test("57: a strike whose step banned Bo, both appealed, Keep it on the ban's: Ac
     assert.equal(replyText(await checkAppeal(rig, strike, BO)), "Staff haven't answered yet. Check again later.");
   } finally { rig.close(); }
 });
+
+// ── Ruling 58: a timed ban's end lifts that ban only ──
+
+/** A moderator's action in Discord itself, as its audit log entry reaches the bot (Ada's). */
+const audit = (rig: TemplateRig, entry: Record<string, unknown>) => send(rig, {
+  kind: "audit", guild: GUILD, channel: null, user: { id: IDS.ada, name: "" }, entry: { id: snowflake(), type: 0, user: IDS.ada, reason: null, at: Date.now(), ...entry },
+});
+
+test("58: a 7-day ban lifted early in Discord's Bans list, then a ban for good there: the 7 days' timer lifts nothing and writes no case, so the newer ban stays; a timer set before timers carried their case unbans as before", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "7" }));
+    const ban = lastCase(rig, IDS.bo);
+    const timer = (user: string) => JSON.parse(rig.query<{ data: string }>("select data from core_timers where module = 'moderation' and kind = 'unban' and key = ?", user)[0]!.data) as { case?: number };
+    assert.equal(timer(IDS.bo).case, ban, "the timer carries its ban's case");
+    await audit(rig, { action: "unban", target: IDS.bo });
+    await audit(rig, { action: "ban", target: IDS.bo, reason: "back and spamming" });
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["ban", "discord-unban", "discord-ban"]);
+    const fired = all(await fireTimers(rig, "unban"));
+    ok(fired);
+    assert.deepEqual(calls(fired, "unban"), [], "the newer ban stays");
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["ban", "discord-unban", "discord-ban"], "and no case is written");
+
+    // A timer from before (its data the name alone) still ends its ban.
+    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam", for: "1" }));
+    rig.exec("update core_timers set data = ? where module = 'moderation' and kind = 'unban' and key = ?", JSON.stringify({ name: "Cy" }), IDS.cy);
+    const old = all(await fireTimers(rig, "unban"));
+    assert.deepEqual(calls(old, "unban").map(call => call.args[1]), [IDS.cy]);
+    assert.deepEqual(cases(rig, IDS.cy).map(c => [c.kind, c.by_id]), [["ban", IDS.ada], ["unban", ""]]);
+  } finally { rig.close(); }
+});
