@@ -2917,6 +2917,16 @@
     .dash-list.dash-cards-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   }
 
+  /* Kit 4, critic 1: with 480px of room, a Table's last column holding only Switches or Buttons (render.tsx,
+     `has-pin-right`) is pinned to the right edge as the first is to the left, so a row's control never scrolls away.
+     While more is under it, a hairline and a soft shadow mark its edge, in place of the fade. */
+  .dash-table :is(td, th).dash-pin-right:where([data-room~="480"] *) { position: sticky; right: 0; z-index: 1; background: var(--dash-pin-bg); }
+  .dash-table tbody tr:hover td.dash-pin-right:where([data-room~="480"] *) { background: color-mix(in srgb, var(--dash-pin-bg) 97%, white); }
+  .dash-table-wrap[data-more] .dash-pin-right:where([data-room~="480"] *) { box-shadow: inset 1px 0 0 var(--border); }
+  .dash-table-wrap[data-more] .dash-pin-right:where([data-room~="480"] *)::before { content: ""; position: absolute; top: 0; right: 100%; bottom: 0; width: 16px; background: linear-gradient(to left, rgb(0 0 0 / 36%), transparent); pointer-events: none; }
+  .dash-table-wrap.has-pin-right[data-more]:where([data-room~="480"] *) { -webkit-mask-image: none; mask-image: none; }
+  :is(.dash-table tr.is-held, .dash-table.dash-drag-copy tr) > td.dash-pin-right { background: var(--popover); }
+
   /* Look fix (probe R1): a table that scrolls sideways says so at rest. Its cut edge fades over 64px, and its bar shows
      a faint track with the thumb on it, clearer while pointed at or scrolling, on a phone too. */
   .dash-table-wrap[data-more] {
