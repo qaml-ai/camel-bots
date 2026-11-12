@@ -1,0 +1,171 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { isPageNode, resolveProps, resolvePath, type PageNode, type PageProp, type PageTree } from "@shared/pages";
+import { controlsOf, firstState, listArgs } from "@/pages/discord/bot/page/controls";
+import { fetchArgs } from "@/pages/discord/bot/page/host";
+import type { Api } from "../contract";
+import type { PageDataResult } from "../pages";
+import { REPLAYS } from "./pages-replay";
+
+// The recorded pages (`?mockPages=replay-<module>`, pages-replay.ts): each recording loads and its page opens on
+// bot_mochi, and every fetch the renderer makes as the page opens, and in each Window for a row it opens from, has its
+// recorded answer (computed here with the renderer's own functions, so the recorder's idea of them is held to these).
+// Times move, a miss says so, presses answer their words, and a member gets neither the page nor its handlers.
+
+const DAY = 86_400_000;
+const live = { guild: "900000000000000002", preview: false };
+const asMember = { guild: null, preview: true, as: "member" as const };
+type Fetch = { name: string; args: Record<string, unknown> };
+
+let api: Api;
+async function load(module: string) {
+  vi.resetModules();
+  const stored = new Map<string, string>();
+  const storage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); }, removeItem: (k: string) => { stored.delete(k); } };
+  vi.stubGlobal("window", { location: { origin: "http://localhost:5178", search: `?mock=seeded&fast&mockPages=replay-${module}` }, sessionStorage: storage, localStorage: storage });
+  ({ mockApi: api } = await import("./index"));
+}
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** The Lists and Tables of a subtree, Windows left out, and its Windows by id. */
+function partsOf(root: PageNode) {
+  const lists: PageNode[] = [], windows = new Map<string, PageNode>();
+  const visit = (node: PageNode, inWindow: boolean) => {
+    if (node.t === "Window") {
+      const id = node.p?.id;
+      if (id && "lit" in id && typeof id.lit === "string") windows.set(id.lit, node);
+      inWindow = true;
+    }
+    if (!inWindow && (node.t === "List" || node.t === "Table")) lists.push(node);
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child, inWindow);
+    if (node.row) visit(node.row, inWindow);
+  };
+  visit(root, false);
+  return { lists, windows };
+}
+/** Every `tree.data` index a subtree reads. */
+function indexesIn(node: PageNode, into = new Set<number>()): Set<number> {
+  const add = (prop: PageProp) => {
+    if ("args" in prop) for (const value of Object.values(prop.args)) { if ("data" in value) into.add(value.data); }
+    else if ("data" in prop) into.add(prop.data);
+  };
+  for (const prop of Object.values(node.p ?? {})) add(prop);
+  for (const child of node.c ?? []) { if (isPageNode(child)) indexesIn(child, into); else add(child); }
+  if (node.row) indexesIn(node.row, into);
+  return into;
+}
+const ofIndex = (node: PageNode) => { const of = node.p?.of; return of && !("args" in of) && "data" in of ? { index: of.data, path: of.path } : null; };
+/** A list's fetch as the renderer sends it at its first state (ControlledList: controls.tsx listArgs over the compiled args), or null without controls. */
+function listFetch(tree: PageTree, list: PageNode, config: Record<string, unknown>, row?: unknown): Fetch | null {
+  const of = ofIndex(list), controls = controlsOf(resolveProps(list, { config, row }));
+  if (!of || !controls) return null;
+  const args = fetchArgs(tree.data[of.index], { config, row }, listArgs(controls, firstState(controls)));
+  return args ? { name: tree.data[of.index]!.name, args } : null;
+}
+/** What the page fetches as it opens: each data at its compiled args (useData without a row), each list with controls at its first state. */
+function firstFetches(tree: PageTree, config: Record<string, unknown>): Fetch[] {
+  const fetches = tree.data.flatMap(fetch => { const args = fetchArgs(fetch, { config }); return args ? [{ name: fetch.name, args }] : []; });
+  for (const list of partsOf(tree.root).lists) { const fetch = listFetch(tree, list, config); if (fetch) fetches.push(fetch); }
+  return fetches;
+}
+/** What a Window fetches for the row that opened it (WindowRowContext): its data with the row, its lists at their first state. */
+function windowFetches(tree: PageTree, window: PageNode, row: unknown, config: Record<string, unknown>): Fetch[] {
+  const fetches = [...indexesIn(window.row!)].flatMap(index => { const args = fetchArgs(tree.data[index], { config, row }); return args ? [{ name: tree.data[index]!.name, args }] : []; });
+  for (const list of partsOf(window.row!).lists) { const fetch = listFetch(tree, list, config, row); if (fetch) fetches.push(fetch); }
+  return fetches;
+}
+const values = (results: PageDataResult[]) => results.map((result, at) => {
+  if (!result.ok) throw new Error(`fetch ${at}: ${result.error.status} ${result.error.message}`);
+  return result.value;
+});
+/** Every number in a value that the mock moves as a time. */
+const times = (value: unknown): number[] => typeof value === "number" ? (value >= 1.5e12 && value <= 2.5e12 ? [value] : [])
+  : Array.isArray(value) ? value.flatMap(times) : value && typeof value === "object" ? Object.values(value).flatMap(times) : [];
+/** A value with each time it holds moved by `by`. */
+const shifted = (value: unknown, by: number): unknown => JSON.parse(JSON.stringify(value), (_key, one) => (typeof one === "number" && one >= 1.5e12 && one <= 2.5e12 ? one + by : one));
+/** A value with its times left out, to compare answers served at another moment. */
+const untimed = (value: unknown): unknown => JSON.parse(JSON.stringify(value), (_key, one) => (typeof one === "number" && one >= 1.5e12 && one <= 2.5e12 ? 0 : one));
+
+describe.each(Object.keys(REPLAYS))("the recorded %s page", module => {
+  const replay = REPLAYS[module]!;
+
+  test("is on bot_mochi as it compiled, and every fetch it makes as it opens, and in each Window for each row that opens one, answers without a miss", async () => {
+    await load(module);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect((await api.botPages("bot_mochi", live)).map(page => page.id)).toContain(module);
+    const view = await api.botPage("bot_mochi", module, live);
+    expect(view.tree).toEqual(replay.tree);
+    const ask = async (fetches: Fetch[]) => values(await api.botPageData("bot_mochi", { ...live, version: view.version, fetches }));
+    const first = firstFetches(view.tree, view.config);
+    expect(first.length).toBeGreaterThan(0);
+    const answers = await ask(first);
+    let windows = 0;
+    const { lists, windows: byId } = partsOf(view.tree.root);
+    for (const list of lists) {
+      const opens = list.p?.opens, window = opens && "lit" in opens && typeof opens.lit === "string" ? byId.get(opens.lit) : undefined;
+      const of = ofIndex(list);
+      if (!window?.row || !of) continue;
+      const shown = listFetch(view.tree, list, view.config) ?? { name: view.tree.data[of.index]!.name, args: fetchArgs(view.tree.data[of.index], { config: view.config })! };
+      const rows = resolvePath(answers[first.findIndex(fetch => JSON.stringify(fetch) === JSON.stringify(shown))], of.path);
+      expect(Array.isArray(rows), `${shown.name}'s rows`).toBe(true);
+      for (const row of rows as unknown[]) {
+        await ask(windowFetches(view.tree, window, row, view.config));
+        windows++;
+      }
+    }
+    expect(warn).not.toHaveBeenCalled();
+    // Moderation's page opens windows from its lists: a recording of a page that has some must have rows for them.
+    if (byId.size) expect(windows).toBeGreaterThan(0);
+  });
+
+  test("moves every time in an answer on by how long ago it was recorded, and nothing else", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: replay.recordedAt + 3 * DAY });
+    await load(module);
+    const answer = replay.answers.find(one => times(one.value).length > 0)!;
+    expect(answer, "an answer with a time in it").toBeDefined();
+    const [served] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: answer.name, args: answer.args }] }));
+    expect(times(served)).toEqual(times(answer.value).map(at => at + 3 * DAY));
+    expect(shifted(served, -3 * DAY)).toEqual(answer.value);
+  });
+
+  test("says each miss once: a search answers page 1, a fetch nothing was recorded for its empty answer", async () => {
+    await load(module);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const paged = replay.answers.find(one => one.args.page === 1 && one.args.q === undefined)!;
+    expect(paged, "a recorded first page").toBeDefined();
+    const searched = { name: paged.name, args: { ...paged.args, q: "nobody recorded this" } };
+    const [found] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [searched, searched] }));
+    expect(untimed(found)).toEqual(untimed(paged.value));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/^replay: no recording for /);
+    const [name] = Object.keys(replay.empty);
+    const [empty] = values(await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: name!, args: { nothing: "recorded" } }] }));
+    expect(empty).toEqual(replay.empty[name!]);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  test("answers each recorded press with its words, and any other press of the page with Done.", async () => {
+    await load(module);
+    let n = 0;
+    const press = async (method: string, args: Record<string, unknown>) => (await api.botPageCall("bot_mochi", { ...live, version: 1, id: `replay-${n++}`, method, args })).result;
+    for (const recorded of replay.done) expect(await press(recorded.method, recorded.args)).toEqual({ done: recorded.done });
+    const unpressed = replay.tree.methods.filter(method => !replay.done.some(one => one.method === method));
+    for (const method of unpressed) expect(await press(method, {})).toEqual({ done: "Done." });
+  });
+
+  test("is neither listed for nor answered to a member, as its access says", async () => {
+    await load(module);
+    const pages = await api.botPages("bot_mochi", asMember);
+    expect(pages.map(page => page.id).includes(module)).toBe(replay.tree.access === "member");
+    const admin = Object.entries(replay.access.data).find(([, access]) => access !== "member");
+    if (admin) {
+      const [result] = await api.botPageData("bot_mochi", { ...asMember, version: 2, fetches: [{ name: admin[0], args: {} }] });
+      expect(result).toMatchObject({ ok: false, error: { status: 403 } });
+    }
+    const method = Object.entries(replay.access.methods).find(([, access]) => access !== "member");
+    if (method) await expect(api.botPageCall("bot_mochi", { ...asMember, version: 2, id: "replay-member", method: method[0], args: {} })).rejects.toMatchObject({ status: 403 });
+  });
+});
