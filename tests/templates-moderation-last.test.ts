@@ -1,5 +1,5 @@
 // The moderation dashboard's last fixes before its PR, each on the card and on the page where it has both: the final
-// security check's rulings 53 to 56, the fresh check's 57 to 59 and the re-check's 62 to 67
+// security check's rulings 53 to 56, the fresh check's 57 to 59 and the re-checks' 62 to 67 and 68 to 70
 // (S/templates/decisions-security-mod.md) and the code review's (decisions-code-review.md), one test or more each, named
 // by its ruling. The rig is the moderation
 // tests' (templates-moderation-rig.ts); a page call is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
@@ -686,6 +686,8 @@ test("59: a kick's accepted appeal tells Bo he can join again only while no ban 
     const kick = lastCase(rig, IDS.bo);
     ok(await appealFrom(rig, kick, BO));
     ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
+    // Banned, he isn't in the server (the member's words read it: ruling 68).
+    rig.inServer.set(`${GUILD}:${IDS.bo}`, null);
     ok(await acceptOnCard(rig, kick));
     assert.equal(appealOf(rig, kick)?.answer, "accepted");
     // Ruling 63: nor "Good news" (its own test is below).
@@ -734,6 +736,7 @@ test("62: a ban's appeal accepted, then banned again before reading it (Bo with 
     }
     ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
     await audit(rig, { action: "ban", target: IDS.cy, reason: "I don't agree" });
+    for (const user of [IDS.bo, IDS.cy]) rig.inServer.set(`${GUILD}:${user}`, null);
     assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban", "ban"], ["ban", "discord-ban"]]);
     // And, ruling 63, never "Good news": what was taken back, and that they were banned since.
     for (const [id, person] of [[bo, BO], [cy, CY]] as const) {
@@ -757,7 +760,10 @@ test("63: while a ban of theirs stands, an accepted appeal says what was taken b
     const [kick, strike] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
     ok(await appealFrom(rig, kick, BO));
     ok(await appealFrom(rig, strike, CY));
-    for (const person of [BO, CY]) ok(await rig.command("mod ban", { member: person.id, reason: "back and spamming" }));
+    for (const person of [BO, CY]) {
+      ok(await rig.command("mod ban", { member: person.id, reason: "back and spamming" }));
+      rig.inServer.set(`${GUILD}:${person.id}`, null);
+    }
 
     const card = await acceptOnCard(rig, kick);
     ok(card);
@@ -849,5 +855,44 @@ test("67: a ban's case whose appeal waits says where it stands as what happened,
     assert.match(await standsOf(old), /^Appealed (just now|\d+ minutes? ago)\.$/);
     // Why Accept is missing is said below it, as before (rulings 53 and 61).
     for (const [id, line] of [[bo, UNBANNED], [cy, ENDED], [old, REPLACED_LINE]] as const) assert.equal((await read(rig, "case", { case: id })).missing_line, line, `case ${id}`);
+  } finally { rig.close(); }
+});
+
+// ── The re-check of 62 to 67 (security-mod7.md), ruling 68: a member who is in the server isn't banned ──
+
+const GOOD_NEWS_STRIKE = "**Good news.** The staff of **Test server** accepted your appeal. The strike is gone.";
+
+test("68: a 1-day ban that ended on a bot from before version 20 (no case for its end), Bo and Cy back in the server: a strike's accepted appeal is \"Good news\" on the card (Bo) and the page (Cy), never \"still banned\"; the member is read once, only to clear it, so Mo, whose read fails, is still told he's banned", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    const strikes: number[] = [];
+    for (const person of [BO, CY, mo]) {
+      ok(await rig.command("mod ban", { member: person.id, reason: "spam", for: "1" }));
+      // Its day ended on the old bot: it unbanned them and wrote no case, so no timer and no unban are left.
+      rig.exec("delete from core_timers where module = 'moderation' and kind = 'unban' and key = ?", person.id);
+      ok(await rig.command("mod warn", { member: person.id, reason: "spam again" }));
+      strikes.push(lastCase(rig, person.id));
+      ok(await appealFrom(rig, strikes.at(-1)!, person));
+      assert.deepEqual(cases(rig, person.id).map(c => [c.kind, c.status]), [["ban", "right"], ["warn", "right"]], person.name);
+    }
+    const [bo, cy, old] = strikes as [number, number, number];
+    const reads = (run: Run, user: string) => calls(run, "fetchMember").filter(call => call.args[1] === user).length;
+
+    const card = await acceptOnCard(rig, bo);
+    assert.deepEqual(calls(card, "dm").map(call => call.args[1]), [GOOD_NEWS_STRIKE]);
+    assert.equal(reads(card, IDS.bo), 1, "Bo is read once");
+    const page = await method(rig, "appeal", { case: cy, answer: "accept" });
+    assert.equal(answerText(page), "Accepted. Told them by DM.");
+    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [GOOD_NEWS_STRIKE]);
+    assert.equal(reads(page, IDS.cy), 1, "Cy is read once");
+
+    // A read Discord doesn't answer never clears it: the words stay those of a ban that stands.
+    rig.refusals.set(`fetchMember:${mo.id}`, "Discord is having trouble");
+    const failed = await method(rig, "appeal", { case: old, answer: "accept" });
+    assert.equal(answerText(failed), "Accepted. Told them by DM.");
+    assert.deepEqual(calls(failed, "dm").map(call => call.args[1]), [STILL_BANNED("the strike")]);
+    assert.deepEqual([bo, cy, old].map(id => statusOf(rig, id)), ["accepted", "accepted", "accepted"]);
   } finally { rig.close(); }
 });

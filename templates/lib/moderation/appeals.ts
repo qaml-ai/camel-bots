@@ -181,7 +181,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   let told = APPEAL.toldCheck;
   if (!appeal.gone) {
     // Told now, so whether a ban of theirs stands (one the answer didn't lift) is read now: never "Good news" while banned.
-    const banned = accept && (await banStands(ctx, guild, c.user_id));
+    const banned = accept && (await banStands(ctx, core, guild, c.user_id));
     told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(lift || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
   }
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
@@ -205,8 +205,15 @@ function answerText(c: Case, accept: boolean, note: string, server: string, unba
   return note ? `${head}\n${DM.theySaid}\n${quoted(note)}` : head;
 }
 
-/** Whether a ban of theirs stands here now (bannedNow, the read the page's Accept line for a kick makes too). */
-const banStands = async (ctx: Ctx, guild: string, user: string) => (await bannedNow(ctx, guild, [user])).has(user);
+/**
+ * Whether a ban of theirs stands here now, for the member's words: bannedNow (the read the page's Accept line for a kick
+ * makes too), unless they're in the server, as nobody banned is. A timed ban that ended on a bot from before version 20
+ * wrote no case, so it still reads as standing: the member is read once, only to clear it, and a failed read keeps it.
+ */
+async function banStands(ctx: Ctx, core: ModCore, guild: string, user: string): Promise<boolean> {
+  if (!(await bannedNow(ctx, guild, [user])).has(user)) return false;
+  return !(await core.member(guild, user).catch(() => null));
+}
 
 /** Check my appeal (the member's press on their DM): where it stands, privately, and the DM edited to match. */
 export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCore, guild: string, caseId: number): Promise<void> {
@@ -216,7 +223,7 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
   const { name } = await serverFacts(ctx, await readServer(ctx, guild));
   // An accepted appeal (a kick's or a ban's answer is read only here) is "Good news" only while no ban of theirs stands:
   // a ban since (theirs again, or Discord's) is read at the press.
-  const banned = appeal.answer === "accepted" && (await banStands(ctx, guild, c.user_id));
+  const banned = appeal.answer === "accepted" && (await banStands(ctx, core, guild, c.user_id));
   const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name, appeal.unbanned, false, banned) : APPEAL.waiting;
   if (appeal.answer && event.message) await ctx.discord.edit(event.message.id, { content: fitText(text, 2000), components: [] }).catch(() => undefined);
   await ctx.reply(privately(text));

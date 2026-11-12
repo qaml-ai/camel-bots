@@ -179,8 +179,9 @@ after the press; a part that didn't go is named after "Done.":
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
   Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. While a ban of theirs
   stands (another one, or one since), an accepted appeal's answer (its DM, or Check my appeal, read at the press) says
-  what was taken back and that they stay banned: never "Good news", "You're unbanned" or "join again". Accept on a
-  timed ban ends its timer, as Undo does.
+  what was taken back and that they stay banned: never "Good news", "You're unbanned" or "join again". Someone in the
+  server isn't banned: a timed ban that ended before version 20 wrote no case, so that read checks the member once,
+  only to clear it (a read that fails keeps it). Accept on a timed ban ends its timer, as Undo does.
 - `moderation_allow_appeals`: `member`. Staff. New, and it has no card: it clears what Stop their appeals set, and is
   recorded as a case (`allowappeals`, "Appeals allowed again by").
 - `moderation_raid`: `raid`, `what` (end, not, ban), `accounts` (Ban's window's count: it bans at most that many, the
