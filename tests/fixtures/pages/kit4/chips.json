@@ -1,0 +1,64 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "chips",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "words"
+              },
+              "label": {
+                "lit": "Blocked words"
+              },
+              "type": {
+                "lit": "text"
+              },
+              "multiple": {
+                "lit": true
+              },
+              "max": {
+                "lit": 1000
+              },
+              "default": {
+                "lit": [
+                  "one",
+                  "two"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

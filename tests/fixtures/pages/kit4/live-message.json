@@ -1,0 +1,124 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "live-message",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "preview",
+      "args": {}
+    },
+    {
+      "name": "preview",
+      "args": {
+        "kind": {
+          "lit": "welcome"
+        },
+        "text": {
+          "lit": "Hello"
+        },
+        "color": {
+          "lit": 5793266
+        }
+      }
+    }
+  ],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "kind"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Message",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          }
+        }
+      },
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          },
+          "args": {
+            "args": {
+              "kind": {
+                "lit": "welcome"
+              },
+              "dynamic": {
+                "config": "kind"
+              }
+            }
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "text"
+              },
+              "label": {
+                "lit": "Message"
+              },
+              "type": {
+                "lit": "text"
+              },
+              "default": {
+                "lit": "Hello"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "color"
+              },
+              "label": {
+                "lit": "Colour"
+              },
+              "type": {
+                "lit": "color"
+              },
+              "default": {
+                "lit": 5793266
+              }
+            }
+          },
+          {
+            "t": "Message",
+            "p": {
+              "live": {
+                "lit": true
+              },
+              "of": {
+                "data": 1,
+                "path": []
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
