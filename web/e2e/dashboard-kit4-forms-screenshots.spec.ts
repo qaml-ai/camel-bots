@@ -194,8 +194,10 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await page.mouse.move(grip!.x + grip!.width / 2, grip!.y + grip!.height / 2);
       await page.mouse.down();
       await page.mouse.move(grip!.x + grip!.width / 2, next!.y + next!.height * 0.9, { steps: 8 });
-      await expect(page.locator(".dash-flist-row.is-lifted")).toHaveCount(1);
-      await expect(page.locator(".dash-flist-line")).toBeVisible();
+      // Its copy follows the pointer, the row stays faded in its place, the line runs under the copy (row-drag.ts).
+      await expect(page.locator(".dash-flist-rows > .dash-drag-copy")).toBeVisible();
+      await expect(page.locator(".dash-flist-row[data-drag-ghost]")).toHaveCount(1);
+      await expect(page.locator(".dash-flist-rows > .dash-drop-line")).toBeVisible();
       await shot("23-dragging");
       await page.mouse.up();
       await expect(rows.nth(1).locator("input").first()).toHaveValue("What do you need help with?");

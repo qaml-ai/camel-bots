@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { FieldSpec, ListRow, ListSpec } from "./actions";
 import { usePageHost } from "./host";
 import { useOwnWidth } from "./own-width";
-import { GripDots, landing as reorderLanding, moved } from "./reorder";
+import { GripDots } from "./reorder";
+import { landing as dragLanding, moved, useRowDrag } from "./row-drag";
 
 /**
  * A FieldList (kit 4, spec 1): rows of a few fields inside a Form, each row a box with a grip at its start and a bin
@@ -20,10 +21,11 @@ import { GripDots, landing as reorderLanding, moved } from "./reorder";
  * - Add puts a row at the end and the focus in its first field. At `max` it stays, faded, with "Up to 10." beside it.
  * - The bin takes a row out at once (Undo is the Form's own reset): the focus goes to the next row's bin, else the
  *   one before, else Add.
- * - The grip moves a row: dragged (with a finger, held a moment first, and the page doesn't scroll while it moves),
- *   the row lifts, a dashed outline holds its place and a 2px blurple line in the gap between rows shows where it
- *   lands; Escape puts it back. With the keyboard, Alt and the up or down arrow on the grip, and a line only a screen
- *   reader hears says "Moved to 2 of 5." (The drag is to become reorder.tsx's shared one, so the two look the same.)
+ * - The grip moves a row with the drag a List or Table put in order by hand has (row-drag.ts, so the two look and
+ *   behave the same): a mouse once it moves, a finger once held still, the page not scrolling under it; a see-through
+ *   copy follows the pointer while the row stays faded in its place, and a 2px blurple line under the copy shows where
+ *   it lands; Escape puts it back and never closes a window the form is in. With the keyboard, Alt and the up or down
+ *   arrow on the grip, and a line only a screen reader hears says "Moved to 2 of 5."
  */
 
 /** A row moved from one place to another, the others keeping their order. */
@@ -31,8 +33,8 @@ export function moveRow<T>(rows: readonly T[], from: number, to: number): T[] {
   return from === to || from < 0 || from >= rows.length ? [...rows] : moved(rows, from, to);
 }
 
-/** Where a dragged row lands: past every other row whose middle its own middle has passed (reorder.tsx's rule). */
-export const landing = reorderLanding;
+/** Where a dragged row lands: past every other row whose middle its own middle has passed (row-drag.ts's rule). */
+export const landing = dragLanding;
 
 /** How much room a field needs beside the others, in px; Infinity for one that never sits in a line (it needs a row of its own). */
 export function fieldRoom(field: FieldSpec): number {
@@ -66,13 +68,6 @@ const ROW_FRAME = 32 + 32 + 12 + 12 + 2 * 12 + 2;
 export const fitsAcross = (fields: readonly FieldSpec[], width: number) => fields.length > 0 && width > 0 && fields.reduce((sum, field) => sum + fieldRoom(field), 0) + (fields.length - 1) * 12 + ROW_FRAME <= width;
 /** Under this much list, a row's grip and bin go on a line of their own at its top. */
 export const COMPACT_UNDER = 480;
-/** The gap between rows (index.css): the drop line sits in its middle. */
-const ROW_GAP = 8;
-
-/** A pointer's drag, as the rows draw it: the row dragged, where it would land, and how far it has moved. */
-interface Dragged { from: number; to: number; dy: number }
-/** How long a finger holds the grip before the row lifts. */
-const LONG_PRESS_MS = 220;
 
 export function FieldListBlock({ list, rows, base, busy, problem, problemId, labelId, describedBy, onRows, newRow, cells }: {
   list: ListSpec; rows: readonly ListRow[]; base: string; busy: boolean;
@@ -91,9 +86,6 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
   const box = useRef<HTMLOListElement>(null);
   const width = useOwnWidth(root);
   const [said, setSaid] = useState("");
-  const [drag, setDrag] = useState<Dragged | null>(null);
-  // The drag as it is now, for its end to read (state is for drawing).
-  const dragNow = useRef<Dragged | null>(null);
   // The rows as they are now, for a drop to read (a drag outlives the render it started in).
   const latest = useRef(rows);
   latest.current = rows;
@@ -144,70 +136,9 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
     move(at, at + (event.key === "ArrowUp" ? -1 : 1));
   };
 
-  // A drag by the grip: the pointer's way. A mouse starts once it moves; a finger after a moment held still on the grip.
-  const start = (event: ReactPointerEvent<HTMLButtonElement>, at: number) => {
-    if (busy || rows.length < 2 || event.button !== 0 || drag) return;
-    const grip = event.currentTarget, touch = event.pointerType !== "mouse";
-    const items = [...(box.current?.children ?? [])].filter((child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains("dash-flist-row"));
-    const middles = items.map(item => { const rect = item.getBoundingClientRect(); return rect.top + rect.height / 2; });
-    const startY = event.clientY, pointer = event.pointerId;
-    let begun = false, held: ReturnType<typeof setTimeout> | null = null;
-    const show = (next: Dragged | null) => { dragNow.current = next; setDrag(next); };
-    const begin = () => {
-      begun = true;
-      try { grip.setPointerCapture(pointer); } catch { /* It went meanwhile. */ }
-      show({ from: at, to: at, dy: 0 });
-    };
-    const moveTo = (y: number) => {
-      const dy = y - startY;
-      show({ from: at, to: landing(middles, at, middles[at]! + dy), dy });
-    };
-    // While a finger drags, the page doesn't scroll under it.
-    const still = (touchMove: TouchEvent) => { if (begun) touchMove.preventDefault(); };
-    const end = (drop: boolean) => {
-      if (held) clearTimeout(held);
-      grip.removeEventListener("pointermove", onMove);
-      grip.removeEventListener("pointerup", onUp);
-      grip.removeEventListener("pointercancel", onCancel);
-      document.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("touchmove", still);
-      if (!begun) return;
-      const last = dragNow.current;
-      show(null);
-      if (last && drop && last.to !== last.from) move(last.from, last.to);
-    };
-    const onMove = (moved: PointerEvent) => {
-      if (!begun) {
-        // A finger that moves before the moment is up was not meant as a drag.
-        if (touch) { if (Math.abs(moved.clientY - startY) > 8) end(false); return; }
-        if (Math.abs(moved.clientY - startY) < 3) return;
-        begin();
-      }
-      moveTo(moved.clientY);
-    };
-    const onUp = () => end(true);
-    const onCancel = () => end(false);
-    const onKey = (key: globalThis.KeyboardEvent) => { if (key.key === "Escape" && begun) { key.preventDefault(); key.stopPropagation(); end(false); } };
-    grip.addEventListener("pointermove", onMove);
-    grip.addEventListener("pointerup", onUp);
-    grip.addEventListener("pointercancel", onCancel);
-    document.addEventListener("keydown", onKey, true);
-    document.addEventListener("touchmove", still, { passive: false });
-    if (!touch) { try { grip.setPointerCapture(pointer); } catch { /* It went meanwhile. */ } }
-    else held = setTimeout(begin, LONG_PRESS_MS);
-  };
+  // A drag by the grip: row-drag.ts's, a drop moving the row as Alt and an arrow do.
+  const drag = useRowDrag({ body: box, frame: box, enabled: !busy && rows.length >= 2, onDrop: (_key, from, to) => move(from, to) });
 
-  // Where the row was while it is held (a dashed outline of its size), and the line where it lands, in the middle of
-  // the gap before the row it goes before, or under the last.
-  let slot: { top: number; height: number } | null = null, line: number | null = null;
-  if (drag && box.current) {
-    const items = [...box.current.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.classList.contains("dash-flist-row"));
-    const heldRow = items[drag.from];
-    if (heldRow) slot = { top: heldRow.offsetTop, height: heldRow.offsetHeight };
-    const others = items.filter((_, index) => index !== drag.from);
-    const before = others[drag.to];
-    if (drag.to !== drag.from && others.length) line = before ? before.offsetTop - ROW_GAP / 2 - 1 : others.at(-1)!.offsetTop + others.at(-1)!.offsetHeight + ROW_GAP / 2 - 1;
-  }
   return <div ref={root} className="dash-flist">
     {/* Side by side, the fields' labels on a line of their own, over the rows' columns (a screen reader hears each
         field's own label). */}
@@ -217,10 +148,10 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
       <span className="dash-flist-head-end" />
     </div> : null}
     {rows.length ? <ol ref={box} className={cn("dash-flist-rows", across ? "is-across" : "is-stacked", compact && "is-compact")} aria-labelledby={labelId}>
-      {rows.map((row, index) => <li key={row.key} className={cn("dash-flist-row", drag?.from === index && "is-lifted")} style={drag?.from === index ? { transform: `translateY(${drag.dy}px)` } : undefined}>
+      {rows.map((row, index) => <li key={row.key} data-drag-key={row.key} className="dash-flist-row">
         <button id={gripId(row)} type="button" className="dash-flist-grip dash-focus" aria-label={t("Move row {number}", { number: index + 1 })}
           aria-describedby={`${addId}-grip-help`} aria-disabled={busy || rows.length < 2 || undefined}
-          onPointerDown={event => start(event, index)} onKeyDown={event => gripKeys(event, index)} onClick={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
+          onPointerDown={event => drag.onPointerDown(event, row.key)} onKeyDown={event => gripKeys(event, index)} onClick={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
           <GripDots />
         </button>
         <div className="dash-flist-cells">{cells(row, index, { across })}</div>
@@ -228,8 +159,6 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
           <Trash2 aria-hidden="true" />
         </button>
       </li>)}
-      {slot ? <li aria-hidden="true" className="dash-flist-slot" style={slot} /> : null}
-      {line !== null ? <li aria-hidden="true" className="dash-flist-line" style={{ top: line }} /> : null}
     </ol> : <p className="dash-flist-empty">{t("None yet.")}</p>}
     {/* What the grip does, for a screen reader; what moved where, said once. */}
     <span id={`${addId}-grip-help`} className="sr-only">{t("Alt and the up or down arrow move it.")}</span>

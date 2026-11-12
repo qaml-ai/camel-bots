@@ -3121,11 +3121,10 @@
   .dash-flist { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   .dash-flist-rows { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
   .dash-flist-row { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
-  /* Dragged: the row lifts and follows the pointer, a dashed outline holds its place, and a 2px blurple line in the gap
-     between two rows shows where it lands. (To become reorder.tsx's shared drag.) */
-  .dash-flist-row.is-lifted { z-index: 3; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 55%); opacity: 0.9; cursor: grabbing; }
-  .dash-flist-slot { position: absolute; right: 0; left: 0; z-index: 0; border: 1px dashed var(--input); border-radius: 8px; pointer-events: none; }
-  .dash-flist-line { position: absolute; right: 0; left: 0; z-index: 2; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
+  /* Dragged (row-drag.ts, the drag every list has): the row stays in its place at 40%, its see-through copy follows
+     the pointer in the menu's fill with a shadow, and the line where it lands runs under the copy. */
+  .dash-flist-row.dash-drag-copy { position: absolute; z-index: 3; margin: 0; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 50%); }
+  .dash-flist-rows > .dash-drop-line { list-style: none; }
   .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 32px; height: 40px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
   .dash-flist-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
