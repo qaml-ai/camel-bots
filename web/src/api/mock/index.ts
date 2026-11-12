@@ -35,6 +35,7 @@ import { BOT_VOICES, VOICE_LIST, botVoice } from "@shared/voices";
 import { safetyLimitsChanged, safetyLimitsProblem } from "@shared/safety-limits";
 import { mockPages } from "./pages";
 import { KIT3_PEOPLE, kit3Channels, kit3Roles, searchKit3People, setKit3Lists } from "./pages-kit3-forms";
+import { kit4Emojis, kit4Roles, setKit4Roles } from "./pages-kit4-forms";
 import type { PageScope } from "../pages";
 
 type ConfigState = Pick<BotConfigView, "schema" | "revision" | "schemaVersion"> & { overrides: ConfigOverrides };
@@ -71,9 +72,13 @@ const previewTargets = () => ({
   channels: [{ id: "100000000000000001", name: "try", kind: "text" as const, category: null }, { id: "100000000000000002", name: "general", kind: "text" as const, category: null },
     { id: "100000000000000003", name: "lounge", kind: "voice" as const, category: null }, { id: "100000000000000004", name: "games", kind: "voice" as const, category: null },
     ...kit3Channels("1000000000000000")],
-  roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }, ...kit3Roles("1000000000000009")],
+  roles: [{ id: "100000000000000011", name: "Moderator", color: 0x3498db }, { id: "100000000000000012", name: "Member", color: 0 }, ...kit3Roles("1000000000000009"), ...kit4Roles()],
   members: KIT3_PEOPLE.map((member) => ({ ...member })),
+  // Kit 4's emoji field: the test server's own emojis.
+  emojis: kit4Emojis(),
 });
+// Kit 4's pages check a reaction role's pick against the same roles.
+setKit4Roles((scope) => scope.preview ? previewTargets().roles : [...(MOCK_ROLES[scope.guild ?? ""] ?? []), ...kit3Roles((scope.guild ?? "").slice(0, 15) + "9"), ...kit4Roles()]);
 // Kit 3's page checks a call's picks against these, as the server does.
 setKit3Lists((scope) => scope.preview ? previewTargets()
   : { channels: [...configChannelsOf(scope.guild ?? ""), ...kit3Channels((scope.guild ?? "").slice(0, 16))], roles: [...(MOCK_ROLES[scope.guild ?? ""] ?? []), ...kit3Roles((scope.guild ?? "").slice(0, 15) + "9")], members: KIT3_PEOPLE });
@@ -1097,7 +1102,7 @@ export const mockApi: Api = {
   async serverBotRoles(guildId, botId) {
     await latency();
     pickerAccess(guildId, botId);
-    return clone([...(MOCK_ROLES[guildId] ?? []), ...kit3Roles(guildId.slice(0, 15) + "9")]);
+    return clone([...(MOCK_ROLES[guildId] ?? []), ...kit3Roles(guildId.slice(0, 15) + "9"), ...kit4Roles()]);
   },
   async previewConfigTargets(botId) {
     await latency();
@@ -1108,6 +1113,11 @@ export const mockApi: Api = {
     await latency();
     pickerAccess(guildId, botId);
     return searchKit3People(q);
+  },
+  async serverBotEmojis(guildId, botId) {
+    await latency();
+    pickerAccess(guildId, botId);
+    return kit4Emojis();
   },
   async botSecrets(id) {
     await latency();

@@ -1,4 +1,4 @@
-import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverMembersSchema } from "./types";
+import { botConfigSchema, configChannelsSchema, configRolesSchema, configTargetsSchema, serverBotsSchema, serverEmojisSchema, serverMembersSchema } from "./types";
 import { botPageSummarySchema, botPageViewSchema, PAGE_KIT_QUERY, pageCallResponseSchema, pageDataResultSchema, viewedAs, type PageScope } from "./pages";
 import { waitForLanguageSave } from "@/i18n/preference-save";
 import { creatorMeSchema, creatorCodeCheckSchema, opsCreatorsSchema } from "./types";
@@ -333,6 +333,7 @@ export const realApi: Api = {
   serverBotRoles: async (guildId, botId) => (await json(configRolesSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/roles`)).roles,
   previewConfigTargets: (botId) => json(configTargetsSchema, "GET", `/api/bots/${enc(botId)}/config/preview-targets`),
   serverBotMembers: async (guildId, botId, q) => (await json(serverMembersSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/members?q=${enc(q)}`)).members,
+  serverBotEmojis: async (guildId, botId) => (await json(serverEmojisSchema, "GET", `/api/servers/${enc(guildId)}/bots/${enc(botId)}/emojis`)).emojis,
   setBotConfig: (id, patch, preview = false, guild) => json(botConfigSchema, "PATCH", `/api/bots/${enc(id)}/config?preview=${preview}${guild ? `&guild=${enc(guild)}` : ""}`, patch),
   botSecrets: (id) => json(botSecretsSchema, "GET", `/api/bots/${enc(id)}/secrets`),
   setBotSecret: (id, name, value, hosts, inBody) => json(botSecretSchema, "PUT", `/api/bots/${enc(id)}/secrets/${enc(name)}`, { value, hosts, inBody }),

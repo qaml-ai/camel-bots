@@ -1,0 +1,82 @@
+import { useEffect, useMemo, useState } from "react";
+import { CircleAlert } from "lucide-react";
+import { resolveProps, type PageNode } from "@shared/pages";
+import { cn } from "@/lib/utils";
+import { DiscordMessage, messageShape } from "./discord-message";
+import { pageDate } from "./format";
+import { dataIndexOf, errorHeadline, useFetchRow, usePageHost, type DataState } from "./host";
+import { MentionsScope } from "./mentions";
+
+/**
+ * A Form's live preview (kit 4, spec 4: `<Message of={bot.data("welcomePreview")} live />` inside a Form): the bot's
+ * message as it would post it with what is in the form now, not what was saved. Its fetch is its own. Until something
+ * is changed it asks with its compiled args (the form's own args and its fields' defaults); after a change it asks
+ * again with the form's values written over them, once the changes have stopped for half a second. The last answer
+ * stays on screen while the next one loads, so the message never flashes back to its loading shape; a preview that
+ * fails says so inside its frame, and the fields go on working.
+ *
+ * Its place (index.css, `.dash-form.has-preview`): beside the fields, on the right and staying in view while the page
+ * scrolls, when the form is at least 720px wide; under the fields, over the form's button, when it is narrower.
+ */
+
+/** How long after the last change the preview asks again. */
+export const PREVIEW_WAIT_MS = 500;
+
+/** The Message node a Form previews live: its first Message with `live`, else none. */
+export const liveMessageOf = (form: PageNode): PageNode | undefined =>
+  (form.c ?? []).find((child): child is PageNode => typeof child === "object" && child !== null && "t" in child && (child.t as string) === "Message" && child.p?.live !== undefined);
+
+/** `args` once they have stopped changing for `wait` ms: the same object while they are the same (compared as JSON). */
+export function useSettled<T>(args: T, wait = PREVIEW_WAIT_MS): T {
+  const text = JSON.stringify(args);
+  const [settled, setSettled] = useState<{ text: string; args: T }>({ text, args });
+  useEffect(() => {
+    if (text === settled.text) return;
+    const timer = setTimeout(() => setSettled({ text, args }), wait);
+    return () => clearTimeout(timer);
+    // `args` is read by its text: a new object with the same values is no change.
+  }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
+  return settled.args;
+}
+
+export function LivePreview({ node, args }: {
+  node: PageNode;
+  /** What the form would send now (`formArgs`), or null while nothing has been changed: the compiled args stand. */
+  args: Record<string, unknown> | null;
+}) {
+  const host = usePageHost();
+  const { t } = host;
+  const index = dataIndexOf(node.p?.of);
+  const settled = useSettled(args);
+  const indexes = useMemo(() => (index === undefined ? [] : [index]), [index]);
+  const over = useMemo(() => (index !== undefined && settled ? new Map([[index, settled]]) : undefined), [index, settled]);
+  const row = useFetchRow();
+  const { states, retry } = host.useData(indexes, { ...row, ...(over ? { args: over } : {}), keep: true });
+  const state: DataState | undefined = index === undefined ? undefined : states.get(index);
+  const data: unknown[] = [];
+  if (index !== undefined && state?.status === "ready") data[index] = state.value;
+  const props = state?.status === "ready" ? resolveProps(node, { data, config: host.config }) : null;
+  const shape = props ? messageShape(props.of) : null;
+  const sent = props && node.p?.time !== undefined ? pageDate(props.time)?.getTime() ?? null : null;
+  const stale = state?.status === "ready" && state.stale === true;
+  return <aside className="dash-form-preview" aria-label={t("Preview")} aria-busy={state?.status === "loading" || stale || undefined}>
+    <div className="dash-form-preview-head">
+      <span className="dash-form-preview-title">{t("Preview")}</span>
+      <span className={cn("dash-form-preview-note", stale && "is-busy")}>{stale ? t("Updating…") : t("Not saved yet")}</span>
+    </div>
+    <div className="dash-form-preview-box">
+      {!state || state.status === "loading"
+        ? <div className="dash-dcm is-loading"><span className="sr-only">{t("Loading…")}</span><span className="dash-skel dash-dcm-pic" /><span className="dash-skel-lines"><span className="dash-skel my-[4px]" style={{ width: 120, height: 14 }} /><span className="dash-skel my-[4px]" style={{ width: 240, height: 14 }} /><span className="dash-skel my-[4px]" style={{ width: 180, height: 14 }} /></span></div>
+        : state.status === "error"
+          ? <div role="alert" className="dash-form-preview-error">
+            <CircleAlert aria-hidden="true" />
+            <div className="dash-form-preview-error-text">
+              <p>{errorHeadline(state.error, t)}</p>
+              {state.error.status !== 403 ? <button type="button" className="dash-pick-retry dash-focus" onClick={retry}>{t("Try again")}</button> : null}
+            </div>
+          </div>
+          : shape ? <MentionsScope states={states} indexes={indexes}><DiscordMessage shape={shape} at={sent} /></MentionsScope>
+            : <p className="dash-form-preview-none">{t("Nothing to show yet.")}</p>}
+    </div>
+  </aside>;
+}

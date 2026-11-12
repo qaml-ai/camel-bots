@@ -5,7 +5,7 @@ import { api } from "@/api";
 import { keys } from "@/api/queries";
 import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageMentions, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
-import { doneWords, fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost, type PickKind, type PickList } from "./host";
+import { doneWords, fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost, type PickKind, type PickList, type ServerEmojiList } from "./host";
 
 /** A fetch the server answered with an error (not a failed request): its error as the page shows it. */
 class PageFailure extends Error {
@@ -139,11 +139,14 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
   // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers).
   const usePickList = code ? undefined : pickSource;
+  // Kit 4: a server's own emojis for an emoji field, the same rule (none on a public dashboard).
+  const emojiSource = useCallback((wanted: boolean) => useEmojiSource(botId, guild, preview, wanted), [botId, guild, preview]);
+  const useServerEmojis = code ? undefined : emojiSource;
 
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
-  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList }),
-    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList]);
+  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis }),
+    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis]);
 }
 
 /** The most chosen people one page load names, and how many of them it asks about at once (`MemberNaming`). */
@@ -210,4 +213,17 @@ function usePickSource(botId: string, guild: string | null, preview: boolean, ki
       named: looked.flatMap(result => result.data ?? []), naming: looked.some(result => result.isPending), retry: () => void members.refetch() };
   }
   return { channels: channels.data, roles: roles.data, loading: query.isPending && query.fetchStatus !== "idle", error: guild === null ? new Error("no server") : query.error, retry: () => void query.refetch() };
+}
+
+/**
+ * Kit 4: a server's own emojis for an emoji field's picker, asked for once a picker opens (`wanted`) and kept 30
+ * seconds: live, the emoji route (managers); in the preview, the test server's with its channels and roles.
+ */
+function useEmojiSource(botId: string, guild: string | null, preview: boolean, wanted: boolean): ServerEmojiList {
+  const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
+  const live = !preview && guild !== null;
+  const previewed = useQuery({ queryKey: keys.configTargets(botId, "", "preview"), queryFn: () => api.previewConfigTargets(botId), enabled: preview && wanted, ...options });
+  const own = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "emojis"), queryFn: () => api.serverBotEmojis(guild!, botId), enabled: live && wanted, ...options });
+  const query = preview ? previewed : own;
+  return { emojis: preview ? previewed.data?.emojis : own.data, loading: query.isPending && query.fetchStatus !== "idle", error: query.error };
 }

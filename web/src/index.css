@@ -1132,9 +1132,6 @@
   /* Settings: cards of rows with hairlines between. A row's words on the left, its one control on the right; under
      560px of room the control drops under the words and takes the row's width. No field is wider than 400px. */
   .dash-settings { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  .dash-head + .dash-settings > .dash-settings-lead { margin-top: -16px; padding-bottom: 4px; }
-  /* Under a section's heading (render.tsx) the same line sits 4px below it. */
-  .dash-stack-head + .dash-settings > .dash-settings-lead { margin-top: -12px; padding-bottom: 4px; }
   .dash-settings-set { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
   .dash-settings-part { min-width: 0; }
   /* A group's heading reads as a section's or a card's: written as typed, bright. */
@@ -1180,33 +1177,30 @@
   .dash-setting-reset:disabled { color: var(--muted-foreground); text-decoration: none; cursor: default; }
   .dash-settings-all { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; min-width: 0; padding: 0 2px; }
   .dash-settings-all > .dash-setting-problem { flex: 0 0 100%; order: 1; }
-  @container dash (min-width: 560px) {
-    .dash-setting { flex-wrap: nowrap; align-items: center; gap: 24px; }
-    .dash-setting-control { flex: 0 0 240px; }
-    /* A short field's column is only as wide as it needs, so "Reset" sits next to the field. */
-    .dash-setting-control:has(> .dash-setting-short) { flex: 0 1 auto; max-width: 240px; }
-    .dash-setting-control > .dash-setting-short { align-self: flex-end; }
-    .dash-setting-control > .dash-setting-short ~ p { text-align: right; }
-    .dash-setting-control > .dash-setting-quiet { text-align: right; }
-    .dash-setting-reset { margin-right: -12px; }
-    /* A switch's row keeps its 16px gap, so "Reset" comes in less: 12px from the switch like every other row, with
-       room for the switch's ring. */
-    .dash-setting.is-switch > .dash-setting-reset { margin-right: -4px; }
-    .dash-settings-all > .dash-setting-reset { margin-right: 0; }
-    /* Long text keeps its place under the words. */
-    .dash-setting.is-long { flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
-    .dash-setting.is-long > .dash-setting-control { flex: 0 0 100%; }
-    .dash-setting.is-long > .dash-setting-reset { margin-right: 0; }
-    /* A field with a line under it (a hint, or what is wrong): the label and "Reset" stay on the field's middle, a
-       20px line on a 40px field, and a problem line appearing moves neither. Long text has its words above it. */
-    .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) { align-items: flex-start; }
-    .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) > .dash-setting-words { padding-top: 10px; }
-    .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) > .dash-setting-reset { margin-top: 10px; }
-  }
+  /* Kit 4 (spec 8): a card of rows lays out by its own width (`data-width`, own-width.ts), never the page's, so a
+     half column or the chat's preview window gets the stacked rows. */
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting { flex-wrap: nowrap; align-items: center; gap: 24px; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting-control { flex: 0 0 240px; }
+  /* A short field's column is only as wide as it needs, so "Reset" sits next to the field. */
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting-control:has(> .dash-setting-short) { flex: 0 1 auto; max-width: 240px; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting-control > .dash-setting-short { align-self: flex-end; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting-control > .dash-setting-short ~ p { text-align: right; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting-control > .dash-setting-quiet { text-align: right; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting-reset { margin-right: -12px; }
+  /* A switch's row keeps its 16px gap, so "Reset" comes in less: 12px from the switch like every other row, with
+     room for the switch's ring. */
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting.is-switch > .dash-setting-reset { margin-right: -4px; }
+  /* Long text keeps its place under the words. */
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting.is-long { flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting.is-long > .dash-setting-control { flex: 0 0 100%; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting.is-long > .dash-setting-reset { margin-right: 0; }
+  /* A field with a line under it (a hint, or what is wrong): the label and "Reset" stay on the field's middle, a
+     20px line on a 40px field, and a problem line appearing moves neither. Long text has its words above it. */
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) { align-items: flex-start; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) > .dash-setting-words { padding-top: 10px; }
+  :where(.dash-setting-card[data-width~="560"]) .dash-setting:not(.is-long):has(> .dash-setting-control > :is(.dash-setting-hint, .dash-setting-problem)) > .dash-setting-reset { margin-top: 10px; }
   /* With room, the field is wide enough to show a default choice whole. A short field keeps its own width. */
-  @container dash (min-width: 720px) {
-    .dash-setting-control { flex-basis: 320px; }
-  }
+  :where(.dash-setting-card[data-width~="720"]) .dash-setting-control { flex-basis: 320px; }
 
   /* A channel or a role (settings-pick.tsx): a closed field showing what is chosen, which opens the server's list. */
   .dash-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 16px; text-align: left; cursor: pointer; }
@@ -2910,6 +2904,214 @@
     .dash-window-body .dash-stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .dash-window-body .dash-stats-3 > :last-child:nth-child(odd):not(:first-child, .dash-notice) { grid-column: auto; }
   }
+
+  /* Kit 4: forms (actions.tsx, field-list.tsx, field-chips.tsx, field-color.tsx, field-emoji.tsx, form-preview.tsx,
+     the time field in field-date.tsx). Everything here lays out by the width the part is given (own-width.ts). */
+
+  /* A field's own words under its label, as Settings draws a setting's description: 14px, muted, 8px over the control. */
+  .dash-field-help { margin: 0 0 8px; color: var(--muted-foreground); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; text-wrap: pretty; }
+  .dash-label.has-help { margin-bottom: 2px; }
+  .dash-form-flat .dash-field-help { margin-bottom: 4px; font-size: 12px; line-height: 16px; }
+  .dash-field.is-alone > .dash-field-help { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A switch with words under its label: the words stack at the left, the switch stays on the label's line. */
+  .dash-switch-text { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
+  .dash-switch-text > .dash-label { margin-bottom: 0; }
+  .dash-switch-text > .dash-field-help { margin: 2px 0 0; }
+  :is(.dash-field-switch, .dash-switch-row).has-help { align-items: flex-start; }
+  :is(.dash-field-switch, .dash-switch-row).has-help > .dash-switch { margin-top: -2px; }
+
+  /* Words as chips (`text multiple`): Discord's AutoMod keyword box. The chips, then the box to type in on the same
+     line while there is room; the whole box lights while it is typed in. */
+  .dash-chips.is-typed { padding: 5px 8px 5px 5px; cursor: text; }
+  .dash-chips.is-typed:focus-within:not(.is-invalid) { border-color: var(--brand); }
+  .dash-chips.is-typed > .dash-chips-list { flex: 0 1 auto; pointer-events: auto; }
+  .dash-chips.is-typed .dash-chip { cursor: default; }
+  .dash-chips-input {
+    flex: 1 0 140px;
+    min-width: 140px;
+    height: 28px;
+    padding: 0 4px 0 7px;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--foreground);
+    font-size: 16px;
+    line-height: 20px;
+  }
+  .dash-chips-input::placeholder { color: var(--muted-foreground); opacity: 1; }
+  .dash-chip-x:focus-visible { outline: 2px solid var(--brand); outline-offset: 0; }
+  .dash-field-count.is-full { color: var(--dc-subtle); }
+
+  /* A colour: Discord's role colour picker. Default and Custom as large swatches, then the twenty presets in two rows
+     of ten that narrow (never wrap) when the field is narrower than they are. */
+  .dash-colors-group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px; min-width: 0; }
+  .dash-swatch {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    background: var(--swatch);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%);
+    cursor: pointer;
+  }
+  .dash-swatch:hover { filter: brightness(1.12); }
+  .dash-swatch[aria-disabled="true"] { cursor: default; filter: none; }
+  .dash-swatch.is-big { width: 64px; height: 56px; border-radius: 8px; }
+  .dash-swatch.is-custom:not(.is-on) { background: var(--dc-field); box-shadow: inset 0 0 0 1px var(--input); }
+  .dash-swatch-tick { width: 16px; height: 16px; color: #fff; stroke-width: 3; }
+  .dash-swatch.is-big > .dash-swatch-tick { width: 24px; height: 24px; }
+  .dash-swatch-tick.is-dark { color: rgb(0 0 0 / 80%); }
+  .dash-swatch-pen { position: absolute; top: 6px; right: 6px; width: 14px; height: 14px; color: var(--dc-subtle); }
+  .dash-swatch.is-on > .dash-swatch-pen { color: rgb(255 255 255 / 85%); }
+  .dash-swatch.is-on > .dash-swatch-pen.is-dark { color: rgb(0 0 0 / 70%); }
+  .dash-colors-grid { display: grid; flex: 0 1 auto; grid-template-columns: repeat(10, minmax(16px, 24px)); gap: 8px; min-width: 0; }
+  .dash-colors-grid > .dash-swatch { width: 100%; height: auto; aspect-ratio: 1; }
+  /* The Custom swatch's box: a hex code, the colour beside it. */
+  .dash-hex { width: 264px; padding-top: 8px; }
+  .dash-hex-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  .dash-hex-chip { flex: none; width: 36px; height: 36px; border-radius: 6px; background: var(--swatch); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%); }
+  .dash-hex-input { flex: 1 1 0; min-width: 0; min-height: 36px; padding-block: 7px; font-variant-numeric: tabular-nums; }
+  .dash-hex-input.is-bad { border-color: var(--dc-red-soft); }
+  .dash-hex > .dash-pick-note { padding: 6px 10px 10px; font-size: 12px; line-height: 16px; }
+
+  /* An emoji: the field shows it, and its :name: once the list knows it. Its picker is Discord's: the search and the
+     category marks on top, eight emojis to a line under sticky headings, the one pointed at named at the foot. */
+  .dash-emoji-chosen { flex: none; }
+  .dash-emoji-chosen.is-text { font-size: 20px; line-height: 20px; }
+  img.dash-emoji-chosen { width: 22px; height: 22px; object-fit: contain; }
+  .dash-emoji-menu { width: min(368px, calc(100vw - 16px)); max-height: min(440px, var(--radix-popover-content-available-height)); }
+  .dash-emoji-top { flex: none; padding: 8px 8px 0; }
+  .dash-emoji-top > .dash-emoji-search { width: 100%; margin: 0; }
+  .dash-emoji-tabs { display: flex; flex-wrap: wrap; gap: 2px; margin: 0 -8px; padding: 6px 6px 4px; border-bottom: 1px solid var(--dash-pop-edge); }
+  .dash-emoji-tab { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
+  .dash-emoji-tab:hover { background: var(--accent); color: var(--dc-strong); }
+  .dash-emoji-tab > svg { width: 18px; height: 18px; }
+  .dash-emoji-grid { flex: 1 1 auto; min-height: 120px; padding: 0 8px 8px; overflow-y: auto; outline: none; scrollbar-width: thin; scrollbar-color: var(--secondary) transparent; }
+  .dash-emoji-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 4px 6px;
+    background: var(--dash-pop);
+    color: var(--muted-foreground);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .dash-emoji-head > svg { width: 14px; height: 14px; }
+  .dash-emoji-cells { display: grid; grid-template-columns: repeat(8, minmax(0, 40px)); gap: 2px; }
+  .dash-emoji-cell {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border-radius: 6px;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+    font-size: 26px;
+    line-height: 1;
+    cursor: pointer;
+    user-select: none;
+  }
+  .dash-emoji-cell[data-active] { background: var(--accent); }
+  .dash-emoji-cell.is-on { background: var(--brand-soft); }
+  .dash-emoji-cell > img { width: 28px; height: 28px; object-fit: contain; }
+  .dash-emoji-foot { display: flex; flex: none; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; border-top: 1px solid var(--dash-pop-edge); }
+  .dash-emoji-big { display: grid; flex: none; place-items: center; width: 32px; height: 32px; font-size: 28px; line-height: 1; }
+  .dash-emoji-big > img { width: 28px; height: 28px; object-fit: contain; }
+  .dash-emoji-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 600; }
+  .dash-emoji-name.is-quiet { color: var(--muted-foreground); font-weight: 400; }
+  .dash-emoji-clear { flex: none; margin-left: auto; }
+
+  /* A FieldList: rows in boxes one step lighter than the card, 8px apart, a grip at the start and a bin at the end of
+     each; side by side (`is-across`) the cells share the row in columns, the labels over the first row only. */
+  .dash-form:not(.dash-form-flat) > .dash-field-list { max-width: none; }
+  .dash-flist { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .dash-flist-rows { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+  .dash-flist-row { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--muted); }
+  .dash-flist-row.is-lifted { position: relative; z-index: 2; border-color: var(--dash-pop-edge); background: var(--dash-pop); box-shadow: 0 8px 24px rgb(0 0 0 / 55%); }
+  .dash-flist-rows.is-dragging, .dash-flist-rows.is-dragging * { cursor: grabbing; }
+  .dash-flist-slot { position: absolute; right: 0; left: 0; z-index: 0; border: 1px dashed var(--input); border-radius: 8px; pointer-events: none; }
+  .dash-flist-row { position: relative; z-index: 1; }
+  /* Over the lifted row too: it marks where the row lands, wherever the row is held. */
+  .dash-flist-line { position: absolute; right: 0; left: 0; z-index: 3; height: 2px; border-radius: 1px; background: var(--brand); box-shadow: 0 0 0 1px rgb(0 0 0 / 40%); pointer-events: none; }
+  .dash-flist-grip, .dash-flist-bin { display: grid; flex: none; place-items: center; width: 32px; height: 40px; border-radius: 6px; color: var(--muted-foreground); cursor: pointer; }
+  .dash-flist-grip { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .dash-flist-grip:hover, .dash-flist-bin:hover { background: var(--accent); color: var(--dc-strong); }
+  .dash-flist-bin:hover { color: var(--dc-red-soft); }
+  :is(.dash-flist-grip, .dash-flist-bin)[aria-disabled="true"] { cursor: default; }
+  .dash-flist-grip[aria-disabled="true"] { opacity: 0.4; }
+  .dash-flist-grip[aria-disabled="true"]:hover { background: none; color: var(--muted-foreground); }
+  .dash-flist-bin[aria-disabled="true"] { pointer-events: none; }
+  :is(.dash-flist-grip, .dash-flist-bin) > svg { width: 18px; height: 18px; }
+  /* The grip and the bin on the first control's line: under a 16px label and its 4px. */
+  .dash-flist-row.is-labelled > :is(.dash-flist-grip, .dash-flist-bin) { margin-top: 20px; }
+  .dash-flist-cells { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-width: 0; }
+  .dash-flist-rows.is-across .dash-flist-cells { flex-direction: row; align-items: flex-start; }
+  .dash-flist-cell { min-width: 0; }
+  .dash-field.is-cell > .dash-label { margin-bottom: 4px; color: var(--muted-foreground); font-size: 12px; line-height: 16px; font-weight: 500; }
+  .dash-field.is-cell > .dash-label.has-help { margin-bottom: 0; }
+  .dash-field.is-cell > .dash-field-help { margin-bottom: 4px; font-size: 12px; line-height: 16px; }
+  .dash-field.is-cell.is-quiet > :is(.dash-label, .dash-field-help) { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .dash-field.is-cell.is-boolean { display: flex; flex-direction: column; align-items: flex-start; }
+  .dash-field.is-cell.is-boolean > .dash-switch { margin: 8px 0; }
+  .dash-field.is-gap { min-width: 0; }
+  .dash-flist-empty { padding: 11px 16px; border: 1px dashed var(--input); border-radius: 8px; color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
+  .dash-flist-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .dash-flist-add { gap: 6px; padding-inline: 12px 16px; }
+  .dash-flist-add > svg { width: 16px; height: 16px; }
+  .dash-flist-add[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+  .dash-flist-add[aria-disabled="true"]:hover { background: var(--dc-tile); }
+  .dash-flist-full { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
+  .dash-flist + .dash-error { margin-top: 0; }
+
+  /* A Form with a live preview: the preview under the fields, over the button; beside them from 720px of form, on the
+     right, staying in view while the page scrolls. */
+  .dash-form.has-preview { display: grid; grid-template-areas: "fields" "preview" "foot"; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .dash-form-fields { display: flex; flex-direction: column; gap: 20px; min-width: 0; grid-area: fields; }
+  .dash-form-fields > .dash-field:not(.dash-field-list) { max-width: 660px; }
+  .dash-form-foot { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; min-width: 0; grid-area: foot; }
+  .dash-form-foot > .dash-form-send { min-height: 40px; padding-inline: 16px; }
+  .dash-form.has-preview[data-width~="720"] { grid-template-areas: "fields preview" "foot preview"; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); grid-template-rows: auto 1fr; column-gap: 24px; }
+  .dash-form.has-preview[data-width~="720"] > .dash-form-preview { position: sticky; top: 16px; align-self: start; }
+  .dash-form-preview { display: flex; flex-direction: column; gap: 8px; min-width: 0; grid-area: preview; }
+  .dash-form-preview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+  .dash-form-preview-title { color: var(--dc-strong); font-size: 14px; line-height: 20px; font-weight: 500; }
+  .dash-form-preview-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: 12px; line-height: 16px; }
+  .dash-form-preview-box { min-width: 0; padding: 16px 16px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--dc-bg); }
+  /* A preview that failed: the sign, the words, and Try again under them, in the frame where the message was. */
+  .dash-form-preview-error { display: flex; align-items: flex-start; gap: 8px; color: var(--dc-red-soft); font-size: 14px; line-height: 20px; }
+  .dash-form-preview-error > svg { flex: none; width: 16px; height: 16px; margin-top: 2px; }
+  .dash-form-preview-error-text { display: flex; flex: 1 1 0; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .dash-form-preview-none { color: var(--muted-foreground); font-size: 14px; line-height: 20px; }
+  @container dash (max-width: 479.98px) {
+    .dash-form-preview-box { padding-inline: 8px; }
+  }
+
+  /* A window of many fields (Button windows hold 8 fields and 12 parts): its middle scrolls, the title and the buttons
+     stay; a hairline the window's width shows where words go under either (actions.tsx, ModalScroll). */
+  .dash-modal { display: flex; flex-direction: column; overflow: hidden; }
+  .dash-modal-title { flex: none; }
+  .dash-modal-foot { flex: none; }
+  .dash-modal-scroll {
+    flex: 0 1 auto;
+    min-height: 0;
+    margin: 0 -24px;
+    padding: 0 24px 4px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--secondary) transparent;
+  }
+  .dash-modal-scroll + .dash-modal-foot { margin-top: 20px; }
+  .dash-modal-scroll[data-top] { box-shadow: inset 0 1px 0 var(--border); }
+  .dash-modal-scroll[data-more] { box-shadow: inset 0 -1px 0 var(--border); }
+  .dash-modal-scroll[data-top][data-more] { box-shadow: inset 0 1px 0 var(--border), inset 0 -1px 0 var(--border); }
 }
 /* ==== end bot dashboards ==== */
 
