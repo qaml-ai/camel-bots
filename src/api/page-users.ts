@@ -1,11 +1,9 @@
-import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageColumnPath, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageNameCache, pageColumnPath, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
 import { isPageNode, type PageNode, type PageTree, type PageValue } from "../shared/pages/tree.ts";
-
-const userPaths = new WeakMap<readonly PageTree[], Map<string, PagePaths<boolean>>>();
 
 /** Paths rewritten for one data name, in the same order across all of the viewer's pages. */
 export function pageUserPaths(trees: readonly PageTree[], name: string): PagePaths<boolean> {
-  const cached = userPaths.get(trees)?.get(name);
+  const key = `user:${name}`, cached = pageNameCache.get<boolean>(trees, key);
   if (cached) return cached;
   const result = new PagePathBuilder<boolean>();
   for (const tree of trees) {
@@ -38,8 +36,7 @@ export function pageUserPaths(trees: readonly PageTree[], name: string): PagePat
     };
     visit(tree.root);
   }
-  const cache = userPaths.get(trees) ?? new Map<string, PagePaths<boolean>>();
-  cache.set(name, result.root); userPaths.set(trees, cache);
+  pageNameCache.set(trees, key, result.root);
   return result.root;
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { PAGE_EACH, PAGE_NAME_DEPTH, PAGE_NAME_PATHS, PAGE_NAME_STEPS, PagePathBuilder, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "../src/api/page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_DEPTH, PAGE_NAME_PATHS, PAGE_NAME_STEPS, PAGE_NAME_NODES, PAGE_NAME_CACHE_NODES, PagePathBuilder, PagePathCache, pageNameCache, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "../src/api/page-paths.ts";
 import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
 import { compilePages } from "../src/api/pages.ts";
 import { offeredFields, pageBoundedArgs, pageFieldValues, pageMentionIds, pageMessagePaths, pageNormalizedArgs, pageVisibleArgs } from "../src/api/page-fields.ts";
@@ -11,9 +11,9 @@ import type { BotManifest } from "../src/types.ts";
 
 const page = (body: string) => `import { Page, Table, List, Window, Section, Text, Form, Field, FieldList, bot } from "@camel/ui"; export default <Page title="Test">${body}</Page>`;
 const range = (length: number) => Array.from({ length }, (_, i) => i);
-const compile = (bodies: string[]) => {
+const compile = (bodies: string[], names = ["rows"]) => {
   const result = compilePages(Object.fromEntries(bodies.map((body, i) => [`ui/p${i}.tsx`, page(body)])), {
-    ui: { data: { rows: { access: "owner" } }, methods: { save: { access: "owner" } } },
+    ui: { data: Object.fromEntries(names.map(name => [name, { access: "owner" }])), methods: { save: { access: "owner" } } },
   } as unknown as BotManifest);
   assert.deepEqual(result.problems, []);
   return result.pages;
@@ -175,7 +175,7 @@ const stored = (nodes: PageNode[]): PageTree => ({ v: 1, id: "old", title: { lit
 const oldTable = (keys: string[], format: string): PageTree => stored([{ t: "Table", p: {
   of: { data: 0, path: ["rows"] }, columns: { lit: keys.map(key => ({ key, label: "", format })) },
 } }]);
-const measured = async (t: TestContext, label: string, run: () => unknown | Promise<unknown>) => {
+const measured = async (t: TestContext, label: string, run: () => unknown | Promise<unknown>, retained = false) => {
   globalThis.gc?.();
   const before = process.memoryUsage().heapUsed, start = performance.now();
   await run();
@@ -183,6 +183,12 @@ const measured = async (t: TestContext, label: string, run: () => unknown | Prom
   t.diagnostic(`${label}: ${ms.toFixed(2)} ms, heap growth ${(heap / 1_000_000).toFixed(2)} MB`);
   assert.ok(ms < 250, `${label}: ${ms.toFixed(2)} ms`);
   assert.ok(heap < 100_000_000, `${label}: heap grew ${heap} bytes`);
+  if (retained) {
+    globalThis.gc?.();
+    const growth = Math.max(0, process.memoryUsage().heapUsed - before);
+    t.diagnostic(`${label}: retained ${(growth / 1_000_000).toFixed(2)} MB${globalThis.gc ? " after GC" : " (GC not exposed)"}`);
+    assert.ok(growth < 100_000_000, `${label}: retained ${growth} bytes`);
+  }
 };
 
 test("security 3: the wildcard-depth page builds and walks within the name budgets", async t => {
@@ -462,4 +468,138 @@ test("security 6: openers at every depth 1 to 31 over one Window of 31-part read
       pageMentionIds({ o: [{ k: [] }] }, paths);
     });
   }
+});
+
+
+test("security 7: thirty fetched names share each tree's Window and retain less than 100 MB", async t => {
+  const names = range(30).map(i => `n${i}`);
+  const pages = compile(range(10).map(p => names.map(name => `<Table of={bot.data("${name}").o} opens="w" columns={[{key:"n",label:"N"}]} />`).join("")
+    + `<Window id="w" title="Row">{(row) => <Section><Text format="markdown">${range(440).map(i => `{row.k${p}_${i}${".a".repeat(28)}.z}`).join("")}</Text></Section>}</Window>`), names);
+  await measured(t, "ten pages × thirty fetched names × 440 deep Window reads", () => {
+    const tries = names.map(name => pageMessagePaths(pages, name));
+    const first = tries[0]!.children.get("o")!.children.get(PAGE_EACH)!.children.get("k0_0");
+    assert.ok(first);
+    for (const paths of tries) {
+      assert.equal(paths.children.get("o")!.children.get(PAGE_EACH)!.children.get("k0_0"), first, "all names share the Window suffix");
+      assert.deepEqual([...pageMentionIds({ o: [nested(["k0_0", ...Array<string>(28).fill("a"), "z"], `<@${U}>`)] }, paths).users], [U]);
+    }
+    assert.ok(pageNameCache.nodes <= PAGE_NAME_CACHE_NODES);
+  }, true);
+});
+
+test("security 7: twenty-nine names with no Window opener do not build Window tries", async t => {
+  const names = ["rows", ...range(29).map(i => `n${i}`)];
+  const pages = compile(range(10).map(p => range(31).map(d => `<Table of={bot.data("rows")${".o".repeat(d + 1)}} opens="w" columns={[{key:"n",label:"N"}]} />`).join("")
+    + `<Window id="w" title="Row">{(row) => <Section><Text format="markdown">${range(430).map(i => `{row.k${p}_${i}${".a".repeat(30)}}`).join("")}</Text></Section>}</Window>`), names);
+  await measured(t, "ten pages × twenty-nine names without openers", () => {
+    for (const name of names.slice(1)) assert.equal(pageMessagePaths(pages, name).count, 0);
+    for (const tree of pages) {
+      const window = tree.root.c!.find(child => "t" in child && child.t === "Window")!;
+      assert.equal(pageNameCache.get(window, "window"), undefined, "unopened Windows are never built");
+    }
+  });
+});
+
+test("security 7: identical Windows under thirty prefixes charge their merge visits", async t => {
+  for (const depth of [30, 32]) {
+    const pages = compile(range(10).map(() => range(30).flatMap(p => range(4).map(w => `<Table of={bot.data("rows").p${p}} opens="w${w}" columns={[{key:"n",label:"N"}]} />`)).join("")
+      + range(4).map(w => `<Window id="w${w}" title="Row">{(row) => <Section><Text format="markdown">${range(46).map(i => `{row.k${i}${".a".repeat(depth - 1)}}`).join("")}</Text></Section>}</Window>`).join("")));
+    await measured(t, `ten pages × thirty prefixes × four identical ${depth}-part Windows`, () => {
+      const paths = pageMessagePaths(pages, "rows");
+      assert.ok(paths.count > 0 && paths.count < 30 * 46, "merge work stops before the path cap fills");
+      assert.deepEqual([...pageMentionIds({ p0: [nested(["k0", ...Array<string>(depth - 1).fill("a")], `<@${U}>`)] }, paths).users], depth === 30 ? [U] : []);
+    });
+  }
+});
+
+test("security 7: 150 stored Windows cannot chain into an unbounded merge", async t => {
+  const prefix = Array<string>(31).fill("a");
+  const pages = [stored([{ t: "Text", p: { format: { lit: "markdown" } }, c: range(1900).map(i => ({ data: 0, path: [`k${i}`] })) }]), stored([
+    { t: "Table", p: { of: { data: 0, path: prefix }, opens: { lit: "w0" } } },
+    ...range(150).map(i => ({ t: "Window", p: { id: { lit: `w${i}` } }, row: { t: "Section", c: [
+      { t: "Text", p: { format: { lit: "markdown" } }, c: [{ row: [] }] },
+      { t: "Table", p: { of: { row: prefix }, opens: { lit: `w${i + 1}` } } },
+    ] } } as PageNode)),
+  ])];
+  await measured(t, "150 stored Window chain after 1,900 reads", () => {
+    const paths = pageMessagePaths(pages, "rows");
+    assert.ok(paths.depth <= 2 * PAGE_NAME_DEPTH);
+    assert.deepEqual([...pageMentionIds(nested([...prefix, PAGE_EACH], `<@${U}>`), paths).users], [U]);
+  });
+  // Also harden the generic merge against an unchecked source, independent of the page traversal rule.
+  let deep: PagePaths<boolean> = pagePaths([{ path: [], value: true }]);
+  for (let i = 0; i < 5000; i++) deep = { values: new Set(), children: new Map([["a", deep]]), count: 1, depth: deep.depth + 1 };
+  await measured(t, "unchecked 5,000-part source attach", () => {
+    const builder = new PagePathBuilder<boolean>();
+    builder.attach([], deep); builder.attach([], deep);
+    assert.ok(builder.root.depth <= 2 * PAGE_NAME_DEPTH);
+    assert.equal(builder.root.count, 0);
+  });
+});
+
+test("security 7: allocations, copies and duplicate merges all exhaust the build budget", () => {
+  const deep = new PagePathBuilder<boolean>();
+  for (let i = 0; i < PAGE_NAME_PATHS; i++) deep.add([`p${i}`, ...Array<string>(31).fill("a")], true);
+  assert.ok(deep.full && deep.root.count < PAGE_NAME_PATHS);
+  const suffix = [...Array<string>(30).fill("a"), "id"];
+  const window = pagePaths([{ path: suffix, value: true }]), copies = new PagePathBuilder<boolean>();
+  for (let i = 0; i < PAGE_NAME_PATHS && !copies.full; i++) {
+    copies.attach([`p${i}`], window);
+    copies.add([`p${i}`, ...suffix.slice(0, -1), "extra"], true);
+  }
+  assert.ok(copies.full && copies.root.count < PAGE_NAME_PATHS, "copying shared prefixes consumes the allocation budget");
+  assert.equal(window.count, 1);
+  const seen: unknown[] = [];
+  walkPagePaths(nested(suffix, "original"), window, value => { seen.push(value); return value; });
+  assert.deepEqual(seen, ["original"], "budget cuts never change a shared source");
+  const shared = pagePaths([{ path: ["a"], value: true }]);
+  const result = new PagePathBuilder<boolean>();
+  for (let i = 0; i < PAGE_NAME_NODES; i++) result.attach(["prefix"], shared);
+  assert.ok(result.full);
+  assert.equal(result.root.count, 1, "zero-growth visits still consume work");
+  result.add(["later"], true);
+  assert.equal(result.root.children.has("later"), false);
+  assert.equal(shared.count, 1);
+});
+
+test("security 7: the cache counts shared suffixes once and evicts least recently used roots", () => {
+  const cache = new PagePathCache(7), owner = {};
+  const shared = pagePaths([{ path: ["id"], value: true }]); // two nodes
+  const roots = range(3).map(() => {
+    const builder = new PagePathBuilder<boolean>(); builder.attach(["rows", PAGE_EACH], shared); return builder.root;
+  });
+  cache.set(owner, "a", roots[0]!); cache.set(owner, "b", roots[1]!);
+  assert.equal(cache.nodes, 6, "two prefixes plus one shared Window");
+  assert.equal(cache.get(owner, "a"), roots[0]);
+  cache.set(owner, "c", roots[2]!);
+  assert.equal(cache.get(owner, "b"), undefined);
+  assert.equal(cache.get(owner, "a"), roots[0]);
+  assert.equal(cache.get(owner, "c"), roots[2]);
+  assert.equal(cache.nodes, 6, "eviction leaves shared nodes alive");
+  cache.set(owner, "a", pagePaths([{ path: [], value: false }]));
+  assert.equal(cache.nodes, 5, "replacing a root releases its edges");
+});
+
+test("security 7: live views cannot pin evicted message or user tries, and a later fetch still names", async t => {
+  const routes = new PageRoutes({ setPageAuthorizer() {} } as any, {} as any);
+  const views = range(6).map(p => {
+    const keys = range(400).map(i => `k${p}_${i}.${"a.".repeat(28)}id`);
+    const pages = [oldTable(keys, "markdown"), oldTable(keys, "user")];
+    return (routes as any).view("bot", true, { version: p, pages, manifest: { ui: { data: { rows: { access: "owner" } } }, config: {} } }, "owner") as { pages: PageTree[] };
+  });
+  const oldest = views[0]!.pages;
+  const firstMessage = pageMessagePaths(oldest, "rows"), firstUser = pageUserPaths(oldest, "rows");
+  await measured(t, "six live views exceed the shared node cache budget", () => {
+    for (const view of views.slice(1)) {
+      pageMessagePaths(view.pages, "rows"); pageUserPaths(view.pages, "rows");
+      assert.ok(pageNameCache.nodes <= PAGE_NAME_CACHE_NODES);
+    }
+    assert.equal(pageNameCache.get(oldest, "message:rows"), undefined);
+    assert.equal(pageNameCache.get(oldest, "user:rows"), undefined);
+  });
+  assert.notEqual(pageMessagePaths(oldest, "rows"), firstMessage);
+  assert.notEqual(pageUserPaths(oldest, "rows"), firstUser);
+  const path = ["k0_0", ...Array<string>(28).fill("a"), "id"];
+  assert.deepEqual([...pageMentionIds({ rows: [nested(path, `<@${U}>`)] }, pageMessagePaths(oldest, "rows")).users], [U]);
+  assert.deepEqual(await formatPageUsers(oldest, "rows", { rows: [nested(path, U)] }, new Map(), async () => "Name"), { rows: [nested(path, "@Name")] });
 });

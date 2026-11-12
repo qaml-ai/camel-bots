@@ -98,6 +98,7 @@ export class PageRoutes {
     }
     return this.names.get(key)!.values;
   }
+  // Views retain stable tree identities, but all name tries live in the separate node-bounded pageNameCache.
   private readonly views = new Map<string, { all: PageTree[]; pages: PageTree[] }>();
   private view(bot: string, preview: boolean, build: Awaited<ReturnType<Bots["pageBuild"]>>, level: "owner" | "guildAdmin" | "member", closed = false) {
     const key = JSON.stringify([bot, preview, build.version, build.generation, "savedHash" in build ? build.savedHash : null, level, closed,

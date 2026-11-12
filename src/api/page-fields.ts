@@ -1,4 +1,4 @@
-import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageColumnPath, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
+import { PAGE_EACH, PAGE_NAME_DEPTH, PagePathBuilder, pageNameCache, pageColumnPath, pageNamePathKey, pagePaths, walkPagePaths, type PageNamePath, type PagePaths } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
 import { isPageNode, type PageNode, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
@@ -355,78 +355,82 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
 /** Stored path strings are literal keys, including "*". Only PAGE_EACH expands array rows. */
 export type PageMentionPath = PageNamePath | { path: PageNamePath; format: "markdown" | "role" | "channel" };
 type MentionFormat = "message" | "markdown" | "role" | "channel";
-const messagePaths = new WeakMap<readonly PageTree[], Map<string, PagePaths<MentionFormat>>>();
-const mentionTries = new WeakMap<readonly PageMentionPath[], PagePaths<MentionFormat>>();
+type Opening = { id: string; prefix: PageNamePath };
 
-/** Only drawn values supply ids. Build Window reads once, then share them under each distinct opening prefix. */
+/** Collect direct reads separately from Window row reads, which do not depend on a data name. */
+function collectMessagePaths(tree: PageTree, start: PageNode, result: PagePathBuilder<MentionFormat>, name?: string,
+  windows?: Map<string, PageNode>, openings?: Map<string, Opening>, initialRow?: PageNamePath): void {
+  const pending: Array<{ node: PageNode; row?: PageNamePath; inWindow: boolean }> = [{ node: start, row: initialRow, inWindow: name === undefined }];
+  while (pending.length && !result.full) {
+    const { node, row, inWindow } = pending.pop()!;
+    const binding = (value?: PageProp): PageNamePath | undefined => {
+      if (!value) return;
+      if ("data" in value && name !== undefined && tree.data[value.data]?.name === name && value.path.length <= PAGE_NAME_DEPTH) return value.path;
+      if ("row" in value && row && row.length + value.row.length <= PAGE_NAME_DEPTH) return [...row, ...value.row];
+    };
+    const add = (read: PageNamePath | undefined, format: MentionFormat) => { if (read) result.add(read, format); };
+    const of = binding(node.p?.of), format = literal(node.p?.format);
+    if (node.t === "Message") add(of, "message");
+    if (node.t === "Text" && (format === "markdown" || format === "role" || format === "channel")) {
+      for (const child of node.c ?? []) {
+        if (result.full) break;
+        if (!isPageNode(child)) add(binding(child), format);
+      }
+    }
+    const columns = literal(node.p?.columns);
+    if (node.t === "Table" && of && Array.isArray(columns)) for (const column of columns) {
+      if (result.full) break;
+      const col = record(column);
+      if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role" || col.format === "channel")) {
+        const path = pageColumnPath(of, col.key); if (path) result.add(path, col.format);
+      }
+    }
+    const opens = literal(node.p?.opens);
+    // The compiler refuses openers inside Windows. Stored trees follow the same rule: no Window chains.
+    if (!inWindow && (node.t === "List" || node.t === "Table") && of && of.length < PAGE_NAME_DEPTH && typeof opens === "string") {
+      const prefix: PageNamePath = [...of, PAGE_EACH];
+      openings?.set(JSON.stringify([opens, pageNamePathKey(prefix)]), { id: opens, prefix });
+    }
+    if (node.row) {
+      if (node.t === "Window") {
+        const id = literal(node.p?.id);
+        if (!inWindow && typeof id === "string") windows?.set(id, node);
+        // Direct data reads still count even if this name has no opener. Row reads wait for the shared trie.
+        pending.push({ node: node.row, inWindow: true });
+      } else pending.push({ node: node.row, row: of && of.length < PAGE_NAME_DEPTH ? [...of, PAGE_EACH] : undefined, inWindow });
+    }
+    // LIFO preserves the old child-before-row traversal and therefore which names survive a cap.
+    for (let i = (node.c?.length ?? 0) - 1; i >= 0; i--) {
+      const child = node.c![i]!;
+      if (isPageNode(child)) pending.push({ node: child, row, inWindow });
+    }
+  }
+}
+
+/** Only drawn values supply ids. Each opened Window shares one cached row trie across all data names and views. */
 export function pageMessagePaths(trees: readonly PageTree[], name: string): PagePaths<MentionFormat> {
-  const cached = messagePaths.get(trees)?.get(name);
+  const key = `message:${name}`, cached = pageNameCache.get<MentionFormat>(trees, key);
   if (cached) return cached;
   const result = new PagePathBuilder<MentionFormat>();
-  type Binding = { path: PageNamePath; target: PagePathBuilder<MentionFormat> };
   for (const tree of trees) {
     if (result.full) break;
-    const windows = new Map<string, PagePathBuilder<MentionFormat>>();
-    const openings = new Map<PagePathBuilder<MentionFormat>, Map<string, { id: string; prefix: PageNamePath }>>();
-    const visit = (node: PageNode, row?: Binding): void => {
-      if (result.full) return;
-      const binding = (value?: PageProp): Binding | undefined => {
-        if (!value) return;
-        if ("data" in value && tree.data[value.data]?.name === name && value.path.length <= PAGE_NAME_DEPTH) return { path: value.path, target: result };
-        if ("row" in value && row && !row.target.full && row.path.length + value.row.length <= PAGE_NAME_DEPTH) return { path: [...row.path, ...value.row], target: row.target };
-      };
-      const add = (read: Binding | undefined, format: MentionFormat) => { if (read) read.target.add(read.path, format); };
-      const of = binding(node.p?.of), format = literal(node.p?.format);
-      if (node.t === "Message") add(of, "message");
-      if (node.t === "Text" && (format === "markdown" || format === "role" || format === "channel")) {
-        for (const child of node.c ?? []) {
-          if (result.full) break;
-          if (!isPageNode(child)) add(binding(child), format);
-        }
+    const windows = new Map<string, PageNode>(), openings = new Map<string, Opening>();
+    collectMessagePaths(tree, tree.root, result, name, windows, openings);
+    for (const { id, prefix } of openings.values()) {
+      if (result.full) break;
+      const node = windows.get(id);
+      if (!node?.row) continue;
+      let paths = pageNameCache.get<MentionFormat>(node, "window");
+      if (!paths) {
+        const own = new PagePathBuilder<MentionFormat>();
+        collectMessagePaths(tree, node.row, own, undefined, undefined, undefined, []);
+        paths = own.root;
+        pageNameCache.set(node, "window", paths);
       }
-      const columns = literal(node.p?.columns);
-      if (node.t === "Table" && of && Array.isArray(columns)) for (const column of columns) {
-        if (of.target.full) break;
-        const col = record(column);
-        if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role" || col.format === "channel")) {
-          const path = pageColumnPath(of.path, col.key); if (path) of.target.add(path, col.format);
-        }
-      }
-      const opens = literal(node.p?.opens);
-      if ((node.t === "List" || node.t === "Table") && of && of.path.length < PAGE_NAME_DEPTH && typeof opens === "string") {
-        const byPrefix = openings.get(of.target) ?? new Map<string, { id: string; prefix: PageNamePath }>();
-        const prefix: PageNamePath = [...of.path, PAGE_EACH];
-        byPrefix.set(JSON.stringify([opens, pageNamePathKey(prefix)]), { id: opens, prefix });
-        openings.set(of.target, byPrefix);
-      }
-      for (const child of node.c ?? []) { if (result.full) break; if (isPageNode(child)) visit(child, row); }
-      if (!node.row) return;
-      if (node.t === "Window") {
-        const own = new PagePathBuilder<MentionFormat>(), id = literal(node.p?.id);
-        if (typeof id === "string") windows.set(id, own);
-        // Direct data reads still go to result, even when an opener belongs to another fetch.
-        visit(node.row, { path: [], target: own });
-      } else visit(node.row, of && of.path.length < PAGE_NAME_DEPTH ? { path: [...of.path, PAGE_EACH], target: of.target } : undefined);
-    };
-    visit(tree.root);
-    const finished = new Set<PagePathBuilder<MentionFormat>>();
-    const finishing = new Set<PagePathBuilder<MentionFormat>>();
-    const attach = (target: PagePathBuilder<MentionFormat>): void => {
-      if (finished.has(target)) return;
-      finishing.add(target);
-      for (const { id, prefix } of openings.get(target)?.values() ?? []) {
-        if (target.full) break;
-        const own = windows.get(id);
-        if (!own || finishing.has(own)) continue;
-        attach(own);
-        target.attach(prefix, own.root);
-      }
-      finishing.delete(target); finished.add(target);
-    };
-    attach(result);
+      result.attach(prefix, paths);
+    }
   }
-  const cache = messagePaths.get(trees) ?? new Map<string, PagePaths<MentionFormat>>();
-  cache.set(name, result.root); messagePaths.set(trees, cache);
+  pageNameCache.set(trees, key, result.root);
   return result.root;
 }
 
@@ -475,11 +479,11 @@ export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[]
   let trie: PagePaths<MentionFormat>;
   if ("children" in paths) trie = paths;
   else {
-    const cached = mentionTries.get(paths);
+    const cached = pageNameCache.get<MentionFormat>(paths, "mentions");
     trie = cached ?? pagePaths<MentionFormat>((function* () {
       for (const path of paths) yield "path" in path ? { path: path.path, value: path.format } : { path, value: "message" as const };
     })());
-    if (!cached) mentionTries.set(paths, trie);
+    if (!cached) pageNameCache.set(paths, "mentions", trie);
   }
   walkPagePaths(value, trie, (value, formats) => {
     if (formats.has("role")) mention(value, "roles", /^(?:<@&(\d{15,21})>|(\d{15,21}))$/);
