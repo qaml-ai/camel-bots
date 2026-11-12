@@ -273,6 +273,23 @@ test("a page the templates removed goes from the bot that left it alone, and sta
   assert.deepEqual(kept.files.map(file => file.path), ["lib/extra/index.ts"]);
 });
 
+// Code review L8: a release whose only change is a page it removes is pending, so its kind decides.
+test("a release that only removes a page is pending for the bot whose copy goes: a normal one holds the update for the owner, a safety one is ready", () => {
+  const was = { ...old, "lib/extra/index.ts": "module", "ui/extra.tsx": "old page" };
+  const now = { ...old, "lib/extra/index.ts": "module" };
+  const given = input({ catalog: [module("extra")], sources: was, latest: now });
+  given.released.versions = { 1: hashes(was), 2: hashes(now) };
+  given.changelog.entries[0] = { ...given.changelog.entries[0], kind: "normal", files: ["ui/extra.tsx"] };
+  const held = planUpdate(given);
+  assert.deepEqual([held.state, held.pending.map(fix => fix.version)], ["held", [2]]);
+  assert.deepEqual(held.files, [{ path: "ui/extra.tsx", action: "removed", baseVersion: 1, before: "old page" }]);
+  given.changelog.entries[0].kind = "safety";
+  assert.equal(planUpdate(given).state, "ready");
+  // A bot whose page is its owner's keeps it, and nothing is pending for it.
+  const kept = planUpdate({ ...given, sources: { ...was, "ui/extra.tsx": "the owner's page" } });
+  assert.deepEqual([kept.state, kept.files, kept.pending], ["current", [], []]);
+});
+
 test("a page named as a module the bot does not have is the bot's own page", () => {
   const given = paged("old page");
   const sources: Record<string, string> = { ...given.sources! };
