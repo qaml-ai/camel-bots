@@ -202,9 +202,10 @@ function resultWords(fn: string, result: Result, permission: string): string {
     // The plain function's words name the permission it asked for (Ban Members to unban, Timeout Members to lift a timeout).
     case "permission": return PAGE.refusal.permission(/\b(?:Ban|Kick|Timeout) Members\b/.exec(result.text)?.[0] ?? permission);
     case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
-    // A ban a newer case replaced (undoCase, answerAppeal): what to do instead, without the command's slash.
+    // A ban a newer case replaced (undoCase, answerAppeal), or a step's ban kept on its own appeal (answerAppeal): what
+    // to do instead, without the command's slash.
     case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning
-      : /^The ban was changed since\./.test(text) ? PAGE.refusal.banReplaced : PAGE.handled;
+      : /^The ban was changed since\./.test(text) ? PAGE.refusal.banReplaced : /^The ban's appeal was kept,/.test(text) ? PAGE.refusal.banKept : PAGE.handled;
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
     // The roles' own sentence (mayActOn), or a take-back on the person's own case.
     case "target": return clean ? text : PAGE.refusal.target;
@@ -353,12 +354,13 @@ const liftable = async (core: ModCore, guild: string, c: Case, now: number) =>
 
 /**
  * Whether Accept shows: as Keep it does (`can_answer`), but not on a ban's case (a ban, or a strike whose step banned)
- * whose ban a newer case replaced, nor on one when the viewer lacks Ban Members, nor when it lifts a timeout and they
- * lack Timeout Members or the bot can't (`lifts`, read last). answerAppeal checks again.
+ * whose ban a newer case replaced, nor on a strike whose step's ban had its own appeal kept, nor on one when the viewer
+ * lacks Ban Members, nor when it lifts a timeout and they lack Timeout Members or the bot can't (`lifts`, read last).
+ * answerAppeal checks again.
  */
 async function mayAccept(c: Case, can_answer: boolean, view: ReturnType<typeof viewer>, bans: Bans, lifts: () => Promise<boolean>): Promise<boolean> {
   const ban = bans(c);
-  return can_answer && !ban?.replaced && (!ban || await view.may("ban")) && (c.kind !== "timeout" || (await view.may("timeout") && await lifts()));
+  return can_answer && !ban?.replaced && !ban?.kept && (!ban || await view.may("ban")) && (c.kind !== "timeout" || (await view.may("timeout") && await lifts()));
 }
 
 /** `swept`: the case's own scam cleanup that can go back, as Accept undoes the case alone (appeals.ts answerAppeal). */
@@ -732,10 +734,11 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     // since doesn't stand, whatever its own status (banStates).
     stands_line: appeal && !appeal.answer && openOnCard(c) ? PAGE.appealed(agoWords(now - appeal.at))
       : c.kind === "ban" && c.status === "right" && reach.bans(c)?.replaced ? PAGE.stands.banChanged : stands(c, handled, kind === "safety") };
-  // Why Undo or Accept is missing, in one line: a ban a newer case replaced, or the viewer's permission (a ban's case,
-  // or lifting a timeout).
+  // Why Undo or Accept is missing, in one line: a ban a newer case replaced, a step's ban kept on its own appeal, or the
+  // viewer's permission (a ban's case, or lifting a timeout).
   const undoHidden = !mine && undoable && !waits && !can_undo && await view.staff(), acceptHidden = !mine && can_answer && !row.can_accept;
   if ((undoHidden && reach.replaced(c)) || (acceptHidden && reach.bans(c)?.replaced)) row.missing_line = PAGE.banReplaced(unbanCommand(core));
+  else if (acceptHidden && reach.bans(c)?.kept) row.missing_line = PAGE.banKept(unbanCommand(core));
   else if ((undoHidden || acceptHidden) && (acceptHidden ? reach.bans(c) !== null : reach.asks(c)) && !await view.may("ban")) {
     row.missing_line = await timedOutViewer(core, who, view) ? PAGE.timedOut : PAGE.youNeed("Ban Members", "lift a ban");
   } else if ((undoHidden || acceptHidden) && c.kind === "timeout" && !await view.may("timeout")) {

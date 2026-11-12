@@ -144,9 +144,11 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   // A ban's case (a ban, or a strike whose step banned them) takes the answerer's own Ban Members, as the card's Ban
   // does, whether or not that ban still stands: asked first, so nothing is half done and the appeal isn't used up. A
   // ban a newer ban or unban replaced is that case's: Accept is refused, so they're never told "accepted" while banned.
+  // So is a strike's whose step's ban had its own appeal kept: that ban stays, and the strike's Accept doesn't lift it.
   const ban = (await banStates(ctx, guild, [c]))(c);
   if (accept && ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   if (accept && ban?.replaced) return refuse("handled", REPLY.banReplaced(slash(core, "unban")));
+  if (accept && ban?.kept) return refuse("handled", REPLY.banKept(slash(core, "unban")));
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).

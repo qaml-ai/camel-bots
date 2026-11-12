@@ -226,6 +226,8 @@ export const REPLY = {
   stillBanned: (why: string) => `They're still banned. ${why}`,
   /** Undo or Accept on a ban case (or a strike whose step banned) that a newer ban or unban replaced: refused, as that case is the one that counts. */
   banReplaced: (unban: string) => `The ban was changed since. Unban with ${unban}, or answer the newer case.`,
+  /** Accept on a strike whose step's ban had its own appeal kept: that ban stays, so the strike's appeal isn't accepted. */
+  banKept: (unban: string) => `The ban's appeal was kept, so the ban stays. Unban with ${unban}.`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
   /** A lift Discord refused: what stays, then why (never in the words "time out", which name a timeout that wasn't set). */
   timeoutStays: (why: string) => `Their timeout couldn't be lifted.${why ? ` ${why}` : ""}`,
@@ -440,6 +442,8 @@ export const PAGE = {
   unbannedInvite: "They're unbanned. They need an invite to join again.",
   /** Why Undo or Accept is missing on a ban a newer ban or unban replaced (they would be refused). */
   banReplaced: (unban: string) => `The ban was changed since. Unban with ${unban} in Discord, or answer the newer case.`,
+  /** Why Accept is missing on a strike whose step's ban had its own appeal kept (it would be refused). */
+  banKept: (unban: string) => `The ban's appeal was kept, so the ban stays. Unban with ${unban} in Discord.`,
   alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,
   alsoUndone: (n: number) => `This also undoes ${n === 1 ? "the other removal" : `the other ${n} removals`} made with it.`,
   /** A scam's cleanup: the member's other messages of its last 10 minutes, which Undo and Accept put back too. */
@@ -473,6 +477,7 @@ export const PAGE = {
     discord: "Discord said no. Try again in a minute.",
     noDelete: "The bot can't delete messages in that channel. Give it Manage Messages there.",
     banReplaced: "The ban was changed since. Unban them in Discord, or answer the newer case.",
+    banKept: "The ban's appeal was kept, so the ban stays. Unban them in Discord.",
   },
   reload: "That didn't work. Reload the page and try again.",
   caseGone: "That case is gone.",

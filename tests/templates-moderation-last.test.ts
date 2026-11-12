@@ -1,7 +1,7 @@
 // The moderation dashboard's last fixes before its PR, each on the card and on the page where it has both: the final
-// security check's rulings 53 to 56 (S/templates/decisions-security-mod.md) and the code review's (decisions-code-review.md),
-// one test or more each, named by its ruling. The rig is the moderation tests' (templates-moderation-rig.ts); a page call
-// is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
+// security check's rulings 53 to 56 and the fresh check's 57 to 59 (S/templates/decisions-security-mod.md) and the
+// code review's (decisions-code-review.md), one test or more each, named by its ruling. The rig is the moderation
+// tests' (templates-moderation-rig.ts); a page call is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { CommandPermission } from "../src/types.ts";
@@ -604,5 +604,38 @@ test("M6: a strike's step ban Discord refuses for good leaves the strike with no
     assert.equal(replyText(undone), "Undone. The strike is gone.");
     assert.deepEqual(calls(undone, "unban"), []);
     assert.deepEqual([statusOf(rig, strike), statusOf(rig, reused)], ["undone", "right"], "Cy's warn still counts");
+  } finally { rig.close(); }
+});
+
+// ── The fresh check of the last fixes (security-mod5.md), ruling 57: a step's ban kept on its own appeal stays, so its strike is never accepted while banned ──
+
+const KEPT_CARD = "The ban's appeal was kept, so the ban stays. Unban with /unban.";
+const KEPT_PAGE = "The ban's appeal was kept, so the ban stays. Unban them in Discord.";
+const KEPT_LINE = "The ban's appeal was kept, so the ban stays. Unban with /unban in Discord.";
+
+test("57: a strike whose step banned Bo, both appealed, Keep it on the ban's: Accept on the strike is refused on the card and the page before anything changes (no unban, no DM, both cases as they were, Check my appeal still waits); Appeals and the window offer no Accept, and the window names the ban", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = ban" });
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod warn", { member: IDS.bo, reason: "spam" }));
+    ok(all(await fireTimers(rig, "queue")));
+    assert.deepEqual(cases(rig, IDS.bo).map(c => c.kind), ["warn", "ban"], "the step banned him");
+    const [strike, ban] = cases(rig, IDS.bo).map(c => c.case_id) as [number, number];
+    for (const id of [strike, ban]) ok(await appealFrom(rig, id, BO));
+    ok(await method(rig, "appeal", { case: ban, answer: "keep" }));
+    assert.equal(statusOf(rig, ban), "kept");
+
+    const window = await read(rig, "case", { case: strike });
+    assert.deepEqual([window.can_answer, window.can_accept, window.missing_line], [true, false, KEPT_LINE]);
+    const [row] = (await rowsOf(rig, { view: "appeals" })).rows.filter(found => found.case_id === strike);
+    assert.deepEqual([row?.can_answer, row?.can_accept], [true, false]);
+
+    const card = await acceptOnCard(rig, strike);
+    assert.equal(replyText(card), KEPT_CARD);
+    const page = await method(rig, "appeal", { case: strike, answer: "accept" });
+    refused(page, KEPT_PAGE);
+    assert.deepEqual([card, page].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), [], "nothing lifted or sent");
+    assert.deepEqual([statusOf(rig, strike), statusOf(rig, ban), appealOf(rig, strike)?.answer], ["right", "kept", undefined]);
+    assert.equal(replyText(await checkAppeal(rig, strike, BO)), "Staff haven't answered yet. Check again later.");
   } finally { rig.close(); }
 });

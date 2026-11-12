@@ -133,7 +133,8 @@ Data (read-only, `guild_id = ?` first; a field that doesn't apply is left out, n
   can_accept can_stop`; for a flag still open (within the 30 days), its row's `can_remove can_fine can_onit can_joke
   can_delete` with `remove_line gives_strike delete_line`. Case window. Keep it shows on
   `can_answer` and Accept on `can_accept` (an appeal's row has both): the same, but false on a ban's case (a ban, or a
-  strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban, or when it
+  strike whose step banned) when the viewer lacks Ban Members or a newer ban or unban replaced that ban (Accept also on
+  a strike whose step's ban had its own appeal kept, as that ban stays), or when it
   would lift a timeout and they lack Timeout Members or the bot's role isn't above the member's (it can't lift one
   any more than set one: the press says so). `can_undo` is false on the same
   terms, and while an appeal the page can answer waits (Accept is the undo there). Undo, Accept, Remove strike,
@@ -155,7 +156,8 @@ after the press; a part that didn't go is named after "Done.":
   staff timeout Timeout Members (it is lifted only while it is still the case's, read first: when Discord doesn't
   answer that read, nothing is done). A ban stands while it is the member's newest ban or unban: Undo and Accept on
   one a newer case replaced (a timed ban that ran out too, as its end is a case) are refused before anything changes,
-  so the member is never told their appeal was accepted while they stay banned. The card's Undo: on a removal card,
+  so the member is never told their appeal was accepted while they stay banned. So is Accept on a strike whose step's
+  ban had its own appeal kept. The card's Undo: on a removal card,
   every removal on it still open.
 - `moderation_unstrike`: `case`. Staff. The `/mod history` card's Remove a strike.
 - `moderation_act`: `member`, `what` (warn, timeout, kick, ban, note), `reason`, `note`, `length`, `delete`. Staff,

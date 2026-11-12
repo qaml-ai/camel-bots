@@ -81,9 +81,10 @@ const stepBanOf = (c: Pick<Case, "notes">) => (JSON.parse(c.notes || "{}") as Pa
 
 /**
  * The ban an Undo or Accept of a case is about (banStates): its case, whether it still stands (what they would lift),
- * and whether a newer ban or unban of the member replaced it.
+ * whether a newer ban or unban of the member replaced it, and (`kept`) whether a strike step's ban had its own appeal
+ * kept, so it holds though the strike's Undo or Accept won't lift it.
  */
-export interface BanState { id: number; standing: boolean; replaced: boolean }
+export interface BanState { id: number; standing: boolean; replaced: boolean; kept: boolean }
 type BanCase = Pick<Case, "notes" | "kind" | "case_id" | "user_id">;
 /** A case's ban (null: it has none), from banStates. */
 export type Bans = (c: BanCase) => BanState | null;
@@ -92,7 +93,7 @@ export type Bans = (c: BanCase) => BanState | null;
  * The bans these cases are about, in one read: a ban's own case, or the ban a strike's step made, only while that case
  * is a ban of the same member in this server (a case Discord refused is dropped, and the server's next case reuses its
  * number). A ban is replaced once the member has a newer ban or unban here (by anyone: that case's now); until then it
- * stands, a step's ban while its case is a right call.
+ * stands, a step's ban while its case is a right call (kept on its own appeal, it holds and isn't the strike's).
  */
 export async function banStates(ctx: Ctx, guild: string, cases: readonly BanCase[]): Promise<Bans> {
   const idOf = (c: BanCase) => (c.kind === "ban" ? c.case_id : stepBanOf(c));
@@ -106,7 +107,7 @@ export async function banStates(ctx: Ctx, guild: string, cases: readonly BanCase
     const id = idOf(c), row = found.get(id);
     if (!row || row.user_id !== c.user_id) return null;
     const replaced = Boolean(row.replaced);
-    return { id, replaced, standing: !replaced && (c.kind === "ban" || row.status === "right") };
+    return { id, replaced, standing: !replaced && (c.kind === "ban" || row.status === "right"), kept: !replaced && c.kind !== "ban" && row.status === "kept" };
   };
 }
 
