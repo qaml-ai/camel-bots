@@ -117,7 +117,7 @@ export async function timeoutNow(core: ModCore, guild: string, user: string): Pr
 export const timedOut = (c: Pick<Case, "timed_out_until">) => c.timed_out_until > Date.now();
 
 /** Whether the timeout set for a case is still on and still theirs: not over, and nobody changed it since (Discord keeps it to the second). */
-export function timeoutStillOn(c: Case, now: TimeoutNow): boolean {
+export function timeoutStillOn(c: Pick<Case, "timed_out_until">, now: TimeoutNow): boolean {
   if (!timedOut(c)) return false;
   return now.until === undefined || Math.abs(now.until - c.timed_out_until) < 60_000;
 }

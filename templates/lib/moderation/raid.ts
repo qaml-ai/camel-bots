@@ -25,12 +25,30 @@ interface RaidRow {
   raiders: string; held: string; card_id: string; card_channel: string; state: string;
 }
 type Sender = { user_id: string; user_name: string; newcomer: number };
-type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean };
+/** `ends`: when each timeout the raid set ends, by member (a raider's day, a held account's hour), so its lift takes only that one. */
+type Counts = { deleted: number; timedOut: number; held: number; banned: number; ban: number; left?: boolean; ends?: Record<string, number> };
 
 /** A raid of the server's: `id`, or (0) its latest. */
 async function raidRow(ctx: Ctx, guild: string, id: number): Promise<RaidRow | null> {
   const [row] = await ctx.sql.query<RaidRow>("select raid_id, started_at, last_sign_at, ends_at, by, signs, counts, raiders, held, card_id, card_channel, state from moderation_raids where guild_id = ? and (raid_id = ? or ? = 0) order by raid_id desc limit 1", guild, id, id);
   return row ?? null;
+}
+
+/**
+ * A timeout of the raid's that Discord took (`id`: its raid, 0 the latest): when it ends, kept by member, so its lift at
+ * the raid's end takes only that one, by timeoutStillOn's rule (raidTimeoutEnd).
+ */
+export async function noteRaidTimeout(ctx: Ctx, guild: string, id: number, user: string, until: number): Promise<void> {
+  const row = await raidRow(ctx, guild, id);
+  if (!row) return;
+  const counts = JSON.parse(row.counts) as Counts;
+  await ctx.sql.exec("update moderation_raids set counts = ? where guild_id = ? and raid_id = ?", JSON.stringify({ ...counts, ends: { ...counts.ends, [user]: until } }), guild, row.raid_id);
+}
+
+/** When the raid's own timeout of a member ends, as noteRaidTimeout kept it (0: it set none). */
+export async function raidTimeoutEnd(ctx: Ctx, guild: string, id: number, user: string): Promise<number> {
+  const row = await raidRow(ctx, guild, id);
+  return row ? (JSON.parse(row.counts) as Counts).ends?.[user] ?? 0 : 0;
 }
 
 /**
@@ -107,7 +125,7 @@ async function punishRaiders(ctx: Ctx, core: ModCore, server: Server, settings: 
   const { deleted, done, refusals } = await deleteMessages(ctx, server, byChannel(messages), auditReason("Raid", null), "raid");
   counts.deleted += deleted;
   if ([...refusals.values()].some(refusal => refusal.why === "held")) counts.left = true;
-  await core.queue.add(guild, "timeout", fresh.map(sender => ({ user: sender.user_id, ms: RAID.timeoutMs, reason: "Raid: sent the raid's message" })), "moderation");
+  await core.queue.add(guild, "timeout", fresh.map(sender => ({ user: sender.user_id, ms: RAID.timeoutMs, reason: "Raid: sent the raid's message", raid: row.raid_id })), "moderation");
   counts.timedOut += fresh.length;
   await saveRaid(ctx, core, guild, row.raid_id, counts, [...raiders]);
   return done.has(message.id);
@@ -146,8 +164,8 @@ export async function onJoin(event: MemberEvent, ctx: Ctx, core: ModCore, settin
   if (settings.raid === "act" && youngerThan(event.user.id, settings.newAccount) && (await core.raid.get(guild))) await hold(ctx, core, guild, [event.user.id]);
 }
 
-/** The timeouts that hold new accounts for an hour (renewed until raid mode ends). */
-const holds = (users: readonly string[]) => users.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends" }));
+/** The timeouts that hold new accounts for an hour (renewed until raid mode ends), each the raid's (`raid`: its end is kept). */
+const holds = (users: readonly string[], raid: number) => users.map(user => ({ user, ms: RAID.holdMs, reason: "Raid: holding new accounts until it ends", raid }));
 
 async function hold(ctx: Ctx, core: ModCore, guild: string, users: string[]): Promise<void> {
   const row = await raidRow(ctx, guild, 0);
@@ -155,7 +173,7 @@ async function hold(ctx: Ctx, core: ModCore, guild: string, users: string[]): Pr
   const held = [...new Set([...(JSON.parse(row.held) as string[]), ...users])];
   const counts = { ...(JSON.parse(row.counts) as Counts), held: held.length };
   await ctx.sql.exec("update moderation_raids set held = ?, counts = ? where guild_id = ? and raid_id = ?", JSON.stringify(held), JSON.stringify(counts), guild, row.raid_id);
-  await core.queue.add(guild, "timeout", holds(users), "moderation");
+  await core.queue.add(guild, "timeout", holds(users, row.raid_id), "moderation");
   await core.timers.set({ guild, kind: "raid:renew", key: String(row.raid_id), when: RAID.holdMs - 10 * 60_000, sooner: true });
   await editSoon(core, guild, row.raid_id);
 }
@@ -165,7 +183,7 @@ export async function renewHolds(ctx: Ctx, core: ModCore, guild: string): Promis
   const row = await raidRow(ctx, guild, 0);
   if (!row || row.state !== "on" || !(await core.raid.get(guild))) return;
   const held = JSON.parse(row.held) as string[];
-  if (held.length) await core.queue.add(guild, "timeout", holds(held), "moderation");
+  if (held.length) await core.queue.add(guild, "timeout", holds(held, row.raid_id), "moderation");
   await core.timers.set({ guild, kind: "raid:renew", key: String(row.raid_id), when: RAID.holdMs - 10 * 60_000 });
 }
 
@@ -193,8 +211,8 @@ export async function onRaidEnded(data: Events["raid:ended"], ctx: Ctx, core: Mo
   if (!row || row.state !== "on") return;
   await ctx.sql.exec("update moderation_raids set state = ?, by = ? where guild_id = ? and raid_id = ?", data.quiet ? "quiet" : "ended", data.quiet ? row.by : data.by, data.guild, row.raid_id);
   const held = JSON.parse(row.held) as string[];
-  // `until`: the latest a hold of the raid's ends (renewed for an hour each time); a longer one staff set stays (runJob).
-  if (held.length) await core.queue.add(data.guild, "timeout", held.map(user => ({ user, ms: 0, reason: "Raid mode ended", until: Date.now() + RAID.holdMs })), "moderation");
+  // `raid`: only the hold that is still the raid's own is lifted; one staff set or changed since stays (runJob).
+  if (held.length) await core.queue.add(data.guild, "timeout", held.map(user => ({ user, ms: 0, reason: "Raid mode ended", raid: row.raid_id })), "moderation");
   await core.timers.cancel({ guild: data.guild, kind: "raid:renew", key: String(row.raid_id) });
   await editCard(ctx, core, data.guild, row.raid_id);
 }
@@ -258,8 +276,8 @@ export async function endRaid(ctx: Ctx, core: ModCore, guild: string, by: Actor,
   if (not) {
     await ctx.sql.exec("update moderation_raids set state = 'not', by = ? where guild_id = ? and raid_id = ?", by.id, guild, id);
     const raiders = JSON.parse(row.raiders) as string[];
-    // `until`: the latest the raid's own day-long timeout ends; a longer one staff set since stays (runJob).
-    if (raiders.length) await core.queue.add(guild, "timeout", raiders.map(user => ({ user, ms: 0, reason: "Not a raid", until: Date.now() + RAID.timeoutMs })), "moderation");
+    // `raid`: only the timeout that is still the raid's own is lifted; one staff set or changed since stays (runJob).
+    if (raiders.length) await core.queue.add(guild, "timeout", raiders.map(user => ({ user, ms: 0, reason: "Not a raid", raid: id })), "moderation");
   }
   await editCard(ctx, core, guild, id);
   return { ok: true, text: not ? RAID_TEXT.notRaid("You") : RAID_TEXT.ended("you") };

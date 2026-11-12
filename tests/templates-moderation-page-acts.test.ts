@@ -860,27 +860,41 @@ test("It's not a raid on the page does what the raid card's It's not a raid does
   assert.equal(lifts.filter(job => job.data.reason === "Not a raid" && job.data.ms === 0).length, 3, "the three raiders'");
 });
 
-// Security round two, ruling 37: Not a raid and the end of raid mode lift only the raid's own timeouts.
-test("It's not a raid lifts the raid's own timeouts and holds, and a longer one staff set since stays, a raider's and a held account's", options, async () => {
+// Security round two, ruling 37: Not a raid and the end of raid mode lift only the raid's own timeouts. Round three,
+// ruling 50: by timeoutStillOn's rule (the end the raid set, kept as its queue set each), and a read Discord doesn't
+// answer is tried once more from the queue.
+test("It's not a raid lifts the raid's own timeouts and holds, each by the end the raid set it to: one staff set since stays, 28 days or 2 hours on a raider, 28 days or 30 minutes on a held account; a read Discord doesn't answer waits for the queue's next try", options, async () => {
   const rig = await rigWith();
   try {
-    const people = raiders();
-    await raidOn(rig, people);
+    const { joiners, posts } = raiders();
+    decideWith(rig, {});
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    for (const [i, user] of joiners.slice(0, 3).entries()) ok(await message(rig, "join https://discord.gg/abcdefg", { user, channel: A, id: posts[i]! }));
     const [row] = rig.query<{ raid_id: number; raiders: string; held: string }>("select raid_id, raiders, held from moderation_raids where guild_id = ? and state = 'on'", GUILD);
     const caught = JSON.parse(row!.raiders) as string[], held = (JSON.parse(row!.held) as string[]).filter(user => !caught.includes(user));
-    assert.ok(caught.length === 3 && held.length >= 2, `three raiders, two or more held (${held.length})`);
-    // As the raid's queue left them: its day for the raiders, its hour for the held. Then Ada makes one of each 28 days.
-    for (const user of caught) TIMED_OUT.set(user, Date.now() + DAY);
-    for (const user of held) TIMED_OUT.set(user, Date.now() + HOUR);
-    decideWith(rig, {});
-    for (const user of [caught[0]!, held[0]!]) ok(await rig.command("mod timeout", { member: user, duration: "28d", reason: "a real troll" }));
+    assert.ok(caught.length === 3 && held.length >= 3, `three raiders, three or more held (${held.length})`);
+    // The raid's queue runs: its day for the raiders, its hour for the held, the end of each kept.
+    all(await fireTimers(rig, "queue"));
+    assert.ok([...caught, ...held].every(user => (TIMED_OUT.get(user) ?? 0) > Date.now()), "the raid timed each out");
+    // Then Ada sets her own on two raiders and two held accounts.
+    for (const [user, duration] of [[caught[0]!, "28d"], [caught[1]!, "2h"], [held[0]!, "28d"], [held[1]!, "30m"]] as const) {
+      ok(await rig.command("mod timeout", { member: user, duration, reason: "a real troll" }));
+    }
+    const ada = new Map([caught[0]!, caught[1]!, held[0]!, held[1]!].map(user => [user, TIMED_OUT.get(user)!]));
     rig.exec("delete from core_queue");
 
     ok(await method(rig, "raid", { raid: String(row!.raid_id), what: "not" }));
+    rig.refusals.set("fetchMember", "Discord is unavailable");
+    const unread = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(unread.calls.filter(call => call.method === "timeout"), [], "nothing lifted blind");
+    const waiting = rig.query<{ tries: number }>("select tries from core_queue where module = 'moderation' and kind = 'timeout'");
+    assert.ok(waiting.length > 0 && waiting.every(job => job.tries === 1), "each lift waits for its one more try");
+    rig.refusals.delete("fetchMember");
+    rig.exec("update core_queue set not_before = 0");
     const ran = all(await fireTimers(rig, "queue"));
     const lifted = ran.calls.filter(call => call.method === "timeout" && call.args[2] === null).map(call => call.args[1]);
-    assert.deepEqual([...lifted].sort(), [...caught.slice(1), ...held.slice(1)].sort(), "every timeout of the raid's, and neither of Ada's");
-    assert.ok([caught[0]!, held[0]!].every(user => (TIMED_OUT.get(user) ?? 0) > Date.now() + 27 * DAY), "Ada's 28 days stand");
+    assert.deepEqual([...lifted].sort(), [...caught.slice(2), ...held.slice(2)].sort(), "every timeout still the raid's, and none of Ada's");
+    for (const [user, until] of ada) assert.equal(TIMED_OUT.get(user), until, "Ada's stands");
   } finally { rig.close(); }
 });
 
