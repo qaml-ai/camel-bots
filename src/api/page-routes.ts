@@ -448,11 +448,14 @@ export class PageRoutes {
           refuse(`Pick at most ${PAGE_PICKED_PEOPLE} people.`, field.name);
         }
       }
-      let targets: PagePickerTargets = scope.preview ? { members: new Set(people.map(person => person.id)), emojis: [] } : {};
-      if (scope.preview && fields.some(({ field, value }) => (field.type === "channel" || field.type === "role") && (!field.multiple || (value as unknown[]).length))) {
-        // Copied preview targets can wait too; preserve the draft/generation check after that wait.
+      // A preview's people are its test people. Its channels, roles and emojis are the test server's, read only when a
+      // value needs them: reading a copied server can wait on Discord, so the build is released and checked again after.
+      let targets: PagePickerTargets = scope.preview ? { members: new Set(people.map(person => person.id)) } : {};
+      if (scope.preview && fields.some(({ field, value }) => (field.type === "channel" || field.type === "role") && (!field.multiple || (value as unknown[]).length)
+        || field.type === "emoji" && pageEmojiId(value))) {
         waiting();
-        targets = { ...await this.bots.previewConfigTargets(session.user.id, bot), ...targets };
+        const { channels, roles, emojis } = await this.bots.previewConfigTargets(session.user.id, bot);
+        targets = { ...targets, channels, roles, emojis };
       }
       // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
       const named = (type: "channel" | "role") => fields.filter(({ field }) => field.type === type).flatMap(({ field, value }) => field.multiple ? value as string[] : [value as string]);

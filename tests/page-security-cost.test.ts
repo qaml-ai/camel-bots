@@ -907,7 +907,7 @@ test("security 10: picker waits recheck live and preview revisions and reject ch
 
 // Real pageBuild, Versions.released/get and live runPage, with storage and dispatch counted at their boundaries.
 function fieldInvocationHarness(type: "text" | "member" | "channel" | "role", large = false) {
-  const manifest = { ui: { data: { draft: { access: "guildAdmin" } }, methods: { save: { access: "guildAdmin" } } } } as BotManifest;
+  const manifest = { ui: { data: { draft: { access: "guildAdmin" } }, methods: { save: { access: "guildAdmin" } } } } as unknown as BotManifest;
   const files = { "ui/index.tsx": page(`<Form action={bot.method("save")}><Field name="value" label="Value" type="${type}" /><Message of={bot.data("draft")} live /></Form>`),
     ...Object.fromEntries(large ? range(9).map(i => [`ui/f${i}.tsx`, page(`<Text>${"x".repeat(55_000)}${i}</Text>`)]) : []) };
   const compiled = compilePages(files, manifest);
