@@ -303,6 +303,9 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   assert.deepEqual(times, ["row.at", "row.at", "row.at"]);
   const [report] = showing(page, "Text", "report_line");
   assert.deepEqual([lit(report?.p?.size), lit(report?.p?.tone)], [undefined, "muted"], "look ruling 13: the report line is muted, apart from Why");
+  // Round two's look ruling 19: Needs a look's lead line says it holds the last 30 days (openRows' LOOK_MS).
+  const lead = [...nodes(page.root)].find(node => node.t === "Text" && (node.c ?? []).some(part => !isPageNode(part) && "lit" in part && String(part.lit).includes("Say if it got each one right")));
+  assert.equal(lead && shown(lead.c![0] as PageValue), "What the bot removed or wasn't sure about in the last 30 days. Say if it got each one right.");
   // Round two's look ruling 11: a note's and a reason's words in the record are in the board's colour, not muted.
   const reasons = showing(page, "Text", "reason");
   assert.deepEqual(reasons.map(node => [lit(node.p?.size), lit(node.p?.tone)]), [[undefined, undefined]]);

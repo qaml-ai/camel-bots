@@ -25,7 +25,7 @@ export default (
             <Text>{bot.data("moderation_overview").raid.ban_line}</Text>
           </Button>
         </Section>
-        <Text tone="muted">What the bot removed, and what it wasn't sure about. Say if it got each one right.</Text>
+        <Text tone="muted">What the bot removed or wasn't sure about in the last 30 days. Say if it got each one right.</Text>
         <List of={bot.data("moderation_cases", { view: "open" }).rows} paged limit={10} opens="member"
           empty="Nothing needs a look. New flags show up here and in your alerts channel.">
           {(row) => (
