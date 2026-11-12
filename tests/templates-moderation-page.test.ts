@@ -299,7 +299,7 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   assert.deepEqual((lit(table.p?.columns) as Array<{ label: string }>).map(column => column.label), ["Member", "Strikes", "Next strike", "Last case", "Times on record"]);
   // Round two's look ruling 18: a row and the window it opens show one time for one case, the case's (the appeal's own
   // is the window's "Appealed 3 hours ago."): the Appeals row read the appeal's.
-  const times = openers(page).map(list => shown([...nodes(list.row!)].find(node => node.t === "Person")!.p!.time as PageValue));
+  const times = openers(page).filter(list => list.t === "List").map(list => shown([...nodes(list.row!)].find(node => node.t === "Person")!.p!.time as PageValue));
   assert.deepEqual(times, ["row.at", "row.at", "row.at"]);
   const [report] = showing(page, "Text", "report_line");
   assert.deepEqual([lit(report?.p?.size), lit(report?.p?.tone)], [undefined, "muted"], "look ruling 13: the report line is muted, apart from Why");
