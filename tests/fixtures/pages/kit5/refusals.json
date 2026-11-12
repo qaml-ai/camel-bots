@@ -253,5 +253,84 @@
   "refuse-modal-expression": {
     "code": "compute",
     "part": "Modal"
+  },
+  "refuse-picture-member-form": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-member-list": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-member-button": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-member-submit": {
+    "code": "picker_access",
+    "part": "Field",
+    "context": {
+      "methods": {
+        "save": {
+          "access": "guildAdmin"
+        },
+        "post": {
+          "access": "member"
+        }
+      }
+    }
+  },
+  "refuse-picture-default": {
+    "code": "picture_default",
+    "part": "Field"
+  },
+  "refuse-picture-list-default": {
+    "code": "picture_default",
+    "part": "FieldList"
+  },
+  "refuse-picture-multiple": {
+    "code": "field_multiple",
+    "part": "Field"
+  },
+  "refuse-picture-channel-types": {
+    "code": "field_channel_types",
+    "part": "Field"
+  },
+  "refuse-picture-zone": {
+    "code": "field_zone_type",
+    "part": "Field"
+  },
+  "refuse-picture-hint": {
+    "code": "field_hint",
+    "part": "Field"
+  },
+  "refuse-picture-hidden-required": {
+    "code": "hidden_required",
+    "part": "Field"
+  },
+  "refuse-picture-controller": {
+    "code": "show_if_type",
+    "part": "Field"
   }
 }

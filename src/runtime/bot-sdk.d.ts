@@ -2152,8 +2152,9 @@ declare module "@camel/ui" {
    * field from a fetch the Form already reads (such as a Field default). A non-IANA data value falls back to the
    * viewer's zone. `hint` reads fixed words, config or a Window row. `showIf` names an earlier sibling without showIf. Required applies while shown.
    * Dynamic choices are checked for shape by the server. Check membership in the method.
+   * `picture` is for admins: the method gets a picture id `pic_...`, which goes where an image URL goes in send.
    */
-  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time"; default?: Value; choices?: Value; hint?: Value; zone?: Value; showIf?: { key: string; equals: string | number | boolean | Array<string | number | boolean> }; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category">; multiline?: boolean; required?: boolean }
+  export interface FieldProps extends Shown { name: string; label: string; type: "text" | "number" | "boolean" | "select" | "channel" | "role" | "member" | "date" | "datetime" | "duration" | "color" | "emoji" | "time" | "picture"; default?: Value; choices?: Value; hint?: Value; zone?: Value; showIf?: { key: string; equals: string | number | boolean | Array<string | number | boolean> }; min?: number; max?: number; multiple?: true; channelTypes?: Array<"text" | "announcement" | "voice" | "stage" | "forum" | "media" | "category">; multiline?: boolean; required?: boolean }
   /** A Form's ordered rows, each with 1 to 5 Fields. Sends an array of objects, including [] when empty. `max` defaults to 25 and can be up to 50. No nesting. */
   export interface FieldListProps { name: string; label: string; add?: string; min?: number; max?: number; hint?: Value; default?: Value; children: Content }
   /** Saves immediately. `disabled={!row.enabled}` fades it while the value is false. Sends args plus the boolean named by name ("on" when omitted). */

@@ -63,7 +63,7 @@ test("every kit 5 refusal names a part and tells the builder what to write", () 
 });
 
 test("a member Submit refuses every kind of picker, before or after it, including list cells", () => {
-  for (const type of ["channel", "role", "member"]) for (const inList of [false, true]) for (const before of [false, true]) {
+  for (const type of ["channel", "role", "member", "picture"]) for (const inList of [false, true]) for (const before of [false, true]) {
     const field = `<Field name="target" label="Target" type="${type}" />`;
     const body = inList ? `<FieldList name="targets" label="Targets">${field}</FieldList>` : field;
     const result = compilePage("ui/index.tsx", page(form(before ? submit + body : body + submit)), { methods: { save: { access: "guildAdmin" }, post: { access: "member" } } });
@@ -259,6 +259,129 @@ test("round 1 kit 5 fixtures retain their exact bytes", async () => {
   for (const [name, hash] of Object.entries(hashes)) assert.equal(createHash("sha256").update(JSON.stringify(compiled(fixture(name)).tree)).digest("hex"), hash, name);
 });
 
+test("picture Fields use kit 5 in Forms, FieldLists, Button windows and Window rows", () => {
+  for (const name of ["picture-form", "picture-list", "picture-button", "picture-window"]) {
+    const result = compiled(fixture(name));
+    assert.equal(result.tree.kit, 5, name);
+    const fields = parts(result.tree.root).filter(node => node.t === "Field" && node.p?.type && "lit" in node.p.type && node.p.type.lit === "picture");
+    assert.ok(fields.length, name);
+    assert.ok(fields.some(field => field.p?.required && "lit" in field.p.required && field.p.required.lit === true), name);
+    assert.ok(result.methodFields.some(field => field.type === "picture"), name);
+  }
+  const field = '<Field name="banner" label="Banner" type="picture" />';
+  for (const body of [form(field), form(`<FieldList name="pictures" label="Pictures">${field}</FieldList>`), `<Button action={bot.method("save")} label="Save" confirm="Save this banner?">${field}</Button>`]) {
+    for (const access of ["guildAdmin", "owner"] as const) assert.equal(compiled(page(body), { methods: { save: { access } } }).tree.kit, 5);
+  }
+  const fields = parts(compiled(fixture("picture-form")).tree.root).filter(node => node.t === "Field");
+  assert.deepEqual(fields[0]!.p!.default, { data: 0, path: ["banner"] });
+  assert.deepEqual(fields[0]!.p!.hint, { lit: "Choose a banner." });
+  assert.deepEqual(fields[1]!.p!.default, { config: "banner" });
+  assert.deepEqual(fields[1]!.p!.hint, { config: "help" });
+  const windowFields = parts(compiled(fixture("picture-window")).tree.root).filter(node => node.t === "Field");
+  for (const field of windowFields) {
+    assert.deepEqual(field.p!.default, { row: ["banner"] });
+    assert.deepEqual(field.p!.hint, { row: ["help"] });
+  }
+});
+
+test("picture defaults keep string values and refuse other literal shapes, including row cells", () => {
+  const field = (props: string) => `<Field name="banner" label="Banner" type="picture" ${props} />`;
+  const list = (value: string) => `<FieldList name="pictures" label="Pictures" default={[{ banner: ${value} }]}>${field("")}</FieldList>`;
+  for (const value of ['"pic_0123456789abcdefghjkmnpqrst"', '""']) {
+    const node = parts(compiled(page(form(field(`default={${value}}`)))).tree.root).find(node => node.t === "Field")!;
+    assert.deepEqual(node.p!.default, { lit: JSON.parse(value) });
+    compiled(page(form(list(value))));
+  }
+  for (const value of ["null", "false", "42", "[]", '{ id: "pic_0123456789abcdefghjkmnpqrst" }']) {
+    for (const [body, part] of [[field(`default={${value}}`), "Field"], [list(value), "FieldList"]]) {
+      const result = compilePage("ui/index.tsx", page(form(body!)));
+      assert.ok(!result.ok);
+      assert.ok(result.problems.some(problem => problem.code === "picture_default" && problem.part === part), JSON.stringify(result));
+    }
+  }
+});
+
+test("picture declarations agree by method and field path across pages and Submit actions", () => {
+  const field = (type: string, name = "banner") => `<Field name="${name}" label="Banner" type="${type}" />`;
+  for (const inList of [false, true]) for (const reverse of [false, true]) {
+    const body = (type: string) => inList ? `<FieldList name="pictures" label="Pictures">${field(type)}</FieldList>` : field(type);
+    const first = page(form(body(reverse ? "text" : "picture") + submit));
+    const other = (type: string) => page(form(body(type)).replace('bot.method("save")', 'bot.method("post")'));
+    const result = compilePages({ "ui/index.tsx": first, "ui/other.tsx": other(reverse ? "picture" : "text") }, manifest);
+    const conflict = result.problems.find(problem => problem.code === "field_conflict");
+    assert.equal(conflict?.part, "Field");
+    assert.equal(conflict?.prop, "type");
+    assert.ok(conflict?.message.includes(inList ? "pictures[].banner" : "banner"));
+    assert.match(conflict!.message, /write <Field/);
+    assert.deepEqual(compilePages({ "ui/index.tsx": first, "ui/other.tsx": other(reverse ? "text" : "picture") }, manifest).problems, []);
+  }
+  const source = page(form(field("picture") + submit));
+  const other = (body: string) => compilePages({ "ui/index.tsx": source, "ui/other.tsx": page(body) }, manifest);
+  assert.deepEqual(other(form(field("text", "other"))).problems, [], "different field names are independent");
+  assert.ok(other('<Button action={bot.method("post")} label="Post" args={{ banner: "old" }} />').problems.some(problem => problem.code === "field_arg_clash"));
+  assert.deepEqual(other(`<Button action={bot.method("post")} label="Post" confirm="Post this banner?">${field("picture")}</Button>`).problems, []);
+  const paths = form(field("picture") + `<FieldList name="pictures" label="Pictures">${field("text")}</FieldList>`);
+  assert.deepEqual(compilePages({ "ui/index.tsx": page(paths) }, manifest).problems, [], "top-level and row-cell names are independent");
+});
+
+test("the server records picture declarations for each method and preserves submitted string values", async () => {
+  const { pagePickerFields, pageFieldValues, pageNormalizedArgs, pageVisibleArgs, pageBoundedArgs, pagePickerProblem, serverPicker } = await import("../src/api/page-fields.ts");
+  const id = "pic_0123456789abcdefghjkmnpqrst";
+  for (const method of ["save", "post"]) {
+    const trees = [compiled(fixture("picture-form")).tree];
+    const fields = pagePickerFields(trees, method);
+    assert.deepEqual(fields.filter(field => field.type === "picture").map(field => field.name), ["banner", "fallback", "extra"]);
+    const args = { banner: id, fallback: "", enabled: false, extra: id };
+    const visible = pageVisibleArgs(trees, method, args);
+    assert.deepEqual(visible, { banner: id, fallback: "", enabled: false });
+    assert.equal(args.extra, id, "visibility does not change the caller's object");
+    assert.deepEqual(pageNormalizedArgs(fields, visible), visible);
+    assert.equal(pageBoundedArgs(fields, visible), null);
+    const values = pageFieldValues(fields, visible).filter(({ field }) => field.type === "picture");
+    assert.deepEqual(values.map(({ field, value }) => [field.name, value]), [["banner", id], ["fallback", ""]]);
+    assert.deepEqual(pageFieldValues(fields, {}), [], "an empty omitted picture supplies no value");
+    for (const { field, value } of values) {
+      assert.equal(field.multiple, false);
+      assert.equal(serverPicker(field), false, "picture ids are not Discord ids");
+      assert.equal(pagePickerProblem(field, value), null);
+    }
+  }
+  const trees = [compiled(fixture("picture-list")).tree];
+  for (const method of ["save", "post"]) {
+    const fields = pagePickerFields(trees, method);
+    const picture = fields.find(field => field.type === "picture")!;
+    assert.deepEqual([picture.name, picture.list, picture.key], ["pictures[].banner", "pictures", "banner"]);
+    const args = { pictures: [{ enabled: true, banner: id }, { enabled: false, banner: id }, { enabled: true, banner: "" }, {}] };
+    const visible = pageVisibleArgs(trees, method, args);
+    assert.deepEqual(visible, { pictures: [{ enabled: true, banner: id }, { enabled: false }, { enabled: true, banner: "" }, {}] });
+    assert.deepEqual(pageNormalizedArgs(fields, visible), visible);
+    assert.equal(pageBoundedArgs(fields, visible), null);
+    assert.deepEqual(pageFieldValues(fields, visible).filter(({ field }) => field.type === "picture").map(({ field, value }) => [field.name, field.list, field.key, value]), [
+      ["pictures.0.banner", "pictures", "banner", id], ["pictures.2.banner", "pictures", "banner", ""],
+    ]);
+  }
+  for (const name of ["picture-button", "picture-window"]) {
+    const tree = compiled(fixture(name)).tree;
+    for (const method of tree.methods) assert.ok(pagePickerFields([tree], method).some(field => field.type === "picture"), `${name}: ${method}`);
+  }
+});
+
+test("picture defaults and offers follow the existing tree pruning rules", async () => {
+  const { offeredFields, pagePickerFields } = await import("../src/api/page-fields.ts");
+  const tree = compiled(fixture("picture-form").replace('title="Pictures"', 'title="Pictures" access="guildAdmin"')).tree;
+  const pruned = prunePage(tree, "guildAdmin", { data: { welcome: "owner" }, methods: { save: "guildAdmin", post: "owner" } })!;
+  assert.ok(pruned);
+  assert.ok(!parts(pruned.root).some(node => node.t === "Field" && node.p?.name && "lit" in node.p.name && node.p.name.lit === "banner"));
+  assert.deepEqual(pagePickerFields([pruned], "post"), []);
+  const offered = offeredFields([tree], [pruned], "save");
+  assert.equal(offered.find(field => field.name === "banner")!.offered, false);
+  assert.equal(offered.find(field => field.name === "fallback")!.offered, undefined);
+  const incompatible = compiled(page(form('<Field name="banner" label="Banner" type="text" />'))).tree;
+  for (const trees of [[tree, incompatible], [incompatible, tree]]) {
+    assert.equal(pagePickerFields(trees, "save").find(field => field.name === "banner")!.conflict, true);
+  }
+});
+
 test("the changed SDK declarations keep the compiler's prop names and required props", async () => {
   const ts = (await import("typescript")).default;
   const parse = (path: string) => ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -268,6 +391,11 @@ test("the changed SDK declarations keep the compiler's prop names and required p
   const ui = sdk.statements.find(node => ts.isModuleDeclaration(node) && node.name.getText(sdk) === '"@camel/ui"')!;
   assert.ok(ts.isModuleDeclaration(ui) && ui.body && ts.isModuleBlock(ui.body));
   const declarations = ui.body.statements.filter(ts.isInterfaceDeclaration);
+  const fieldType = declarations.find(node => node.name.text === "FieldProps")!.members.find(node => ts.isPropertySignature(node) && node.name.getText(sdk) === "type")!;
+  assert.ok(ts.isPropertySignature(fieldType) && fieldType.type && ts.isUnionTypeNode(fieldType.type));
+  const fieldTypes = compiler.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations]).find(node => node.name.getText(compiler) === "FIELD_TYPES")!.initializer!;
+  assert.ok(ts.isAsExpression(fieldTypes) && ts.isArrayLiteralExpression(fieldTypes.expression));
+  assert.deepEqual(fieldType.type.types.map(node => node.getText(sdk)), fieldTypes.expression.elements.map(node => node.getText(compiler)));
   for (const component of rules.properties.filter(ts.isPropertyAssignment)) {
     const name = component.name.getText(compiler);
     if (!["Text", "Tag", "Message", "Modal", "Submit", "Stat", "List", "Table", "Field", "FieldList"].includes(name)) continue;

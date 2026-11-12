@@ -6,7 +6,7 @@ import { formActions, livePartFetches, isPageNode, type PageNode, type PageProp,
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
   name: string;
-  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "list" | "reorder";
+  type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "picture" | "list" | "reorder";
   multiple: boolean;
   controller?: boolean;
   max: number;
@@ -77,7 +77,7 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
   for (const id of controllers) checkedIds.add(id);
   for (const { node, name, list, key } of declarations) {
     const type = literal(node.p?.type);
-    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
+    if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "picture"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
   }
   for (const { node, name, list, key } of declarations) {
     const id = fieldId(name, list, key);

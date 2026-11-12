@@ -271,7 +271,7 @@ const TEXT_FORMATS: readonly PageFormat[] = [...FORMATS, "markdown", "role", "ch
 const TONES = ["default", "muted", "success", "warning", "danger"] as const;
 const SIZES = ["sm", "md", "lg"] as const;
 const ALIGNS = ["start", "end"] as const;
-const FIELD_TYPES = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"] as const;
+const FIELD_TYPES = ["text", "number", "boolean", "select", "channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time", "picture"] as const;
 const CHART_KINDS = ["line", "bar", "donut"] as const;
 const BUTTON_TONES = ["default", "danger"] as const;
 
@@ -454,6 +454,7 @@ const CHANNEL_TYPES: Check = value => Array.isArray(value) && value.length > 0 &
   : refusal("channel_types", `channelTypes is a list of ${list(CONFIG_CHANNEL_KINDS)}. Write channelTypes={["text", "announcement"]}.`);
 const PICKER_TYPES: readonly string[] = ["channel", "role", "member"];
 const KIT3_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "date", "datetime", "duration"];
+const ADMIN_FIELD_TYPES: readonly string[] = [...PICKER_TYPES, "picture"];
 
 const SECTION_TONE = "A Section's tone is \"danger\" or \"warning\". Write <Section tone=\"warning\"><Text>Check this.</Text></Section>.";
 const SUBMIT_LABEL = 'A Submit needs 1 to 40 characters of fixed words. Write <Submit action={bot.method("post")} label="Save and post" />.';
@@ -1245,8 +1246,8 @@ class Compiler {
     this.checkKit4Props(node, at, given, rows, controlled);
     if (name === "Text" && given.has("title")) this.checkTitle(parent, at, given, node, rows);
     if (name === "Field") this.checkField(node, at, given);
-    if (name === "Field" && method && this.context.methods?.[method]?.access === "member" && PICKER_TYPES.includes(String(this.literalProp(node, "type")))) {
-      this.fail(opening, "picker_access", `A picker lists the server's channels, roles or people, so it is only for admins, and bot.method("${method}") has access "member". Give the method { access: "guildAdmin" }. For members, ask with a select whose choices you write out, or a text Field, and check in the method that what came back belongs to call.guild.id before using it.`);
+    if (name === "Field" && method && this.context.methods?.[method]?.access === "member" && ADMIN_FIELD_TYPES.includes(String(this.literalProp(node, "type")))) {
+      this.fail(opening, "picker_access", `Channel, role, member and picture Fields are only for admins, and bot.method("${method}") has access "member". Give the method { access: "guildAdmin" }. For members, ask with a select whose choices you write out, or a text Field, and check in the method that what came back belongs to call.guild.id before using it.`);
     }
     if (given.has("unit") && UNIT_FORMATS.includes(this.literalProp(node, "format") ?? null)) {
       this.fail(at.get("unit")!, "unit_format", 'unit goes with a number. Leave format out, or write format="number" unit="coins".');
@@ -1591,6 +1592,7 @@ class Compiler {
       }
       if (type === "time" && !pageTime(cell)) this.fail(at.get("default")!, "time_default", `A time default uses HH:MM in 24-hour time. Write default={[{ ${name}: "18:30" }]}.`);
       if (type === "emoji" && !pageEmoji(cell)) this.fail(at.get("default")!, "emoji_default", `An emoji default is one emoji or a custom emoji. Write default={[{ ${name}: "🇺🇸" }]}.`);
+      if (type === "picture" && typeof cell !== "string") this.fail(at.get("default")!, "picture_default", 'A picture default is a picture id string, or empty. Write default={bot.data("panel").pictures} on the FieldList, or leave the picture cell out.');
     }
   }
 
@@ -1992,6 +1994,7 @@ class Compiler {
     if (typeof name === "string" && RESERVED.has(name)) this.fail(at.get("name")!, "field_reserved", `a Field can't be named "${name}". Give it another name, like "reason".`);
     const max = this.literalProp(node, "max");
     if (["color", "emoji", "time"].includes(type)) this.usesKit = Math.max(this.usesKit, 4);
+    if (type === "picture") this.usesKit = Math.max(this.usesKit, 5);
     if (given.has("multiple")) {
       if (type === "text") this.usesKit = Math.max(this.usesKit, 4);
       if (!["text", "select", ...PICKER_TYPES].includes(type)) this.fail(at.get("multiple")!, "field_multiple", 'multiple is for text, select, channel, role or member Fields. Write <Field name="roles" label="Roles" type="role" multiple />.');
@@ -2015,6 +2018,7 @@ class Compiler {
     }
     if (value !== undefined && type === "time" && !pageTime(value)) this.fail(at.get("default")!, "time_default", 'A time default uses HH:MM in 24-hour time. Write default="18:30".');
     if (value !== undefined && type === "emoji" && !pageEmoji(value)) this.fail(at.get("default")!, "emoji_default", 'An emoji default is one emoji or a custom emoji. Write default="🇺🇸" or default="<:party:123456789012345678>".');
+    if (value !== undefined && type === "picture" && typeof value !== "string") this.fail(at.get("default")!, "picture_default", 'A picture default is a picture id string, or empty. Write default={bot.data("welcome").banner}, or leave default out.');
     if (type === "duration") {
       for (const prop of ["min", "max", "default"]) {
         const value = this.literalProp(node, prop);
@@ -2073,8 +2077,8 @@ class Compiler {
       collectControllers(node);
       const visit = (field: PageNode, prefix: string): void => {
         if (field.t !== "Field" && field.t !== "FieldList") return;
-        if (PICKER_TYPES.includes(String(this.literalProp(field, "type"))) && this.context.methods?.[method]?.access === "member") {
-          this.fail(this.where.get(field)!, "picker_access", `A picker lists the server's channels, roles or people, so it is only for admins, and bot.method("${method}") has access "member". Give the method { access: "guildAdmin" }. For members, write <Field name="choice" label="Choice" type="text" /> and check it in the method.`);
+        if (ADMIN_FIELD_TYPES.includes(String(this.literalProp(field, "type"))) && this.context.methods?.[method]?.access === "member") {
+          this.fail(this.where.get(field)!, "picker_access", `Channel, role, member and picture Fields are only for admins, and bot.method("${method}") has access "member". Give the method { access: "guildAdmin" }. For members, write <Field name="choice" label="Choice" type="text" /> and check it in the method.`);
         }
         const name = prefix + String(this.literalProp(field, "name"));
         const type = field.t === "FieldList" ? "FieldList" : String(this.literalProp(field, "type"));
