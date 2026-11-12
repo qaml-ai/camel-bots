@@ -50,6 +50,8 @@ export async function mayTakeBack(core: ModCore, guild: string, actor: string, m
   return refused ? refuse("target", refused) : null;
 }
 
-/** Every action's first check, as a card's button makes it: null when the person is staff here, else the refusal. */
-export const notStaff = async (ctx: Ctx, core: ModCore, guild: string, user: string): Promise<Refused | null> =>
-  (await mayPress(ctx, core, guild, user)) ? null : refuse("staff", CARD.notStaff(slash(core, "setup")));
+/** Every action's first check, as a card's button makes it: null when the person is staff here (and not timed out), else the refusal. */
+export async function notStaff(ctx: Ctx, core: ModCore, guild: string, user: string): Promise<Refused | null> {
+  const may = await mayPress(ctx, core, guild, user);
+  return may === true ? null : refuse("staff", may === "timedOut" ? REPLY.youreTimedOut : CARD.notStaff(slash(core, "setup")));
+}

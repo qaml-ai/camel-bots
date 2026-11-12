@@ -245,7 +245,9 @@ export const REPLY = {
   noted: "Note added.",
   botStrikes: "Bots don't get strikes.",
   ownCase: "You can't answer your own case.",
-  serverOnly: "Moderation is per server. Use this in one.",
+  /** A moderator Discord timed out: Discord leaves them only reading until it ends, whatever their roles. */
+  youreTimedOut: "You're timed out in this server, so you can't do that until it ends.",
+  serverOnly:"Moderation is per server. Use this in one.",
 };
 
 // ── Raids ──

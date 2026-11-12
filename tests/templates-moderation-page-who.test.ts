@@ -10,8 +10,8 @@ import { Permissions } from "../src/discord/api.ts";
 import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith, rowValue, send, setRow, skip, snowflake,
-  type Person,
+  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith, rowValue, send, setRow, setStaff, skip, snowflake,
+  TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
 const options = { skip, timeout: 240_000 };
@@ -414,6 +414,37 @@ test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Memb
     assert.ok(rig.inServer.get(key)!.includes("ban"), "a timeout that ended takes nothing");
     ok(await rig.pageAs("owner", "method", name("act"), { member: troll.id, what: "ban" }));
     assert.deepEqual(cases(rig, troll.id).map(c => c.kind), ["remove", "ban"], "the owner bans");
+  } finally { rig.close(); }
+});
+
+// Security round three, ruling 40: a moderator who is staff by a staff role keeps that role while timed out, and the
+// cards asked only the role. The staff check reads the member it already reads for the role, and says why.
+test("a moderator who is staff by a staff role alone (no Discord permission), timed out: every card button says \"You're timed out in this server, so you can't do that until it ends.\" and nothing is done; when it ends he may press again", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), troll = newAccount(300, "Troll"), STAFF = "100000000000000055";
+    setStaff(rig, [STAFF]);
+    rig.roles.set(mo.id, new Set([STAFF]));
+    decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+    ok(await message(rig, "you're so dumb nobody wants you here", { user: troll }));
+    const removal = cases(rig, troll.id)[0]!;
+    decideWith(rig, {});
+    TIMED_OUT.set(mo.id, Date.now() + 86_400_000);
+    const words = "You're timed out in this server, so you can't do that until it ends.";
+    const before = stateOf(rig);
+    const at = { messageId: removal.card_id, channel: ALERTS, user: mo };
+    const presses = [
+      await rig.click(`moderation:right:${removal.case_id}`, at), await rig.click(`moderation:undo:${removal.case_id}`, at),
+      await rig.click(`moderation:hist:${troll.id}`, at), await rig.click(`moderation:note:${troll.id}`, { ...at, modal: "moderation-note", fields: { note: "watch" } }),
+      await rig.click(`moderation:ban:${troll.id}:${removal.case_id}`, { ...at, modal: "moderation-ban", fields: { reason: "spam" } }),
+    ];
+    for (const run of presses) assert.equal(replyText(run), words);
+    assert.deepEqual(presses.flatMap(run => run.calls.filter(call => ["edit", "send", "timeout", "ban", "unban", "dm"].includes(call.method))), [], "nothing done, nothing drawn");
+    assert.equal(stateOf(rig), before, "nothing kept");
+
+    TIMED_OUT.delete(mo.id);
+    ok(await rig.click(`moderation:right:${removal.case_id}`, at));
+    assert.equal(statusOf(rig, removal.case_id), "right", "his timeout over, his Right call goes through");
   } finally { rig.close(); }
 });
 
