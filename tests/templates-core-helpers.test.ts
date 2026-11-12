@@ -1,0 +1,291 @@
+// Core's helpers for module dashboards (lib/core version 6): core.checkSetting (/settings' own checks for one of a
+// module's settings, templates/lib/core/settings.ts) and core.problems (a module's problems in a server in plain words,
+// post.ts), on their own and through a test-only module's page in both storage modes. That a module's `needs` takes no
+// manifest flag is in tests/templates-pages.test.ts.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { V8Exec, v8ExecBinary } from "../src/runtime/index.ts";
+import { assembleTemplate, botTs } from "../src/templates/assemble.ts";
+import { checkSetting } from "../templates/lib/core/settings.ts";
+import { plainText } from "../templates/lib/core/post.ts";
+import type { AnyModule } from "../templates/lib/core/module.ts";
+import { checkBotClean, IDS, TemplateRig, type Run } from "./template-harness.ts";
+
+const skip = !existsSync(v8ExecBinary()) && !process.env.CI && "v8-exec is not built (npm run build:v8-exec)";
+const pool = new V8Exec({ prespawn: skip ? 0 : 1 });
+test.after(() => pool.close());
+const options = { skip, timeout: 120_000 };
+
+const A = "200000000000000001", B = "200000000000000002", C = "200000000000000003", D = "200000000000000004";
+
+const MODULE: AnyModule = {
+  id: "kinds", title: "Kinds",
+  settings: {
+    alerts: { kind: "channel", label: "Alerts channel" },
+    rooms: { kind: "channels", label: "Rooms", max: 3 },
+    helper: { kind: "role", label: "Helper role" },
+    helpers: { kind: "roles", label: "Helper roles" },
+    on: { kind: "toggle", label: "Switched on", default: true },
+    limit: { kind: "number", label: "Daily limit", default: 5, min: 1, max: 10, integer: true },
+    greeting: { kind: "text", label: "Greeting", default: "Hi!", max: 20 },
+    speed: { kind: "choice", label: "Speed", default: "slow", choices: { slow: "Slow and steady", fast: "Fast" } },
+    wait: { kind: "duration", label: "Wait", default: 600_000, min: 60_000, max: 86_400_000 },
+    zone: { kind: "timezone", label: "Time zone", default: "UTC" },
+  },
+};
+const check = (key: string, value: unknown) => checkSetting(MODULE, key, value);
+const no = (words: string) => ({ ok: false, words });
+const yes = (value: unknown) => ({ ok: true, value });
+
+test("checkSetting: each kind of setting, clean and refused, as /settings checks it; an unknown key is a no", () => {
+  // Pickers: ids, none, and a list up to the picker's most (repeats are one).
+  assert.deepEqual(check("alerts", A), yes(A));
+  assert.deepEqual(check("alerts", null), yes(null));
+  assert.deepEqual(check("alerts", ""), yes(null), "empty is the default, as the form has it");
+  for (const bad of ["general", `<#${A}>`, 5, [A]]) assert.deepEqual(check("alerts", bad), no("Alerts channel: a channel, or none."), String(bad));
+  assert.deepEqual(check("rooms", [A, B, A]), yes([A, B]));
+  assert.deepEqual(check("rooms", []), yes([]));
+  assert.deepEqual(check("rooms", [A, B, C, D]), no("Rooms: up to 3 channels."));
+  assert.deepEqual(check("rooms", ["general"]), no("Rooms: up to 3 channels."));
+  assert.deepEqual(check("rooms", A), no("Rooms: up to 3 channels."));
+  assert.deepEqual(check("helper", B), yes(B));
+  assert.deepEqual(check("helper", "Mods"), no("Helper role: a role, or none."));
+  assert.deepEqual(check("helpers", [A, B]), yes([A, B]));
+  assert.deepEqual(check("helpers", Array.from({ length: 26 }, (_, i) => `2000000000000001${String(i).padStart(2, "0")}`)), no("Helper roles: up to 25 roles."));
+  // A switch.
+  assert.deepEqual(check("on", false), yes(false));
+  assert.deepEqual(check("on", "yes"), no("Switched on: on or off."));
+  assert.deepEqual(check("on", ""), yes(true));
+  // Typed kinds: a value as it is, or a string as the form reads it.
+  assert.deepEqual(check("limit", 7), yes(7));
+  assert.deepEqual(check("limit", "7"), yes(7));
+  assert.deepEqual(check("limit", ""), yes(5));
+  assert.deepEqual(check("limit", 11), no("Daily limit: a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", 2.5), no("Daily limit: a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", "lots"), no("Daily limit: type a whole number from 1 to 10."));
+  assert.deepEqual(check("limit", true), no("Daily limit: a whole number from 1 to 10."));
+  assert.deepEqual(check("greeting", "  Hello there  "), yes("Hello there"));
+  assert.deepEqual(check("greeting", ""), yes("Hi!"));
+  assert.deepEqual(check("greeting", "x".repeat(21)), no("Greeting: 20 characters at most."));
+  assert.deepEqual(check("greeting", 5), no("Greeting: text, 20 characters at most."));
+  assert.deepEqual(check("speed", "fast"), yes("fast"));
+  assert.deepEqual(check("speed", "Fast"), no("Speed: one of slow, fast."));
+  assert.deepEqual(check("speed", ""), yes("slow"));
+  assert.deepEqual(check("wait", 120_000), yes(120_000));
+  assert.deepEqual(check("wait", "10m"), yes(600_000));
+  assert.deepEqual(check("wait", 1_000), no("Wait: a time like 30s, 5m, 2h or 1d (1m to 1d)."));
+  assert.deepEqual(check("wait", "soon"), no("Wait: type a time like 30s, 5m, 2h or 1d (1m to 1d)."));
+  assert.deepEqual(check("zone", "london"), yes("Europe/London"));
+  assert.deepEqual(check("zone", "America/New_York"), yes("America/New_York"));
+  assert.deepEqual(check("zone", "Atlantis"), no('Time zone: I don\'t know "Atlantis". Type a time zone like Europe/London or America/New_York, or a big city near you.'));
+  assert.deepEqual(check("zone", 5), no("Time zone: a time zone like Europe/London or America/New_York, or a big city near you."));
+  // A key the module doesn't have: a no, never a throw, whatever the key.
+  for (const key of ["nope", "toString", "__proto__", ""]) assert.deepEqual(check(key, 1), no("That setting is gone."), key);
+  assert.deepEqual(checkSetting({ id: "bare", title: "Bare" }, "alerts", A), no("That setting is gone."));
+  // Every refusal is one sentence ending with a period.
+  for (const [key, value] of [["alerts", 5], ["rooms", 5], ["limit", 0], ["greeting", 1], ["speed", 1], ["wait", 0], ["zone", 1], ["on", 1]] as const) {
+    const said = check(key, value);
+    assert.ok(!said.ok && /^[A-Z][^\n]*\.$/.test(said.words), `${key}: ${JSON.stringify(said)}`);
+  }
+});
+
+test("plainText: a problem's words with no Discord markup, a channel by its name or as \"the channel\"", () => {
+  const none = new Map<string, string>();
+  const named = new Map([[B, "levels"]]);
+  assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`, none), "The channel was deleted. Pick another channel.");
+  assert.equal(plainText(`<#${B}> was deleted. Pick another channel.`, named), "#levels was deleted. Pick another channel.");
+  assert.equal(plainText(`The bot can't see <#${B}>: its role needs View Channel there.`, named), "The bot can't see #levels: its role needs View Channel there.");
+  // The host's "channel <id>", with the name it gave, or the list's.
+  assert.equal(plainText(`Discord refused it in <#${A}>: this bot isn't added to channel ${C} (#spam): it can only use the channels it is added to`, named),
+    "Discord refused it in the channel: this bot isn't added to #spam: it can only use the channels it is added to");
+  assert.equal(plainText(`Channel ${B} is gone and channel ${D} too.`, named), "#levels is gone and the channel too.");
+  // Roles, people, commands, times, emoji, bare ids, bold, code, spoilers and escapes.
+  assert.equal(
+    plainText(`Couldn't give <@&400000000000000001> to <@300000000000000002> or <@!300000000000000003> by <t:1700000000:R>: see </probs setup:900000000000000001> in <#${B}>, **now** \`ok\` ||hush||. Discord said 123456789012345678.`, none),
+    "Couldn't give the role to someone or someone by 2023-11-14 22:13 UTC: see /probs setup in the channel, now ok hush. Discord said.",
+  );
+  assert.equal(plainText("<@&400000000000000001> was deleted. <@300000000000000002> left.", none), "The role was deleted. Someone left.");
+  assert.equal(plainText("The role of \\*Gold\\* <:camel:123456789012345678> was deleted at <t:9999999999999>.", none), "The role of *Gold* :camel: was deleted at a time.");
+  assert.equal(plainText("Bad\u202ename\nhere\u0000 now", none), "Bad name here now");
+  assert.equal(plainText("Pick an Alerts channel on this page.", none), "Pick an Alerts channel on this page.");
+});
+
+/**
+ * A test-only module with a page's handlers and no roles or moderation: it posts (a page method, and on Twitch, an
+ * event with no server, whose problems the shared store keeps under server storage), notes problems of its own, reads
+ * them with core.problems, and changes a setting through core.checkSetting.
+ */
+const PROBS = `import { defineModule } from "../core/index.ts";
+
+export default defineModule({
+  id: "probs", title: "Probs",
+  manifest: { twitch: { channels: ["somechan"] } },
+  settings: { limit: { kind: "number", label: "Daily limit", default: 5, min: 1, max: 10, integer: true } },
+  async twitch(event, ctx, core) {
+    await core.post({ guild: "${IDS.guildA}", channel: "${IDS.general}", purpose: "live" }, "Live now: " + event.streamer.login);
+  },
+  ui: {
+    data: {
+      problems: {
+        needs: ["manageServer"],
+        empty: { rows: [] },
+        async run(_args, who, _ctx, core) {
+          const rows = await core.problems(who.guild.id);
+          return { rows: rows.map(row => ({ purpose: row.purpose, kind: row.kind, text: row.text, at: row.at })) };
+        },
+      },
+    },
+    methods: {
+      post: {
+        needs: ["manageServer"],
+        input: { type: "object", properties: { purpose: { type: "string" } }, required: ["purpose"], additionalProperties: false },
+        async run(args, who, _ctx, core) {
+          const sent = await core.post({ guild: who.guild.id, channel: "${IDS.general}", purpose: String(args.purpose) }, "Hello.");
+          return { sent: sent.ok };
+        },
+      },
+      note: {
+        needs: ["manageServer"],
+        input: { type: "object", properties: { purpose: { type: "string" }, text: { type: "string" } }, required: ["purpose"], additionalProperties: false },
+        async run(args, who, _ctx, core) {
+          await core.problem(who.guild.id, String(args.purpose), typeof args.text === "string" ? args.text : null);
+          return { done: "Noted." };
+        },
+      },
+      limit: {
+        needs: ["manageServer"],
+        input: { type: "object", properties: { value: { type: "string" } }, required: ["value"], additionalProperties: false },
+        async run(args, who, _ctx, core) {
+          const checked = core.checkSetting("limit", args.value);
+          if (!checked.ok) return who.refuse(checked.words);
+          const limit: number = checked.value;
+          await core.setSetting(who.guild.id, "limit", limit);
+          return { limit: (await core.settings(who.guild.id)).limit };
+        },
+      },
+    },
+  },
+});
+`;
+/** Another module that notes a problem of its own: never among probs'. */
+const OTHER = `import { defineModule } from "../core/index.ts";
+
+export default defineModule({
+  id: "other", title: "Other",
+  ui: { methods: { note: { needs: ["manageServer"], async run(_args, who, _ctx, core) { await core.problem(who.guild.id, "role", "Other's own."); return {}; } } } },
+});
+`;
+
+async function probsBot(storage: "server" | "bot"): Promise<Record<string, string>> {
+  const { files, modules } = await assembleTemplate([]);
+  return { ...files, "bot.ts": botTs([...modules, "probs", "other"], true, storage), "lib/probs/index.ts": PROBS, "lib/other/index.ts": OTHER };
+}
+
+function ok<T = any>(run: Run): T {
+  assert.equal(run.outcome.ok, true, run.outcome.error);
+  return run.outcome.result as T;
+}
+const discord = (run: Run) => run.calls.map(call => call.method);
+type Row = { purpose: string; kind: string; text: string; at: number };
+/** probs' problems as the owner reads them on its page, checked for markup and order. */
+async function problems(rig: TemplateRig): Promise<{ rows: Row[]; run: Run }> {
+  const run = await rig.pageAs("owner", "data", "probs_problems");
+  const { rows } = ok<{ rows: Row[] }>(run);
+  for (const row of rows) {
+    assert.doesNotMatch(row.text, /<[@#:/t]|\d{15}/, row.text);
+    assert.ok(Number.isInteger(row.at) && row.at > 0, JSON.stringify(row));
+  }
+  assert.deepEqual(rows.map(row => row.at), [...rows.map(row => row.at)].sort((a, b) => b - a), "newest first");
+  assert.equal(new Set(rows.map(row => row.purpose)).size, rows.length, "one per purpose");
+  return { rows, run };
+}
+const byPurpose = (rows: Row[]) => Object.fromEntries(rows.map(row => [row.purpose, [row.kind, row.text]]));
+
+/** What the host says when the bot isn't added to #general (src/discord/manage.ts, notAddedMessage). */
+const NOT_ADDED = `this bot isn't added to channel ${IDS.general} (#general): it can only use the channels it is added to (and the ones it made, and the event's own). Add it to that channel, or post in one of its own`;
+const NOT_ADDED_PLAIN = "The bot isn't added to the channel. Add it there, or pick another channel.";
+const MARKUP = `Couldn't give <@&${IDS.roleA}> to <@${IDS.bo}> by <t:1700000000:R>. Fix it in <#${IDS.levels}>.`;
+const MARKUP_PLAIN = "Couldn't give the role to someone by 2023-11-14 22:13 UTC. Fix it in the channel.";
+
+for (const storage of ["server", "bot"] as const) {
+  test(`core.problems in ${storage} storage: post()'s refusals and core.problem's, the module's own only, one per purpose, plain words, cleared ones gone`, options, async () => {
+    const rig = await TemplateRig.start(await probsBot(storage), pool);
+    try {
+      assert.equal(rig.version.manifest.storage, storage === "server" ? "server" : undefined);
+      // Before the module's tables are there: the page's empty answer.
+      assert.deepEqual(ok((await rig.pageAs("owner", "data", "probs_problems"))), { rows: [] });
+
+      // A post a method makes, a post a Twitch event makes (no server: the shared store under server storage), a
+      // problem the module notes, and another module's.
+      rig.refuse.set(IDS.general, NOT_ADDED);
+      assert.deepEqual(ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "alerts" })), { sent: false });
+      ok(await rig.twitch("online", "somechan"));
+      ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "role", text: MARKUP }));
+      ok(await rig.pageAs("owner", "method", "other_note"));
+      const stored = (guild: string | null) => rig.queryIn<{ purpose: string }>(guild, "select purpose from core_problems where guild = ? and module = 'probs' order by purpose", IDS.guildA).map(row => row.purpose);
+      if (storage === "server") {
+        assert.deepEqual(stored(IDS.guildA), ["alerts", "role"]);
+        assert.deepEqual(stored(null), ["live"], "the Twitch event's problem is in the shared store");
+      } else {
+        assert.deepEqual(stored(IDS.guildA), ["alerts", "live", "role"]);
+      }
+      let read = await problems(rig);
+      assert.deepEqual(byPurpose(read.rows), { alerts: ["not_added", NOT_ADDED_PLAIN], live: ["not_added", NOT_ADDED_PLAIN], role: ["other", MARKUP_PLAIN] });
+      // The texts name channels: the server's channel list is read once (the rig's lists none, so "the channel").
+      assert.deepEqual(discord(read.run), ["listChannels"]);
+
+      // The same purpose in the server's store too (a page's post): still one row, the newer.
+      ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "live" }));
+      if (storage === "server") assert.deepEqual([stored(IDS.guildA), stored(null)], [["alerts", "live", "role"], ["live"]]);
+      read = await problems(rig);
+      assert.deepEqual(read.rows.map(row => row.purpose).sort(), ["alerts", "live", "role"]);
+
+      // A read of the channel list that fails says "the channel", and the read still answers.
+      rig.refusals.set("listChannels", "This server hasn't allowed Probs to make channels and threads. Its link is off, so nobody can allow it there for now.");
+      read = await problems(rig);
+      assert.deepEqual(byPurpose(read.rows).role, ["other", MARKUP_PLAIN]);
+      assert.deepEqual(discord(read.run), ["listChannels"]);
+      rig.refusals.delete("listChannels");
+
+      // Cleared: core.problem's null, and a post that goes through (in both stores).
+      ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "role" }));
+      rig.refuse.delete(IDS.general);
+      assert.deepEqual(ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "alerts" })), { sent: true });
+      assert.deepEqual(ok(await rig.pageAs("owner", "method", "probs_post", { purpose: "live" })), { sent: true });
+      assert.deepEqual([stored(IDS.guildA), stored(null)], [[], []]);
+      read = await problems(rig);
+      assert.deepEqual(read.rows, []);
+      assert.deepEqual(discord(read.run), [], "nothing to name: no Discord call");
+
+      // A problem that names no channel costs no Discord call either.
+      ok(await rig.pageAs("owner", "method", "probs_note", { purpose: "plain", text: "Pick an **Alerts** channel on this page." }));
+      read = await problems(rig);
+      assert.deepEqual(byPurpose(read.rows), { plain: ["other", "Pick an Alerts channel on this page."] });
+      assert.deepEqual(discord(read.run), []);
+      // Another module's problem was never among them, and is still there.
+      assert.equal(rig.queryIn<{ n: number }>(IDS.guildA, "select count(*) as n from core_problems where module = 'other'")[0]!.n, 1);
+
+      // The second server sees none of the first's.
+      const elsewhere = await rig.pageAs("otherServer", "data", "probs_problems");
+      assert.deepEqual(ok(elsewhere), { rows: [] });
+    } finally { rig.close(); }
+  });
+}
+
+test("core.checkSetting on a page: the module's method takes a typed value as /settings would, saves it, and refuses with the words", options, async () => {
+  const files = await probsBot("server");
+  const checked = await checkBotClean(files, { pool });
+  assert.deepEqual(checked.problems, [], "the module typechecks: checkSetting's value is the setting's own type, ready for setSetting");
+  const rig = await TemplateRig.start(files, pool);
+  try {
+    assert.deepEqual(ok(await rig.pageAs("manager", "method", "probs_limit", { value: "7" })), { limit: 7 });
+    for (const [value, words] of [["11", "Daily limit: type a whole number from 1 to 10."], ["many", "Daily limit: type a whole number from 1 to 10."]] as const) {
+      const run = await rig.pageAs("manager", "method", "probs_limit", { value });
+      assert.equal(run.outcome.ok, false);
+      assert.equal(run.outcome.reason, "refused", run.outcome.error);
+      assert.equal(run.outcome.error, words);
+    }
+    assert.deepEqual(ok(await rig.pageAs("manager", "method", "probs_limit", { value: "" })), { limit: 5 }, "empty is the default");
+  } finally { rig.close(); }
+});

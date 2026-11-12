@@ -3,8 +3,8 @@
 import type { Scope } from "./scope.ts";
 import { callsLeft, timeLeft, requireGuild } from "./scope.ts";
 import type { AnyModule, Core } from "./module.ts";
-import { readSettings, writeSetting } from "./settings.ts";
-import { clearProblem, post, saveProblem } from "./post.ts";
+import { checkSetting, readSettings, writeSetting } from "./settings.ts";
+import { clearProblem, plainProblems, post, saveProblem } from "./post.ts";
 import { cancelTimer, setTimer } from "./timers.ts";
 import { addJobs, pendingJobs } from "./queue.ts";
 import { botMayActOn, cooldown, isStaff, mayActOn, member, serverZone, staffRoles } from "./people.ts";
@@ -25,11 +25,13 @@ export function coreFor(s: Scope, module: AnyModule): Core<any> {
     storage: s.serverStorage ? "server" : "bot",
     settings: g => readSettings(s, module, guild(g)),
     setSetting: (g, key, value) => writeSetting(s, module, guild(g), key, value),
+    checkSetting: (key, value) => checkSetting(module, key, value) as never,
     timezone: g => serverZone(s, guild(g)),
     staffRoles: g => staffRoles(s, guild(g)),
     setGeneral: (g, key, value) => setGeneral(s, module, guild(g), key, value),
     post: (to, message) => (guild(to.guild), post(s, id, to, message)),
     problem: (g, purpose, text) => (guild(g), text === null ? clearProblem(s, g, id, purpose) : saveProblem(s, g, id, purpose, { failures: 1, kind: "other", detail: text })),
+    problems: g => plainProblems(s, guild(g), id),
     timers: {
       set: timer => setTimer(s, id, { ...timer, guild: workGuild(timer.guild) }),
       cancel: timer => cancelTimer(s, id, { ...timer, guild: workGuild(timer.guild) }),

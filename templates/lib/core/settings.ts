@@ -3,7 +3,7 @@
 // out so a value that no longer fits (a setting's kind changed) falls back to its default.
 import type { Json } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import type { AnyModule, Setting, SettingValues, Settings } from "./module.ts";
+import type { AnyModule, Setting, SettingCheck, SettingValues, Settings } from "./module.ts";
 import { channelMention, fitText, formatDuration, formatNumber, parseDuration, roleMention } from "./text.ts";
 import { canonicalZone } from "./time.ts";
 
@@ -69,6 +69,39 @@ export async function writeSetting(scope: Scope, module: AnyModule, guild: strin
   const mine = { ...(all[module.id] ?? {}), [key]: clean };
   await writeRow(scope, guild, module.id, mine);
   all[module.id] = mine;
+}
+
+/** The kinds /settings' form takes typed (the rest are pickers and switches). */
+const TYPED: ReadonlyArray<Setting["kind"]> = ["number", "duration", "text", "timezone"];
+
+/**
+ * One of a module's own settings checked as /settings checks it (core.checkSetting, for a page's settings method):
+ * the clean value, ready for setSetting, or one sentence for the person saying what it takes. A string for a number,
+ * a time, a text or a time zone is read as the form reads what people type (empty is the default, "10m" is ten
+ * minutes); a list is up to the picker's most. An unknown key is a no, as /settings says it.
+ */
+export function checkSetting(module: AnyModule, key: string, value: unknown): SettingCheck {
+  const settings = (module.settings ?? {}) as Settings;
+  const setting = Object.hasOwn(settings, key) ? settings[key] : undefined;
+  if (!setting) return { ok: false, words: "That setting is gone." };
+  if (typeof value === "string" && (TYPED.includes(setting.kind) || !value.trim())) {
+    const typed = parseTyped(setting, value);
+    return "error" in typed ? { ok: false, words: typed.error } : { ok: true, value: typed.value };
+  }
+  const many = setting.kind === "channels" || setting.kind === "roles";
+  const clean = many && Array.isArray(value) && new Set(value).size > Math.min(setting.max ?? 25, 25) ? undefined : cleanValue(setting, value);
+  return clean === undefined ? { ok: false, words: `${setting.label}: ${allowed(setting)}.` } : { ok: true, value: clean };
+}
+
+/** What a setting takes, as the end of a sentence for the person: "a channel, or none". */
+function allowed(setting: Setting): string {
+  switch (setting.kind) {
+    case "channel": return "a channel, or none";
+    case "role": return "a role, or none";
+    case "channels": return `up to ${Math.min(setting.max ?? 25, 25)} channels`;
+    case "roles": return `up to ${Math.min(setting.max ?? 25, 25)} roles`;
+    default: return describeKind(setting);
+  }
 }
 
 export function defaultValue(setting: Setting): Json {

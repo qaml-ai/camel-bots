@@ -24,7 +24,7 @@ import {
   HIDE_BITS, HostError, LOCK_BITS, MANAGE_LIMITS, MEMBER_ALLOW, NEW_CHANNEL_TYPES, SELF_ALLOW, VOICE_TYPES, auditEntry, channelInfo, channelName, checkAuditLog, checkBan, checkMemberList, invite, keptName, serverInfo,
   type RawAuditEntry, type RawGuild, type RawInvite, checkChannelEdit, checkChannelOptions, checkClone, checkFetch, checkMessageIds, checkModeration,
   checkNickname, checkPermissions, checkRoleEdit, checkRoleOptions, checkTarget, checkThreadEdit, checkThreadOptions, checkTimeout, fetchedMessage, guildMember, guildRole,
-  notAddedMessage, requireCapability, snowflake, type Capability, channelListing, memberPermissions, checkPinList,
+  notAddedMessage, pageCaller, requireCapability, snowflake, type Capability, channelListing, memberPermissions, checkPinList,
 } from "./manage.ts";
 import { checkEmojiOptions, checkStickerOptions, emojiId, serverEmoji, serverSticker, type RawEmoji, type RawSticker } from "./expressions.ts";
 import { EVENT_LIMITS, EntityType, STATUS_CODES, checkScheduledEvent, scheduledEvent, type CheckedEvent, type RawScheduledEvent } from "./scheduled-events.ts";
@@ -2385,9 +2385,17 @@ export class DiscordBotHost implements DiscordHost {
     }
   }
 
+  /**
+   * A page call may read its own caller's permissions in its own server with no flag, and in a server reached by a
+   * public link that allowed neither roles nor moderation: the read takes no Discord permission and acts on nobody,
+   * the person is the one using the page, and camel already tells the bot whether they manage the server (`rights`).
+   * Anyone else, another server, and every other event keep both checks.
+   */
   async memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null> {
-    requireCapability(this.#capabilities, ["roles", "moderation"], "memberPermissions");
-    await this.requirePublicCapability(["roles", "moderation"], guild);
+    if (!pageCaller(this.#event, guild, user)) {
+      requireCapability(this.#capabilities, ["roles", "moderation"], "memberPermissions");
+      await this.requirePublicCapability(["roles", "moderation"], guild);
+    }
     const where = await this.#guild(guild);
     const member = snowflake(user, "user");
     const target = channel === null || channel === undefined ? null : snowflake(channel, "channel");

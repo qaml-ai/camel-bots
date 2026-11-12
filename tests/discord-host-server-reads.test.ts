@@ -10,6 +10,7 @@ import { DiscordBotHost, HostError, SendLimiter, type DiscordHostOptions } from 
 import { leaveGuild } from "../src/discord/admin.ts";
 import { BOT_PERMISSIONS, botPermissions, permissionNames } from "../src/discord/install.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
+import { pageEvent } from "../src/app/page-calls.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
 
 const APP = "500000000000000001";
@@ -214,6 +215,35 @@ test("memberPermissions: a timed-out member keeps only View Channel and Read Mes
     for (const id of [DEE, EVE]) delete MEMBERS[id];
     for (const id of [DEE, EVE, BO, CY]) delete TIMEOUTS[id];
   }
+});
+
+test("memberPermissions in a page call: its own caller in its own server with no flag, and past a public link's consent; anyone else, another server or another event as before", async () => {
+  const page = (user: string, guild = GUILD) => pageEvent(
+    { bot: "guard1", op: "method", name: "probe_go", args: {}, callId: "host-page-call-1" },
+    { user: { id: user, name: "Ana" }, rights: "member", guild: { id: guild, name: "Cafe" }, surface: "web", preview: false },
+  );
+  // The caller: Discord's answer as with the flag, from the same reads.
+  fake.requests.length = 0;
+  assert.deepEqual(await host({}, page(ANA)).memberPermissions(GUILD, ANA, null), ["view", "send", "history", "kick", "ban", "timeout"]);
+  assert.deepEqual(fake.requests.map(r => r.path).sort(), [`/guilds/${GUILD}`, `/guilds/${GUILD}/members/${ANA}`, `/guilds/${GUILD}/roles`]);
+  assert.deepEqual(await host({}, page(ANA)).memberPermissions(GUILD, ANA, SECRET), ["view", "send", "history", "kick", "ban", "timeout"], "in one of the server's channels");
+  assert.deepEqual(await host({}, page(BO)).memberPermissions(GUILD, BO, null), [...COMMAND_PERMISSIONS], "the server's owner");
+  assert.equal(await host({}, page("300000000000000404")).memberPermissions(GUILD, "300000000000000404", null), null, "not in the server");
+  // Anyone the bot's code names but the caller, the caller in another server, and any event but a page call: the flag, as before.
+  const flag = refused(/memberPermissions needs `roles: true` or `moderation: true`/);
+  fake.requests.length = 0;
+  await assert.rejects(host({}, page(ANA)).memberPermissions(GUILD, BO, null), flag);
+  await assert.rejects(host({}, page(ANA)).memberPermissions(OTHER_GUILD, ANA, null), flag);
+  await assert.rejects(host({}, page(ANA, OTHER_GUILD)).memberPermissions(GUILD, ANA, null), flag, "a page call for another server");
+  await assert.rejects(host({}).memberPermissions(GUILD, ANA, null), flag, "a message from the same person");
+  assert.equal(fake.requests.length, 0, "refused before Discord is asked");
+
+  // A server reached by a public link that allowed neither roles nor moderation: the caller's own read passes; anyone
+  // else's is refused with the consent's words, as before, even with the flag.
+  const consent = { name: "guard", url: null, servers: new Map([[GUILD, 0n]]), capabilities: new Map([[GUILD, new Set<string>()]]) };
+  assert.deepEqual(await host({}, page(ANA), { publicConsent: consent }).memberPermissions(GUILD, ANA, null), ["view", "send", "history", "kick", "ban", "timeout"]);
+  await assert.rejects(host({ moderation: true }, page(ANA), { publicConsent: consent }).memberPermissions(GUILD, BO, null), refused(/This server hasn't allowed guard to ban, kick and time out members/));
+  await assert.rejects(host({ moderation: true }, messageEvent(), { publicConsent: consent }).memberPermissions(GUILD, ANA, null), refused(/This server hasn't allowed guard/));
 });
 
 test("leaveServer: one of the bot's servers, through the node's leave (its app leaves, or the bot alone is removed); left false where it isn't", async () => {

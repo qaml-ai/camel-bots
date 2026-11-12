@@ -38,6 +38,12 @@ export type SettingValue<T extends Setting> =
 
 export type SettingValues<S extends Settings> = { -readonly [K in keyof S]: SettingValue<S[K]> };
 
+/** A value checked as /settings checks it (core.checkSetting): clean, ready for setSetting, or why not in `words`. */
+export type SettingCheck<T = Json> = { ok: true; value: T } | { ok: false; words: string };
+
+/** One of a module's problems in a server (core.problems), in plain words for a web page. */
+export interface ModuleProblem { purpose: string; kind: string; text: string; at: number }
+
 /** The General page's settings (core's), as settingsChanged names them to every module. */
 export type GeneralKey = "core.timezone" | "core.staffRoles";
 
@@ -82,6 +88,13 @@ export interface Core<S extends Settings = Settings> {
   settings(guild: string): Promise<SettingValues<S>>;
   /** Change one setting (as /settings would): throws, saying why, when the value doesn't fit it. */
   setSetting<K extends Extract<keyof S, string>>(guild: string, key: K, value: SettingValue<S[K]>): Promise<void>;
+  /**
+   * One of the module's own settings checked as /settings checks it, for a page's settings method: `{ ok: true, value }`
+   * (clean, ready for setSetting) or `{ ok: false, words }` (one sentence for the person: what it takes). An unknown
+   * key is a no, never a throw. A string for a number, a time, a text or a time zone is read as /settings' form reads
+   * what people type (empty is the default, "10m" is ten minutes). It asks Discord nothing.
+   */
+  checkSetting<K extends string>(key: K, value: unknown): SettingCheck<K extends keyof S ? SettingValue<S[K]> : Json>;
   /** The server's time zone (General page; "UTC" until staff pick one). Set `timezone: true` on the module. */
   timezone(guild: string): Promise<string>;
   /** The server's staff roles (General page). */
@@ -100,6 +113,13 @@ export interface Core<S extends Settings = Settings> {
   post(to: PostTarget, message: Message): Promise<PostResult>;
   /** Show a problem on the module's /settings page (null clears it): a role it can't give, say. */
   problem(guild: string, purpose: string, text: string | null): Promise<void>;
+  /**
+   * The module's own problems in a server, as /settings shows them (post()'s refusals and core.problem's), newest
+   * first, one per purpose. `text` is plain words for a page, with no Discord markup: a channel by its name (one
+   * listChannels read, only when a problem names a channel), or "the channel". `kind` is post()'s (`not_added`,
+   * `no_permission`, `no_access`, `gone`, `invalid`, `other`); core.problem's is `other`. Reads only.
+   */
+  problems(guild: string): Promise<ModuleProblem[]>;
   timers: {
     /** Run the module's `timer` handler at `when`: as many as it likes, across servers. */
     set(timer: TimerInput): Promise<void>;

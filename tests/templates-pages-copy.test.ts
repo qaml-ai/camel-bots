@@ -13,7 +13,7 @@ import { TEMPLATE } from "../src/api/bots.ts";
 import type { Db } from "../src/db.ts";
 import { jsonValueProblem, type JsonSchema } from "../src/shared/bot-ui.ts";
 import {
-  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, readCatalog, resolveModules,
+  addModules, assembleTemplate, botPath, botTs, coreVersion, importLine, isPagePath, isTemplatePath, PAGE_SOURCE, PAGES_CORE, pagesProblem, readCatalog, resolveModules,
   sizeProblems, templateFiles, templateModule, TEMPLATES, templatesCoreVersion, templateSource, UI_EXPORT, type CatalogEntry,
 } from "../src/templates/assemble.ts";
 import { readChangelog } from "../src/templates/changelog.ts";
@@ -249,10 +249,10 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const old = onRelease19((await assembleTemplate(["plain"], from)).files);
   assert.deepEqual(Object.keys(old).filter(path => path.startsWith("lib/core/")).sort(), recorded.map(([path]) => path));
   assert.equal(coreVersion(old["lib/core/version.ts"]), 3);
-  assert.equal(templatesCoreVersion(from.dir), 5, "the current core keeps module pages and isolated storage");
+  assert.equal(templatesCoreVersion(from.dir), 6, "the current core: module pages, isolated storage, and what pages call on core");
 
   // planTemplate is all use_template runs before it writes (src/api/builder.ts, useTemplate): a throw here writes nothing.
-  const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, from before pages (they need version 4). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  const behind = (modules: string, version = 3) => `This bot's ready-made parts are behind, so nothing is written. ${modules}, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
   const BEHIND = behind("pagedemo comes with a dashboard page");
   assert.deepEqual((await addModules(old, ["pagedemo"], from)).problems, [BEHIND]);
   await assert.rejects(planTemplate(old, ["pagedemo"], options), { message: BEHIND });
@@ -287,6 +287,25 @@ test("a bot from before pages is not given a module with a page: use_template sa
   const current = (await assembleTemplate(["plain"], from)).files;
   assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, []);
   assert.equal((await planTemplate(current, ["pagedemo"], options)).writes["ui/pagedemo.tsx"], PAGEDEMO_PAGE);
+});
+
+test("pagesProblem with PAGES_CORE 6: a bot whose lib/core is 4 or 5 (pages, but before checkSetting and problems) updates first, as one from before pages does", async t => {
+  const from = fixture(t);
+  assert.equal(PAGES_CORE, 6);
+  assert.equal(templatesCoreVersion(), PAGES_CORE, "today's core holds today's pages");
+  const behind = (version: number) => `This bot's ready-made parts are behind, so nothing is written. pagedemo comes with a dashboard page, and the bot's lib/core is version ${version}, older than pages need (version 6). Update the ready-made parts first: template_updates shows what would change, then update_templates with the owner's yes. Then call use_template again.`;
+  for (const version of [1, 3, 4, 5]) assert.equal(pagesProblem(version, ["pagedemo"]), behind(version), `version ${version}`);
+  for (const version of [6, 7, null]) assert.equal(pagesProblem(version, ["pagedemo"]), null, `version ${version}`);
+  assert.equal(pagesProblem(4, []), null, "a module without a page goes on any core");
+  assert.match(pagesProblem(5, ["pagedemo", "other"])!, /pagedemo, other each come with a dashboard page/);
+  // A bot on core 5 (release 21's version), as use_template meets it: nothing written, the same words.
+  const current = (await assembleTemplate(["plain"], from)).files;
+  const five = { ...current, "lib/core/version.ts": "export const CORE_VERSION = 5;" };
+  assert.deepEqual((await addModules(five, ["pagedemo"], from)).problems, [behind(5)]);
+  const options = { starter: TEMPLATE, dir: from.dir, catalog: from.catalog.map(({ offered: _, ...entry }): CatalogEntry => entry) };
+  await assert.rejects(planTemplate(five, ["pagedemo"], options), { message: behind(5) });
+  assert.deepEqual((await planTemplate(five, ["plain"], options)).already, ["plain"], "a module it has, or one without a page, as before");
+  assert.deepEqual((await addModules(current, ["pagedemo"], from)).problems, [], "core 6 takes it");
 });
 
 test("released.json, the changelog and updates name a page as a bot has it, and an edited page blocks nothing", async t => {

@@ -2,7 +2,7 @@
 
 This bot is modules (`lib/<module>/`) put together by `compose([...])` in `bot.ts`. Core gives them one manifest, one
 handler per kind of event, `/settings` and `/help`, and the helpers below. It is the bot's own code: change it when
-needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 4).
+needed, but every module relies on it, so keep its functions' shapes. Its version is `CORE_VERSION` (`version.ts`, 6).
 
 ## A module
 
@@ -123,8 +123,11 @@ ui: {
   Any other read is asked from Discord. So a page whose reads need `["manageServer"]` opens without asking Discord,
   and each press asks once.
   `await who.can("ban")` asks about more inside `run` (Discord is asked once per call, and nothing is kept for the
-  next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't. A handler with any `needs` takes `roles: true` or `moderation: true` in the module's own manifest. In the
-  builder's preview there is no Discord to ask: the owner and a manager pass, a member passes only `needs: []`.
+  next). In a read, `who.can("manageServer")` for someone camel calls a manager asks nothing, as the gate doesn't.
+  `needs` takes no manifest flag: camel lets a page call read its own caller's permissions in its own server, so a
+  page-only module never asks for Manage Roles. Reading anyone else's (`core.mayActOn`, `memberPermissions` of a
+  member) still takes `roles: true` or `moderation: true`. In the builder's preview there is no Discord to ask: the
+  owner and a manager pass, a member passes only `needs: []`.
 - **Data only reads.** It runs no migration and can't write, send or change settings. While the module's tables aren't
   there (a bot that has had no event since the module was added), the page gets `empty` and `run` isn't called: give
   `empty` the shape `output` declares, with nothing in it. A page never says nothing when there is something: once
@@ -143,6 +146,11 @@ channel and role ones may say what `empty` means.
 
 - `await core.settings(guild)` gives every value, typed, with defaults (one query per event for all modules).
 - `await core.setSetting(guild, key, value)` changes one (a module's own command, say).
+- `core.checkSetting(key, value)` checks one of the module's own as /settings does, for a page's settings method:
+  `{ ok: true, value }` (clean, ready for `setSetting`) or `{ ok: false, words }` (one sentence for the person, saying
+  what it takes). An unknown key is a no, never a throw. A string for a number, a time, a text or a time zone is read
+  as the form reads what people type (empty is the default, "10m" is ten minutes). Then call `setSetting` for each
+  key and the module's own `settingsChanged(guild, keys, ctx, core)`, as /settings does.
 - `/settings` (Manage Server, private) shows a page per module: pickers start on the current values, toggles flip,
   numbers, times and text open a form. Problems (below) show at the top of their module's page with a Recheck button.
   Every click, select and form submit checks `event.permissions` for Manage Server or Administrator; missing
@@ -168,6 +176,11 @@ to the same channel (not added there, no permission, deleted) it stops trying th
 shows why in /settings. `problem: "busy"` is Discord or camel saying wait (a rate limit, or a backlog, where a
 background event's Discord calls fail fast): nothing is counted, and the module may try again later (a timer).
 `await core.problem(guild, purpose, text)` shows a problem of the module's own (`null` clears).
+`await core.problems(guild)` reads the module's own in that server for a page, as `{ purpose, kind, text, at }` rows,
+newest first, one per purpose, from the server's database and the shared one: never read core's tables by SQL. `text`
+is plain words, with no Discord markup: a channel by its name (one `listChannels` read, only when a problem names a
+channel) or "the channel". `kind` is post()'s (`not_added`, `no_permission`, `no_access`, `gone`, `invalid`, `other`);
+core.problem's is `other`.
 
 **Recheck** on a problem clears post()'s stop for that purpose, then runs the module's `recheck(guild, purpose, ctx,
 core)`: resume what it paused (a post schedule). The text it returns is shown.

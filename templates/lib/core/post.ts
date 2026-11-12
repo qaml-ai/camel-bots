@@ -5,7 +5,7 @@
 // (core.problem) show there too.
 import type { Embed, LayoutComponent, LayoutMessage, Message } from "camel-bots";
 import type { Scope } from "./scope.ts";
-import type { PostProblem, PostResult, PostTarget } from "./module.ts";
+import type { ModuleProblem, PostProblem, PostResult, PostTarget } from "./module.ts";
 import { LIMITS, channelMention, errorText, fitText } from "./text.ts";
 
 /** Refusals in a row to one channel before post() stops trying there. */
@@ -95,6 +95,65 @@ export async function listProblems(scope: Scope, guild: string, module?: string)
   if (!scope.serverStorage || scope.guild === null) return rows;
   const shared = await read(scope.ctx.shared.sql);
   return [...rows, ...shared].sort((a, b) => b.at - a.at).slice(0, module === undefined ? 50 : 10);
+}
+
+/** A channel a problem's text names: `<#id>`, or the host's "channel <id>" (with its name, when it gave one). */
+const CHANNEL = /<#(\d{15,21})>|\bchannel (\d{15,21})(?: \(#([^)]{1,100})\))?/gi;
+
+/**
+ * A module's problems in a server for a web page (core.problems): listProblems' rows, newest first, one per purpose,
+ * their text in plain words. Only when a text names a channel is the server's channel list read (one listChannels,
+ * which needs no flag): a channel not in it (deleted, hidden from the bot), or a read that fails, is "the channel".
+ */
+export async function plainProblems(scope: Scope, guild: string, module: string): Promise<ModuleProblem[]> {
+  const purposes = new Set<string>();
+  const rows: ProblemRow[] = [];
+  for (const row of await listProblems(scope, guild, module)) {
+    if (purposes.has(row.purpose)) continue;
+    purposes.add(row.purpose);
+    rows.push(row);
+  }
+  let names = new Map<string, string>();
+  if (rows.some(row => new RegExp(CHANNEL.source, "i").test(row.detail))) {
+    try {
+      names = new Map((await scope.ctx.discord.listChannels(guild)).map(channel => [channel.id, channel.name]));
+    } catch {
+      // Said as "the channel".
+    }
+  }
+  return rows.map(row => ({ purpose: row.purpose, kind: row.kind, text: plainText(row.detail, names), at: Number(row.at) }));
+}
+
+/**
+ * A problem's words for a web page, with no Discord markup: a channel by `names` (its name by id), else "the
+ * channel"; a role "the role", a person "someone", a command "/name", a time in UTC; no bare ids, bold, code or
+ * spoiler marks, escapes, control or direction characters, or line breaks.
+ */
+export function plainText(text: string, names: ReadonlyMap<string, string>): string {
+  const channel = (id: string, shown?: string) => {
+    const name = names.get(id) ?? shown;
+    return name ? `#${name}` : "the channel";
+  };
+  const time = (seconds: string) => {
+    const at = new Date(Number(seconds) * 1000);
+    return Number.isFinite(at.getTime()) ? `${at.toISOString().slice(0, 16).replace("T", " ")} UTC` : "a time";
+  };
+  return text
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(CHANNEL, (_, mention?: string, id?: string, shown?: string) => channel(mention ?? id!, shown))
+    .replace(/<@&\d{15,21}>/g, "the role")
+    .replace(/<@!?\d{15,21}>/g, "someone")
+    .replace(/<\/([\w-]{1,32}(?: [\w-]{1,32}){0,2}):\d{15,21}>/g, "/$1")
+    .replace(/<t:(-?\d{1,13})(?::[tTdDfFR])?>/g, (_, seconds: string) => time(seconds))
+    .replace(/<a?:(\w{2,32}):\d{15,21}>/g, ":$1:")
+    .replace(/\b\d{15,21}\b/g, "")
+    .replace(/(?<!\\)(\*\*|__|~~|\|\||`)/g, "")
+    .replace(/\\([^\w\s])/g, "$1")
+    .replace(/\(\s*\)/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/ ([.,:;!?])(?=\s|$)/g, "$1")
+    .replace(/(^|[.!?] )(the channel|the role|someone)\b/g, (_, lead: string, word: string) => lead + word[0]!.toUpperCase() + word.slice(1))
+    .trim();
 }
 
 /**

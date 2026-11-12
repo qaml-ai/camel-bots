@@ -6,7 +6,7 @@
  */
 
 import type {
-  AuditAction, AuditEntry, AuditLogOptions, BanOptions, ChannelInfo, CommandPermission, Invite, Json, MemberListOptions, ServerInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
+  AuditAction, AuditEntry, AuditLogOptions, BanOptions, BotEvent, ChannelInfo, CommandPermission, Invite, Json, MemberListOptions, ServerInfo, ChannelOptions, CloneOptions, ChannelPermission, ChannelPermissions, FetchOptions, FetchedMessage, GuildMember, GuildRole, ModerationOptions,
   PermissionTarget, RoleEdit, RoleOptions, RolePermission, Snowflake, ThreadEdit, ThreadOptions,
 } from "../types.ts";
 import { Permissions, avatarUrl, displayName, isSnowflake, serverTag, snowflakeTime, type RawMessage, type RawUser } from "./api.ts";
@@ -120,6 +120,14 @@ export function requireCapability(capabilities: Partial<Record<Capability, boole
   const any = Array.isArray(capability) ? capability : [capability];
   if (any.some(name => capabilities[name])) return;
   throw new HostError(`ctx.discord.${call} needs ${any.map(name => `\`${name}: true\``).join(" or ")} in the bot's manifest (publish it again after adding it)`);
+}
+
+/**
+ * Whether a call names the page call's own caller in its own server (memberPermissions with no flag): by camel's record
+ * of the call (`event.call`, built by the server alone), never by anything the bot's code passed.
+ */
+export function pageCaller(event: BotEvent, guild: unknown, user: unknown): boolean {
+  return event.kind === "page" && guild === event.call.guild.id && user === event.call.user.id;
 }
 
 /** What each named permission is in Discord's bits: never Administrator, Manage Server or Manage Webhooks. */

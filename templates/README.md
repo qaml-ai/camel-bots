@@ -80,8 +80,9 @@ handler's `needs`, never take one away, so that loosening who may ban is never a
 loses or narrows a released handler or takes a permission away from one, and when the record is behind the tree. The
 script refuses to record any of those, `--force` or not (`--force` replaces `released.json`'s history only).
 
-**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 4,
-`PAGES_CORE` in `src/templates/assemble.ts`), and adding a module never writes over the `lib/core` a bot has. So
+**A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 6, with
+`checkSetting`, `problems` and no flag for `needs`: `PAGES_CORE` in `src/templates/assemble.ts`), and adding a module
+never writes over the `lib/core` a bot has. So
 `use_template` refuses to add a module with a page to a bot whose `lib/core` is older, writes nothing, and tells
 camel-builder to update the bot's template parts first (`template_updates`, then `update_templates` with the owner's
 yes) and then add the module. It refuses in that case only: a module without a page is added to any bot as before.
