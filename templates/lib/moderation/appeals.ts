@@ -6,7 +6,7 @@
 // to the member. Answering an appeal and stopping a member's appeals are plain functions (answerAppeal, stopAppeals:
 // see staff.ts), which take no Discord event.
 import type { Ctx, InteractionEvent, Row } from "camel-bots";
-import { COLORS, fitText, privately, userMention } from "../core/index.ts";
+import { COLORS, fitText, privately, userMention, type Events } from "../core/index.ts";
 import { APPEAL_DAYS, APPEALS_AS_TICKETS } from "./config.ts";
 import { APPEAL, CARD, DM, REPLY, quoted } from "./copy.ts";
 import { readServer, type Server } from "./server.ts";
@@ -201,6 +201,20 @@ export async function checkAppeal(event: InteractionEvent, ctx: Ctx, core: ModCo
   const text = appeal.answer ? answerText(c, appeal.answer === "accepted", appeal.note ?? "", name, appeal.unbanned) : APPEAL.waiting;
   if (appeal.answer && event.message) await ctx.discord.edit(event.message.id, { content: fitText(text, 2000), components: [] }).catch(() => undefined);
   await ctx.reply(privately(text));
+}
+
+/**
+ * An appeal's ticket closed with no answer (tickets:closed, from Tickets): the appeal keeps the ticket's number and
+ * drops its channel, so the page answers it, as it does an older appeal (whose channel was never kept).
+ */
+export async function appealTicketClosed(ctx: Ctx, data: Events["tickets:closed"]): Promise<void> {
+  const ref = data.ticket.from === "moderation" ? /^case:(\d+)$/.exec(data.ticket.ref ?? "") : null;
+  const c = ref ? await getCase(ctx, data.guild, Number(ref[1])) : null;
+  const appeal = c && appealOf(c);
+  if (!c || !appeal || appeal.answer || appeal.ticket !== data.ticket.number || !appeal.ticketChannel) return;
+  const kept: Appeal = { ...appeal };
+  delete kept.ticketChannel;
+  await saveAppeal(ctx, c, kept);
 }
 
 /** Stop their appeals (harassment): later ones are refused. Who it is about asks what Allow appeals asks: not one's own, and only below. */

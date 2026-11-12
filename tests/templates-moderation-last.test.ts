@@ -311,6 +311,27 @@ test("L3: It's not a raid shows only to a viewer with Timeout Members (can_not);
   } finally { rig.close(); }
 });
 
+// ── Code review L4: an appeal whose ticket closed unanswered is the page's to answer ──
+
+test("L4: an appeal ticket closed with no answer keeps its number and drops its channel, so Appeals offers Accept and Keep it and the page answers it", options, async () => {
+  const rig = await rigWith(["moderation", "tickets"]);
+  try {
+    ok(await rig.command("ticket panel", {}, { channel: IDS.general }));
+    decideWith(rig, {});
+    ok(await rig.command("mod timeout", { member: IDS.bo, duration: "1h", reason: "loud" }));
+    const caseId = lastCase(rig, IDS.bo);
+    ok(await appealFrom(rig, caseId, BO));
+    const appeal = appealOf(rig, caseId)!;
+    assert.ok(appeal.ticket && appeal.ticketChannel, "the appeal became a ticket");
+    ok(await rig.command("ticket close", { reason: "talked it over" }, { channel: appeal.ticketChannel }));
+    assert.deepEqual(appealOf(rig, caseId), JSON.parse(JSON.stringify({ ...appeal, ticketChannel: undefined })), "its number kept, its channel gone");
+    const [row] = (await rowsOf(rig, { view: "appeals" })).rows;
+    assert.deepEqual([row?.case_id, row?.can_answer, row?.can_accept, row?.ticket_id], [caseId, true, true, undefined]);
+    ok(await method(rig, "appeal", { case: caseId, answer: "keep" }));
+    assert.equal(appealOf(rig, caseId)?.answer, "kept");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

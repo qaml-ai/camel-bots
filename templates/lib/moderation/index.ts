@@ -11,7 +11,7 @@ import { onDeleted, onEdit, onMessage, runBatch } from "./automod.ts";
 import { readServer } from "./server.ts";
 import { queueStepAgain, runJob } from "./respond.ts";
 import { cardButton, deleteHeld } from "./buttons.ts";
-import { answerAppeal, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
+import { answerAppeal, appealTicketClosed, checkAppeal, stopAppeals, submitAppeal } from "./appeals.ts";
 import { COMMANDS, banTimeUp, command, recordStaffAction } from "./commands.ts";
 import { rulesClick } from "./rules.ts";
 import { setupClick } from "./setup.ts";
@@ -126,6 +126,8 @@ export default defineModule({
   on: {
     "raid:started": (data, ctx, core) => onRaidStarted(data, ctx, core),
     "raid:ended": (data, ctx, core) => onRaidEnded(data, ctx, core),
+    // An appeal's ticket closed unanswered: the page answers the appeal (Tickets' own event; only ours are read).
+    "tickets:closed": (data, ctx) => appealTicketClosed(ctx, data),
   },
 
   // What other modules may read: a member's active strikes (and, by its being there, that moderation is in the bot).
