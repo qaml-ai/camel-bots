@@ -199,7 +199,8 @@ function resultWords(fn: string, result: Result, permission: string): string {
     case "target": return clean ? text : PAGE.refusal.target;
     case "bot": return fn === "actOnMember" ? clean ? text : PAGE.refusal.bot : PAGE.reload;
     case "limit": return clean ? text : PAGE.refusal.limit;
-    case "discord": return clean ? text : PAGE.refusal.discord;
+    // A delete the bot has no Manage Messages for (DONE.noDelete) says so: trying again in a minute never works.
+    case "discord": return clean ? text : /needs Manage Messages/.test(text) ? PAGE.refusal.noDelete : PAGE.refusal.discord;
     default: return PAGE.reload;
   }
 }
@@ -490,13 +491,14 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
     const n = flags.get(c.user_id) ?? 0, same = repeats.get(c.text) ?? 0;
     if (n >= 2) row.times_line = PAGE.times(n);
     const others = reach.of(c).filter(one => one.case_id !== c.case_id);
-    const note = shown === "safety" ? PAGE.safety : kind === "minorsHeld" ? deleted ? PAGE.heldGone : PAGE.held
+    const undeleted = notesOf(c).undeleted;
+    const note = shown === "safety" ? PAGE.safety : kind === "minorsHeld" ? deleted ? PAGE.heldGone : undeleted ? PAGE.undeleted(undeleted === "permission") : PAGE.held
       : others.length ? PAGE.merged(others.length, mergedRules(server, c, others))
         : same >= 2 ? PAGE.sameText(same) : shown === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
     if (note) row.note_line = note;
     if (row.can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c));
     if (row.can_remove) Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
-    if (row.can_delete) row.delete_line = PAGE.deleteLine(name);
+    if (row.can_delete) row.delete_line = PAGE.deleteLine(name, !undeleted);
     rows.push(row);
   }
   return rows;
@@ -673,7 +675,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     const steps = parseSteps(settings.steps).steps, strikes = await strikesOf(ctx, guild, [c.user_id], settings, now);
     Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
   }
-  if (row.can_delete) row.delete_line = PAGE.deleteLine(name);
+  if (row.can_delete) row.delete_line = PAGE.deleteLine(name, !notesOf(c).undeleted);
   // A message that had only files says so in its files line alone.
   if (has_message) Object.assign(row, c.text ? { text: cleanText(c.text) } : onlyFiles(c, now) ? {} : { gone_line: PAGE.textGone });
   if (filesOf(c)) row.files_line = PAGE.files(filesOf(c));
@@ -691,7 +693,11 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
   }
   // As its message is now: gone (deleted at once, by Delete it or by the bot), held for its 10 minutes, or up after them.
-  if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent" || !messageUp(c) ? "gone" : c.status === "open" ? "held" : "up", c.user_id);
+  // One the bot couldn't delete says so first, as its card does.
+  const undeleted = messageUp(c) ? notesOf(c).undeleted : undefined;
+  if (kind === "urgent" || kind === "minorsHeld") {
+    row.report_line = [undeleted ? PAGE.undeleted(undeleted === "permission") : "", PAGE.report(kind === "urgent" || !messageUp(c) ? "gone" : c.status === "open" && !undeleted ? "held" : "up", c.user_id)].filter(Boolean).join(" ");
+  }
   if (appeal) {
     // The member's words and staff's note, without control characters, as every row's text.
     row.appeal_what = cleanText(appeal.what);

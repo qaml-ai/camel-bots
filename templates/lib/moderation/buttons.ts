@@ -12,7 +12,7 @@ import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
 import { auditReason, deleteMessages } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, standingBans, timedOut, timeoutNow, unbans, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, setCaseNotes, standingBans, timedOut, timeoutNow, unbans, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
@@ -324,8 +324,10 @@ export async function deleteHeld(ctx: Ctx, core: ModCore, server: Server, caseId
     await handle(ctx, server.guild, [c.case_id], ["open"], "right", "");
     return markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
   }
-  // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open.
+  // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open;
+  // its case keeps that it was left up, and why, so the page says what the card says.
   if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: 60_000 });
+  if (c.notes) await setCaseNotes(ctx, server.guild, caseId, { ...(JSON.parse(c.notes) as CardNotes), undeleted: refusal.why === "permission" ? "permission" : "other" });
   await noteOnCard(ctx, server.guild, caseId, refusalWords(refusal, c.channel_id));
 }
 

@@ -229,8 +229,12 @@ export async function pingLine(ctx: Ctx, server: Server, settings: ModSettings):
 
 // ── Cards ──
 
-/** What a card keeps on its case, so it can be drawn again when handled or merged into. `swept`: the ids of the other messages a scam took. `ban`: the case of the ban a strike step made, so Undo can lift it. */
-export interface CardNotes { embed: Embed; kind: CardKind; done?: string[]; link?: string; appealCard?: string; appealChannel?: string | null; swept?: string[]; ban?: number }
+/**
+ * What a card keeps on its case, so it can be drawn again when handled or merged into. `swept`: the ids of the other
+ * messages a scam took. `ban`: the case of the ban a strike step made, so Undo can lift it. `undeleted`: a held message
+ * the bot couldn't delete at its 10 minutes, and why (no Manage Messages, or else), as the card's Done line says.
+ */
+export interface CardNotes { embed: Embed; kind: CardKind; done?: string[]; link?: string; appealCard?: string; appealChannel?: string | null; swept?: string[]; ban?: number; undeleted?: "permission" | "other" }
 export type CardKind = "removal" | "unsure" | "safety" | "urgent" | "staff" | "record" | "minorsHeld";
 
 /** A button (a form's when `modal` is given). */

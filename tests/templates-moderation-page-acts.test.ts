@@ -1027,6 +1027,30 @@ test("After the bot deletes a held Protect minors message, its case is a right c
   } finally { rig.close(); }
 });
 
+// Security round three, ruling 47: a held message the bot couldn't delete is still up, and every line says so.
+test("A held Protect minors message the bot couldn't delete at its 10 minutes (no Manage Messages there): its row, Delete it's line and its window say it is still up and why, as its card does; Delete it is refused in those words", options, async () => {
+  const rig = await rigWith(await heldFiles());
+  try {
+    const kid = newAccount(200, "Kid"), id = snowflake();
+    const c = await minorsFlag(rig, kid, id);
+    decideWith(rig, {});
+    rig.refusals.set("deleteMessage", NO_DELETE);
+    const [timer] = await fireTimers(rig, "minors");
+    ok(timer);
+    assert.deepEqual(deletedIds(timer), []);
+    const drawn = timer.calls.filter(call => call.method === "edit" && call.args[1] === cardOf(rig, c)).at(-1)!.args[2] as { embeds?: Array<{ fields?: Array<{ name: string; value: string }> }> };
+    assert.match(drawn.embeds?.[0]?.fields?.find(field => field.name === "Done")?.value ?? "", /Couldn't delete it\. The bot needs Manage Messages in <#\d+>\./, "the card says so");
+
+    const [row] = (await rowsOf(rig, { view: "open", limit: 25 })).filter(found => found.case_id === c);
+    assert.deepEqual([row?.note_line, row?.delete_line, row?.message_id], ["The bot couldn't delete it. It needs Manage Messages in that channel.", "It goes now. Kid stays timed out.", id]);
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: c });
+    ok(window);
+    assert.equal((window.outcome.result as Record<string, unknown>).report_line, "The bot couldn't delete it. It needs Manage Messages in that channel. If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is still up, so you can report it. How to report: dis.gd/report.");
+    refused(await method(rig, "answer", { case: c, answer: "delete" }), "The bot can't delete messages in that channel. Give it Manage Messages there.");
+    assert.equal(statusOf(rig, c), "open");
+  } finally { rig.close(); }
+});
+
 // ── 2. Allow appeals ──
 
 test("Allow appeals on the page undoes Stop their appeals: a later appeal is taken, and it is kept as a case of kind allowappeals", options, async () => {

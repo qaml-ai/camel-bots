@@ -339,7 +339,10 @@ export const PAGE = {
   /** The other removals on a row's card: only what the row doesn't say (`rules`: theirs, when one broke another rule). */
   merged: (n: number, rules: string) => `Removed with ${plural(n, "more message")}${rules ? `, for ${rules}` : ""}.`,
   timedOutToo: "The bot timed them out too.",
-  deleteLine: (name: string) => `It goes now, not in 10 minutes. ${name} stays timed out.`,
+  /** Delete it's line: `held`, while the bot would still delete it at its 10 minutes. */
+  deleteLine: (name: string, held = true) => `It goes now${held ? ", not in 10 minutes" : ""}. ${name} stays timed out.`,
+  /** A held message the bot couldn't delete at its 10 minutes, as its card's Done line says (`permission`: no Manage Messages). */
+  undeleted: (permission: boolean) => `The bot couldn't delete it.${permission ? " It needs Manage Messages in that channel." : ""}`,
   files: (n: number) => n === 1 ? "It had 1 file." : `It had ${n} files.`,
   /** How to report a Protect minors message: `gone`, `held` (the bot deletes it 10 minutes after it was posted), or `up` (it stays). */
   report: (message: "gone" | "held" | "up", id: string) => `If it's real, report their account to Discord: open their profile, press ⋯ and Report. ${{
@@ -447,6 +450,7 @@ export const PAGE = {
     bot: "The bot can't do that. Check its role and permissions in Discord.",
     limit: "Too many removals in a short time. Try again in a few minutes.",
     discord: "Discord said no. Try again in a minute.",
+    noDelete: "The bot can't delete messages in that channel. Give it Manage Messages there.",
   },
   reload: "That didn't work. Reload the page and try again.",
   caseGone: "That case is gone.",
