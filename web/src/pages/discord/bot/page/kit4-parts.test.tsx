@@ -6,7 +6,8 @@ import type { CallResult, DataState } from "./host";
 import { parsePageMarkdown, parseMarkdown, plainText, flatInline } from "./markdown";
 import { gripKey, landing, moved, MOST_REORDERED, reorderable, reorderSpec, type GrabState } from "./reorder";
 import { countWords } from "./render";
-import { Saves } from "./saves";
+import { pressedView, Saves } from "./saves";
+import { dragPlace, linePlace } from "./row-drag";
 import { html, lit, ready, treeOf } from "./test-host";
 import { cutAt, piecesOf, roleIdOf } from "./markdown-view";
 import { toastEnded } from "./saves";
@@ -93,6 +94,29 @@ describe("saves that coalesce (spec 3)", () => {
     saves.want({ on: true });
     await tick();
     expect(ended).toEqual(["failed"]);
+  });
+});
+
+describe("what a pressed control shows (code review finding 2)", () => {
+  it("shows what was pressed while its saves run, and while the server keeps the value it had at the press", () => {
+    expect(pressedView({ value: true, base: false }, false, true)).toEqual({ shown: true, caughtUp: false });
+    // An open window's copy of its row never changes: what was pressed stays.
+    expect(pressedView({ value: true, base: false }, false, false)).toEqual({ shown: true, caughtUp: false });
+  });
+  it("lets go once the server has moved or matches, so a later change of the server's shows", () => {
+    // The save worked and the data came back: on. What was pressed goes.
+    expect(pressedView({ value: true, base: false }, true, false)).toEqual({ shown: true, caughtUp: true });
+    // Then another admin turns it off: with nothing pressed any more, off shows.
+    expect(pressedView(null, false, false)).toEqual({ shown: false, caughtUp: false });
+    // The server moved somewhere else meanwhile (a third value): the server's.
+    expect(pressedView({ value: 2, base: 1 }, 3, false)).toEqual({ shown: 3, caughtUp: true });
+  });
+  it("compares orders by what is in them", () => {
+    const same = (a: readonly string[], b: readonly string[]) => a.join() === b.join();
+    expect(pressedView({ value: ["b", "a"], base: ["a", "b"] }, ["a", "b"], false, same)).toEqual({ shown: ["b", "a"], caughtUp: false });
+    expect(pressedView({ value: ["b", "a"], base: ["a", "b"] }, ["b", "a"], false, same).caughtUp).toBe(true);
+    // A sort back to the first order, after the save was caught up and let go: the server's.
+    expect(pressedView(null, ["a", "b"], false, same).shown).toEqual(["a", "b"]);
   });
 });
 
@@ -206,12 +230,41 @@ describe("put in order by hand (spec 11)", () => {
     expect(gripKey(held, "ArrowDown", "b", false)).toBeNull();
     expect(gripKey(held, " ", "b", false)).toBeNull();
   });
+  it("shows every row of a list put in order, up to 200, and gives handles only when every row of the answer shows (code review finding 1)", () => {
+    const columns = lit([{ key: "a", label: "A" }]);
+    const rows = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i, a: `r${i}` }));
+    const count = (out: string) => out.match(/<tr role="row" data-drag-key=/g)?.length ?? 0;
+    const at120 = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), columns })], 1), data: { 0: ready(rows(120)) } });
+    expect(count(at120)).toBe(120);
+    expect(at120.match(/class="dash-grip dash-focus"/g)).toHaveLength(120);
+    const at201 = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), columns })], 1), data: { 0: ready(rows(201)) } });
+    expect(at201.match(/<tr role="row"/g)).toHaveLength(201);
+    expect(at201).not.toContain("dash-grip");
+    // A `limit` the compiler now refuses with reorder, in a tree saved before: the cut list has no handles.
+    const limited = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), limit: lit(10), columns })], 1), data: { 0: ready(rows(30)) } });
+    expect(limited).not.toContain("dash-grip");
+    expect(reorderSpec({ reorder: "move" }, rows(10), false, 30)).toBeNull();
+    // Without reorder, 50 as before.
+    expect(html({ tree: tree([node("Table", { of: data(0), columns })], 1), data: { 0: ready(rows(120)) } }).match(/<tr role="row"/g)).toHaveLength(51);
+    const list = html({ tree: tree([node("List", { of: data(0), reorder: lit("move") }, undefined, { row: node("Text", {}, [row("a")]) })], 1), data: { 0: ready(rows(80)) } });
+    expect(list.match(/<li data-drag-key=/g)).toHaveLength(80);
+  });
+  it("places a dragged copy within the rows and its line inside them (row-drag.ts)", () => {
+    const spots = [{ key: "a", top: 40, bottom: 88 }, { key: "b", top: 88, bottom: 136 }, { key: "c", top: 136, bottom: 184 }];
+    // Up past the first row's top is held at it, never over a table's heading.
+    expect(dragPlace(spots, 2, 160, 0)).toEqual({ dy: -96, to: 0 });
+    expect(dragPlace(spots, 0, 64, 130)).toEqual({ dy: 66, to: 1 });
+    expect(dragPlace(spots, 0, 64, 400)).toEqual({ dy: 96, to: 2 });
+    expect(linePlace(spots, 2, 0)).toBe(41);
+    expect(linePlace(spots, 0, 1)).toBe(136);
+    expect(linePlace(spots, 0, 2)).toBe(183);
+  });
   it("puts a handle at the start of each row of a Table, pinned with the first column, named by it", () => {
     const rows = [{ id: "r1", trigger: "!rules" }, { id: "r2", trigger: "!ip" }];
     const out = html({ tree: tree([node("Table", { of: data(0), reorder: lit("move"), numbered: lit(true), columns: lit([{ key: "trigger", label: "Trigger" }]) })], 1), data: { 0: ready(rows) } });
     expect(out).toContain('class="dash-table-wrap has-grip"');
     expect(out).toMatch(/<th role="columnheader" scope="col" class="dash-grip-cell dash-pin"><span class="sr-only">Move<\/span><\/th><th[^>]*class="dash-rank dash-pin">#<\/th>/);
-    expect(out).toMatch(/<tr role="row" data-reorder-key="id:&quot;r1&quot;" class=""><td role="cell" class="dash-grip-cell dash-pin"><button type="button" class="dash-grip dash-focus" data-grip="id:&quot;r1&quot;" aria-label="Move !rules"/);
+    expect(out).toMatch(/<tr role="row" data-drag-key="id:&quot;r1&quot;" class=""><td role="cell" class="dash-grip-cell dash-pin"><button type="button" class="dash-grip dash-focus" data-grip="id:&quot;r1&quot;" aria-label="Move !rules"/);
     expect(out).toContain('aria-pressed="false"');
     expect(out).toContain('<svg viewBox="0 0 16 16" aria-hidden="true" class="dash-grip-dots">');
   });
