@@ -1,7 +1,7 @@
 // What every economy file uses: `Here` (this event in one server), amounts, safe text, the server's days, cards and
 // buttons, the log channel.
 import type { Button, Ctx, InteractionEvent, LayoutComponent, LayoutContainer, LayoutMessage, Message, Row } from "camel-bots";
-import { COLORS, escapeMarkdown, formatNumber, plural, zonedParts, zonedTime } from "../core/index.ts";
+import { COLORS, escapeMarkdown, formatNumber, joinList, plural, zonedParts, zonedTime } from "../core/index.ts";
 import type { EconomyCore, Values } from "./settings.ts";
 
 /** The command group (`/coins daily`). Renaming it is this line. */
@@ -36,6 +36,21 @@ export async function staffOnly(h: Here, event: InteractionEvent): Promise<boole
   if (event.permissions?.some(permission => STAFF_PERMISSIONS.includes(permission))) return true;
   return h.core.isStaff(h.guild, event.user.id);
 }
+
+/**
+ * Staff powers a shop role can't have, with Discord's names for them: coins must never buy what only staff can give.
+ * The same list as leveling's POWERS (lib/leveling/config.ts), which refuses them for level rewards; a module can't
+ * import another's files, so it is kept here too. Change both together.
+ */
+export const STAFF_POWERS: Readonly<Record<string, string>> = {
+  administrator: "Administrator", manageServer: "Manage Server", manageRoles: "Manage Roles", manageChannels: "Manage Channels",
+  manageMessages: "Manage Messages", kick: "Kick Members", ban: "Ban Members", timeout: "Timeout Members",
+  mentionEveryone: "Mention Everyone", manageNicknames: "Manage Nicknames", manageThreads: "Manage Threads",
+};
+
+/** A role's staff powers in words, in the list's order ("Manage Server and Ban Members"), or "" when it has none. */
+export const staffPowers = (permissions: readonly string[]) =>
+  joinList(Object.keys(STAFF_POWERS).filter(power => permissions.includes(power)).map(power => STAFF_POWERS[power]!));
 
 /** One of economy's commands as members type it: "/daily" in a bot of economy alone, "/coins daily" beside others. */
 export const cmd = (h: { core: EconomyCore }, name: string) => `/${h.core.command(name)}`;
