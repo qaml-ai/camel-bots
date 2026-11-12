@@ -478,11 +478,11 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
   assert.ok([11, 12].every(id => stored(rig, id).score > 0), "the AI's flags carry how sure it was");
   const answer = await read(rig, "cases", { view: "open", limit: 25 });
   assert.deepEqual(answer, { total: 4, rows: [
-    { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", spoiler_text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
+    { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", spoiler_text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO, undo_cases: 1 },
     { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", spoiler_text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
       note_line: SAFETY, ...flags(["can_onit", "can_joke"]) },
     { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "3 times in 30 days",
-      note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO },
+      note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO, undo_cases: 1 },
     { ...base(12, "Cy", B), tag: "Unsure", tone: "warning", text: CY_TEXT, rule: "Be respectful", message_id: messages.cy, ...flags(["can_remove", "can_fine"]),
       remove_line: `With a strike, Cy is at 2 strikes and gets a 1${NBSP}day timeout.`, gives_strike: true },
   ] });
@@ -673,14 +673,14 @@ test("a held Protect minors flag: its row links to the message still up, says it
     id: held, case_id: held, user_id: KIM.id, name: "Kim", avatar: avatarOf(KIM.id, c.user_avatar), username: KIM.id, at: c.at, tag: "Urgent", tone: "danger",
     spoiler_text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, ...aiLine(c),
     note_line: "The message stays up for 10 minutes so staff can report it.", ...flags(["can_undo", "can_delete"]),
-    undo_line: `The message stays up. ${KIM_UNDO}`, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
+    undo_line: `The message stays up. ${KIM_UNDO}`, undo_cases: 1, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
   const { why_line, ...detail } = await read(rig, "case", { case: held });
   assert.match(why_line, /^The AI was \d+% sure/);
   assert.deepEqual(detail, {
     has_message: true, spoiler_text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
     report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The bot deletes it 10 minutes after it was posted, so you can report it until then. How to report: dis.gd/report.",
-    can_right: false, can_undo: true, undo_line: `The message stays up. ${KIM_UNDO}`, can_answer: false, can_accept: false, can_stop: false,
+    can_right: false, can_undo: true, undo_line: `The message stays up. ${KIM_UNDO}`, undo_cases: 1, can_answer: false, can_accept: false, can_stop: false,
     can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: true, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
 });
@@ -930,12 +930,12 @@ test("the case window, field by field: the message and its rule, where it was, w
   // Look ruling 1: "Why the bot acted" is the card's Why field alone, never the rule again or the member's reason.
   assert.match(why11, /^The AI was \d+% sure/);
   assert.deepEqual(bo, { has_message: true, text: BO_TEXT, rule: "Be respectful", ...at(IDS.general), stands_line: "Nobody has looked yet.",
-    ...none, can_right: true, can_undo: true, undo_line: BO_UNDO });
+    ...none, can_right: true, can_undo: true, undo_line: BO_UNDO, undo_cases: 1 });
   const { why_line: why14, ...kim } = await detail(14);
   assert.match(why14, /^The AI was \d+% sure/);
   assert.deepEqual(kim, { has_message: true, spoiler_text: KIM_TEXT, rule: "Protect minors", ...at(A), stands_line: "Nobody has looked yet.",
     report_line: `If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (${KIM.id}) and what it said. How to report: dis.gd/report.`,
-    ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO });
+    ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO, undo_cases: 1 });
   // Still up: an Unsure flag's and a safety flag's message are linked.
   assert.deepEqual([(await detail(12)).message_id, (await detail(13)).message_id], [messages.cy, messages.sam]);
   // Look rulings 9 and 13: a Check on them window says what its two buttons do, as its row does.
@@ -949,7 +949,7 @@ test("the case window, field by field: the message and its rule, where it was, w
   assert.deepEqual(appealed(await detail(16)), { has_message: false, reason: "Raiding", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
     ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.", keep_line: "Bo sees it when they press Check my appeal." });
-  assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN });
+  assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN, undo_cases: 1 });
   assert.deepEqual(appealed(await detail(15)), { has_message: false, reason: "Too loud", appeal_what: "I was quiet", appeal_why: "Please",
     ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
   // An older removal Ada marked a right call, now appealed: its text is gone, and its card kept no Why, so none.

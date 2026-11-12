@@ -377,7 +377,9 @@ async function undoReach(ctx: Ctx, guild: string, cases: readonly Case[], now: n
   const bans = await banStates(ctx, guild, [...cases, ...found]), back = await sweptBack(ctx, guild, [...cases, ...found], now);
   // Only the cases undo takes back: those still open on their card (buttons.ts undo).
   const of = (c: Case) => ((MERGED_UNDO.includes(cardKind(c) ?? "") ? cards.get(c.card_case || c.case_id) : undefined) ?? [c]).filter(openOnCard);
-  return { of, bans, back, lifts: (c: Case) => of(c).some(one => unbans(one, bans)), asks: (c: Case) => of(c).some(one => bans(one) !== null),
+  // How many cases its card has now, whatever their status: what Undo's window counted (undoCase's `most`).
+  const count = (c: Case) => (MERGED_UNDO.includes(cardKind(c) ?? "") ? cards.get(c.card_case || c.case_id)?.length : undefined) ?? 1;
+  return { of, bans, back, count, lifts: (c: Case) => of(c).some(one => unbans(one, bans)), asks: (c: Case) => of(c).some(one => bans(one) !== null),
     replaced: (c: Case) => of(c).some(one => bans(one)?.replaced === true), swept: (c: Case) => back(of(c)) };
 }
 
@@ -509,7 +511,7 @@ async function openRows(cases: Case[], view: View): Promise<Row[]> {
       : others.length ? PAGE.merged(others.length, mergedRules(server, c, others))
         : same >= 2 ? PAGE.sameText(same) : shown === "removal" && c.timed_out_until > 0 ? PAGE.timedOutToo : "";
     if (note) row.note_line = note;
-    if (row.can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c));
+    if (row.can_undo) Object.assign(row, { undo_line: undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c)), undo_cases: reach.count(c) });
     if (row.can_remove) Object.assign(row, removeLine(ruleOf(server, c), server, name, steps, strikes.get(c.user_id) ?? 0));
     if (row.can_delete) row.delete_line = PAGE.deleteLine(name, !undeleted);
     rows.push(row);
@@ -758,7 +760,7 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     else if (inTicket(appeal)) Object.assign(row, { ticket_id: appeal.ticketChannel!, ticket_name: await channel(appeal.ticketChannel!, `ticket ${appeal.ticket}`) });
     if (can_answer) Object.assign(row, appealLines(c, name, appeal, now, reach.bans, reach.back([c])));
   }
-  if (can_undo) row.undo_line = undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c));
+  if (can_undo) Object.assign(row, { undo_line: undoLine(c, name, ruleOf(server, c), settings, now, reach.lifts(c), reach.of(c), reach.swept(c)), undo_cases: reach.count(c) });
   return row;
 }
 
@@ -778,7 +780,10 @@ async function undo(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
   if (c.status === "undone") who.refuse(PAGE.alreadyUndone);
   const kind = cardKind(c);
   if (((kind === "removal" || kind === "urgent" || kind === "minorsHeld") && c.status !== "open") || (kind === "staff" && c.status !== "right")) who.refuse(PAGE.handled);
-  return pageWords(who, "undoCase", await undoCase(ctx, core, who.guild.id, who.user, id));
+  // How many cases its window counted on the card (an old tab sends none: all of them); merged since are left.
+  const most = args.cases === undefined ? undefined : caseArg(args.cases, who);
+  const result = await undoCase(ctx, core, who.guild.id, who.user, id, false, most), words = pageWords(who, "undoCase", result);
+  return result.ok && result.left ? { done: `${words.done} ${PAGE.leftSince(result.left)}` } : words;
 }
 
 async function unstrike(args: Args, who: PageCaller, ctx: Ctx, core: ModCore) {
@@ -858,7 +863,7 @@ const caseInput = object({ case: caseId }), memberInput = object({ member });
 const listOutput = (row: JsonSchema) => object({ rows: { type: "array", items: row }, total: integer });
 const emptyList = { rows: [], total: 0 };
 const caseRow = object({
-  ...fields(integer, "id case_id"), ...fields(number, "at appeal_at"),
+  ...fields(integer, "id case_id undo_cases"), ...fields(number, "at appeal_at"),
   ...fields(string, "user_id name avatar username tag tone text spoiler_text gone_line rule channel_id channel_name message_id ai_line times_line note_line undo_line remove_line delete_line headline case_line appeal what accept_line keep_line ticket_id ticket_name by reason unstrike_line"),
   ...fields(boolean, "can_right can_undo can_remove can_fine can_onit can_joke can_delete gives_strike can_answer can_accept counts"),
 }, ["id", "case_id"]);
@@ -882,11 +887,11 @@ export const dashboardUi: ModuleUi<typeof SETTINGS> = {
       output: object({ ...personFlags, strikes: integer, ...fields(number, "account_at joined_at"), ...fields(string, "next warn_line told_line now_line missing_line") }, ["strikes", ...Object.keys(personFlags)]) },
     case: { needs, run: caseDetail, input: caseInput,
       empty: { has_message: false, can_right: false, can_undo: false, can_answer: false, can_accept: false, can_stop: false, can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: false },
-      output: object({ ...caseFlags, gives_strike: boolean, ...fields(string, "text spoiler_text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line missing_line") }, Object.keys(caseFlags)) },
+      output: object({ ...caseFlags, gives_strike: boolean, undo_cases: integer, ...fields(string, "text spoiler_text gone_line files_line rule channel_id channel_name message_id stands_line why_line reason report_line appeal_what appeal_why answer_line ticket_id ticket_name undo_line accept_line keep_line remove_line delete_line missing_line") }, Object.keys(caseFlags)) },
   },
   methods: {
     answer: method(object({ case: caseId, answer: oneOf("right", "fine", "remove", "onit", "joke", "delete"), strike: boolean }, ["case", "answer"]), answer),
-    undo: method(caseInput, undo), unstrike: method(caseInput, unstrike),
+    undo: method(object({ case: caseId, cases: { type: "integer", minimum: 1 } }, ["case"]), undo), unstrike: method(caseInput, unstrike),
     act: method(object({ member, what: oneOf("warn", "timeout", "kick", "ban", "note"), reason: string, note: string,
       length: oneOf("10m", "1h", "1d", "1w", "28d", "forever", "7d", "30d"), delete: oneOf("none", "hour", "day", "week") }, ["member", "what"]), act),
     appeal: method(object({ case: caseId, answer: oneOf("accept", "keep", "stop"), note: string }, ["case", "answer"]), appeal),

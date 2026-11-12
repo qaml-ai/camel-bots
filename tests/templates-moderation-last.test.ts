@@ -241,6 +241,33 @@ test("M2: Remove it on an Unsure flag, on the page or the card: its removal is t
   } finally { rig.close(); }
 });
 
+// ── Code review M4: Undo takes back what its window counted ──
+
+test("M4: a removal merged onto Bo's card after Undo's window opened is left: the page's Undo takes back the cases its window counted and says one more was removed since; that one's own window counts the card as it is now (an old tab's Undo, with no count, and the card's take back all: page-acts' merged-card tests)", options, async () => {
+  const rig = await rigWith();
+  try {
+    const first = await aiRemoval(rig, BO);
+    const [row] = (await rowsOf(rig, { view: "open" })).rows;
+    assert.deepEqual([row?.case_id, row?.undo_cases], [first, 1], "the window counts the card's one case");
+    const window = await read(rig, "case", { case: first });
+    assert.equal(window.undo_cases, 1);
+    const second = await aiRemoval(rig, BO, RUDER);
+    assert.equal(cases(rig).find(c => c.case_id === second)!.card_id, cardOf(rig, first), "merged onto the same card since");
+    decideWith(rig, {});
+    const undone = await method(rig, "undo", { case: first, cases: row!.undo_cases });
+    ok(undone);
+    assert.match(answerText(undone), / 1 more message was removed since\. It stays removed\.$/);
+    assert.deepEqual([statusOf(rig, first), statusOf(rig, second)], ["undone", "open"]);
+    assert.deepEqual(calls(undone, "send").filter(call => JSON.stringify(call.args[1]).includes(RUDER)), [], "the newer message stays removed");
+    // The newer one's own window counts the card as it is now (both), and an Undo with that count takes back what is left.
+    assert.equal((await read(rig, "case", { case: second })).undo_cases, 2);
+    const rest = await method(rig, "undo", { case: second, cases: 2 });
+    ok(rest);
+    assert.doesNotMatch(answerText(rest), /since/);
+    assert.equal(statusOf(rig, second), "undone");
+  } finally { rig.close(); }
+});
+
 // ── Code review M5: a raid's hold renewal never cuts or brings back a timeout staff set ──
 
 test("M5: the raid's hold renewal renews only the holds still the raid's own: a held account Ada timed out for 28 days keeps it, one she let go stays free, the rest are held another hour", options, async () => {

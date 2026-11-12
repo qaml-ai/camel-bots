@@ -47,7 +47,7 @@ export default (
                 <Text title>Delete this message?</Text>
                 <Text>{row.delete_line}</Text>
               </Button>
-              <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={row.can_undo}
+              <Button action={bot.method("moderation_undo")} args={{ case: row.case_id, cases: row.undo_cases }} label="Undo" when={row.can_undo}
                 confirm="This takes back what was done.">
                 <Text title>Undo this?</Text>
                 <Text>{row.undo_line}</Text>
@@ -290,7 +290,7 @@ export default (
             <Text title>Delete this message?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).delete_line}</Text>
           </Button>
-          <Button action={bot.method("moderation_undo")} args={{ case: row.case_id }} label="Undo" when={bot.data("moderation_case", { case: row.case_id }).can_undo}
+          <Button action={bot.method("moderation_undo")} args={{ case: row.case_id, cases: bot.data("moderation_case", { case: row.case_id }).undo_cases }} label="Undo" when={bot.data("moderation_case", { case: row.case_id }).can_undo}
             confirm="This takes back what was done.">
             <Text title>Undo this?</Text>
             <Text>{bot.data("moderation_case", { case: row.case_id }).undo_line}</Text>

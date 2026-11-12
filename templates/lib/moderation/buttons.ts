@@ -36,10 +36,11 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * the bot's timeouts gone, the message put back, an apology queued, and (`learns`) the rule taught. Null when someone
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
-export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string; timeout: TimeoutNow }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
-  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed. Only
-  // those still open on it: one put back alone, or whose appeal was kept or accepted, stays as it is (never posted twice).
-  const cases = (options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c]).filter(openOnCard);
+export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string; timeout: TimeoutNow; most?: number }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
+  // A case merged onto a card: the card's own case and all of its cases (its first `most`, oldest first), whichever of
+  // their buttons was pressed. Only those still open on it: one put back alone, or whose appeal was kept or accepted,
+  // stays as it is (never posted twice).
+  const cases = (options.merged ? (await cardCases(ctx, server.guild, c.card_case || c.case_id)).slice(0, options.most) : [c]).filter(openOnCard);
   if (!cases.length || !(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
   const done = { back: false, struck: false, lifted: false, unbanned: false, learned: false, lost: [] as string[] };
@@ -181,9 +182,11 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
 /**
  * Undo a case, as its card's Undo does. A strike, timeout or ban from staff: undoStaff. Something the bot removed:
  * undo, with the cases merged onto its card (`alone`: only this one, as Put one back), and `allow` is the button to
- * offer next ("Allow this word"). Any other case has no Undo on its card and none here (refused without words).
+ * offer next ("Allow this word"). `most`: how many cases the card had when a page's window counted them; merges only
+ * add newer ones, so it takes back those alone, oldest first (the case pressed always among them), and `left` says how
+ * many merged since stay as they are. Any other case has no Undo on its card and none here (refused without words).
  */
-export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Actor, caseId: number, alone = false): Promise<Result<{ allow?: string }>> {
+export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Actor, caseId: number, alone = false, most?: number): Promise<Result<{ allow?: string; left?: number }>> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   const settings = await core.settings(guild);
@@ -195,7 +198,9 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
   // A ban a strike's step made goes with it, which takes the presser's own Ban Members whether or not it still stands:
   // asked first, so nothing is half done. One a newer ban or unban replaced is that case's: refused.
-  const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
+  const card = alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id);
+  const upto = most === undefined ? card.length : Math.max(most, card.findIndex(one => one.case_id === c.case_id) + 1);
+  const reach = card.slice(0, upto).filter(openOnCard), left = card.slice(upto).filter(openOnCard).length;
   const bans = await banStates(ctx, guild, reach);
   if (reach.some(one => bans(one)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   if (reach.some(one => bans(one)?.replaced)) return refuse("handled", REPLY.banReplaced(slash(core, "unban")));
@@ -205,12 +210,12 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   // Whether a timeout the bot set is still theirs is read first too: unread, nothing is done (none lifted blind).
   const timeout = reach.some(timedOut) ? await timeoutNow(core, guild, c.user_id) : {};
   if (!timeout) return refuse("discord", REPLY.noAnswer);
-  const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone, timeout });
+  const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone, timeout, most: upto });
   if (!done) return refuse("handled", already(c));
   await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(actor.id), Date.now(), done, done.learned));
   const text = [CARD.undoneBy("you", Date.now(), done, done.learned), ...done.lost, ...(c.kind === "remove" && !c.text ? [CARD.textGone] : [])].join("\n");
   const allow = c.rule_id === "words" ? "Allow this word" : c.rule_id === "links" || c.rule_id === "invites" ? "Allow this site" : null;
-  return { ok: true, text, ...(allow ? { allow } : {}) };
+  return { ok: true, text, ...(allow ? { allow } : {}), ...(left ? { left } : {}) };
 }
 
 /** Each action's own Discord permission (as its command's `requires`), and how a card names it when it's missing. */
