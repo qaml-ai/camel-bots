@@ -56,7 +56,7 @@ const tree = (source: string, context: PageContext = CONTEXT, path = "ui/index.t
   if (!result.ok) throw new Error(JSON.stringify(result.problems));
   return result.tree;
 };
-const node = (body: string): PageTree => tree(`import { Page, Section, Text, Stat, Table, Button, Form, Field, Settings, bot, config } from "@camel/ui";
+const node = (body: string): PageTree => tree(`import { Page, Section, Text, Stat, Table, Button, Form, Field, Settings, Progress, Message, bot, config } from "@camel/ui";
 export default (<Page title="t" access="member"><Section>${body}</Section></Page>);`, {});
 const children = (page: PageTree | null): PageNode[] => (page?.root.c as PageNode[]) ?? [];
 const child = (page: PageTree | null, index = 0): PageNode => children(page)[index]!;
@@ -86,8 +86,8 @@ test("values resolve from settings, data results, and the row", () => {
   assert.equal(PAGE_MISSING_TEXT, "—");
 });
 
-test("the kit is 2 and the tree's version is still 1", () => {
-  assert.equal(PAGE_KIT, 2);
+test("the kit is 4 and the tree's version is still 1", () => {
+  assert.equal(PAGE_KIT, 4);
   assert.equal(PAGE_TREE_VERSION, 1);
   // A page that uses nothing from kit 2 says nothing about a kit or an order.
   const page = tree(LEADERBOARD);
@@ -101,7 +101,7 @@ test("kit 2's limits", () => {
       windows: PAGE_LIMITS.windows, windowFields: PAGE_LIMITS.windowFields, filters: PAGE_LIMITS.filters, filterChoices: PAGE_LIMITS.filterChoices,
       searchCharacters: PAGE_LIMITS.searchCharacters, refusalCharacters: PAGE_LIMITS.refusalCharacters, pageRows: PAGE_LIMITS.pageRows,
     },
-    { windows: 8, windowFields: 5, filters: 4, filterChoices: 25, searchCharacters: 100, refusalCharacters: 200, pageRows: 25 },
+    { windows: 8, windowFields: 8, filters: 4, filterChoices: 25, searchCharacters: 100, refusalCharacters: 200, pageRows: 25 },
   );
   // The ones from before are what they were.
   assert.deepEqual(
@@ -146,7 +146,7 @@ test("a tree can hold kit 2's parts, its kit and its order, and pruning keeps al
         { t: "Window", p: { id: { lit: "member" }, title: { lit: "Member" } }, row: { t: "Section", c: [{ t: "Person", p: { name: { row: ["name"] } } }] } },
       ],
     },
-    kit: PAGE_KIT, order: 10,
+    kit: 2, order: 10,
   };
   const seen = new Set<string>();
   const walk = (at: PageNode): void => {
@@ -339,7 +339,7 @@ test("a member gets no Window whose data is for admins; the list's opens is left
   assert.doesNotMatch(JSON.stringify(member), /Window|"person"|"cases"|user_id/);
   // The list still says which Window its rows open. A renderer opens a row only when it finds that Window, so this is harmless.
   assert.deepEqual(child(member).p!.opens, { lit: "member" });
-  assert.equal(member.kit, PAGE_KIT);
+  assert.equal(member.kit, 2);
 });
 
 test("what a member keeps of a Window is the parts that read only its row", () => {
@@ -352,4 +352,114 @@ test("what a member keeps of a Window is the parts that read only its row", () =
   assert.deepEqual(kept.row, { t: "Section", p: {}, c: [{ t: "Person", p: { name: { row: ["name"] } } }] });
   assert.deepEqual(member.data, [{ name: "people", args: {} }]);
   assert.doesNotMatch(JSON.stringify(member), /"person"|user_id|Strikes/);
+});
+
+test("kit 3 leaves prune all data-bound props and keep the surviving data indexes", () => {
+  for (const body of [
+    '<Progress value={bot.data("secret").points} /><Message of={bot.data("public").message} />',
+    '<Message of={bot.data("secret").message} /><Progress value={bot.data("public").points} />',
+    '<Progress value={1} max={bot.data("secret").max} /><Message of={bot.data("public")} />',
+    '<Progress value={1} label={bot.data("secret").label} /><Message of={bot.data("public")} />',
+    '<Message of="Hi" when={bot.data("secret").visible} /><Progress value={bot.data("public").points} />',
+  ]) {
+    const page = node(body);
+    const member = prunePage(page, "member", { data: { secret: "owner", public: "member" } })!;
+    assert.equal(member.v, 1);
+    assert.equal(member.kit, 3);
+    assert.deepEqual(member.data, [{ name: "public", args: {} }]);
+    assert.equal(inside(member).length, 1);
+    assert.doesNotMatch(JSON.stringify(member), /"secret"|"data":1/);
+    assert.equal(inside(prunePage(page, "owner", { data: { secret: "owner", public: "member" } })!).length, 2);
+  }
+  assert.equal(prunePage(node('<Message of={bot.data("secret")} />'), "member"), null);
+  assert.equal(prunePage(node('<Progress value={bot.data("secret")} />'), "member"), null);
+});
+
+test("a fold keeps its props and row values and disappears when its contents are pruned", () => {
+  const page = node('<Section title="Empty" fold /><Section title="Private" fold><Message of={bot.data("secret")} /></Section><Section title="Mixed" fold icon="users"><Progress value={bot.data("secret").points} /><Message of="Public" /></Section>');
+  const member = prunePage(page, "member")!;
+  assert.deepEqual(inside(member).map(part => part.p!.title), [{ lit: "Empty" }, { lit: "Mixed" }]);
+  assert.deepEqual(inside(member)[1]!.p, { title: { lit: "Mixed" }, fold: { lit: true }, icon: { lit: "users" } });
+  assert.deepEqual(nodes(inside(member)[1]!.c).map(part => part.t), ["Message"]);
+  assert.equal(prunePage(node('<Section title={bot.data("secret").title} fold><Message of="Public" /></Section>'), "member"), null);
+  const rows = tree('import { Page, List, Section, Progress, Message, bot } from "@camel/ui"; export default <Page title="Rows" access="member"><List of={bot.data("rows")}>{(row) => <Section title={row.name} fold><Progress value={row.points} /><Message of={row.message} /></Section>}</List></Page>;', {});
+  const pruned = prunePage(rows, "member", { data: { rows: "member" } })!;
+  assert.deepEqual(pruned.root, rows.root);
+  assert.equal(pruned.kit, 3);
+});
+
+test("unless stays an ordinary value for resolution and access pruning", () => {
+  const page = node('<Text when={!bot.data("secret").hidden}>Secret</Text><Stat label="Points" value={bot.data("public").points} unit="XP" when={!bot.data("public").hidden} />');
+  const member = prunePage(page, "member", { data: { secret: "owner", public: "member" } })!;
+  assert.equal(member.kit, 3);
+  assert.deepEqual(member.data.map(fetch => fetch.name), ["public"]);
+  assert.equal(inside(member).length, 1);
+  const stat = inside(member)[0]!;
+  assert.deepEqual(stat.p!.unless, { data: 0, path: ["hidden"] });
+  assert.deepEqual(resolveProps(stat, { data: [{ points: 10, hidden: false }] }), { label: "Points", value: 10, unit: "XP", unless: false });
+  assert.equal(prunePage(node('<Text when={!bot.data("secret").hidden}>Secret</Text>'), "member", { data: { secret: "owner" } }), null);
+  assert.deepEqual(resolveProp({ row: ["entered"] }, { row: { entered: true } }), true);
+  assert.deepEqual(resolveProp({ config: "hidden" }, { config: { hidden: false } }), false);
+});
+
+const kit4Tree = (body: string) => tree(`import { Page, Section, Text, Table, List, Tabs, Tab, Form, Field, FieldList, Message, Switch, Button, bot, config } from "@camel/ui";
+  export default <Page title="Test" access="member">${body}</Page>;`, {});
+
+test("kit 4 prunes a count or reorder action without dropping its tab or list", () => {
+  const original = kit4Tree(`<Tabs><Tab title="Queue" count={bot.data("private").count}><Text>{bot.data("public").label}</Text></Tab></Tabs>
+    <List of={bot.data("public").rows} reorder={bot.method("adminMove")} reorderArgs={{group:config.group}}>{(row) => <Text>{row.name}</Text>}</List>
+    <Table of={bot.data("public").rows} reorder={bot.method("move")} columns={[{key:"name",label:"Name"}]} />
+    <Switch label="Enabled" value={true} action={bot.method("adminSwitch")} />`);
+  const before = JSON.stringify(original);
+  const pruned = prunePage(original,"member",{data:{public:"member",private:"owner"},methods:{move:"member",adminMove:"owner",adminSwitch:"owner"}})!;
+  const [tabs,list,table] = children(pruned);
+  assert.equal(children(pruned).length,3);
+  assert.equal(nodes(tabs!.c)[0]!.p!.count,undefined);
+  assert.deepEqual(nodes(nodes(tabs!.c)[0]!.c)[0]!.c,[{data:0,path:["label"]}]);
+  assert.equal(list!.p!.reorder,undefined);
+  assert.equal(list!.p!.reorderArgs,undefined);
+  assert.deepEqual(table!.p!.reorder,{lit:"move"});
+  assert.deepEqual(pruned.methods,["move"]);
+  assert.equal(JSON.stringify(original),before);
+});
+
+test("kit 4 allowed counts remap data and denied reorder args preserve the list", () => {
+  const original = kit4Tree('<Tabs><Tab title="A" count={bot.data("private").count}><Text>A</Text></Tab><Tab title="B" count={bot.data("public").count}><Text>B</Text></Tab></Tabs><List of={bot.data("public").rows} reorder={bot.method("move")}>{(row)=><Text>{row.name}</Text>}</List>');
+  // Stored trees can contain a now-inaccessible argument even if a newer compiler refuses that read.
+  children(original)[1]!.p!.reorderArgs={args:{group:{data:0,path:["group"]}}};
+  const pruned=prunePage(original,"member",{data:{private:"owner",public:"member"},methods:{move:"member"}})!;
+  assert.deepEqual(nodes(child(pruned).c)[1]!.p!.count,{data:0,path:["count"]});
+  assert.equal(children(pruned)[1]!.p!.reorder,undefined);
+  assert.equal(children(pruned)[1]!.p!.reorderArgs,undefined);
+  assert.deepEqual(pruned.methods,[]);
+});
+
+test("pruning live Forms removes copied defaults and remaps later fetches", () => {
+  const original = kit4Tree('<Text>Public</Text><Form action={bot.method("save")} args={{internal:"staff-only"}}><Field name="text" label="Text" type="text" default="private-default" /><Message of={bot.data("preview")} live /></Form><Text>{bot.data("public").label}</Text>');
+  const before=JSON.stringify(original);
+  const pruned=prunePage(original,"member",{methods:{save:"owner"},data:{preview:"member",public:"member"}})!;
+  assert.deepEqual(pruned.data,[{name:"public",args:{}}]);
+  assert.deepEqual(children(pruned)[1]!.c,[{data:0,path:["label"]}]);
+  assert.doesNotMatch(JSON.stringify(pruned),/staff-only|private-default/);
+  assert.equal(JSON.stringify(original),before);
+});
+
+test("pruning a controller removes dependent Fields and their copies in live preview args", () => {
+  const fields = '<Field name="kind" label="Kind" type="select" choices={[{label:"Private",value:"private-kind"}]} default={bot.data("private").kind} /><Field name="detail" label="Detail" type="text" default="private-detail" showIf={{key:"kind",equals:"private-kind"}} /><Field name="public" label="Public" type="text" default="hello" />';
+  const original=kit4Tree('<Form action={bot.method("save")}>'+fields+'<FieldList name="questions" label="Questions" default={[{kind:"private-kind",detail:"private-detail",public:"hello"}]}>'+fields+'</FieldList><Message of={bot.data("preview")} live /></Form>');
+  const before=JSON.stringify(original);
+  const pruned=prunePage(original,"member",{methods:{save:"member"},data:{private:"owner",preview:"member"}})!;
+  assert.doesNotMatch(JSON.stringify(pruned),/private-kind|private-detail/);
+  const fieldsKept=nodes(child(pruned).c);
+  assert.deepEqual(fieldsKept.map(field=>field.t),["Field","FieldList","Message"]);
+  assert.deepEqual(fieldsKept[1]!.p!.default,{lit:[{public:"hello"}]});
+  assert.deepEqual(pruned.data,[{name:"preview",args:{public:{lit:"hello"},questions:{lit:[{public:"hello"}]}}}]);
+  assert.equal(JSON.stringify(original),before);
+});
+
+test("a pruned reorder method stays named when another surviving action still uses it", () => {
+  const original=kit4Tree('<List of={bot.data("private")} reorder={bot.method("move")}>{(row)=><Text>{row.name}</Text>}</List><Button label="Move" action={bot.method("move")} />');
+  const pruned=prunePage(original,"member",{data:{private:"owner"},methods:{move:"member"}})!;
+  assert.deepEqual(pruned.methods,["move"]);
+  assert.equal(children(pruned).length,1);
 });

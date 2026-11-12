@@ -1,0 +1,97 @@
+{
+  "v": 1,
+  "kit": 2,
+  "id": "fragment-window",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "items",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "opens": {
+            "lit": "item"
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Window",
+        "p": {
+          "id": {
+            "lit": "item"
+          },
+          "title": {
+            "lit": "Item"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {},
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "title": {
+                  "lit": true
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "name"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {},
+              "c": [
+                {
+                  "row": [
+                    "description"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

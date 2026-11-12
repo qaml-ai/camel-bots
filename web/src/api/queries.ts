@@ -29,7 +29,9 @@ export const keys = {
   serverBots: (guildId: string) => ["servers", guildId, "bots"] as const,
   serverSettings: (guildId: string, botId: string) => ["servers", guildId, "bots", botId, "settings"] as const,
   /** A server's channels or roles for a bot's settings pickers (the test server's, for previews: `preview`). */
-  configTargets: (botId: string, guild: string, kind: "channels" | "roles" | "preview") => ["bots", botId, "config-targets", guild, kind] as const,
+  configTargets: (botId: string, guild: string, kind: "channels" | "roles" | "preview" | "emojis") => ["bots", botId, "config-targets", guild, kind] as const,
+  /** A page's member field (kit 3): the server's people whose names start with `q`. */
+  serverMembers: (botId: string, guild: string, q: string) => ["bots", botId, "config-targets", guild, "members", q] as const,
   secrets: (id: string) => ["bots", id, "secrets"] as const,
   versions: (id: string) => ["bots", id, "versions"] as const,
   /** Its events: all of them, or (`hideIgnored`) only what Activity shows while its switch is off. */
@@ -216,13 +218,15 @@ export const appsUnavailable = (error: unknown) => error instanceof ApiError && 
 export const useApp = (id: string | null) => useQuery({ queryKey: keys.app(id ?? ""), queryFn: () => api.app(id!), enabled: !!id });
 /**
  * The servers an app's bot is in; `poll` re-asks every few seconds (while waiting for it to be added somewhere), and
- * can go by the servers known so far.
+ * can go by the servers known so far. `fresh`: asked again whenever it starts (an id given), however recent the list
+ * known already is.
  */
-export const useAppGuilds = (id: string | null, poll: boolean | ((servers: string[] | undefined) => boolean) = false) =>
+export const useAppGuilds = (id: string | null, poll: boolean | ((servers: string[] | undefined) => boolean) = false, fresh = false) =>
   useQuery({
     queryKey: keys.appGuilds(id ?? ""),
     queryFn: () => api.appGuilds(id!),
     enabled: !!id,
+    ...(fresh ? { staleTime: 0 } : {}),
     refetchInterval: (query) => ((typeof poll === "function" ? poll(query.state.data?.map((guild) => guild.id)) : poll) ? 3000 : false),
   });
 

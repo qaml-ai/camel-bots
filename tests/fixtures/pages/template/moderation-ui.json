@@ -38,7 +38,31 @@
           "can_stop": {
             "type": "boolean"
           },
+          "can_remove": {
+            "type": "boolean"
+          },
+          "can_fine": {
+            "type": "boolean"
+          },
+          "can_onit": {
+            "type": "boolean"
+          },
+          "can_joke": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "gives_strike": {
+            "type": "boolean"
+          },
+          "undo_cases": {
+            "type": "integer"
+          },
           "text": {
+            "type": "string"
+          },
+          "spoiler_text": {
             "type": "string"
           },
           "gone_line": {
@@ -80,6 +104,12 @@
           "answer_line": {
             "type": "string"
           },
+          "ticket_id": {
+            "type": "string"
+          },
+          "ticket_name": {
+            "type": "string"
+          },
           "undo_line": {
             "type": "string"
           },
@@ -87,6 +117,15 @@
             "type": "string"
           },
           "keep_line": {
+            "type": "string"
+          },
+          "remove_line": {
+            "type": "string"
+          },
+          "delete_line": {
+            "type": "string"
+          },
+          "missing_line": {
             "type": "string"
           }
         },
@@ -96,7 +135,12 @@
           "can_undo",
           "can_answer",
           "can_accept",
-          "can_stop"
+          "can_stop",
+          "can_remove",
+          "can_fine",
+          "can_onit",
+          "can_joke",
+          "can_delete"
         ],
         "additionalProperties": false
       }
@@ -180,6 +224,9 @@
                 "case_id": {
                   "type": "integer"
                 },
+                "undo_cases": {
+                  "type": "integer"
+                },
                 "at": {
                   "type": "number"
                 },
@@ -205,6 +252,9 @@
                   "type": "string"
                 },
                 "text": {
+                  "type": "string"
+                },
+                "spoiler_text": {
                   "type": "string"
                 },
                 "gone_line": {
@@ -362,10 +412,16 @@
               "ban_title": {
                 "type": "string"
               },
+              "ban_line": {
+                "type": "string"
+              },
               "accounts": {
                 "type": "integer"
               },
               "can_ban": {
+                "type": "boolean"
+              },
+              "can_not": {
                 "type": "boolean"
               }
             },
@@ -374,8 +430,10 @@
               "started_line",
               "done_line",
               "ban_title",
+              "ban_line",
               "accounts",
-              "can_ban"
+              "can_ban",
+              "can_not"
             ],
             "additionalProperties": false
           }
@@ -532,6 +590,9 @@
             "type": "string"
           },
           "now_line": {
+            "type": "string"
+          },
+          "missing_line": {
             "type": "string"
           }
         },
@@ -785,6 +846,10 @@
         "type": "object",
         "properties": {
           "case": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cases": {
             "type": "integer",
             "minimum": 1
           }

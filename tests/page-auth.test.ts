@@ -8,7 +8,7 @@ import { GuildAccess } from "../src/api/guild-access.ts";
 
 for (const method of ["pageRights", "authorize"] as const) test(`${method} does not reveal an installation, including when Discord fails; owners and editors retain 404`, async t => {
   const guild = "100000000000000001", absent = "100000000000000002";
-  let asks = 0, installedReads = 0, publicReads = 0, manager = false, discordError: ApiError | null = null;
+  let asks = 0, installedReads = 0, publicReads = 0, manager = false, closedMember = false, discordError: ApiError | null = null;
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const access = new GuildAccess({
@@ -21,9 +21,13 @@ for (const method of ["pageRights", "authorize"] as const) test(`${method} does 
           assert.match(sql, /exists\(select 1 from bot_public_links where bot = \$1 and blocked_at is not null\) as blocked/);
           assert.match(sql, /select o.owner, r.version/);
           assert.match(sql, /left join bot_releases r on r.bot = \$1 left join bot_versions v on v.bot = r.bot and v.version = r.version/);
+          assert.match(sql, /left join app_guilds a on a\.app = d\.app and a\.guild = \$2/);
+          assert.match(sql, /d\.app is not null and not \(coalesce\(a\.owner_id = b\.owner, false\)/);
+          assert.match(sql, /c\.bot = b\.bot and c\.person = a\.owner_id/);
+          assert.match(sql, /v\.manifest->'config' from bot_releases r join bot_versions v.*as config/);
         }
         publicReads++;
-        return { rows: [{ owner: values[0] === "missing" ? null : "owner", other: false, per_server: false, blocked: false, version: values[0] === "missing" ? null : 1 }] };
+        return { rows: [{ owner: values[0] === "missing" ? null : "owner", other: false, stranger: closedMember, per_server: false, blocked: false, version: values[0] === "missing" ? null : 1, config: {} }] };
       }
       if (sql.includes("select b.guild")) {
         installedReads++;
@@ -37,7 +41,8 @@ for (const method of ["pageRights", "authorize"] as const) test(`${method} does 
       assert.equal(path, "/users/@me/guilds");
       asks++;
       if (discordError) throw discordError;
-      return manager ? [{ id: guild, permissions: "32" }, { id: absent, permissions: "32" }] : [];
+      return manager ? [{ id: guild, permissions: "32" }, { id: absent, permissions: "32" }]
+        : closedMember ? [{ id: guild, permissions: "0" }] : [];
     } } as any,
   });
   const denied = async (bot: string, guild: string, user = "stranger") => {
@@ -60,6 +65,17 @@ for (const method of ["pageRights", "authorize"] as const) test(`${method} does 
   assert.equal(asks, 2, "an absent installation makes the same Discord call");
   assert.deepEqual(await denied("missing", guild), expected);
   assert.equal(asks, 3);
+  if (method === "pageRights") {
+    closedMember = true;
+    const before = asks;
+    for (const [bot, server] of [["bot", guild], ["bot", absent], ["missing", guild]]) {
+      assert.deepEqual(await denied(bot, server), expected);
+    }
+    assert.equal(asks, before + 3, "closed members do the same query and Discord work as absent bots and installations");
+    manager = true;
+    assert.deepEqual(await denied("bot", guild), expected, "closed managers without server fields have no page");
+    closedMember = false; manager = false;
+  }
   for (const status of [401, 429, 503]) {
     now += 31_000;
     discordError = new ApiError(status, "discord_error", "Discord refused", undefined, 7);
@@ -86,6 +102,25 @@ for (const method of ["pageRights", "authorize"] as const) test(`${method} does 
   const managerAbsent = method === "authorize" ? { status: 404, code: "not_found", message: "No such bot in that server" } : expected;
   assert.deepEqual(await denied("bot", absent), managerAbsent);
   assert.deepEqual(await denied("missing", guild), managerAbsent);
+});
+
+test("memberPageRights still queries ownership and the release for absent bots and empty candidates", async () => {
+  const seen: string[] = [];
+  const access = new GuildAccess({ db: { query: async (sql: string, values: unknown[]) => {
+    seen.push(sql);
+    assert.deepEqual(values, ["missing", []]);
+    if (/from bot_public_servers where bot = \$1 and guild = any\(\$2\)/.test(sql)) return { rows: [] };
+    assert.match(sql, /unnest\(\$2::text\[\]\)/);
+    assert.match(sql, /a\.app = d\.app and a\.guild = g\.guild/);
+    assert.match(sql, /c\.person = a\.owner_id/);
+    assert.match(sql, /v\.manifest->'config' from bot_releases r join bot_versions v.*as config/);
+    assert.match(sql, /v\.manifest->>'storage' = 'server'/);
+    return { rows: [] };
+  } } as any, auth: {} as any });
+  for (let i = 1; i <= 2; i++) {
+    assert.deepEqual([...await access.memberPageRights("missing", [])], []);
+    assert.equal(seen.length, 2 * i, "P7b's public-server read and P8's ownership read, fresh, even with no candidates");
+  }
 });
 
 test("member and manager lookups share only failures, including access-token failures, with bounded expiry", async t => {
@@ -308,10 +343,13 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
   const { compilePages } = await import("../src/api/pages.ts");
   const manifest = { ui: { data: {}, methods: {} } } as any;
   const compiled = compilePages({ "ui/index.tsx": 'import { Page, Section, Text } from "@camel/ui"; export default <Page title="Cases" access="member"><Text>Open cases</Text><Section><Text>None today</Text></Section></Page>;' }, manifest).pages;
-  let pages = compiled;
+  // A draft's version follows its files, so pages marked with another kit come as another version (`mark`): the server
+  // keeps what one version's pages show.
+  let pages = compiled, version = 1;
+  const mark = (kit: number) => { pages = compiled.map(tree => ({ ...tree, kit })); version++; };
   const bots = {
     setPageAuthorizer() {}, owned: async () => {}, worked: async () => {},
-    pageBuild: async () => ({ version: 1, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
+    pageBuild: async () => ({ version, generation: 0, savedHash: null, manifest, pages, config: {}, guild: { id: "100000000000000001", name: "Test" } }),
     pageRevision: async () => ({ generation: 0, savedHash: null }),
     pageMember: async () => null,
   };
@@ -324,7 +362,7 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
   assert.deepEqual(await shown("?kit=2"), plain);
   assert.doesNotMatch(JSON.stringify(plain), /Reload/);
   // The same page marked as needing kit 2: a tab that says no kit gets the line, first; one that says its kit does not.
-  pages = compiled.map(tree => ({ ...tree, kit: 2 }));
+  mark(2);
   const line = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
   for (const as of [undefined, "member"] as const) {
     for (const query of ["", "?kit=1", "?kit=", "?kit=abc", "?kit=0", "?kit=-1", "?kit=1.5", "?kit=Infinity"]) {
@@ -335,12 +373,13 @@ test("a tab from before kits is told to reload on a page that needs a kit: one T
     assert.deepEqual(await shown("?kit=2", as), { ...plain, kit: 2 });
   }
   // The response checks above guard the line's placement; pruning already copies the stored nodes.
-  // A future kit also tells a tab on kit 2 to reload.
-  pages = compiled.map(tree => ({ ...tree, kit: 3 }));
-  assert.deepEqual((await shown("?kit=2")).root.c, [line, ...plain.root.c!]);
+  // A kit 2 tab draws its own line for a newer kit. The server only tells tabs from before kits.
+  mark(3);
+  assert.deepEqual((await shown("?kit=1")).root.c, [line, ...plain.root.c!]);
+  assert.deepEqual(await shown("?kit=2"), { ...plain, kit: 3 });
   assert.deepEqual(await shown("?kit=3"), { ...plain, kit: 3 });
   // A kit of 1 is the first kit: nothing to reload for.
-  pages = compiled.map(tree => ({ ...tree, kit: 1 }));
+  mark(1);
   assert.doesNotMatch(JSON.stringify(await shown("")), /Reload/);
 });
 
@@ -350,7 +389,7 @@ test("server bot list hides pages whose only content is pruned", async () => {
   const manifest = { ui: { data: { secret: { access: "owner", input: { type: "object" } } }, methods: {} } } as any;
   const pages = compilePages({ "ui/index.tsx": 'import { Page, Text, bot } from "@camel/ui"; export default <Page title="Private" access="guildAdmin"><Text>{bot.data("secret")}</Text></Page>;' }, manifest).pages;
   const access = new GuildAccess({
-    db: { query: async (sql: string) => ({ rows: sql.includes("select distinct")
+    db: { query: async (sql: string) => ({ rows: sql.includes("from bot_public_servers s") ? [] : sql.includes("select distinct")
       ? [{ bot: "bot", owner: "owner", guildName: "Test" }]
       : [{ bot: "bot", name: "Bot", avatar_emoji: null, config: {}, pages, ui: manifest.ui }] }) } as any,
     auth: { accessToken: async () => "fake", discord: async () => [{ id: "100000000000000001", permissions: "32" }] } as any,

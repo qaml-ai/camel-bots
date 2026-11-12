@@ -5,6 +5,7 @@ import { keys } from "@/api/queries";
 import type { BotPageView, PageScope } from "@/api/pages";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
+import { faceOf } from "@/lib/rail";
 import { LoadError } from "./page-tab";
 import { PageView } from "./render";
 import { narrowedTo } from "./settings-edits";
@@ -26,11 +27,11 @@ export function PageLoading() {
  * `scope.as` (the preview only) draws it as the test server's admin or member sees it. Give it a `key` that changes
  * with the server, the page and its version, so nothing of one page stays on the next.
  */
-export function PageSurface({ bot, scope, view, reload }: { bot: Bot; scope: PageScope; view: BotPageView; reload: () => void }) {
+export function PageSurface({ bot, scope, view, reload, server }: { bot: Bot; scope: PageScope; view: BotPageView; reload: () => void; server?: { name: string; iconUrl?: string | null } }) {
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
-  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name });
+  const host = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, botName: bot.name, botFace: faceOf(bot), server });
   return <PageView host={host} />;
 }
 
@@ -52,5 +53,5 @@ export function PageSettings({ bot, scope, fields, onSaved }: { bot: Bot; scope:
   if (failed) return <LoadError onRetry={() => void failed.refetch()} />;
   if (guild === null || !query.data) return <div aria-busy="true"><span className="sr-only">{t("Loading…")}</span><Skeleton className="h-24 w-full" /></div>;
   const data = fields ? narrowedTo(query.data, fields) : query.data;
-  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={report} onSaved={onSaved} botName={bot.name} />;
+  return <SettingsRows key={`${scope.preview}:${guild}`} bot={bot.id} preview={scope.preview} data={data} onStateChange={report} onSaved={onSaved} />;
 }

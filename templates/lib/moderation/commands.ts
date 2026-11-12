@@ -12,13 +12,13 @@ import { readServer, type Server } from "./server.ts";
 import { mayDo } from "./exempt.ts";
 import { auditReason, deleteMessages, deletesNow, orNull, removalsNow, removeMember, tell, timeoutMember } from "./act.ts";
 import { activeStrikes, nextStep, parseSteps, stepFor } from "./strikes.ts";
-import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, ruleNameOf, serverFacts, standingBans, timedOut, timeoutNow, timeoutStillOn, unbans, type Case } from "./cases.ts";
+import { actRow, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, newCase, postCard, refusedWords, replacedWords, ruleNameOf, serverFacts, banStates, timedOut, timeoutNow, timeoutStillOn, type Case } from "./cases.ts";
 import { accountMadeAt } from "./checks.ts";
 import { appealFor, dmCard, removalDm, takeBackRemoval } from "./respond.ts";
 import { setupCommand } from "./setup.ts";
 import { rulesCommand } from "./rules.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { isId, mayActOnNow, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 export type Person = { id: string; name: string; avatar?: string };
 export interface StaffAction { action: "warn" | "timeout" | "kick" | "ban" | "unban"; reason: string; ms?: number; deleteSeconds?: number; banFor?: number }
@@ -83,8 +83,8 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
   // A strike's step would kick or ban them: /mod warn, a card and the page share this one check.
   if (what.action === "warn" && (await orNull(core.member(guild, target.id)))?.bot) return refuse("target", REPLY.botStrikes);
   if (what.action !== "unban") {
-    const refused = await core.mayActOn(guild, actor.id, target.id, verb);
-    if (refused) return refuse("target", refused);
+    const refused = await mayActOnNow(core, guild, actor.id, target.id, verb);
+    if (refused) return refused;
   }
   const facts = await serverFacts(ctx, server);
   const lifting = what.action === "timeout" && !what.ms;
@@ -114,6 +114,9 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
       if (step?.kind === "timeout") {
         const refused = await timeoutMember(ctx, guild, target, step.ms, audit);
         reply += refused ? ` ${refused.text}` : ` ${REPLY.stepRan(active, lengthWords(step.ms))}`;
+        // camel's rate (or a backlog) says the bot will try again: it does, from the queue, as respond.ts does, for
+        // this case only (runJob: not once it is undone or its strike removed).
+        if (refused?.why === "rate" || refused?.why === "busy") await core.queue.add(guild, "timeout", [{ user: target.id, ms: step.ms, reason: audit, case: caseId }], "moderation");
         if (!refused) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() + step.ms, guild, caseId);
       } else if (step) {
         await core.queue.add(guild, "remove", [{ user: target.id, name: target.name, action: step.kind, case: caseId, reason: what.reason }], "moderation");
@@ -148,8 +151,9 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
       await takeBackRemoval(ctx, server, caseId, target.id, ban, sent);
       return refuse("discord", refused.text);
     }
+    // Its time's end lifts this ban only (banTimeUp): the timer carries its case.
     if (ban && what.banFor) {
-      await core.timers.set({ guild, kind: "unban", key: target.id, when: new Date(Date.now() + what.banFor), data: { name: target.name } });
+      await core.timers.set({ guild, kind: "unban", key: target.id, when: new Date(Date.now() + what.banFor), data: { name: target.name, case: caseId } });
     }
     const deleted = what.deleteSeconds === 3600 ? "the last hour" : what.deleteSeconds === 86_400 ? "the last day" : what.deleteSeconds ? "the last 7 days" : null;
     reply = ban ? REPLY.banned(mention, deleted) : REPLY.kicked(mention);
@@ -177,9 +181,12 @@ async function staffCard(ctx: Ctx, core: ModCore, server: Server, settings: ModS
 
 /** Undo a staff action (its card's Undo; undoCase in buttons.ts is the way in): lift the timeout, unban, or take the strike back. */
 export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case, by: Actor): Promise<Result> {
-  // Unbanning (a ban, or the ban a strike's step made) takes the presser's own Ban Members, as the card's Ban does:
-  // asked first, so nothing is half done.
-  if (unbans(c, await standingBans(ctx, server.guild, [c])) && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // A ban's case (a ban, or a strike whose step banned them) takes the presser's own Ban Members, as the card's Ban
+  // does, whether or not that ban still stands: asked first, so nothing is half done. One a newer ban or unban replaced
+  // is refused, in words that follow what replaced it (replacedWords).
+  const ban = (await banStates(ctx, server.guild, [c]))(c), unban = c.kind === "ban" && ban?.standing === true;
+  if (ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  if (ban?.replaced) return refuse("handled", replacedWords(core, ban));
   // Lifting a timeout takes Timeout Members, as setting one does.
   if (c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).
@@ -193,28 +200,59 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
   const reason = auditReason("Undone", by.name, c.case_id);
   // Only the case's own timeout is lifted: one changed since (by staff above them, say) is theirs to keep.
   const lift = c.kind === "timeout" && timeoutStillOn(c, now);
-  const refused = lift ? await timeoutMember(ctx, server.guild, who, 0, reason) : c.kind === "ban" ? await removeMember(ctx, server, "unban", who, reason) : null;
-  // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again.
+  const refused = lift ? await timeoutMember(ctx, server.guild, who, 0, reason) : unban ? await removeMember(ctx, server, "unban", who, reason) : null;
+  // Discord wouldn't (a member already out is as good): it is still on, so the case stands and Undo works again. A
+  // timeout the bot's role isn't above can't be lifted any more than set: said as the lift.
   if (refused && refused.why !== "gone") {
     await handle(ctx, server.guild, [c.case_id], ["undone"], "right", "");
+    if (lift && refused.why === "role") return refuse("bot", REPLY.cantLift(c.user_name || "them"));
     return refuse("discord", refusedWords(refused, "Press Undo again in a minute."));
   }
-  if (c.kind === "ban") await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
+  if (unban) await core.timers.cancel({ guild: server.guild, kind: "unban", key: c.user_id });
   // A strike from staff may have pushed them to a timeout or a ban step: that goes with it.
   const lifted = await liftStepBan(ctx, core, server, c, by, "undone");
-  const timeout = c.kind === "warn" && (await liftOwnTimeout(ctx, server, c, by, now));
+  const timeout = c.kind === "warn" ? await liftOwnTimeout(ctx, core, server, c, by, now) : false;
   await markCard(ctx, c, CARD.handled.undone, CARD.handledBy(userMention(by.id), Date.now()));
   const timeoutLine = lift ? "Their timeout is lifted." : c.timed_out_until > Date.now() ? REPLY.timeoutChanged : REPLY.timeoutOver;
-  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timeoutLine}${timeout ? " Their timeout is lifted too." : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
+  return { ok: true, text: `Undone. ${c.kind === "warn" ? "The strike is gone." : c.kind === "ban" ? "They're unbanned." : timeoutLine}${timeout === true ? " Their timeout is lifted too." : timeout ? ` ${timeout}` : ""}${lifted === true ? " They're unbanned too." : lifted ? ` ${lifted}` : ""}` };
 }
+
+/**
+ * A timed ban's time is up: the bot unbans them and keeps the case, as /mod unban keeps one, so the ended ban no
+ * longer stands (Undo or Accept on it then lifts nothing) and History says it ended. One Discord refused is dropped.
+ * Only while the timer's own ban (`ban`, its case) still stands: not undone or accepted, and no newer ban or unban of
+ * them since, in Discord too. A ban lifted early and given again is that newer case's, and stays. A timer set before
+ * timers carried their case unbans as before.
+ */
+export async function banTimeUp(ctx: Ctx, server: Server, user: string, name: string, ban = 0): Promise<void> {
+  if (ban) {
+    const c = await getCase(ctx, server.guild, ban);
+    const own = c && c.user_id === user && c.status !== "undone" && c.status !== "accepted" ? (await banStates(ctx, server.guild, [c]))(c) : null;
+    if (!own?.standing) return;
+  }
+  const caseId = await newCase(ctx, server.guild, { user_id: user, user_name: name, kind: "unban", reason: "The ban's time is up", status: "right" });
+  const refused = await removeMember(ctx, server, "unban", { id: user, name: name || "them" }, auditReason("The ban's time is up", null, caseId));
+  if (refused) await dropCase(ctx, server.guild, caseId);
+}
+
+/** Which of the module's cases a camel bot's audit entry can carry the mark of, by what it did. */
+const MARKED: Readonly<Record<string, readonly string[]>> = {
+  ban: ["ban"], kick: ["kick"], unban: ["ban", "unban"], timeout: ["timeout", "untimeout", "warn", "remove", "urgent"],
+};
 
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
 export async function recordStaffAction(event: AuditEvent, ctx: Ctx, core?: ModCore): Promise<void> {
   const { entry } = event;
-  // This bot's own: camel writes "camel bot <name> (<its id>)", and its reasons carry "[case N]".
-  if (!entry.target || (entry.reason && (entry.reason.includes(`(${event.bot})`) || entry.reason.includes("[case ")))) return;
+  // This bot's own: camel writes "camel bot <name> (<its id>): " before every reason.
+  if (!entry.target || entry.reason?.includes(`(${event.bot})`)) return;
   const timeout = entry.action === "memberUpdate" && entry.changes?.some(change => change.key === "communication_disabled_until");
   if (!["ban", "kick", "unban"].includes(entry.action) && !timeout) return;
+  // And another camel bot's on this database: camel's own start, then the mark auditReason writes at the end,
+  // " [case N]", of this member's case of what it did. A person's reason that cites a case ("see [case 12]") is a
+  // person's action, and makes a case.
+  const mark = /^camel bot .+ \(\d{15,21}\): .* \[case ([1-9]\d{0,9})\]$/s.exec(entry.reason ?? "");
+  const marked = mark ? await getCase(ctx, event.guild, Number(mark[1])) : null;
+  if (marked && marked.user_id === entry.target && MARKED[timeout ? "timeout" : entry.action]!.includes(marked.kind)) return;
   await newCase(ctx, event.guild, { user_id: entry.target, kind: `discord-${timeout ? "timeout" : entry.action}`, by_id: entry.user ?? "", reason: entry.reason ?? "", status: "right" }, core);
 }
 
@@ -233,7 +271,7 @@ function historyLine(c: Case): string {
     const what = c.kind === "unsure" ? "Unsure about" : "Removed for";
     return `${head} · ${what} ${ruleNameOf(c)}${c.strikes ? ` · ${plural(c.strikes, "strike")}` : ""} · by the bot${undone}`;
   }
-  return `${head} · ${KIND_WORDS[c.kind] ?? c.kind} ${c.by_id ? userMention(c.by_id) : goneKinds.includes(c.kind) ? "the bot" : "someone"}${c.reason ? ` · '${fitText(c.reason, 80)}'` : ""}${undone}`;
+  return `${head} · ${KIND_WORDS[c.kind] ?? c.kind} ${c.by_id ? userMention(c.by_id) : goneKinds.includes(c.kind) || c.kind === "unban" ? "the bot" : "someone"}${c.reason ? ` · '${fitText(c.reason, 80)}'` : ""}${undone}`;
 }
 
 /** A member's record: active strikes and the next step, their account, and 10 cases a page, with what staff can do. */
@@ -277,7 +315,9 @@ export async function removeStrike(ctx: Ctx, core: ModCore, guild: string, actor
   const settings = await core.settings(guild);
   const server = await readServer(ctx, guild);
   const c = await getCase(ctx, guild, caseId);
-  if (!c || c.user_id !== member || c.cleared || c.strikes <= 0) return refuse(c ? "nothing" : "gone", "");
+  // Only one that still counts (a stale History's select may offer one undone, accepted or past Strikes last).
+  const counts = c && c.strikes > 0 && !c.cleared && c.status !== "undone" && c.status !== "accepted" && c.at > Date.now() - settings.strikesLast;
+  if (!c || c.user_id !== member || !counts) return refuse(c ? "nothing" : "gone", "");
   const theirs = await mayTakeBack(core, guild, actor.id, member, "remove strikes of");
   if (theirs) return theirs;
   await ctx.sql.exec("update moderation_cases set cleared = 1 where guild_id = ? and case_id = ?", guild, caseId);

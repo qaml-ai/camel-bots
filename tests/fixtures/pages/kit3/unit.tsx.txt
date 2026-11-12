@@ -1,0 +1,13 @@
+import { Page, Stat, Progress, Table, bot } from "@camel/ui";
+
+export default (
+  <Page title="Points" access="member">
+    <Stat label="Your balance" value={bot.data("summary").points} format="number" unit="coins" />
+    <Progress label="Next reward" value={bot.data("summary").points} max={bot.data("summary").goal} unit="coins" />
+    <Table of={bot.data("leaders")} columns={[
+      { key: "name", label: "Member" },
+      { key: "points", label: "Balance", format: "number", unit: "coins" },
+      { key: "earned", label: "Next reward", progress: "goal", unit: "coins" }
+    ]} />
+  </Page>
+);

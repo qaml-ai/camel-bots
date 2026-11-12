@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Avatar, DiscordLinkView, PersonTime } from "./cells";
 import { formatPageValue, plain } from "./format";
 import { dataIndexes, useFetchRow, usePageHost } from "./host";
+import { ChannelMentions, MarkdownLine, RoleMentions, Spoiler } from "./markdown-view";
 import { isCut, Tip } from "./tip";
 
 /**
@@ -48,19 +49,42 @@ const kidsOf = (node: PageNode | undefined) => (node?.c ?? []).filter(isPageNode
  */
 export const rowParts = (root: PageNode | undefined): PageNode[] => (!root ? [] : root.t === "Section" && root.p?.title === undefined ? kidsOf(root) : [root]);
 
-/** Whether a row written this way can show no Button: it has none, or `when` may hide each one. */
-const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => part.t !== "Button" || part.p?.when !== undefined);
+/**
+ * What a row's controls are: its Buttons and (kit 4) its Switches. They take the row's end, its actions' column in a
+ * message row, and a row that shows one has no chevron.
+ */
+export const isControl = (node: PageNode) => node.t === "Button" || node.t === "Switch";
+
+/** Whether a row written this way can show no control: it has none, or `when` may hide each one. */
+const canShowNoButton = (parts: readonly PageNode[]) => parts.every(part => !isControl(part) || part.p?.when !== undefined || part.p?.unless !== undefined);
+
+/** A Text of the usual size and tone, not a quote, a spoiler or a title: plain words. */
+const isPlainText = (node: PageNode) => node.t === "Text" && !isSmall(node) && !isQuote(node) && !isSpoiler(node) && node.p?.title === undefined
+  && (node.p?.size === undefined || ("lit" in node.p.size && node.p.size.lit === "md")) && (node.p?.tone === undefined || ("lit" in node.p.tone && node.p.tone.lit === "default"));
 
 /**
  * A list's rows' shape, decided once from the template as written, so every row of the list lines up even when `when`
  * hides some row's buttons: whether its rows start with a person, have a Tag, have Buttons, and (opening a window, when
  * a row can show no Button) keep a place for the chevron. Which rows end on one is each row's own (`RowItem`).
+ *
+ * For a row that does not start with a Person: `ends`, whether its last Buttons can take a column of their own
+ * (`endButtons`), so every row's Tag follows its first line's words, with that row's Buttons shown or not (index.css);
+ * and `name`, whether its first part is its name: plain words that always show, with a line of words or small print
+ * under them, drawn in the strong colour at 500 as a Discord list row's name over its quieter lines (the boards'
+ * record, `.m-case-line b`). Words with only a Tag or Buttons beside them (a report's message and its Remove it) are
+ * no name over anything, and a row of one Text is a list of lines: both keep their plain look.
  */
-export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean }
+export interface RowShape { person: boolean; tag: boolean; acts: boolean; go: boolean; ends: boolean; name: boolean }
 export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
   const parts = rowParts(root);
-  const acts = parts.some(part => part.t === "Button");
-  return { person: parts[0]?.t === "Person", tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts) };
+  const acts = parts.some(isControl);
+  const person = parts[0]?.t === "Person";
+  const first = parts[0], lines = rowLines(root);
+  return {
+    person, tag: parts.some(part => part.t === "Tag"), acts, go: opens && canShowNoButton(parts),
+    ends: !person && endButtons(parts).length > 0,
+    name: !person && first !== undefined && isPlainText(first) && first.p?.when === undefined && first.p?.unless === undefined && (lines.words || lines.small),
+  };
 }
 
 /**
@@ -70,12 +94,32 @@ export function rowShape(root: PageNode | undefined, opens: boolean): RowShape {
  */
 export function endButtons(written: readonly PageNode[]): readonly PageNode[] {
   let start = written.length;
-  while (start > 0 && written[start - 1]!.t === "Button") start--;
+  while (start > 0 && isControl(written[start - 1]!)) start--;
   return start > 0 ? written.slice(start) : [];
 }
 
+/**
+ * The lines a list's rows will have, read from its template as written, for its first load (render.tsx): a row that
+ * starts with a Person has its name's line, a line of words when a quote or other words come under the name, and a
+ * line of small print when small parts do; any other row its first line, a second when more words follow, and the
+ * small print. `when` is not asked, as the rows' shape never is. Tags and Buttons draw nothing while it loads (C11).
+ * A template with no words to read keeps the two lines a loading row always had.
+ */
+export interface RowLines { person: boolean; quote: boolean; words: boolean; small: boolean }
+export function rowLines(root: PageNode | undefined): RowLines {
+  const parts = rowParts(root).filter(part => part.t !== "Tag" && !isControl(part));
+  const under = parts.slice(1);
+  const readable = parts.some(part => part.t === "Text" || part.t === "DiscordLink" || part.t === "Person");
+  return {
+    person: parts[0]?.t === "Person",
+    quote: under.some(isQuote),
+    words: under.some(part => isQuote(part) || (part.t === "Text" && !isSmall(part))),
+    small: under.some(isSmall) || !readable,
+  };
+}
+
 /** The classes a list of these rows takes: the shape of its columns (index.css). */
-export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go");
+export const shapeClasses = (shape: RowShape) => cn(shape.person && "is-msgs", shape.tag && "has-tag", shape.acts && "has-acts", shape.go && "has-go", shape.ends && "has-ends", shape.name && "has-name");
 
 /**
  * A row that opens a window (window.tsx): the whole row is the target, and its name (or first part) is a real button
@@ -114,9 +158,19 @@ export function textOf(node: PageNode, at: PageResolver, locale: string): string
  * words take their direction as a whole (`dir="auto"`), which a `<bdi>` inside would hide from it.
  */
 export function textParts(children: PageNode["c"], at: PageResolver, format: PageFormat | undefined, locale: string): ReactNode[] {
+  // Kit 4: Discord's markdown, read from the Text's words together (a mark may open in one part and close in another),
+  // on one line here; a page's Text draws its blocks (render.tsx).
+  if (format === "markdown") {
+    const source = (children ?? []).map(child => (isPageNode(child) ? "" : formatPageValue(resolveValue(child, at), format, locale))).join("");
+    return [<MarkdownLine key="md" source={source} />];
+  }
   return (children ?? []).map((child, index) => {
     if (isPageNode(child)) return null;
-    const words = formatPageValue(resolveValue(child, at), format, locale);
+    const value = resolveValue(child, at);
+    const words = formatPageValue(value, format, locale);
+    // Kit 4: a role id, or a channel id, drawn as Discord's mention of it, named by the server.
+    if (format === "role" && !("lit" in child)) return <bdi key={index}><RoleMentions value={value} fallback={words} /></bdi>;
+    if (format === "channel" && !("lit" in child)) return <bdi key={index}><ChannelMentions value={value} fallback={words} /></bdi>;
     return "lit" in child ? <span key={index}>{words}</span> : <bdi key={index}>{words}</bdi>;
   });
 }
@@ -139,8 +193,12 @@ function MetaItem({ node, row }: { node: PageNode; row?: unknown }) {
   }
   if (!textOf(node, at, locale)) return null;
   const p = resolveProps(node, at);
-  return <span className={cn("dash-meta-i", p.tone === "success" && "is-success", p.tone === "warning" && "is-warning", p.tone === "danger" && "is-danger")}><span>{textParts(node.c, at, formatOf(p), locale)}</span></span>;
+  const words = textParts(node.c, at, formatOf(p), locale);
+  return <span className={cn("dash-meta-i", p.tone === "success" && "is-success", p.tone === "warning" && "is-warning", p.tone === "danger" && "is-danger")}><span>{isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words}</span></span>;
 }
+
+/** Kit 3: `<Text spoiler>`, its words hidden until pressed (markdown-view.tsx). */
+export const isSpoiler = (node: PageNode) => node.t === "Text" && node.p?.spoiler !== undefined && "lit" in node.p.spoiler && node.p.spoiler.lit === true;
 
 /** Small parts that follow each other: one line, joined by " · ", wrapping. */
 export function MetaLine({ parts, row }: { parts: readonly PageNode[]; row?: unknown }) {
@@ -157,7 +215,7 @@ function Quote({ node, row, whole }: { node: PageNode; row?: unknown; whole?: bo
   if (!ready) return <span className="dash-skel dash-quote-skel" />;
   const words = textOf(node, at, locale);
   if (!words) return null;
-  return <blockquote dir="auto" className={cn("dash-quote", whole && "is-whole")}>{words}</blockquote>;
+  return <blockquote dir="auto" className={cn("dash-quote", whole && "is-whole")}>{isSpoiler(node) ? <Spoiler>{words}</Spoiler> : words}</blockquote>;
 }
 
 /**
@@ -219,11 +277,11 @@ function Head({ person, row, opener }: { person: PageNode; row?: unknown; opener
 function Picture({ person, row }: { person: PageNode; row?: unknown }) {
   const { ready, at } = useWords(person, { row });
   const p = ready ? resolveProps(person, at) : {};
-  return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} className="dash-msg-avatar" /></div>;
+  return <div className="dash-msg-pic"><Avatar name={plain(p.name ?? "") || "—"} src={ready ? p.avatar : null} waiting={!ready} className="dash-msg-avatar" /></div>;
 }
 
 /** The chevron that ends a row that opens a window and shows no Button. */
-const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
+export const Chevron = () => <span className="dash-msg-go" aria-hidden="true"><ChevronRight /></span>;
 
 /**
  * A List's row that starts with a Person (13.1): its parts, already without those `when` hides. Its Tags and Buttons
@@ -234,8 +292,8 @@ export function MessageRow({ parts, written = parts, row, shape, draw, opener, g
   const key = (node: PageNode) => written.indexOf(node);
   const person = parts[0]!;
   const tags = parts.filter(part => part.t === "Tag");
-  const buttons = parts.filter(part => part.t === "Button");
-  const rest = parts.slice(1).filter(part => part.t !== "Tag" && part.t !== "Button");
+  const buttons = parts.filter(isControl);
+  const rest = parts.slice(1).filter(part => part.t !== "Tag" && !isControl(part));
   return <>
     <Picture person={person} row={row} />
     <div className="dash-msg-body">
@@ -264,7 +322,8 @@ export function PlainRow({ parts, written = parts, row, draw, opener, go }: { pa
   if (!tags.length && !opener) return <><div className="dash-row"><Flow parts={words} written={written} row={row} draw={draw} /></div>{end}</>;
   const rest = words.filter(part => part.t !== "Tag");
   const [first, ...after] = rest;
-  const lead = !first ? null : opener && first.t === "Text" && !isQuote(first) ? <OpenLead node={first} row={row} /> : <>
+  // A spoiler's words are a button of their own, so a row that opens a window gets a hidden button for the keyboard.
+  const lead = !first ? null : opener && first.t === "Text" && !isQuote(first) && !isSpoiler(first) ? <OpenLead node={first} row={row} /> : <>
     {isSmall(first) || isQuote(first) ? <Flow parts={[first]} written={written} row={row} draw={draw} /> : draw(first, key(first))}
     {opener ? <OpenHidden /> : null}
   </>;

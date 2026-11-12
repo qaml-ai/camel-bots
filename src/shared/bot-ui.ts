@@ -4,13 +4,13 @@
  * app share it. The JSON Schema checks are #677's (codex/bot-ui-preview, src/shared/bot-ui.ts).
  */
 export type UiJson = null | boolean | number | string | UiJson[] | { [key: string]: UiJson };
-interface SchemaBase { title?: string; description?: string; enum?: UiJson[] }
+interface SchemaBase { title?: string; description?: string; enum?: readonly UiJson[] }
 export type JsonSchema = SchemaBase & (
   | { type: "null" | "boolean" }
   | { type: "string"; minLength?: number; maxLength?: number }
   | { type: "number" | "integer"; minimum?: number; maximum?: number }
   | { type: "array"; items: JsonSchema; minItems?: number; maxItems?: number }
-  | { type: "object"; properties?: Record<string, JsonSchema>; required?: string[]; additionalProperties?: false }
+  | { type: "object"; properties?: Record<string, JsonSchema>; required?: readonly string[]; additionalProperties?: false }
 );
 
 /** Who may call a data or method: the bot's owner, its server's managers too, or anyone who may open the page. */

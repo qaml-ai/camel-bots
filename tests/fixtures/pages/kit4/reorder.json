@@ -1,0 +1,85 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "reorder",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "items",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "move"
+  ],
+  "configKeys": [
+    "group"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "reorder": {
+            "lit": "move"
+          },
+          "reorderArgs": {
+            "args": {
+              "group": {
+                "config": "group"
+              }
+            }
+          }
+        },
+        "row": {
+          "t": "Text",
+          "p": {},
+          "c": [
+            {
+              "row": [
+                "name"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "reorder": {
+            "lit": "move"
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "name",
+                "label": "Name"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

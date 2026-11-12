@@ -16,7 +16,7 @@ import { mockPages } from "./pages";
  *
  * Its dashboard (`/b/<code>/dashboard`), signed in: `?mockPublicViewer=` says who is looking. `member` (the default):
  * a plain member of Dice Goblins. `admin`: Dice Goblins' manager. `two`: a member of Cozy Corner and Dice Goblins'
- * manager. `other-member`: a plain member of Cozy Corner, a server that added it through its link (a member page, no bot id). `none`: in no server with it. `owner`: its owner (sent to their own dashboard). `fail`: Discord doesn't
+ * manager. `other-member`: a plain member of Cozy Corner, a server that added it through its link (a member page, no bot id). `other-admin`: Dice Goblins' manager, where the bot runs on its own app with one database and the server isn't its maker's: only the generated Settings page, and every data and method call refused (403). `none`: in no server with it. `owner`: its owner (sent to their own dashboard). `fail`: Discord doesn't
  * answer (503). `refused`: Discord refuses their sign-in (401); `password`: an account without Discord (403
  * discord_required). `?mockPublicPages=off`: pages are off, so the About page has no line about a dashboard and the
  * dashboard says it has nothing. The pages there are the bot's own (mock/pages.ts), asked for by the code.
@@ -76,7 +76,7 @@ function serversFor(count: number): PublicServer[] {
 }
 
 /** Who is looking at a public bot's dashboard (`?mockPublicViewer`), and the servers they share with it. */
-type Viewer = "member" | "other-member" | "admin" | "two" | "none" | "owner" | "fail" | "refused" | "password";
+type Viewer = "member" | "other-member" | "other-admin" | "admin" | "two" | "none" | "owner" | "fail" | "refused" | "password";
 const DICE_GOBLINS = { id: "900000000000000002", name: "Dice Goblins", iconUrl: null };
 const COZY_CORNER = { id: "900000000000000001", name: "Cozy Corner", iconUrl: null };
 const sharedWith = (viewer: Viewer): PublicDashboard["servers"] =>
@@ -84,6 +84,7 @@ const sharedWith = (viewer: Viewer): PublicDashboard["servers"] =>
     : viewer === "two" ? [{ ...COZY_CORNER, rights: "member" }, { ...DICE_GOBLINS, rights: "manager" }]
     : viewer === "member" ? [{ ...DICE_GOBLINS, rights: "member" }]
     : viewer === "other-member" ? [{ ...COZY_CORNER, rights: "member" }]
+    : viewer === "other-admin" ? [{ ...DICE_GOBLINS, rights: "manager" }]
     : [];
 
 /**
@@ -91,7 +92,7 @@ const sharedWith = (viewer: Viewer): PublicDashboard["servers"] =>
  * server, or the server's refusals: the code's (404), pages off (404) and a server they don't share with it (403).
  */
 export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => MockBot[], search: string, signedIn: () => boolean = () => true): Pick<Api, "publicLink" | "setPublicLink" | "newPublicLinkCode" | "publicServers" | "removePublicServer" | "publicBot" | "publicDashboard" | "publicBotText" | "setPublicText" | "reportPublicBot"> & {
-  pagesAt(code: string, guild: string | null): { bot: string; viewer: "guildAdmin" | "member" };
+  pagesAt(code: string, guild: string | null): { bot: string; viewer: "guildAdmin" | "member"; closed: boolean };
 } {
   const params = new URLSearchParams(search);
   const viewer = (params.get("mockPublicViewer") ?? "member") as Viewer;
@@ -243,7 +244,7 @@ export function mockPublicLinks(latency: () => Promise<unknown>, bots: () => Moc
       if (pagesOff) throw new ApiError(404, "pages_off", "Pages are disabled");
       const server = sharedWith(viewer).find((entry) => entry.id === guild);
       if (!server) throw new ApiError(403, "page_forbidden", "You no longer have access");
-      return { bot: bot.id, viewer: server.rights === "manager" ? "guildAdmin" : "member" };
+      return { bot: bot.id, viewer: server.rights === "manager" ? "guildAdmin" : "member", closed: viewer === "other-admin" };
     },
     async publicBotText(code, kind) {
       await latency();

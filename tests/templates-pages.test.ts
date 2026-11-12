@@ -230,7 +230,8 @@ test("who may read and who may act, and what each check asks of Discord", option
       editor: { open: ["refused", M], manage: ["refused", P], bans: ["refused", P], staff: ["refused", P] },
       manager: { open: ["runs", M], manage: ["runs", P], bans: ["refused", P], staff: ["refused", P] },
       staff: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["runs", P] },
-      member: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", P] },
+      // Someone who holds nothing at all is also read as a member: a timed-out member may hold that little (L7).
+      member: { open: ["runs", M], manage: ["camel", NONE], bans: ["camel", NONE], staff: ["refused", [...P, ...M]] },
     };
     assert.deepEqual(await gateTable(rig, "data", {}), reads);
     assert.deepEqual(await gateTable(rig, "method", {}), actions);
@@ -551,7 +552,7 @@ test("release 19's lib/core can't hold a module's page: a bot left with one besi
   const problems = left.problems.join("\n");
   assert.match(problems, /^bot\.ts:\d+ Property 'ui' does not exist on type 'Composed'\.$/m);
   assert.match(problems, /^lib\/pagedemo\/index\.ts:\d+ Object literal may only specify known properties, and 'ui' does not exist in type 'Module</m);
-  assert.match(problems, /^ui\/pagedemo\.tsx:\d+ bot\.data\("pagedemo_notes"\) isn't in ui\.data \(have: none\)$/m);
+  assert.match(problems, /^ui\/pagedemo\.tsx:\d+ bot\.data\("pagedemo_notes"\) isn't in ui\.data \(have none\)\. /m);
   // The same module, page and bot.ts beside today's lib/core (what the update leaves the bot with) pass.
   assert.deepEqual((await checkBotClean({ ...today, ...added }, { pool })).problems, []);
 });

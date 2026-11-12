@@ -11,8 +11,8 @@ import { Permissions } from "../src/discord/api.ts";
 import { memberPermissions } from "../src/discord/manage.ts";
 import { IDS, PAGE_PEOPLE, TemplateRig, type PageAs, type PagePerson, type Run } from "./template-harness.ts";
 import {
-  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith as originalRigWith, rowValue, send, setRow, skip, snowflake,
-  type Person,
+  A as CHANNEL_A, ALERTS, B as CHANNEL_B, C as CHANNEL_C, calls, cases, decideWith, jobs, message, newAccount, ok, replyText, rigWith as originalRigWith, rowValue, send, setRow, setStaff, skip, snowflake,
+  TIMED_OUT, type Person,
 } from "./templates-moderation-rig.ts";
 
 for (const storage of ["bot", "server"] as const) describe(`moderation page permissions: ${storage} storage`, () => {
@@ -36,6 +36,7 @@ const WORDS = {
   kick: "You need Kick Members in this server to do that.",
   timeout: "You need Timeout Members in this server to do that.",
   manage: "You need Manage Server in this server to do that.",
+  timedOut: "You're timed out in this server, so you can't do that until it ends.",
   cantCheck: "The bot can't check your permissions in this server.",
   notIn: "Only people in Guild A can use this.",
   reload: "That didn't work. Reload the page and try again.",
@@ -66,11 +67,14 @@ function said(run: Run, words: string) {
   assert.deepEqual(run.actions, []);
 }
 
-/** Refused at the module's door, before any of its code: one look at the person's permissions, no SQL at all. */
-function gated(run: Run, words: string) {
+/**
+ * Refused at the module's door, before any of its code: one look at the person's permissions, no SQL at all (and their
+ * member, when the permissions read as a timed-out member's: `reads`).
+ */
+function gated(run: Run, words: string, reads = ["memberPermissions"]) {
   said(run, words);
   assert.deepEqual(run.sql, []);
-  assert.deepEqual(run.calls.map(call => call.method), ["memberPermissions"]);
+  assert.deepEqual(run.calls.map(call => call.method), reads);
 }
 
 /** camel-bots turned the call away itself: none of the bot's code ran. */
@@ -388,7 +392,8 @@ for (const [who, label] of [["staff", "staff without Manage Server (Dee: kick, b
 
 // Security round two, ruling 33: Discord leaves a timed-out member View Channel and Read Message History alone, and
 // the host's memberPermissions (src/discord/manage.ts) now says so, so the page's gate and the cards' checks see it.
-test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Members by role) is refused every method at the page's door and every staff button on a card, lifting his own timeout too; his permissions come back when it ends; the owner is unaffected", options, async () => {
+// Round three, ruling 41: the door says he is timed out (his member read only then), not a permission he holds.
+test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Members by role) is refused every method at the page's door, told he is timed out, and every staff button on a card, lifting his own timeout too; his permissions come back when it ends; the owner is unaffected", options, async () => {
   const rig = await rigWith();
   try {
     const mo = newAccount(300, "Mo"), troll = newAccount(300, "Troll"), MODS = "100000000000000011";
@@ -413,7 +418,7 @@ test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Memb
     assert.deepEqual(rig.inServer.get(key), ["view", "history"]);
     const before = stateOf(rig);
     for (const [short, args] of [["act", { member: troll.id, what: "ban" }], ["act", { member: troll.id, what: "warn", reason: "x" }], ["undo", { case: removal.case_id }],
-      ["undo", { case: timeout }], ["raid", { raid: "1", what: "end" }]] as Array<[string, Args]>) gated(await asMo("method", short, args), WORDS.manage);
+      ["undo", { case: timeout }], ["raid", { raid: "1", what: "end" }]] as Array<[string, Args]>) gated(await asMo("method", short, args), WORDS.timedOut, ["memberPermissions", "fetchMember"]);
     const person = answered(await asMo("data", "person", { member: troll.id }));
     assert.deepEqual([person.can_warn, person.can_timeout, person.can_kick, person.can_ban], [false, false, false, false], "the member window offers nothing");
     const card = await rig.click(`moderation:ban:${troll.id}:${removal.case_id}`, { messageId: removal.card_id, channel: ALERTS, user: mo, modal: "moderation-ban", fields: { reason: "spam" } });
@@ -425,6 +430,37 @@ test("a moderator the owner timed out (Manage Server, Ban, Kick and Timeout Memb
     assert.ok(rig.inServer.get(key)!.includes("ban"), "a timeout that ended takes nothing");
     ok(await rig.pageAs("owner", "method", name("act"), { member: troll.id, what: "ban" }));
     assert.deepEqual(cases(rig, troll.id).map(c => c.kind), ["remove", "ban"], "the owner bans");
+  } finally { rig.close(); }
+});
+
+// Security round three, ruling 40: a moderator who is staff by a staff role keeps that role while timed out, and the
+// cards asked only the role. The staff check reads the member it already reads for the role, and says why.
+test("a moderator who is staff by a staff role alone (no Discord permission), timed out: every card button says \"You're timed out in this server, so you can't do that until it ends.\" and nothing is done; when it ends he may press again", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), troll = newAccount(300, "Troll"), STAFF = "100000000000000055";
+    setStaff(rig, [STAFF]);
+    rig.roles.set(mo.id, new Set([STAFF]));
+    decideWith(rig, { respect: 0.95 }, { respect: 0.96 });
+    ok(await message(rig, "you're so dumb nobody wants you here", { user: troll }));
+    const removal = cases(rig, troll.id)[0]!;
+    decideWith(rig, {});
+    TIMED_OUT.set(mo.id, Date.now() + 86_400_000);
+    const words = "You're timed out in this server, so you can't do that until it ends.";
+    const before = stateOf(rig);
+    const at = { messageId: removal.card_id, channel: ALERTS, user: mo };
+    const presses = [
+      await rig.click(`moderation:right:${removal.case_id}`, at), await rig.click(`moderation:undo:${removal.case_id}`, at),
+      await rig.click(`moderation:hist:${troll.id}`, at), await rig.click(`moderation:note:${troll.id}`, { ...at, modal: "moderation-note", fields: { note: "watch" } }),
+      await rig.click(`moderation:ban:${troll.id}:${removal.case_id}`, { ...at, modal: "moderation-ban", fields: { reason: "spam" } }),
+    ];
+    for (const run of presses) assert.equal(replyText(run), words);
+    assert.deepEqual(presses.flatMap(run => run.calls.filter(call => ["edit", "send", "timeout", "ban", "unban", "dm"].includes(call.method))), [], "nothing done, nothing drawn");
+    assert.equal(stateOf(rig), before, "nothing kept");
+
+    TIMED_OUT.delete(mo.id);
+    ok(await rig.click(`moderation:right:${removal.case_id}`, at));
+    assert.equal(statusOf(rig, removal.case_id), "right", "his timeout over, his Right call goes through");
   } finally { rig.close(); }
 });
 
@@ -560,7 +596,7 @@ test("a manager of a server reached by a public link that hasn't allowed the bot
 
 const INPUTS: Record<string, string[]> = {
   moderation_overview: [], moderation_cases: ["by", "limit", "member", "page", "q", "view", "what", "when"], moderation_people: ["limit", "page", "q", "who"],
-  moderation_person: ["member"], moderation_case: ["case"], moderation_answer: ["answer", "case", "strike"], moderation_undo: ["case"],
+  moderation_person: ["member"], moderation_case: ["case"], moderation_answer: ["answer", "case", "strike"], moderation_undo: ["case", "cases"],
   moderation_unstrike: ["case"], moderation_act: ["delete", "length", "member", "note", "reason", "what"], moderation_appeal: ["answer", "case", "note"],
   moderation_allow_appeals: ["member"], moderation_raid: ["accounts", "raid", "what"],
 };
@@ -599,7 +635,8 @@ test("no input takes the server or the person (and one sent anyway is turned awa
   }
 
   // A method names exactly what is missing: for someone who holds nothing (whom camel calls owner), Manage Server alone.
-  for (const [short, args] of acts(w)) gated(await rig.pageAs("member", "method", name(short), args, { rights: "owner" }), WORDS.manage);
+  // (Holding nothing at all, their member is read too: a timed-out member may hold that little. Code review L7.)
+  for (const [short, args] of acts(w)) gated(await rig.pageAs("member", "method", name(short), args, { rights: "owner" }), WORDS.manage, ["memberPermissions", "fetchMember"]);
   // A read that needed anything past Manage Server would ask Discord about a manager and stop one who holds nothing.
   const key = `${GUILD_A}:${IDS.bo}`;
   rig.inServer.set(key, []);

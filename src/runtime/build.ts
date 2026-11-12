@@ -145,8 +145,9 @@ export class Builds {
 
   private spawn(): ChildProcess {
     this.count++;
+    // --expose-gc: the worker collects between jobs (typecheck-worker.ts). It runs the compiler and no bot code.
     const worker = fork(new URL("./typecheck-worker.ts", import.meta.url), [], {
-      execArgv: [...workerArgv(), `--max-old-space-size=${this.limits.memoryMb}`],
+      execArgv: [...workerArgv(), `--max-old-space-size=${this.limits.memoryMb}`, "--expose-gc"],
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     });
     hold(worker, false);

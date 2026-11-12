@@ -1,0 +1,7 @@
+import { Page, Chart, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Entries" access="guildAdmin">
+    <Chart of={bot.data("entries")} kind="donut" x="name" y="count" label="Entries by prize" format="number" />
+  </Page>
+);

@@ -263,6 +263,39 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-chat-server-copy.spec.ts, "the ⋯ menu names the server copied, …" (found in a kit 4 browser run,
+  2026-11-11; 1 of 30 runs failed at `--repeat-each=30 --workers=6`, on origin/main as on the branch, each with
+  "Target page, context or browser has been closed" at Authorize): the pretend Discord tab closes itself in the
+  button's click handler, so the click sometimes can't return. The test now uses `authorize` (e2e/mock-discord.ts),
+  which waits for the tab to close instead. At `--repeat-each=60 --workers=6` it passes 60 of 60.
+
+- web/e2e/discord-bot-page.spec.ts, "the invite link: a server its app was in already doesn't count, and one added
+  after it does" (found on main, 2026-11-11: 3 of 6 pool runs failed, then 5 of 6 at `--repeat-each=6 --workers=6`,
+  always at line 735, the waiting line gone): the page was wrong, not the test. Add to Discord takes the servers its
+  app is in as it opens from Discord's answer, and that answer was the bot page's own list, fetched as the page loaded
+  and not asked for again for 15 seconds (the app's `staleTime`). The test adds the app to Dice Goblins just after the
+  page loads. When the page's list came back first, the window opened on the old list, its next check found Dice
+  Goblins, took it as just joined and moved on to picking a channel there. A person whose app joined a server in
+  another tab in the 15 seconds before following the invite link saw the same. The window now asks Discord again as it
+  opens (`useAppGuilds(…, fresh)`). 20 of 20 pass at `--repeat-each=20`, with 10 workers and with 20.
+
+- tests/ops-retention.test.ts, "the bot rollup keeps bots' lives and days in use…" (a pool run started at 23:59:57 UTC,
+  2026-11-11): its second rollup reads from 5 minutes (`ROLLUP_MARGIN_MS`) before where the first stopped up to now,
+  and that span held midnight, so it read two UTC days where the test expects one. The test now runs as of one fixed
+  moment, 23:59:59.9 UTC the day before: its rows, every rollup and the days it expects. `rollUpBots` and
+  `rollUpEventDays` take that moment as `now`, and without it read the database's clock once as they start and work
+  out every window from it; `rollUpEventDays` read `now()` in up to four statements, so a rollup running across
+  midnight could pick its days on one date and their people on the next. With the second rollup moved 0.2 s later,
+  past midnight, the test fails as it did on the pool.
+
+- tests/ops-query-parity.test.ts (the same run): the test began just after midnight. Its check that the rollup keeps
+  every person of every day compared ops_event_people with the raw events of every day before today, but the rollup
+  leaves the last five minutes for inserts still in flight (the dashboard reads them raw), and in the first five
+  minutes of a day those are the end of yesterday: people seen in yesterday's last second weren't kept yet. The check
+  leaves those five minutes out now, and the rows, every rollup and the checks share one moment read once from the
+  database (the dashboard queries read their own). With that moment at 00:00:01 UTC the old check fails as it did
+  on the pool and the new one passes; at 23:59:59.9 UTC, the dashboards read after midnight, it passes too.
+
 - web/e2e/secret-hosts.spec.ts, "an existing secret's requested policy is shown and only saved by its owner"
   (found on main, 2026-11-10: 8 of 20 runs failed at `--repeat-each=20 --workers=4`, always with `Cannot read
   properties of undefined (reading 'STRIPE_KEY')` at the first `stored()` check): the test pressed Save and went

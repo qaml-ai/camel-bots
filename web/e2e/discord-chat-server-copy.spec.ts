@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { authorize } from "./mock-discord";
 
 /**
  * The test channel's copied server (docs/test-server-copy.md), in mock mode: Rowan manages Cozy Corner and Dice Goblins
@@ -40,8 +41,7 @@ test("the ⋯ menu names the server copied, and the picker copies another, adds 
   await (await more(page, "mochi")).click();
   const popup = context.waitForEvent("page");
   await servers.getByRole("link", { name: "Add camelBot" }).click();
-  const discord = await popup;
-  await discord.getByRole("button", { name: "Authorize" }).click();
+  await authorize(await popup);
   await page.bringToFront();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await servers.getByRole("button", { name: "Study Hall" }).click();

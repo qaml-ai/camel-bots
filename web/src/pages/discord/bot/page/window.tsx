@@ -1,12 +1,15 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { isPageNode, type PageNode } from "@shared/pages";
+import type { PageMentions } from "@/api/pages";
 import { Dialog, DialogOverlay, DialogPortal } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { PhoneHeader } from "@/pages/settings/phone-header";
 import { InWindowContext } from "./actions";
 import { WindowRowContext, usePageHost } from "./host";
 import { isSmall } from "./message";
+import { UnsavedBarRoom } from "./unsaved-bar";
+import { UnsavedGuarded, UnsavedHeld, useUnsavedGuard } from "./unsaved-guard";
 
 /**
  * A window for one row (docs/design/pages.md, Kit 2; spec 6.4): written once at the top of the page with an id, opened
@@ -17,8 +20,11 @@ import { isSmall } from "./message";
 export interface Windows {
   /** Whether a Window with this id is in the tree: rows that name it open it. */
   has(id: string): boolean;
-  /** Opens it for a row (a copy is kept: the list under it may reload, page or lose the row). `from` gets focus back. */
-  open(id: string, row: unknown, from: HTMLElement | null): void;
+  /**
+   * Opens it for a row (a copy is kept: the list under it may reload, page or lose the row). `from` gets focus back.
+   * `mentions` (kit 3): the names the row's list was answered with, for a Message in the window that reads the row.
+   */
+  open(id: string, row: unknown, from: HTMLElement | null, mentions?: PageMentions): void;
 }
 export const WindowsContext = createContext<Windows>({ has: () => false, open: () => {} });
 export const useWindows = () => useContext(WindowsContext);
@@ -130,30 +136,104 @@ function focusOn(target: HTMLElement) {
 }
 
 /**
+ * Keeps a row's window where it opened. It is centred by its margins at the height it has as it opens, and its data
+ * lands after that: centred, it would grow from its middle and its head would jump up under the pointer (169px for a
+ * member's record at 1440, round 1 critic R3). So once it is open its top stays where centring put it, and what lands
+ * grows it downward, as far as the screen's margin under it (index.css, `data-held`); past that its body scrolls. A
+ * window whose data is still coming opens at least 640px tall (`is-loading`, index.css), so that top is about where a
+ * window with its data in would have it, and one that turns out shorter shrinks from the bottom. A new size of the
+ * screen centres it again. Returns what stops it.
+ */
+export function holdHead(box: Pick<HTMLElement, "dataset" | "style" | "offsetTop">, view: Pick<Window, "getComputedStyle" | "addEventListener" | "removeEventListener"> = window): () => void {
+  const place = () => {
+    // Centred again, for the screen as it is now: where its top is then is where it stays. The margin as laid out, to
+    // the fraction of a pixel; a browser that answers it otherwise ("auto") has its top in whole pixels.
+    delete box.dataset.held;
+    box.style.removeProperty("--dash-window-top");
+    const margin = view.getComputedStyle(box as HTMLElement).marginTop;
+    box.style.setProperty("--dash-window-top", /^\d+(\.\d+)?px$/.test(margin) ? margin : `${box.offsetTop}px`);
+    box.dataset.held = "";
+  };
+  place();
+  view.addEventListener("resize", place);
+  return () => view.removeEventListener("resize", place);
+}
+
+/** The most a held window is lifted once its data is in (`liftToFit`): a move too small to see. */
+export const LIFT_MOST = 24;
+
+/**
+ * Once a held window's data is all in, it is lifted by what it lacks of the height it wants (all its content, at most
+ * 85% of the screen), when that is `LIFT_MOST` or less: "almost fits" becomes "fits" (a case window 7px short, a
+ * record on a 768px screen). More than that and its body scrolls, its head where it was (polish critic). Returns the
+ * pixels it was lifted by.
+ */
+export function liftToFit(box: Pick<HTMLElement, "dataset" | "style" | "offsetHeight" | "querySelector">, view: Pick<Window, "innerHeight"> = window): number {
+  const body = box.querySelector<HTMLElement>(".dash-window-body");
+  const top = parseFloat(box.style.getPropertyValue("--dash-window-top"));
+  if (!body || box.dataset.held === undefined || !Number.isFinite(top)) return 0;
+  const lacks = Math.min(body.scrollHeight - body.clientHeight, view.innerHeight * 0.85 - box.offsetHeight);
+  if (!(lacks > 0 && lacks <= LIFT_MOST)) return 0;
+  box.style.setProperty("--dash-window-top", `${top - lacks}px`);
+  return lacks;
+}
+
+/**
  * The window itself (spec 6.4, 14.3): the same overlay as the confirm window, 600px wide and at most 85% of the
  * screen's height, its head staying put while the body scrolls (a line shows under the head once the body has
- * scrolled), its footer of buttons at the bottom, packed right. Not a side panel. On a phone it is the whole screen
- * with the app's phone header (a back arrow and the window's name), no cross, the footer above the phone's own bar.
+ * scrolled), its footer of buttons at the bottom, packed right. Not a side panel. It opens centred, and its top stays
+ * there while it is open (`holdHead`). On a phone it is the whole screen with the app's phone header (a back arrow and
+ * the window's name), no cross, the footer above the phone's own bar.
  *
  * Escape, the cross and a press outside close it, but only when nothing is open over it: a confirm opened from it is
  * the top window, and closes first. Focus goes into the window as it opens and back to the row's button as it closes
  * (`backTo`: the list's first row, or its title, when the row has left the list).
  * There is one dim behind it and any confirm over it: on a computer this window is hidden while a confirm is open.
+ *
+ * Kit 4 (probe critic, "the save trap"): while a Form in it has unsaved changes, the unsaved changes bar floats at the
+ * bottom of its body, over its footer, and its other Buttons and Switches and its close (Escape, the cross, a press
+ * outside, a phone's back arrow) are held back (unsaved-guard.tsx, `UnsavedHeld`): the bar turns red and shakes.
+ * After Save or Reset everything works again.
  */
-export function RowWindow({ title, row, from, head, body, foot, buttons, onClose }: {
-  title: string; row: unknown; from: HTMLElement | null; head: ReactNode; body: ReactNode; foot: ReactNode; buttons: number; onClose: () => void;
+export function RowWindow({ title, row, from, head, body, foot, buttons, loading = false, onClose }: {
+  title: string; row: unknown; from: HTMLElement | null; head: ReactNode; body: ReactNode; foot: ReactNode; buttons: number;
+  /** Some of what it shows is still coming: while its first data loads it is at least 640px tall (index.css). */
+  loading?: boolean; onClose: () => void;
 }) {
   const { t } = usePageHost();
   const [scrolled, setScrolled] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement | null>(null);
+  // What is unsaved in it holds its presses and its close back (under the surface's guard, so its presses are too).
+  const guard = useUnsavedGuard();
+  const close = () => guard.leave(onClose);
+  // Where it opened, it stays while its data lands (`holdHead`). The dialog draws it in its portal a moment after this
+  // component, so it is held from its own ref.
+  const unhold = useRef<(() => void) | null>(null);
+  const held = useCallback((element: HTMLDivElement | null) => {
+    box.current = element;
+    unhold.current?.();
+    unhold.current = element ? holdHead(element) : null;
+  }, []);
+  useEffect(() => () => unhold.current?.(), []);
+  // Its first load only: data fetched again later (after an action) keeps the size it has.
+  const [firstLoad, setFirstLoad] = useState(loading);
+  if (firstLoad && !loading) setFirstLoad(false);
+  // As its first data lands, a few pixels short are made up (`liftToFit`). A window whose data was in as it opened was
+  // centred whole.
+  const fitted = useRef(!loading);
+  useLayoutEffect(() => {
+    if (firstLoad || fitted.current || !box.current) return;
+    fitted.current = true;
+    liftToFit(box.current);
+  }, [firstLoad]);
   // Where the focus can go back to, found as the window opens, while its row is still in its list.
   const home = useRef<Home>({ row: null, list: null, name: null });
   useLayoutEffect(() => { home.current = homeOf(from); }, [from]);
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}>
+  return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogPortal>
       <DialogOverlay className="dash-dim bg-black/70" />
-      <DialogPrimitive.Content ref={box} aria-describedby={undefined} tabIndex={-1}
-        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled")}
+      <DialogPrimitive.Content ref={held} aria-describedby={undefined} tabIndex={-1}
+        className={cn("dash-window duration-200 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98]", scrolled && "is-scrolled", firstLoad && "is-loading")}
         onOpenAutoFocus={event => { event.preventDefault(); box.current?.focus(); }}
         // Escape is not this window's when it comes from something outside it. A confirm or a drop-down opened over it
         // has the focus as soon as it shows, but the dialog makes it the top window only after the next paint: until then
@@ -164,6 +244,8 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
           const at = event.target;
           const outside = at instanceof Element && at !== document.body && !box.current?.contains(at);
           if (outside || (at instanceof HTMLInputElement && at.type === "search" && at.value)) event.preventDefault();
+          // Kit 4: Escape on a row that is held to be moved (reorder.tsx) puts the row back; the window stays.
+          if (at instanceof Element && at.closest('.dash-grip[aria-pressed="true"]')) event.preventDefault();
         }}
         onCloseAutoFocus={event => {
           const to = backTo(from, home.current);
@@ -172,18 +254,23 @@ export function RowWindow({ title, row, from, head, body, foot, buttons, onClose
           focusOn(to);
         }}>
         <DialogPrimitive.Title className="sr-only">{title}</DialogPrimitive.Title>
-        <PhoneHeader title={title} back={t("Close window")} onBack={onClose} className="dash-window-bar bg-card min-[560px]:hidden" />
+        <PhoneHeader title={title} back={t("Close window")} onBack={close} className="dash-window-bar bg-card min-[560px]:hidden" />
         <header className="dash-window-head">{head}</header>
-        <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
-          <WindowRowContext.Provider value={{ row }}>
-            <InWindowContext.Provider value={true}>{body}</InWindowContext.Provider>
-          </WindowRowContext.Provider>
-        </div>
-        {buttons ? <footer className={cn("dash-window-foot", buttons >= 5 && "is-many")}>
-          <WindowRowContext.Provider value={{ row }}>
-            <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
-          </WindowRowContext.Provider>
-        </footer> : null}
+        <UnsavedGuarded guard={guard}><UnsavedHeld>
+          <div className="dash-window-body" onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}>
+            {/* The unsaved changes bar of a Form in it: last in the body, kept at its bottom while the body scrolls. */}
+            <UnsavedBarRoom>
+              <WindowRowContext.Provider value={{ row }}>
+                <InWindowContext.Provider value={true}>{body}</InWindowContext.Provider>
+              </WindowRowContext.Provider>
+            </UnsavedBarRoom>
+          </div>
+          {buttons ? <footer className={cn("dash-window-foot", buttons >= 5 && "is-many")}>
+            <WindowRowContext.Provider value={{ row }}>
+              <InWindowContext.Provider value={true}>{foot}</InWindowContext.Provider>
+            </WindowRowContext.Provider>
+          </footer> : null}
+        </UnsavedHeld></UnsavedGuarded>
         <DialogPrimitive.Close className="dash-modal-close dash-focus dash-window-x" aria-label={t("Close window")}>
           {/* Discord's cross: thin, 15px across with its round ends, in a 32px place to press (40px on a phone). */}
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.25 1.25l13.5 13.5m0-13.5l-13.5 13.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>

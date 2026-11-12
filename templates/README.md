@@ -78,7 +78,7 @@ handler's `needs`, never take one away, so that loosening who may ban is never a
 `released-ui.json` is the record (each released handler's `needs`, `input` and `output`),
 `src/templates/released-ui.ts` the rule, and `tests/templates-pages-copy.test.ts` the guard: it fails when the tree
 loses or narrows a released handler or takes a permission away from one, and when the record is behind the tree. The
-script refuses to record any of those without `--force`, which is for a person to type on purpose.
+script refuses to record any of those, `--force` or not (`--force` replaces `released.json`'s history only).
 
 **A bot from before pages updates first.** A module's page needs a `lib/core` that can hold one (version 4,
 `PAGES_CORE` in `src/templates/assemble.ts`), and adding a module never writes over the `lib/core` a bot has. So
@@ -203,7 +203,8 @@ row. These need changes to the restore and publish APIs before atomicity across 
     so give reads `["manageServer"]` and no more unless they must have it. Every handler takes the server and the
     person from `who` alone, and keeps to that server's rows. Data only reads and has an `empty` answer in its
     `output`'s shape, given only while the module's tables don't exist. At most 4 data and 5 methods (`PAGE_BUDGET`:
-    a bot has 32 of each, and the commonest all-in-one keeps to 24 so the bot's own pages have 8). Handlers without a
+    a bot has 32 of each, and the commonest all-in-one keeps to 24 so the bot's own pages have 8); moderation, the
+    flagship, has 5 and 7 (`PAGE_FLAGSHIP` in `tests/template-harness.ts`). Handlers without a
     `page.tsx` reach no bot, since only a bot with a module page exports `ui`. Once released, the names are add-only
     and `needs` only grows ("Fixes to templates"). Test it as each of `PAGE_PEOPLE` (below).
 

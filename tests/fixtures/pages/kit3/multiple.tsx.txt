@@ -1,0 +1,13 @@
+import { Page, Field, Form, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Multiple choices" access="guildAdmin">
+    <Form action={bot.method("save")}>
+      <Field name="channels" label="Channels" type="channel" multiple max={1} default={config.channels} />
+      <Field name="roles" label="Roles" type="role" multiple max={25} default={["100000000000000001"]} />
+      <Field name="members" label="Members" type="member" multiple />
+      <Field name="prizes" label="Prizes" type="select" multiple max={5} default={["coins", "role"]}
+        choices={[{ label: "Coins", value: "coins" }, { label: "Role", value: "role" }]} />
+    </Form>
+  </Page>
+);

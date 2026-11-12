@@ -202,6 +202,8 @@ export function botView(state: MockState, bot: StoredBot): Bot {
   const { dmChat, ...shown } = bot;
   return structuredClone({
     ...shown, avatarColor: bot.avatarColor ?? null, voice: bot.voice ?? DEFAULT_VOICE, picture: bot.app ? null : (bot.picture ?? null), usesLast24h: usesInLastDay(events), notAddedChannels: bot.notAddedChannels ?? [], pausedSchedules: bot.pausedSchedules ?? [],
+    // Its released version has one database and pages others could see: every released own-app bot, in the mock.
+    ...(bot.app && bot.releasedVersion !== null ? { strangerPagesHidden: true } : {}),
     chatsInDms: !!dmChat && !bot.app && bot.releasedVersion !== null && bot.status !== "paused",
     bindings: bot.bindings.map((binding) => ({ ...binding, camelInstalled: camelIn(state, binding.guildId) })),
     // Its "Made with camelAI" line with ?mockCredits (./made-with); the server sends it in one bot's answers only.

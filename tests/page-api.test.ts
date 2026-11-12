@@ -78,7 +78,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: access } as any);
   const authorize = node.dispatcher.authorizePage!;
   node.dispatcher.authorizePage = async (event, waitMs) => {
-    assert.ok(event.pageAuth!.guilds.every(guild => guild.id === G), "internal events include only the selected server");
+    assert.ok((event.pageAuth!.guilds ?? []).every(guild => guild.id === G), "internal events include only the selected server");
     return authorize(event, waitMs);
   };
   const request = async (path: string, input?: unknown) => {
@@ -174,10 +174,10 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
   assert.equal((await request(`?guild=${G}`)).status, 403);
   member = true; manager = true; asks = 0; removeAt = Infinity;
   assert.equal((await call("shared-answer-add")).status, 200);
-  assert.equal(asks, 2, "methods refresh once before dispatch, but short turns reuse that answer");
-  asks = 0; removeAt = 2;
+  assert.equal(asks, 1, "methods refresh once before loading, and short turns reuse that answer");
+  asks = 0; removeAt = 1;
   assert.equal((await call("removed-before-dispatch")).status, 403);
-  assert.equal(asks, 2);
+  assert.equal(asks, 1);
   removeAt = Infinity;
   const database = await (node.dispatcher as any).options.store.open("pages");
   for (const [id, turn, demote] of [["removed-queued-add", 1, false], ["removed-second-wait", 2, true]] as const) {
@@ -198,7 +198,7 @@ test("HTTP pages: access matrix, pruning, read-only runs, dedupe, preview and fr
       };
       try {
         assert.equal((await call(id)).status, 403);
-        assert.equal(asks, 3, "a long queue wait refreshes Discord again");
+        assert.equal(asks, 2, "a long queue wait refreshes Discord again");
       } finally {
         database.beginEvent = begin;
         member = true; manager = true;
@@ -342,10 +342,12 @@ test("HTTP pages: access on every summary, and the owner's preview as its admin 
   assert.deepEqual((await request("/index?preview=true&kit=2")).value, whole.value);
   // The same pages marked as needing kit 2: a tab that asks without `kit` (one from before kits) is told to reload,
   // first on the page, in the draft and in a server; a tab that says its kit gets the page as it is.
+  // Pages that need another kit come from other source, so they carry another sourceHash: the server keeps what one
+  // version's pages show, by each page's source.
   const pageBuild = bots.pageBuild.bind(bots);
   (bots as any).pageBuild = async (...given: Parameters<typeof pageBuild>) => {
     const built: any = await pageBuild(...given);
-    return { ...built, pages: built.pages?.map((tree: object) => ({ ...tree, kit: 2 })) };
+    return { ...built, pages: built.pages?.map((tree: { sourceHash: string }) => ({ ...tree, kit: 2, sourceHash: `${tree.sourceHash}-kit2` })) };
   };
   const reloadLine = { t: "Text", p: {}, c: [{ lit: "Reload this tab to see the whole page." }] };
   for (const where of ["preview=true", `guild=${G}`]) {
@@ -617,7 +619,7 @@ test("image proxy exact hosts, sniffing, bounds and no credential forwarding", a
   }
 });
 
-test("image proxy: a Discord avatar's address may be kept for a day, any other image for five minutes", async () => {
+test("image proxy: Discord avatars and emoji images stay private for a day, other images for five minutes", async () => {
   const png = Buffer.from([137,80,78,71,13,10,26,10]);
   const fetcher = (async () => new Response(png, { headers: { "content-type": "image/png" } })) as typeof fetch;
   const kept = async (url: string) => (await pageImage(new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`), "images.example.test", fetcher)).headers.get("cache-control");
@@ -630,6 +632,7 @@ test("image proxy: a Discord avatar's address may be kept for a day, any other i
     `https://cdn.discordapp.com/avatars/${M}/${hash}.jpg`,
     `https://cdn.discordapp.com/guilds/${G}/users/${M}/avatars/${hash}.png?size=64`,
     "https://cdn.discordapp.com/embed/avatars/3.png",
+    ...["png", "webp", "gif", "jpg", "avif"].map(ext => `https://cdn.discordapp.com/emojis/${M}.${ext}?size=64`),
   ]) assert.equal(await kept(url), "private, max-age=86400", url);
   // Another allowed host, another kind of picture, or a path that only looks like one: as before.
   for (const url of [
@@ -643,6 +646,10 @@ test("image proxy: a Discord avatar's address may be kept for a day, any other i
     `https://cdn.discordapp.com/avatars/${M}/..%2f${hash}.png`,
     `https://cdn.discordapp.com/avatars/${hash}.png`,
     "https://cdn.discordapp.com/embed/avatars/3.gif",
+    `https://media.discordapp.net/emojis/${M}.png`,
+    `https://images.example.test/emojis/${M}.png`,
+    `https://cdn.discordapp.com/emojis/${M}.png/more.png`,
+    `https://cdn.discordapp.com/x/emojis/${M}.png`,
   ]) assert.equal(await kept(url), "private, max-age=300", url);
 });
 
@@ -698,4 +705,83 @@ test("image proxy limits each viewer to four concurrent fetches within the node 
   pending.push(pageImage(req, undefined, fetcher, M).catch(() => {}));
   release(); await Promise.all(pending);
   await assert.rejects(pageImage(req, undefined, fetcher, U), /failed/);
+});
+
+test("kit 3 picks and Message mentions cross the real page executor with injected trees", { skip: !existsSync(v8ExecBinary()) && !process.env.CI, timeout: 120_000 }, async t => {
+  const { DiscordRest } = await import("../src/discord/rest.ts");
+  const C = "200000000000000001", R = "800000000000000001";
+  const rest = await new FakeRest().start();
+  rest.handler = req => {
+    if (req.path === `/guilds/${G}/channels`) return { body: [{ id: C, name: "general", type: 0, permission_overwrites: [] }] };
+    // @everyone (the server's id) has View Channel, so a member sees #general's name.
+    if (req.path === `/guilds/${G}/roles`) return { body: [{ id: G, name: "@everyone", permissions: String(1 << 10) }, { id: R, name: "Helpers", color: 42, permissions: "0" }] };
+    if (req.path === `/guilds/${G}/members/${M}`) return { body: { user: { id: M, username: "alex" }, nick: "Alex", roles: [] } };
+    if (req.path.startsWith(`/guilds/${G}/members/`)) return { status: 404, body: { code: 10007, message: "Unknown Member" } };
+    return /\/commands$/.test(req.path) ? { body: [] } : undefined;
+  };
+  const { pool } = await testDatabase();
+  const v8 = new V8Exec({ prespawn: 1 });
+  const node = await createNode({ node: "page-kit3", database: pool(), dir: tempDir(), objects: new MemoryObjectStore(), port: 0, internalSecret: "test-secret", pool: v8,
+    discord: { token: "bot-token", applicationId: "500000000000000001", publicKey: ed25519().publicKeyHex, apiBase: rest.url, gateway: false },
+    camelRun: { url: "http://127.0.0.1:9", apiKey: "unused", configureCredits: false } });
+  t.after(async () => { await node.crash(); v8.close(); await rest.stop(); });
+  await node.directory.upsertBot({ id: "kit3", name: "kit3", description: "Pages" });
+  await node.directory.bind("kit3", G, [C]);
+  await node.db.query("insert into users(id,name) values ($1,'Owner'),($2,'Alex')", [U, M]);
+  await node.db.query("insert into app_bots(bot,owner) values ('kit3',$1)", [U]);
+  await node.db.query("insert into sessions(id,user_id,discord_tokens,expires_at) values ($1,$2,'fake',now() + interval '1 hour'),($3,$4,'fake',now() + interval '1 hour')", [`test-session-${U}`, U, `test-session-${M}`, M]);
+  const files = { "bot.ts": `export default { async message() {} };
+export const ui = {
+ methods: { save: { access: "member", input: { type: "object", properties: { channel: { type: "string" }, role: { type: "string" }, person: { type: "string" }, date: { type: "string" } } }, async run(args) { return args; } } },
+ data: { message: { access: "member", async run() { return { content: "<@${M}> <@&${R}> <#${C}>" }; } } }
+};` };
+  const bots = new Bots({ db: node.db, pool: v8, versions: node.versions, dispatcher: node.dispatcher,
+    rest: new DiscordRest({ token: "bot-token", baseUrl: rest.url, maxRetries: 0 }), admin: { directory: node.directory },
+    drafts: { read: async () => ({ files, problems: [], ignored: [] }) } } as any);
+  const build = await bots.bundle("kit3", files);
+  assert.ok(build.ok);
+  const pages: import("../src/shared/pages/tree.ts").PageTree[] = [{ v: 1, kit: 3, id: "index", title: { lit: "Test" }, access: "member", refresh: "off",
+    data: [{ name: "message", args: {} }], methods: ["save"], configKeys: [], sourceHash: "kit3", root: { t: "Page", c: [
+      { t: "Message" as import("../src/shared/pages/tree.ts").PageNodeType, p: { of: { data: 0, path: [] } } },
+      { t: "Form", p: { action: { lit: "save" } }, c: [
+        ...["channel", "role", "date"].map(type => ({ t: "Field" as const, p: { name: { lit: type }, type: { lit: type } } })),
+        { t: "Field", p: { name: { lit: "person" }, type: { lit: "member" } } },
+      ] },
+    ] } }];
+  const { version } = await node.versions.create("kit3", build.script, build.manifest, { pages });
+  await node.release("kit3", version);
+  const pageBuild = bots.pageBuild.bind(bots);
+  bots.pageBuild = async (...args) => ({ ...await pageBuild(...args), pages });
+  const run = bots.runPage.bind(bots);
+  let methods = 0;
+  bots.runPage = async (...args) => { if (args[3].op === "method") methods++; return run(...args); };
+  let who = U;
+  const auth = { session: async () => ({ id: `test-session-${who}`, user: { id: who, name: who === U ? "Owner" : "Alex" } }), accessToken: async () => "fake",
+    discord: async () => [{ id: G, name: "Test", permissions: "0" }] };
+  const api = createApi({ publicUrl: "https://example.test", bots, auth, guildAccess: new GuildAccess({ db: node.db, auth: auth as any, targets: bots }) } as any);
+  const request = async (path: string, body?: object) => {
+    const response = (await api(new Request(`https://example.test/api/bots/kit3/pages${path}`, body ? { method: "POST", headers: { "content-type": "application/json", "x-requested-with": "fetch" }, body: JSON.stringify(body) } : {})))!;
+    return { status: response.status, body: await response.json() as any };
+  };
+  const scope = { guild: G, preview: false, version };
+  let sequence = 0;
+  const call = (args: object, where: object = scope) => request("/call", { ...where, id: `real-kit3-${++sequence}`, method: "save", args });
+  for (const args of [{ channel: R }, { role: C }, { person: R }, { date: "2026-02-30" }]) {
+    const response = await call(args);
+    assert.deepEqual([response.status, response.body.error.code, response.body.error.field], [400, "field_invalid", Object.keys(args)[0]]);
+  }
+  assert.equal(methods, 0);
+  const args = { channel: C, role: R, person: M, date: "2026-11-12" };
+  assert.deepEqual(await call(args), { status: 200, body: { ok: true, result: args } });
+  assert.equal(methods, 1);
+  who = M;
+  assert.equal((await call({ channel: C })).status, 403);
+  assert.equal(methods, 1);
+  const data = await request("/data", { ...scope, fetches: [{ name: "message", args: {} }] });
+  assert.deepEqual(data.body[0].mentions, { users: { [M]: "Alex" }, roles: { [R]: { name: "Helpers", color: 42 } }, channels: { [C]: "general" } });
+  who = U;
+  const preview = { guild: null, preview: true, version: (await request("/index?preview=true&kit=3")).body.version };
+  const targets = await bots.previewConfigTargets(U, "kit3");
+  const previewArgs = { channel: targets.channels[0].id, role: targets.roles[0].id, person: U, date: "2026-11-12" };
+  assert.deepEqual(await call(previewArgs, preview), { status: 200, body: { ok: true, result: previewArgs } });
 });

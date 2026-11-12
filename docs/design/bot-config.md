@@ -171,9 +171,15 @@ following is how rights divide.
 
 | Caller | Bot-wide settings | A server's guild fields | Source, release, secrets, other servers |
 | --- | --- | --- | --- |
-| Bot owner | Read/write all defaults | Read/write for the bot's installed servers | Existing owner rights |
+| Bot owner or editor | Read/write all defaults | Read/write for the bot's installed servers | Existing owner/editor rights |
 | That server's owner, Administrator or Manage Server member | None | Read/write for that server only | None |
 | Ordinary member or signed-out visitor | None | None in generated Settings | None |
+
+On one database, managers in strangers' own-app servers see only generated Settings. They
+cannot run custom page data or methods. Without server fields they have no page. Ordinary members have no page
+there either. An own-app server is a stranger's when `app_guilds.owner_id` is missing, null, or names neither the
+bot's owner nor an editor. Per-server storage keeps the usual page access. Owners and editors keep full rights
+outside link-added servers, where P7b's rules apply. These page rules do not change settings or picker access in the table above.
 
 Guild-field declarations and fallback values are visible to that server's managers, so they are not
 private owner data. Reject `showIf` dependencies from a guild field onto a bot-only field: neither the

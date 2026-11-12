@@ -1,0 +1,60 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "stacked",
+  "title": {
+    "lit": "Activity"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "activity",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Activity"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Chart",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "kind": {
+            "lit": "bar"
+          },
+          "stacked": {
+            "lit": true
+          },
+          "x": {
+            "lit": "day"
+          },
+          "y": {
+            "lit": [
+              "messages",
+              "reactions",
+              "voice",
+              "invites"
+            ]
+          },
+          "label": {
+            "lit": "Points by source"
+          }
+        }
+      }
+    ]
+  }
+}

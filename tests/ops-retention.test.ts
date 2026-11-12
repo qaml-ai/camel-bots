@@ -25,13 +25,24 @@ async function world() {
   return { db, tool, rows };
 }
 
-/** The UTC day `n` days back, in SQL, and noon on it. */
-const day = (n: number) => `((now() at time zone 'utc')::date - ${n})`;
-const at = (n: number) => `((${day(n)} + time '12:00') at time zone 'utc')`;
-/** A moment today (UTC) already past: a minute ago, or midnight just gone. */
-const TODAY_AT = "greatest(now() - interval '1 minute', (now() at time zone 'utc')::date::timestamp at time zone 'utc')";
-/** The UTC day `n` days back, as the tools write it. */
-const dayAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+/**
+ * Times for rows and checks, as of `now` (one fixed moment, in SQL as `NOW`), or else as of the database's clock when
+ * each statement runs: `day(n)`, the UTC day `n` days back, in SQL, and `at(n)` noon on it; `TODAY_AT`, a moment today
+ * (UTC) already past: a minute ago, or midnight just gone; `dayAgo(n)`, the UTC day `n` days back, as the tools write it.
+ */
+function clock(now?: Date) {
+  const NOW = now ? `'${now.toISOString()}'::timestamptz` : "now()";
+  const day = (n: number) => `((${NOW} at time zone 'utc')::date - ${n})`;
+  return {
+    NOW, day,
+    at: (n: number) => `((${day(n)} + time '12:00') at time zone 'utc')`,
+    TODAY_AT: `greatest(${NOW} - interval '1 minute', (${NOW} at time zone 'utc')::date::timestamp at time zone 'utc')`,
+    dayAgo: (n: number) => new Date((now?.getTime() ?? Date.now()) - n * 86_400_000).toISOString().slice(0, 10),
+  };
+}
+const { day, at, TODAY_AT, dayAgo } = clock();
+/** 23:59:59.9 UTC yesterday: the last tenth of a second of a day, when a day worked out twice moves on to the next. */
+const lastTenth = () => new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000 - 100);
 
 /** A bot event: `when` is SQL (at(n), TODAY_AT); acted and worked as Dispatcher.record writes them (null: from before). */
 const event = (db: Db, bot: string, when: string, kind: string, fields: { ok?: boolean; acted?: boolean | null; worked?: boolean | null } = {}) =>
@@ -42,8 +53,8 @@ const botDays = async (db: Db) => (await db.query("select bot, owner, to_char(da
 const lifetimes = async (db: Db) => (await db.query(`
   select bot, owner, created_at, first_live_at, deleted_at, deleted_at is not null as deleted from bot_lifetimes order by bot`)).rows;
 
-/** A rollup as the watcher runs it, with the team (OPS_MCP_USERS) it removes deleted bots of. */
-const roll = (db: Db, options: { maxDays?: number; signal?: AbortSignal } = {}) => rollUpBots(db, { team: [TEAM], ...options });
+/** A rollup as the watcher runs it, with the team (OPS_MCP_USERS) it removes deleted bots of; `now`: as of then. */
+const roll = (db: Db, options: { maxDays?: number; signal?: AbortSignal; now?: Date } = {}) => rollUpBots(db, { team: [TEAM], ...options });
 /** Rollups until every day back to the first event is read (each reads a month of days at most). */
 async function rollUpAll(db: Db) {
   while (!(await roll(db)).caughtUp);
@@ -57,6 +68,11 @@ async function deleteRows(db: Db, bot: string) {
 
 test("the bot rollup keeps bots' lives and days in use: used and quiet count; heard, failed, untracked and AI work don't; again, the same rows", async () => {
   const { db } = await world();
+  // Its rows and every rollup as of one moment, the last tenth of a second of a day. As of the clock instead, a run
+  // started at 23:59:57 UTC (2026-11-11) had the second rollup read its last minutes as two days, one each side of
+  // midnight.
+  const now = lastTenth();
+  const { NOW, at, TODAY_AT, dayAgo } = clock(now);
   const [R1, R2, R3, ORPHAN] = ["b0000000000000r01", "b0000000000000r02", "b0000000000000r03", "b0000000000000r09"];
   await db.query("insert into users (id, name) values ($1, 'Ana'), ($2, 'Teammate')", [ANA, TEAM]);
   // Ana's bot, made 12 days ago, live 10 days ago (and again 3 days ago); her draft, never published; the team's bot.
@@ -76,7 +92,7 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   // A bot with no app_bots row (scripts/release.ts's) has no owner to keep.
   await event(db, ORPHAN, at(9), "command");
 
-  const first = await roll(db);
+  const first = await roll(db, { now });
   // Back to the first event, a UTC day at a time: from noon 9 days ago to now is 10 days.
   assert.deepEqual([first.kept, first.days, first.caughtUp, first.added], [3, 10, true, 5]);
   const days = [
@@ -95,16 +111,16 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   assert.equal(JSON.parse(state.value).at, first.through);
 
   // Again: the last minutes only, and nothing new.
-  const again = await roll(db);
+  const again = await roll(db, { now });
   assert.deepEqual([again.kept, again.added, again.days, again.caughtUp], [0, 0, 1, true]);
   assert.deepEqual(await botDays(db), days);
 
   // The draft goes live: its first-live time is kept at the next rollup. An event written just before the last rollup
   // read past its time (its insert began then) is read by the next.
   await db.query("insert into bot_versions (bot, version, script, manifest) values ($1, 1, '', '{}')", [R2]);
-  await event(db, R2, "now() - interval '2 minutes'", "command");
-  await db.query("update ops_state set value = $2 where key = $1", [BOT_ROLLUP_KEY, JSON.stringify({ at: new Date().toISOString() })]);
-  const published = await roll(db);
+  await event(db, R2, `${NOW} - interval '2 minutes'`, "command");
+  await db.query("update ops_state set value = $2 where key = $1", [BOT_ROLLUP_KEY, JSON.stringify({ at: now.toISOString() })]);
+  const published = await roll(db, { now });
   assert.deepEqual([published.kept, published.added], [1, 1]);
   assert.deepEqual((await lifetimes(db)).map(row => [row.bot, row.first_live_at !== null]), [[R1, true], [R2, true], [R3, true]]);
   const { rows: [r2Day] } = await db.query("select to_char((at at time zone 'utc')::date, 'YYYY-MM-DD') as day from bot_events where bot = $1", [R2]);
@@ -113,17 +129,17 @@ test("the bot rollup keeps bots' lives and days in use: used and quiet count; he
   // Read again from the start, a few days a call: each call goes on from where the last got, to the same rows.
   await db.query("delete from bot_days");
   await db.query("delete from ops_state where key = $1", [BOT_ROLLUP_KEY]);
-  const partial = await roll(db, { maxDays: 4 });
+  const partial = await roll(db, { maxDays: 4, now });
   assert.deepEqual([partial.days, partial.caughtUp, partial.through], [4, false, new Date(`${dayAgo(5)}T00:00:00Z`).toISOString()]);
   assert.deepEqual(await botDays(db), [{ bot: R1, owner: ANA, day: dayAgo(9) }, { bot: R1, owner: ANA, day: dayAgo(8) }, { bot: R3, owner: TEAM, day: dayAgo(9) }]);
-  assert.equal((await roll(db, { signal: AbortSignal.abort() })).days, 0, "stopped: no day read, its progress kept");
-  assert.equal((await roll(db)).caughtUp, true);
+  assert.equal((await roll(db, { signal: AbortSignal.abort(), now })).days, 0, "stopped: no day read, its progress kept");
+  assert.equal((await roll(db, { now })).caughtUp, true);
   assert.deepEqual(await botDays(db), [...days.slice(0, 4), { bot: R2, owner: ANA, day: r2Day.day }, days[4]]);
 
   // A kept bot whose app_bots row went another way than Bots.remove (its making failed) is marked deleted, and
   // anonymized in the same round: its day stays, under a random id with no owner.
   await deleteRows(db, R2);
-  assert.equal((await roll(db)).anonymized, 1);
+  assert.equal((await roll(db, { now })).anonymized, 1);
   const kept2 = await lifetimes(db);
   assert.deepEqual(kept2.map(row => [row.bot.startsWith("gone_") ? "gone" : row.bot, row.owner, row.deleted]), [[R1, ANA, false], [R3, TEAM, false], ["gone", null, true]]);
   assert.deepEqual((await botDays(db)).filter(row => row.owner === null), [{ bot: kept2[2].bot, owner: null, day: r2Day.day }]);

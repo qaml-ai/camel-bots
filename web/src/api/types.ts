@@ -583,6 +583,8 @@ export const botSchema = z.object({
   picture: z.string().nullable().optional().transform((picture) => picture ?? null),
   status: botStatusSchema,
   releasedVersion: z.number().nullable(),
+  /** Its released version has one database and a page others could see: in servers its owner doesn't own, those pages stay hidden. Absent from older servers. */
+  strangerPagesHidden: z.boolean().optional(),
   bindings: z.array(bindingSchema),
   updatedAt: time,
   /** The draft differs from the released version (true when nothing is released). */
@@ -890,7 +892,23 @@ export type ConfigChannel = z.infer<typeof configChannelSchema>;
 export type ConfigRole = z.infer<typeof configRoleSchema>;
 export const configChannelsSchema = z.object({ channels: z.array(configChannelSchema) });
 export const configRolesSchema = z.object({ roles: z.array(configRoleSchema) });
-export const configTargetsSchema = z.object({ channels: z.array(configChannelSchema), roles: z.array(configRoleSchema) });
+/**
+ * A server's member, as a page's member field offers one (kit 3): `GET /api/servers/:guild/bots/:bot/members?q=` and the
+ * preview's people. `name` is what the server shows (their nickname there, else their display name); `avatar` the
+ * picture's Discord address.
+ */
+export const serverMemberSchema = z.object({ id: z.string(), name: z.string(), username: z.string(), avatar: z.string().nullable().catch(null) });
+export type ServerMember = z.infer<typeof serverMemberSchema>;
+export const serverMembersSchema = z.object({ members: z.array(serverMemberSchema) });
+/**
+ * A server's own emoji, as a page's emoji field offers one (kit 4): `GET /api/servers/:guild/bots/:bot/emojis` and the
+ * preview's. Its picture is Discord's emoji address for `id`, through the page's image proxy.
+ */
+export const serverEmojiSchema = z.object({ id: z.string(), name: z.string(), animated: z.boolean().catch(false) });
+export type ServerEmoji = z.infer<typeof serverEmojiSchema>;
+export const serverEmojisSchema = z.object({ emojis: z.array(serverEmojiSchema) });
+/** The test server's channels and roles, and (kit 3) its people, (kit 4) its emojis: a node from before them sends none. */
+export const configTargetsSchema = z.object({ channels: z.array(configChannelSchema), roles: z.array(configRoleSchema), members: z.array(serverMemberSchema).optional(), emojis: z.array(serverEmojiSchema).optional() });
 export type ConfigTargets = z.infer<typeof configTargetsSchema>;
 /** A bot in a server, as GET /api/servers/:guild/bots lists it: `rights` says why the person may change its settings there. */
 export const configurableBotSchema = z.object({
@@ -1444,13 +1462,16 @@ export class ApiError extends Error {
   /** A 429's whole seconds until asking again works. */
   readonly retryAfter?: number;
   readonly profile?: z.infer<typeof creatorProfileSchema>;
-  constructor(status: number, code: string, message: string, retryAfter?: number, profile?: unknown) {
+  /** A page call's `field_invalid` (kit 3): the name of the field its words are about, when the server says. */
+  readonly field?: string;
+  constructor(status: number, code: string, message: string, retryAfter?: number, profile?: unknown, field?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
     if (retryAfter !== undefined) this.retryAfter = retryAfter;
     const parsed = creatorProfileSchema.safeParse(profile);
     if (parsed.success) this.profile = parsed.data;
+    if (typeof field === "string" && field) this.field = field;
   }
 }
 

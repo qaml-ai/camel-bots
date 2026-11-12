@@ -51,6 +51,17 @@ test("OpenAPI describes public links, policies, other servers and anonymous repo
   assert.ok(api.paths["/api/public-bots/{code}/privacy"]?.get);
 });
 
+test("OpenAPI describes page mentions and member pickers without exposing channel permissions", () => {
+  const api = openapi();
+  const route = api.paths["/api/servers/{guildId}/bots/{botId}/members"].get as any;
+  assert.ok(route.parameters.some((parameter: any) => parameter.name === "q" && parameter.in === "query"));
+  const schemas = api.components.schemas as any;
+  assert.ok(schemas.ConfigMember.properties.avatar);
+  assert.ok(schemas.ConfigTargets.properties.members);
+  assert.ok(schemas.PageDataResult.anyOf.some((result: any) => result.properties?.mentions));
+  assert.ok(!schemas.ConfigChannel.properties.everyoneCanView);
+});
+
 /** A zip's files by path, in order (its local headers: deflated or stored). */
 function unzip(archive: Buffer): Record<string, string> {
   const files: Record<string, string> = {};
@@ -2597,12 +2608,20 @@ test("channel and role settings: listing for the server's managers and its owner
   let bo: { owner: boolean; permissions: bigint } | null = { owner: false, permissions: Permissions.MANAGE_GUILD };
   const { node, discord, call, create, ana, bo: boCookie, db } = await appsNode(t, { member: user => user === "ana" ? anaIn ? { owner: false, permissions: 0n } : null : bo });
   const FORUM = "200000000000000031", CATEGORY = "200000000000000032", VOICE = "200000000000000033", HIDDEN = "200000000000000034", NEWS = "200000000000000035", ELSEWHERE = "200000000000000099";
+  const EMOJI = "900000000000000001";
   const STAFF = "800000000000000011", MEMBERS = "800000000000000012", BOT_ROLE = "800000000000000013";
   // A private channel: @everyone can't view it, the app's role can. BOT_USER is the shared app's own Discord user.
   const PRIVATE = "200000000000000036", BOT_USER = "700000000000000001";
   let channelsDown = false, rolesDown = false, memberDown = false, generalGone = false;
   const original = discord.handler;
   discord.handler = async request => {
+    if (request.path.startsWith(`/guilds/${GUILD}/members/search?`)) {
+      const query = new URL(request.path, "https://discord.test").searchParams;
+      assert.equal(query.get("limit"), "25");
+      if (query.get("query") === "fail") return { status: 403, body: { code: 50001, message: "Missing Access" } };
+      return { body: Array.from({ length: 30 }, (_, i) => ({ nick: i === 0 ? "Alex" : null,
+        user: { id: String(BigInt(USERS.bo.id) + BigInt(i)), username: `person${i}`, global_name: i === 1 ? "Sam" : null, avatar: null } })) };
+    }
     if (request.path === `/guilds/${GUILD}/channels` && request.headers.authorization === "Bot bot-token") {
       if (channelsDown) return { status: 500, body: { message: "Internal Server Error" } };
       return { body: [
@@ -2618,6 +2637,7 @@ test("channel and role settings: listing for the server's managers and its owner
         ] },
       ] };
     }
+    if (request.path === `/guilds/${GUILD}/emojis`) return { body: [{ id: EMOJI, name: "party", animated: true }] };
     if (request.path === "/users/@me" && request.headers.authorization === "Bot bot-token") return { body: { id: BOT_USER, username: "camel" } };
     if (request.path === `/guilds/${GUILD}/members/${BOT_USER}` && request.headers.authorization === "Bot bot-token") {
       return memberDown ? { status: 503, body: { message: "Service Unavailable" } } : { body: { roles: [BOT_ROLE] } };
@@ -2688,17 +2708,37 @@ test("channel and role settings: listing for the server's managers and its owner
     { id: NEWS, name: "news", kind: "announcement", category: "Chat" },
   ]);
   assert.ok(!channels.body.channels.some((channel: { id: string }) => channel.id === HIDDEN));
+  assert.deepEqual((await call(ana, "GET", `${base}/emojis`)).body, { emojis: [{ id: EMOJI, name: "party", animated: true }] });
+  assert.equal((await call(boCookie, "GET", `${base}/emojis`)).status, 200);
   const roles = await call(ana, "GET", `${base}/roles`);
   assert.deepEqual(roles.body, { roles: [{ id: STAFF, name: "<b>Staff</b>", color: 0x3498db }, { id: MEMBERS, name: "Members", color: 0 }] });
+  // Member search has the same rights and a bounded query and answer.
+  for (const suffix of ["", "?q=", `?q=${"x".repeat(101)}`]) assert.deepEqual(code(await call(ana, "GET", `${base}/members${suffix}`)), [400, "invalid_request"]);
+  for (const q of ["a", "x".repeat(100), "Al & S"]) {
+    const people = await call(ana, "GET", `${base}/members?q=${encodeURIComponent(q)}`);
+    assert.equal(people.status, 200, JSON.stringify(people.body));
+    assert.equal(people.body.members.length, 25);
+    assert.deepEqual(people.body.members.slice(0, 3), [
+      { id: USERS.bo.id, name: "Alex", username: "person0", avatar: null },
+      { id: String(BigInt(USERS.bo.id) + 1n), name: "Sam", username: "person1", avatar: null },
+      { id: String(BigInt(USERS.bo.id) + 2n), name: "person2", username: "person2", avatar: null },
+    ]);
+  }
+  assert.deepEqual(code(await call(ana, "GET", `${base}/members?q=fail`)), [409, "app_not_installed"]);
+  assert.equal((await call(boCookie, "GET", `${base}/members?q=a`)).status, 200);
   // A manager who doesn't own it; anyone else is refused, as for the settings themselves.
   assert.equal((await call(boCookie, "GET", `${base}/channels`)).status, 200);
   bo = { owner: false, permissions: Permissions.MANAGE_CHANNELS };
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/members?q=a`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/channels`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/emojis`)), [403, "not_a_manager"]);
   bo = null;
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/members?q=a`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/emojis`)), [403, "not_a_manager"]);
   bo = { owner: false, permissions: Permissions.MANAGE_GUILD };
-  for (const picker of ["channels", "roles"]) {
+  for (const picker of ["channels", "roles", "emojis"]) {
     assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots/bot_absent/${picker}`)), [404, "not_found"]);
   }
 
@@ -2726,8 +2766,10 @@ test("channel and role settings: listing for the server's managers and its owner
 
   // The owner outside the server: no browsing, but non-picker fields and a pasted id the server checks still save.
   anaIn = false;
+  assert.deepEqual(code(await call(ana, "GET", `${base}/members?q=a`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/channels`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/roles`)), [403, "not_in_server"]);
+  assert.deepEqual(code(await call(ana, "GET", `${base}/emojis`)), [403, "not_in_server"]);
   assert.equal((await save(ana, { greeting: "from outside" })).status, 200);
   assert.equal((await save(ana, { logChannel: NEWS })).status, 200, "a pasted id of that server");
   assert.deepEqual(code(await save(ana, { logChannel: ELSEWHERE })), [400, "invalid_request"]);
@@ -2752,7 +2794,12 @@ test("channel and role settings: listing for the server's managers and its owner
   assert.deepEqual(code(await call(boCookie, "GET", `/api/bots/${bot}/config/preview-targets`)), [404, "not_found"]);
   const previewTargets = await call(ana, "GET", `/api/bots/${bot}/config/preview-targets`);
   assert.equal(previewTargets.status, 200, JSON.stringify(previewTargets.body));
+  assert.deepEqual(previewTargets.body.emojis, []);
   assert.ok(previewTargets.body.channels.some((entry: { name: string }) => entry.name === "try"));
+  assert.deepEqual(previewTargets.body.members, [
+    { id: USERS.ana.id, name: "Ana", username: "ana", avatar: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png` },
+    { ...PREVIEW_PEOPLE.alex, username: "alex", avatar: null }, { ...PREVIEW_PEOPLE.sam, username: "sam", avatar: null },
+  ]);
 
   // A channel deleted later keeps its stored id (the form shows it as unavailable); adding another id beside it still saves.
   generalGone = true;

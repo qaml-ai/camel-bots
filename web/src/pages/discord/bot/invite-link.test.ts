@@ -47,6 +47,14 @@ describe("Let people use it, own app", () => {
     expect(render({ onOpen: undefined })).not.toContain("come back to this tab");
   });
 
+  it("says its pages stay hidden in servers they don't own, only for one database", () => {
+    const line = "In servers you don&#x27;t own, its pages stay hidden. It keeps one set of data for all its servers.";
+    expect(render()).not.toContain("its pages stay hidden");
+    expect(render({ oneDatabase: true })).toContain(line);
+    expect(render({ oneDatabase: true, app: undefined })).toBe("");
+    expect(render({ bot: camel, app: undefined, oneDatabase: true })).not.toContain("its pages stay hidden");
+  });
+
   it("puts Add to my apps behind More ways to use it, only when the app has that link", () => {
     expect(render()).not.toContain("More ways to use it");
     const userUrl = "https://discord.com/oauth2/authorize?client_id=123&integration_type=1&scope=applications.commands";

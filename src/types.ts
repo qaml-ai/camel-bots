@@ -524,7 +524,9 @@ export interface PageEvent {
   user: { id: string; name: string };
   op: "data" | "method"; name: string; args: Json; call: PageCall; version?: number;
   /** Internal session hash and request-scoped authorization for checks after queueing. Never exposed to bot code. */
-  pageAuth?: { session: string; version: number; guilds: import("./api/signup-context.ts").ListedGuild[]; access: import("./shared/bot-ui.ts").PageAccess; generation?: number; savedHash?: string | null;
+  pageAuth?: { session: string; version: number;
+    /** The server's entry the request's rights were judged by; absent when they needed none (an owner, a preview). */
+    guilds?: import("./api/signup-context.ts").ListedGuild[]; access: import("./shared/bot-ui.ts").PageAccess; generation?: number; savedHash?: string | null;
     /** A preview its owner looks at as an admin or as its member: who the owner is, and the narrower rights. */
     viewAs?: { owner: string; rights: "manager" | "member" } };
 }
@@ -755,8 +757,8 @@ export interface BotHost {
     fetchMember(guild: Snowflake, user: Snowflake): Promise<GuildMember | null>;
     /**
      * A member's permissions by name, in the server or (`channel`) in one of its channels, its overwrites applied: all of
-     * them for its owner or an Administrator, none in a channel they can't view. null when they aren't in the server.
-     * With `moderation` or `roles`.
+     * them for its owner or an Administrator, none in a channel they can't view, only `view` and `history` while they are
+     * timed out (as Discord leaves a timed-out member). null when they aren't in the server. With `moderation` or `roles`.
      */
     memberPermissions(guild: Snowflake, user: Snowflake, channel: Snowflake | null): Promise<CommandPermission[] | null>;
     /**

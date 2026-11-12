@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "form-when",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "notes"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "note"
+              },
+              "label": {
+                "lit": "Note"
+              },
+              "type": {
+                "lit": "text"
+              },
+              "when": {
+                "config": "notes"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "tab-count-columns",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "queue",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [
+    "count"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Tabs",
+        "p": {},
+        "c": [
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Queue"
+              },
+              "count": {
+                "data": 0,
+                "path": [
+                  "total"
+                ]
+              }
+            },
+            "c": [
+              {
+                "t": "Section",
+                "p": {
+                  "columns": {
+                    "lit": 4
+                  }
+                },
+                "c": [
+                  {
+                    "t": "Text",
+                    "p": {},
+                    "c": [
+                      {
+                        "lit": "Queue"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "t": "Tab",
+            "p": {
+              "title": {
+                "lit": "Saved"
+              },
+              "count": {
+                "config": "count"
+              }
+            },
+            "c": [
+              {
+                "t": "Text",
+                "p": {},
+                "c": [
+                  {
+                    "lit": "Saved"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -10,7 +10,7 @@ import type {
   TemplateStart, TemplateStarted, StartTemplate, AppErrorReport,
   HelloAction, HelloDraft,
   OpsActiveDay, OpsBlockerDay, OpsBlockers, OpsBot, OpsBotCohort, OpsBotInsights, OpsCohort, OpsDay, OpsFinding, OpsHealth, OpsHour, OpsRange, OpsReport, OpsServer, OpsMoney, OpsSignup, OpsSpend, OpsTriage, OpsTriageProblem, OpsUser,
-  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
+  AppCheck, Dictation, BotChanges, BuilderFile, BotReach, NextSteps, SecretRequest, AppGuild, AppPatch, Bot, BuilderBudget, BuilderState, DiscordApp, BotFile, BotPatch, CheckResult, SafetyLimits, Channel, CommunityCardAction, EmailCodeSent, EventPage, Guild, HelpRequest, HelpSent, Idea, IdeaStarted, LiveMessage, LogLine, Me, NewBot, Page, PreviewFile, PreviewQueryResult, PreviewRequest, PreviewRun, PreviewRuns, PreviewSchedule, PreviewServer, VoiceTest, VoiceTestOptions, PreviewTables, ProfilePatch, ServerBots, ServerProfile, ConfigChannel, ConfigRole, ConfigTargets, ServerEmoji, ServerMember, BotSecret, BotSecrets, TokenRequest, TokenRequestAnswer, StartIdea, Version, WorkerToken, CamelBotProfile,
 } from "./types";
 
 /** The chat's snapshot, and whether the conversation so far has been read: until then, no messages means not yet. */
@@ -252,8 +252,18 @@ export interface Api {
    */
   serverBotChannels(guildId: string, botId: string): Promise<ConfigChannel[]>;
   serverBotRoles(guildId: string, botId: string): Promise<ConfigRole[]>;
-  /** The test server's channels and roles, for the Preview settings' pickers. */
+  /** The test server's channels and roles, for the Preview settings' pickers, and (kit 3) its people for a page's member field. */
   previewConfigTargets(botId: string): Promise<ConfigTargets>;
+  /**
+   * A page's member field (kit 3): the server's people whose names start with `q` (1 to 100 characters), at most 25,
+   * through Discord's member search. The same rights as `serverBotChannels`, and the same 403 not_in_server.
+   */
+  serverBotMembers(guildId: string, botId: string, q: string): Promise<ServerMember[]>;
+  /**
+   * A page's emoji field (kit 4): the server's own emojis, as the bot's Discord app sees them. The same rights as
+   * `serverBotRoles` (its managers), and the same 403 not_in_server.
+   */
+  serverBotEmojis(guildId: string, botId: string): Promise<ServerEmoji[]>;
   /** Its secrets (ctx.secrets): names only. */
   botSecrets(id: string): Promise<BotSecrets>;
   /** Add a secret, or give it a new value (400 invalid_name or invalid_value; 409 too_many). */

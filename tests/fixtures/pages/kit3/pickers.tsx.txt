@@ -1,0 +1,11 @@
+import { Page, Field, Form, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Pickers" access="guildAdmin">
+    <Form action={bot.method("save")}>
+      <Field name="channel" label="Channel" type="channel" default={config.channel} />
+      <Field name="role" label="Role" type="role" default={config.role} />
+      <Field name="member" label="Member" type="member" default="100000000000000001" />
+    </Form>
+  </Page>
+);

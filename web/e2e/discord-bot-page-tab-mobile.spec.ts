@@ -47,8 +47,9 @@ test("phone: the start card and the Settings row of a bot with no page of its ow
 test("phone: the leaderboard at full size fits at 375 px", async ({ page }) => {
   await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast");
   await expect(page.getByRole("cell", { name: "@mika" })).toBeVisible();
-  // The row is a card: each cell carries its column's label.
-  await expect(page.locator('td[data-label="Player"]').first()).toBeVisible();
+  // A table is a table on a phone too: its heading row shows, and the first column is pinned.
+  await expect(page.getByRole("columnheader", { name: "Player" })).toBeVisible();
+  await expect(page.locator('td.dash-pin[data-label="Player"]').first()).toBeVisible();
   const chart = page.getByRole("img", { name: "Points per day" });
   await expect(chart).toBeVisible();
   expect(await fits(page)).toBe(true);
@@ -86,4 +87,27 @@ test("phone: the preview's bar fits, and View as says who it is", async ({ page 
   await expect(viewing).toContainText("Viewing as Sam, a member. Pages Sam can't open are hidden.");
   await tall(viewing.getByRole("button", { name: "Back to you" }));
   expect(await fits(page)).toBe(true);
+});
+
+test("phone: the frame never scrolls: paging a list at the page's end keeps the top bar", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.goto("/bots/bot_mochi/dashboard?mock=seeded&fast&mockPages=kit4-parts&page=kit4-replies");
+  await page.getByRole("tab", { name: /Reports/ }).tap();
+  const log = page.locator(".dash-card").filter({ has: page.getByRole("heading", { name: "What it did" }) });
+  await expect(log.locator("tbody tr").first()).toBeVisible();
+  const main = page.locator(".dash-main");
+  const top = () => main.evaluate(box => Math.round(box.getBoundingClientRect().top));
+  const below = await top();
+  expect(below).toBeGreaterThan(0);
+  // Scrolled to the page's end, the list's top out of sight above: Next brings its top into view inside the page.
+  await main.evaluate(box => { box.scrollTop = box.scrollHeight; });
+  await log.getByRole("button", { name: "Next" }).tap();
+  await expect(log.getByText("Page 2 of 5")).toBeVisible();
+  await expect.poll(async () => {
+    const at = await log.locator(".dash-listbox").evaluate(list => Math.round(list.getBoundingClientRect().top));
+    return at >= below && at < below + 60;
+  }).toBe(true);
+  // The top bar stays where it was, with no black band under the frame.
+  expect(await top()).toBe(below);
+  expect(await page.locator(".dash-frame").evaluate(frame => frame.scrollTop)).toBe(0);
 });

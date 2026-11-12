@@ -1,0 +1,11 @@
+import { Page, Field, Form, bot, config } from "@camel/ui";
+
+export default (
+  <Page title="Dates" access="guildAdmin">
+    <Form action={bot.method("save")}>
+      <Field name="day" label="Day" type="date" default="2026-11-12" />
+      <Field name="ends" label="Ends" type="datetime" default="2026-11-12T15:00:00.000Z" />
+      <Field name="starts" label="Starts" type="datetime" default={1794495600000} />
+    </Form>
+  </Page>
+);

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PageNode } from "@shared/pages";
 import { AvatarQueue, type AvatarAnswer } from "./avatar-queue";
@@ -72,11 +73,12 @@ describe("Person", () => {
     expect(out).toContain("dash-avatar is-waiting");
     expect(out).not.toContain("<img");
   });
-  it("draws the first letter on a colour with no picture, or one that is not Discord's", () => {
+  it("loads Discord's default avatar, in its colour, with no picture or one that is not Discord's; never initials", () => {
     for (const avatar of [lit(null), lit("https://evil.example/a.png"), lit("data:image/png;base64,AAAA")]) {
       const out = person({ name: lit("noor"), avatar });
-      expect(out).toMatch(/class="dash-pic dash-avatar"[^>]*>N<\/span>/);
-      expect(out).toContain("--tint:var(--");
+      expect(out).toContain("dash-avatar is-waiting");
+      expect(out).toMatch(/--tint:#(5865f2|757e8a|3ba55c|faa61a|ed4245|eb459e)/);
+      expect(out).not.toMatch(/dash-avatar[^>]*>N</);
       expect(out).not.toContain("evil.example");
     }
   });
@@ -87,8 +89,19 @@ describe("Person", () => {
     const today = new Date();
     today.setHours(15, 12, 0, 0);
     const out = person({ name: lit("mika"), time: lit(today.getTime()) });
-    expect(out).toMatch(/<time[^>]*class="dash-time"[^>]*>Today at 3:12\sPM<\/time>/);
+    expect(out).toMatch(/<time[^>]*class="dash-stamp"[^>]*>Today at 3:12\sPM<\/time>/);
     expect(person({ name: lit("mika"), time: lit("soon") })).not.toContain("<time");
+  });
+  it("lets the time give way before the name, and only a name with its time after it: a table's name keeps its 200px", () => {
+    const today = new Date();
+    today.setHours(15, 12, 0, 0);
+    // The name and its time side by side, the time right after it (the rule reads `name + time`).
+    expect(person({ name: lit("mika"), time: lit(today.getTime()) })).toMatch(/class="dash-person-name"[^>]*>mika<\/bdi><time[^>]*class="dash-stamp"/);
+    const css = readFileSync(new URL("../../../../index.css", import.meta.url), "utf8");
+    expect(css).toContain(":is(.dash-person-line, .dash-msg-head) > :is(.dash-person-name, .dash-msg-name):has(+ .dash-stamp) { flex: none; max-width: 100%; }");
+    expect(css).toContain(":is(.dash-person-line, .dash-msg-head) > .dash-stamp { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }");
+    expect(css).toContain(".dash-table .dash-person-name { max-width: 200px; }");
+    expect(css).not.toMatch(/:is\(\.dash-person-line, \.dash-msg-head\) > :is\(\.dash-person-name, \.dash-msg-name\) \{/);
   });
 });
 

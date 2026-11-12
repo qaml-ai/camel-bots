@@ -12,6 +12,7 @@ import ja from "@/i18n/ja.json";
 import ptBR from "@/i18n/pt-BR.json";
 import { cellsFit, fieldProblem, fieldsOf, formArgs, mayBeCells, pressEnded, useButtonWindow, windowArgs, windowParts } from "./actions";
 import { PageHostProvider } from "./host";
+import { fieldFirst } from "./room";
 import { bidiParts, lit, testHost, treeOf } from "./test-host";
 
 const toastError = vi.hoisted(() => vi.fn());
@@ -127,6 +128,15 @@ describe("a Button's window (kit 2)", () => {
     expect(windowArgs(fields, { strike: false }, { member: "1" })).toMatchObject({ strike: false, length: "forever", member: "1" });
     const clash = fieldsOf({ t: "Button", c: [field({ name: "member", label: "M", type: "text", default: "typed" })] }, {});
     expect(windowArgs(clash, {}, { member: "row-id" })).toEqual({ member: "row-id" });
+  });
+  it("opens on its first field with a mouse, and on Cancel on a touch screen, whose keyboard would come up over it", () => {
+    const asked: string[] = [];
+    const screen = (fine: boolean) => (query: string) => { asked.push(query); return { matches: query === "(pointer: fine)" ? fine : !fine }; };
+    expect(fieldFirst(screen(true))).toBe(true);
+    expect(fieldFirst(screen(false))).toBe(false);
+    expect(asked).toEqual(["(pointer: fine)", "(pointer: fine)"]);
+    // Nothing to ask (an old browser, a test): a mouse, as before.
+    expect(fieldFirst(undefined)).toBe(true);
   });
   it("draws a line of cells only when they fit, measured, and never when the width reads 0", () => {
     expect(cellsFit(300, 300)).toBe(true);

@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { isPageNode, resolveValue, type PageDataFetch, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "@shared/pages";
-import type { PageError } from "@/api/pages";
+import type { PageError, PageMentions } from "@/api/pages";
+import type { ConfigChannel, ConfigRole, ServerEmoji, ServerMember } from "@/api/types";
 
 export const isVersionChanged = (error: PageError) => error.code === "version_changed" || (error.status === 409 && error.code !== "config_conflict");
 
@@ -12,12 +13,14 @@ export const isVersionChanged = (error: PageError) => error.code === "version_ch
 export const refusalOf = (error: PageError): string | null => (error.code === "refused" && error.message.trim() ? error.message : null);
 
 /** What a failed fetch or method says first (docs/design/pages.md §1, "What the viewer sees"): ours, translated, or the bot's own no. */
-export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" = "load"): string {
+export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" | "preview" = "load"): string {
   const refused = refusalOf(error);
   if (refused !== null) return refused;
   if (error.status === 403) return t("You no longer have access");
   if (isVersionChanged(error)) return t("This page was updated. Reload");
   if (error.status === 429) return t("Too many updates; trying again in {seconds} s", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
+  // A form's live preview says its own words above its own "Try again" button (form-preview.tsx).
+  if (failed === "preview") return t("Couldn't show the preview.");
   return failed === "load" ? t("Couldn't load this. Try again.") : t("Couldn't do that. Try again.");
 }
 
@@ -27,11 +30,26 @@ export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load"
  * it the real ones (use-page.ts); tests give it plain ones.
  */
 
+/**
+ * A method's done words (docs/design/pages.md, "Done words"): the `done` of a result `{ done: "Banned. Told them by
+ * DM." }`, as plain text cut at 200 characters. Nothing else in a result is ever shown; anything else is no words.
+ */
+export function doneWords(result: unknown): string | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const done = (result as { done?: unknown }).done;
+  if (typeof done !== "string" || !done.trim()) return undefined;
+  const words = [...done.trim()];
+  return words.length > 200 ? `${words.slice(0, 199).join("")}…` : words.join("");
+}
+
 export type DataState =
   | { status: "loading" }
   | { status: "error"; error: PageError }
-  /** `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages). */
-  | { status: "ready"; value: unknown; stale?: boolean };
+  /**
+   * `stale`: an earlier answer, kept on screen while a newer one loads (a list with a search, filters or pages).
+   * `mentions` (kit 3): the names the server sent for the ids in it, for a Message's mentions (mentions.tsx).
+   */
+  | { status: "ready"; value: unknown; stale?: boolean; mentions?: PageMentions };
 
 /** How a set of fetches is asked for, besides their compiled args. */
 export interface FetchOptions {
@@ -48,9 +66,15 @@ export interface FetchOptions {
 
 /** How a method call ended, for the control that made it to show (docs/design/pages.md, "Saying no"). */
 export type CallResult =
-  | { outcome: "ok" }
+  /** It worked. `done` (kit 3): the method's own words for what it did, shown where it was pressed. */
+  | { outcome: "ok"; done?: string }
   /** The bot said no: its words, shown in place to whoever pressed. Nothing changed. */
   | { outcome: "refused"; words: string }
+  /**
+   * Kit 3: the server found a field's value wrong (400 `field_invalid`, docs/design/pages.md kit 3 §1), so the method
+   * never ran. Its words are for the person, on the field it names, or over the buttons when it names none we have.
+   */
+  | { outcome: "invalid"; words: string; field?: string }
   /** It failed (said in our words), or the answer was lost ("unknown": the next press reuses the call id). */
   | { outcome: "failed" | "unknown"; error: PageError };
 
@@ -105,6 +129,16 @@ export interface PageHost {
    * asked has gone) is titled with it, so the bot's words never read as the app's own (spec 9.2).
    */
   botName: string;
+  /**
+   * The bot's picture, for a Message drawn as the bot sent it (kit 3): its Discord picture or uploaded one, else its
+   * emoji on its colour. Our own data, never the bot's. Without it the Message shows the name's first letter.
+   */
+  botFace?: { picture?: string | null; emoji?: string | null; color?: string | null };
+  /**
+   * Kit 4: the server the page is open in (the preview's: the server its test channel copies), as the frame names it:
+   * an emoji field's picker heads the server's own emojis with it, as Discord's does. Not there: "Server emojis".
+   */
+  server?: { name: string; iconUrl?: string | null };
   /** The bot's owner: errors say what the bot said,. */
   isOwner: boolean;
   preview: boolean;
@@ -112,6 +146,45 @@ export interface PageHost {
   reload?: () => void;
   /** Preview: a field the tree reads isn't in its data (a builder warning). */
   reportMissing?: (message: string) => void;
+  /**
+   * Kit 3: a hook, the server's lists for a picker field (a channel, a role, a person), the same on every render of a
+   * component. Live: the routes Settings' pickers use, and the member search. Preview: the test server's. Not there
+   * (an older host, a test): no list, and the field takes a pasted id or mention.
+   */
+  usePickList?: (kind: PickKind, q: string, ids?: readonly string[]) => PickList;
+  /**
+   * Kit 4: a hook, the server's own emojis for an emoji field's picker, asked for once `wanted` (the picker opened),
+   * the same on every render of a component. Live: `GET /api/servers/:guild/bots/:bot/emojis` (managers); preview: the
+   * test server's. Not there (a public dashboard, a test): unicode emojis only.
+   */
+  useServerEmojis?: (wanted: boolean) => ServerEmojiList;
+}
+
+/** Kit 4: a server's emojis as an emoji field lists them, or why there are none yet. */
+export interface ServerEmojiList { emojis?: ServerEmoji[]; loading: boolean; error: unknown }
+
+/** What a picker field lists (kit 3). */
+export type PickKind = "channel" | "role" | "member";
+/**
+ * A picker field's list, as the server gave it: channels, roles or people, or why there are none yet (loading) or at
+ * all (an error: 403 `not_in_server`, Discord down). `search`: the people are a search the server runs, so `members`
+ * holds only who matches `q`, and nothing while nothing is typed.
+ */
+export interface PickList {
+  channels?: ConfigChannel[];
+  roles?: ConfigRole[];
+  members?: ServerMember[];
+  loading: boolean;
+  error: unknown;
+  search?: boolean;
+  /**
+   * A search the server runs: the people chosen already (`ids`: a default, or one picked before), each asked for by
+   * their id (`?q=<id>`), so the field shows their name and picture; `naming` while they are on their way.
+   */
+  named?: ServerMember[];
+  naming?: boolean;
+  /** Ask again for a list that didn't come. */
+  retry?: () => void;
 }
 
 /**
@@ -151,10 +224,15 @@ function valueIndexes(prop: PageProp | undefined, into: Set<number>) {
  */
 export function dataIndexes(node: PageNode): number[] {
   const into = new Set<number>();
-  for (const [name, prop] of Object.entries(node.p ?? {})) if (name !== "when") valueIndexes(prop, into);
+  for (const [name, prop] of Object.entries(node.p ?? {})) if (name !== "when" && name !== "unless") valueIndexes(prop, into);
   for (const child of node.c ?? []) {
     if (!isPageNode(child)) valueIndexes(child, into);
     else if (node.t === "Form" && child.t === "Field") for (const prop of Object.values(child.p ?? {})) valueIndexes(prop, into);
+    // Kit 4: a FieldList's props and its Fields' (a field's choices from data); never a live Message's, which fetches by itself.
+    else if (node.t === "Form" && (child.t as string) === "FieldList") {
+      for (const [name, prop] of Object.entries(child.p ?? {})) if (name !== "when" && name !== "unless") valueIndexes(prop, into);
+      for (const field of child.c ?? []) if (isPageNode(field) && field.t === "Field") for (const prop of Object.values(field.p ?? {})) valueIndexes(prop, into);
+    }
   }
   return [...into].sort((a, b) => a - b);
 }

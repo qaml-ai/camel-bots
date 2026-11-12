@@ -11,15 +11,15 @@ import { COLORS, channelMention, escapeMarkdown, fitText, privately, userMention
 import { CASE_TEXT_DAYS, LEARN, NEVER_LEARNS, PINGS_MAX } from "./config.ts";
 import { CARD, DM, PINGS, REPLY } from "./copy.ts";
 import { pingList, readServer, saveRow, saveRule, type Rule, type Server } from "./server.ts";
-import { auditReason, deleteMessages } from "./act.ts";
-import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, serverFacts, standingBans, timedOut, timeoutNow, unbans, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
+import { auditReason, deleteMessages, orNull } from "./act.ts";
+import { cardCases, dropCase, getCase, handle, liftOwnTimeout, liftStepBan, markCard, noteOnCard, openOnCard, replacedWords, serverFacts, setCaseNotes, banStates, timedOut, timeoutNow, type Case, type CardKind, type CardNotes, type TimeoutNow } from "./cases.ts";
 import { cachedMessages } from "./store.ts";
 import { blockedWords, findInvite, findLink, findWord, listOf } from "./checks.ts";
 import { mayDo } from "./exempt.ts";
 import { refusalWords, respond } from "./respond.ts";
 import { MAX_TIMEOUT, addNote, historyCard, removeStrike, staffAct, undoStaff, type StaffAction } from "./commands.ts";
 import type { ModCore, ModSettings } from "./settings.ts";
-import { formText, isId, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
+import { formText, isId, mayActOnNow, mayTakeBack, notStaff, refuse, type Actor, type Result } from "./staff.ts";
 
 /** A rule learning from staff: its line moved (bounded), and an example the second look reads ("Not like this"). */
 export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, move: number, example?: { text: string; by: string; byName: string }): Promise<boolean> {
@@ -36,17 +36,20 @@ export async function learn(ctx: Ctx, server: Server, rule: Rule | undefined, mo
  * the bot's timeouts gone, the message put back, an apology queued, and (`learns`) the rule taught. Null when someone
  * handled it first; `lost` lists the texts that couldn't go back, for staff.
  */
-export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string; timeout: TimeoutNow }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
-  // A case merged onto a card: the card's own case and all of its cases, whichever of their buttons was pressed. Only
-  // those still open on it: one put back alone, or whose appeal was kept or accepted, stays as it is (never posted twice).
-  const cases = (options.merged ? await cardCases(ctx, server.guild, c.card_case || c.case_id) : [c]).filter(openOnCard);
+export async function undo(ctx: Ctx, core: ModCore, server: Server, settings: ModSettings, c: Case, by: { id: string; name: string }, options: { learns: boolean; merged: boolean; to?: string; timeout: TimeoutNow; most?: number }): Promise<{ back: boolean; struck: boolean; lifted: boolean; unbanned: boolean; learned: boolean; lost: string[] } | null> {
+  // A case merged onto a card: the card's own case and all of its cases (its first `most`, oldest first), whichever of
+  // their buttons was pressed. Only those still open on it: one put back alone, or whose appeal was kept or accepted,
+  // stays as it is (never posted twice).
+  const cases = (options.merged ? (await cardCases(ctx, server.guild, c.card_case || c.case_id)).slice(0, options.most) : [c]).filter(openOnCard);
   if (!cases.length || !(await handle(ctx, server.guild, cases.map(one => one.case_id), ["open", "right"], options.to ?? "undone", by.id))) return null;
   const { name } = await serverFacts(ctx, server);
   const done = { back: false, struck: false, lifted: false, unbanned: false, learned: false, lost: [] as string[] };
   for (const one of cases) {
     // Only what was true is said: a strike given, a timeout the bot set, a message put back, a ban its step made.
     done.struck ||= one.strikes > 0 && !one.cleared;
-    if (await liftOwnTimeout(ctx, server, one, by, options.timeout)) done.lifted = true;
+    const lift = await liftOwnTimeout(ctx, core, server, one, by, options.timeout);
+    if (lift === true) done.lifted = true;
+    else if (lift) done.lost.push(lift);
     const lifted = await liftStepBan(ctx, core, server, one, by, options.to ?? "undone");
     if (typeof lifted === "string") done.lost.push(lifted); else done.unbanned ||= lifted;
     const back = await putBack(ctx, one);
@@ -119,6 +122,9 @@ export async function answerFlag(ctx: Ctx, core: ModCore, guild: string, actor: 
   if (!c) return refuse("gone", GONE);
   const simple = ANSWERS[answer];
   if (!simple?.on?.includes(kindOf(c)!)) return refuse("nothing", "");
+  // Saying the bot was right or wrong about one's own message, or closing a Check on them flag about oneself, is no
+  // one's own call (as every take-back: staff.ts).
+  if (c.user_id === actor.id) return refuse("target", REPLY.ownCase);
   const onCard = (await cardCases(ctx, guild, c.card_case || c.case_id)).map(one => one.case_id);
   if (!(await handle(ctx, guild, onCard, simple.from, simple.to, actor.id))) return refuse("handled", already(c));
   if (simple.learn) await learn(ctx, server, server.rules.find(found => found.id === c.rule_id), simple.learn);
@@ -139,13 +145,14 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
   if (!c) return refuse("gone", GONE);
   const kind = kindOf(c);
   if (kind !== "unsure" && !(kind === "minorsHeld" && only)) return refuse("nothing", "");
+  if (c.user_id === actor.id) return refuse("target", REPLY.ownCase);
   const handled = CARD.handledBy(userMention(actor.id), Date.now());
   const rule = server.rules.find(found => found.id === c.rule_id);
   // The rule's response (its strike, timeout or step) is the bot's, as the server's rule, but staff pick it: only for a
   // member below them, as their own Time out is (someone promoted since the flag isn't).
   if (!only && rule) {
-    const refused = await core.mayActOn(guild, actor.id, c.user_id, "act on");
-    if (refused) return refuse("target", refused);
+    const refused = await mayActOnNow(core, guild, actor.id, c.user_id, "act on");
+    if (refused) return refused;
   }
   // A right call, then the rule's response or the delete. Claimed first, so a second call finds it handled. If Discord
   // then refuses the delete, the case is open again and the caller is told why: nothing is marked deleted that wasn't.
@@ -163,6 +170,9 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
       await dropCase(ctx, guild, done.caseId);
       return reopen(done.done.join(" ") || "Couldn't remove it.");
     }
+    // Its removal is staff's call, made as it is made: a right call by the presser, so nothing new waits in Needs a
+    // look (it has no card to answer either) and the rule learns once, below.
+    await handle(ctx, guild, [done.caseId], ["open"], "right", actor.id);
     [said, prefix, line] = [done.done.join(" ") || "Removed.", CARD.handled.removed, `${handled} ${done.done.join(" ")}`];
   }
   if (c.kind === "unsure") await learn(ctx, server, rule, LEARN.right);
@@ -173,9 +183,11 @@ export async function removeFlagged(ctx: Ctx, core: ModCore, guild: string, acto
 /**
  * Undo a case, as its card's Undo does. A strike, timeout or ban from staff: undoStaff. Something the bot removed:
  * undo, with the cases merged onto its card (`alone`: only this one, as Put one back), and `allow` is the button to
- * offer next ("Allow this word"). Any other case has no Undo on its card and none here (refused without words).
+ * offer next ("Allow this word"). `most`: how many cases the card had when a page's window counted them; merges only
+ * add newer ones, so it takes back those alone, oldest first (the case pressed always among them), and `left` says how
+ * many merged since stay as they are. Any other case has no Undo on its card and none here (refused without words).
  */
-export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Actor, caseId: number, alone = false): Promise<Result<{ allow?: string }>> {
+export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Actor, caseId: number, alone = false, most?: number): Promise<Result<{ allow?: string; left?: number }>> {
   const stop = await notStaff(ctx, core, guild, actor.id);
   if (stop) return stop;
   const settings = await core.settings(guild);
@@ -185,22 +197,28 @@ export async function undoCase(ctx: Ctx, core: ModCore, guild: string, actor: Ac
   const kind = kindOf(c);
   if (kind === "staff") return undoStaff(ctx, core, server, c, actor);
   if (kind !== "removal" && kind !== "urgent" && kind !== "minorsHeld") return refuse("nothing", "");
-  // A ban a strike's step made goes with it, which takes the presser's own Ban Members: asked first, so nothing is half done.
-  const reach = (alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id)).filter(openOnCard);
-  const standing = await standingBans(ctx, guild, reach);
-  if (reach.some(one => unbans(one, standing)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  // A ban a strike's step made goes with it, which takes the presser's own Ban Members whether or not it still stands:
+  // asked first, so nothing is half done. One a newer ban or unban replaced is refused, in words that follow what
+  // replaced it (replacedWords).
+  const card = alone ? [c] : await cardCases(ctx, guild, c.card_case || c.case_id);
+  const upto = most === undefined ? card.length : Math.max(most, card.findIndex(one => one.case_id === c.case_id) + 1);
+  const reach = card.slice(0, upto).filter(openOnCard), left = card.slice(upto).filter(openOnCard).length;
+  const bans = await banStates(ctx, guild, reach);
+  if (reach.some(one => bans(one)) && !(await mayDo(ctx, server, actor.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
+  const replaced = reach.map(one => bans(one)).find(ban => ban?.replaced);
+  if (replaced) return refuse("handled", replacedWords(core, replaced));
   // Then who it is about: never their own case, and only below them (as for every take-back).
   const theirs = await mayTakeBack(core, guild, actor.id, c.user_id, "undo cases of");
   if (theirs) return theirs;
   // Whether a timeout the bot set is still theirs is read first too: unread, nothing is done (none lifted blind).
   const timeout = reach.some(timedOut) ? await timeoutNow(core, guild, c.user_id) : {};
   if (!timeout) return refuse("discord", REPLY.noAnswer);
-  const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone, timeout });
+  const done = await undo(ctx, core, server, settings, c, actor, { learns: true, merged: !alone, timeout, most: upto });
   if (!done) return refuse("handled", already(c));
   await markCard(ctx, c, CARD.handled.undone, CARD.undoneBy(userMention(actor.id), Date.now(), done, done.learned));
   const text = [CARD.undoneBy("you", Date.now(), done, done.learned), ...done.lost, ...(c.kind === "remove" && !c.text ? [CARD.textGone] : [])].join("\n");
   const allow = c.rule_id === "words" ? "Allow this word" : c.rule_id === "links" || c.rule_id === "invites" ? "Allow this site" : null;
-  return { ok: true, text, ...(allow ? { allow } : {}) };
+  return { ok: true, text, ...(allow ? { allow } : {}), ...(left ? { left } : {}) };
 }
 
 /** Each action's own Discord permission (as its command's `requires`), and how a card names it when it's missing. */
@@ -228,7 +246,9 @@ export async function actOnMember(ctx: Ctx, core: ModCore, guild: string, actor:
   const found = flag ? await getCase(ctx, guild, flag) : null;
   const c = found?.user_id === member ? found : null;
   const avatar = c?.user_avatar || named?.avatar;
-  const target = { id: member, name: c?.user_name || named?.name || "That member", ...(avatar ? { avatar } : {}) };
+  // No case or page has their name (a member whose cases are notes or Discord's own): their member's, read only then.
+  const name = c?.user_name || named?.name || (await orNull(core.member(guild, member)))?.name;
+  const target = { id: member, name: name || "That member", ...(avatar ? { avatar } : {}) };
   const result = await staffAct(ctx, core, server, settings, actor, target, { ...what, reason: formText(what.reason, 300) });
   // On an Unsure card, acting on the member counts as a right call, once it was done: a refusal leaves the flag open.
   if (result.ok && c?.kind === "unsure" && (await handle(ctx, guild, [c.case_id], ["open"], "right", actor.id))) {
@@ -265,8 +285,9 @@ export async function cardButton(event: InteractionEvent, ctx: Ctx, core: ModCor
     : null;
   if (result) {
     const staff = result.ok || result.why !== "staff";
-    // History is drawn again whatever was removed, and a note is answered whatever was kept.
-    if (action === "unstrike" && staff) {
+    // History is drawn again whatever was removed (a refusal with words says them instead), and a note is answered
+    // whatever was kept.
+    if (action === "unstrike" && staff && (result.ok || !result.text)) {
       const named = await getCase(ctx, guild, picked);
       await ctx.discord.edit(event.message!.id, await historyCard(ctx, await readServer(ctx, guild), await core.settings(guild), { id: first, name: named?.user_name ?? "them" }, 0));
     } else if (action === "note" && staff) await ctx.reply(privately(REPLY.noted));
@@ -318,8 +339,10 @@ export async function deleteHeld(ctx: Ctx, core: ModCore, server: Server, caseId
     await handle(ctx, server.guild, [c.case_id], ["open"], "right", "");
     return markCard(ctx, c, CARD.handled.deleted, CARD.handledBy("the bot", Date.now()), "right");
   }
-  // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open.
+  // Camel's rate or limit: tried again soon. Anything else (no permission): staff are told on the card, and it stays open;
+  // its case keeps that it was left up, and why, so the page says what the card says.
   if (["rate", "busy", "held"].includes(refusal.why)) return core.timers.set({ guild: server.guild, kind: "minors", key: String(caseId), when: 60_000 });
+  if (c.notes) await setCaseNotes(ctx, server.guild, caseId, { ...(JSON.parse(c.notes) as CardNotes), undeleted: refusal.why === "permission" ? "permission" : "other" });
   await noteOnCard(ctx, server.guild, caseId, refusalWords(refusal, c.channel_id));
 }
 

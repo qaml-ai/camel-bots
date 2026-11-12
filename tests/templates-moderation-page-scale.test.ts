@@ -218,8 +218,13 @@ const reads: Read[] = [];
  * worked out then); botRole is the bot's member and the roles.
  */
 const GETS: Record<string, number> = { memberPermissions: 3, listChannels: 3, fetchMember: 1, getServer: 1, listRoles: 1, botRole: 2 };
-/** A person's window reads role order for its flags (core.mayActOn, botMayActOn); a case's, the name of who handled it. */
-const ALSO: Record<string, readonly string[]> = { person: ["fetchMember", "getServer", "listRoles", "botRole"], case: ["fetchMember"] };
+/**
+ * A person's window reads role order for its flags (core.mayActOn, botMayActOn); a case's, the name of who handled it,
+ * and (code review ruling 22) whether the bot's role is above a member whose staff timeout is still on, as the
+ * Appeals list does for such a timeout's appeal.
+ */
+const ROLE_ORDER = ["fetchMember", "getServer", "listRoles", "botRole"];
+const ALSO: Record<string, readonly string[]> = { person: ROLE_ORDER, case: ROLE_ORDER, "cases appeals": ROLE_ORDER };
 /**
  * Security round one, ruling 14: a fetch makes at most one permission read (for the flags that take Ban, Kick or
  * Timeout Members, or staff for someone camel doesn't call a manager) and one channel list; History and People ask
@@ -232,7 +237,8 @@ function heldToTheBound(handler: string, args: Record<string, unknown>, run: Run
   assert.ok((asked.get("memberPermissions") ?? 0) <= 1, `${at}: ${asked.get("memberPermissions")} permission reads`);
   assert.ok((asked.get("listChannels") ?? 0) <= 1, `${at}: ${asked.get("listChannels")} channel lists`);
   if (handler === "case") assert.ok((asked.get("fetchMember") ?? 0) <= 1, `${at}: ${asked.get("fetchMember")} members`);
-  assert.deepEqual([...asked.keys()].filter(method => method !== "memberPermissions" && method !== "listChannels" && !(ALSO[handler] ?? []).includes(method)), [], `${at}: nothing else`);
+  const also = [...(ALSO[handler] ?? []), ...(ALSO[`${handler} ${String(args.view)}`] ?? [])];
+  assert.deepEqual([...asked.keys()].filter(method => method !== "memberPermissions" && method !== "listChannels" && !also.includes(method)), [], `${at}: nothing else`);
   return run.calls.reduce((gets, call) => gets + (GETS[call.method] ?? 1), 0);
 }
 
@@ -284,14 +290,14 @@ async function pages(rig: TemplateRig, label: string, handler: string, args: Rec
 
 // ── What we count ourselves ──
 
-const OPEN_EVER = "status = 'open' and by_id = '' and kind in ('remove', 'unsure', 'urgent', 'safety')";
+const OPEN_EVER = "status = 'open' and by_id = '' and kind in ('remove', 'unsure', 'urgent', 'safety') and notes not like '%\"raid\":true%'";
 /** Needs a look: the open cases of the last 30 days (bind `lookSince()`). */
 const OPEN = `${OPEN_EVER} and at > ?`;
 const lookSince = () => Date.now() - 30 * DAY;
 /** Each view's rows and order, in our own words. */
 const VIEWS = {
   open: { where: OPEN, order: "kind <> 'urgent', kind <> 'safety', case_id" },
-  appeals: { where: "appeal <> '' and json_type(appeal, '$.answer') is null", order: "json_extract(appeal, '$.at'), case_id" },
+  appeals: { where: "appeal <> '' and json_type(appeal, '$.answer') is null and status in ('open', 'right')", order: "json_extract(appeal, '$.at'), case_id" },
   all: { where: "1 = 1", order: "case_id desc" },
   member: { where: "user_id = ?", order: "case_id desc" },
 };
@@ -379,7 +385,7 @@ test("the overview counts all 10,000 cases: open as the open list's total, remov
     assert.equal(overview.open, countOf(rig, A, OPEN, lookSince()));
     assert.ok(overview.open < countOf(rig, A, OPEN_EVER), "open cases older than 30 days aren't counted");
     assert.equal(overview.removed, countOf(rig, A, "by_id = '' and kind in ('remove', 'urgent') and at >= ?", since));
-    assert.equal(overview.undone, countOf(rig, A, "by_id = '' and status = 'undone' and at >= ?", since));
+    assert.equal(overview.undone, countOf(rig, A, "by_id = '' and kind in ('remove', 'urgent') and status = 'undone' and at >= ?", since), "today's bot removals now undone");
     assert.equal(overview.people, peopleIn(rig, A).filter(person => person.strikes > 0).length);
     assert.equal(overview.raid.raid_id, "2");
     assert.equal(overview.raid.accounts, 500);
@@ -515,12 +521,14 @@ test("guild B's 300 cases never show in guild A's answers, and guild A's 10,000 
   assert.equal(overviewB.open, countOf(rig, B, OPEN, lookSince()));
   assert.equal(overviewB.raid, undefined, "guild A's raid is guild A's");
   assert.equal((await read(rig, "person", { member: shared }, "otherServer")).strikes, peopleB.find(person => person.id === shared)!.strikes);
-  assert.match((await read(rig, "case", { case: 5 }, "otherServer")).text, /^GUILD-B 5 /);
+  // A message's words: a safety rule's come as spoiler_text (look ruling 21), case 5 is one in each server.
+  const words = (answer: Record<string, any>) => answer.text ?? answer.spoiler_text;
+  assert.match(words(await read(rig, "case", { case: 5 }, "otherServer")), /^GUILD-B 5 /);
   const gone = await rig.pageAs("otherServer", "data", "moderation_case", { case: 9_876 });
   assert.equal(gone.outcome.reason, "refused");
   assert.equal(gone.outcome.error, "That case is gone.");
   // Guild A, for the same numbers and member: A's alone.
-  assert.match((await read(rig, "case", { case: 5 })).text, /^GUILD-A 5 /);
+  assert.match(words(await read(rig, "case", { case: 5 })), /^GUILD-A 5 /);
   assert.equal((await read(rig, "person", { member: shared })).strikes, peopleIn(rig, A).find(person => person.id === shared)!.strikes);
   await pages(rig, "A member 5", "cases", { view: "member", member: shared }, MOST.member, caseIds(rig, A, VIEWS.member.where, [shared], VIEWS.member.order), true);
   // Every answer this file read, by server: nothing of the other server's in it.

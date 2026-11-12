@@ -1,0 +1,90 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "show-if",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "action"
+              },
+              "label": {
+                "lit": "Action"
+              },
+              "type": {
+                "lit": "select"
+              },
+              "choices": {
+                "lit": [
+                  {
+                    "label": "Timeout",
+                    "value": "timeout"
+                  },
+                  {
+                    "label": "Ban",
+                    "value": "ban"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "reason"
+              },
+              "label": {
+                "lit": "Reason"
+              },
+              "type": {
+                "lit": "text"
+              },
+              "showIf": {
+                "lit": {
+                  "key": "action",
+                  "equals": [
+                    "timeout",
+                    "ban"
+                  ]
+                }
+              },
+              "required": {
+                "lit": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

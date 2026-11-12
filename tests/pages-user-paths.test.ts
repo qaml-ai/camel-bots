@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { compilePage, shownPageUserPaths } from "../src/shared/pages/compile.ts";
 import type { PageTree } from "../src/shared/pages/tree.ts";
+import { PAGE_EACH } from "../src/api/page-paths.ts";
 import { pageUserPaths } from "../src/api/page-users.ts";
 import { compilePages } from "../src/api/pages.ts";
 import type { BotManifest } from "../src/types.ts";
@@ -57,7 +58,7 @@ test("another page's user format refuses the sending page at its send, naming th
   // Compile order cannot hide the conflict: the sending file is before, then after, the showing file.
   for (const file of ["ui/index.tsx", "ui/z-send.tsx"]) {
     const result = compilePages({ [file]: page(sendingList), "ui/people.tsx": page(table) }, manifest);
-    assert.deepEqual(result.problems, [{ file, line: 4, message: words("row.user_id", "ui/people.tsx") }]);
+    assert.deepEqual(result.problems, [{ file, line: 4, code: "user_name_sent", part: "Page", message: words("row.user_id", "ui/people.tsx") }]);
   }
   // A different name, or a sibling field, is safe even across pages.
   const other: BotManifest = { ui: { ...manifest.ui!, data: { ...manifest.ui!.data, others: { access: "member", input: { type: "object" } } } } };
@@ -93,7 +94,7 @@ test("sending a containing row or data object also sends a nested user field; si
   assert.equal(refused(page(`<Text format="user">{${indexed}}</Text>${sendingList}`)).message, words("row.user_id"));
 });
 
-test("compile results expose absolute paths and map a Window's sends through every opener", () => {
+test("compile results expose absolute paths, and a Window's sends once with every opener's rows", () => {
   const source = page(`<List of={bot.data("people").rows} opens="member">{(row) => <Text>{row.name}</Text>}</List>
 <List of={bot.data("staff").members} opens="member">{(row) => <Text>{row.name}</Text>}</List>
 <Window id="member" title="Member">{(row) => <Section><Text>{row.name}</Text>
@@ -103,12 +104,62 @@ ${send}
   const result = compilePage("ui/index.tsx", source);
   assert.ok(result.ok);
   assert.deepEqual(result.shownUsers, []);
-  assert.deepEqual(result.sentValues.map(({ name, path, value, source }) => ({ name, path, value, line: source.line })), [
-    { name: "people", path: ["rows", "*", "user_id"], value: "row.user_id", line: 6 },
-    { name: "people", path: ["rows", "*", "user_id"], value: "row.user_id", line: 7 },
-    { name: "staff", path: ["members", "*", "user_id"], value: "row.user_id", line: 6 },
-    { name: "staff", path: ["members", "*", "user_id"], value: "row.user_id", line: 7 },
+  assert.deepEqual(result.sentValues, []);
+  // Not multiplied out: each send is sent for the rows of every list that opens the Window.
+  const sent = [{ path: ["user_id"], value: "row.user_id", line: 6 }, { path: ["user_id"], value: "row.user_id", line: 7 }];
+  assert.deepEqual(result.openerSends.map(({ name, path, sent }) => ({ name, path, sent: sent.map(({ path, value, source }) => ({ path, value, line: source.line })) })), [
+    { name: "people", path: ["rows"], sent },
+    { name: "staff", path: ["members"], sent },
   ]);
+  assert.equal(result.openerSends[0]!.sent, result.openerSends[1]!.sent);
+});
+
+const range = (length: number) => Array.from({ length }, (_, index) => index);
+const others = [..."bcdefghij"].map(letter => `ui/${letter}.tsx`);
+const manifest: BotManifest = { ui: {
+  data: { a: { access: "member", input: { type: "object" } } },
+  methods: { m: { access: "guildAdmin", input: { type: "object" } }, kick: { access: "member", input: { type: "object" } } },
+} };
+const timedPages = (files: Record<string, string>) => {
+  const start = performance.now();
+  const result = compilePages(files, manifest);
+  return { codes: result.problems.map(problem => problem.code), ms: performance.now() - start };
+};
+
+test("checks across pages are bounded as one page's are (security B2, finding 1)", () => {
+  // One page's Window, opened by 200 lists of their own rows, sends 1,000 fields; nine pages show those rows' uid as users.
+  const quiet = timedPages({
+    "ui/a.tsx": page(`${range(200).map(index => `<Table of={bot.data("a").p${index}} columns={[{ key: "x", label: "X" }]} opens="w" />`).join("\n")}
+<Window id="w" title="W">{(row) => <Section><Button action={bot.method("kick")} label="Go" args={{ ${range(1000).map(index => `v${index}: row.v${index}`).join(", ")} }} /></Section>}</Window>`),
+    ...Object.fromEntries(others.map(file => [file, page(range(64).map(index => `<Table of={bot.data("a").p${index}} columns={[{ key: "uid", label: "U", format: "user" }]} />`).join("\n"))])),
+  });
+  assert.deepEqual(quiet.codes, []);
+  assert.ok(quiet.ms < 1000, `quiet took ${Math.round(quiet.ms)} ms`);
+  // 500 places send a field the nine other pages show: 20 refusals and the line that says there are more.
+  const sending = timedPages({
+    "ui/a.tsx": page(`<Table of={bot.data("a")} columns={[{ key: "x", label: "X" }]} opens="w" />
+<Window id="w" title="W">{(row) => <Section>${range(500).map(index => `<Button action={bot.method("kick")} label="Go" args={{ v: row.v${index} }} />`).join("\n")}</Section>}</Window>`),
+    ...Object.fromEntries(others.map(file => [file, page(`<Table of={bot.data("a")} columns={[${range(64).map(index => `{ key: "v${index}", label: "V", format: "user" }`).join(", ")}]} />`)])),
+  });
+  assert.deepEqual(sending.codes, [...range(20).map(() => "user_name_sent"), "more_problems"]);
+  assert.ok(sending.ms < 1000, `sending took ${Math.round(sending.ms)} ms`);
+  // A Field's type disagrees across pages 1,500 times.
+  const fields = timedPages(Object.fromEntries(["ui/a.tsx", ...others].map((file, order) => [file, page(range(100).map(index => `<Form action={bot.method("m")}>${range(3).map(field => `<Field name="f${index}_${field}" label="F" type="${order % 2 ? "role" : "channel"}" />`).join("")}</Form>`).join("\n"))])));
+  assert.deepEqual(fields.codes, [...range(20).map(() => "field_conflict"), "more_problems"]);
+  assert.ok(fields.ms < 1000, `fields took ${Math.round(fields.ms)} ms`);
+});
+
+test("ordinary pages still report every problem across files at once", () => {
+  const result = compilePages({
+    "ui/a.tsx": page(`<Form action={bot.method("m")}><Field name="target" label="T" type="role" /><Field name="where" label="W" type="channel" /><Field name="when" label="W" type="date" /></Form>
+<Table of={bot.data("a")} columns={[{ key: "user_id", label: "Member", format: "user" }]} />`),
+    "ui/b.tsx": page(`<Form action={bot.method("m")} args={{ target: "x" }}><Field name="where" label="W" type="role" /><Field name="when" label="W" type="datetime" /></Form>
+<List of={bot.data("a")}>{(row) => <Button action={bot.method("kick")} args={{ member: row.user_id }} label="Kick" />}</List>`),
+  }, manifest);
+  assert.deepEqual(result.problems.map(({ code, file, line }) => [code, file, line]), [
+    ["user_name_sent", "ui/b.tsx", 4], ["field_conflict", "ui/b.tsx", 3], ["field_conflict", "ui/b.tsx", 3], ["field_arg_clash", "ui/b.tsx", 3],
+  ]);
+  assert.equal(result.problems[0]!.message, words("row.user_id", "ui/a.tsx"));
 });
 
 test("the compiler's shown paths match the server's rewrite walk for every fixture and mixed bindings", () => {
@@ -132,7 +183,8 @@ test("the compiler's shown paths match the server's rewrite walk for every fixtu
   for (const [label, tree] of trees) {
     const shown = shownPageUserPaths(tree);
     for (const name of new Set([...tree.data.map(fetch => fetch.name), "absent"])) {
-      assert.deepEqual(shown.filter(path => path.name === name).map(path => path.path), pageUserPaths([tree], name), `${label}: ${name}`);
+      const expected = shown.filter(path => path.name === name).map(({ path }) => path.map(part => part === "*" ? PAGE_EACH : part));
+      assert.deepEqual(pageUserPaths([tree], name), expected, `${label}: ${name}`);
     }
   }
 });

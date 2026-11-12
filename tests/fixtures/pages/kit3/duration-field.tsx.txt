@@ -1,0 +1,9 @@
+import { Page, Form, Field, bot } from "@camel/ui";
+
+export default (
+  <Page title="Reminder" access="member">
+    <Form action={bot.method("remind")} submit="Remind me">
+      <Field name="after" label="Remind me after" type="duration" min={0} max={86400000} default={600000} required />
+    </Form>
+  </Page>
+);

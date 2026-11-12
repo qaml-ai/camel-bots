@@ -11,14 +11,15 @@ const panel = (page: Page, bot: string) => page.getByRole("region", { name: new 
 const sides = (page: Page, bot: string) => panel(page, bot).getByRole("navigation", { name: "Preview" });
 /**
  * Nothing scrolls sideways: not the page and, as the phone's preview window lies over the page and never widens it,
- * nothing in the window (`inside`) either. A dashboard's row of pages and its tabs are the two meant to.
+ * nothing in the window (`inside`) either. A dashboard's row of pages, its tabs and a table too wide for its card are
+ * the ones meant to.
  */
 const noSideScroll = async (page: Page, inside?: Locator) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   if (!inside) return;
   expect(await inside.evaluate(root => [root, ...root.querySelectorAll("*")]
     .filter(node => node === root || node.matches(".dash-main") || /auto|scroll/.test(getComputedStyle(node).overflowX))
-    .filter(node => !node.closest(".dash-pages-row, .dash-tabs-list") && node.scrollWidth > node.clientWidth + 1)
+    .filter(node => !node.closest(".dash-pages-row, .dash-tabs-list, .dash-table-wrap") && node.scrollWidth > node.clientWidth + 1)
     .map(node => `${node.tagName.toLowerCase()}.${node.getAttribute("class") ?? ""}`))).toEqual([]);
 };
 

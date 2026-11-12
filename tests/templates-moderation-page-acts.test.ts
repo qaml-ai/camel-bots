@@ -354,7 +354,7 @@ test("Remove it on a member promoted to the presser's role since the flag is ref
     assert.deepEqual(cases(rig), before, "the flag is still open, and no case was made");
 
     ok(await method(rig, "answer", { case: c, answer: "remove" }));
-    assert.deepEqual(cases(rig, ivy.id).map(row => [row.kind, row.status]), [["unsure", "right"], ["remove", "open"]], "the owner's Remove it");
+    assert.deepEqual(cases(rig, ivy.id).map(row => [row.kind, row.status]), [["unsure", "right"], ["remove", "right"]], "the owner's Remove it: its removal a right call (code review M2)");
   } finally { rig.close(); }
 });
 
@@ -420,6 +420,97 @@ test("Undo, Accept, Remove strike and Allow appeals: never on one's own case, an
     ok(await method(rig, "unstrike", { case: given[ivy.id]!.warn }));
     ok(await method(rig, "undo", { case: given[ivy.id]!.timeout }));
     assert.deepEqual([statusOf(rig, given[ivy.id]!.timeout!), noAppeals(rig, ivy.id)], ["undone", 0]);
+  } finally { rig.close(); }
+});
+
+// Security round three, ruling 44: one's own flag isn't one's to answer; Stop appeals asks the role order Allow
+// appeals asks; a refused Remove a strike on a card says why.
+test("Right call, It's fine and Remove it on one's own flag (flagged before they were staff) are refused on the card and the page, and the page offers none; Stop appeals is refused on a member at the presser's role; History's Remove a strike says why it was refused", options, async () => {
+  const rig = await rigWith();
+  try {
+    const mo = newAccount(300, "Mo"), ivy = newAccount(300, "Ivy");
+    const removal = await aiRemoval(rig, mo, snowflake()), unsure = await unsureFlag(rig, mo, snowflake());
+    decideWith(rig, {});
+    for (const person of [mo, ivy]) rig.roles.set(person.id, new Set([MODERATOR]));
+    rig.inServer.set(`${GUILD}:${mo.id}`, ["manageServer", "timeout", "kick", "ban", "manageMessages"]);
+    const asMo = (op: "data" | "method", name: string, args: Record<string, unknown>) => rig.page(op, `moderation_${name}`, args, { user: mo, rights: "manager" });
+    const own = "You can't answer your own case.";
+    const before = cases(rig);
+    const presses = [
+      await press(rig, `moderation:right:${removal}`, cardOf(rig, removal), { user: mo }), await press(rig, `moderation:fine:${unsure}`, cardOf(rig, unsure), { user: mo }),
+      await press(rig, `moderation:rm:${unsure}`, cardOf(rig, unsure), { user: mo }), await press(rig, `moderation:del:${unsure}`, cardOf(rig, unsure), { user: mo }),
+    ];
+    for (const run of presses) assert.equal(replyText(run), own);
+    for (const args of [{ case: removal, answer: "right" }, { case: unsure, answer: "fine" }, { case: unsure, answer: "remove" }, { case: unsure, answer: "remove", strike: false }]) {
+      refused(await asMo("method", "answer", args), own);
+    }
+    assert.deepEqual(cases(rig), before, "both flags still open, the rule untaught");
+    const rows = (await asMo("data", "cases", { view: "open" })).outcome.result as { rows: Array<Record<string, unknown>> };
+    assert.deepEqual(rows.rows.map(row => [row.case_id, row.can_right, row.can_undo, row.can_remove, row.can_fine]), [[removal, false, false, false, false], [unsure, false, false, false, false]]);
+    for (const id of [removal, unsure]) {
+      const window = (await asMo("data", "case", { case: id })).outcome.result as Record<string, unknown>;
+      assert.deepEqual([window.can_right, window.can_remove, window.can_fine], [false, false, false], `case ${id}`);
+    }
+
+    // Stop appeals: Ivy shares Mo's highest role.
+    ok(await rig.command("mod warn", { member: ivy.id, reason: "be kind" }));
+    const warn = lastCase(rig, ivy.id);
+    ok(await appealFrom(rig, warn, ivy));
+    const below = "You can only stop appeals of members whose highest role is below yours.";
+    assert.equal(replyText(await press(rig, `moderation:noappeal:${ivy.id}`, appealCardOf(rig, warn), { user: mo })), below);
+    refused(await asMo("method", "appeal", { case: warn, answer: "stop" }), below);
+    assert.equal(noAppeals(rig, ivy.id), 0);
+    ok(await method(rig, "appeal", { case: warn, answer: "stop" }));
+    assert.equal(noAppeals(rig, ivy.id), 1, "the owner's goes through");
+
+    // History's Remove a strike on Mo's own strike: refused, in words, and History is left as it was.
+    const history = await rig.command("mod history", { member: mo.id }, { user: mo, permissions: ["timeout"] });
+    ok(history);
+    const picked = await rig.click(`moderation:unstrike:${mo.id}`, { user: mo, messageId: rig.lastMessageId(history), values: [String(removal)] });
+    assert.equal(replyText(picked), own);
+    assert.deepEqual(picked.calls.filter(call => call.method === "edit"), []);
+    assert.deepEqual(rig.query("select case_id from moderation_cases where guild_id = ? and cleared = 1", GUILD), []);
+  } finally { rig.close(); }
+});
+
+// Security round three, ruling 42, and the final check's ruling 53: an old ban case never lifts a ban a newer case
+// made, and its Undo and Accept are refused, so the member is never told "accepted" while banned.
+test("A 1-day ban that ran out, then a 7-day ban: Undo on the old ban's card and Accept on its appeal on the page are refused, saying the ban changed since; the window offers neither and says why; the new ban stands and the appeal still waits", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam", for: "1" }));
+    const old = lastCase(rig, IDS.bo);
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam again", for: "7" }));
+    const now = lastCase(rig, IDS.bo);
+    assert.ok(now > old, "a newer ban");
+    ok(await appealFrom(rig, old, BO));
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: old });
+    ok(window);
+    const detail = window.outcome.result as Record<string, unknown>;
+    assert.deepEqual([detail.stands_line, detail.can_undo, detail.can_answer, detail.can_accept, detail.missing_line],
+      ["Appealed just now.", false, true, false, "The ban was changed since. Unban with /unban in Discord, or answer the newer case."]);
+    const [row] = (await rowsOf(rig, { view: "appeals" })).filter(found => found.case_id === old);
+    assert.deepEqual([row?.can_answer, row?.can_accept], [true, false]);
+
+    const unbans = (run: Run) => run.calls.filter(call => call.method === "unban");
+    const card = await press(rig, `moderation:sundo:${old}`, cardOf(rig, old));
+    assert.equal(replyText(card), "The ban was changed since. Unban with /unban, or answer the newer case.");
+    const accepted = await press(rig, `moderation:acc:${old}`, appealCardOf(rig, old), { modal: "moderation-answer", fields: { note: "" } });
+    assert.equal(replyText(accepted), "The ban was changed since. Unban with /unban, or answer the newer case.");
+    const accept = await method(rig, "appeal", { case: old, answer: "accept" });
+    refused(accept, "The ban was changed since. Unban them in Discord, or answer the newer case.");
+    assert.deepEqual([...unbans(card), ...unbans(accepted), ...unbans(accept)], [], "the newer ban is left as it is");
+    assert.deepEqual([card, accepted, accept].flatMap(run => run.calls.filter(call => call.method === "dm")), [], "nothing is sent");
+    assert.deepEqual([statusOf(rig, old), statusOf(rig, now)], ["right", "right"]);
+    assert.equal(appealOf(rig, old)?.answer, undefined, "the appeal still waits");
+    assert.equal(rig.query<{ n: number }>("select count(*) as n from core_timers where module = 'moderation' and kind = 'unban'")[0]!.n, 1, "the new ban's 7 days still end it");
+    const checked = await send(rig, { kind: "interaction", guild: null, channel: "200000000000000077", user: BO, customId: `moderation:check:${GUILD}:${old}`, interaction: { id: snowflake(), token: "rig" } });
+    assert.doesNotMatch(replyText(checked), /Good news|accepted/);
+    // Keep it is still theirs to press: what was done stays, and it is true.
+    ok(await method(rig, "appeal", { case: old, answer: "keep" }));
+    assert.equal(appealOf(rig, old)?.answer, "kept");
   } finally { rig.close(); }
 });
 
@@ -525,7 +616,7 @@ test("Remove it on the page does what an Unsure card's Remove it does with Give 
     card: async (rig, [strike, only]) => [await press(rig, `moderation:rm:${strike}`, cardOf(rig, strike)), await press(rig, `moderation:del:${only}`, cardOf(rig, only))],
     page: async (rig, [strike, only]) => [await method(rig, "answer", { case: strike, answer: "remove", strike: true }), await method(rig, "answer", { case: only, answer: "remove", strike: false })],
   });
-  assert.deepEqual(page.cases.filter(row => row.user_id === rae.id).map(row => [row.kind, row.status, row.strikes]), [["unsure", "right", 0], ["remove", "open", 1]], "removed, with a strike");
+  assert.deepEqual(page.cases.filter(row => row.user_id === rae.id).map(row => [row.kind, row.status, row.strikes]), [["unsure", "right", 0], ["remove", "right", 1]], "removed, with a strike, its removal a right call (code review M2)");
   assert.deepEqual(page.cases.filter(row => row.user_id === tom.id).map(row => [row.kind, row.status, row.strikes]), [["unsure", "right", 0]], "deleted, and nothing else");
   assert.deepEqual(deletedIn(page).sort(), [...ids].sort());
   assert.equal(page.cards.length, 2);
@@ -548,6 +639,49 @@ test("Remove it whose strike's timeout step Discord refuses with words the modul
   assert.deepEqual(named(page, "timeout"), named(card, "timeout"), "the same refused timeout");
   assert.equal(page.cases.filter(row => row.user_id === rae.id && row.kind === "remove").length, 1, "removed, with its strike");
   assert.deepEqual(pageRuns.map(answerText), ["Done. They couldn't be timed out."]);
+});
+
+// Security round three, ruling 46: the two answers that still said "Done." alone name the part that didn't go.
+test("A warn whose step timeout Discord refuses (the bot's role) answers \"Done. They couldn't be timed out.\"; an Undo whose lift Discord refuses says so on the card and answers \"Done. Their timeout couldn't be lifted.\", never that a timeout wasn't set", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    const below = "Discord won't let the bot time out that member: its app's highest role must be above the member's";
+    const [bo, cy] = [await aiRemoval(rig, BO, snowflake()), await aiRemoval(rig, CY, snowflake())];
+    decideWith(rig, {});
+    assert.ok([bo, cy].every(id => cases(rig).find(c => c.case_id === id)!.timed_out_until > Date.now()), "each removal's strike timed them out");
+    const lee = newAccount(300, "Lee");
+    rig.refusals.set("timeout", below);
+    const warned = await method(rig, "act", { member: lee.id, what: "warn", reason: "be kind" });
+    ok(warned);
+    assert.equal(answerText(warned), "Done. They couldn't be timed out.");
+
+    const page = await method(rig, "undo", { case: bo });
+    ok(page);
+    assert.equal(answerText(page), "Done. Their timeout couldn't be lifted.");
+    const card = await press(rig, `moderation:undo:${cy}`, cardOf(rig, cy));
+    assert.match(replyText(card), /\nTheir timeout couldn't be lifted\. The bot's role must be above theirs \(Server Settings > Roles\), and it needs Timeout Members\.$/);
+    assert.doesNotMatch(replyText(card), /their timeout is lifted/i);
+    assert.deepEqual([statusOf(rig, bo), statusOf(rig, cy)], ["undone", "undone"], "the rest of each Undo went");
+  } finally { rig.close(); }
+});
+
+// Security round three, ruling 49: the retry a warn's words promise is queued, as a removal's is (respond.ts).
+test("A warn whose step timeout camel says to slow down on says the bot will try again, and it does: the timeout waits in the queue and is set when it runs", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 10m" });
+  try {
+    decideWith(rig, {});
+    const lee = newAccount(300, "Lee");
+    rig.refusals.set("timeout", "slow down: too many moderation actions this minute");
+    const warned = await rig.command("mod warn", { member: lee.id, reason: "be kind" });
+    ok(warned);
+    assert.match(replyText(warned), /so the bot will try again in a moment\./);
+    const queued = rig.query<{ data: string }>("select data from core_queue where module = 'moderation' and kind = 'timeout'").map(row => JSON.parse(row.data) as { user: string; ms: number; reason: string });
+    assert.deepEqual(queued.map(job => [job.user, job.ms]), [[lee.id, 600_000]]);
+    assert.match(queued[0]!.reason, /\[case \d+\]$/, "with the case in its audit reason, as the warn's own timeout");
+    rig.refusals.delete("timeout");
+    const ran = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(ran.calls.filter(call => call.method === "timeout").map(call => call.args.slice(1, 3)), [[lee.id, 600]]);
+  } finally { rig.close(); }
 });
 
 test("Delete it on the page does what a held Protect minors card's Delete it does: the message goes now, the case a right call, the rule never tuned", options, async () => {
@@ -735,27 +869,41 @@ test("It's not a raid on the page does what the raid card's It's not a raid does
   assert.equal(lifts.filter(job => job.data.reason === "Not a raid" && job.data.ms === 0).length, 3, "the three raiders'");
 });
 
-// Security round two, ruling 37: Not a raid and the end of raid mode lift only the raid's own timeouts.
-test("It's not a raid lifts the raid's own timeouts and holds, and a longer one staff set since stays, a raider's and a held account's", options, async () => {
+// Security round two, ruling 37: Not a raid and the end of raid mode lift only the raid's own timeouts. Round three,
+// ruling 50: by timeoutStillOn's rule (the end the raid set, kept as its queue set each), and a read Discord doesn't
+// answer is tried once more from the queue.
+test("It's not a raid lifts the raid's own timeouts and holds, each by the end the raid set it to: one staff set since stays, 28 days or 2 hours on a raider, 28 days or 30 minutes on a held account; a read Discord doesn't answer waits for the queue's next try", options, async () => {
   const rig = await rigWith();
   try {
-    const people = raiders();
-    await raidOn(rig, people);
+    const { joiners, posts } = raiders();
+    decideWith(rig, {});
+    for (const user of joiners) ok(await rig.member("join", { user }));
+    for (const [i, user] of joiners.slice(0, 3).entries()) ok(await message(rig, "join https://discord.gg/abcdefg", { user, channel: A, id: posts[i]! }));
     const [row] = rig.query<{ raid_id: number; raiders: string; held: string }>("select raid_id, raiders, held from moderation_raids where guild_id = ? and state = 'on'", GUILD);
     const caught = JSON.parse(row!.raiders) as string[], held = (JSON.parse(row!.held) as string[]).filter(user => !caught.includes(user));
-    assert.ok(caught.length === 3 && held.length >= 2, `three raiders, two or more held (${held.length})`);
-    // As the raid's queue left them: its day for the raiders, its hour for the held. Then Ada makes one of each 28 days.
-    for (const user of caught) TIMED_OUT.set(user, Date.now() + DAY);
-    for (const user of held) TIMED_OUT.set(user, Date.now() + HOUR);
-    decideWith(rig, {});
-    for (const user of [caught[0]!, held[0]!]) ok(await rig.command("mod timeout", { member: user, duration: "28d", reason: "a real troll" }));
+    assert.ok(caught.length === 3 && held.length >= 3, `three raiders, three or more held (${held.length})`);
+    // The raid's queue runs: its day for the raiders, its hour for the held, the end of each kept.
+    all(await fireTimers(rig, "queue"));
+    assert.ok([...caught, ...held].every(user => (TIMED_OUT.get(user) ?? 0) > Date.now()), "the raid timed each out");
+    // Then Ada sets her own on two raiders and two held accounts.
+    for (const [user, duration] of [[caught[0]!, "28d"], [caught[1]!, "2h"], [held[0]!, "28d"], [held[1]!, "30m"]] as const) {
+      ok(await rig.command("mod timeout", { member: user, duration, reason: "a real troll" }));
+    }
+    const ada = new Map([caught[0]!, caught[1]!, held[0]!, held[1]!].map(user => [user, TIMED_OUT.get(user)!]));
     rig.exec("delete from core_queue");
 
     ok(await method(rig, "raid", { raid: String(row!.raid_id), what: "not" }));
+    rig.refusals.set("fetchMember", "Discord is unavailable");
+    const unread = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(unread.calls.filter(call => call.method === "timeout"), [], "nothing lifted blind");
+    const waiting = rig.query<{ tries: number }>("select tries from core_queue where module = 'moderation' and kind = 'timeout'");
+    assert.ok(waiting.length > 0 && waiting.every(job => job.tries === 1), "each lift waits for its one more try");
+    rig.refusals.delete("fetchMember");
+    rig.exec("update core_queue set not_before = 0");
     const ran = all(await fireTimers(rig, "queue"));
     const lifted = ran.calls.filter(call => call.method === "timeout" && call.args[2] === null).map(call => call.args[1]);
-    assert.deepEqual([...lifted].sort(), [...caught.slice(1), ...held.slice(1)].sort(), "every timeout of the raid's, and neither of Ada's");
-    assert.ok([caught[0]!, held[0]!].every(user => (TIMED_OUT.get(user) ?? 0) > Date.now() + 27 * DAY), "Ada's 28 days stand");
+    assert.deepEqual([...lifted].sort(), [...caught.slice(2), ...held.slice(2)].sort(), "every timeout still the raid's, and none of Ada's");
+    for (const [user, until] of ada) assert.equal(TIMED_OUT.get(user), until, "Ada's stands");
   } finally { rig.close(); }
 });
 
@@ -921,6 +1069,30 @@ test("After the bot deletes a held Protect minors message, its case is a right c
   } finally { rig.close(); }
 });
 
+// Security round three, ruling 47: a held message the bot couldn't delete is still up, and every line says so.
+test("A held Protect minors message the bot couldn't delete at its 10 minutes (no Manage Messages there): its row, Delete it's line and its window say it is still up and why, as its card does; Delete it is refused in those words", options, async () => {
+  const rig = await rigWith(await heldFiles());
+  try {
+    const kid = newAccount(200, "Kid"), id = snowflake();
+    const c = await minorsFlag(rig, kid, id);
+    decideWith(rig, {});
+    rig.refusals.set("deleteMessage", NO_DELETE);
+    const [timer] = await fireTimers(rig, "minors");
+    ok(timer);
+    assert.equal(statusOf(rig, c), "open", "the delete was refused, so the case stays open");
+    const drawn = timer.calls.filter(call => call.method === "edit" && call.args[1] === cardOf(rig, c)).at(-1)!.args[2] as { embeds?: Array<{ fields?: Array<{ name: string; value: string }> }> };
+    assert.match(drawn.embeds?.[0]?.fields?.find(field => field.name === "Done")?.value ?? "", /Couldn't delete it\. The bot needs Manage Messages in <#\d+>\./, "the card says so");
+
+    const [row] = (await rowsOf(rig, { view: "open", limit: 25 })).filter(found => found.case_id === c);
+    assert.deepEqual([row?.note_line, row?.delete_line, row?.message_id], ["The bot couldn't delete it. It needs Manage Messages in that channel.", "It goes now. Kid stays timed out.", id]);
+    const window = await rig.pageAs("owner", "data", "moderation_case", { case: c });
+    ok(window);
+    assert.equal((window.outcome.result as Record<string, unknown>).report_line, "The bot couldn't delete it. It needs Manage Messages in that channel. If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is still up, so you can report it. How to report: dis.gd/report.");
+    refused(await method(rig, "answer", { case: c, answer: "delete" }), "The bot can't delete messages in that channel. Give it Manage Messages there.");
+    assert.equal(statusOf(rig, c), "open");
+  } finally { rig.close(); }
+});
+
 // ── 2. Allow appeals ──
 
 test("Allow appeals on the page undoes Stop their appeals: a later appeal is taken, and it is kept as a case of kind allowappeals", options, async () => {
@@ -1021,7 +1193,8 @@ async function refusals(): Promise<Refusal[]> {
     await done(call("answer", { case: removal, answer: "right" }));
     await no("answer", "handled", "Someone already handled this.", call("answer", { case: removal, answer: "right" }));
     rig.refusals.set("deleteMessage", NO_DELETE);
-    await no("answer", "discord", "Discord said no. Try again in a minute.", call("answer", { case: unsure, answer: "remove", strike: false }), false);
+    // Security round three, ruling 47: a delete the bot has no Manage Messages for says so.
+    await no("answer", "discord", "The bot can't delete messages in that channel. Give it Manage Messages there.", call("answer", { case: unsure, answer: "remove", strike: false }), false);
     rig.refusals.delete("deleteMessage");
     // The builder's preview, viewing as a stand-in with no permissions: camel lets the call in, the module's own check doesn't.
     await no("answer", "staff", "Only staff can do this.", call("answer", { case: unsure, answer: "fine" }, "member", { rights: "manager", preview: true }));
@@ -1081,7 +1254,15 @@ async function refusals(): Promise<Refusal[]> {
     rig.refusals.set("ban", "Discord refused it: 403 (50001) Missing Access");
     await no("act", "discord", "Discord said no. Try again in a minute.", call("act", { member: quinn.id, what: "ban" }), false);
     rig.refusals.set("ban", BOT_BELOW);
-    await no("act", "discord", "Discord won't let the bot ban them. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.", call("act", { member: quinn.id, what: "ban" }), false);
+    // Quinn has no case with a name, so his member's (code review L6), as a live server names him.
+    const named = host.fetchMember!;
+    host.fetchMember = async function (this: unknown, ...args: unknown[]) {
+      const member = (await named.apply(this, args)) as Record<string, unknown> | null;
+      return member && args[1] === quinn.id ? { ...member, name: "Quinn" } : member;
+    };
+    try {
+      await no("act", "discord", "Discord won't let the bot ban Quinn. Its role must be above theirs (Server Settings > Roles), and it needs Ban Members.", call("act", { member: quinn.id, what: "ban" }), false);
+    } finally { host.fetchMember = named; }
     rig.refusals.delete("ban");
 
     // moderation_allow_appeals

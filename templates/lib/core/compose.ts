@@ -629,7 +629,7 @@ function methodRun(all: readonly AnyModule[], module: AnyModule, entry: ModulePa
  * ask (its people are stand-ins, and a copied server answers for the builder's own account), so `can` follows who the
  * builder is viewing as: camel sets `preview` itself, only on a preview run, whose actions are recorded and not sent.
  */
-function callerOf(scope: Scope, pageCall: PageCall, op: PageOp): { who: PageCaller; permissions(): Promise<readonly CommandPermission[] | null> } {
+function callerOf(scope: Scope, pageCall: PageCall, op: PageOp): { who: PageCaller; permissions(): Promise<readonly CommandPermission[] | null>; timedOut(): Promise<boolean> } {
   const guild = pageCall.guild.id, user = pageCall.user.id;
   const real = SNOWFLAKE.test(guild) && SNOWFLAKE.test(user);
   let held: Promise<readonly CommandPermission[] | null> | undefined;
@@ -656,7 +656,9 @@ function callerOf(scope: Scope, pageCall: PageCall, op: PageOp): { who: PageCall
       return list !== null && wanted.every(permission => list.includes(permission));
     },
   });
-  return { who, permissions };
+  // Whether Discord has them timed out now (their member, fetchMember): a failed read is no.
+  const timedOut = async () => real && ((await member(scope, guild, user).catch(() => null))?.timedOutUntil ?? 0) > Date.now();
+  return { who, permissions, timedOut };
 }
 
 /** Say no to the person using the page. Anything else thrown stays a fault. */
@@ -694,6 +696,12 @@ async function admit(op: PageOp, entry: PageEntry, caller: ReturnType<typeof cal
   if (!entry.needs.length) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
   const held = who.preview ? [] : await permissions();
   if (held === null) refuse(pageCall, `Only people in ${who.guild.name} can use this.`);
+  // Discord leaves a timed-out member View Channel and Read Message History at most (the permissions read as those and
+  // no more, or none where only a channel's own rules give View Channel): told that, not a permission they hold. Their
+  // member is read only then.
+  if (op === "methods" && !who.preview && held.every(permission => permission === "view" || permission === "history") && await caller.timedOut()) {
+    refuse(pageCall, "You're timed out in this server, so you can't do that until it ends.");
+  }
   const needs = op === "methods" ? entry.needs.filter(permission => !held.includes(permission)) : entry.needs;
   const words = needs.map(permission => PERMISSION_WORDS[permission] ?? permission);
   refuse(pageCall, op === "methods" ? `You need ${joinList(words)} in this server to do that.` : `Only people with ${joinList(words)} in ${who.guild.name} can use this.`);

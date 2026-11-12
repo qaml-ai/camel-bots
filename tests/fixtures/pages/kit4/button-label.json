@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "id": "button-label",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "status",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Button",
+        "p": {
+          "label": {
+            "data": 0,
+            "path": [
+              "button"
+            ]
+          },
+          "action": {
+            "lit": "save"
+          }
+        }
+      }
+    ]
+  }
+}

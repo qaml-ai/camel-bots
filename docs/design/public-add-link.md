@@ -198,6 +198,11 @@ app: the shared-app callback, pending picks and binds never accept an own-app co
 manifest's own-app permissions. Joining the app binds every channel through the existing `bindJoined` path.
 Commands on its page omit the Camel bot prefix (`/roll`, `/game score`).
 
+On an own app with one database, a server owned by neither the bot's owner nor an editor shows non-owners only
+generated Settings. Managers can open it when the bot has server fields; ordinary members get no page. Missing or
+null `app_guilds.owner_id` counts the same way. Per-server storage keeps custom pages available by their access level.
+The bot's owner and editors keep full page rights outside link-added servers.
+
 The owner's and editors' `PublicLink` response adds `page`. It is null when public links are disabled or a Camel's-app
 page is unavailable. A refused own-app page carries `why` (`not_live`, `name_reserved` or `team_blocked`) with null
 `url`, `terms` and `privacy`, so the card can explain the refusal. Otherwise:
@@ -278,6 +283,9 @@ existing installs.
 While the team's link block is set, dispatch drops events from servers with an other-server row or a team-created
 server block, and DMs from people other than the owner and editors. Servers added directly through an own app have
 no other-server row, so a team block does not stop their guild events. Pause the bot to stop it everywhere.
+Page access separately checks app server ownership and the released storage and config on every request. Closed
+managers cannot run page data handlers or methods; their server settings access stays. Link-added servers keep their
+own rule above. No new other-server rows are written for this check.
 `public unblock` restores the same own-app addresses, but never restores removed bindings. An own-app row with
 its switch off and `ever_public=true` is a dead Camel link: `page()` refuses it with `link_off`, however it got there.
 The owner's read replaces that code with 10 lowercase letters or digits, clears `ever_public`, resets `made_at`

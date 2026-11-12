@@ -83,6 +83,26 @@ test("A member of a server that added it through its link: the About line, then 
   expect(await page.content()).not.toContain("bot_mochi");
 });
 
+test("A manager of a server that isn't its maker's, on a bot with one database: only its Settings, no pages of its own, and no data or calls", async ({ page }) => {
+  await page.goto(signedIn("&mockPublicViewer=other-admin"));
+  await expect(server(page)).toHaveText(/^DGDice Goblins$/);
+  await expect(page.getByText("Admin", { exact: true })).toBeVisible();
+  // Its own pages (the leaderboard, the tickets) are not there; the generated Settings page is.
+  await expect(pages(page).getByRole("button", { name: "Leaderboard" })).toHaveCount(0);
+  await expect(pages(page).getByRole("button", { name: "Tickets" })).toHaveCount(0);
+  await expect(page.getByLabel("Greeting", { exact: true })).toBeVisible();
+  // Asked for anyway, its data and calls are refused, as the server does (403 page_forbidden).
+  const refused = await page.evaluate(async () => {
+    const { api } = window as unknown as { api: { botPageData(id: string, request: unknown): Promise<unknown>; botPageCall(id: string, request: unknown): Promise<unknown> } };
+    const scope = { code: "demo", guild: "900000000000000002", preview: false, version: 1 };
+    const data = await api.botPageData("bot_mochi", { ...scope, fetches: [{ name: "top", args: {} }] });
+    const call = await api.botPageCall("bot_mochi", { ...scope, id: "c1", method: "resetWeek", args: {} }).catch((error: { status: number; code: string }) => ({ status: error.status, code: error.code }));
+    return { data, call };
+  });
+  expect(refused.data).toMatchObject([{ ok: false, error: { status: 403, code: "page_forbidden" } }]);
+  expect(refused.call).toEqual({ status: 403, code: "page_forbidden" });
+});
+
 test("A member: their one server's name with no menu, the pages for everyone without a heading, no Edit, and no bot id", async ({ page }) => {
   await page.goto(signedIn());
   const nav = pages(page);

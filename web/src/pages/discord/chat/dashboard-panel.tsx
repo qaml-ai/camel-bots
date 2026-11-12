@@ -424,15 +424,17 @@ export function useWatched(base: PageHost, note: (index: number, value: unknown)
  * missing: values its data does not have, and table columns left empty. Its Settings are the dashboard's own rows
  * (bot/page/surface.tsx), for the test server.
  */
-function Surface({ bot, scope, page, title, view, reload, onFound }: {
+function Surface({ bot, scope, page, title, view, reload, onFound, server }: {
   bot: Bot; scope: PageScope; page: string; title: string; view: BotPageView; reload: () => void; onFound: (page: string, version: number, fixes: Fix[]) => void;
+  /** The server the test channel copies, for an emoji field's picker (kit 4). */
+  server?: { name: string; iconUrl?: string | null };
 }) {
   const [missing, setMissing] = useState<readonly string[]>([]);
   const reportMissing = useCallback((path: string) => setMissing((old) => (old.includes(path) ? old : [...old, path])), []);
   const renderSettings = useCallback((fields?: readonly string[]) => <PageSettings bot={bot} scope={scope} fields={fields} onSaved={reload} />, [bot, scope, reload]);
   // Looking as someone else, errors say what that person would read, not what the bot told its owner.
   const isOwner = !scope.as || scope.as === "owner";
-  const base = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, reportMissing, botName: bot.name });
+  const base = usePageSource(bot.id, view, scope, { isOwner, renderSettings, reload, reportMissing, botName: bot.name, botFace: faceOf(bot), server });
   const [answers, setAnswers] = useState<ReadonlyMap<number, unknown>>(() => new Map());
   const note = useCallback((index: number, value: unknown) => setAnswers((old) => (old.has(index) && old.get(index) === value ? old : new Map(old).set(index, value))), []);
   const host = useWatched(base, note);
@@ -614,7 +616,7 @@ export function DashboardSide({ bot, me, builder, dash, onAddPage, onSent }: { b
             {dash.startAlone ? null
               : !dash.settled ? <PageLoading />
               : !open ? <p className="text-sm text-muted-foreground">{t("Nothing here yet.")}</p>
-                : view?.data ? <Surface key={`${as}:${open.id}:${view.data.version}`} bot={bot} scope={scope} page={open.id} title={titleOf(open)} view={view.data} reload={dash.reload} onFound={dash.onFound} />
+                : view?.data ? <Surface key={`${as}:${open.id}:${view.data.version}`} bot={bot} scope={scope} page={open.id} title={titleOf(open)} view={view.data} reload={dash.reload} onFound={dash.onFound} server={place} />
                   : view?.error && pageErrorOf(view.error).status !== 400 ? <LoadError onRetry={() => void view.refetch()} />
                     : <PageLoading />}
           </div>

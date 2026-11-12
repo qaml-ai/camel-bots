@@ -6,7 +6,7 @@
 //   answerFlag, removeFlagged, undoCase, actOnMember (buttons.ts) · removeStrike, addNote (commands.ts)
 //   answerAppeal, stopAppeals, allowAppeals (appeals.ts) · endRaid, banRaiders (raid.ts)
 import type { Ctx } from "camel-bots";
-import { fitText } from "../core/index.ts";
+import { fitText, isBusy } from "../core/index.ts";
 import { CARD, REPLY } from "./copy.ts";
 import { slash } from "./cases.ts";
 import { mayPress } from "./exempt.ts";
@@ -41,15 +41,31 @@ export function formText(text: string, max: number): string {
 }
 
 /**
+ * Whether the actor may `verb` the member by role order (core's mayActOn), for a press: null when they may. A read of
+ * theirs or the roles that Discord didn't answer refuses in words, for every moderator ("Discord didn't answer. Try
+ * again in a minute."), never an error; a wait throws, as orNull's does.
+ */
+export async function mayActOnNow(core: ModCore, guild: string, actor: string, member: string, verb: string): Promise<Refused | null> {
+  try {
+    const refused = await core.mayActOn(guild, actor, member, verb);
+    return refused ? refuse("target", refused) : null;
+  } catch (error) {
+    if (isBusy(error)) throw error;
+    return refuse("discord", REPLY.noAnswer);
+  }
+}
+
+/**
  * Taking something back (Undo, Accept, Remove strike, Allow appeals) is about the member the case is about: never the
  * person's own case, and only below their highest role, as giving it was (mayActOn, Discord's own rule). Null: they may.
  */
 export async function mayTakeBack(core: ModCore, guild: string, actor: string, member: string, verb: string): Promise<Refused | null> {
   if (actor === member) return refuse("target", REPLY.ownCase);
-  const refused = await core.mayActOn(guild, actor, member, verb);
-  return refused ? refuse("target", refused) : null;
+  return mayActOnNow(core, guild, actor, member, verb);
 }
 
-/** Every action's first check, as a card's button makes it: null when the person is staff here, else the refusal. */
-export const notStaff = async (ctx: Ctx, core: ModCore, guild: string, user: string): Promise<Refused | null> =>
-  (await mayPress(ctx, core, guild, user)) ? null : refuse("staff", CARD.notStaff(slash(core, "setup")));
+/** Every action's first check, as a card's button makes it: null when the person is staff here (and not timed out), else the refusal. */
+export async function notStaff(ctx: Ctx, core: ModCore, guild: string, user: string): Promise<Refused | null> {
+  const may = await mayPress(ctx, core, guild, user);
+  return may === true ? null : refuse("staff", may === "timedOut" ? REPLY.youreTimedOut : CARD.notStaff(slash(core, "setup")));
+}

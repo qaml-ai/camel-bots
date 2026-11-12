@@ -11,7 +11,8 @@ import { jsonValueProblem } from "../src/shared/bot-ui.ts";
 import { isPageNode, PAGE_LIMITS, prunePage, resolvePath, type PageItemAccess, type PageNode, type PagePath, type PageProp, type PageTree, type PageValue } from "../src/shared/pages/tree.ts";
 import { checkBotClean, components, IDS, TemplateRig, textOf, type Checked, type PageAs, type PagePerson } from "./template-harness.ts";
 import { A, B, BO, C, CY, DAY, HOUR, TIMED_OUT, decideWith, message, newAccount, ok, pool, rigWith, send, setMod, setRow, skip, snowflake, type Person } from "./templates-moderation-rig.ts";
-import { RAID_TEXT } from "../templates/lib/moderation/copy.ts";
+import { readFileSync } from "node:fs";
+import { CARD, DONE, RAID_TEXT, REPLY } from "../templates/lib/moderation/copy.ts";
 
 const options = { skip, timeout: 300_000 };
 const GUILD = IDS.guildA;
@@ -30,6 +31,8 @@ const TOLD_ON = "The bot tells them by DM, with your reason. Your name isn't in 
 const BO_UNDO = "The message goes back up, the strike comes off and their timeout is lifted, unless it was changed since. Bo gets a DM that says sorry. The bot will be a little less strict about this rule.";
 const KIM_UNDO = "Their timeout is lifted, unless it was changed since. Kim gets a DM that says sorry.";
 const UNBAN = "They're unbanned. They need an invite to join again.";
+/** A Check on them flag's line (look ruling 13): where it stands, then what its buttons do in the module's "Press …". */
+const SAFETY = "The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it.";
 /** A staff timeout's Undo and Accept lift it only while it is the case's own (security round one, ruling 3). */
 const TIMEOUT_UNDO = "Their timeout is lifted, unless it was changed since.";
 const FLAGS = ["can_right", "can_undo", "can_remove", "can_fine", "can_onit", "can_joke", "can_delete"] as const;
@@ -221,14 +224,14 @@ test("the moderation bot, page and all, checks with no problems and no warnings"
   assert.deepEqual([checked.problems, checked.warnings], [[], []]);
 });
 
-test("the compiled page: 175 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
+test("the compiled page: 179 parts, 8 fetches in the plan's order, its 7 methods; its bytes", options, async () => {
   const { files, checked, page } = await compiled();
   assert.deepEqual(checked.problems, []);
   assert.deepEqual([page.access, lit(page.title)], ["guildAdmin", "Moderation"]);
   const parts: Record<string, number> = {};
   for (const node of nodes(page.root)) parts[node.t] = (parts[node.t] ?? 0) + 1;
-  assert.deepEqual(parts, { Text: 78, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
-  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 175);
+  assert.deepEqual(parts, { Text: 82, Button: 29, Section: 23, Field: 14, Stat: 6, Person: 5, Tab: 4, List: 4, Tag: 3, DiscordLink: 4, Window: 2, Page: 1, Tabs: 1, Table: 1 });
+  assert.equal(Object.values(parts).reduce((sum, n) => sum + n, 0), 179);
   // A.3's table: the overview once, the four tabs' lists with their first page, then each Window's own.
   assert.deepEqual(page.data.map(fetch => [fetch.name, Object.fromEntries(Object.entries(fetch.args).map(([key, value]) => [key, shown(value)]))]), [
     ["moderation_overview", {}],
@@ -243,7 +246,7 @@ test("the compiled page: 175 parts, 8 fetches in the plan's order, its 7 methods
   assert.deepEqual([...page.methods].sort(), ["moderation_act", "moderation_allow_appeals", "moderation_answer", "moderation_appeal", "moderation_raid", "moderation_undo", "moderation_unstrike"]);
   const treeBytes = Buffer.byteLength(JSON.stringify(page)), sourceBytes = Buffer.byteLength(files["ui/moderation.tsx"]!);
   assert.ok(treeBytes <= PAGE_LIMITS.treeBytes && sourceBytes <= PAGE_LIMITS.sourceBytes, `${treeBytes} / ${sourceBytes}`);
-  console.log(JSON.stringify({ moderationPage: { parts: 175, fetches: page.data.length, treeBytes, sourceBytes } }));
+  console.log(JSON.stringify({ moderationPage: { parts: 179, fetches: page.data.length, treeBytes, sourceBytes } }));
 });
 
 test("the page's fixed labels are the cards' own: each it shares with a card is on that card as the module draws it (or in RAID_TEXT), and the rest are the page's only", options, async () => {
@@ -294,11 +297,44 @@ test("the look rulings' sizes and tones: the foot line at the lead line's 14px, 
   assert.equal(lit(now?.p?.size), undefined);
   // Look ruling 19: the slips' words.
   const stats = [...nodes(page.root)].filter(node => node.t === "Stat").map(node => lit(node.p?.label));
-  assert.deepEqual(stats.slice(0, 4), ["Needs a look", "Removed by the bot today", "Undone today", "People with strikes"]);
+  // Round two's look ruling 12: the second tile fits a phone's tile (no wider than "People with strikes").
+  assert.deepEqual(stats.slice(0, 4), ["Needs a look", "Bot removals today", "Undone of those", "People with strikes"]);
   const table = [...nodes(page.root)].find(node => node.t === "Table")!;
   assert.deepEqual((lit(table.p?.columns) as Array<{ label: string }>).map(column => column.label), ["Member", "Strikes", "Next strike", "Last case", "Times on record"]);
+  // Round two's look ruling 18: a row and the window it opens show one time for one case, the case's (the appeal's own
+  // is the window's "Appealed 3 hours ago."): the Appeals row read the appeal's.
+  const times = openers(page).filter(list => list.t === "List").map(list => shown([...nodes(list.row!)].find(node => node.t === "Person")!.p!.time as PageValue));
+  assert.deepEqual(times, ["row.at", "row.at", "row.at"]);
   const [report] = showing(page, "Text", "report_line");
   assert.deepEqual([lit(report?.p?.size), lit(report?.p?.tone)], [undefined, "muted"], "look ruling 13: the report line is muted, apart from Why");
+  // Round two's look ruling 19: Needs a look's lead line says it holds the last 30 days (openRows' LOOK_MS).
+  const lead = [...nodes(page.root)].find(node => node.t === "Text" && (node.c ?? []).some(part => !isPageNode(part) && "lit" in part && String(part.lit).includes("Say if it got each one right")));
+  assert.equal(lead && shown(lead.c![0] as PageValue), "What the bot removed or wasn't sure about in the last 30 days. Say if it got each one right.");
+  // Round two's look ruling 11: a note's and a reason's words in the record are in the board's colour, not muted.
+  const reasons = showing(page, "Text", "reason");
+  assert.deepEqual(reasons.map(node => [lit(node.p?.size), lit(node.p?.tone)]), [[undefined, undefined]]);
+});
+
+// Round two's look ruling 21: a spoilered rule's words are a spoiler on the page too (kit 3's <Text quote spoiler>).
+test("the words of a sexual content, Protect minors or self-harm message are hidden until pressed, on Needs a look's rows and in the case window, and nothing else is; with the spoilers taken out it is the kit 2 page an old tab draws, the words shown", options, async () => {
+  const { files, page } = await compiled();
+  const spoilers = [...nodes(page.root)].filter(node => node.t === "Text" && lit(node.p?.spoiler) === true);
+  assert.deepEqual(spoilers.map(node => [lit(node.p?.quote), JSON.stringify(node.p?.when).includes('"spoiler_text"')]), [[true, true], [true, true]]);
+  assert.equal(page.kit, 3, "the spoiler is kit 3's");
+  const source = files["ui/moderation.tsx"]!;
+  assert.equal(source.split(" quote spoiler ").length, 3);
+  const plain = await checkBotClean({ ...files, "ui/moderation.tsx": source.replaceAll(" quote spoiler ", " quote ") }, { pool });
+  const old = plain.pages?.find(found => found.id === "moderation");
+  assert.ok(old, plain.problems.join("; "));
+  assert.equal(old.kit, 2, "nothing else on the page is newer than kit 2");
+  const unspoiled = JSON.parse(JSON.stringify(page, (key, value) => (key === "spoiler" ? undefined : value))) as PageTree;
+  assert.deepEqual({ ...unspoiled, kit: 2, sourceHash: old.sourceHash }, old, "an old tab, which skips the spoiler, draws the page that shows the words");
+  // The handler puts those rules' words in spoiler_text, and every other's in text.
+  const { rig } = await board();
+  const rows = (await read(rig, "cases", { view: "open", limit: 25 })).rows as Answer[];
+  assert.deepEqual(rows.map(row => [row.case_id, row.rule, "text" in row, "spoiler_text" in row]),
+    [[14, "Protect minors", false, true], [13, "Check on people at risk", false, true], [11, "Be respectful", true, false], [12, "Be respectful", true, false]]);
+  assert.deepEqual([(await read(rig, "case", { case: 13 })).spoiler_text, (await read(rig, "case", { case: 11 })).text], [SAM_TEXT, BO_TEXT]);
 });
 
 test("pruned for a member there is no page; for a manager and for the owner every fetch and method stays, and each list that opens a Window finds it, with something after its head", options, async () => {
@@ -370,14 +406,15 @@ test("the overview in a raid: every raid field; Ban 3 accounts? for three spam a
   const n = (key: string) => counts[key] ?? 0;
   assert.equal(raiders.length - n("ban"), 3, "three spam accounts to ban");
   const count = (value: number, one: string) => `${value} ${value === 1 ? one : `${one}s`}`;
-  const done = `${[`${count(n("deleted"), "message")} deleted`, `${count(n("timedOut"), "account")} timed out for 1 day`, `${count(n("held"), "new account")} held until it ends`, ...(n("ban") ? [`Banned ${n("banned")} of ${n("ban")}`] : [])].join(" · ")}.`;
+  // Round two's look ruling 15: fragments joined by " · ", so no period.
+  const done = [`${count(n("deleted"), "message")} deleted`, `${count(n("timedOut"), "account")} timed out for 1 day`, `${count(n("held"), "new account")} held until it ends`, ...(n("ban") ? [`Banned ${n("banned")} of ${n("ban")}`] : [])].join(" · ");
   const signs = row.signs.split("\n").filter(Boolean).join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const started = new RegExp(`^Started (just now|\\d+ minutes? ago)\\.${signs ? ` ${signs}` : ""}$`);
 
   const overview = await read(rig, "overview");
   assert.deepEqual(Object.keys(overview).sort(), ["help_line", "open", "people", "raid", "removed", "undone"]);
   assert.match(overview.raid.started_line, started);
-  assert.deepEqual({ ...overview.raid, started_line: "", ban_line: "" }, { raid_id: String(raid), started_line: "", done_line: done, accounts: 3, ban_title: "Ban 3 accounts?", ban_line: "", can_ban: true });
+  assert.deepEqual({ ...overview.raid, started_line: "", ban_line: "" }, { raid_id: String(raid), started_line: "", done_line: done, accounts: 3, ban_title: "Ban 3 accounts?", ban_line: "", can_ban: true, can_not: true });
   // Look ruling 17: Ban's window says who, by the names the accounts posted under.
   assert.match(overview.raid.ban_line, /^This bans J\d+, J\d+ and J\d+\.$/);
 
@@ -445,11 +482,11 @@ test("Needs a look: Urgent, then Check on them, then the rest oldest first; each
   assert.ok([11, 12].every(id => stored(rig, id).score > 0), "the AI's flags carry how sure it was");
   const answer = await read(rig, "cases", { view: "open", limit: 25 });
   assert.deepEqual(answer, { total: 4, rows: [
-    { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO },
-    { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
-      note_line: "The message is still up. They weren't told or punished. I'm on it tells other staff you're handling it. It was a joke closes it.", ...flags(["can_onit", "can_joke"]) },
+    { ...base(14, "Kim", A), tag: "Urgent", tone: "danger", spoiler_text: KIM_TEXT, rule: "Protect minors", ...flags(["can_right", "can_undo"]), undo_line: KIM_UNDO, undo_cases: 1 },
+    { ...base(13, "Sam", C), tag: "Check on them", tone: "warning", spoiler_text: SAM_TEXT, rule: "Check on people at risk", message_id: messages.sam,
+      note_line: SAFETY, ...flags(["can_onit", "can_joke"]) },
     { ...base(11, "Bo", IDS.general), tag: "Removed", tone: "default", text: BO_TEXT, rule: "Be respectful", times_line: "3 times in 30 days",
-      note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO },
+      note_line: "The bot timed them out too.", ...flags(["can_right", "can_undo"]), undo_line: BO_UNDO, undo_cases: 1 },
     { ...base(12, "Cy", B), tag: "Unsure", tone: "warning", text: CY_TEXT, rule: "Be respectful", message_id: messages.cy, ...flags(["can_remove", "can_fine"]),
       remove_line: `With a strike, Cy is at 2 strikes and gets a 1${NBSP}day timeout.`, gives_strike: true },
   ] });
@@ -484,12 +521,38 @@ test("Needs a look holds the open cases of the last 30 days: a removal and an ur
   assert.equal((await read(rig, "case", { case: 1 })).stands_line, "Nobody has looked yet.", "the 31-day-old urgent flag is still open, in History");
 });
 
+// Look ruling 6: a name keeps its case at the start of a sentence; only the module's own words take a capital.
+test("where a case stands names staff as they wrote their name: \"kai said it was the right call.\", and \"You said …\" for the viewer", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), KAI = "300000000000000021", card = JSON.stringify({ kind: "removal", embed: { title: "Right call · Removed · No blocked words", fields: [] } });
+  insertCase(rig, { case_id: 1, user_id: IDS.cy, user_name: "Cy", kind: "note", by_id: KAI, by_name: "kai", reason: "Watch", status: "right", at: now - DAY });
+  insertCase(rig, { case_id: 2, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "words", status: "right", handled_by: KAI, notes: card, at: now - HOUR });
+  insertCase(rig, { case_id: 3, user_id: IDS.bo, user_name: "Bo", kind: "remove", rule_id: "words", status: "right", handled_by: IDS.ada, notes: card, at: now });
+  rig.inServer.set(`${GUILD}:${KAI}`, null);
+  try {
+    assert.equal((await read(rig, "case", { case: 2 })).stands_line, "kai said it was the right call.");
+    assert.equal((await read(rig, "case", { case: 3 })).stands_line, "You said it was the right call.");
+  } finally { rig.inServer.delete(`${GUILD}:${KAI}`); }
+});
+
+// Security round three, ruling 43: the case window's flag buttons keep Needs a look's 30 days.
+test("an Unsure flag 31 days old, still open, has no Remove it or It's fine in its case window (History's alone); one 29 days old has both", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now(), card = JSON.stringify({ kind: "unsure", embed: { title: "Unsure · Be respectful", fields: [] } });
+  for (const [id, days] of [[1, 31], [2, 29]] as const) insertCase(rig, { case_id: id, user_id: IDS.cy, user_name: "Cy", kind: "unsure", rule_id: "respect", status: "open", channel_id: B,
+    message_id: `21000000000000050${id}`, text: id === 1 ? "" : CY_TEXT, notes: card, at: now - days * DAY });
+  assert.deepEqual(trueOf(await read(rig, "case", { case: 1 }), CASE_FLAGS), []);
+  assert.deepEqual(trueOf(await read(rig, "case", { case: 2 }), CASE_FLAGS), ["can_remove", "can_fine"]);
+});
+
 // Look ruling 18: an Unsure case says where the AI acts in plain words, on its card and in its window, a card kept
 // from before (its Why field) too.
 test("an Unsure case window says \"It removes a message on its own when it's 90% sure.\", for a card drawn now and one kept with the old words", options, async () => {
   const { rig } = await board();
   const now = await read(rig, "case", { case: 12 });
-  assert.match(now.why_line, /^It breaks the rule Be respectful\. The AI was \d+% sure\. It removes a message on its own when it's \d+% sure\.$/);
+  assert.match(now.why_line, /^The AI was \d+% sure\. It removes a message on its own when it's \d+% sure\.$/);
   const fresh = await rigWith();
   opened.push(fresh);
   insertCase(fresh, { case_id: 1, user_id: IDS.cy, user_name: "Cy", kind: "unsure", rule_id: "respect", status: "open", channel_id: B, message_id: "210000000000000401", text: CY_TEXT,
@@ -542,6 +605,36 @@ test("a staff warn whose step timed them out: its Undo line and its appeal's Acc
   assert.equal((await read(rig, "case", { case: 1 })).undo_line, "The strike comes off. Their timeout is lifted, unless it was changed since.");
 });
 
+// Security round three, ruling 48: the case window's reason and why line are cleaned as every row text is.
+test("the case window's reason (a Discord case's is the audit log's, written by any tool) and its why line come without control characters", options, async () => {
+  const rig = await rigWith();
+  opened.push(rig);
+  const now = Date.now();
+  insertCase(rig, { case_id: 1, user_id: IDS.bo, user_name: "Bo", kind: "discord-ban", by_id: ELI, reason: "spam\u0007 bot\u001b[2J", status: "right", at: now - HOUR });
+  insertCase(rig, { case_id: 2, user_id: IDS.cy, user_name: "Cy", kind: "remove", rule_id: "words", strikes: 1, status: "open", channel_id: A, message_id: "210000000000000601", text: "x",
+    notes: JSON.stringify({ kind: "removal", embed: { title: "Removed · No blocked words", fields: [{ name: "Why", value: "It has the word 'x\u0000y'." }] } }), at: now });
+  assert.equal((await read(rig, "case", { case: 1 })).reason, "spam bot[2J");
+  assert.equal((await read(rig, "case", { case: 2 })).why_line, "It has the word 'xy'.");
+});
+
+// Ruling 48's B-N7: a done answer names a part that didn't go by finding the module's own words in it (dashboard.ts
+// NOT_DONE). Those words are copy.ts's, which a builder may rewrite: this fails the day a pattern stops finding them.
+test("each NOT_DONE pattern finds the copy.ts words of the part it names, and a refused lift never reads as a timeout that wasn't set", () => {
+  const source = readFileSync(new URL("../templates/lib/moderation/dashboard.ts", import.meta.url), "utf8");
+  const block = /const NOT_DONE[^=]*= \[([\s\S]*?)\n\];/.exec(source)?.[1] ?? "";
+  const patterns = new Map([...block.matchAll(/\[\/(.+?)\/, PAGE\.notDone\.(\w+)\]/g)].map(([, pattern, part]) => [part!, new RegExp(pattern!)]));
+  // "Discord refused to delete messages of …" is act.ts's (refusalOf), not copy.ts's.
+  const words: Record<string, string[]> = {
+    timeout: [DONE.noTimeout, REPLY.botRefused("time out", "Mika", "Timeout Members"), REPLY.notIn("Mika")],
+    kick: [REPLY.botRefused("kick", "Mika", "Kick Members")], ban: [REPLY.botRefused("ban", "Mika", "Ban Members")],
+    unban: [REPLY.stillBanned("Unbanning needs Ban Members.")], back: [CARD.putBackFailed("<#200000000000000031>", "hi")],
+    lift: [REPLY.timeoutStays(REPLY.botBelow), REPLY.timeoutStays("")],
+  };
+  assert.deepEqual([...patterns.keys()].sort(), [...Object.keys(words), "delete"].sort(), "every pattern is read");
+  for (const [part, texts] of Object.entries(words)) for (const text of texts) assert.match(text, patterns.get(part)!, `${part}: ${text}`);
+  for (const text of words.lift!) assert.doesNotMatch(text, patterns.get("timeout")!, text);
+});
+
 // Security round two, ruling 30: what the member wrote in the appeal and staff's note go through the rows' cleanText.
 test("the case window's appeal and the note in its answer line come without control characters, as every row's text", options, async () => {
   const rig = await rigWith();
@@ -576,22 +669,22 @@ test("the can_* flags follow the card's kind: removal and urgent Right call and 
   assert.deepEqual(trueOf(await read(second.rig, "case", { case: second.held }), CASE_FLAGS), ["can_undo", "can_delete"]);
 });
 
-test("a held Protect minors flag: its row links to the message still up, says it stays up for staff, and offers Delete it and Undo with their lines; its case window has the report line for a message still up", options, async () => {
+test("a held Protect minors flag: its row links to the message still up, says it stays up for staff, and offers Delete it and Undo with their lines (Undo's says the message stays up: look ruling 10); its case window has the report line for a message still up", options, async () => {
   const { rig, kim, held } = await heldBoard();
   const c = stored(rig, held);
   const row = (await read(rig, "cases", { view: "open", limit: 25 })).rows.find((found: Answer) => found.case_id === held);
   assert.deepEqual(row, {
     id: held, case_id: held, user_id: KIM.id, name: "Kim", avatar: avatarOf(KIM.id, c.user_avatar), username: KIM.id, at: c.at, tag: "Urgent", tone: "danger",
-    text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, ...aiLine(c),
+    spoiler_text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, ...aiLine(c),
     note_line: "The message stays up for 10 minutes so staff can report it.", ...flags(["can_undo", "can_delete"]),
-    undo_line: KIM_UNDO, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
+    undo_line: `The message stays up. ${KIM_UNDO}`, undo_cases: 1, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
   const { why_line, ...detail } = await read(rig, "case", { case: held });
-  assert.match(why_line, /^It breaks the rule Protect minors\./);
+  assert.match(why_line, /^The AI was \d+% sure/);
   assert.deepEqual(detail, {
-    has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
-    report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message stays up for 10 minutes so you can report it. How to report: dis.gd/report.",
-    can_right: false, can_undo: true, undo_line: KIM_UNDO, can_answer: false, can_accept: false, can_stop: false,
+    has_message: true, spoiler_text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
+    report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The bot deletes it 10 minutes after it was posted, so you can report it until then. How to report: dis.gd/report.",
+    can_right: false, can_undo: true, undo_line: `The message stays up. ${KIM_UNDO}`, undo_cases: 1, can_answer: false, can_accept: false, can_stop: false,
     can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: true, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
 });
@@ -602,6 +695,10 @@ test("an open flag's case window has its row's buttons and lines: Unsure Remove 
   const caseWindow = [...nodes(page.root)].find(node => node.t === "Window" && lit(node.p?.id) === "case")!;
   const footer = (caseWindow.row!.c ?? []).filter(isPageNode).filter(node => node.t === "Button").map(node => String(lit(node.p?.label)));
   assert.deepEqual(footer, ["Stop appeals", "Right call", "Remove it", "Delete it", "Undo", "It's fine", "I'm on it", "It was a joke", "Accept", "Keep it"]);
+  // Look ruling 8: a held message's row has them in its window's order too, Delete it then Undo.
+  const needsALook = [...nodes(page.root)].find(node => node.t === "List")!;
+  assert.deepEqual([...nodes(needsALook.row!)].filter(node => node.t === "Button").map(node => String(lit(node.p?.label))),
+    ["Right call", "Delete it", "Undo", "Remove it", "It's fine", "I'm on it", "It was a joke"]);
   const { rig } = await board();
   const open = (await read(rig, "cases", { view: "open", limit: 25 })).rows as Answer[];
   for (const id of [12, 13]) {
@@ -622,8 +719,9 @@ test("an open flag's case window has its row's buttons and lines: Unsure Remove 
   } finally { rig.exec("update moderation_cases set status = 'open' where guild_id = ? and case_id = 12", GUILD); }
 });
 
-// Look ruling 12 (and security ruling 39): a held message is titled for what it is, as its card says.
-test("a held Protect minors case is headed \"Left up for 10 minutes, then deleted by the bot\" while its message is up, and \"Removed by the bot\" once it is deleted", options, async () => {
+// Look ruling 12 (and security ruling 39), then round two's 3: a held message is titled for what is happening now,
+// History names it for what it is, and once it is deleted its report line says so.
+test("a held Protect minors case is headed \"Left up for staff to report\" while its message is up, History says \"Timed out for 1 day, message left up\"; once it is deleted, \"Removed by the bot\", \"Removed and timed out\" and the gone message's report line", options, async () => {
   const rig = await rigWith(await assembleTemplate(["moderation"]).then(({ files }) => ({ ...files,
     "lib/moderation/config.ts": files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", "export const MINORS_DELETE_AT_ONCE = false;") })));
   opened.push(rig);
@@ -633,10 +731,12 @@ test("a held Protect minors case is headed \"Left up for 10 minutes, then delete
   const held = rig.query<{ case_id: number }>("select case_id from moderation_cases where guild_id = ? and user_id = ?", GUILD, KIM.id)[0]!.case_id;
   const inHistory = async () => (await read(rig, "cases", { view: "all", limit: 50 })).rows.find((row: Answer) => row.case_id === held);
   const up = await inHistory();
-  assert.deepEqual([up.headline, up.what], ["Left up for 10 minutes, then deleted by the bot", "Timed out"]);
+  assert.deepEqual([up.headline, up.what], ["Left up for staff to report", "Timed out for 1 day, message left up"]);
   ok(await rig.pageAs("owner", "method", "moderation_answer", { case: held, answer: "delete" }));
   const gone = await inHistory();
   assert.deepEqual([gone.headline, gone.what], ["Removed by the bot", "Removed and timed out"]);
+  assert.equal((await read(rig, "case", { case: held })).report_line,
+    `If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (${KIM.id}) and what it said. How to report: dis.gd/report.`);
 });
 
 test("Remove it on an Unsure flag: gives_strike is true and remove_line says the strike and its step (the window's Give a strike switch shows, on by default, and the read never hears it); in the gentle start no strike", options, async () => {
@@ -664,7 +764,8 @@ test("Remove it on an Unsure flag: gives_strike is true and remove_line says the
   }
 });
 
-test("Appeals: those waiting, oldest appeal first, each with its case's words, the rule for a case by the bot, and Accept's and Keep it's lines", options, async () => {
+// Round two's look ruling 14: an Appeals row says what happened in History's words for the same case.
+test("Appeals: those waiting, oldest appeal first, each with its case's words (History's: a timeout says how long), the rule for a case by the bot, and Accept's and Keep it's lines", options, async () => {
   const { rig } = await board();
   const head = (id: number, name: string) => {
     const c = stored(rig, id);
@@ -675,7 +776,7 @@ test("Appeals: those waiting, oldest appeal first, each with its case's words, t
     { ...head(16, "Bo"), headline: "Banned by Ada", appeal: "I posted a link once", what: "Banned", can_answer: true, can_accept: true,
       accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.",
       keep_line: "Bo sees it when they press Check my appeal." },
-    { ...head(15, "Cy"), headline: "Timed out by Ada", appeal: "I was quiet", what: "Timed out", can_answer: true, can_accept: true,
+    { ...head(15, "Cy"), headline: "Timed out by Ada", appeal: "I was quiet", what: "Timed out for 1 hour", can_answer: true, can_accept: true,
       accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." },
     { ...head(2, "Bo"), headline: "Removed by the bot", appeal: "That word was a name", what: "Removed", rule: "No blocked words", can_answer: true, can_accept: true,
       accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." },
@@ -701,6 +802,12 @@ test("Accept on a ban's appeal is its own flag: a manager without Ban Members or
   const undo = await rig.pageAs("manager", "method", "moderation_undo", { case: 15 });
   assert.deepEqual([undo.outcome.ok, undo.outcome.reason, undo.outcome.error], [false, "refused", "You need Timeout Members in this server to do that."]);
   assert.deepEqual(undo.calls.filter(call => call.method === "timeout"), []);
+  // Look ruling 16: each window says why a button is missing, in one line; never on his own case (16).
+  const why = async (data: string, args: Record<string, unknown>) => (await read(rig, data, args, "manager")).missing_line;
+  assert.deepEqual([await why("case", { case: 15 }), await why("case", { case: 17 }), await why("case", { case: 16 })],
+    ["You need Timeout Members to lift a timeout.", "You need Ban Members to lift a ban.", undefined]);
+  assert.equal(await why("person", { member: SAM.id }), "You need Timeout Members, Kick Members and Ban Members to warn, time out, kick or ban.");
+  assert.equal((await read(rig, "person", { member: SAM.id })).missing_line, undefined, "the owner holds every one");
 });
 
 test("History: every case of the server, newest first, each with its headline, what happened (the action alone, in the board's words), by whom, and a tag for undone, appealed and kept; a name missing from a case is the member's newest, else Member", options, async () => {
@@ -710,7 +817,7 @@ test("History: every case of the server, newest first, each with its headline, w
     [16, "Bo", "Banned by Ada", "Banned", "by Ada", ["Appealed", "warning"]],
     [15, "Cy", "Timed out by Ada", "Timed out for 1 hour", "by Ada", ["Appealed", "warning"]],
     [14, "Kim", "Removed by the bot", "Removed and timed out", "by the bot"],
-    [13, "Sam", "Flagged by the bot", "Check on them", "by the bot"],
+    [13, "Sam", "Flagged by the bot", "Flagged to check on them", "by the bot"],
     [12, "Cy", "Flagged by the bot", "Unsure", "by the bot"],
     [11, "Bo", "Removed by the bot", "Removed and timed out", "by the bot"],
     [10, "Bo", "Removed by the bot", "Removed", "by the bot", ["Undone", "default"]],
@@ -773,7 +880,7 @@ test("People: those with strikes now, most strikes first and then the latest cas
   const all = await read(rig, "people", { who: "all", limit: 100 });
   assert.equal(all.total, 7);
   assert.deepEqual(all.rows.map((row: Answer) => row.user_id), [IDS.bo, IDS.cy, ELI, FAY, KIM.id, SAM.id, GUS]);
-  assert.deepEqual(all.rows.at(-1), person(GUS, "Member", 0, "No timeout yet."));
+  assert.deepEqual(all.rows.at(-1), person(GUS, "Member", 0, "Only a strike"));
   assert.ok([...strikes.rows, ...all.rows].every((row: Answer) => row.id === row.user_id));
 });
 
@@ -782,7 +889,8 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
   const away = [IDS.bo, FAY, ELI].map(id => `${GUILD}:${id}`);
   for (const key of away) rig.inServer.set(key, null);
   TIMED_OUT.set(IDS.cy, Date.now() + 2 * HOUR + 5 * 60_000);
-  const flagsFor = (inServer: boolean, allow = false) => ({ can_warn: true, can_timeout: inServer, can_kick: inServer, can_ban: true, can_allow: allow });
+  // Look ruling 2: someone banned has no Warn and no Ban (unbanning is the ban case's Undo); someone who left keeps both.
+  const flagsFor = (inServer: boolean, allow = false, banned = false) => ({ can_warn: !banned, can_timeout: inServer, can_kick: inServer, can_ban: !banned, can_allow: allow });
   const day = `1${NBSP}day timeout`;
   try {
     const cy = await read(rig, "person", { member: IDS.cy });
@@ -790,14 +898,14 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
     assert.deepEqual(cy, { account_at: madeAt(IDS.cy), joined_at: cy.joined_at, strikes: 1, next: day, warn_line: `That will be strike 2. It sets off a 1${NBSP}day timeout.`,
       told_line: TOLD_ON, now_line: "Timed out for 2 more hours.", ...flagsFor(true) });
     assert.deepEqual(await read(rig, "person", { member: IDS.bo }), { account_at: madeAt(IDS.bo), strikes: 2, next: "Kick", warn_line: "That will be strike 3. It sets off a kick.",
-      told_line: TOLD_ON, now_line: "Banned.", ...flagsFor(false) });
-    assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.",
-      told_line: TOLD_ON, now_line: "Banned for 6 more days.", ...flagsFor(false) });
+      told_line: TOLD_ON, now_line: "Banned.", ...flagsFor(false, false, true) });
+    assert.deepEqual(await read(rig, "person", { member: FAY }), { account_at: madeAt(FAY), strikes: 0, next: "Only a strike", warn_line: "That will be strike 1.",
+      told_line: TOLD_ON, now_line: "Banned for 6 more days.", ...flagsFor(false, false, true) });
     assert.deepEqual(await read(rig, "person", { member: ELI }), { account_at: madeAt(ELI), strikes: 1, next: day, warn_line: `That will be strike 2. It sets off a 1${NBSP}day timeout.`,
       told_line: TOLD_ON, now_line: "Not in the server.", ...flagsFor(false) });
     // In the server and not timed out: no now line. Their appeals were stopped: Allow appeals.
     const sam = await read(rig, "person", { member: SAM.id });
-    assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "No timeout yet.", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
+    assert.deepEqual(sam, { account_at: madeAt(SAM.id), joined_at: sam.joined_at, strikes: 0, next: "Only a strike", warn_line: "That will be strike 1.", told_line: TOLD_ON, ...flagsFor(true, true) });
     setMod(rig, { ...STEPS, dm: false });
     assert.equal((await read(rig, "person", { member: SAM.id })).told_line, "The bot doesn't tell them. Tell them by DM is off in /settings.");
     // Look ruling 15: a member the bot's role isn't above has no Time out, as no Kick or Ban (Warn is the bot's own case).
@@ -805,6 +913,9 @@ test("a member's window: their strikes, what the next one brings, Warn's line wi
     try {
       const above = await read(rig, "person", { member: SAM.id });
       assert.deepEqual([above.can_warn, above.can_timeout, above.can_kick, above.can_ban], [true, false, false, false]);
+      assert.match(above.missing_line, /^The bot's role isn't above .+, so it can only warn them\.$/, "look ruling 16");
+      // Look ruling 4: and Warn never promises a step the bot can't take (Cy's next strike sets off a day's timeout).
+      assert.match((await read(rig, "person", { member: IDS.cy })).warn_line, /^That will be strike 2\. The strike is kept, but the bot's role isn't above .+, so it can't time them out\.$/);
     } finally { rig.botRole = undefined; }
   } finally {
     setMod(rig, STEPS);
@@ -820,26 +931,34 @@ test("the case window, field by field: the message and its rule, where it was, w
   const detail = (id: number) => read(rig, "case", { case: id });
 
   const { why_line: why11, ...bo } = await detail(11);
-  assert.match(why11, /^It breaks the rule Be respectful\. The AI was \d+% sure/);
+  // Look ruling 1: "Why the bot acted" is the card's Why field alone, never the rule again or the member's reason.
+  assert.match(why11, /^The AI was \d+% sure/);
   assert.deepEqual(bo, { has_message: true, text: BO_TEXT, rule: "Be respectful", ...at(IDS.general), stands_line: "Nobody has looked yet.",
-    ...none, can_right: true, can_undo: true, undo_line: BO_UNDO });
+    ...none, can_right: true, can_undo: true, undo_line: BO_UNDO, undo_cases: 1 });
   const { why_line: why14, ...kim } = await detail(14);
-  assert.match(why14, /^It breaks the rule Protect minors\./);
-  assert.deepEqual(kim, { has_message: true, text: KIM_TEXT, rule: "Protect minors", ...at(A), stands_line: "Nobody has looked yet.",
+  assert.match(why14, /^The AI was \d+% sure/);
+  assert.deepEqual(kim, { has_message: true, spoiler_text: KIM_TEXT, rule: "Protect minors", ...at(A), stands_line: "Nobody has looked yet.",
     report_line: `If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (${KIM.id}) and what it said. How to report: dis.gd/report.`,
-    ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO });
+    ...none, can_right: true, can_undo: true, undo_line: KIM_UNDO, undo_cases: 1 });
   // Still up: an Unsure flag's and a safety flag's message are linked.
   assert.deepEqual([(await detail(12)).message_id, (await detail(13)).message_id], [messages.cy, messages.sam]);
+  // Look rulings 9 and 13: a Check on them window says what its two buttons do, as its row does.
+  assert.equal((await detail(13)).report_line, SAFETY);
 
-  assert.deepEqual(await detail(16), { has_message: false, reason: "Raiding", stands_line: "It still stands.", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
+  // Look ruling 7: while an appeal waits, that is where the case stands, in relative words.
+  const appealed = ({ stands_line, ...rest }: Answer) => {
+    assert.match(stands_line, /^Appealed (just now|\d+ minutes? ago)\.$/);
+    return rest;
+  };
+  assert.deepEqual(appealed(await detail(16)), { has_message: false, reason: "Raiding", appeal_what: "I posted a link once", appeal_why: "It was a mistake",
     ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. Bo sees it when they press Check my appeal.", keep_line: "Bo sees it when they press Check my appeal." });
-  assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN });
-  assert.deepEqual(await detail(15), { has_message: false, reason: "Too loud", stands_line: "It still stands.", appeal_what: "I was quiet", appeal_why: "Please",
+  assert.deepEqual(await detail(17), { has_message: false, reason: "Spam", stands_line: "It still stands.", ...none, can_undo: true, undo_line: UNBAN, undo_cases: 1 });
+  assert.deepEqual(appealed(await detail(15)), { has_message: false, reason: "Too loud", appeal_what: "I was quiet", appeal_why: "Please",
     ...none, can_answer: true, can_accept: true, can_stop: true, accept_line: `${TIMEOUT_UNDO} Cy is told by DM.`, keep_line: "Cy is told by DM." });
-  // An older removal Ada marked a right call, now appealed: its text is gone, why is the bot's reason.
-  assert.deepEqual(await detail(2), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A), stands_line: "You said it was the right call.",
-    why_line: "It has a word that isn't allowed here.", appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
+  // An older removal Ada marked a right call, now appealed: its text is gone, and its card kept no Why, so none.
+  assert.deepEqual(appealed(await detail(2)), { has_message: true, gone_line: gone, rule: "No blocked words", ...at(A),
+    appeal_what: "That word was a name", ...none, can_answer: true, can_accept: true, can_stop: true,
     accept_line: "The strike comes off. Bo is told by DM.", keep_line: "Bo is told by DM." });
   assert.deepEqual(await detail(8), { has_message: true, gone_line: gone, rule: "No invites to other servers", stands_line: "You kept the decision after their appeal.",
     appeal_what: "It was my own server", answer_line: "Kept by you. Their note: Ask first.", ...none, can_stop: true });

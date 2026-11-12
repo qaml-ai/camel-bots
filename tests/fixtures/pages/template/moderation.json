@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "kit": 2,
+  "kit": 3,
   "id": "moderation",
   "title": {
     "lit": "Moderation"
@@ -128,7 +128,7 @@
     "moderation_allow_appeals"
   ],
   "configKeys": [],
-  "sourceHash": "f6baecfbc491e366",
+  "sourceHash": "3741e80f6392d4dd",
   "root": {
     "t": "Page",
     "p": {
@@ -171,7 +171,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Removed today"
+                "lit": "Bot removals today"
               },
               "value": {
                 "data": 0,
@@ -188,7 +188,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Undone today"
+                "lit": "Undone of those"
               },
               "value": {
                 "data": 0,
@@ -322,6 +322,13 @@
                             "lit": "not"
                           }
                         }
+                      },
+                      "when": {
+                        "data": 0,
+                        "path": [
+                          "raid",
+                          "can_not"
+                        ]
                       }
                     }
                   },
@@ -386,6 +393,19 @@
                             ]
                           }
                         ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {},
+                        "c": [
+                          {
+                            "data": 0,
+                            "path": [
+                              "raid",
+                              "ban_line"
+                            ]
+                          }
+                        ]
                       }
                     ]
                   }
@@ -400,7 +420,7 @@
                 },
                 "c": [
                   {
-                    "lit": "What the bot removed, and what it wasn't sure about. Say if it got each one right."
+                    "lit": "What the bot removed or wasn't sure about in the last 30 days. Say if it got each one right."
                   }
                 ]
               },
@@ -481,6 +501,29 @@
                         {
                           "row": [
                             "text"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        },
+                        "spoiler": {
+                          "lit": true
+                        },
+                        "when": {
+                          "row": [
+                            "spoiler_text"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "spoiler_text"
                           ]
                         }
                       ]
@@ -644,6 +687,66 @@
                       "t": "Button",
                       "p": {
                         "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "delete"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Delete it"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "when": {
+                          "row": [
+                            "can_delete"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "The message is deleted."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Delete this message?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "delete_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
                           "lit": "moderation_undo"
                         },
                         "args": {
@@ -651,6 +754,11 @@
                             "case": {
                               "row": [
                                 "case_id"
+                              ]
+                            },
+                            "cases": {
+                              "row": [
+                                "undo_cases"
                               ]
                             }
                           }
@@ -773,66 +881,6 @@
                               ]
                             }
                           }
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Button",
-                      "p": {
-                        "action": {
-                          "lit": "moderation_answer"
-                        },
-                        "args": {
-                          "args": {
-                            "case": {
-                              "row": [
-                                "case_id"
-                              ]
-                            },
-                            "answer": {
-                              "lit": "delete"
-                            }
-                          }
-                        },
-                        "label": {
-                          "lit": "Delete it"
-                        },
-                        "tone": {
-                          "lit": "danger"
-                        },
-                        "when": {
-                          "row": [
-                            "can_delete"
-                          ]
-                        },
-                        "confirm": {
-                          "lit": "The message is deleted."
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "title": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "Delete this message?"
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {},
-                          "c": [
-                            {
-                              "row": [
-                                "delete_line"
-                              ]
-                            }
-                          ]
                         }
                       ]
                     },
@@ -995,7 +1043,7 @@
                       },
                       {
                         "key": "cases",
-                        "label": "Cases",
+                        "label": "Times on record",
                         "format": "number"
                       }
                     ]
@@ -1056,7 +1104,7 @@
                         },
                         "time": {
                           "row": [
-                            "appeal_at"
+                            "at"
                           ]
                         }
                       }
@@ -1554,9 +1602,6 @@
       {
         "t": "Text",
         "p": {
-          "size": {
-            "lit": "sm"
-          },
           "tone": {
             "lit": "muted"
           },
@@ -1601,11 +1646,6 @@
                 "avatar": {
                   "row": [
                     "avatar"
-                  ]
-                },
-                "detail": {
-                  "row": [
-                    "username"
                   ]
                 }
               }
@@ -1864,9 +1904,29 @@
                       {
                         "t": "Text",
                         "p": {
+                          "size": {
+                            "lit": "sm"
+                          },
                           "tone": {
                             "lit": "muted"
                           },
+                          "when": {
+                            "row": [
+                              "rule"
+                            ]
+                          }
+                        },
+                        "c": [
+                          {
+                            "row": [
+                              "rule"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "t": "Text",
+                        "p": {
                           "when": {
                             "row": [
                               "reason"
@@ -1994,6 +2054,28 @@
                       }
                     ]
                   }
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 5,
+                  "path": [
+                    "missing_line"
+                  ]
                 }
               ]
             },
@@ -2647,6 +2729,31 @@
                 {
                   "t": "Text",
                   "p": {
+                    "quote": {
+                      "lit": true
+                    },
+                    "spoiler": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "spoiler_text"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "spoiler_text"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
                     "tone": {
                       "lit": "muted"
                     },
@@ -2866,6 +2973,9 @@
             {
               "t": "Text",
               "p": {
+                "tone": {
+                  "lit": "muted"
+                },
                 "when": {
                   "data": 7,
                   "path": [
@@ -2960,6 +3070,51 @@
                     "when": {
                       "data": 7,
                       "path": [
+                        "ticket_id"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Answer it in the ticket"
+                    }
+                  ]
+                },
+                {
+                  "t": "DiscordLink",
+                  "p": {
+                    "channel": {
+                      "data": 7,
+                      "path": [
+                        "ticket_id"
+                      ]
+                    },
+                    "name": {
+                      "data": 7,
+                      "path": [
+                        "ticket_name"
+                      ]
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "ticket_id"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "t": "Text",
+                  "p": {
+                    "size": {
+                      "lit": "sm"
+                    },
+                    "tone": {
+                      "lit": "muted"
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
                         "answer_line"
                       ]
                     }
@@ -2971,6 +3126,28 @@
                         "answer_line"
                       ]
                     }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 7,
+                  "path": [
+                    "missing_line"
                   ]
                 }
               ]
@@ -3063,6 +3240,152 @@
               "t": "Button",
               "p": {
                 "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "remove"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Remove it"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_remove"
+                  ]
+                },
+                "confirm": {
+                  "lit": "The message is deleted."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Remove this message?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "remove_line"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Field",
+                  "p": {
+                    "name": {
+                      "lit": "strike"
+                    },
+                    "label": {
+                      "lit": "Give a strike"
+                    },
+                    "type": {
+                      "lit": "boolean"
+                    },
+                    "default": {
+                      "lit": true
+                    },
+                    "when": {
+                      "row": [
+                        "gives_strike"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "delete"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "Delete it"
+                },
+                "tone": {
+                  "lit": "danger"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_delete"
+                  ]
+                },
+                "confirm": {
+                  "lit": "The message is deleted."
+                }
+              },
+              "c": [
+                {
+                  "t": "Text",
+                  "p": {
+                    "title": {
+                      "lit": true
+                    }
+                  },
+                  "c": [
+                    {
+                      "lit": "Delete this message?"
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {},
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "delete_line"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
                   "lit": "moderation_undo"
                 },
                 "args": {
@@ -3070,6 +3393,12 @@
                     "case": {
                       "row": [
                         "case_id"
+                      ]
+                    },
+                    "cases": {
+                      "data": 7,
+                      "path": [
+                        "undo_cases"
                       ]
                     }
                   }
@@ -3114,6 +3443,93 @@
                   ]
                 }
               ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "fine"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "It's fine"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_fine"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "onit"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "I'm on it"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_onit"
+                  ]
+                }
+              }
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "moderation_answer"
+                },
+                "args": {
+                  "args": {
+                    "case": {
+                      "row": [
+                        "case_id"
+                      ]
+                    },
+                    "answer": {
+                      "lit": "joke"
+                    }
+                  }
+                },
+                "label": {
+                  "lit": "It was a joke"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "can_joke"
+                  ]
+                }
+              }
             },
             {
               "t": "Button",

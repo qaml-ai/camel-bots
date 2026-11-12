@@ -95,22 +95,43 @@ test("a Tag on its own on a page is as wide as its words, not stretched to 160px
   }
 });
 
-test("a table's tag column gives its tag 120px: 152px with the cell's sides", async ({ page }) => {
+// Kit 3 round 1 (critic M4): a table scrolls sideways rather than cut anything, so a tag in it is never cut with "…".
+test("a table's tag is whole: its column is at least its widest tag and the cell's 16px sides", async ({ page }) => {
   await fixture(page, "columns");
   const head = page.locator("th.dash-tag-col");
   await expect(head).toHaveText("Status");
-  expect((await rect(head)).width).toBe(152);
-  for (const cell of await page.locator("td.dash-tag-col").all()) expect((await rect(cell)).width).toBe(152);
+  const tags = page.locator("td.dash-tag-col .dash-tag");
+  await expect(tags.first()).toBeVisible();
+  let widest = 0;
+  for (const tag of await tags.all()) {
+    expect(await tag.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    widest = Math.max(widest, (await rect(tag)).width);
+  }
+  // A table as wide as its card shares the room it doesn't need among its columns, so the column may be wider.
+  expect(Math.round((await rect(head)).width)).toBeGreaterThanOrEqual(Math.round(widest + 32));
 });
 
-test("folded, a table's tag sits at the right end of its line, as every other value does", async ({ page }) => {
+test("on a phone a table stays a table: it scrolls sideways at its own sizes, its first column pinned and marked", async ({ page }) => {
   await fixture(page, "columns", 390, 844);
-  const row = page.locator("tbody tr").first();
-  await expect(row.locator("td.dash-tag-col .dash-tag")).toBeVisible();
-  const end = await row.evaluate(tr => tr.getBoundingClientRect().right - parseFloat(getComputedStyle(tr).paddingRight));
-  expect((await rect(row.locator("td.dash-tag-col .dash-tag"))).right).toBeCloseTo(end, 0);
-  // At most 160px, as a tag anywhere.
-  expect((await rect(row.locator("td.dash-tag-col .dash-tag"))).width).toBeLessThanOrEqual(160);
+  const wrap = page.locator(".dash-table-wrap").first();
+  const first = page.locator("tbody tr").first().locator("td").first();
+  await expect(page.getByRole("columnheader", { name: "Status" })).toBeVisible();
+  await expect(first).toBeVisible();
+  // Wider than its card, so it scrolls; nothing squeezed or cut: every tag whole, the row 48px. Its right edge fades
+  // while more is off to the right.
+  const sizes = await wrap.evaluate(el => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  for (const tag of await page.locator("td.dash-tag-col .dash-tag").all()) expect(await tag.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(Math.round((await rect(first)).height)).toBe(48);
+  await expect(wrap).not.toHaveAttribute("data-scrolled");
+  await expect(wrap).toHaveAttribute("data-more", "");
+  const before = await rect(first);
+  await wrap.evaluate(el => { el.scrollLeft = 160; });
+  await expect(wrap).toHaveAttribute("data-scrolled", "");
+  expect((await rect(first)).left).toBeCloseTo(before.left, 0);
+  expect((await rect(page.locator("td.dash-tag-col").first())).left).toBeLessThan(before.right);
+  await wrap.evaluate(el => { el.scrollLeft = 0; });
+  await expect(wrap).not.toHaveAttribute("data-scrolled");
 });
 
 test("a fact holding a long tag is as wide as the cut tag: no hole after it, and two facts a line on a phone", async ({ page }) => {
@@ -148,9 +169,13 @@ test("People's heading row is 36px, as the board's, and so is its loading stand-
   await expect(people.getByRole("columnheader", { name: "Member" })).toBeVisible();
   // A heading row's box takes one of its 1px lines with it: 36px between the lines here (Mod-People: y 281 and 318).
   expect(Math.round((await rect(people.locator("thead tr"))).height)).toBe(37);
-  // Another table's: 32px between them.
+  // Another table's: 32px between them. A table's borders are drawn on its cells, each whole (separate borders, so a
+  // pinned column keeps its lines as the rest scroll): the line under this heading row is the first row's own top line,
+  // so the heading row's box is the 32px alone. (Collapsed borders used to put half that line in it: 33px.)
   await fixture(page, "columns");
-  expect(Math.round((await rect(page.locator("thead tr"))).height)).toBe(33);
+  expect(Math.round((await rect(page.locator("thead tr"))).height)).toBe(32);
+  const line = await page.locator("tbody tr").first().locator("td").first().evaluate(el => getComputedStyle(el).borderTopWidth);
+  expect(line).toBe("1px");
 });
 
 test("a person with nothing under the name has the name on the picture's middle; with a quote, at its top", async ({ page }) => {
@@ -203,10 +228,11 @@ test("a record's tag follows the time 8px after it on a computer, and stays at t
   expect((await rect(row.locator(".dash-tag"))).right).toBeCloseTo((await rect(row.locator(".dash-row-first"))).right, 0);
 });
 
-test("a window's tile shows its whole value on a phone; a page's tile keeps one line", async ({ page }) => {
+test("a window's tile shows its whole value on a phone, and a page's tile too: its number gets smaller, never cut", async ({ page }) => {
   await moderation(page, 390, 844);
   const tile = page.locator(".dash-page .dash-stat-value").first();
-  await expect(tile).toHaveCSS("white-space", "nowrap");
+  await expect(tile).toHaveCSS("text-overflow", "clip");
+  expect(await tile.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.getByRole("tab", { name: "People" }).click();
   const people = page.getByRole("tabpanel", { name: "People" });
   await people.getByRole("searchbox").fill("tov");
@@ -223,23 +249,35 @@ test("a window's tile shows its whole value on a phone; a page's tile keeps one 
 
 test("a window of an odd height still draws its edge and its lines one pixel sharp", async ({ page }) => {
   await moderation(page, 1440, 620);
-  const window = await tovsCase(page);
-  await window.locator(".dash-window-body").hover();
-  await page.mouse.wheel(0, 160);
-  await expect(window).toHaveClass(/is-scrolled/);
-  await page.mouse.move(0, 0);
-  await still(window);
-  const box = await rect(window);
-  // 85% of a 620px screen: 527px, so a window centred by half its size would sit on a half pixel.
-  expect(Math.round(box.height) % 2).toBe(1);
-  const x = Math.round(box.left) + 20;
-  const edge = rgb(await window.evaluate(el => getComputedStyle(el).borderTopColor));
-  const head = window.locator(".dash-window-head"), foot = window.locator(".dash-window-foot");
-  const line = rgb(await head.evaluate(el => getComputedStyle(el).borderBottomColor));
-  expect(sharp(await column(page, x, Math.floor(box.top) - 3, 7), edge)).toBe(1);
-  expect(sharp(await column(page, x, Math.floor((await rect(head)).bottom) - 4, 7), line)).toBe(1);
-  expect(sharp(await column(page, x, Math.floor((await rect(foot)).top) - 3, 7), line)).toBe(1);
-  expect(sharp(await column(page, x, Math.floor(box.bottom) - 4, 7), edge)).toBe(1);
+  // Its edge, the line under its head, the line over its footer and its bottom edge, each one pixel.
+  const sharpLines = async (window: Locator) => {
+    await window.locator(".dash-window-body").hover();
+    await page.mouse.wheel(0, 160);
+    await expect(window).toHaveClass(/is-scrolled/);
+    await page.mouse.move(0, 0);
+    await still(window);
+    const box = await rect(window);
+    // 85% of a 620px screen: 527px, so a window centred by half its size sits on a half pixel.
+    expect(Math.round(box.height) % 2).toBe(1);
+    const x = Math.round(box.left) + 20;
+    const edge = rgb(await window.evaluate(el => getComputedStyle(el).borderTopColor));
+    const head = window.locator(".dash-window-head"), foot = window.locator(".dash-window-foot");
+    const line = rgb(await head.evaluate(el => getComputedStyle(el).borderBottomColor));
+    expect(sharp(await column(page, x, Math.floor(box.top) - 3, 7), edge)).toBe(1);
+    expect(sharp(await column(page, x, Math.floor((await rect(head)).bottom) - 4, 7), line)).toBe(1);
+    expect(sharp(await column(page, x, Math.floor((await rect(foot)).top) - 3, 7), line)).toBe(1);
+    expect(sharp(await column(page, x, Math.floor(box.bottom) - 4, 7), edge)).toBe(1);
+    return box;
+  };
+  // The first time, its data comes after it opens: it opens as tall as its data will make it (85% of this screen,
+  // while it loads), and keeps that top (window.tsx, holdHead).
+  const first = await sharpLines(await tovsCase(page));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Case" })).toHaveCount(0);
+  // Again, its data in as it opens: centred whole, in the same place.
+  const again = await sharpLines(await tovsCase(page));
+  expect(again.top).toBe(first.top);
+  expect(again.height).toBe(first.height);
 });
 
 test("a confirm whose action is too long for half its line stacks the two at full width, the action on top", async ({ page }) => {

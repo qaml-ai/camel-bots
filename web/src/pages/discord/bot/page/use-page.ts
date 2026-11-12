@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, type ReactNode } from "react";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { PageTree } from "@shared/pages";
 import { api } from "@/api";
 import { keys } from "@/api/queries";
-import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageScope } from "@/api/pages";
+import { pageErrorOf, viewedAs, type BotPageView, type PageDataRequest, type PageError, type PageMentions, type PageScope } from "@/api/pages";
 import { useI18n } from "@/i18n";
-import { fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost } from "./host";
+import { doneWords, fetchArgs, listStore, refusalOf, type DataState, type FetchOptions, type PageHost, type PickKind, type PickList, type ServerEmojiList } from "./host";
 
 /** A fetch the server answered with an error (not a failed request): its error as the page shows it. */
 class PageFailure extends Error {
@@ -13,12 +13,21 @@ class PageFailure extends Error {
 }
 const errorOf = (error: unknown): PageError => (error instanceof PageFailure ? error.error : pageErrorOf(error));
 
-/** One of a page's fetches, asked alone: its value, or what the server answered instead, thrown (as the query's error). */
-export async function fetchPageData(botId: string, request: PageDataRequest): Promise<unknown> {
+/**
+ * One of a page's fetches, asked alone: its value and (kit 3) the names the server sent for the ids in it, or what the
+ * server answered instead, thrown (as the query's error).
+ */
+export async function fetchPageAnswer(botId: string, request: PageDataRequest): Promise<PageAnswer> {
   const [result] = await api.botPageData(botId, request);
   if (!result) throw new PageFailure({ status: 500, code: "no_result", message: "" });
   if (!result.ok) throw new PageFailure(result.error);
-  return result.value;
+  return result.mentions ? { value: result.value, mentions: result.mentions } : { value: result.value };
+}
+/** A fetch's answer as the page keeps it. */
+export interface PageAnswer { value: unknown; mentions?: PageMentions }
+/** One of a page's fetches, asked alone: its value (fetchPageAnswer without the names). */
+export async function fetchPageData(botId: string, request: PageDataRequest): Promise<unknown> {
+  return (await fetchPageAnswer(botId, request)).value;
 }
 /** "Too many updates": a data query tries once more by itself, and only then (use-page.test.ts). */
 export const pageDataRetry = (count: number, error: unknown) => count < 1 && errorOf(error).status === 429;
@@ -49,6 +58,10 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   isOwner: boolean; renderSettings: (fields?: readonly string[]) => ReactNode; reload?: () => void; reportMissing?: (message: string) => void;
   /** The bot's name (`PageHost.botName`). */
   botName: string;
+  /** The bot's picture (`PageHost.botFace`), for a Message drawn as the bot sent it. */
+  botFace?: PageHost["botFace"];
+  /** The server the page is open in (`PageHost.server`), for an emoji field's picker. */
+  server?: PageHost["server"];
 }): PageHost {
   const { t, locale } = useI18n();
   const client = useQueryClient();
@@ -58,6 +71,11 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
   // The owner looking at their preview as its admin or member: sent with every request, and kept apart in the cache.
   const as = viewedAs(scope.as);
   const { isOwner, renderSettings, reload, reportMissing, botName } = extra;
+  // Kept by its parts, so a new object from the caller each render does not make a new host.
+  const { picture, emoji, color } = extra.botFace ?? {};
+  const botFace = useMemo(() => (picture || emoji ? { picture, emoji, color } : undefined), [picture, emoji, color]);
+  const serverName = extra.server?.name, serverIcon = extra.server?.iconUrl;
+  const place = useMemo(() => (serverName ? { name: serverName, iconUrl: serverIcon ?? null } : undefined), [serverName, serverIcon]);
   // The lists' searches, filters and pages: this page's, until its version changes (its surface is keyed by it).
   const lists = useMemo(listStore, []);
 
@@ -69,7 +87,7 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     const results = useQueries({
       queries: fetches.map(({ name, args }) => ({
         queryKey: [...keys.pageData(botId), guild, preview, version, name, JSON.stringify(args), ...(as ? [as] : [])],
-        queryFn: () => fetchPageData(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, fetches: [{ name, args: args ?? {} }] }),
+        queryFn: () => fetchPageAnswer(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, fetches: [{ name, args: args ?? {} }] }),
         // A row field the fetch needs is missing: it is not sent, and what reads it shows "—".
         enabled: args !== null,
         // "Too many updates": wait as long as the server says, then try once more by itself.
@@ -82,16 +100,20 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
     });
     // A list's last answer, kept here: a new search, filter or page is a new query (useQueries gives it an observer of
     // its own, with nothing kept), and until it answers the rows on screen stay, marked stale.
-    const kept = useRef(new Map<number, unknown>());
+    const kept = useRef(new Map<number, PageAnswer | undefined>());
     const states = new Map<number, DataState>();
+    /** An answer as a state: its value, and the names in it when the server sent any. */
+    const readyOf = (answer: PageAnswer | undefined, stale: boolean): DataState => ({
+      status: "ready", value: answer?.value, ...(stale ? { stale: true } : {}), ...(answer?.mentions ? { mentions: answer.mentions } : {}),
+    });
     results.forEach((result, i) => {
       const { index, args } = fetches[i]!;
       const answered = result.data !== undefined || result.isSuccess;
       if (options.keep && answered) kept.current.set(index, result.data);
       states.set(index, args === null ? { status: "ready", value: undefined }
-        : answered ? { status: "ready", value: result.data, ...(options.keep && result.isFetching ? { stale: true } : {}) }
+        : answered ? readyOf(result.data, Boolean(options.keep && result.isFetching))
           : result.isError ? { status: "error", error: errorOf(result.error) }
-            : options.keep && kept.current.has(index) ? { status: "ready", value: kept.current.get(index), stale: true } : { status: "loading" });
+            : options.keep && kept.current.has(index) ? readyOf(kept.current.get(index), true) : { status: "loading" });
     });
     const retry = () => { for (const result of results) if (result.isError) void result.refetch(); };
     return { states, retry };
@@ -99,20 +121,113 @@ export function usePageSource(botId: string, view: BotPageView, scope: PageScope
 
   const call = useCallback<PageHost["call"]>(async (method, args, id) => {
     try {
-      await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, id, method, args });
+      const answer = await api.botPageCall(botId, { guild, preview, ...(as ? { as } : {}), ...(code ? { code } : {}), version, id, method, args });
       await client.invalidateQueries({ queryKey: keys.pageData(botId) });
-      return { outcome: "ok" };
+      // Kit 3: the method's own words for what it did (`{ done: "…" }`), shown where it was pressed. Nothing else.
+      const done = doneWords(answer.result);
+      return done ? { outcome: "ok", done } : { outcome: "ok" };
     } catch (error) {
       const failure = errorOf(error);
       const words = refusalOf(failure);
       // The bot's own no changed nothing: there is nothing to fetch again.
       if (words !== null) return { outcome: "refused", words };
+      // A field's value the server would not pass on (kit 3): the method never ran.
+      if (failure.code === "field_invalid" && failure.message.trim()) return { outcome: "invalid", words: failure.message, ...(failure.field ? { field: failure.field } : {}) };
       return { outcome: failure.status === 0 || failure.code === "outcome_unknown" ? "unknown" : "failed", error: failure };
     }
   }, [botId, guild, preview, as, code, version, client]);
 
+  // Who the page's member pickers have chosen, named through one queue for the whole page load.
+  const naming = useMemo(() => new MemberNaming(), []);
+  const pickSource = useCallback((kind: PickKind, q: string, ids: readonly string[] = []) => usePickSource(botId, guild, preview, kind, q, ids, naming), [botId, guild, preview, naming]);
+  // A public dashboard knows the bot only by its code (`botId` is "public:<code>"): no list route takes that, so its
+  // pickers take a pasted id or mention and ask for nothing (docs/design/pages.md, Pickers).
+  const usePickList = code ? undefined : pickSource;
+  // Kit 4: a server's own emojis for an emoji field, the same rule (none on a public dashboard).
+  const emojiSource = useCallback((wanted: boolean) => useEmojiSource(botId, guild, preview, wanted), [botId, guild, preview]);
+  const useServerEmojis = code ? undefined : emojiSource;
+
   // Links into Discord go to the server the page is open in. The preview's test server is not one.
   const server = preview ? null : guild;
-  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing }),
-    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, isOwner, preview, reload, reportMissing]);
+  return useMemo(() => ({ tree: tree as PageTree, config, guild: server, imageHost: view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis, server: place }),
+    [tree, config, server, view.imageHost, locale, t, useData, call, lists, renderSettings, botName, botFace, isOwner, preview, reload, reportMissing, usePickList, useServerEmojis, place]);
+}
+
+/** The most chosen people one page load names, and how many of them it asks about at once (`MemberNaming`). */
+export const PAGE_NAMED_PEOPLE = 50, PAGE_NAMING_AT_ONCE = 4;
+
+/**
+ * Who a page's member pickers have chosen (kit 3). Each chosen person is one member lookup, and a Form of many member
+ * fields, or one in each of a list's rows, could ask thousands at once and use up the viewer's page budget (security
+ * review b3, finding 3). So one page load names at most PAGE_NAMED_PEOPLE people, the first its pickers show, each once,
+ * PAGE_NAMING_AT_ONCE at a time. Anyone past them shows as "Unknown member", as someone nobody could name does; a
+ * person picked from the search is named by it.
+ */
+export class MemberNaming {
+  private readonly named = new Set<string>();
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
+  /** The most lookups it has had under way at once: for tests. */
+  peak = 0;
+  constructor(readonly most = PAGE_NAMED_PEOPLE, readonly atOnce = PAGE_NAMING_AT_ONCE) {}
+  /** Which of `ids` are named: those let in before, then new ones while there is room. */
+  admit(ids: readonly string[]): string[] {
+    return ids.filter(id => {
+      if (this.named.has(id)) return true;
+      if (this.named.size >= this.most) return false;
+      this.named.add(id);
+      return true;
+    });
+  }
+  /** One lookup, when its turn comes: `atOnce` at most, the others in the order they asked. */
+  async run<T>(lookup: () => Promise<T>): Promise<T> {
+    // One that ends hands its place to the next waiting, so no newcomer slips in between.
+    if (this.running < this.atOnce) this.running++;
+    else await new Promise<void>(resolve => this.waiting.push(resolve));
+    this.peak = Math.max(this.peak, this.running);
+    try { return await lookup(); }
+    finally { const next = this.waiting.shift(); if (next) next(); else this.running--; }
+  }
+}
+
+/**
+ * A picker field's list (kit 3), through the routes Settings' pickers use: live, the server's channels and roles (one
+ * fetch each for the whole page, shared with Settings) and the member search for what is typed; in the preview, the
+ * test server's, people included, all in one. Kept 30 seconds; not asked again on its own. `naming`: the page's.
+ */
+function usePickSource(botId: string, guild: string | null, preview: boolean, kind: PickKind, q: string, ids: readonly string[], naming: MemberNaming): PickList {
+  const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
+  const typed = q.trim().slice(0, 100);
+  const live = !preview && guild !== null;
+  const previewed = useQuery({ queryKey: keys.configTargets(botId, "", "preview"), queryFn: () => api.previewConfigTargets(botId), enabled: preview, ...options });
+  const channels = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "channels"), queryFn: () => api.serverBotChannels(guild!, botId), enabled: live && kind === "channel", ...options });
+  const roles = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "roles"), queryFn: () => api.serverBotRoles(guild!, botId), enabled: live && kind === "role", ...options });
+  const members = useQuery({ queryKey: keys.serverMembers(botId, guild ?? "", typed), queryFn: () => api.serverBotMembers(guild!, botId, typed), enabled: live && kind === "member" && typed !== "", placeholderData: keepPreviousData, ...options });
+  // Who the chosen people are: the search takes an id and answers that one person, or nobody. Asked once per id, and
+  // only for the people the page names (`naming`), a few at a time.
+  const looked = useQueries({
+    queries: (live && kind === "member" ? naming.admit(ids.filter(id => /^\d{17,20}$/.test(id))) : []).map(id => ({
+      queryKey: keys.serverMembers(botId, guild ?? "", id), queryFn: () => naming.run(() => api.serverBotMembers(guild!, botId, id)), staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false,
+    })),
+  });
+  if (preview) return { channels: previewed.data?.channels, roles: previewed.data?.roles, members: previewed.data ? previewed.data.members ?? [] : undefined, loading: previewed.isPending, error: previewed.error, retry: () => void previewed.refetch() };
+  const query = kind === "channel" ? channels : kind === "role" ? roles : members;
+  if (kind === "member") {
+    return { members: typed ? members.data : [], loading: typed !== "" && members.isFetching, error: members.error, search: true,
+      named: looked.flatMap(result => result.data ?? []), naming: looked.some(result => result.isPending), retry: () => void members.refetch() };
+  }
+  return { channels: channels.data, roles: roles.data, loading: query.isPending && query.fetchStatus !== "idle", error: guild === null ? new Error("no server") : query.error, retry: () => void query.refetch() };
+}
+
+/**
+ * Kit 4: a server's own emojis for an emoji field's picker, asked for once a picker opens (`wanted`) and kept 30
+ * seconds: live, the emoji route (managers); in the preview, the test server's with its channels and roles.
+ */
+function useEmojiSource(botId: string, guild: string | null, preview: boolean, wanted: boolean): ServerEmojiList {
+  const options = { refetchOnWindowFocus: false, retry: false, staleTime: 30_000 } as const;
+  const live = !preview && guild !== null;
+  const previewed = useQuery({ queryKey: keys.configTargets(botId, "", "preview"), queryFn: () => api.previewConfigTargets(botId), enabled: preview && wanted, ...options });
+  const own = useQuery({ queryKey: keys.configTargets(botId, guild ?? "", "emojis"), queryFn: () => api.serverBotEmojis(guild!, botId), enabled: live && wanted, ...options });
+  const query = preview ? previewed : own;
+  return { emojis: preview ? previewed.data?.emojis : own.data, loading: query.isPending && query.fetchStatus !== "idle", error: query.error };
 }

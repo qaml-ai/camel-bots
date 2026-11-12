@@ -1,0 +1,143 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "multiple",
+  "title": {
+    "lit": "Multiple choices"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "channels"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Multiple choices"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "channels"
+              },
+              "label": {
+                "lit": "Channels"
+              },
+              "type": {
+                "lit": "channel"
+              },
+              "multiple": {
+                "lit": true
+              },
+              "max": {
+                "lit": 1
+              },
+              "default": {
+                "config": "channels"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "roles"
+              },
+              "label": {
+                "lit": "Roles"
+              },
+              "type": {
+                "lit": "role"
+              },
+              "multiple": {
+                "lit": true
+              },
+              "max": {
+                "lit": 25
+              },
+              "default": {
+                "lit": [
+                  "100000000000000001"
+                ]
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "members"
+              },
+              "label": {
+                "lit": "Members"
+              },
+              "type": {
+                "lit": "member"
+              },
+              "multiple": {
+                "lit": true
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "prizes"
+              },
+              "label": {
+                "lit": "Prizes"
+              },
+              "type": {
+                "lit": "select"
+              },
+              "multiple": {
+                "lit": true
+              },
+              "max": {
+                "lit": 5
+              },
+              "default": {
+                "lit": [
+                  "coins",
+                  "role"
+                ]
+              },
+              "choices": {
+                "lit": [
+                  {
+                    "label": "Coins",
+                    "value": "coins"
+                  },
+                  {
+                    "label": "Role",
+                    "value": "role"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

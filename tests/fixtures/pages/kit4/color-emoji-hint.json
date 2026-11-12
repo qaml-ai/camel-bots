@@ -1,0 +1,80 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "color-emoji-hint",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [
+    "help"
+  ],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "color"
+              },
+              "label": {
+                "lit": "Colour"
+              },
+              "type": {
+                "lit": "color"
+              },
+              "default": {
+                "lit": 11188992
+              },
+              "hint": {
+                "lit": "Choose the embed colour."
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "emoji"
+              },
+              "label": {
+                "lit": "Emoji"
+              },
+              "type": {
+                "lit": "emoji"
+              },
+              "default": {
+                "lit": "🎉"
+              },
+              "hint": {
+                "config": "help"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

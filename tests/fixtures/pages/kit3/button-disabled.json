@@ -1,0 +1,100 @@
+{
+  "v": 1,
+  "kit": 3,
+  "id": "button-disabled",
+  "title": {
+    "lit": "Giveaways"
+  },
+  "access": "member",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "giveaways",
+      "args": {}
+    }
+  ],
+  "methods": [
+    "enter"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Giveaways"
+      },
+      "access": {
+        "lit": "member"
+      }
+    },
+    "c": [
+      {
+        "t": "List",
+        "p": {
+          "of": {
+            "data": 0,
+            "path": []
+          },
+          "columns": {
+            "lit": 2
+          },
+          "empty": {
+            "lit": "No giveaways"
+          }
+        },
+        "row": {
+          "t": "Section",
+          "p": {
+            "title": {
+              "row": [
+                "prize"
+              ]
+            }
+          },
+          "c": [
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                }
+              },
+              "c": [
+                {
+                  "row": [
+                    "entries_label"
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Button",
+              "p": {
+                "action": {
+                  "lit": "enter"
+                },
+                "label": {
+                  "lit": "Enter giveaway"
+                },
+                "args": {
+                  "args": {
+                    "id": {
+                      "row": [
+                        "id"
+                      ]
+                    }
+                  }
+                },
+                "disabled": {
+                  "row": [
+                    "full"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

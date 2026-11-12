@@ -1,0 +1,192 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "large-window",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Button",
+        "p": {
+          "label": {
+            "lit": "Edit"
+          },
+          "action": {
+            "lit": "save"
+          },
+          "confirm": {
+            "lit": "Save these settings?"
+          }
+        },
+        "c": [
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f0"
+              },
+              "label": {
+                "lit": "Field 0"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f1"
+              },
+              "label": {
+                "lit": "Field 1"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f2"
+              },
+              "label": {
+                "lit": "Field 2"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f3"
+              },
+              "label": {
+                "lit": "Field 3"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f4"
+              },
+              "label": {
+                "lit": "Field 4"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f5"
+              },
+              "label": {
+                "lit": "Field 5"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f6"
+              },
+              "label": {
+                "lit": "Field 6"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Field",
+            "p": {
+              "name": {
+                "lit": "f7"
+              },
+              "label": {
+                "lit": "Field 7"
+              },
+              "type": {
+                "lit": "text"
+              }
+            }
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "Note 0"
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "Note 1"
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "Note 2"
+              }
+            ]
+          },
+          {
+            "t": "Text",
+            "p": {},
+            "c": [
+              {
+                "lit": "Note 3"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
