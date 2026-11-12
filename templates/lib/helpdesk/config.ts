@@ -145,6 +145,7 @@ export const COPY = {
 
   // Cards in the help requests channel.
   onlyStaffCan: "Only staff can do this.",
+  timedOut: "You're timed out in this server, so you can't do that until it ends.",
   pingOn: "I'll ping you for new help requests here. Press Ping me again to stop.",
   pingOff: "Okay, I won't ping you for these any more.",
   requestTitle: "🙋 {name} needs help",
@@ -259,4 +260,126 @@ export const COPY = {
   toolNothing: "Nothing in the notes matches. Say you don't know.",
   toolPassed: "I've passed it to the staff.",
   toolNoStaff: "The staff haven't set up help requests yet.",
+} as const;
+
+/** "#rules" for a channel's name, or "that channel" when it isn't known (the page shows no channel mention). */
+const hash = (name: string) => (name ? `#${name}` : "that channel");
+
+/**
+ * The dashboard page's words (page.tsx shows its fixed labels; these come from dashboard.ts). Plain sentences for the
+ * web: no mentions, no markdown, except `files` (a markdown line with the commands as pills). English, like COPY.
+ */
+export const PAGE = {
+  // The tiles and the notices above the tabs.
+  askedOf: (count: number) => `Of ${count} asked`,
+  saidNot: (count: number) => `${count} said it didn't`,
+  writtenOff: "Written answers are off, so I answer with notes as written.",
+  down: "I can't post in the help requests channel, so my answers don't offer Ask the staff. Check that I'm added there and can send messages, then check it again.",
+  paused: "AI answers are paused until midnight UTC, because the bot's AI allowance for today is used. I'm answering with notes as written.",
+  setupNotes: "I have no notes yet, so I can't answer anything. Add some in the Notes tab, or import a channel like #rules there.",
+  setupRequests: "Pick a help requests channel in Settings, so members can reach the staff from my answers.",
+  setupHelp: "Pick a help channel in Settings, and I'll answer the questions asked there that my notes cover.",
+  tickets: "Ask the staff opens a ticket here, so most requests are in your tickets. This list has the ones posted in the help requests channel.",
+
+  // The Notes tab.
+  notesUnit: (most: number) => `of ${most}`,
+  synced: "Notes from synced channels follow them. A post, edit or delete there changes its notes.",
+  /** A markdown line: the commands as pills (`</faq import-notes>`). */
+  files: (importNotes: string, exportNotes: string) => `To import a .txt or .md file, or download every note, use </${importNotes}> or </${exportNotes}> in Discord.`,
+  syncedNotes: (count: number) => n(count, "note"),
+  source: { staff: "Added by staff", import: "From a channel", file: "From a file", setup: "From setup", tickets: "From tickets" } as Readonly<Record<string, string>>,
+  sourceLine: {
+    staff: (name: string) => `Added by ${name || "staff"}.`,
+    import: "From a channel. It follows its message there.",
+    file: (file: string) => `From the file ${file}.`,
+    setup: "From the bot's setup.",
+    tickets: "From the tickets FAQ.",
+  },
+  flagged: "Didn't help",
+  /** A note's row, as `faq notes` counts it. */
+  stats: (uses: number, helpful: number, unhelpful: number) => `Used ${times(uses)} · 👍 ${helpful} · 👎 ${unhelpful}`,
+  uses: (uses: number, recent: number, helpful: number, unhelpful: number) =>
+    `Used ${times(uses)}, ${recent} in the last 30 days. ${helpful} said it helped and ${unhelpful} said it didn't.`,
+  detach: "It came from a synced channel. Saving it here stops it following that message.",
+  comesBack: "It came from a synced channel, so it comes back if that message is edited or the channel is imported again.",
+
+  // Questions.
+  tag: {
+    answered: "Answered", quoted: "Note as written", unknown: "Didn't know", unsure: "Not sure", handed: "Passed to staff",
+    staffAnswered: "Staff answered", staff: "Only staff can do it", limited: "Over the daily limit", dismissed: "Dismissed",
+    removed: "Answer deleted", answering: "Answering",
+  } as Readonly<Record<string, string>>,
+  rating: { helped: "Helped", unhelped: "Didn't help" },
+  askedTimes: (count: number) => `Asked ${times(count)}`,
+  timesLine: (count: number) => `Asked ${times(count)} in the last 30 days, worded like this.`,
+  privately: (ask: string) => `Asked privately with ${ask}.`,
+  inVoice: "Asked in a voice call.",
+  /** What it said, when it posted nothing: a help channel's question it didn't know stays quiet. */
+  quiet: "Nothing. It was asked in a help channel, and I stay quiet there when I don't know.",
+  nobody: "Nobody has taken it yet.",
+  answerLine: (name: string) => `I'll post your answer where ${name} asked, and mention them.`,
+  teachLine: (count: number) => (count > 1 ? `This answers the ${count} questions worded like this.` : "This answers their question."),
+  dismissLine: (count: number) => (count > 1 ? `The ${count} questions worded like this leave the list too. Nobody is told.` : "It leaves the list. Nobody is told."),
+  tellOld: "It's over 7 days old, so I won't tell them.",
+  tellPrivate: "They asked privately, so I can't tell them where they asked.",
+  tellNowhere: "They asked in a voice call, so there's nowhere to tell them.",
+  answerPrivate: (ask: string) => `They asked privately with ${ask}, so I can't answer where they asked. Reach them in a ticket or by DM.`,
+  answerVoice: "They asked in a voice call, so there's nowhere to post an answer.",
+
+  // What a press did.
+  done: {
+    take: "You're on it.",
+    done: "Marked done.",
+    posted: (name: string) => `I posted your answer where ${name} asked, and mentioned them.`,
+    postedInReply: "I couldn't post where they asked, so I added your answer to my reply there.",
+    notPosted: (name: string) => `I couldn't post your answer where they asked, or add it to my reply. Send it to ${name} yourself.`,
+    savedToo: "It's saved as a note too.",
+    taught: (title: string) => `Saved ${title}. I'll answer from it from now on.`,
+    told: (name: string) => `I told ${name} in their channel.`,
+    answeredOnly: "Marked answered.",
+    dismissed: (count: number) => (count > 1 ? `Dismissed the ${count} questions worded like this.` : "Dismissed."),
+    pingOn: "I'll ping you for new help requests.",
+    pingOff: "I won't ping you for new help requests any more.",
+    noteSaved: (title: string) => `Saved ${title}.`,
+    removed: (title: string) => `Removed ${title}. I'll stop answering from it.`,
+    added: (count: number, title: string) => (count === 1 ? `Saved ${title}. I'll answer from it from now on.` : `Saved ${count} notes. I'll answer from them from now on.`),
+    addedSome: (count: number, left: number) => `Saved ${n(count, "note")}. The server is at its most now, so the other ${left} weren't saved.`,
+    saved: "Saved.",
+    unchanged: "Nothing changed.",
+    unsynced: "I stopped following that channel. Its notes stay.",
+    rechecked: "I'll try the help requests channel again next time.",
+    imported: (notes: number, messages: number, name: string) => `Made ${n(notes, "note")} from ${n(messages, "message")} in ${hash(name)}. When those messages change, the notes change too.`,
+    reimported: (updated: number, added: number, removed: number, name: string) => `Updated ${updated}, added ${added} and removed ${removed} notes from ${hash(name)}.`,
+    nothingUsable: (name: string) => `I found nothing to make notes from in ${hash(name)}.`,
+    skipped: (count: number) => `I skipped ${n(count, "message")} by other people.`,
+    pictures: (count: number) => `${count === 1 ? "1 message was" : `${count} messages were`} only pictures.`,
+    hidden: "Only some people can see that channel, but everyone can get these answers.",
+    more: "I'm still reading. The rest will be there in a minute or two.",
+    full: (most: number) => `This server has ${most} notes, the most I keep.`,
+  },
+
+  // Saying no: what to do next, in at most 200 characters.
+  refusal: {
+    gone: "That question isn't here any more. Reload the page.",
+    noteGone: "That note isn't here any more. Reload the page.",
+    reload: "This page changed. Reload it and try again.",
+    staff: "Only staff can do this.",
+    timedOut: COPY.timedOut,
+    claimed: (name: string) => `${name} is on it already.`,
+    doneAlready: "This request is done already.",
+    handled: "Someone answered or dismissed this question already.",
+    writeAnswer: "Write your answer first.",
+    nothingToDo: "Tick Save it as a note, or tell the person who asked. To drop the question, press Dismiss.",
+    cap: (most: number) => `This server has ${most} notes, the most I keep. Remove some in the Notes tab first.`,
+    writeNote: "Give each note a question or topic and an answer.",
+    noNotes: "Add a note first.",
+    alsoTooLong: "Other ways people ask can be 300 characters in all. Remove a few.",
+    staffChannel: "I can't make notes from the help requests channel. The staff talk there, and everyone can get the answers I make from notes.",
+    cantRead: (name: string) => `I can't read ${hash(name)} yet. Run /camel add there to add me, then try again.`,
+    notSynced: "That channel isn't synced any more. Reload the page.",
+    busy: COPY.busy,
+    number: (label: string) => `Write a number for ${label}.`,
+    zone: "I don't know that time zone. Write one like Europe/London or America/New_York.",
+    setting: (label: string) => `That doesn't fit ${label}. Check it and save again.`,
+  },
 } as const;

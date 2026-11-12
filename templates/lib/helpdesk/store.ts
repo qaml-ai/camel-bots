@@ -249,7 +249,8 @@ export function unansweredGroups(ctx: Ctx, guild: string, since: number): Promis
     guild, since);
 }
 
-/** Close the unanswered questions worded the same way. */
-export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed"): Promise<void> {
-  await ctx.sql.exec("update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure')", status, guild, norm);
+/** Close the unanswered questions worded the same way, returning how many changed. */
+export async function closeSameWording(ctx: Ctx, guild: string, norm: string, status: "answered" | "dismissed"): Promise<number> {
+  const { changes } = await ctx.sql.exec("update helpdesk_questions set status = ? where guild_id = ? and norm = ? and status in ('unknown', 'unsure')", status, guild, norm);
+  return changes;
 }
