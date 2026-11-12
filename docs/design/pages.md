@@ -1070,5 +1070,6 @@ should be, with `submit` for the button's words.
 
 As in section 9: nothing is migrated, and rolling the web back is the old tab. An API rolled back to kit 3 after bots
 saved kit 4 pages serves their stored trees as they are: Tab `count` and `reorder` aren't pruned there (a method name,
-not access), a FieldList's method refuses nothing, and live previews' args aren't charged. The older compiler refuses
+not access), a FieldList's cells aren't checked (a picker inside a row reaches the method unchecked, so a kit 4 bot's
+method checks its rows itself, as the pages-forms guide says), and live previews' lookups aren't charged. The older compiler refuses
 those page files at the next save.
