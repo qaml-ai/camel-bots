@@ -1,5 +1,5 @@
 import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
-import { offeredFields, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -250,6 +250,7 @@ export class PageRoutes {
       loaded.rights = current.rights;
       loaded.level = level;
     } else await this.bots.worked(session.user.id, bot);
+    if (op === "method") args = pageVisibleArgs(loaded.pages, name, args);
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
       user: loaded.viewer, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,
@@ -265,30 +266,35 @@ export class PageRoutes {
     const spend = () => this.guard.charge(bot, session.user.id);
     if (op === "method") {
       // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
-      const fields = offeredFields(loaded.build.pages ?? [], loaded.pages, name).filter(field => Object.hasOwn(args, field.name));
-      if (loaded.rights === "member" && fields.some(serverPicker)) throw new ApiError(403, "page_forbidden", "You no longer have access.");
-      const refuse = (problem: string | null, field: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), { field }); };
-      for (const field of fields) refuse(pagePickerProblem(field, args[field.name]), field.name);
+      const fields = pageFieldValues(offeredFields(loaded.build.pages ?? [], loaded.pages, name), args);
+      if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field))) throw new ApiError(403, "page_forbidden", "You no longer have access.");
+      const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
+      for (const { field, value } of fields) {
+        const problem = pagePickerProblem(field, value);
+        refuse(problem, field.type === "list" && problem === PAGE_CHANGED ? undefined : field.name);
+      }
       // The people the call names, across all its member fields, each asked about once: at most PAGE_PICKED_PEOPLE.
       const picked = new Set<string>();
-      for (const field of fields) if (field.type === "member") {
-        for (const id of field.multiple ? args[field.name] as string[] : [args[field.name] as string]) picked.add(id);
+      for (const { field, value } of fields) if (field.type === "member") {
+        for (const id of field.multiple ? value as string[] : [value as string]) picked.add(id);
         if (picked.size > PAGE_PICKED_PEOPLE) {
           limitHit("page_picked_people", bot, null, PAGE_PICKED_PEOPLE);
           refuse(`Pick at most ${PAGE_PICKED_PEOPLE} people.`, field.name);
         }
       }
-      const targets: PagePickerTargets = scope.preview && fields.some(serverPicker) ? {
+      const targets: PagePickerTargets = scope.preview && fields.some(({ field, value }) => serverPicker(field) || field.type === "emoji" && pageEmojiId(value)) ? {
         ...await this.bots.previewConfigTargets(session.user.id, bot), members: new Set(people.map(person => person.id)),
       } : {};
       // The channels and roles the call names, all its fields' together (shapes checked above): one list each answers them.
-      const named = (type: "channel" | "role") => fields.filter(field => field.type === type).flatMap(field => field.multiple ? args[field.name] as string[] : [args[field.name] as string]);
-      for (const field of fields) {
-        const empty = field.multiple && !(args[field.name] as unknown[]).length;
+      const named = (type: "channel" | "role") => fields.filter(({ field }) => field.type === type).flatMap(({ field, value }) => field.multiple ? value as string[] : [value as string]);
+      const emojis = fields.flatMap(({ field, value }) => field.type === "emoji" && pageEmojiId(value) ? [pageEmojiId(value)!] : []);
+      for (const { field, value } of fields) {
+        const empty = field.multiple && !(value as unknown[]).length;
         if (field.type === "channel" && !empty) targets.channels ??= await serverList(() => this.bots.pickerChannels(loaded.guild.id, bot, named("channel"), spend));
         if (field.type === "role" && !empty) targets.roles ??= await serverList(() => this.bots.pickerRoles(loaded.guild.id, bot, named("role"), spend));
         if (field.type === "member" && !scope.preview) targets.members ??= await this.present(bot, session.user.id, picked, names, member);
-        refuse(pagePickerProblem(field, args[field.name], targets), field.name);
+        if (field.type === "emoji" && pageEmojiId(value)) targets.emojis ??= scope.preview ? [] : await serverList(() => this.bots.pickerEmojis(loaded.guild.id, bot, emojis, spend));
+        refuse(pagePickerProblem(field, value, targets), field.name);
       }
     }
     const start = Date.now();
@@ -333,7 +339,7 @@ export class PageRoutes {
     // deleted channel, a made-up id) never makes Discord be asked again before the copy runs out. Discord failing leaves
     // the names out: the fetch still answers.
     if (ids.roles.size) {
-      const roles = scope.preview ? preview?.roles ?? [] : await this.bots.pickerRoles(loaded.guild.id, bot, [], spend).catch(() => []);
+      const roles = scope.preview ? preview?.displayRoles ?? preview?.roles ?? [] : await this.bots.pageRoles(loaded.guild.id, bot, spend).catch(() => []);
       for (const id of ids.roles) {
         const role = roles.find(role => role.id === id);
         if (role) (mentions.roles ??= {})[id] = { name: role.name, color: role.color };
@@ -477,7 +483,7 @@ export const PageDataResult = z.union([
     users: z.record(z.string(), z.string()).optional(),
     roles: z.record(z.string(), z.object({ name: z.string(), color: z.number().int() })).optional(),
     channels: z.record(z.string(), z.string().nullable()).optional(),
-  }).optional().describe("Names from this server for mentions drawn by Message. Missing people and roles are left out. A channel this viewer cannot see is null.") }),
+  }).optional().describe("Names from this server for Message, markdown text and role displays. Missing people and roles are left out. A channel this viewer cannot see is null.") }),
   z.object({ ok: z.literal(false), error: z.object({ status: z.number(), code: z.string(), message: z.string(), retryAfterMs: z.number().optional() }) }),
 ]).meta({ id: "PageDataResult" });
 export const PageCallResult = z.object({ ok: z.literal(true), result: z.unknown().optional() }).meta({ id: "PageCallResult" });

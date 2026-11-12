@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createApi, API_ROUTES } from "../src/api/api.ts";
+import { Bots, CONFIG_LABELS_MS, PICKER_REREAD_MS } from "../src/api/bots.ts";
+import { GuildAccess } from "../src/api/guild-access.ts";
+import { ApiError } from "../src/api/http.ts";
+import { PageRoutes } from "../src/api/page-routes.ts";
+import { DiscordApiError } from "../src/discord/rest.ts";
+import type { PageNode, PageTree } from "../src/shared/pages/tree.ts";
+
+const G = "100000000000000001", C = "200000000000000001", U = "300000000000000001", R = "800000000000000001", E = "900000000000000001";
+const field = (name: string, type: string, extra: object = {}): PageNode => ({ t: "Field", p: { name: { lit: name }, type: { lit: type }, ...extra } });
+const form = (...c: PageNode[]): PageNode => ({ t: "Form", p: { action: { lit: "save" } }, c });
+const list = (...c: PageNode[]): PageNode => ({ t: "FieldList", p: { name: { lit: "questions" }, min: { lit: 0 }, max: { lit: 3 } }, c });
+const tree = (...c: PageNode[]): PageTree => ({ v: 1, kit: 4, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "read", args: {} }], methods: ["save"], configKeys: [], sourceHash: "kit4", root: { t: "Page", c } });
+const session = { id: "kit4-session", user: { id: U, name: "Owner", avatarUrl: null } };
+const invalid = (field?: string, message?: string) => (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === field && (!message || error.message === message);
+
+function serving() {
+  const state = { rights: "manager" as "owner" | "manager" | "member", pages: [] as PageTree[], events: [] as any[], result: null as unknown,
+    lists: [] as Array<[string, readonly string[]]>, people: [] as string[], fail: "", access: "member" as "owner" | "guildAdmin" | "member" };
+  const listed = <T>(kind: string, ids: readonly string[], result: T): T => {
+    state.lists.push([kind, ids]);
+    if (state.fail === kind) throw new ApiError(503, "discord_unavailable", "No answer.");
+    if (state.fail === "gone") throw new ApiError(409, "app_not_installed", "Gone.");
+    return result;
+  };
+  const channels = [{ id: C, name: "general", kind: "text", category: null, everyoneCanView: true }, { id: `${BigInt(C) + 1n}`, name: "staff", kind: "text", category: null, everyoneCanView: false }];
+  const roles = [{ id: R, name: "Helpers", color: 0x123456 }], emojis = [{ id: E, name: "party", animated: false }];
+  const bots = {
+    setPageAuthorizer() {}, worked: async () => {},
+    pageBuild: async () => ({ version: 1, manifest: { ui: { methods: { save: { access: state.access } }, data: { read: { access: "member" } } } }, pages: state.pages, config: {}, guild: { id: G, name: "Server" } }),
+    runPage: async (_bot: string, _user: string, _build: unknown, event: any) => { state.events.push(event); return { ok: true, result: event.op === "method" ? event.args : state.result }; },
+    pickerChannels: async (_guild: string, _bot: string, ids: string[]) => listed("channels", ids, channels),
+    pickerRoles: async (_guild: string, _bot: string, ids: string[]) => listed("roles", ids, roles),
+    pickerEmojis: async (_guild: string, _bot: string, ids: string[]) => listed("emojis", ids, emojis),
+    pageRoles: async () => listed("displayRoles", [], roles),
+    pageMember: async (_event: unknown, _manifest: unknown, id: string) => { state.people.push(id); return `Person ${id}`; },
+    previewConfigTargets: async () => ({ channels, roles, displayRoles: roles, emojis, members: [] }),
+  };
+  const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: state.rights, guild: { id: G, name: "Server" }, version: 1 }) };
+  const routes = new PageRoutes(bots as any, access as any);
+  let n = 0;
+  const call = (args: Record<string, unknown>, extra: object = {}) => routes.call(session, "bot", { guild: G, preview: false, version: 1, id: `kit4-call-${++n}`, method: "save", args, ...extra });
+  const read = () => routes.data(session, "bot", { guild: G, preview: false, version: 1, fetches: [{ name: "read", args: {} }] });
+  return { state, call, read, bots, access };
+}
+
+test("a stale tab missing a FieldList or sending chips as text is refused before the method", async () => {
+  const { state, call } = serving();
+  state.pages = [tree(form(list(field("label", "text")), field("words", "text", { multiple: { lit: true } })))];
+  await assert.rejects(call({ words: [] }), invalid(undefined, "This page changed. Reload it to save."));
+  await assert.rejects(call({ questions: [], words: "old tab" }), invalid("words", "This page changed. Reload it to save."));
+  for (const questions of [null, "bad", [null], [[]], [{ unexpected: "bad" }], [{}, {}, {}, {}]]) await assert.rejects(call({ questions }), invalid("questions"));
+  assert.equal(state.events.length, 0);
+  assert.deepEqual(await call({ questions: [], words: ["new"] }), { ok: true, result: { questions: [], words: ["new"] } });
+});
+
+test("row pickers check paths, other servers and member rights with one channel and role list per call", async () => {
+  const { state, call } = serving();
+  state.pages = [tree(form(list(field("channel", "channel"), field("role", "role"), field("color", "color"))))];
+  await assert.rejects(call({ questions: [{ channel: C }, { channel: C }, { channel: R }] }), invalid("questions.2.channel"));
+  assert.equal(state.events.length, 0);
+  state.lists.length = 0;
+  const args = { questions: [{ channel: C, role: R }, { channel: C, role: R }] };
+  await call(args);
+  assert.deepEqual(state.lists.map(([kind]) => kind), ["channels", "roles"]);
+  await assert.rejects(call({ questions: [{ color: "#123456" }] }), invalid("questions.0.color", "Pick a colour."));
+  state.rights = "member";
+  const before = state.events.length;
+  await assert.rejects(call(args), (error: any) => error.status === 403 && error.code === "page_forbidden");
+  assert.equal(state.events.length, before);
+  state.rights = "manager"; state.fail = "channels";
+  await assert.rejects(call(args), (error: any) => error.status === 503 && error.code === "page_unavailable");
+  state.fail = "gone";
+  await assert.rejects(call(args), invalid(undefined, "The bot isn't in this server any more."));
+});
+
+test("row people share the call's 25-person budget and look up each person once", async () => {
+  const { state, call } = serving();
+  state.pages = [tree(form(list(field("people", "member", { multiple: { lit: true } })), field("person", "member")))];
+  const ids = Array.from({ length: 25 }, (_, i) => String(BigInt(U) + BigInt(i)));
+  await assert.rejects(call({ questions: [{ people: ids }, { people: [E] }] }), invalid("questions.1.people", "Pick at most 25 people."));
+  assert.deepEqual(state.people, []);
+  await call({ questions: [{ people: ids.slice(0, 15) }, { people: ids.slice(10) }], person: ids[0] });
+  assert.deepEqual(state.people, ids);
+});
+
+test("hidden top-level fields and row cells are removed before even a member's picker check", async () => {
+  const { state, call } = serving();
+  const channel = field("channel", "channel", { showIf: { lit: { key: "action", equals: "post" } } });
+  state.pages = [tree(form(field("action", "text"), channel, list(field("action", "text"), channel)))];
+  state.rights = "member";
+  const args = { action: "nothing", channel: "stale", questions: [{ action: "nothing", channel: R }] };
+  assert.deepEqual((await call(args)).result, { action: "nothing", questions: [{ action: "nothing" }] });
+  assert.equal(args.channel, "stale"); assert.equal(args.questions[0].channel, R);
+  assert.deepEqual(state.lists, []);
+  await assert.rejects(call({ action: "post", channel: C, questions: [] }), (error: any) => error.status === 403);
+  // A staff-only offering cannot keep a hidden picker in the member's submitted args.
+  state.pages.push({ ...tree(form(field("channel", "channel"))), access: "guildAdmin" });
+  assert.deepEqual((await call(args)).result, { action: "nothing", questions: [{ action: "nothing" }] });
+});
+
+test("Switch and reorder calls require the method's rights and check boolean and ids shapes", async () => {
+  const { state, call } = serving();
+  state.pages = [tree({ t: "Switch", p: { action: { lit: "save" }, name: { lit: "enabled" } } })];
+  state.access = "guildAdmin"; state.rights = "member";
+  await assert.rejects(call({ enabled: true }), (error: any) => error.status === 403);
+  state.access = "member";
+  await assert.rejects(call({ enabled: "yes" }), invalid("enabled", "Choose on or off."));
+  assert.deepEqual((await call({ enabled: false })).result, { enabled: false });
+  state.pages = [tree({ t: "Table", p: { reorder: { lit: "save" } } })];
+  state.access = "guildAdmin";
+  await assert.rejects(call({ ids: ["a"] }), (error: any) => error.status === 403);
+  state.rights = "manager";
+  for (const ids of [undefined, "a", ["a", "a"], [true], Array.from({ length: 201 }, (_, i) => i)]) await assert.rejects(call({ ids }), invalid("ids", "Send up to 200 different row ids."));
+  assert.deepEqual((await call({ ids: ["a", 1] })).result, { ids: ["a", 1] });
+});
+
+test("emoji fields allow members, check custom ids once, fail closed, and preview uses its test list", async () => {
+  const { state, call } = serving();
+  state.rights = "member";
+  state.pages = [tree(form(field("emoji", "emoji"), list(field("emoji", "emoji"))))];
+  await call({ emoji: "👩🏽‍💻", questions: [] });
+  assert.deepEqual(state.lists, []);
+  const args = { emoji: `<:party:${E}>`, questions: [{ emoji: `<a:party:${E}>` }] };
+  await call(args);
+  assert.deepEqual(state.lists, [["emojis", [E, E]]]);
+  await assert.rejects(call({ questions: [{ emoji: `<:elsewhere:${R}>` }] }), invalid("questions.0.emoji", "Pick an emoji from the list."));
+  state.fail = "emojis";
+  await assert.rejects(call(args), (error: any) => error.status === 503 && error.code === "page_unavailable");
+  assert.deepEqual((await call(args, { guild: null, preview: true, as: "member" })).result, args);
+});
+
+test("markdown and role data answers retain member channel privacy and use the display role list", async () => {
+  const { state, read } = serving();
+  state.rights = "member";
+  state.pages = [tree({ t: "Text", p: { format: { lit: "markdown" } }, c: [{ data: 0, path: ["words"] }] },
+    { t: "Table", p: { of: { data: 0, path: ["rows"] }, columns: { lit: [{ key: "role", label: "Role", format: "role" }] } } })];
+  state.result = { words: `<@${U}> <#${C}> <#${BigInt(C) + 1n}>`, rows: [{ role: R }] };
+  const answer = (await read())[0];
+  assert.ok(answer.ok);
+  assert.deepEqual(answer.mentions, { users: { [U]: `Person ${U}` }, roles: { [R]: { name: "Helpers", color: 0x123456 } }, channels: { [C]: "general", [`${BigInt(C) + 1n}`]: null } });
+  assert.deepEqual(state.lists, [["displayRoles", []], ["channels", []]]);
+  assert.deepEqual(answer.value, state.result);
+});
+
+test("emoji lists use the bot's app and share the 30-second copy and 5-second reread, including failures", async t => {
+  let now = Date.now(), calls = 0, error: unknown;
+  t.mock.method(Date, "now", () => now);
+  const emoji = { id: E, name: "party", animated: true, roles: [R], user: { id: U } };
+  const reads: string[] = [];
+  const rest = {
+    get: async (path: string) => { calls++; reads.push(path); if (error) throw error; return [emoji]; },
+    within: () => rest,
+  };
+  const bots = new Bots({ db: {}, rest: { get: async () => { throw new Error("Must use the bot's app."); } },
+    admin: { directory: { bot: async () => ({ app: "own" }) }, apps: { client: async () => ({ rest }) } } } as any);
+  const answer = [{ id: E, name: "party", animated: true }];
+  assert.deepEqual(await bots.configEmojis(G, "bot"), answer);
+  assert.deepEqual(await bots.pickerEmojis(G, "bot", [E], () => {}), answer);
+  await bots.pickerEmojis(G, "bot", [R], () => {});
+  assert.equal(calls, 1);
+  now += PICKER_REREAD_MS + 1;
+  await Promise.all(Array.from({ length: 10 }, () => bots.pickerEmojis(G, "bot", [R], () => {})));
+  assert.equal(calls, 2);
+  await bots.configEmojis(G, "bot"); assert.equal(calls, 2);
+  now += CONFIG_LABELS_MS + 1;
+  error = new DiscordApiError("GET", `/guilds/${G}/emojis`, 404, { message: "Unknown Guild", code: 10004 });
+  await assert.rejects(bots.pickerEmojis(G, "bot", [E], () => {}), (e: any) => e.code === "app_not_installed");
+  const failed = calls;
+  await assert.rejects(bots.pickerEmojis(G, "bot", [E], () => {})); assert.equal(calls, failed);
+  now += PICKER_REREAD_MS + 1; error = undefined;
+  assert.deepEqual(await bots.pickerEmojis(G, "bot", [E], () => {}), answer);
+  assert.ok(reads.every(path => path === `/guilds/${G}/emojis`));
+});
+
+test("role display includes managed roles without adding them to the pickers' copy", async () => {
+  const rest = { get: async () => [{ id: G, name: "@everyone" }, { id: R, name: "Helpers", color: 1 }, { id: E, name: "Managed", managed: true, color: 2 }], within: () => rest };
+  const bots = new Bots({ db: {}, rest, admin: { directory: { bot: async () => ({ app: null }) } } } as any);
+  assert.deepEqual((await bots.pageRoles(G, "bot", () => {})).map(r => r.id).sort(), [G, R, E].sort());
+  assert.deepEqual((await bots.configRoles(G, "bot")).map(r => r.id), [R]);
+  assert.deepEqual((await bots.pickerRoles(G, "bot", [E], () => {})).map(r => r.id), [R]);
+});
+
+test("the emoji route shares role-picker authorization and its OpenAPI shape", async () => {
+  const result = [{ id: E, name: "party", animated: false }];
+  let allowed = true, inServer = true, rights: "owner" | "manager" = "manager", reads = 0;
+  const access = new GuildAccess({ db: {} as any, auth: {} as any, targets: { configEmojis: async (guild: string, bot: string) => {
+    reads++; assert.deepEqual([guild, bot], [G, "bot"]); return result;
+  } } as any });
+  access.authorize = async () => { if (!allowed) throw new ApiError(403, "not_a_manager", "You can't open this in that server."); return { actor: { kind: "camel", id: U, rights }, guildName: "Server" }; };
+  access.memberGuilds = async () => inServer ? [{ id: G, permissions: "0" }] : [];
+  const api = createApi({ publicUrl: "https://example.test", auth: { session: async () => session }, guildAccess: access, bots: { setPageAuthorizer() {} } } as any);
+  const read = async () => { const response = (await api(new Request(`https://example.test/api/servers/${G}/bots/bot/emojis`)))!; return { status: response.status, body: await response.json() as any }; };
+  assert.deepEqual(await read(), { status: 200, body: { emojis: result } });
+  allowed = false; assert.equal((await read()).body.error.code, "not_a_manager"); assert.equal(reads, 1);
+  allowed = true; rights = "owner"; inServer = false;
+  assert.equal((await read()).body.error.code, "not_in_server"); assert.equal(reads, 1);
+  inServer = true; assert.equal((await read()).status, 200);
+  const route = API_ROUTES.find(route => route.path === "/api/servers/{guildId}/bots/{botId}/emojis");
+  assert.equal(route?.method, "GET");
+  assert.deepEqual(route?.response?.parse({ emojis: result }), { emojis: result });
+  const preview = API_ROUTES.find(route => route.path === "/api/bots/{id}/config/preview-targets");
+  assert.deepEqual(preview?.response?.parse({ channels: [], roles: [], members: [], emojis: result }), { channels: [], roles: [], members: [], emojis: result });
+  const { openapi } = await import("../scripts/openapi.ts");
+  const schema = openapi().components.schemas;
+  assert.ok(schema.PreviewConfigTargets.required?.includes("emojis"));
+  assert.deepEqual(schema.ConfigEmoji.required, ["id", "name", "animated"]);
+});
+
+test("checkDraft reports type errors beside page refusals when its JS bundled, but skips failed JS", async () => {
+  const bots = Object.create(Bots.prototype) as any;
+  const page = { file: "ui/index.tsx", message: "Use Text.", code: "unknown_part", part: "Label" };
+  const type = { file: "bot.ts", message: "Type string is not assignable to number." };
+  const sources = { "bot.ts": "const n: number = 'wrong';", "ui/index.tsx": "<Label />" };
+  let checked = 0, built = true;
+  bots.deps = {};
+  bots.bundle = async () => ({ ok: false, problems: [page], ...(built ? { built: { script: "", manifest: {}, handlers: [] } } : {}) });
+  bots.types = async (files: object) => { checked++; assert.deepEqual(files, { "bot.ts": sources["bot.ts"] }); return [type]; };
+  assert.deepEqual((await bots.checkDraft({ files: sources, problems: [], ignored: [] })).problems, [page, type]);
+  assert.equal(checked, 1);
+  built = false;
+  await bots.checkDraft({ files: sources, problems: [], ignored: [] }); assert.equal(checked, 1);
+});
+
+test("members may send a boolean Field also offered as a Switch on a manager page", async () => {
+  const { state, call } = serving();
+  state.pages = [{ ...tree({ t: "Switch", p: { action: { lit: "save" }, name: { lit: "enabled" } } }), access: "guildAdmin" },
+    tree(form(field("enabled", "boolean")))];
+  state.rights = "member";
+  assert.deepEqual((await call({ enabled: true })).result, { enabled: true });
+  await assert.rejects(call({ enabled: "true" }), invalid("enabled", "Choose on or off."));
+});
+
+test("literal field names that look like row paths cannot bypass nested checks or member refusal", async () => {
+  for (const reversed of [false, true]) {
+    const { state, call } = serving();
+    const fields = [list(field("channel", "channel")), field("questions[].channel", "channel")];
+    state.pages = [tree(form(...(reversed ? fields.reverse() : fields)))];
+    await assert.rejects(call({ questions: [{ channel: R }] }), invalid("questions.0.channel"));
+    await assert.rejects(call({ questions: [], "questions[].channel": R }), invalid("questions[].channel"));
+    state.rights = "member";
+    await assert.rejects(call({ questions: [{ channel: C }] }), (error: any) => error.status === 403);
+    assert.equal(state.events.length, 0);
+  }
+});

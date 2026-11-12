@@ -46,6 +46,7 @@ function serving() {
     configRoles: async () => { state.listCalls.push("roles"); return roles; },
     // A picker check's lists: the ids it looks up, and `requestsPerList` Discord requests charged to the viewer.
     pickerChannels: async (_guild: string, _bot: string, ids: readonly string[], spend: () => void) => listed("channels", ids, spend, channels),
+    pageRoles: async (_guild: string, _bot: string, spend: () => void) => listed("roles", [], spend, roles),
     pickerRoles: async (_guild: string, _bot: string, ids: readonly string[], spend: () => void) => listed("roles", ids, spend, roles),
     previewConfigTargets: async () => ({ channels: [{ id: "100000000000000002", name: "general", kind: "text" as const, category: null, everyoneCanView: true },
       { id: "100000000000000003", name: "staff", kind: "text" as const, category: null, everyoneCanView: false }], roles: [{ id: "100000000000000010", name: "Moderator", color: 0 }], members: previewPagePeople(session.user) }),

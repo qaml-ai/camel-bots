@@ -2604,6 +2604,7 @@ test("channel and role settings: listing for the server's managers and its owner
   let bo: { owner: boolean; permissions: bigint } | null = { owner: false, permissions: Permissions.MANAGE_GUILD };
   const { node, discord, call, create, ana, bo: boCookie, db } = await appsNode(t, { member: user => user === "ana" ? anaIn ? { owner: false, permissions: 0n } : null : bo });
   const FORUM = "200000000000000031", CATEGORY = "200000000000000032", VOICE = "200000000000000033", HIDDEN = "200000000000000034", NEWS = "200000000000000035", ELSEWHERE = "200000000000000099";
+  const EMOJI = "900000000000000001";
   const STAFF = "800000000000000011", MEMBERS = "800000000000000012", BOT_ROLE = "800000000000000013";
   // A private channel: @everyone can't view it, the app's role can. BOT_USER is the shared app's own Discord user.
   const PRIVATE = "200000000000000036", BOT_USER = "700000000000000001";
@@ -2632,6 +2633,7 @@ test("channel and role settings: listing for the server's managers and its owner
         ] },
       ] };
     }
+    if (request.path === `/guilds/${GUILD}/emojis`) return { body: [{ id: EMOJI, name: "party", animated: true }] };
     if (request.path === "/users/@me" && request.headers.authorization === "Bot bot-token") return { body: { id: BOT_USER, username: "camel" } };
     if (request.path === `/guilds/${GUILD}/members/${BOT_USER}` && request.headers.authorization === "Bot bot-token") {
       return memberDown ? { status: 503, body: { message: "Service Unavailable" } } : { body: { roles: [BOT_ROLE] } };
@@ -2702,6 +2704,8 @@ test("channel and role settings: listing for the server's managers and its owner
     { id: NEWS, name: "news", kind: "announcement", category: "Chat" },
   ]);
   assert.ok(!channels.body.channels.some((channel: { id: string }) => channel.id === HIDDEN));
+  assert.deepEqual((await call(ana, "GET", `${base}/emojis`)).body, { emojis: [{ id: EMOJI, name: "party", animated: true }] });
+  assert.equal((await call(boCookie, "GET", `${base}/emojis`)).status, 200);
   const roles = await call(ana, "GET", `${base}/roles`);
   assert.deepEqual(roles.body, { roles: [{ id: STAFF, name: "<b>Staff</b>", color: 0x3498db }, { id: MEMBERS, name: "Members", color: 0 }] });
   // Member search has the same rights and a bounded query and answer.
@@ -2724,11 +2728,13 @@ test("channel and role settings: listing for the server's managers and its owner
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/members?q=a`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/channels`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/emojis`)), [403, "not_a_manager"]);
   bo = null;
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/members?q=a`)), [403, "not_a_manager"]);
   assert.deepEqual(code(await call(boCookie, "GET", `${base}/roles`)), [403, "not_a_manager"]);
+  assert.deepEqual(code(await call(boCookie, "GET", `${base}/emojis`)), [403, "not_a_manager"]);
   bo = { owner: false, permissions: Permissions.MANAGE_GUILD };
-  for (const picker of ["channels", "roles"]) {
+  for (const picker of ["channels", "roles", "emojis"]) {
     assert.deepEqual(code(await call(boCookie, "GET", `/api/servers/${GUILD}/bots/bot_absent/${picker}`)), [404, "not_found"]);
   }
 
@@ -2759,6 +2765,7 @@ test("channel and role settings: listing for the server's managers and its owner
   assert.deepEqual(code(await call(ana, "GET", `${base}/members?q=a`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/channels`)), [403, "not_in_server"]);
   assert.deepEqual(code(await call(ana, "GET", `${base}/roles`)), [403, "not_in_server"]);
+  assert.deepEqual(code(await call(ana, "GET", `${base}/emojis`)), [403, "not_in_server"]);
   assert.equal((await save(ana, { greeting: "from outside" })).status, 200);
   assert.equal((await save(ana, { logChannel: NEWS })).status, 200, "a pasted id of that server");
   assert.deepEqual(code(await save(ana, { logChannel: ELSEWHERE })), [400, "invalid_request"]);
@@ -2783,6 +2790,7 @@ test("channel and role settings: listing for the server's managers and its owner
   assert.deepEqual(code(await call(boCookie, "GET", `/api/bots/${bot}/config/preview-targets`)), [404, "not_found"]);
   const previewTargets = await call(ana, "GET", `/api/bots/${bot}/config/preview-targets`);
   assert.equal(previewTargets.status, 200, JSON.stringify(previewTargets.body));
+  assert.deepEqual(previewTargets.body.emojis, []);
   assert.ok(previewTargets.body.channels.some((entry: { name: string }) => entry.name === "try"));
   assert.deepEqual(previewTargets.body.members, [
     { id: USERS.ana.id, name: "Ana", username: "ana", avatar: `https://cdn.discordapp.com/avatars/${USERS.ana.id}/abc.png` },
