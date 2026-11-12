@@ -1,0 +1,90 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "markdown-role",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [
+    {
+      "name": "info",
+      "args": {}
+    },
+    {
+      "name": "rows",
+      "args": {}
+    }
+  ],
+  "methods": [],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Text",
+        "p": {
+          "format": {
+            "lit": "markdown"
+          }
+        },
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "text"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Text",
+        "p": {
+          "format": {
+            "lit": "role"
+          }
+        },
+        "c": [
+          {
+            "data": 0,
+            "path": [
+              "role"
+            ]
+          }
+        ]
+      },
+      {
+        "t": "Table",
+        "p": {
+          "of": {
+            "data": 1,
+            "path": []
+          },
+          "columns": {
+            "lit": [
+              {
+                "key": "text",
+                "label": "Text",
+                "format": "markdown"
+              },
+              {
+                "key": "role",
+                "label": "Role",
+                "format": "role"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

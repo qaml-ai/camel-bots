@@ -1,0 +1,5 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Form action={bot.method("save")}><Field name="time" label="Time" type="time" zone="America/New_York" hint="New York time" default="18:00" /><Field name="date" label="Date" type="date" zone={config.zone} /><Field name="at" label="At" type="datetime" zone="UTC" /></Form>
+</Page>);

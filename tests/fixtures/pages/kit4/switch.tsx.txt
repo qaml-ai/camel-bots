@@ -1,0 +1,5 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Switch label="Welcome new members" value={bot.data("welcome").on} action={bot.method("setWelcome")} name="enabled" hint={config.help} disabled={bot.data("welcome").locked} />
+</Page>);

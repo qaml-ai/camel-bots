@@ -1,0 +1,134 @@
+{
+  "v": 1,
+  "kit": 4,
+  "id": "field-list",
+  "title": {
+    "lit": "Kit 4"
+  },
+  "access": "guildAdmin",
+  "refresh": "live",
+  "data": [],
+  "methods": [
+    "save"
+  ],
+  "configKeys": [],
+  "root": {
+    "t": "Page",
+    "p": {
+      "title": {
+        "lit": "Kit 4"
+      },
+      "access": {
+        "lit": "guildAdmin"
+      }
+    },
+    "c": [
+      {
+        "t": "Form",
+        "p": {
+          "action": {
+            "lit": "save"
+          }
+        },
+        "c": [
+          {
+            "t": "FieldList",
+            "p": {
+              "name": {
+                "lit": "questions"
+              },
+              "label": {
+                "lit": "Questions"
+              },
+              "add": {
+                "lit": "Add a question"
+              },
+              "min": {
+                "lit": 0
+              },
+              "max": {
+                "lit": 10
+              },
+              "hint": {
+                "lit": "Ask one thing per row."
+              },
+              "default": {
+                "lit": [
+                  {
+                    "label": "Your name",
+                    "style": "short"
+                  }
+                ]
+              }
+            },
+            "c": [
+              {
+                "t": "Field",
+                "p": {
+                  "name": {
+                    "lit": "label"
+                  },
+                  "label": {
+                    "lit": "Question"
+                  },
+                  "type": {
+                    "lit": "text"
+                  },
+                  "required": {
+                    "lit": true
+                  }
+                }
+              },
+              {
+                "t": "Field",
+                "p": {
+                  "name": {
+                    "lit": "style"
+                  },
+                  "label": {
+                    "lit": "Answer"
+                  },
+                  "type": {
+                    "lit": "select"
+                  },
+                  "choices": {
+                    "lit": [
+                      {
+                        "label": "Short",
+                        "value": "short"
+                      },
+                      {
+                        "label": "Long",
+                        "value": "long"
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "t": "Field",
+                "p": {
+                  "name": {
+                    "lit": "channel"
+                  },
+                  "label": {
+                    "lit": "Channel"
+                  },
+                  "type": {
+                    "lit": "channel"
+                  },
+                  "showIf": {
+                    "lit": {
+                      "key": "style",
+                      "equals": "long"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

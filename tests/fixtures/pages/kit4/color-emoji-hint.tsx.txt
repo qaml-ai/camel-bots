@@ -1,0 +1,5 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Form action={bot.method("save")}><Field name="color" label="Colour" type="color" default="#AAbb00" hint="Choose the embed colour." /><Field name="emoji" label="Emoji" type="emoji" default="🎉" hint={config.help} /></Form>
+</Page>);

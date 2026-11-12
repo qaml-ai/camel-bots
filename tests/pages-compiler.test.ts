@@ -105,7 +105,7 @@ function problem(source: string, context: PageContext = {}, path = "ui/index.tsx
 
 /** A page with every `@camel/ui` name imported, so a case writes only the component it is about. */
 const page = (body: string, attributes = `title="Test"`) =>
-  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, Window, Progress, Message, bot, config } from "@camel/ui";
+  `import { Page, Section, Text, Stat, Table, List, Chart, Form, Field, Button, Tabs, Tab, Image, Settings, Person, Tag, DiscordLink, Window, Progress, Message, FieldList, Switch, bot, config } from "@camel/ui";
 
 export default (
   <Page ${attributes}>
@@ -198,11 +198,11 @@ test("every component and prop in the doc compiles", () => {
   <Text tone="warning" size="lg" format="percent">{bot.data("x").rate}</Text>
   <Stat label="s" value={1} format="number" hint="h" />
   <Table of={bot.data("rows")} numbered empty="empty" limit={200} columns={[{ key: "a", label: "A", format: "date", align: "start" }]}>
-    {(r) => <Button action={bot.method("m")} label="Act" args={{ id: r.id }} confirm="Sure?" tone="danger" />}
+    {(r) => <Button action={bot.method("m")} label="Act" args={{ id: r.id }} confirm="Save these changes?" tone="danger" />}
   </Table>
   <List of={bot.data("rows")} empty="none" limit={1}>{(r) => <Text>{r.a}</Text>}</List>
   <Chart of={bot.data("rows")} kind="line" x="a" y={["a", "b"]} label="c" format="number" />
-  <Form action={bot.method("m")} submit="Go" confirm="Sure?" args={{ id: bot.data("rows")[0].id }}>
+  <Form action={bot.method("m")} submit="Go" confirm="Save these changes?" args={{ id: bot.data("rows")[0].id }}>
     <Field name="f" label="F" type="select" default="x" choices={[{ label: "X", value: "x" }]} min={0} max={10} multiline required />
   </Form>
   <Tabs><Tab title="T"><Image src="https://cdn.discordapp.com/a.png" alt="a" width={10} height={10} /><Settings fields={["weekStart"]} /></Tab></Tabs>
@@ -353,7 +353,7 @@ test("only @camel/ui components and their props can be written", () => {
     [`<Section className="row"><Text>a</Text></Section>`, /<Section> takes no className/],
     [`<Text dangerouslySetInnerHTML={{ __html: "a" }} />`, /<Text> takes no dangerouslySetInnerHTML/],
     [`<Stat {...props} />`, /spread props aren't allowed/],
-    [`<Section columns={4}><Text>a</Text></Section>`, /columns is 1, 2 or 3/],
+    [`<Section columns={5}><Text>a</Text></Section>`, /columns is 1, 2, 3 or 4/],
     [`<Text tone="loud">a</Text>`, /tone is one of/],
     [`<Table of={bot.data("rows")} columns={[]} />`, /columns is a list/],
     [`<Table of={bot.data("rows")} limit={201} columns={[{ key: "a", label: "A" }]} />`, /limit is a whole number from 1 to 200/],
@@ -371,7 +371,7 @@ test("templates, Field, Tab and Page are only where they belong", () => {
     [`<Tab title="T"><Text>a</Text></Tab>`, /Tab is only allowed inside Tabs/],
     [`<Tabs><Text>a</Text></Tabs>`, /Tabs holds only Tab/],
     [`<Page title="inner" />`, /Page must be the root and appear exactly once/],
-    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds only Field/],
+    [`<Form action={bot.method("m")}><Stat label="a" value={1} /></Form>`, /Form holds Fields, FieldLists and a live Message/],
     [`<List of={bot.data("rows")} />`, /<List> needs a \(row\) => <…> template/],
   ];
   for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
@@ -534,8 +534,6 @@ test("when: a part shows only while a value from data, config or the row is some
     [`<Text when={1}>a</Text>`, /when needs a value from data, config or the row/],
     [`<Text when={bot.data("a").n > 0}>a</Text>`, /expressions can't compute/],
     [`<Tabs><Tab title="T" when={bot.data("a").on}><Text>a</Text></Tab></Tabs>`, /a Tab takes no when\. Tabs always show\. Put when on the parts inside the Tab/],
-    [`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`, /when on a Field works only inside a Button's window/],
-    [`<Text when={config.on} when={config.off}>a</Text>`, /Text's when is written twice/],
   ];
   for (const [body, expected] of cases) assert.match(problem(page(body), { methods: { m: {} } }).message, expected, body);
   assert.match(problem(page(`<Text>a</Text>`, `title="Test" when={config.on}`)).message, /<Page> takes no when\. A page always shows\. Put when on the parts inside/);
@@ -694,7 +692,7 @@ test("a Table column can be a person, a tag or a link into Discord: one kind a c
 
 const TITLE_PLACE = "title is for a Text inside a Button, or first in a Window. It is the window's title. For a heading on the page, write <Section title=\"…\">.";
 /** A Button with something inside it: `confirm` is there unless a case is about leaving it out. */
-const button = (inside: string, props = `confirm="Sure?"`) => page(`<Button action={bot.method("m")} label="Go" ${props}>${inside}</Button>`);
+const button = (inside: string, props = `confirm="Save these changes?"`) => page(`<Button action={bot.method("m")} label="Go" ${props}>${inside}</Button>`);
 const textField = (name: string, more = "") => `<Field name="${name}" label="A" type="text" ${more}/>`;
 
 test("a Button's children are its window: fields, a Person, lines of Text and one title", () => {
@@ -724,9 +722,9 @@ test("a Button's children are its window: fields, a Person, lines of Text and on
   assert.deepEqual(line.data.map(fetch => fetch.name), ["line", "who"]);
   onlyKnownShapes(line);
   // A Button with nothing inside is the tree it was.
-  const plain = compiled(page(`<Button action={bot.method("m")} label="Go" confirm="Sure?" />`)).tree;
+  const plain = compiled(page(`<Button action={bot.method("m")} label="Go" confirm="Save these changes?" />`)).tree;
   assert.equal("kit" in plain, false);
-  assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Button","p":{"action":{"lit":"m"},"label":{"lit":"Go"},"confirm":{"lit":"Sure?"}}}`);
+  assert.equal(JSON.stringify(childrenOf(plain.root)[0]), `{"t":"Button","p":{"action":{"lit":"m"},"label":{"lit":"Go"},"confirm":{"lit":"Save these changes?"}}}`);
 });
 
 test("a Button's window: what it may hold, and what to write when it may not", () => {
@@ -737,14 +735,14 @@ test("a Button's window: what it may hold, and what to write when it may not", (
     [button(`<Button action={bot.method("m")} label="Again" />`), "a Button's window holds Field, Person and Text. Put <Button> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [button(`<Tag text="New" />`), "a Button's window holds Field, Person and Text. Put <Tag> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [page(`<Table of={bot.data("rows")} columns={[{ key: "a", label: "A" }]}>{(row) => (
-      <Button action={bot.method("m")} label="Go" confirm="Sure?"><List of={bot.data("more")}>{(item) => <Text>{item.a}</Text>}</List></Button>)}</Table>`),
+      <Button action={bot.method("m")} label="Go" confirm="Save these changes?"><List of={bot.data("more")}>{(item) => <Text>{item.a}</Text>}</List></Button>)}</Table>`),
       "a Button's window holds Field, Person and Text. Put <List> on the page or in a Window. For example, put a <Text>Note</Text> in the Button."],
     [button(textField("a"), ``), needsConfirm],
-    [button(textField("a"), `confirm=""`), needsConfirm],
+    [button(textField("a"), `confirm=""`), "confirm is the sentence under the window's title, like 'They can join again with a new invite.' Put the button's words in submit='Save'."],
     [button(`<Text title>Sure?</Text>`, `tone="danger"`), needsConfirm],
-    [button(["a", "b", "c", "d", "e", "f"].map(name => textField(name)).join("")), "a Button's window has 5 fields at most, not 6. Ask for less, or use a Form on the page. For example, use <Form action={bot.method(\"save\")}> for the fields."],
-    [button(`<Text>a</Text>`.repeat(9)), "a Button's window holds 8 parts at most, not 9. Put the rest on the page or in a Window. For example, move <Text>Details</Text> to a Section on the page."],
-    [button(textField("id"), `confirm="Sure?" args={{ id: config.a }}`),
+    [button(["a", "b", "c", "d", "e", "f", "g", "h", "i"].map(name => textField(name)).join("")), "a Button's window has 8 fields at most, not 9. Ask for less, or use a Form on the page. For example, use <Form action={bot.method(\"save\")}> for the fields."],
+    [button(`<Text>a</Text>`.repeat(13)), "a Button's window holds 12 parts at most, not 13. Put the rest on the page or in a Window. For example, move <Text>Details</Text> to a Section on the page."],
+    [button(textField("id"), `confirm="Save these changes?" args={{ id: config.a }}`),
       `the field "id" has the name of one of the Button's args, and args win. The field would never be sent. Give the field another name. For example, write name="reason" on the Field.`],
     [button(textField("a") + textField("a")), "two fields in one window are named \"a\". Give each its own name. For example, use name=\"reason\" and name=\"note\"."],
     [button(`<Text title>One</Text><Text title>Two</Text>`), "a Button's window has one title. Make the second a plain <Text>."],
@@ -762,11 +760,11 @@ test("a Button's window: what it may hold, and what to write when it may not", (
     [page(`<List of={bot.data("rows")}>{(row) => <Text title>{row.name}</Text>}</List>`), TITLE_PLACE],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
-  // Five fields and eight parts are the most, and they compile.
+  // The old five-field, eight-part window still compiles.
   compiled(button(["a", "b", "c", "d", "e"].map(name => textField(name)).join("") + `<Text title>T</Text><Text>a</Text><Person name="Ada" />`));
   // A field may be named like another Button's arg, or like a field in another Button's window.
-  compiled(page(`<Button action={bot.method("m")} label="One" confirm="Sure?" args={{ id: config.a }}>${textField("why")}</Button>
-    <Button action={bot.method("m")} label="Two" confirm="Sure?" args={{ why: config.a }}>${textField("id")}${textField("note")}</Button>`));
+  compiled(page(`<Button action={bot.method("m")} label="One" confirm="Save these changes?" args={{ id: config.a }}>${textField("why")}</Button>
+    <Button action={bot.method("m")} label="Two" confirm="Save these changes?" args={{ why: config.a }}>${textField("id")}${textField("note")}</Button>`));
 });
 
 test("max on a text Field is the most characters: a whole number from 1 to 4,000", () => {
@@ -785,9 +783,9 @@ test("max on a text Field is the most characters: a whole number from 1 to 4,000
   assert.equal(compiled(form(`<Field name="n" label="N" type="number" min={0.5} max={9000.5} />`)).ok, true);
 });
 
-test("when on a Field: only in a Button's window, read from the row or config, never on a must", () => {
+test("when on a Field reads the row or config and never goes on a must", () => {
   const inList = (field: string) => page(`<List of={bot.data("rows")}>{(row) => (
-    <Button action={bot.method("m")} label="Go" confirm="Sure?">${field}</Button>)}</List>`);
+    <Button action={bot.method("m")} label="Go" confirm="Save these changes?">${field}</Button>)}</List>`);
   const tree = compiled(inList(`<Field name="strike" label="Give a strike" type="boolean" default={true} when={row.gives_strike} />
     <Field name="note" label="Note" type="text" when={config.keepNotes} required={false} />`)).tree;
   onlyKnownShapes(tree);
@@ -801,8 +799,6 @@ test("when on a Field: only in a Button's window, read from the row or config, n
     [inList(`<Field name="a" label="A" type="text" when={row.on} required />`), "a Field that can be hidden can't be required. Check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
     [inList(`<Field name="a" label="A" type="text" required={true} when={row.on} />`), "a Field that can be hidden can't be required. Check it in the method. Leave required out. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" when={row.needs_note} />."],
     [inList(`<Field name="a" label="A" type="text" when="yes" />`), "when needs a value from data, config or the row. Write when={bot.data(\"name\").field} or when={row.field}. To always show the part, leave when out."],
-    [page(`<Form action={bot.method("m")}><Field name="a" label="A" type="text" when={config.on} /></Form>`),
-      "when on a Field works only inside a Button's window. A Form shows every Field. Take when out, or put the Field in a Button. For example, write <Field name=\"note\" label=\"Note\" type=\"text\" /> in the Form."],
   ];
   for (const [source, expected] of cases) assert.equal(problem(source).message, expected, source);
 });
@@ -836,7 +832,7 @@ test("a Section with a tone is the info box: danger or warning, around Text, Dis
   onlyKnownShapes(raid);
   // It sits on the page, in a Tab and in a plain Section. A Button in it keeps its own window. It may hold nothing but its words.
   const placed = compiled(page(`<Tabs><Tab title="Now"><Section tone="warning" title="Slow mode is on" description={config.slow_line} /></Tab></Tabs>
-    <Section title="Safety"><Section tone={"danger"}><Button action={bot.method("m")} label="End" confirm="Sure?"><Text title>End it?</Text></Button></Section></Section>`)).tree;
+    <Section title="Safety"><Section tone={"danger"}><Button action={bot.method("m")} label="End" confirm="Save these changes?"><Text title>End it?</Text></Button></Section></Section>`)).tree;
   assert.equal(JSON.stringify(childrenOf(childrenOf(childrenOf(placed.root)[0]!)[0]!)[0]!.p),
     `{"tone":{"lit":"warning"},"title":{"lit":"Slow mode is on"},"description":{"config":"slow_line"}}`);
   assert.deepEqual(childrenOf(childrenOf(placed.root)[1]!)[0]!.p, { tone: { lit: "danger" } });
@@ -1618,9 +1614,9 @@ test("fetch literals, including list defaults and filter first choices, must fit
   });
 });
 
-// Kit 3 uses the same wire shapes. Discover every fixture so a new one cannot miss the compatibility check.
-test("all kit 2 and kit 3 fixtures keep their exact bytes and only known wire shapes", () => {
-  for (const kit of [2, 3]) {
+// Every kit uses the same wire shapes. Discover every fixture so a new one cannot miss the compatibility check.
+test("all kit 2, kit 3 and kit 4 fixtures keep their exact bytes and only known wire shapes", () => {
+  for (const kit of [2, 3, 4]) {
     for (const file of readdirSync(new URL(`./fixtures/pages/kit${kit}/`, import.meta.url)).filter(file => file.endsWith(".tsx.txt"))) {
       const name = file.slice(0, -8);
       const result = compiled(fixtureText(`kit${kit}/${file}`), {}, `ui/${name}.tsx`);
@@ -1693,7 +1689,7 @@ test("kit 3 refuses invalid combinations with a stable code and the part and pro
   const column = (props: string) => page(`<Table of={bot.data("rows")} columns={[{ key: "points", label: "Progress", ${props} }]} />`);
   const cases: Array<[string, string, string, string | undefined]> = [
     [fieldPage("bogus"), "field_type", "Field", "type"],
-    ...["text", "number", "boolean", "date", "datetime"].map(type => [fieldPage(type, "multiple"), "field_multiple", "Field", "multiple"] as [string, string, string, string]),
+    ...["number", "boolean", "date", "datetime"].map(type => [fieldPage(type, "multiple"), "field_multiple", "Field", "multiple"] as [string, string, string, string]),
     ...[0, -1, 26, 1.5].map(max => [fieldPage("role", `multiple max={${max}}`), "field_multiple_max", "Field", "max"] as [string, string, string, string]),
     [fieldPage("role", "multiple={true}"), "bare_prop", "Field", "multiple"],
     [fieldPage("channel", 'channelTypes={["threads"]}'), "channel_types", "Field", "channelTypes"],
@@ -1876,7 +1872,7 @@ test("independent problems are collected across siblings and refused subtrees ar
   const source = page(`<Section fold><Stat /></Section>
     <Stat label="Points" value={1 + 1} />
     <Section><Text color="red">Bad</Text><Progress /></Section>
-    <Form action={bot.method("save")}><Field name="a" label="A" type="user" /><Field name="b" label="B" type="time" /></Form>
+    <Form action={bot.method("save")}><Field name="a" label="A" type="user" /><Field name="b" label="B" type="emojis" /></Form>
     <Button action={bot.method("save")} label="Save"><Field /></Button>
     <Text>Still checked</Text><List of={bot.data("rows")} columns={4}>{(row) => <Unknown />}</List>`);
   const found = problems(source);
@@ -2046,8 +2042,8 @@ test("round 2 names suggest working parts at both the import and the use site", 
   const names: Record<string, string> = {
     Grid: 'columns={2}', Card: 'columns={3}', Alert: 'tone="warning"', Callout: 'tone="warning"', Notice: 'tone="warning"',
     Countdown: 'format="relative"', Timer: 'format="relative"', Timeline: '<Person time>', Avatar: '<Person',
-    Divider: '<Section', Separator: '<Section', Hr: '<Section', Switch: 'type="boolean"', Toggle: 'type="boolean"',
-    Checkbox: 'type="boolean"', Code: '<Text>', Heading: '<Section title=', Title: '<Section title=',
+    Divider: '<Section', Separator: '<Section', Hr: '<Section', Toggle: '<Switch',
+    Checkbox: '<Switch', Code: '<Text>', Heading: '<Section title=', Title: '<Section title=',
     H1: '<Section title=', H2: '<Section title=', H3: '<Section title=', H4: '<Section title=', H5: '<Section title=', H6: '<Section title=',
     Link: '<DiscordLink', A: '<DiscordLink',
   };
@@ -2074,7 +2070,7 @@ test("round 2 names suggest working parts at both the import and the use site", 
     assert.match(found.message, prop === "currency" ? /unit: "coins"/ : /table sizes itself/);
   }
   for (const [kind, instead] of [["area", "line"], ["pie", "donut"]]) assert.ok(problem(page(`<Chart of={bot.data("rows")} kind="${kind}" x="name" y="amount" />`)).message.includes(`kind="${instead}"`));
-  for (const [type, instead] of [["user", "member"], ["time", "datetime"]]) assert.ok(problem(fieldPage(type)).message.includes(`type="${instead}"`));
+  for (const [type, instead] of [["user", "member"], ["colour", "color"]]) assert.ok(problem(fieldPage(type)).message.includes(`type="${instead}"`));
 });
 
 test("List columns is a literal 2 or 3 and works with every row control and a Window", () => {
@@ -2128,14 +2124,14 @@ test("unless has the same placement and Field rules as when", () => {
     assert.equal(problem(page("", `title="Test" ${condition}`)).code, "when_part");
     assert.equal(problem(page(`<Tabs><Tab title="Tab" ${condition} /></Tabs>`)).code, "when_part");
     assert.equal(problem(page(`<Window id="row" title="Row" ${condition}>{(row) => <Text>{row.name}</Text>}</Window>`)).code, "when_part");
-    assert.equal(problem(fieldPage("text", condition)).code, "field_when_form");
+    assert.equal(compiled(fieldPage("text", condition)).ok, true);
     const result = compiled(fieldPage("text", condition, "Button"));
     assert.deepEqual(partsOf(result.tree.root).find(part => part.t === "Field")!.p!.unless, { config: "hidden" });
     assert.equal(problem(fieldPage("text", `${condition} required`, "Button")).code, "hidden_required");
   }
   for (const condition of ['when={!bot.data("stats").hidden}', 'unless={bot.data("stats").hidden}']) assert.equal(problem(fieldPage("text", condition, "Button")).code, "field_when_data");
   for (const condition of ['when={!true}', 'unless={false}', 'unless', 'unless="hidden"']) assert.equal(problem(page(`<Text ${condition}>Shown</Text>`)).code, "when_value");
-  const rowField = compiled(page('<List of={bot.data("rows")}>{(row) => <Button action={bot.method("save")} label="Save" confirm="Save?"><Field name="note" label="Note" type="text" when={!row.hidden} /></Button>}</List>')).tree;
+  const rowField = compiled(page('<List of={bot.data("rows")}>{(row) => <Button action={bot.method("save")} label="Save" confirm="Save these changes?"><Field name="note" label="Note" type="text" when={!row.hidden} /></Button>}</List>')).tree;
   assert.deepEqual(partsOf(rowField.root).find(part => part.t === "Field")!.p!.unless, { row: ["hidden"] });
 });
 
@@ -2179,10 +2175,8 @@ test("units are fixed words on Stat, Progress and numeric or progress columns", 
     assert.equal(problem(column(`unit: ${value}`)).code, "unit_words");
   }
   for (const part of ["Stat", "Progress"]) {
-    assert.equal(problem(page(`<${part} label="Points" value={10} unit />`)).code, "unit_words");
-    const dynamic = problem(page(`<${part} label="Points" value={10} unit={config.unit} />`));
-    assert.equal(dynamic.code, "prop_literal");
-    assert.match(dynamic.message, /unit="coins"/);
+    assert.equal(problem(page(`<${part} label="Points" value={10} unit />`)).code, "prop_value");
+    assert.equal(compiled(page(`<${part} label="Points" value={10} unit={config.unit} />`)).tree.kit, 4);
     for (const format of ["duration", "date", "datetime", "relative", "user"]) {
       const found = problem(page(`<${part} label="Points" value={10} format="${format}" unit="XP" />`));
       assert.deepEqual([found.code, found.part, found.prop], ["unit_format", part, "unit"]);

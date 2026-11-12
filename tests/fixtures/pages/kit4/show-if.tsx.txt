@@ -1,0 +1,6 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <Form action={bot.method("save")}><Field name="action" label="Action" type="select" choices={[{label:"Timeout",value:"timeout"},{label:"Ban",value:"ban"}]} />
+    <Field name="reason" label="Reason" type="text" showIf={{ key: "action", equals: ["timeout", "ban"] }} required /></Form>
+</Page>);

@@ -1,0 +1,5 @@
+import { Page, Section, Text, Stat, Table, List, Form, Field, FieldList, Switch, Button, Tabs, Tab, Window, Progress, Message, bot, config } from "@camel/ui";
+
+export default (<Page title="Kit 4" access="guildAdmin">
+  <List of={bot.data("items")} opens="item">{(row) => <Text>{row.name}</Text>}</List><Window id="item" title="Item">{(row) => <><Text title>{row.name}</Text><Text>{row.description}</Text></>}</Window>
+</Page>);

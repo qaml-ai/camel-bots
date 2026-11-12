@@ -13,7 +13,7 @@ export const PAGE_TREE_VERSION = 1 as const;
  * `kit` on a tree only when the page uses something from that kit; a renderer that meets a higher number than its
  * own asks for a reload of the tab.
  */
-export const PAGE_KIT = 3;
+export const PAGE_KIT = 4;
 
 /** Fixed lucide names. A page chooses a name, never a URL or its own icon markup. */
 export const PAGE_ICONS = [
@@ -53,7 +53,7 @@ export const PAGE_LIMITS = Object.freeze({
   /** Windows on one page. */
   windows: 8,
   /** Fields in one Button's confirm window. */
-  windowFields: 5,
+  windowFields: 8,
   /** A Table's or a List's filters, and the choices of one. */
   filters: 4,
   filterChoices: 25,
@@ -267,6 +267,15 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
     const props: Record<string, PageProp> = {};
     for (const [name, prop] of Object.entries(node.p)) {
       const value = pruneProp(prop, prune);
+      // Decorations and a list's optional second action can disappear without hiding its contents.
+      const list = node.t === "List" || node.t === "Table";
+      if (node.t === "Tab" && name === "count" && !value) continue;
+      if (list && (name === "reorder" || name === "reorderArgs")) {
+        const action = node.p.reorder;
+        const allowed = action && "lit" in action && typeof action.lit === "string" && prune.methods.has(action.lit);
+        const args = node.p.reorderArgs;
+        if (!allowed || (args && !pruneProp(args, prune))) continue;
+      }
       if (!value) return undefined;
       // A Button's or a Form's action: the method's name isn't sent to someone who may not call it.
       if (name === "action" && !("args" in value) && "lit" in value && typeof value.lit === "string" && !prune.methods.has(value.lit)) return undefined;
@@ -287,7 +296,32 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
       children.push(value);
     }
   }
+  if (node.t === "Form" || node.t === "Button" || node.t === "FieldList") {
+    const names = new Set(children.filter(isPageNode).filter(child => child.t === "Field").flatMap(child => {
+      const name = child.p?.name;
+      return name && "lit" in name && typeof name.lit === "string" ? [name.lit] : [];
+    }));
+    // A dependent Field cannot outlive the controller whose value decides whether it is offered.
+    for (let index = children.length - 1; index >= 0; index--) {
+      const child = children[index]!;
+      if (!isPageNode(child) || child.t !== "Field") continue;
+      const condition = child.p?.showIf;
+      if (condition && "lit" in condition && condition.lit && typeof condition.lit === "object" && !Array.isArray(condition.lit)
+        && typeof condition.lit.key === "string" && !names.has(condition.lit.key)) children.splice(index, 1);
+    }
+  }
   if (children.length || node.c?.length === 0) kept.c = children;
+  if (node.t === "FieldList" && children.length !== node.c?.length) {
+    const defaults = kept.p?.default;
+    if (defaults && "lit" in defaults && Array.isArray(defaults.lit)) {
+      const names = new Set(children.filter(isPageNode).flatMap(child => {
+        const name = child.p?.name;
+        return name && "lit" in name && typeof name.lit === "string" ? [name.lit] : [];
+      }));
+      kept.p!.default = { lit: defaults.lit.map(row => row && typeof row === "object" && !Array.isArray(row)
+        ? Object.fromEntries(Object.entries(row).filter(([name]) => names.has(name))) : row) };
+    }
+  }
   if (node.row) {
     const row = pruneNode(node.row, prune);
     if (row) kept.row = row;
@@ -300,6 +334,47 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
   return kept;
 }
 
+/** Live preview fetches carry copies of their Form's literals. Prune those copies with their source controls. */
+function livePreviewArgs(root: PageNode): Map<number, Record<string, PageValue>> {
+  const found = new Map<number, Record<string, PageValue>>();
+  const visit = (node: PageNode): void => {
+    if (node.t === "Form") {
+      const fields = (node.c ?? []).filter(isPageNode);
+      const args: Record<string, PageValue> = {};
+      const base = node.p?.args;
+      if (base && "args" in base) for (const [key, value] of Object.entries(base.args)) if ("lit" in value) args[key] = value;
+      for (const field of fields) {
+        if (field.t !== "Field" && field.t !== "FieldList") continue;
+        const name = field.p?.name;
+        const value = field.p?.default;
+        if (name && "lit" in name && typeof name.lit === "string" && value && "lit" in value) args[name.lit] = value;
+      }
+      for (const preview of fields) {
+        const of = preview.p?.of;
+        if (preview.t === "Message" && preview.p?.live && of && "data" in of) found.set(of.data, args);
+      }
+    }
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
+    if (node.row) visit(node.row);
+  };
+  visit(root);
+  return found;
+}
+
+function namedMethods(root: PageNode, props: readonly string[]): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: PageNode): void => {
+    for (const key of props) {
+      const prop = node.p?.[key];
+      if (prop && "lit" in prop && typeof prop.lit === "string") names.add(prop.lit);
+    }
+    for (const child of node.c ?? []) if (isPageNode(child)) visit(child);
+    if (node.row) visit(node.row);
+  };
+  visit(root);
+  return names;
+}
+
 /**
  * The tree as one viewer may see it (docs/design/pages.md §3, "Pruning"): nodes bound to data or a method above their
  * access are removed, with any Tab or Section left empty and Settings for anyone who isn't a manager. `null` means the
@@ -308,15 +383,35 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
 export function prunePage(tree: PageTree, viewer: PageViewer, access: PageItemAccess = {}): PageTree | null {
   if (!mayAccess(viewer, tree.access)) return null;
   const indexes = new Map<number, number>();
-  const data: PageDataFetch[] = [];
+  let data: PageDataFetch[] = [];
   tree.data.forEach((fetch, index) => {
     if (!mayAccess(viewer, access.data?.[fetch.name] ?? "owner")) return;
     indexes.set(index, data.length);
     data.push(fetch);
   });
-  const methods = tree.methods.filter(name => mayAccess(viewer, access.methods?.[name] ?? "owner"));
-  const root = pruneNode(tree.root, { viewer, data: indexes, methods: new Set(methods) });
+  let methods = tree.methods.filter(name => mayAccess(viewer, access.methods?.[name] ?? "owner"));
+  const permitted = new Set(methods);
+  let root = pruneNode(tree.root, { viewer, data: indexes, methods: permitted });
   if (!root || ((tree.root.c?.length ?? 0) > 0 && !root.c?.length)) return null;
+  const live = new Set([...livePreviewArgs(tree.root).keys()].flatMap(index => indexes.has(index) ? [indexes.get(index)!] : []));
+  if (live.size) {
+    const surviving = livePreviewArgs(root);
+    const remap = new Map<number, number>();
+    const kept: PageDataFetch[] = [];
+    data.forEach((fetch, index) => {
+      if (live.has(index) && !surviving.has(index)) return;
+      remap.set(index, kept.length);
+      kept.push(live.has(index) ? { ...fetch, args: surviving.get(index)! } : fetch);
+    });
+    data = kept;
+    root = pruneNode(root, { viewer, data: remap, methods: permitted });
+    if (!root) return null;
+  }
+  const reorders = namedMethods(tree.root, ["reorder"]);
+  if (reorders.size) {
+    const used = namedMethods(root, ["action", "reorder"]);
+    methods = methods.filter(name => !reorders.has(name) || used.has(name));
+  }
   // The title's own data index moved with the fetches that stayed: take it from the pruned root, not the old tree.
   const title = root.p?.title;
   return { ...tree, ...(title && !("args" in title) ? { title } : {}), data, methods, root };
