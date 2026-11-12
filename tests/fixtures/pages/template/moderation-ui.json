@@ -59,6 +59,9 @@
           "text": {
             "type": "string"
           },
+          "spoiler_text": {
+            "type": "string"
+          },
           "gone_line": {
             "type": "string"
           },
@@ -117,6 +120,9 @@
             "type": "string"
           },
           "delete_line": {
+            "type": "string"
+          },
+          "missing_line": {
             "type": "string"
           }
         },
@@ -240,6 +246,9 @@
                   "type": "string"
                 },
                 "text": {
+                  "type": "string"
+                },
+                "spoiler_text": {
                   "type": "string"
                 },
                 "gone_line": {
@@ -571,6 +580,9 @@
             "type": "string"
           },
           "now_line": {
+            "type": "string"
+          },
+          "missing_line": {
             "type": "string"
           }
         },

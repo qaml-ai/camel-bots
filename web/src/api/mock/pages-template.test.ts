@@ -5,7 +5,7 @@ import { jsonValueProblem, type JsonSchema } from "@shared/bot-ui";
 import type { PageViewer } from "@shared/pages";
 import type { Api } from "../contract";
 import { ApiError } from "../types";
-import { TEMPLATE_DATA, TEMPLATE_METHODS, templateBook, templateCall, templateData, type ModBook, type TemplateMode } from "./pages-template";
+import { TEMPLATE_DATA, TEMPLATE_METHODS, templateBook, templateCall, templateData, templateMode, type ModBook, type TemplateMode } from "./pages-template";
 import { TEMPLATE_MODERATION_TREE } from "./pages-template-trees";
 
 // The moderation template's page in the mock (`?mockPages=template`): the tree is the compiled page, and every answer
@@ -96,14 +96,16 @@ describe("the moderation template's page in the mock", () => {
     expect(call(book, "moderation_answer", { case: 1240, answer: "right" })).toEqual({ done: "Thanks. The bot will keep doing this." });
     expect(refusal(book, "moderation_answer", { case: 1240, answer: "right" })).toBe("Someone already handled this.");
     call(book, "moderation_answer", { case: 1235, answer: "fine" });
-    call(book, "moderation_answer", { case: 1233, answer: "remove", strike: true });
-    call(book, "moderation_answer", { case: 1227, answer: "remove", strike: false });
+    // Remove it says what the rule's response did, as respond.ts's done lines say it: the strike, its step, how they were told.
+    expect(call(book, "moderation_answer", { case: 1233, answer: "remove", strike: true }).done)
+      .toMatch(/^Deleted\. Gave strike (\d+)\. (At \1 strikes, timed out for [^.]+\. )?Told them in the channel and by DM\.$/);
+    expect(call(book, "moderation_answer", { case: 1227, answer: "remove", strike: false })).toEqual({ done: "Deleted." });
     expect(call(book, "moderation_answer", { case: 1232, answer: "delete" })).toEqual({ done: "Deleted." });
     call(book, "moderation_answer", { case: 1237, answer: "onit" });
     call(book, "moderation_answer", { case: 1231, answer: "joke" });
-    call(book, "moderation_undo", { case: 1238 });
-    expect(call(book, "moderation_undo", { case: 1239 })).toEqual({ done: "Undone. Their timeout is lifted." });
-    expect(refusal(book, "moderation_undo", { case: 1239 })).toBe("This is already undone.");
+    expect(call(book, "moderation_undo", { case: 1238 })).toEqual({ done: "Done." });
+    // mika's timeout is her case's own, and Discord won't lift it (her role is above the bot's): nothing changes.
+    expect(refusal(book, "moderation_undo", { case: 1239 })).toBe("Discord won't let the bot time out mika. Its role must be above theirs (Server Settings > Roles), and it needs Timeout Members.");
     // Remove it on an Unsure flag is the rule's own removal: the flag a right call, and a removal of its own, open.
     expect(book.cases.filter(c => c.user_id === memberNamed(book, "kato") && c.at === book.cases.find(one => one.case_id === 1233)!.at).map(c => [c.kind, c.status, c.strikes]))
       .toEqual([["unsure", "right", 0], ["remove", "open", 1]]);
@@ -112,6 +114,10 @@ describe("the moderation template's page in the mock", () => {
     expect(counted.unstrike_line).toMatch(/^Their next strike (becomes a .+ timeout|sets off nothing)\.$/);
     expect(call(book, "moderation_unstrike", { case: counted.case_id })).toEqual({ done: "Done." });
     expect(refusal(book, "moderation_unstrike", { case: counted.case_id })).toBe("That strike doesn't count any more.");
+    // kato's staff timeout is lifted.
+    book = fresh();
+    expect(call(book, "moderation_undo", { case: 1224 })).toEqual({ done: "Undone. Their timeout is lifted." });
+    expect(refusal(book, "moderation_undo", { case: 1224 })).toBe("This is already undone.");
     // A member still in the server whom the bot can act on.
     const plainMember = [...book.members.values()].slice(40).find(member => member.joined_at !== null && !member.aboveBot)!.user_id;
     for (const what of ["warn", "timeout", "kick", "ban", "note"]) {
@@ -136,7 +142,7 @@ describe("the moderation template's page in the mock", () => {
     expect(call(book, "moderation_raid", { raid: "1", what: "ban", accounts: 30 })).toEqual({ done: "Banning 30 accounts. 7 more joined since." });
     expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 7, ban_title: "Ban 7 accounts?", can_ban: true });
     expect(call(book, "moderation_raid", { raid: "1", what: "ban", accounts: 7 })).toEqual({ done: "Banning 7 accounts." });
-    expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 0, can_ban: false, done_line: expect.stringMatching(/ · Banned 37 of 37\.$/) });
+    expect(read(book, "moderation_overview").raid).toMatchObject({ accounts: 0, can_ban: false, done_line: expect.stringMatching(/ · Banned 37 of 37$/) });
     expect(refusal(book, "moderation_raid", { raid: "1", what: "ban", accounts: 1 })).toBe("They're already being banned.");
     // One Undo takes back a card's removals together.
     book = fresh();
@@ -165,7 +171,13 @@ describe("the moderation template's page in the mock", () => {
     const book = templateBook(NOW, BUSY);
     const rows = new Map([...open(book).rows, ...open(book, 2).rows].map((row: Answer) => [row.case_id, row]));
     expect(rows.get(1232)).toMatchObject({ note_line: "The message stays up for 10 minutes so staff can report it.", can_delete: true, can_undo: true, can_right: false,
-      delete_line: "It goes now, not in 10 minutes. tov stays timed out.", undo_line: "Their timeout is lifted, unless it was changed since. tov gets a DM that says sorry." });
+      delete_line: "It goes now, not in 10 minutes. tov stays timed out.", undo_line: "The message stays up. Their timeout is lifted, unless it was changed since. tov gets a DM that says sorry." });
+    // A safety rule's message is a spoiler (Protect minors, Check on people at risk); every other row's is its text.
+    for (const row of rows.values()) {
+      const spoilered = row.rule === "Protect minors" || row.rule === "Check on people at risk";
+      if (row.text || row.spoiler_text) expect([Boolean(row.spoiler_text), Boolean(row.text)]).toEqual([spoilered, !spoilered]);
+    }
+    expect(rows.get(1232)!.spoiler_text).toBe("send me a picture of you, you seem really mature for 13");
     // A flag's small lines in the card's words.
     expect(rows.get(1238)).toMatchObject({ can_right: true, can_undo: true, ai_line: "The AI was 97% sure" });
     expect(rows.get(1238)!.message_id).toBeUndefined();
@@ -173,7 +185,7 @@ describe("the moderation template's page in the mock", () => {
     const times = [...rows.values()].map(row => row.times_line).filter(Boolean);
     expect(times.length).toBeGreaterThan(0);
     for (const line of times) expect(line).toMatch(/^\d+ times in 30 days$/);
-    expect(rows.get(1237)).toMatchObject({ note_line: "The message is still up. They weren't told or punished. I'm on it tells other staff you're handling it. It was a joke closes it.",
+    expect(rows.get(1237)).toMatchObject({ note_line: "The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it.",
       can_onit: true, can_joke: true, message_id: expect.any(String) });
     expect(rows.get(1235)!.note_line).toBe("2 people sent this same message.");
     expect(rows.get(1227)!.note_line).toBe("2 people sent this same message.");
@@ -194,7 +206,9 @@ describe("the moderation template's page in the mock", () => {
     expect(read(book, "moderation_overview").help_line).toBe("Change the rules with /mochi mod rules and everything else with /mochi settings, in Discord.");
     const urgent = read(book, "moderation_case", { case: 1238 });
     expect(urgent.report_line).toMatch(/^If it's real, report their account to Discord: .* The message is gone, so give Discord their user ID \(\d+\) and what it said\. How to report: dis\.gd\/report\.$/);
-    expect(read(book, "moderation_case", { case: 1236 })).toMatchObject({ files_line: "It had 1 file.", why_line: "It breaks the rule Be respectful. The AI was 93% sure, after reading the 2 messages before it." });
+    // Why the bot acted is the card's Why field alone; the rule is its own fact.
+    expect(read(book, "moderation_case", { case: 1236 })).toMatchObject({ files_line: "It had 1 file.", rule: "Be respectful", why_line: "The AI was 93% sure, after reading the 2 messages before it.", text: expect.any(String) });
+    expect(read(book, "moderation_case", { case: 1228 })).toMatchObject({ rule: "No flooding", why_line: "They sent 7 messages in 8 seconds." });
   });
 
   it("has a raid on, whose Ban window counts its accounts and says who, and no raid field once it ends", () => {
@@ -204,7 +218,7 @@ describe("the moderation template's page in the mock", () => {
       raid_id: "1", accounts: 37, ban_title: "Ban 37 accounts?", can_ban: true,
       ban_line: `This bans ${raiders.slice(0, 5).join(", ")} and 32 more.`,
       started_line: "Started 4 minutes ago. 37 new accounts joined in a minute (usually 2).",
-      done_line: "12 messages deleted · 9 accounts timed out for 1 day · 4 new accounts held until it ends.",
+      done_line: "12 messages deleted · 9 accounts timed out for 1 day · 4 new accounts held until it ends",
     });
     // The raid's accounts are new here: no record of earlier visits.
     for (const id of book.raid!.raiders) expect(book.cases.some(c => c.user_id === id)).toBe(false);
@@ -215,7 +229,13 @@ describe("the moderation template's page in the mock", () => {
   it("answers its appeals, one of them in a ticket", () => {
     const book = templateBook(NOW, BUSY);
     const rows = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
-    expect(rows.map(row => [row.case_id, row.what, row.can_answer, row.can_accept])).toEqual([[1226, "Banned", true, true], [1225, "Removed", true, true], [1224, "Timed out", false, false]]);
+    expect(rows.map(row => [row.case_id, row.can_answer, row.can_accept])).toEqual([[1226, true, true], [1225, true, true], [1224, false, false]]);
+    // Each says what happened in History's words for the same case.
+    expect(rows.map(row => row.what)).toEqual(["Banned", expect.stringMatching(/^Removed( and timed out)?$/), "Timed out for 1 hour"]);
+    for (const row of rows) {
+      const [history] = read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q: String(row.case_id), page: 1, limit: 10 }).rows as Answer[];
+      expect(row.what).toBe(history!.what);
+    }
     expect(rows[0]).toMatchObject({ accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. dax is told by DM.", keep_line: "dax is told by DM." });
     expect(rows[2]).toMatchObject({ ticket_id: expect.any(String), ticket_name: "ticket-0412" });
     expect(rows[2]!.accept_line).toBeUndefined();
@@ -225,7 +245,10 @@ describe("the moderation template's page in the mock", () => {
   it("keeps the bot's role in mind: mika's record has no Kick or Ban, and Discord says no to her timeout", () => {
     const book = templateBook(NOW, BUSY), mika = memberNamed(book, "mika");
     // Time out hides like Kick and Ban: the bot can't act on her.
-    expect(read(book, "moderation_person", { member: mika })).toMatchObject({ can_warn: true, can_timeout: false, can_kick: false, can_ban: false, now_line: expect.stringMatching(/^Timed out for \d+ more (minutes|hours?|day)\.$/) });
+    expect(read(book, "moderation_person", { member: mika })).toMatchObject({ can_warn: true, can_timeout: false, can_kick: false, can_ban: false, now_line: expect.stringMatching(/^Timed out for \d+ more (minutes|hours?|day)\.$/),
+      // Warn never promises the step's timeout, and the window says why the other buttons are missing.
+      warn_line: expect.stringMatching(/^That will be strike \d+\. The strike is kept, but the bot's role isn't above mika, so it can't time them out\.$/),
+      missing_line: "The bot's role isn't above mika, so it can only warn them." });
     expect(refusal(book, "moderation_act", { member: mika, what: "timeout", length: "1h", reason: "Rude in #general." }))
       .toBe("Discord won't let the bot time out mika. Its role must be above theirs (Server Settings > Roles), and it needs Timeout Members.");
   });
@@ -236,7 +259,8 @@ describe("the moderation template's page in the mock", () => {
     expect(read(book, "moderation_overview").raid.can_ban).toBe(false);
     const [dax] = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
     expect([dax!.can_answer, dax!.can_accept]).toEqual([true, false]);
-    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: false });
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: false, missing_line: "You need Ban Members to lift a ban." });
+    expect(read(book, "moderation_person", { member: memberNamed(book, "noor") })).toMatchObject({ can_warn: true, can_kick: true, can_ban: false, missing_line: "You need Ban Members to ban." });
     expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("You need Ban Members in this server to do that.");
     expect(refusal(book, "moderation_raid", { raid: "1", what: "ban" })).toBe("You need Ban Members in this server to do that.");
   });
@@ -251,17 +275,22 @@ describe("the moderation template's page in the mock", () => {
     const history = (q: string) => read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q, page: 1, limit: 10 }).rows[0] as Answer;
     expect(history("1235")).toMatchObject({ gives_strike: true, what: "Unsure", headline: "Flagged by the bot" });
     expect(history("1236").gives_strike).toBeUndefined();
-    // A held Protect minors message, still up, is titled as its card says it.
-    expect(history("1232")).toMatchObject({ headline: "Left up for 10 minutes, then deleted by the bot", what: "Timed out" });
+    // A held Protect minors message, still up: what is happening now, and what the case did.
+    expect(history("1232")).toMatchObject({ headline: "Left up for staff to report", what: "Timed out for 1 day, message left up" });
+    expect(history("1237")).toMatchObject({ headline: "Flagged by the bot", what: "Flagged to check on them" });
+    expect(read(book, "moderation_case", { case: 1232 }).report_line).toMatch(/ The bot deletes it 10 minutes after it was posted, so you can report it until then\. /);
+    // A Check on them window says what its buttons do, as its row.
+    expect(read(book, "moderation_case", { case: 1237 }).report_line).toBe("The message is still up. They weren't told or punished. Press I'm on it to tell other staff you have it, or It was a joke to close it.");
     expect(history("1240")).toMatchObject({ headline: "Removed by the bot", what: "Removed and timed out" });
-    // dax's ban: Accept is its undo while the appeal waits. kato's, in a ticket, keeps Undo and says where to answer it.
-    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: true });
+    // dax's ban: Accept is its undo while the appeal waits, and it stands as appealed. kato's, in a ticket, keeps Undo and
+    // says where to answer it.
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: true, stands_line: "Appealed 20 minutes ago." });
     const kato = read(book, "moderation_case", { case: 1224 });
-    expect(kato).toMatchObject({ can_undo: true, can_answer: false, ticket_id: expect.any(String), ticket_name: "ticket-0412" });
+    expect(kato).toMatchObject({ can_undo: true, can_answer: false, ticket_id: expect.any(String), ticket_name: "ticket-0412", stands_line: "Appealed 10 minutes ago." });
     expect(kato.accept_line).toBeUndefined();
-    // Once its message is deleted, the held case is a removal like any other.
+    // Once its message is deleted, the held case is a removal like any other, and says the message is gone.
     call(book, "moderation_answer", { case: 1232, answer: "delete" });
-    expect(read(book, "moderation_case", { case: 1232 })).toMatchObject({ can_delete: false, can_undo: false });
+    expect(read(book, "moderation_case", { case: 1232 })).toMatchObject({ can_delete: false, can_undo: false, report_line: expect.stringMatching(/ The message is gone, so give Discord their user ID \(\d+\) and what it said\. /) });
     expect(history("1232")).toMatchObject({ headline: "Removed by the bot", what: "Removed and timed out" });
   });
 
@@ -313,19 +342,67 @@ describe("the moderation template's page in the mock", () => {
     expect(refusal(book, "moderation_allow_appeals", { member: tov })).toBe("You can't answer your own case.");
   });
 
-  it("keeps a timeout Discord wouldn't set off and one staff made longer", () => {
+  it("names a timeout Discord wouldn't set off, and lifts only the raid's own", () => {
     let book = templateBook(NOW, BUSY);
-    // mika's warn: the strike stands, and Discord won't time her out (her role is above the bot's).
+    // mika's warn: the strike stands, and Discord won't time her out (her role is above the bot's): said after "Done.".
     const mika = memberNamed(book, "mika"), before = book.members.get(mika)!.timedOutUntil;
-    expect(call(book, "moderation_act", { member: mika, what: "warn", reason: "Rude in #general." })).toEqual({ done: "Done." });
+    expect(call(book, "moderation_act", { member: mika, what: "warn", reason: "Rude in #general." })).toEqual({ done: "Done. They couldn't be timed out." });
     expect([book.cases.at(-1)!.kind, book.cases.at(-1)!.timed_out_until, book.members.get(mika)!.timedOutUntil]).toEqual(["warn", 0, before]);
-    // It's not a raid lifts the raid's own day-long timeouts only.
+    // A warn whose step the bot can take says "Done." alone.
     book = templateBook(NOW, BUSY);
-    const [first, second] = book.raid!.raiders.map(id => book.members.get(id)!);
-    first!.timedOutUntil = NOW + 20 * 60 * 60_000;
-    second!.timedOutUntil = NOW + 28 * 24 * 60 * 60_000;
-    call(book, "moderation_raid", { raid: "1", what: "not" });
-    expect([first!.timedOutUntil, second!.timedOutUntil]).toEqual([0, NOW + 28 * 24 * 60 * 60_000]);
+    expect(call(book, "moderation_act", { member: memberNamed(book, "noor"), what: "warn", reason: "Spam." })).toEqual({ done: "Done." });
+    // It's not a raid lifts only the timeouts that are still the raid's own: the first nine caught, for a day. One
+    // staff set since stays, shorter or longer.
+    book = templateBook(NOW, BUSY);
+    const raiders = book.raid!.raiders.map(id => book.members.get(id)!);
+    for (const raider of raiders.slice(0, 9)) expect(raider.timedOutUntil).toBeGreaterThan(NOW + 23 * 60 * 60_000);
+    raiders[1]!.timedOutUntil = NOW + 20 * 60 * 60_000;
+    raiders[2]!.timedOutUntil = NOW + 28 * 24 * 60 * 60_000;
+    expect(call(book, "moderation_raid", { raid: "1", what: "not" })).toEqual({ done: "You said it's not a raid. The raid's holds and timeouts are lifted." });
+    expect(raiders.slice(0, 4).map(raider => raider.timedOutUntil)).toEqual([0, NOW + 20 * 60 * 60_000, NOW + 28 * 24 * 60 * 60_000, 0]);
+  });
+
+  it("answers J's batch as the handlers do: own flags, a banned record, a ban a newer case changed, the 30 days, names' case", () => {
+    let book = templateBook(NOW, BUSY);
+    // The viewer as noor: no Remove it or It's fine on their own flag, and both refused in the module's words.
+    const noor = memberNamed(book, "noor");
+    book.viewer.id = noor;
+    expect(([...open(book).rows, ...open(book, 2).rows] as Answer[]).find(row => row.case_id === 1235)).toMatchObject({ can_remove: false, can_fine: false });
+    expect(read(book, "moderation_case", { case: 1235 })).toMatchObject({ can_remove: false, can_fine: false });
+    expect(refusal(book, "moderation_answer", { case: 1235, answer: "remove", strike: true })).toBe("You can't answer your own case.");
+    expect(refusal(book, "moderation_answer", { case: 1235, answer: "fine" })).toBe("You can't answer your own case.");
+    // dax is banned: nothing to ban or warn on their record, as Discord's Bans list.
+    book = templateBook(NOW, BUSY);
+    const dax = memberNamed(book, "dax");
+    expect(read(book, "moderation_person", { member: dax })).toMatchObject({ now_line: "Banned.", can_warn: false, can_ban: false, can_timeout: false, can_kick: false });
+    expect(read(book, "moderation_person", { member: dax }).missing_line).toBeUndefined();
+    // A newer unban (in Discord) changed dax's ban: its case no longer stands, and Accept leaves the ban as it is.
+    book.cases.push({ ...book.cases.find(c => c.case_id === 1226)!, case_id: 1241, kind: "discord-unban", by_id: "399999999999999998", by_name: "kai", appeal: null, card: null, status: "right", at: NOW - 60_000 });
+    expect(read(book, "moderation_case", { case: 1226 }).accept_line).toBe("Their ban changed since, so it stays as it is. To lift it, use /mochi mod unban in Discord or the newer case. dax is told by DM.");
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "accept" })).toEqual({ done: "Done. Their ban changed since, so it stays as it is." });
+    // A flag older than Needs a look's 30 days has no buttons in its window: History's alone.
+    book = templateBook(NOW, BUSY);
+    book.cases.find(c => c.case_id === 1235)!.at = NOW - 31 * 24 * 60 * 60_000;
+    expect(read(book, "moderation_case", { case: 1235 })).toMatchObject({ can_remove: false, can_fine: false });
+    // A name keeps its case at the start of "Where it stands"; the module's own words take a capital.
+    const kais = book.cases.find(c => !c.by_id && c.status === "right" && c.handled_by === "399999999999999998")!;
+    expect(read(book, "moderation_case", { case: kais.case_id }).stands_line).toBe("kai said it was the right call.");
+    expect(read(book, "moderation_case", { case: 1240 }).stands_line).toBe("Nobody has looked yet.");
+    call(book, "moderation_answer", { case: 1240, answer: "right" });
+    expect(read(book, "moderation_case", { case: 1240 }).stands_line).toBe("You said it was the right call.");
+    // People's next strike, when it sets off no step: "Only a strike".
+    const nexts = (read(book, "moderation_people", { who: "all", page: 1, limit: 100 }).rows as Answer[]).map(row => row.next);
+    expect(nexts).toContain("Only a strike");
+  });
+
+  it("gives quill a record of more than a page with mockMod=long, in the same shapes", () => {
+    const book = templateBook(NOW, { empty: false, noBan: false, long: true }), quill = memberNamed(book, "quill");
+    const first = read(book, "moderation_cases", { view: "member", member: quill, page: 1, limit: 10 });
+    expect(first.total).toBeGreaterThanOrEqual(11);
+    expect(first.rows).toHaveLength(10);
+    expect(read(book, "moderation_cases", { view: "member", member: quill, page: 2, limit: 10 }).rows).toHaveLength(first.total - 10);
+    expect(read(book, "moderation_person", { member: quill }).joined_at).toBeLessThan(Math.min(...book.cases.filter(c => c.user_id === quill).map(c => c.at)));
+    expect(templateMode("?mockMod=noban,long")).toEqual({ empty: false, noBan: true, long: true });
   });
 
   it("is a new server's: nothing to look at, and the foot line", () => {
@@ -361,7 +438,8 @@ describe("?mockPages=template", () => {
     expect(pages.find(page => page.id === "moderation")).toEqual({ id: "moderation", title: "Moderation", access: "guildAdmin", sourceHash: TEMPLATE_MODERATION_TREE.sourceHash });
     const view = await api.botPage("bot_mochi", "moderation", live);
     expect(view.tree.sourceHash).toBe(TEMPLATE_MODERATION_TREE.sourceHash);
-    // This build draws kit 2, so the page has no line asking an old tab to reload.
+    // The page is kit 3's (its spoilers), and this build draws it, so the page has no line asking an old tab to reload.
+    expect(view.tree.kit).toBe(3);
     expect(JSON.stringify(view.tree)).not.toContain("Reload this tab");
     const [overview, people] = await api.botPageData("bot_mochi", { ...live, version: 1, fetches: [{ name: "moderation_overview", args: {} }, { name: "moderation_people", args: { who: "strikes", page: 1, limit: 10 } }] });
     expect(overview).toMatchObject({ ok: true, value: { open: 13, help_line: expect.stringContaining("/mochi mod rules") } });

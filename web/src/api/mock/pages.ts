@@ -32,7 +32,7 @@ const ITEM_ACCESS = {
  * spec (1,240 cases, 300 people, a raid on, a ban that the bot refuses), `?mockPages=fixtures` every page of
  * tests/fixtures/pages/kit2 too, and the Follow-ups page (`FOLLOW_UPS`). `?mockPages=template` adds the moderation
  * template's own page instead (pages-template.ts: templates/lib/moderation/page.tsx, answered as its handlers answer;
- * `?mockMod=empty,noban` for a new server and a viewer without Ban Members). Kept for the tab, so moving around the
+ * `?mockMod=empty,noban,long` for a new server, a viewer without Ban Members and a record of two pages). Kept for the tab, so moving around the
  * app keeps them.
  */
 type KitPages = "kit2" | "fixtures" | "kit3" | "template";

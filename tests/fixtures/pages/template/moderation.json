@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "kit": 2,
+  "kit": 3,
   "id": "moderation",
   "title": {
     "lit": "Moderation"
@@ -128,7 +128,7 @@
     "moderation_allow_appeals"
   ],
   "configKeys": [],
-  "sourceHash": "dbd06bbfb67e5202",
+  "sourceHash": "17279ee7a97c2b0c",
   "root": {
     "t": "Page",
     "p": {
@@ -171,7 +171,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Removed by the bot today"
+                "lit": "Bot removals today"
               },
               "value": {
                 "data": 0,
@@ -413,7 +413,7 @@
                 },
                 "c": [
                   {
-                    "lit": "What the bot removed, and what it wasn't sure about. Say if it got each one right."
+                    "lit": "What the bot removed or wasn't sure about in the last 30 days. Say if it got each one right."
                   }
                 ]
               },
@@ -494,6 +494,29 @@
                         {
                           "row": [
                             "text"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Text",
+                      "p": {
+                        "quote": {
+                          "lit": true
+                        },
+                        "spoiler": {
+                          "lit": true
+                        },
+                        "when": {
+                          "row": [
+                            "spoiler_text"
+                          ]
+                        }
+                      },
+                      "c": [
+                        {
+                          "row": [
+                            "spoiler_text"
                           ]
                         }
                       ]
@@ -657,6 +680,66 @@
                       "t": "Button",
                       "p": {
                         "action": {
+                          "lit": "moderation_answer"
+                        },
+                        "args": {
+                          "args": {
+                            "case": {
+                              "row": [
+                                "case_id"
+                              ]
+                            },
+                            "answer": {
+                              "lit": "delete"
+                            }
+                          }
+                        },
+                        "label": {
+                          "lit": "Delete it"
+                        },
+                        "tone": {
+                          "lit": "danger"
+                        },
+                        "when": {
+                          "row": [
+                            "can_delete"
+                          ]
+                        },
+                        "confirm": {
+                          "lit": "The message is deleted."
+                        }
+                      },
+                      "c": [
+                        {
+                          "t": "Text",
+                          "p": {
+                            "title": {
+                              "lit": true
+                            }
+                          },
+                          "c": [
+                            {
+                              "lit": "Delete this message?"
+                            }
+                          ]
+                        },
+                        {
+                          "t": "Text",
+                          "p": {},
+                          "c": [
+                            {
+                              "row": [
+                                "delete_line"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "t": "Button",
+                      "p": {
+                        "action": {
                           "lit": "moderation_undo"
                         },
                         "args": {
@@ -786,66 +869,6 @@
                               ]
                             }
                           }
-                        }
-                      ]
-                    },
-                    {
-                      "t": "Button",
-                      "p": {
-                        "action": {
-                          "lit": "moderation_answer"
-                        },
-                        "args": {
-                          "args": {
-                            "case": {
-                              "row": [
-                                "case_id"
-                              ]
-                            },
-                            "answer": {
-                              "lit": "delete"
-                            }
-                          }
-                        },
-                        "label": {
-                          "lit": "Delete it"
-                        },
-                        "tone": {
-                          "lit": "danger"
-                        },
-                        "when": {
-                          "row": [
-                            "can_delete"
-                          ]
-                        },
-                        "confirm": {
-                          "lit": "The message is deleted."
-                        }
-                      },
-                      "c": [
-                        {
-                          "t": "Text",
-                          "p": {
-                            "title": {
-                              "lit": true
-                            }
-                          },
-                          "c": [
-                            {
-                              "lit": "Delete this message?"
-                            }
-                          ]
-                        },
-                        {
-                          "t": "Text",
-                          "p": {},
-                          "c": [
-                            {
-                              "row": [
-                                "delete_line"
-                              ]
-                            }
-                          ]
                         }
                       ]
                     },
@@ -1069,7 +1092,7 @@
                         },
                         "time": {
                           "row": [
-                            "appeal_at"
+                            "at"
                           ]
                         }
                       }
@@ -1892,9 +1915,6 @@
                       {
                         "t": "Text",
                         "p": {
-                          "tone": {
-                            "lit": "muted"
-                          },
                           "when": {
                             "row": [
                               "reason"
@@ -2022,6 +2042,28 @@
                       }
                     ]
                   }
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 5,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 5,
+                  "path": [
+                    "missing_line"
+                  ]
                 }
               ]
             },
@@ -2675,6 +2717,31 @@
                 {
                   "t": "Text",
                   "p": {
+                    "quote": {
+                      "lit": true
+                    },
+                    "spoiler": {
+                      "lit": true
+                    },
+                    "when": {
+                      "data": 7,
+                      "path": [
+                        "spoiler_text"
+                      ]
+                    }
+                  },
+                  "c": [
+                    {
+                      "data": 7,
+                      "path": [
+                        "spoiler_text"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "t": "Text",
+                  "p": {
                     "tone": {
                       "lit": "muted"
                     },
@@ -3047,6 +3114,28 @@
                         "answer_line"
                       ]
                     }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Text",
+              "p": {
+                "tone": {
+                  "lit": "muted"
+                },
+                "when": {
+                  "data": 7,
+                  "path": [
+                    "missing_line"
+                  ]
+                }
+              },
+              "c": [
+                {
+                  "data": 7,
+                  "path": [
+                    "missing_line"
                   ]
                 }
               ]
