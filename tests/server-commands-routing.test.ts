@@ -42,29 +42,68 @@ test("shared and own apps route saved commands only in their server, with epheme
   assert.deepEqual(await routeApp(directory, bot, own("foreign")), { ok: false, message: NOT_AVAILABLE });
   assert.deepEqual(await routeApp(directory, bot, own("fixed")), { ok: false, message: NOT_AVAILABLE });
   assert.deepEqual(await routeApp(directory, bot, { ...own("rules"), data: { name: "rules" } }), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await route(directory, { ...shared("rules"), guild_id: other }), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await route(directory, shared("deleted")), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, { ...own("rules"), data: { name: "rules", guild_id: other } }), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, { ...own("rules"), authorizing_integration_owners: { "1": base.member!.user!.id } }), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, { ...own("rules"), guild_id: undefined, user: base.member!.user }), { ok: false, message: NOT_AVAILABLE });
+});
+
+test("a cached command cannot open an old form with a new revision, or reopen after deletion", async () => {
+  for (const ownApp of [false, true]) {
+    const { directory, get, set } = await fixture();
+    const stale = structuredClone(get());
+    directory.serverCommands!.read = async () => stale;
+    set({ ...get(), revision: 43, commands: [{ name: "apply", description: "Apply", form: "custom" }], forms: { ...get().forms, custom: { ...form, title: "New questions" } } });
+    const routeCommand = () => ownApp ? routeApp(directory, bot, own("apply")) : route(directory, shared("apply"));
+    const opened = await routeCommand();
+    assert.ok(opened.ok && "modal" in opened);
+    if (!opened.ok || !("modal" in opened)) assert.fail();
+    assert.equal(opened.modal.data.title, "New questions");
+    assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.revision, 43);
+    const result = ownApp ? await routeApp(directory, bot, submit(opened)) : await route(directory, submit(opened));
+    assert.ok(result.ok && "event" in result && result.event.kind === "interaction");
+    if (!result.ok || !("event" in result) || result.event.kind !== "interaction") assert.fail();
+    assert.equal(result.event.modal, "custom");
+    assert.equal(result.event.interaction.ephemeral, false, "submit uses the command from the opened revision, not a cached older one");
+    set(null);
+    assert.deepEqual(await routeCommand(), { ok: false, message: NOT_AVAILABLE });
+  }
+});
+
+test("manifest wins routing clashes and trims page commands in both app scopes", async () => {
+  const { directory, get, set } = await fixture();
+  set({ ...get(), commands: [{ name: "fixed", description: "Cannot override rights" }, ...get().commands] });
+  await directory.setManifest(bot.id, { commands: [{ name: "fixed", description: "Staff only", requires: ["manageMessages"] }] });
+  assert.deepEqual(await route(directory, shared("fixed")), { ok: false, message: "You need Manage Messages to use this command." });
+  assert.deepEqual(await routeApp(directory, bot, own("fixed")), { ok: false, message: NOT_AVAILABLE });
+  await directory.setManifest(bot.id, { commands: Array.from({ length: 25 }, (_, i) => ({ name: `fixed${i}`, description: "Fixed" })) });
+  assert.deepEqual(await route(directory, shared("rules")), { ok: false, message: NOT_AVAILABLE });
+  assert.deepEqual(await routeApp(directory, bot, own("rules")), { ok: false, message: NOT_AVAILABLE });
 });
 
 test("stored forms override manifest forms, including command forms, and bind submits to the opened revision", async () => {
-  for (const kind of ["shared", "own", "manifest", "button", "select"] as const) {
+  for (const kind of ["shared", "own", "manifest", "own manifest", "button", "select"] as const) {
     const { directory, get, set } = await fixture();
-    const input = kind === "shared" ? shared("apply") : kind === "own" ? own("apply") : kind === "manifest" ? shared("fixed") : click();
+    const input = kind === "shared" ? shared("apply") : kind === "own" ? own("apply") : kind === "manifest" ? shared("fixed") : kind === "own manifest" ? { ...base, data: { name: "fixed" } } : click();
     if (kind === "select") input.data!.values = ["one", "two"];
-    const opened = kind === "own" ? await routeApp(directory, bot, input) : await route(directory, input);
+    const routeInput = (input: RawInteraction) => kind.startsWith("own") ? routeApp(directory, bot, input) : route(directory, input);
+    const opened = await routeInput(input);
     assert.ok(opened.ok && "modal" in opened);
     if (!opened.ok || !("modal" in opened)) assert.fail();
     assert.equal(opened.modal.data.title, form.title);
     assert.ok(opened.modal.data.custom_id.length <= 100);
     assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.revision, 42);
     const posted = submit(opened, input);
-    const result = kind === "own" ? await routeApp(directory, bot, posted) : await route(directory, posted);
+    const result = await routeInput(posted);
     assert.ok(result.ok && "event" in result);
     if (!result.ok || !("event" in result) || result.event.kind !== "interaction") assert.fail();
     assert.equal(result.event.modal, "ticket"); assert.deepEqual(result.event.fields, { question: "Answer" });
-    assert.equal(result.event.customId, kind === "manifest" ? "fixed" : kind === "shared" || kind === "own" ? "apply" : "open");
+    assert.equal(result.event.customId, kind.includes("manifest") ? "fixed" : kind === "shared" || kind === "own" ? "apply" : "open");
     if (kind === "select") assert.deepEqual(result.event.values, ["one", "two"]);
     if (!input.message) assert.equal(result.event.interaction.ephemeral, true);
     set({ ...get(), revision: 43, forms: { ticket: { ...form, title: "Replacement" } } });
-    assert.deepEqual(kind === "own" ? await routeApp(directory, bot, posted) : await route(directory, posted), { ok: false, message: FORM_CHANGED });
+    assert.deepEqual(await routeInput(posted), { ok: false, message: FORM_CHANGED });
     set(null);
     assert.deepEqual(await route(directory, posted), { ok: false, message: FORM_CHANGED });
   }
@@ -80,6 +119,23 @@ test("forms do not leak across servers and an overlong revision id is refused wi
   assert.deepEqual(tooLong, { ok: false, message: "This form's command or button id is too long. Shorten its name or customId." });
   const max = revisionFormCustomId(bot.id, "x".repeat(32), 2147483647, "y".repeat(32));
   assert.ok(max.length <= 100);
+  assert.deepEqual(await route(directory, { ...click(), data: { ...click().data, values: ["x".repeat(100)] } }),
+    { ok: false, message: "This form's button id and choices are too long. Shorten the button's customId or its values." });
+});
+
+test("page commands using a manifest form still carry their row revision, including after a rejoin", async () => {
+  const { directory, get, set } = await fixture();
+  set({ ...get(), forms: {} });
+  const opened = await route(directory, shared("apply"));
+  assert.ok(opened.ok && "modal" in opened);
+  if (!opened.ok || !("modal" in opened)) assert.fail();
+  assert.equal(opened.modal.data.title, manifestForm.title);
+  assert.equal(parseFormCustomId(opened.modal.data.custom_id, true)?.revision, 42);
+  const posted = submit(opened);
+  set({ ...get(), revision: 44 }); // Same names after leaving and joining: still a different revision.
+  assert.deepEqual(await route(directory, posted), { ok: false, message: FORM_CHANGED });
+  set({ ...get(), revision: 42 });
+  assert.deepEqual(await route(directory, { ...posted, guild_id: other }), { ok: false, message: FORM_CHANGED });
 });
 
 test("buttons accept the current server's stored names; previews merge the same commands and forms", async () => {

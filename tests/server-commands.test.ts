@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { BotEvent, BotModal, PageEvent } from "../src/types.ts";
+import type { BotEvent, BotModal, CommandEvent, OutgoingMessage, PageEvent } from "../src/types.ts";
 import type { Db } from "../src/db.ts";
 import { ServerCommandCache, ServerCommands, checkServerCommands, checkServerForms, serverCommandCaller, serverCommandRefusal, withServerCommandLock } from "../src/discord/server-commands.ts";
 import { DiscordBotHost, SendLimiter } from "../src/discord/host.ts";
@@ -56,6 +56,13 @@ test("server forms use modalComponents and enforce the count and UTF-8 JSON byte
   assert.ok(hits.some(hit => hit.limit === "server_commands" && hit.value === 16384));
 });
 
+test("both per-server count refusals report limitHit with the bot and limit", () => {
+  takeLimitHits();
+  assert.throws(() => checkServerCommands(Array.from({ length: 11 }, (_, i) => ({ ...command, name: `c${i}` })), {}, {}, BOT), HostError);
+  assert.throws(() => checkServerForms(Object.fromEntries(Array.from({ length: 11 }, (_, i) => [`f${i}`, form])), BOT), HostError);
+  assert.deepEqual(takeLimitHits(), [{ limit: "server_commands", bot: BOT, owner: null, value: 10, n: 2 }]);
+});
+
 test("both hosts check rights on every call and select only call.guild.id", async () => {
   const directory = new MemoryBotDirectory();
   await directory.createBot({ id: BOT, name: "mochi" });
@@ -84,12 +91,43 @@ test("both hosts check rights on every call and select only call.guild.id", asyn
   assert.ok(writes.every(args => args[0] === BOT && args[1] === GUILD && args[2] === USER));
   const data = page(); data.op = "data";
   const wrongGuild = page(); wrongGuild.call.guild.id = "other";
+  const noGuild = page(); noGuild.guild = null; noGuild.call.guild.id = "";
   const schedule: BotEvent = { kind: "schedule", bot: BOT, guild: GUILD, channel: null, user: null, at: 0, name: "tick", scheduledAt: 0, firedAt: 0 };
-  for (const event of [data, wrongGuild, schedule]) for (const method of ["setServerCommands", "setServerForms"] as const) {
+  const message: BotEvent = { kind: "message", bot: BOT, guild: GUILD, channel: "400000000000000001", at: 0, user: { id: USER, name: "Ana" }, message: { id: "500000000000000001", content: "save", mentionsBot: true } };
+  const before = writes.length;
+  for (const event of [data, wrongGuild, noGuild, schedule, message]) for (const method of ["setServerCommands", "setServerForms"] as const) {
     refuses(() => serverCommandCaller(event, method), serverCommandRefusal(method));
-    const host = new RecordingDiscordHost(event);
-    await assert.rejects(method === "setServerCommands" ? host.setServerCommands([]) : host.setServerForms({}), { name: "HostError", message: serverCommandRefusal(method) });
+    for (const host of [new RecordingDiscordHost(event), new DiscordBotHost({ event, directory, rest, applicationId: "300000000000000001", limiter: new SendLimiter(), serverCommands: store })]) {
+      await assert.rejects(method === "setServerCommands" ? host.setServerCommands([]) : host.setServerForms({}), { name: "HostError", message: serverCommandRefusal(method) });
+    }
   }
+  assert.equal(writes.length, before, "refused callers never reach storage");
+  const unavailable = new DiscordBotHost({ event: page(), directory, rest, applicationId: "300000000000000001", limiter: new SendLimiter() });
+  await assert.rejects(unavailable.setServerCommands([]), { name: "HostError", message: "Server commands aren't available on this node. Try again later." });
+  await assert.rejects(unavailable.setServerForms({}), { name: "HostError", message: "Server forms aren't available on this node. Try again later." });
+});
+
+test("live and preview message checks accept stored buttons and selects only with this server's forms", async () => {
+  const directory = new MemoryBotDirectory();
+  await directory.createBot({ id: BOT, name: "mochi" });
+  let sent = 0;
+  const rest = { within() { return this; }, patch: async () => { sent++; return { id: "500000000000000001" }; } } as unknown as DiscordRest;
+  const event: CommandEvent = { kind: "command", bot: BOT, guild: GUILD, channel: "400000000000000001", at: 0, user: { id: USER, name: "Ana" }, name: "panel", options: {}, interaction: { id: "600000000000000001", token: "test" } };
+  const components: OutgoingMessage[] = [
+    { components: [{ type: "row", components: [{ type: "button", label: "Open", customId: "open", modal: "ticket" }] }] },
+    { components: [{ type: "row", components: [{ type: "select", customId: "choose", modal: "ticket", options: [{ label: "One", value: "one" }] }] }] },
+  ];
+  for (const message of components) for (const here of [true, false]) {
+    const current = { ...event, guild: here ? GUILD : "100000000000000002" };
+    const names = here ? ["ticket"] : [];
+    const hosts = [new RecordingDiscordHost(current, { serverModalNames: names }),
+      new DiscordBotHost({ event: current, directory, rest, applicationId: "300000000000000001", limiter: new SendLimiter(), modals: [], serverModalNames: names })];
+    for (const host of hosts) {
+      if (here) await host.reply(current, message);
+      else await assert.rejects(host.reply(current, message), { name: "HostError", message: /the manifest has no modal "ticket"/ });
+    }
+  }
+  assert.equal(sent, 2, "refused buttons and selects send nothing");
 });
 
 test("preview records changes, validates form references and makes an unchanged set free", async () => {
@@ -119,6 +157,9 @@ test("cache scopes both keys, expires at ten seconds, and cannot refill after an
   await Promise.resolve(); cache.drop(BOT, GUILD); finish({ commands: [], forms: {} }); await pending;
   assert.equal((await cache.get(BOT, GUILD, read)).commands.length, 1);
   cache.drop(undefined, GUILD); await cache.get("other", GUILD, read); assert.equal(reads, 7);
+  cache.drop();
+  await assert.rejects(cache.get(BOT, GUILD, async () => { throw new Error("read failed"); }), /read failed/);
+  assert.equal((await cache.get(BOT, GUILD, read)).commands.length, 1, "a failed read does not poison the cache");
 });
 
 test("advisory lock pins one connection, releases after failures, and destroys an uncertain session", async () => {

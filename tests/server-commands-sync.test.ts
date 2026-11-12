@@ -18,7 +18,8 @@ test("manifest wins name and group clashes and trims the last page entries at 25
   assert.deepEqual(mergeServerCommands(top, page), { commands: [page[0]], error: "/ip didn't fit" });
   assert.equal(botCommand(profile, top, page)?.options.length, 25);
   const full = { commands: Array.from({ length: 100 }, (_, i) => ({ name: `c${i}`, group: `g${Math.floor(i / 25)}`, description: "Fixed" })) };
-  assert.deepEqual(mergeServerCommands(full, page).commands, []);
+  assert.deepEqual(mergeServerCommands(full, page), { commands: [], error: "/rules didn't fit; /ip didn't fit" });
+  assert.deepEqual(mergeServerCommands({ commands: full.commands.slice(0, 99) }, page), { commands: [page[0]], error: "/ip didn't fit" });
   assert.doesNotThrow(() => botCommand(profile, full, page));
   const sized: BotManifest = { commands: Array.from({ length: 72 }, (_, i) => ({ name: `c${i}`, group: `g${Math.floor(i / 25)}`, description: "x".repeat(100) })) };
   const remaining = 8000 - commandCharacters(sized.commands!);
@@ -36,6 +37,25 @@ test("manifest wins name and group clashes and trims the last page entries at 25
   assert.ok(commandCharacters(sized.commands!) <= 8000);
   assert.deepEqual(mergeServerCommands(sized, page), { commands: [page[0]], error: "/ip didn't fit" });
   assert.doesNotThrow(() => botCommand(profile, sized, page));
+});
+
+test("changing only form or ephemeral settings sends no guild command write and spends no creates", async () => {
+  let current: any[] = [];
+  let puts = 0, charges = 0;
+  const rest = { get: async () => current, put: async (_path: string, { body }: any) => { puts++; current = body; return body; } } as unknown as DiscordRest;
+  const charge = async () => { charges++; };
+  await syncAppGuildCommands(rest, app, guild, page, "settings-one", charge);
+  await syncAppGuildCommands(rest, app, guild, page.map(command => ({ ...command, ephemeral: true, form: "changed" })), "settings-two", charge);
+  assert.equal(puts, 1); assert.equal(charges, 1);
+});
+
+test("the new-name budget refuses before the HTTP write and leaves existing commands alone", async () => {
+  const { HostError } = await import("../src/discord/manage.ts");
+  const { SERVER_COMMAND_DAY_REFUSAL } = await import("../src/discord/server-commands.ts");
+  const rest = { get: async () => [{ type: 1, ...page[0], id: "stable" }], put: async () => assert.fail("a refused change must not reach Discord") } as unknown as DiscordRest;
+  await assert.rejects(syncAppGuildCommands(rest, app, guild, page, "refused", async names => {
+    assert.deepEqual(names, ["ip"]); throw new HostError(SERVER_COMMAND_DAY_REFUSAL);
+  }), { name: "HostError", message: SERVER_COMMAND_DAY_REFUSAL });
 });
 
 test("own guild sync reads first, keeps ids on unchanged sets, separates app/server scopes and never sends Activity", async () => {

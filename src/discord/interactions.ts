@@ -14,7 +14,7 @@
  */
 
 import type { KeyObject } from "node:crypto";
-import type { BotManifest, BotModal, CommandEvent, InteractionEvent, Snowflake } from "../types.ts";
+import type { BotManifest, BotModal, CommandEvent, InteractionEvent, ServerCommand, Snowflake } from "../types.ts";
 import { InteractionType, MessageFlags, ResponseType, isSnowflake, person, snowflakeTime, type RawInteraction } from "./api.ts";
 import { deniedCommand, findCommand, mergeServerCommands, serverCommand, modalCustomId, parseModalCustomId, readResolved, readSubcommand, readTopLevel } from "./commands.ts";
 import { commandModal, modalResponse, readModalSubmit } from "./modals.ts";
@@ -357,7 +357,8 @@ export async function route(directory: BotDirectory, interaction: RawInteraction
     const manifest = await directory.manifest(bot.id);
     const page = manifest && !sub.group ? (await pageCommands(directory, bot.id, guild, manifest)).find(command => command.name === sub.name) : undefined;
     const command = manifest?.commands?.find((c) => c.name === sub.name && c.group === sub.group) ?? page;
-    if (!command && !sub.group && (await directory.serverCommands?.read(bot.id, guild))?.commands.some(command => command.name === sub.name)) return { ok: false, message: NOT_AVAILABLE };
+    // A removed page command, or one saved only in another server, must not fall through to the bot's handler.
+    if (manifest && !command) return { ok: false, message: NOT_AVAILABLE };
     // A subcommand's `requires` is only ours to check: Discord hides the shared app's commands as a whole.
     const denied = command && deniedCommand(command, interaction.member);
     if (denied) return { ok: false, message: denied };
@@ -412,6 +413,12 @@ async function pageCommands(directory: BotDirectory, bot: string, guild: string,
 async function openCommand(directory: BotDirectory, bot: string, guild: string | null, manifest: BotManifest,
   command: NonNullable<BotManifest["commands"]>[number], page: boolean): Promise<Routed> {
   const row = guild ? await directory.serverCommands?.get(bot, guild) : null;
+  if (page) {
+    // The routing cache can predate this row. Bind the command, form and revision to the same fresh read.
+    const fresh = mergeServerCommands(manifest, row?.commands ?? []).commands.find(entry => entry.name === command.name);
+    if (!fresh?.form || !row) return { ok: false, message: NOT_AVAILABLE };
+    command = serverCommand(fresh);
+  }
   if (typeof command.modal === "string" && row && (Object.hasOwn(row.forms, command.modal) || page)) {
     const id = command.group ? `${command.group} ${command.name}` : command.name;
     return openStored(bot, command.modal, row.revision, id, commandModal(manifest, command.modal, row.forms));
@@ -447,11 +454,13 @@ function opened(customId: string, modal: BotModal | undefined): Routed {
  * A command's form, submitted: private when the command is; refused to whoever may no longer use it. Its event's
  * customId is the command's name, and `group` its group's.
  */
-async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string, group?: string): Promise<Routed> {
+async function commandSubmit(directory: BotDirectory, bot: string, base: Base, interaction: RawInteraction, name: string, group?: string, page?: ServerCommand[]): Promise<Routed> {
   // A form opened before its id had the group names the command by name alone.
   const manifest = await directory.manifest(bot);
   const command = findCommand(manifest?.commands, name, group, true)
-    ?? (base.guild && manifest && !group ? (await pageCommands(directory, bot, base.guild, manifest)).find(command => command.name === name) : undefined);
+    ?? (base.guild && manifest && !group ? (page ? mergeServerCommands(manifest, page).commands.map(serverCommand)
+      : await pageCommands(directory, bot, base.guild, manifest)).find(command => command.name === name) : undefined);
+  if (page && !command) return { ok: false, message: NOT_AVAILABLE };
   const denied = command && deniedCommand(command, interaction.member);
   if (denied) return { ok: false, message: denied };
   const values = readModalSubmit(bot, interaction.data?.components ?? [], interaction.data?.resolved, interaction.guild_id);
@@ -484,7 +493,7 @@ async function component(directory: BotDirectory, bot: string, base: Base, inter
     if (row?.revision !== form.revision) return { ok: false, message: FORM_CHANGED };
     if (!interaction.message) {
       const [first, second] = form.id.split(" ");
-      const routed = await commandSubmit(directory, bot, base, interaction, second ?? first!, second ? first : undefined);
+      const routed = await commandSubmit(directory, bot, base, interaction, second ?? first!, second ? first : undefined, row.commands);
       if (routed.ok && "event" in routed && routed.event.kind === "interaction") routed.event.modal = form.modal;
       return routed;
     }

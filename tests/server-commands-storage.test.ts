@@ -8,8 +8,13 @@ import { ServerCommands, chargeServerCommandNames, withServerCommandLock } from 
 import { PreviewServerCommands } from "../src/app/preview-server-commands.ts";
 import { PreviewServer } from "../src/app/preview-server.ts";
 import { changesVia } from "../src/api/bot-changes.ts";
+import type { BotsDeps } from "../src/api/bots.ts";
 import { takeLimitHits } from "../src/ops/limit-hits.ts";
 import type { BotModal } from "../src/types.ts";
+import type { DiscordRest, RequestOptions } from "../src/discord/rest.ts";
+import type { DiscordApps } from "../src/discord/apps.ts";
+import { CommandRegistrar } from "../src/discord/commands.ts";
+import { releaseBot } from "../src/discord/admin.ts";
 
 const BOT = "b0000000000000001", OTHER = "b0000000000000002";
 const GUILD = "100000000000000001", G2 = "100000000000000002", USER = "200000000000000001", APP = "300000000000000001";
@@ -51,6 +56,10 @@ test("replacements retain the other set, increment revisions, queue once and log
   assert.equal(second.updated_by, USER);
   assert.equal(second.synced_at, null);
   assert.equal(second.sync_error, null);
+  await store.synced(BOT, GUILD, first.revision, "old omission");
+  await store.failed(BOT, GUILD, first.revision, "old failure");
+  assert.equal((await store.get(BOT, GUILD))!.synced_at, null);
+  assert.equal((await store.get(BOT, GUILD))!.sync_error, null);
   const same = await store.replace(BOT, GUILD, USER, "forms", { ticket: { fields: form.fields, title: form.title } });
   assert.equal(same.revision, second.revision);
   assert.deepEqual(queued.map(job => job.revision), [first.revision, second.revision]);
@@ -89,6 +98,7 @@ test("concurrent saves preserve both sets, share twenty changes, and an unchange
   assert.equal((await db.query("select count(*)::int as n from bot_server_command_changes where bot_id = $1 and guild_id = $2", [BOT, GUILD])).rows[0].n, 20);
   assert.ok(takeLimitHits().some(hit => hit.limit === "server_commands" && hit.bot === BOT));
   await store.replace(BOT, G2, USER, "commands", [command]);
+  await store.replace(OTHER, GUILD, USER, "commands", [command]);
   await db.query("update bot_server_command_changes set at = now() - interval '61 minutes' where bot_id = $1 and guild_id = $2", [BOT, GUILD]);
   await store.replace(BOT, GUILD, USER, "forms", {});
 });
@@ -112,7 +122,9 @@ test("new-name attempts are charged across retries and nodes, scoped to app/serv
   const results = await Promise.allSettled([db, secondNode, db].map(sql => chargeServerCommandNames(sql, BOT, APP, GUILD, ["retry"])));
   assert.equal(results.filter(result => result.status === "fulfilled").length, 2);
   const failure = results.find(result => result.status === "rejected") as PromiseRejectedResult;
+  assert.equal(failure.reason.name, "HostError");
   assert.equal(failure.reason.message, "This app can try at most 50 new command names in this server per day. Keep the current names or try again tomorrow (UTC).");
+  assert.ok(takeLimitHits().some(hit => hit.limit === "server_commands" && hit.bot === BOT && hit.value === 50));
   await chargeServerCommandNames(db, BOT, APP, GUILD, []);
   await store.replace(BOT, GUILD, USER, "commands", [command]);
   await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Changed words" }]);
@@ -122,6 +134,165 @@ test("new-name attempts are charged across retries and nodes, scoped to app/serv
   await db.query("update server_command_name_attempts set day = day - 1 where app_id = $1 and guild_id = $2", [APP, GUILD]);
   await chargeServerCommandNames(db, BOT, APP, GUILD, ["retry"]);
   assert.equal((await db.query("select names from server_command_name_attempts where app_id = $1 and guild_id = $2", [APP, GUILD])).rows[0].names, 1);
+});
+
+/** Discord's command store, without networking: payloads and stable ids can be checked through real admin paths. */
+function discordCommands() {
+  const scopes = new Map<string, any[]>();
+  const writes: Array<{ method: string; path: string; body?: any }> = [];
+  let id = 0;
+  const rest = {
+    get: async (path: string) => structuredClone(scopes.get(path) ?? []),
+    put: async (path: string, { body }: any) => {
+      writes.push({ method: "PUT", path, body });
+      const before = scopes.get(path) ?? [];
+      const kept = body.map((command: any) => ({ ...command, id: before.find(old => old.name === command.name)?.id ?? String(++id) }));
+      scopes.set(path, kept); return structuredClone(kept);
+    },
+    post: async (path: string, { body }: any) => {
+      writes.push({ method: "POST", path, body });
+      const command = { ...body, id: String(++id) };
+      scopes.set(path, [...scopes.get(path) ?? [], command]); return structuredClone(command);
+    },
+    patch: async (path: string, { body }: any) => {
+      writes.push({ method: "PATCH", path, body });
+      const scope = path.slice(0, path.lastIndexOf("/")), id = path.slice(path.lastIndexOf("/") + 1);
+      const command = { ...body, id };
+      scopes.set(scope, (scopes.get(scope) ?? []).map(old => old.id === id ? command : old)); return structuredClone(command);
+    },
+    delete: async (path: string) => {
+      writes.push({ method: "DELETE", path });
+      const scope = path.slice(0, path.lastIndexOf("/")), id = path.slice(path.lastIndexOf("/") + 1);
+      scopes.set(scope, (scopes.get(scope) ?? []).filter(old => old.id !== id));
+    },
+  } as unknown as DiscordRest;
+  const apps = { client: async () => ({ rest, generation: 1 }), syncInstallLink: async () => {}, setEntryPoint: async () => {}, setRegistrationProblem: async () => {} } as unknown as DiscordApps;
+  return { rest, apps, writes, scopes };
+}
+
+test("releases and rollbacks fit the manifest first in every server, record omissions, and retain page sets", async () => {
+  const { db, directory, store, own } = await fixture();
+  const { rest, apps, scopes } = discordCommands();
+  const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest }) };
+  const pages = Array.from({ length: 10 }, (_, i) => ({ name: `p${i}`, description: "Page" }));
+  const page = await store.replace(BOT, GUILD, USER, "commands", pages);
+  const full = { commands: Array.from({ length: 25 }, (_, i) => ({ name: `m${i}`, description: "Manifest" })) };
+  const rollback = { commands: [{ name: "p0", description: "Now owned by the manifest" }] };
+  for (const ownApp of [false, true]) {
+    if (ownApp) await own();
+    await releaseBot(admin, BOT, full);
+    const row = (await store.get(BOT, GUILD))!;
+    assert.equal(row.revision, page.revision);
+    assert.deepEqual(row.commands, pages);
+    assert.equal(row.sync_error, pages.map(command => `/${command.name} didn't fit`).join("; "));
+    assert.ok(row.synced_at);
+    if (ownApp) {
+      assert.deepEqual(scopes.get(`/applications/${APP}/commands`)?.map(command => command.name), full.commands.map(command => command.name));
+      assert.deepEqual(scopes.get(`/applications/${APP}/guilds/${GUILD}/commands`) ?? [], []);
+    } else for (const guild of [GUILD, G2]) {
+      assert.deepEqual(scopes.get(`/applications/shared/guilds/${guild}/commands`)?.find(command => command.name === "mochi").options.map((command: any) => command.name), full.commands.map(command => command.name));
+    }
+    await releaseBot(admin, BOT, rollback);
+    assert.equal((await store.get(BOT, GUILD))!.sync_error, "/p0 didn't fit");
+    if (ownApp) assert.deepEqual(scopes.get(`/applications/${APP}/guilds/${GUILD}/commands`)?.map(command => command.name), pages.slice(1).map(command => command.name));
+    else assert.equal(scopes.get(`/applications/shared/guilds/${GUILD}/commands`)![0].options[0].description, "Now owned by the manifest");
+  }
+  assert.equal((await db.query("select 1 from bot_server_command_changes")).rowCount, 1, "releases do not spend page-save limits");
+});
+
+test("deleting a bot clears its guild commands and rejoining cannot restore rows or bypass the hourly budget", async () => {
+  const { db, directory, own } = await fixture();
+  await own();
+  const store = new ServerCommands(db);
+  await directory.setManifest(BOT, {});
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  const { rest, apps, scopes } = discordCommands();
+  const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest }) };
+  await releaseBot(admin, BOT, {});
+  const { unbindBot, bindBot, removeBot } = await import("../src/discord/admin.ts");
+  await db.query("insert into bot_server_command_changes (bot_id, guild_id) select $1, $2 from generate_series(1, 19)", [BOT, GUILD]);
+  await unbindBot(admin, BOT, GUILD);
+  await bindBot(admin, BOT, GUILD, []);
+  assert.equal(await store.get(BOT, GUILD), null);
+  await assert.rejects(store.replace(BOT, GUILD, USER, "commands", [command]), { name: "HostError", message: /^Commands changed 20 times this hour/ });
+  await db.query("delete from bot_server_command_changes where bot_id = $1", [BOT]);
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await releaseBot(admin, BOT, {});
+  await store.read(BOT, GUILD);
+  await removeBot(admin, BOT);
+  assert.deepEqual(scopes.get(`/applications/${APP}/guilds/${GUILD}/commands`), []);
+  assert.deepEqual(await store.read(BOT, GUILD), { commands: [], forms: {} });
+  assert.equal((await db.query("select 1 from bot_server_commands where bot_id = $1", [BOT])).rowCount, 0);
+});
+
+test("temporary guild outages retain sets; a real leave drops only that app's rows and queues its cleanup", async () => {
+  const { db, store, directory, own } = await fixture();
+  await own();
+  await store.replace(BOT, GUILD, USER, "forms", { ticket: form });
+  await store.replace(OTHER, GUILD, USER, "commands", [command]);
+  await directory.guildRemoved(GUILD, false);
+  assert.ok(await store.get(BOT, GUILD)); assert.ok(await store.get(OTHER, GUILD));
+  await directory.guildInstalled(GUILD, "Cafe");
+  await store.read(OTHER, GUILD);
+  await db.query("delete from server_command_syncs");
+  await directory.guildRemoved(GUILD, true);
+  assert.deepEqual(await store.read(OTHER, GUILD), { commands: [], forms: {} });
+  assert.deepEqual((await store.get(BOT, GUILD))!.forms, { ticket: form });
+  assert.deepEqual((await db.query("select app_id from server_command_syncs")).rows, [{ app_id: "" }]);
+  await appGuildRemoved(db, APP, GUILD);
+  assert.equal(await store.get(BOT, GUILD), null);
+  assert.deepEqual((await db.query("select app_id from server_command_syncs order by app_id")).rows, [{ app_id: "" }, { app_id: APP }]);
+});
+
+test("removing public servers clears their page rows and cache without touching another bot", async () => {
+  const { PublicLinks } = await import("../src/api/public-links.ts");
+  const { db, store } = await fixture();
+  for (const guild of [GUILD, G2]) {
+    await db.query("insert into bot_public_servers (bot, guild, added_by) values ($1, $2, $3)", [BOT, guild, USER]);
+    await store.replace(BOT, guild, USER, "forms", { ticket: form });
+    await store.read(BOT, guild);
+  }
+  await store.replace(OTHER, GUILD, USER, "forms", { ticket: form });
+  const synced: string[] = [];
+  const links = new PublicLinks({ db, publicUrl: "https://example.invalid", bots: {
+    syncServer: async (_bot: string, guild: string) => { synced.push(guild); },
+  } as unknown as import("../src/api/bots.ts").Bots });
+  await db.query("delete from server_command_syncs");
+  await links.remove(BOT, GUILD, USER);
+  assert.deepEqual(await store.read(BOT, GUILD), { commands: [], forms: {} });
+  assert.ok(await store.get(BOT, G2));
+  await links.turnOff(BOT, USER, true);
+  assert.deepEqual(await store.read(BOT, G2), { commands: [], forms: {} });
+  assert.deepEqual((await store.get(OTHER, GUILD))!.forms, { ticket: form });
+  assert.deepEqual(synced, [GUILD, G2]);
+  assert.deepEqual((await db.query("select guild_id from server_command_syncs order by guild_id")).rows, [{ guild_id: GUILD }, { guild_id: G2 }]);
+});
+
+test("renames retain page subcommands and token resync repairs every own-app server", async () => {
+  const { Bots } = await import("../src/api/bots.ts");
+  const { saveBotProfile } = await import("../src/discord/admin.ts");
+  const { db, directory, store, own } = await fixture();
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  await store.replace(BOT, G2, USER, "commands", [{ name: "ip", description: "Address" }]);
+  const { rest, apps, scopes, writes } = discordCommands();
+  const admin = { directory, apps, registrar: new CommandRegistrar({ directory, applicationId: "shared", rest }) };
+  await releaseBot(admin, BOT, {});
+  await saveBotProfile(admin, { id: BOT, name: "renamed" });
+  for (const [guild, name] of [[GUILD, "rules"], [G2, "ip"]]) {
+    const commands = scopes.get(`/applications/shared/guilds/${guild}/commands`)!;
+    assert.deepEqual(commands.map(command => command.name), ["renamed"]);
+    assert.deepEqual(commands[0].options.map((command: any) => command.name), [name]);
+  }
+  await own();
+  const bots = new Bots({ db, admin, rest } as BotsDeps);
+  await bots.resyncCommands(BOT);
+  for (const guild of [GUILD, G2]) scopes.set(`/applications/${APP}/guilds/${guild}/commands`, []);
+  writes.length = 0;
+  await bots.resyncCommands(BOT);
+  assert.deepEqual(writes.filter(write => write.path.includes("/guilds/")).map(write => [write.path, write.body.map((command: any) => command.name)]), [
+    [`/applications/${APP}/guilds/${GUILD}/commands`, ["rules"]],
+    [`/applications/${APP}/guilds/${G2}/commands`, ["ip"]],
+  ]);
 });
 
 test("unbind, leave, deletion and rejoin discard rows and local cache; new revisions never reuse open forms", async () => {
@@ -252,7 +423,7 @@ test("the durable queue coalesces a server, debounces two seconds, and leaves un
   assert.equal(same.revision, job.revision); assert.deepEqual(same.due_at, job.due_at);
 });
 
-test("a page save overtaking a worker keeps its new revision due, with no old completion or failure", { timeout: 15_000 }, async () => {
+for (const fails of [false, true]) test(`a page save overtaking a worker keeps its new revision due after old ${fails ? "failure" : "success"}`, { timeout: 15_000 }, async t => {
   const { ServerCommandWorker } = await import("../src/discord/server-command-sync.ts");
   const { db, pool } = await fixture();
   const store = new ServerCommands(db);
@@ -262,7 +433,8 @@ test("a page save overtaking a worker keeps its new revision due, with no old co
   let enter!: () => void, release!: () => void;
   const started = new Promise<void>(resolve => { enter = resolve; });
   const held = new Promise<void>(resolve => { release = resolve; });
-  const worker = new ServerCommandWorker(pool(), async () => { enter(); await held; throw new Error("old attempt failed"); });
+  t.after(() => release());
+  const worker = new ServerCommandWorker(pool(), async () => { enter(); await held; if (fails) throw new Error("old attempt failed"); });
   const running = worker.runDue();
   await started;
   await store.replace(BOT, GUILD, USER, "forms", { ticket: form });
@@ -341,6 +513,56 @@ test("a release and page writer on different nodes serialize Discord writes and 
   assert.equal(writes, 2);
   assert.deepEqual(current.options.map((c: any) => [c.name, c.description]), [["fixed", "After"], ["rules", "New page"]]);
   assert.ok((await store.get(BOT, GUILD))?.synced_at);
+});
+
+test("own-app page and release writers on two nodes use the same pinned guild lock", { timeout: 15_000 }, async t => {
+  const { syncOwnGuildCommands } = await import("../src/discord/server-command-sync.ts");
+  const { db, pool, directory, store, own } = await fixture();
+  await own(); await directory.unbind(BOT, G2); await directory.setManifest(BOT, {});
+  await store.replace(BOT, GUILD, USER, "commands", [command]);
+  const { rest, apps, scopes } = discordCommands();
+  const path = `/applications/${APP}/guilds/${GUILD}/commands`;
+  const put = rest.put.bind(rest);
+  let enter!: () => void, release!: () => void, active = 0, writes = 0;
+  const started = new Promise<void>(resolve => { enter = resolve; });
+  const held = new Promise<void>(resolve => { release = resolve; });
+  t.after(() => release());
+  t.mock.method(rest, "put", async <T = unknown>(at: string, options?: RequestOptions): Promise<T> => {
+    if (at !== path) return put<T>(at, options);
+    assert.equal(++active, 1, "only one Discord guild writer can enter");
+    try {
+      if (++writes === 1) { enter(); await held; }
+      return await put<T>(at, options);
+    } finally { active--; }
+  });
+  const first = syncOwnGuildCommands(rest, APP, GUILD, directory);
+  await started;
+  const newest = await store.replace(BOT, GUILD, USER, "commands", [{ ...command, description: "Newest" }]);
+  const other = new PgBotDirectory(pool());
+  const second = releaseBot({ directory: other, apps, registrar: new CommandRegistrar({ directory: other, applicationId: "shared", rest }) },
+    BOT, { commands: [{ name: "fixed", description: "Released" }] });
+  void second.catch(() => {});
+  try {
+    // Observe the actual waiter, so the assertion cannot pass merely because the second writer hadn't started.
+    const key = JSON.stringify(["server_commands", APP, GUILD]);
+    const deadline = Date.now() + 5000;
+    while (!(await db.query(`select 1 from pg_locks where locktype = 'advisory' and not granted and objsubid = 1
+      and classid = ((hashtextextended($1, 0) >> 32) & 4294967295)::oid
+      and objid = (hashtextextended($1, 0) & 4294967295)::oid`, [key])).rowCount) {
+      assert.ok(Date.now() < deadline, "the release must wait on the page writer's app/server lock");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(writes, 1);
+  } finally {
+    release();
+    await Promise.allSettled([first, second]);
+  }
+  await first; await second;
+  assert.equal(writes, 2);
+  assert.equal(scopes.get(path)![0].description, "Newest");
+  assert.deepEqual(scopes.get(`/applications/${APP}/commands`)?.map(command => command.name), ["fixed"]);
+  assert.equal((await store.get(BOT, GUILD))!.revision, newest.revision);
+  assert.ok((await store.get(BOT, GUILD))!.synced_at);
 });
 
 test("moves register and clear own guild commands, and unbind/rejoin never resurrects a saved set", async () => {
