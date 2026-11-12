@@ -263,6 +263,13 @@ returned. It now ends the turn while the preview waits, and takes under a second
 
 ## Flaky tests fixed
 
+- web/e2e/discord-chat-server-copy.spec.ts, "the ⋯ menu names the server copied, …" (found in a kit 4 browser run,
+  2026-11-11; 1 of 30 runs failed at `--repeat-each=30 --workers=6`, on origin/main as on the branch, each with
+  "Target page, context or browser has been closed" at Authorize): the pretend Discord tab closes itself in the
+  button's click handler, so the click sometimes can't return. The test now uses `authorize` (e2e/mock-discord.ts),
+  which waits for the tab to close instead. web/e2e/discord-bot-tabs.spec.ts, "Switch app to Camel's app: …",
+  clicked the same closing tab and does the same now.
+
 - web/e2e/secret-hosts.spec.ts, "an existing secret's requested policy is shown and only saved by its owner"
   (found on main, 2026-11-10: 8 of 20 runs failed at `--repeat-each=20 --workers=4`, always with `Cannot read
   properties of undefined (reading 'STRIPE_KEY')` at the first `stored()` check): the test pressed Save and went
