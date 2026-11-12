@@ -288,6 +288,7 @@ function pruneNode(node: PageNode, prune: Prune): PageNode | undefined {
   for (const child of node.c ?? []) {
     if (isPageNode(child)) {
       const pruned = pruneNode(child, prune);
+      if (node.t === "Form" && child.t === "FieldList" && !pruned) return undefined;
       if (pruned) children.push(pruned);
     } else {
       const value = pruneValue(child, prune);

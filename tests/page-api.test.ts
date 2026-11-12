@@ -617,7 +617,7 @@ test("image proxy exact hosts, sniffing, bounds and no credential forwarding", a
   }
 });
 
-test("image proxy: a Discord avatar's address may be kept for a day, any other image for five minutes", async () => {
+test("image proxy: Discord avatars and emoji images stay private for a day, other images for five minutes", async () => {
   const png = Buffer.from([137,80,78,71,13,10,26,10]);
   const fetcher = (async () => new Response(png, { headers: { "content-type": "image/png" } })) as typeof fetch;
   const kept = async (url: string) => (await pageImage(new Request(`https://example.test/api/pages/img?u=${encodeURIComponent(url)}`), "images.example.test", fetcher)).headers.get("cache-control");
@@ -630,6 +630,7 @@ test("image proxy: a Discord avatar's address may be kept for a day, any other i
     `https://cdn.discordapp.com/avatars/${M}/${hash}.jpg`,
     `https://cdn.discordapp.com/guilds/${G}/users/${M}/avatars/${hash}.png?size=64`,
     "https://cdn.discordapp.com/embed/avatars/3.png",
+    ...["png", "webp", "gif", "jpg", "avif"].map(ext => `https://cdn.discordapp.com/emojis/${M}.${ext}?size=64`),
   ]) assert.equal(await kept(url), "private, max-age=86400", url);
   // Another allowed host, another kind of picture, or a path that only looks like one: as before.
   for (const url of [
@@ -643,6 +644,10 @@ test("image proxy: a Discord avatar's address may be kept for a day, any other i
     `https://cdn.discordapp.com/avatars/${M}/..%2f${hash}.png`,
     `https://cdn.discordapp.com/avatars/${hash}.png`,
     "https://cdn.discordapp.com/embed/avatars/3.gif",
+    `https://media.discordapp.net/emojis/${M}.png`,
+    `https://images.example.test/emojis/${M}.png`,
+    `https://cdn.discordapp.com/emojis/${M}.png/more.png`,
+    `https://cdn.discordapp.com/x/emojis/${M}.png`,
   ]) assert.equal(await kept(url), "private, max-age=300", url);
 });
 

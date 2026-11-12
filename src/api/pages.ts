@@ -120,6 +120,7 @@ function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<Pag
   // method's own business, as before kit 3.
   const checked = (field: { type: string; multiple: boolean; checked?: boolean }) => field.checked || field.multiple || CHECKED_FIELD_TYPES.has(field.type);
   // A later Switch can make earlier plain Fields checked too. Decide that before comparing any declarations.
+  const hiddenNames = new Set(compiled.flatMap(({ result }) => result.methodFields.filter(field => field.hides).map(field => JSON.stringify([field.method, field.name]))));
   const checkedNames = new Set(compiled.flatMap(({ result }) => result.methodFields.filter(checked).map(field => JSON.stringify([field.method, field.name]))));
   const fields = new Map<string, (typeof compiled)[number]["result"]["methodFields"][number]>();
   for (const { result } of compiled) for (const field of result.methodFields) {
@@ -154,7 +155,12 @@ function checkAcross(compiled: ReadonlyArray<{ path: string; result: Extract<Pag
   // would be refused once that channel is gone. Name them apart.
   for (const { result } of compiled) for (const arg of result.methodArgs) {
     const field = fields.get(JSON.stringify([arg.method, arg.name]));
-    if (!field || !checkedNames.has(JSON.stringify([arg.method, arg.name]))) continue;
+    if (hiddenNames.has(JSON.stringify([arg.method, arg.name]))) {
+      refuse({ file: arg.source.path, line: arg.source.line, code: "show_if_arg", part: arg.part, prop: arg.part === "Table" || arg.part === "List" ? "reorderArgs" : "args",
+        message: `A Field that can hide cannot share "${arg.name}" with another arg of bot.method("${arg.method}"). Rename the arg or the Field. For example, write args={{ rowId: row.id }}.` });
+      continue;
+    }
+    if (!field || arg.overwritten || !checkedNames.has(JSON.stringify([arg.method, arg.name]))) continue;
     refuse({
       file: arg.source.path, line: arg.source.line, code: "field_arg_clash", part: arg.part, prop: "args",
       message: `bot.method("${arg.method}") gets "${arg.name}" from args here and from a ${field.type} Field in ${field.source.path}. The server checks that Field's value, so give the arg its own name. For example, write args={{ current_${arg.name}: row.${arg.name} }}.`,

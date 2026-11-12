@@ -1,11 +1,13 @@
+import { pagePaths, walkPagePaths, type PagePaths } from "./page-paths.ts";
 import { pageColor, pageCustomEmoji, pageEmoji, pageTime, showIfMatches } from "../shared/pages/field-values.ts";
-import { isPageNode, resolvePath, type PageNode, type PagePath, type PageProp, type PageTree } from "../shared/pages/tree.ts";
+import { isPageNode, type PageNode, type PagePath, type PageProp, type PageTree } from "../shared/pages/tree.ts";
 
 export interface PagePickerField {
   /** A top-level name, or a row cell's path, such as questions[].channel. */
   name: string;
   type: "channel" | "role" | "member" | "date" | "datetime" | "duration" | "select" | "text" | "number" | "boolean" | "color" | "emoji" | "time" | "list" | "reorder";
   multiple: boolean;
+  controller?: boolean;
   max: number;
   channelTypes?: string[];
   /** select only: undefined means some offering form resolves its choices at runtime. */
@@ -32,7 +34,13 @@ const fieldId = (name: string, list?: string, key?: string) => JSON.stringify(li
 const identity = (field: PagePickerField) => fieldId(field.name, field.list, field.key);
 
 /** Each field as declared, before merging. A FieldList's children never become top-level arguments. */
+type Declaration = { node: PageNode; name: string; list?: string; key?: string };
+const declarationCache = new WeakMap<readonly PageTree[], Map<string, Declaration[]>>();
 function methodFields(trees: readonly PageTree[], method: string, found: (node: PageNode, name: string, list?: string, key?: string) => void) {
+  const cached = declarationCache.get(trees)?.get(method);
+  if (cached) { for (const field of cached) found(field.node, field.name, field.list, field.key); return; }
+  const declarations: Declaration[] = [];
+  const collect = (node: PageNode, name: string, list?: string, key?: string) => declarations.push({ node, name, list, key });
   const visit = (node: PageNode, action?: string, list?: string) => {
     if (node.t === "Form" || node.t === "Button" || node.t === "Switch") {
       const value = literal(node.p?.action);
@@ -41,14 +49,17 @@ function methodFields(trees: readonly PageTree[], method: string, found: (node: 
     }
     const name = node.t === "Switch" ? literal(node.p?.name) ?? "on" : literal(node.p?.name);
     if (action === method && typeof name === "string" && ["Field", "FieldList", "Switch"].includes(node.t)) {
-      found(node, list ? `${list}[].${name}` : name, list, list ? name : undefined);
+      collect(node, list ? `${list}[].${name}` : name, list, list ? name : undefined);
       if (node.t === "FieldList") list = name;
     }
-    if ((node.t === "List" || node.t === "Table") && literal(node.p?.reorder) === method) found(node, "ids");
+    if ((node.t === "List" || node.t === "Table") && literal(node.p?.reorder) === method) collect(node, "ids");
     for (const child of node.c ?? []) if (isPageNode(child)) visit(child, action, list);
     if (node.row) visit(node.row, action, list);
   };
   for (const tree of trees) visit(tree.root);
+  const cache = declarationCache.get(trees) ?? new Map<string, Declaration[]>();
+  cache.set(method, declarations); declarationCache.set(trees, cache);
+  for (const field of declarations) found(field.node, field.name, field.list, field.key);
 }
 
 /** Checked fields merged across the method's forms. The compiler keeps their types alike, by path. */
@@ -56,7 +67,13 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
   const fields = new Map<string, PagePickerField>();
   const declarations: Array<{ node: PageNode; name: string; list?: string; key?: string }> = [];
   methodFields(trees, method, (node, name, list, key) => declarations.push({ node, name, list, key }));
-  const checkedIds = new Set(checked);
+  const checkedIds = new Set(checked), controllers = new Set<string>();
+  const merged = new Map<string, { children: Set<string>; choices?: Set<string | number>; channelTypes?: Set<string> }>();
+  for (const { node, list } of declarations) {
+    const condition = record(literal(node.p?.showIf));
+    if (typeof condition.key === "string") controllers.add(fieldId(condition.key, list, list ? condition.key : undefined));
+  }
+  for (const id of controllers) checkedIds.add(id);
   for (const { node, name, list, key } of declarations) {
     const type = literal(node.p?.type);
     if (list || node.t !== "Field" || ["channel", "role", "member", "date", "datetime", "duration", "color", "emoji", "time"].includes(String(type)) || literal(node.p?.multiple) === true) checkedIds.add(fieldId(name, list, key));
@@ -68,8 +85,8 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
     const multiple = literal(node.p?.multiple) === true;
     if (typeof type !== "string" || !checkedIds.has(id)) continue;
     const max = literal(node.p?.max), min = literal(node.p?.min), choices = literal(node.p?.choices);
-    const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple,
-      max: type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : 25, Math.floor(max))) : 25,
+    const field: PagePickerField = { name, type: type as PagePickerField["type"], multiple, ...(controllers.has(id) ? { controller: true } : {}),
+      max: type === "text" && !multiple ? typeof max === "number" ? max : 4000 : type === "reorder" ? 200 : typeof max === "number" && Number.isFinite(max) ? Math.max(1, Math.min(type === "text" && multiple ? 500 : 25, Math.floor(max))) : 25,
       ...(list ? { list, key } : {}),
       ...(type === "list" ? { min: typeof min === "number" ? min : 0, children: (node.c ?? []).flatMap(child => {
         const name = isPageNode(child) && child.t === "Field" ? literal(child.p?.name) : undefined;
@@ -80,12 +97,15 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
       ...(type === "select" && (!node.p?.choices || "lit" in node.p.choices) ? { choices: Array.isArray(choices) ? choices.flatMap(choice => choice && typeof choice === "object" && !Array.isArray(choice) && (typeof choice.value === "string" || typeof choice.value === "number") ? [choice.value] : []) : [] } : {}),
     };
     const before = fields.get(id);
+    const sets = merged.get(id) ?? { children: new Set<string>(), choices: field.choices ? new Set<string | number>() : undefined, channelTypes: field.channelTypes ? new Set<string>() : undefined };
+    for (const child of field.children ?? []) sets.children.add(child);
+    if (field.choices) for (const choice of field.choices) sets.choices?.add(choice); else sets.choices = undefined;
+    if (field.channelTypes) for (const kind of field.channelTypes) sets.channelTypes?.add(kind); else sets.channelTypes = undefined;
+    merged.set(id, sets);
     if (before) {
       if (before.conflict || before.type !== field.type || before.multiple !== field.multiple) field.conflict = true;
       field.max = Math.max(before.max, field.max);
-      if (type === "channel") field.channelTypes = before.channelTypes && field.channelTypes ? [...new Set([...before.channelTypes, ...field.channelTypes])] : undefined;
-      if (type === "select") field.choices = before.choices && field.choices ? [...new Set([...before.choices, ...field.choices])] : undefined;
-      if (type === "list") field.children = [...new Set([...(before.children ?? []), ...(field.children ?? [])])];
+      if (before.controller) field.controller = true;
       if (type === "duration" || type === "list") {
         if (before.min === undefined || field.min === undefined) delete field.min; else field.min = Math.min(before.min, field.min);
         if (before.maxMs === undefined || field.maxMs === undefined) delete field.maxMs; else field.maxMs = Math.max(before.maxMs, field.maxMs);
@@ -93,98 +113,191 @@ export function pagePickerFields(trees: readonly PageTree[], method: string, che
     }
     fields.set(id, field);
   }
+  for (const [id, field] of fields) {
+    const sets = merged.get(id)!;
+    if (field.type === "list") field.children = [...sets.children];
+    if (field.type === "select") field.choices = sets.choices ? [...sets.choices] : undefined;
+    if (field.type === "channel") field.channelTypes = sets.channelTypes ? [...sets.channelTypes] : undefined;
+  }
   return [...fields.values()];
 }
 
+const offeredCache = new WeakMap<readonly PageTree[], WeakMap<readonly PageTree[], Map<string, PagePickerField[]>>>();
 /** Version trees decide which fields are checked; pruned trees alone decide what each may hold. */
 export function offeredFields(all: readonly PageTree[], visible: readonly PageTree[], method: string): PagePickerField[] {
+  let viewers = offeredCache.get(all);
+  if (!viewers) { viewers = new WeakMap(); offeredCache.set(all, viewers); }
+  let cache = viewers.get(visible);
+  if (!cache) { cache = new Map(); viewers.set(visible, cache); }
+  const cached = cache.get(method);
+  if (cached) return cached;
   const fields = pagePickerFields(all, method);
   // A Switch can make a plain boolean Field on another page checked too. That Field still offers the argument.
   const offered = new Map(pagePickerFields(visible, method, new Set(fields.map(identity))).map(field => [identity(field), field]));
-  return fields.map(field => field.conflict ? field : offered.get(identity(field)) ?? { ...field, offered: false });
+  const result: PagePickerField[] = fields.map(field => field.conflict ? field : offered.get(identity(field)) ?? { ...field, offered: false });
+  cache.set(method, result);
+  return result;
 }
 
 /**
  * Drop a field only when there is an offering on the caller's pages and every offering hides it. No defaults, data,
  * config or browser visibility decide this. All decisions use the original args (or row), never earlier deletions.
  */
-export function pageVisibleArgs(trees: readonly PageTree[], method: string, args: Record<string, unknown>): Record<string, unknown> {
+type VisibilityIndex = Map<string, Map<string, unknown[]>>;
+const visibilityCache = new WeakMap<readonly PageTree[], Map<string, VisibilityIndex>>();
+function visibilityIndex(trees: readonly PageTree[], method: string): VisibilityIndex {
+  const cached = visibilityCache.get(trees)?.get(method);
+  if (cached) return cached;
   const offers = new Map<string, { list?: string; key: string; conditions: unknown[] }>();
   methodFields(trees, method, (node, name, list, key) => {
     if (node.t !== "Field" && node.t !== "Switch") return;
     const id = fieldId(name, list, key);
     const entry = offers.get(id) ?? { list, key: key ?? name, conditions: [] };
-    entry.conditions.push(literal(node.p?.showIf));
-    offers.set(id, entry);
+    entry.conditions.push(literal(node.p?.showIf)); offers.set(id, entry);
   });
+  const index: VisibilityIndex = new Map();
+  for (const { list, key, conditions } of offers.values()) {
+    const group = index.get(list ?? "") ?? new Map<string, unknown[]>();
+    group.set(key, conditions); index.set(list ?? "", group);
+  }
+  const cache = visibilityCache.get(trees) ?? new Map();
+  cache.set(method, index); visibilityCache.set(trees, cache);
+  return index;
+}
+export function pageVisibleArgs(trees: readonly PageTree[], method: string, args: Record<string, unknown>): Record<string, unknown> {
   const hidden = (conditions: unknown[], values: Record<string, unknown>) => conditions.every(raw => {
     const condition = record(raw);
     if (typeof condition.key !== "string" || !Object.hasOwn(condition, "equals")) return false;
     const value = Object.hasOwn(values, condition.key) ? values[condition.key] : undefined;
     return !showIfMatches(value, condition.equals);
   });
-  const result = { ...args };
-  for (const { list, key, conditions } of offers.values()) {
-    if (!list) { if (hidden(conditions, args)) delete result[key]; continue; }
-    const rows = args[list];
-    if (!Array.isArray(rows)) continue;
-    result[list] = rows.map((row, index) => {
-      if (!row || typeof row !== "object" || Array.isArray(row) || !hidden(conditions, record(row))) return (result[list] as unknown[])[index];
-      const kept = { ...record((result[list] as unknown[])[index]) };
-      delete kept[key];
-      return kept;
-    });
+  const index = visibilityIndex(trees, method);
+  const filter = (values: Record<string, unknown>, list = "") => Object.fromEntries(Object.entries(values).filter(([key]) => {
+    const conditions = index.get(list)?.get(key);
+    return !conditions || !hidden(conditions, values);
+  }));
+  const result = filter(args);
+  for (const [list, rows] of Object.entries(result)) if (index.has(list) && Array.isArray(rows)) {
+    result[list] = rows.map(row => row && typeof row === "object" && !Array.isArray(row) ? filter(record(row), list) : row);
   }
   return result;
 }
 
-/** Expand checked row cells to their submitted paths. List shapes must be checked before using these cells. */
+type FieldIndex = { top: Map<string, PagePickerField>; rows: Map<string, Map<string, PagePickerField>>; required: PagePickerField[] };
+const fieldIndexes = new WeakMap<readonly PagePickerField[], FieldIndex>();
+function fieldIndex(fields: readonly PagePickerField[]): FieldIndex {
+  const cached = fieldIndexes.get(fields);
+  if (cached) return cached;
+  const index: FieldIndex = { top: new Map(), rows: new Map(), required: [] };
+  for (const field of fields) {
+    if (field.list === undefined) {
+      index.top.set(field.name, field);
+      if (field.type === "list" || field.type === "reorder") index.required.push(field);
+    } else {
+      const row = index.rows.get(field.list) ?? new Map();
+      row.set(field.key!, field); index.rows.set(field.list, row);
+    }
+  }
+  fieldIndexes.set(fields, index);
+  return index;
+}
+
+/** Refuse unbounded input before visibility, normalization or expansion. Only sent cells are visited. */
+export function pageBoundedArgs(fields: readonly PagePickerField[], args: Record<string, unknown>): { field?: string; message: string } | null {
+  const index = fieldIndex(fields);
+  const check = (field: PagePickerField, value: unknown): string | null => {
+    if (field.type === "list") return pagePickerProblem(field, value);
+    if (field.multiple && (!Array.isArray(value) || value.length > field.max)) return pagePickerProblem(field, value);
+    if (field.controller) {
+      if (field.type === "text" && typeof value === "string" && value.length > field.max) return "Enter text.";
+      return pagePickerProblem(field, value);
+    }
+    return null;
+  };
+  for (const [key, value] of Object.entries(args)) {
+    const field = index.top.get(key);
+    if (field) {
+      const message = check(field, value);
+      if (message) return { field: key, message };
+    }
+    const cells = index.rows.get(key);
+    if (cells && Array.isArray(value)) for (let i = 0; i < value.length; i++) {
+      for (const [key, entry] of Object.entries(record(value[i]))) {
+        const cell = cells.get(key);
+        const message = cell && check(cell, entry);
+        if (message) return { field: `${field!.name}.${i}.${key}`, message };
+      }
+    }
+  }
+  return null;
+}
+
+/** Expand only submitted fields and cells. The preflight has already bounded every list. */
 export function pageFieldValues(fields: readonly PagePickerField[], args: Record<string, unknown>): Array<{ field: PagePickerField; value: unknown }> {
-  return fields.flatMap(field => {
-    if (!field.list) return Object.hasOwn(args, field.name) || field.type === "list" || field.type === "reorder" ? [{ field, value: args[field.name] }] : [];
-    const rows = args[field.list];
-    return Array.isArray(rows) ? rows.flatMap((row, index) => Object.hasOwn(record(row), field.key!)
-      ? [{ field: { ...field, name: `${field.list}.${index}.${field.key}` }, value: record(row)[field.key!] }] : []) : [];
-  });
+  const index = fieldIndex(fields), result: Array<{ field: PagePickerField; value: unknown }> = [];
+  for (const field of index.required) result.push({ field, value: args[field.name] });
+  for (const [key, value] of Object.entries(args)) {
+    const field = index.top.get(key);
+    if (field && field.type !== "list" && field.type !== "reorder") result.push({ field, value });
+    const cells = index.rows.get(key);
+    if (cells && Array.isArray(value)) value.forEach((row, i) => {
+      for (const [key, value] of Object.entries(record(row))) {
+        const field = cells.get(key);
+        if (field) result.push({ field: { ...field, name: `${field.list}.${i}.${key}` }, value });
+      }
+    });
+  }
+  return result;
 }
 
 export interface PagePickerTargets {
   channels?: readonly { id: string; kind: string }[];
   roles?: readonly { id: string }[];
   members?: ReadonlySet<string>;
-  emojis?: readonly { id: string; name: string }[];
+  emojis?: readonly { id: string; name: string; animated?: boolean }[];
 }
 const realDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 export const pageEmojiId = (value: unknown): string | undefined => pageCustomEmoji(value)?.id;
 
 /** Convert old tabs' colour text, including row cells, without changing the caller's object. */
 export function pageNormalizedArgs(fields: readonly PagePickerField[], args: Record<string, unknown>): Record<string, unknown> {
-  const result = { ...args };
-  for (const field of fields) {
-    if (field.type !== "color") continue;
-    if (!field.list) {
-      const color = pageColor(result[field.name]);
-      if (color !== undefined) result[field.name] = color;
-    } else {
-      const rows = result[field.list];
-      if (Array.isArray(rows)) result[field.list] = rows.map(row => {
-        const color = pageColor(record(row)[field.key!]);
-        return color === undefined ? row : { ...record(row), [field.key!]: color };
-      });
-    }
+  const index = fieldIndex(fields);
+  const normalize = (values: Record<string, unknown>, fields?: Map<string, PagePickerField>) => Object.fromEntries(Object.entries(values).map(([key, value]) =>
+    [key, fields?.get(key)?.type === "color" ? pageColor(value) ?? value : value]));
+  const result = normalize(args, index.top);
+  for (const [key, value] of Object.entries(args)) if (index.rows.has(key) && Array.isArray(value)) {
+    result[key] = value.map(row => row && typeof row === "object" && !Array.isArray(row) ? normalize(record(row), index.rows.get(key)) : row);
   }
   return result;
 }
 
-/** A handler used by a live Message is charged for each new name it looks up, whichever fetch invokes it. */
-export function pageLiveData(trees: readonly PageTree[], name: string): boolean {
-  const visit = (node: PageNode, tree: PageTree): boolean => {
-    const of = node.p?.of;
-    return node.t === "Message" && literal(node.p?.live) === true && !!of && "data" in of && tree.data[of.data]?.name === name
-      || (node.c ?? []).some(child => isPageNode(child) && visit(child, tree)) || !!node.row && visit(node.row, tree);
-  };
-  return trees.some(tree => visit(tree.root, tree));
+const liveMethods = new WeakMap<readonly PageTree[], Map<string, string[]>>();
+/** A fetch used by any live Message gets all of its Forms' method checks, even when called directly. */
+export function pageLiveMethods(trees: readonly PageTree[], name: string): readonly string[] {
+  let cache = liveMethods.get(trees);
+  if (!cache) {
+    const methods = new Map<string, Set<string>>();
+    for (const tree of trees) {
+      const visit = (node: PageNode, method?: string): void => {
+        if (node.t === "Form") method = String(literal(node.p?.action));
+        const of = node.p?.of;
+        if (node.t === "Message" && literal(node.p?.live) === true && of && "data" in of && method) {
+          const name = tree.data[of.data]?.name;
+          if (name) { const found = methods.get(name) ?? new Set<string>(); found.add(method); methods.set(name, found); }
+        }
+        for (const child of node.c ?? []) if (isPageNode(child)) visit(child, method);
+        if (node.row) visit(node.row, method);
+      };
+      visit(tree.root);
+    }
+    cache = new Map([...methods].map(([name, methods]) => [name, [...methods]]));
+    liveMethods.set(trees, cache);
+  }
+  return cache.get(name) ?? [];
 }
+export const pageLiveData = (trees: readonly PageTree[], name: string): boolean => pageLiveMethods(trees, name).length > 0;
+
+const childKeys = new WeakMap<PagePickerField, Set<string>>();
 
 /** Check shape before asking Discord. Supplied lists then decide which ids belong to this server. */
 export function pagePickerProblem(field: PagePickerField, value: unknown, targets: PagePickerTargets = {}): string | null {
@@ -197,8 +310,9 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
     : field.type === "list" ? "Enter a list of rows using this form's fields." : field.type === "reorder" ? "Send up to 200 different row ids." : "Pick from the list.";
   if ((field.type === "list" && value === undefined) || (field.type === "text" && field.multiple && typeof value === "string")) return PAGE_CHANGED;
   if (field.offered === false) return words;
+  if (field.type === "list" && !childKeys.has(field)) childKeys.set(field, new Set(field.children));
   if (field.type === "list") return Array.isArray(value) && value.length <= field.max && value.length >= (field.min ?? 0)
-    && value.every(row => row !== null && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => field.children?.includes(key))) ? null : words;
+    && value.every(row => row !== null && typeof row === "object" && !Array.isArray(row) && Object.keys(row).every(key => childKeys.get(field)!.has(key))) ? null : words;
   if (field.type === "reorder") return Array.isArray(value) && value.length <= 200 && new Set(value).size === value.length
     && value.every(id => typeof id === "string" || typeof id === "number" && Number.isFinite(id)) ? null : words;
   if (field.type === "boolean") return typeof value === "boolean" ? null : words;
@@ -208,7 +322,7 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
   if (field.type === "time") return pageTime(value) ? null : words;
   if (field.type === "emoji") {
     const custom = pageCustomEmoji(value);
-    if (custom) return !targets.emojis || targets.emojis.some(emoji => emoji.id === custom.id && emoji.name === custom.name) ? null : words;
+    if (custom) return !targets.emojis || targets.emojis.some(emoji => emoji.id === custom.id && emoji.name === custom.name && (emoji.animated === true) === custom.animated) ? null : words;
     return pageEmoji(value) ? null : words;
   }
   if (field.type === "duration") return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
@@ -241,11 +355,18 @@ export function pagePickerProblem(field: PagePickerField, value: unknown, target
 /** Message paths keep their old array shape; formatted text only reads strings, never message object fields. */
 export type PageMentionPath = PagePath | { path: PagePath; format: "markdown" | "role" };
 
+const messagePaths = new WeakMap<readonly PageTree[], Map<string, PageMentionPath[]>>();
+const mentionTries = new WeakMap<readonly PageMentionPath[], PagePaths<"message" | "markdown" | "role">>();
+
 /** Only values drawn as messages, markdown or roles supply ids. Window rows are read from their opening lists. */
 export function pageMessagePaths(trees: readonly PageTree[], name: string): PageMentionPath[] {
-  const paths: PageMentionPath[] = [];
+  const cached = messagePaths.get(trees)?.get(name);
+  if (cached) return cached;
+  const unique = new Map<string, PageMentionPath>();
+  const add = (path: PageMentionPath) => unique.set(JSON.stringify(path), path);
   for (const tree of trees) {
     const windows = new Map<string, PageNode>();
+    const opened = new Set<string>();
     const openings: Array<{ id: string; row: PagePath; seen: ReadonlySet<string> }> = [];
     const visit = (node: PageNode, row?: PagePath, seen: ReadonlySet<string> = new Set()) => {
       const path = (value?: PageProp): PagePath | undefined => {
@@ -254,17 +375,17 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
         if ("row" in value && row) return [...row, "*", ...value.row];
       };
       const of = path(node.p?.of), format = literal(node.p?.format);
-      if (node.t === "Message" && of) paths.push(of);
+      if (node.t === "Message" && of) add(of);
       if (node.t === "Text" && (format === "markdown" || format === "role")) {
         for (const child of node.c ?? []) if (!isPageNode(child)) {
           const found = path(child);
-          if (found) paths.push({ path: found, format });
+          if (found) add({ path: found, format });
         }
       }
       const columns = literal(node.p?.columns);
       if (node.t === "Table" && of && Array.isArray(columns)) for (const column of columns) {
         const col = record(column);
-        if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role")) paths.push({ path: [...of, "*", ...col.key.split(".").map(key => /^\d+$/.test(key) ? Number(key) : key)], format: col.format });
+        if (typeof col.key === "string" && (col.format === "markdown" || col.format === "role")) add({ path: [...of, "*", ...col.key.split(".").map(key => /^\d+$/.test(key) ? Number(key) : key)], format: col.format });
       }
       const opens = literal(node.p?.opens);
       if ((node.t === "List" || node.t === "Table") && of && typeof opens === "string" && !seen.has(opens)) openings.push({ id: opens, row: of, seen });
@@ -279,9 +400,17 @@ export function pageMessagePaths(trees: readonly PageTree[], name: string): Page
     visit(tree.root);
     for (const opening of openings) {
       const window = windows.get(opening.id);
-      if (window?.row) visit(window.row, opening.row, new Set([...opening.seen, opening.id]));
+      const key = JSON.stringify([opening.id, opening.row]);
+      if (window?.row && !opened.has(key)) {
+        opened.add(key);
+        visit(window.row, opening.row, new Set([...opening.seen, opening.id]));
+      }
     }
   }
+  const paths = [...unique.values()];
+  const cache = messagePaths.get(trees) ?? new Map<string, PageMentionPath[]>();
+  cache.set(name, paths);
+  messagePaths.set(trees, cache);
   return paths;
 }
 
@@ -290,52 +419,50 @@ export interface PageMentions { users?: Record<string, string>; roles?: Record<s
 /** Read only the text Discord draws, never urls, custom ids or arbitrary object fields. */
 export function pageMentionIds(value: unknown, paths: readonly PageMentionPath[]): PageMentionIds {
   const ids: PageMentionIds = { users: new Set(), roles: new Set(), channels: new Set() };
+  const full = () => ids.users.size >= 50 && ids.roles.size >= 50 && ids.channels.size >= 50;
   const text = (value: unknown) => {
-    if (typeof value !== "string") return;
+    if (full() || typeof value !== "string") return;
     for (const match of value.matchAll(/<(@[!&]?|#)(\d{15,21})>/g)) {
       const kind = match[1] === "#" ? "channels" : match[1] === "@&" ? "roles" : "users";
       if (ids[kind].size < 50) ids[kind].add(match[2]);
+      if (full()) break;
     }
   };
   const layout = (value: unknown) => {
+    if (full()) return;
     const component = record(value);
     if (component.type === "text") text(component.content);
     if (component.type === "section") for (const words of Array.isArray(component.text) ? component.text : [component.text]) text(words);
-    if (component.type === "container" && Array.isArray(component.components)) component.components.forEach(layout);
+    if (component.type === "container" && Array.isArray(component.components)) for (const child of component.components) { if (full()) break; layout(child); }
   };
   const message = (value: unknown) => {
     text(value);
     const message = record(value);
     text(message.content);
     if (Array.isArray(message.embeds)) for (const raw of message.embeds) {
+      if (full()) break;
       const embed = record(raw);
       text(embed.title); text(embed.description); text(record(embed.footer).text); text(record(embed.author).name);
-      if (Array.isArray(embed.fields)) for (const field of embed.fields) { text(record(field).name); text(record(field).value); }
+      if (Array.isArray(embed.fields)) for (const field of embed.fields) { if (full()) break; text(record(field).name); text(record(field).value); }
     }
-    if (Array.isArray(message.layout)) message.layout.forEach(layout);
+    if (Array.isArray(message.layout)) for (const child of message.layout) { if (full()) break; layout(child); }
   };
-  const read = (value: unknown, path: PagePath, format?: "markdown" | "role"): void => {
-    if (!path.length) {
-      if (format === "role") {
-        for (const entry of Array.isArray(value) ? value : [value]) {
-          if (ids.roles.size >= 50) break;
-          const value = typeof entry === "number" && Number.isSafeInteger(entry) ? String(entry) : typeof entry === "string" ? entry.trim() : "";
-          const match = /^(?:<@&(\d{15,21})>|(\d{15,21}))$/.exec(value);
-          const id = match?.[1] ?? match?.[2];
-          if (id) ids.roles.add(id);
-        }
-      }
-      else if (format === "markdown") text(value);
-      else message(value);
-      return;
-    }
-    const [key, ...rest] = path;
-    if (key === "*" && Array.isArray(value)) value.forEach(entry => read(entry, rest, format));
-    else read(resolvePath(value, [key]), rest, format);
-  };
-  for (const path of paths) {
-    if ("path" in path) read(value, path.path, path.format);
-    else read(value, path);
+  let trie = mentionTries.get(paths);
+  if (!trie) {
+    trie = pagePaths<"message" | "markdown" | "role">(paths.map(path => "path" in path ? { path: path.path, value: path.format } : { path, value: "message" as const }));
+    mentionTries.set(paths, trie);
   }
+  walkPagePaths(value, trie, (value, formats) => {
+    if (formats.has("role")) for (const entry of Array.isArray(value) ? value : [value]) {
+      if (ids.roles.size >= 50) break;
+      const words = typeof entry === "number" && Number.isSafeInteger(entry) ? String(entry) : typeof entry === "string" ? entry.trim() : "";
+      const match = /^(?:<@&(\d{15,21})>|(\d{15,21}))$/.exec(words);
+      const id = match?.[1] ?? match?.[2];
+      if (id) ids.roles.add(id);
+    }
+    if (formats.has("message")) message(value);
+    else if (formats.has("markdown")) text(value);
+    return value;
+  }, full);
   return ids;
 }

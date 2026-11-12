@@ -80,6 +80,7 @@ export interface PageMethodField {
   multiple: boolean;
   /** Switches and FieldList paths must agree even with ordinary Fields. */
   checked?: boolean;
+  hides?: boolean;
   part?: "Field" | "FieldList" | "Switch" | "List" | "Table";
   source: { path: string; line: number; column: number };
 }
@@ -95,6 +96,7 @@ export interface PageMethodCaller {
 
 /** A name a Form's or Button's `args` sends to a method: the server must never check it as one of that method's Fields. */
 export interface PageMethodArg {
+  overwritten?: boolean;
   method: string;
   name: string;
   /** Form or Button. */
@@ -373,6 +375,7 @@ const CHOICES: Check = value => {
     const extra = Object.keys(entry).find(key => key !== "label" && key !== "value");
     if (extra) return refusal("choice_prop", `a choice is { label, value }, not "${extra}". Write { label: "First", value: "first" }.`);
     const choice = entry as Record<string, PageLiteral>;
+    if (typeof choice.value === "string" && choice.value.trim() !== choice.value) return refusal("choice_spaces", 'A choice value has no spaces at its ends. Write value: "pick", not value: " pick ".');
     if (typeof choice.label !== "string") return refusal("choice_label", "a choice's label is text, in quotes. Write { label: \"First\", value: \"first\" }.");
     if (typeof choice.value !== "string" && typeof choice.value !== "number") return refusal("choice_value", "a choice's value is text or a number. Write { label: \"First\", value: \"first\" }.");
   }
@@ -1308,7 +1311,7 @@ class Compiler {
   private checkKit4Props(node: PageNode, at: ReadonlyMap<string, ts.Node>, given: ReadonlySet<string>, rows: readonly RowScope[], controlled: boolean): void {
     const props = node.p!;
     const ownWindow = !!rows[rows.length - 1]?.window;
-    for (const key of node.t === "Button" ? ["label"] : node.t === "Tab" ? ["count"] : node.t === "Switch" ? ["value", "label"] : []) {
+    for (const key of node.t === "Button" ? ["label"] : node.t === "Tab" ? ["count"] : node.t === "Switch" ? ["value", "label", "hint", "disabled"] : node.t === "Message" ? ["time"] : []) {
       const value = props[key];
       if (value && "data" in value && !value.path.length) this.fail(at.get(key)!, "value_field", `${key} reads a field, not a whole data answer. Write ${key}={bot.data("state").${key}}.`);
     }
@@ -1408,6 +1411,7 @@ class Compiler {
         const valid = values.every(value => type === "boolean" ? typeof value === "boolean" : type === "text" ? typeof value === "string" : typeof value === "string" || typeof value === "number");
         if (!valid) this.fail(at, "show_if_value", 'showIf equals uses the controlling Field\'s value type. Use true for a boolean, like showIf={{ key: "enabled", equals: true }}, or "timeout" for text.');
         const choices = this.literalProp(target, "choices");
+        if (type === "select" && !Array.isArray(choices)) this.fail(at, "show_if_choices", 'showIf reads a select with fixed choices. Write choices={[{ label: "Pick", value: "pick" }]} on its controlling Field.');
         if (type === "select" && Array.isArray(choices) && !values.every(value => choices.some(choice => choice && typeof choice === "object" && !Array.isArray(choice) && choice.value === value))) {
           this.fail(at, "show_if_value", 'showIf equals must be one of the select\'s choices, with the same value type. For a choice with value: 1, write equals: 1, not equals: "1".');
         }
@@ -1450,6 +1454,10 @@ class Compiler {
       const cell = (row as Record<string, PageLiteral>)[name];
       const type = this.literalProp(field, "type");
       if (cell === undefined) continue;
+      if (type === "text" && this.literalProp(field, "multiple") === true && (!Array.isArray(cell) || cell.length > Number(this.literalProp(field, "max") ?? 25)
+        || cell.some(word => typeof word !== "string" || [...word].length < 1 || [...word].length > 100) || new Set(cell).size !== cell.length)) {
+        this.fail(at.get("default")!, "chips_default", 'A chips default is a list of different words of 1 to 100 characters, within max. Write default={[{words:["hello"]}]} on the FieldList.');
+      }
       if (type === "time" && !pageTime(cell)) this.fail(at.get("default")!, "time_default", `A time default uses HH:MM in 24-hour time. Write default={[{ ${name}: "18:30" }]}.`);
       if (type === "emoji" && !pageEmoji(cell)) this.fail(at.get("default")!, "emoji_default", `An emoji default is one emoji or a custom emoji. Write default={[{ ${name}: "🇺🇸" }]}.`);
     }
@@ -1856,6 +1864,10 @@ class Compiler {
       else if (value !== undefined && !(typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff)) this.fail(at.get("default")!, "color_default", 'A color default is an integer from 0 to 16777215 or six hex digits. Write default="#5865f2" or default={5793266}.');
     }
     const value = this.literalProp(node, "default");
+    if (value !== undefined && type === "text" && given.has("multiple") && (!Array.isArray(value) || value.length > (typeof max === "number" ? max : 25)
+      || value.some(word => typeof word !== "string" || [...word].length < 1 || [...word].length > 100) || new Set(value).size !== value.length)) {
+      this.fail(at.get("default")!, "chips_default", 'A chips default is a list of different words of 1 to 100 characters, within max. Write default={["hello", "welcome"]} max={25}.');
+    }
     if (value !== undefined && type === "time" && !pageTime(value)) this.fail(at.get("default")!, "time_default", 'A time default uses HH:MM in 24-hour time. Write default="18:30".');
     if (value !== undefined && type === "emoji" && !pageEmoji(value)) this.fail(at.get("default")!, "emoji_default", 'An emoji default is one emoji or a custom emoji. Write default="🇺🇸" or default="<:party:123456789012345678>".');
     if (type === "duration") {
@@ -1885,20 +1897,30 @@ class Compiler {
     const args = node.p?.args;
     if (args && "args" in args) for (const name of Object.keys(args.args)) {
       // Forms write their fields over args. Button windows give args precedence and refuse the overlap.
-      if (node.t === "Form" && (node.c ?? []).some(child => isPageNode(child) && (child.t === "Field" || child.t === "FieldList") && this.literalProp(child, "name") === name)) continue;
-      this.methodArgs.push({ method, name, part: node.t, source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
+      const overwritten = node.t === "Form" && (node.c ?? []).some(child => isPageNode(child) && (child.t === "Field" || child.t === "FieldList") && this.literalProp(child, "name") === name);
+      this.methodArgs.push({ method, name, part: node.t, ...(overwritten ? { overwritten: true } : {}), source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
     }
     if (node.t === "Switch") {
       this.methodFields.push({ method, name: String(this.literalProp(node, "name") ?? "on"), type: "boolean", multiple: false, checked: true, part: "Switch",
         source: { path: this.path, ...position(this.file, this.where.get(node)!.getStart(this.file)) } });
       return;
     }
+    const controllers = new Set<string>();
+    const collectControllers = (group: PageNode, prefix = ""): void => {
+      for (const field of (group.c ?? []).filter(isPageNode)) {
+        const condition = this.literalProp(field, "showIf");
+        if (condition && typeof condition === "object" && !Array.isArray(condition) && typeof condition.key === "string") controllers.add(prefix + condition.key);
+        if (field.t === "FieldList") collectControllers(field, `${this.literalProp(field, "name")}[].`);
+      }
+    };
+    collectControllers(node);
     const visit = (field: PageNode, prefix: string): void => {
       if (field.t !== "Field" && field.t !== "FieldList") return;
       const name = prefix + String(this.literalProp(field, "name"));
       const type = field.t === "FieldList" ? "FieldList" : String(this.literalProp(field, "type"));
       this.methodFields.push({ method, name, type, multiple: this.literalProp(field, "multiple") === true,
-        ...(prefix || field.t === "FieldList" ? { checked: true, part: field.t } : {}),
+        ...(field.p?.showIf ? { hides: true } : {}),
+        ...(prefix || field.t === "FieldList" || controllers.has(name) ? { checked: true, part: field.t } : {}),
         source: { path: this.path, ...position(this.file, this.where.get(field)!.getStart(this.file)) } });
       if (field.t === "FieldList") for (const child of (field.c ?? []).filter(isPageNode)) visit(child, `${name}[].`);
     };

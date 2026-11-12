@@ -55,7 +55,7 @@ test("the shared custom emoji pattern and parser agree at name and id bounds", (
     const value = `<${animated}:${name}:${id}>`;
     const match = PAGE_CUSTOM_EMOJI.exec(value);
     assert.deepEqual(match?.slice(1), [name, id]);
-    assert.deepEqual(pageCustomEmoji(value), {name, id});
+    assert.deepEqual(pageCustomEmoji(value), {name, id, animated: animated === "a"});
   }
   for (const value of ["<:a:123456789012345>", `<:${"x".repeat(33)}:123456789012345>`, "<:ab:12345678901234>", `<:ab:${"1".repeat(22)}>`]) {
     assert.equal(PAGE_CUSTOM_EMOJI.test(value), false);
@@ -222,11 +222,11 @@ test("Switches register their default or named boolean, and reorder registers un
 });
 
 test("color, time and emoji check exact shapes, and custom emojis belong to the supplied server", () => {
-  for (const value of [0, 0xffffff, 0x123456, "#123456", "123456"]) assert.equal(pagePickerProblem(picker("color"), value), null);
-  for (const value of ["#123", "0", -1, 0x1000000, 0.5, NaN, null]) assert.equal(pagePickerProblem(picker("color"), value), "Pick a colour.");
+  for (const value of [0, 0xffffff, 0x123456, "#123456", "123456", "0"]) assert.equal(pagePickerProblem(picker("color"), value), null);
+  for (const value of ["#123", "16777216", -1, 0x1000000, 0.5, NaN, null]) assert.equal(pagePickerProblem(picker("color"), value), "Pick a colour.");
   for (const value of ["00:00", "23:59", "12:30"]) assert.equal(pagePickerProblem(picker("time"), value), null);
   for (const value of ["24:00", "12:60", "1:30", "12:30\n", "12:30:00", 1230, null]) assert.equal(pagePickerProblem(picker("time"), value), "Pick a time.");
-  for (const value of ["🇺🇸", "1️⃣", "👍🏿", "🙂", "❤️", "👨‍👩‍👧‍👦", "👩🏽‍💻", `<:party:${R}>`, `<a:party:${R}>`]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party" }] }), null, value);
+  for (const value of ["🇺🇸", "1️⃣", "👍🏿", "🙂", "❤️", "👨‍👩‍👧‍👦", "👩🏽‍💻", `<:party:${R}>`, `<a:party:${R}>`]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party", animated: value.startsWith("<a:") }] }), null, value);
   for (const value of ["", "hello", "a🙂", "🙂🙂", "🙂\n", "🙂".repeat(33), `<:party:${U}>`, `<:party:${R}>\n`, "<:party:123>", 1, null]) assert.equal(pagePickerProblem(picker("emoji"), value, { emojis: [{ id: R, name: "party" }] }), "Pick an emoji from the list.", String(value));
 });
 
@@ -254,7 +254,7 @@ test("hidden fields are dropped only when every pruned offering hides them, with
   const visible = pageVisibleArgs(pages, "save", args);
   assert.deepEqual(visible, { action: "none", questions: [{ action: "none" }, { action: ["post"], channel: C }] });
   assert.deepEqual(args, before);
-  assert.deepEqual(pageFieldValues(pagePickerFields(pages, "save"), visible).map(({ field }) => field.name), ["questions", "questions.0.action", "questions.1.action", "questions.1.channel"]);
+  assert.deepEqual(pageFieldValues(pagePickerFields(pages, "save"), visible).map(({ field }) => field.name), ["questions", "action", "questions.0.action", "questions.1.action", "questions.1.channel"]);
   assert.equal(pageVisibleArgs(pages, "save", { channel: C }).channel, undefined, "a missing controller is not a default");
   assert.equal(pageVisibleArgs([tree([form("save", [field("channel", "channel")])])], "save", args).channel, "invalid");
   assert.equal(pageVisibleArgs([...pages, tree([form("save", [field("channel", "channel")])])], "save", args).channel, "invalid", "one unconditional offering keeps the check");

@@ -17,7 +17,8 @@ const G = "100000000000000001", C = "200000000000000001", PRIVATE = "20000000000
 const U = "300000000000000001", M = "300000000000000002", R = "800000000000000001";
 const field = (name: string, type: string, extra: object = {}): PageNode => ({ t: "Field", p: { name: { lit: name }, type: { lit: type }, ...extra } });
 const message = (of: object): PageNode => ({ t: "Message", p: { of } } as unknown as PageNode);
-const tree = (root: PageNode): PageTree => ({ v: 1, kit: 3, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "messages", args: {} }], methods: ["save"], configKeys: [], sourceHash: "test", root });
+let sourceHash = 0;
+const tree = (root: PageNode): PageTree => ({ v: 1, kit: 3, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "messages", args: {} }], methods: ["save"], configKeys: [], sourceHash: `test-${++sourceHash}`, root });
 const form = (...fields: PageNode[]): PageNode => ({ t: "Form", p: { action: { lit: "save" } }, c: fields });
 
 function serving() {

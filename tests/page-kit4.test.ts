@@ -13,7 +13,8 @@ const G = "100000000000000001", C = "200000000000000001", U = "30000000000000000
 const field = (name: string, type: string, extra: object = {}): PageNode => ({ t: "Field", p: { name: { lit: name }, type: { lit: type }, ...extra } });
 const form = (...c: PageNode[]): PageNode => ({ t: "Form", p: { action: { lit: "save" } }, c });
 const list = (...c: PageNode[]): PageNode => ({ t: "FieldList", p: { name: { lit: "questions" }, min: { lit: 0 }, max: { lit: 3 } }, c });
-const tree = (...c: PageNode[]): PageTree => ({ v: 1, kit: 4, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "read", args: {} }], methods: ["save"], configKeys: [], sourceHash: "kit4", root: { t: "Page", c } });
+let sourceHash = 0;
+const tree = (...c: PageNode[]): PageTree => ({ v: 1, kit: 4, id: "index", title: { lit: "Test" }, access: "member", refresh: "off", data: [{ name: "read", args: {} }], methods: ["save"], configKeys: [], sourceHash: `kit4-${++sourceHash}`, root: { t: "Page", c } });
 const session = { id: "kit4-session", user: { id: U, name: "Owner", avatarUrl: null } };
 const invalid = (field?: string, message?: string) => (error: any) => error.status === 400 && error.code === "field_invalid" && error.field === field && (!message || error.message === message);
 
@@ -36,14 +37,14 @@ function serving() {
     pickerRoles: async (_guild: string, _bot: string, ids: string[]) => listed("roles", ids, roles),
     pickerEmojis: async (_guild: string, _bot: string, ids: string[]) => listed("emojis", ids, emojis),
     pageRoles: async () => listed("displayRoles", [], roles),
-    pageMember: async (_event: unknown, _manifest: unknown, id: string) => { state.people.push(id); return `Person ${id}`; },
+    pageMember: async (_event: unknown, _manifest: unknown, id: string): Promise<string | null> => { state.people.push(id); return `Person ${id}`; },
     previewConfigTargets: async () => ({ channels, roles, displayRoles: roles, emojis, members: [] }),
   };
   const access = { memberGuilds: async () => [{ id: G }], pageRights: async () => ({ rights: state.rights, guild: { id: G, name: "Server" }, version: 1 }) };
   const routes = new PageRoutes(bots as any, access as any);
   let n = 0;
   const call = (args: Record<string, unknown>, extra: object = {}) => routes.call(session, "bot", { guild: G, preview: false, version: 1, id: `kit4-call-${++n}`, method: "save", args, ...extra });
-  const read = () => routes.data(session, "bot", { guild: G, preview: false, version: 1, fetches: [{ name: "read", args: {} }] });
+  const read = (args: Record<string, unknown> = {}, scope: object = {}) => routes.data(session, "bot", { guild: G, preview: false, version: 1, ...scope, fetches: [{ name: "read", args }] });
   return { state, call, read, bots, access, routes };
 }
 
@@ -124,7 +125,7 @@ test("emoji fields allow members, check custom ids once, fail closed, and previe
   state.pages = [tree(form(field("emoji", "emoji"), list(field("emoji", "emoji"))))];
   await call({ emoji: "👩🏽‍💻", questions: [] });
   assert.deepEqual(state.lists, []);
-  const args = { emoji: `<:party:${E}>`, questions: [{ emoji: `<a:party:${E}>` }] };
+  const args = { emoji: `<:party:${E}>`, questions: [{ emoji: `<:party:${E}>` }] };
   await call(args);
   assert.deepEqual(state.lists, [["emojis", [E, E]]]);
   await assert.rejects(call({ questions: [{ emoji: `<:elsewhere:${R}>` }] }), invalid("questions.0.emoji", "Pick an emoji from the list."));
@@ -286,13 +287,13 @@ test("stored conflicting field declarations fail closed before hidden fields, ri
 test("old tab colour strings become integers at top level and in FieldList rows", async () => {
   const { state, call } = serving();
   state.pages = [tree(form(field("color", "color"), list(field("color", "color"))))];
-  for (const value of ["#AAbB00", "aabb00", 0xaabb00]) {
+  for (const value of ["#AAbB00", "aabb00", 0xaabb00, "11188992"]) {
     const args = {color:value, questions:[{color:value}]};
     const before = JSON.stringify(args);
     assert.deepEqual((await call(args)).result, {color:0xaabb00, questions:[{color:0xaabb00}]});
     assert.equal(JSON.stringify(args), before);
   }
-  for (const value of ["#abc", "red", "123", "#123456\n"]) await assert.rejects(call({color:value, questions:[]}), invalid("color", "Pick a colour."));
+  for (const value of ["#abc", "red", "16777216", "-1", "123.0", "#123456\n"]) await assert.rejects(call({color:value, questions:[]}), invalid("color", "Pick a colour."));
 });
 
 test("args over 32 KiB are refused before any visibility or picker work, while 500 short chips fit", async () => {
@@ -326,15 +327,17 @@ test("live Message mentions charge uncached names before asking and share the na
   assert.ok((await read())[0]!.ok, "cached names cost no more tokens");
   assert.equal(state.people.length, 50);
   state.result = ids.slice(50).map(id => `<@${id}>`).join(" ");
-  const refused = (await read())[0]!;
-  assert.equal(refused.ok, false);
-  if (!refused.ok) assert.equal(refused.error.code, "page_rate_limited");
-  assert.equal(state.people.length, 50, "budget is checked before any extra name lookup");
+  const answer = (await read())[0]!;
+  assert.equal(answer.ok, true, "a completed handler is never wasted by its name lookup charge");
+  assert.equal(state.people.length, 60);
+  await assert.rejects(read(), (error: any) => error.code === "page_rate_limited");
 });
 
 test("only live Message handlers charge mention names, deduped across fetches and capped by the cache", async t => {
   const charges: number[] = [];
   t.mock.method(PageGuard.prototype, "take", (_bot: string, _user: string, count = 1) => {charges.push(count);});
+  let named = 0;
+  t.mock.method(PageGuard.prototype, "charge", (_bot: string, _user: string, count = 1) => {named += count;});
   const { state, read, routes } = serving();
   state.pages = [tree({t:"Message",p:{of:{data:0,path:[]}}})];
   state.result = `<@${U}>`;
@@ -344,13 +347,15 @@ test("only live Message handlers charge mention names, deduped across fetches an
   const ids = Array.from({length:110}, (_,i) => String(BigInt(U)+BigInt(i)));
   state.result = ids.slice(0,50).map(id => `<@${id}>`).join(" ");
   await routes.data(session,"bot",{guild:G,preview:false,version:1,fetches:[{name:"read",args:{}},{name:"read",args:{}}]});
-  assert.deepEqual(charges, [1,2,49]);
+  assert.deepEqual(charges, [1,2]);
+  assert.equal(named, 49);
   assert.equal(state.people.length, 50);
   state.result = ids.slice(50,100).map(id => `<@${id}>`).join(" ");
   await read();
   state.result = ids.slice(100).map(id => `<@${id}>`).join(" ");
   await read();
-  assert.deepEqual(charges, [1,2,49,1,50,1]);
+  assert.deepEqual(charges, [1,2,1,1]);
+  assert.equal(named, 99);
   assert.equal(state.people.length, 100);
 });
 
@@ -396,4 +401,107 @@ test("emoji fields accept RGI sequences and refuse an impostor custom name", asy
   for(const emoji of ["🇺🇸","1️⃣","👩🏽‍💻","👍🏿","👨‍👩‍👧‍👦","❤️"]) assert.deepEqual((await call({emoji})).result,{emoji});
   await assert.rejects(call({emoji:`<:impostor:${E}>`}),invalid("emoji","Pick an emoji from the list."));
   assert.deepEqual((await call({emoji:`<:party:${E}>`})).result,{emoji:`<:party:${E}>`});
+});
+
+
+test("all-digit colour text from old tabs stays decimal, including row cells", async () => {
+  const {state,call} = serving();
+  state.pages = [tree(form(field("color","color"), list(field("color","color"))))];
+  for (const [color, expected] of [["657930",657930],["#657930",0x657930],["5865f2",0x5865f2],["0",0],["16777215",0xffffff]] as const) {
+    assert.deepEqual((await call({color,questions:[{color}]})).result, {color:expected,questions:[{color:expected}]});
+  }
+});
+
+test("oversized lists and showIf controllers are refused before hidden-field walks", async () => {
+  const {state,call} = serving();
+  const hide = {showIf:{lit:{key:"mode",equals:"pick"}}};
+  state.pages = [tree(form(field("mode","text",{max:{lit:4}}), field("words","text",{multiple:{lit:true},max:{lit:2},...hide}),
+    field("roles","role",{multiple:{lit:true},max:{lit:2},...hide}), list(field("mode","select",{multiple:{lit:true},max:{lit:2}}),field("channel","channel",hide))))];
+  for (const args of [{mode:Array(16000).fill(0)},{mode:"12345"},{mode:"hide",words:["a","b","c"]},{mode:"hide",roles:[R,R,R]},
+    {questions:[{mode:[1,2,3]}]}, {questions:Array(16000).fill(0)}]) await assert.rejects(call(args), (error:any) => error.code === "field_invalid");
+  assert.deepEqual(state.events, []); assert.deepEqual(state.people, []); assert.deepEqual(state.lists, []);
+});
+
+test("live fetches validate form pickers, scalar types, chips and rows before running, in every scope", async () => {
+  for (const scope of [{},{preview:true,guild:null,as:"admin"}]) {
+    const {state,read} = serving();
+    state.pages = [tree(form(field("channel","channel"),field("role","role"),field("person","member"),field("emoji","emoji"),
+      field("color","color"),field("time","time"),field("words","text",{multiple:{lit:true},max:{lit:2}}),
+      list(field("channel","channel")),{t:"Message",p:{of:{data:0,path:[]},live:{lit:true}}}))];
+    for (const args of [{channel:R},{role:C},{emoji:`<:elsewhere:${R}>`},{emoji:`<a:party:${E}>`},{color:"bad"},{time:"25:10"},
+      {words:["a","b","c"]},{questions:[{channel:R}]},{questions:Array(16000).fill(0)}]) {
+      const answer = (await read({questions:[],...args},scope))[0]!;
+      assert.equal(answer.ok,false,JSON.stringify(args));
+      if (!answer.ok) assert.equal(answer.error.code,"field_invalid");
+    }
+    assert.deepEqual(state.events,[]);
+    state.result = "Preview";
+    assert.ok((await read({questions:[{channel:C}],channel:C,role:R,emoji:`<:party:${E}>`,color:"657930",time:"18:30",words:["hi"]},scope))[0]!.ok);
+    assert.equal(state.events[0].args.color,657930);
+  }
+});
+
+test("live fetches keep member rights, same-server checks, hidden dropping and the 25-person budget", async () => {
+  const {state,read,bots} = serving();
+  state.pages=[tree(form(field("mode","text"),field("channel","channel",{showIf:{lit:{key:"mode",equals:"pick"}}}),
+    field("people","member",{multiple:{lit:true}}),list(field("person","member")),{t:"Message",p:{of:{data:0,path:[]},live:{lit:true}}}))];
+  const ids=Array.from({length:25},(_,i)=>String(BigInt(U)+BigInt(i)));
+  const tooMany=(await read({questions:[{person:E}],people:ids}))[0]!;
+  assert.ok(!tooMany.ok); if(!tooMany.ok) assert.equal(tooMany.error.message,"Pick at most 25 people.");
+  assert.deepEqual(state.people,[]); assert.deepEqual(state.events,[]);
+  bots.pageMember=async (_event:unknown,_manifest:unknown,id:string)=>{state.people.push(id);return id===U ? "Here" : null;};
+  const elsewhere=(await read({questions:[{person:E}]}))[0]!;
+  assert.ok(!elsewhere.ok); if(!elsewhere.ok) assert.equal(elsewhere.error.code,"field_invalid");
+  state.rights="member";
+  assert.ok((await read({questions:[],mode:"hide",channel:R}))[0]!.ok);
+  assert.deepEqual(state.events[0].args,{questions:[],mode:"hide"});
+  const denied=(await read({questions:[],mode:"pick",channel:C}))[0]!;
+  assert.ok(!denied.ok); if(!denied.ok) assert.equal(denied.error.status,403);
+});
+
+test("name limits are shared across servers and previews, but cached membership never crosses a server", async t => {
+  let now=1000;
+  t.mock.method(Date,"now",()=>now);
+  const {state,read,access,bots}=serving();
+  access.pageRights=async (_session?:unknown,_bot?:unknown,guild?:string)=>({rights:state.rights,guild:{id:guild??G,name:"Server"},version:1});
+  bots.pageMember=async (event:any,_manifest:unknown,id:string)=>{state.people.push(id);return `${event.guild}:${id}`;};
+  state.pages=[tree({t:"Message",p:{of:{data:0,path:[]}}})];
+  const ids=Array.from({length:110},(_,i)=>String(BigInt(U)+BigInt(i)));
+  state.result=ids.slice(0,50).map(id=>`<@${id}>`).join(" ");
+  const first=(await read())[0]!;
+  const other=(await read({}, {guild:C}))[0]!;
+  assert.ok(first.ok && other.ok);
+  assert.notDeepEqual(first.mentions,other.mentions);
+  assert.equal(state.people.length,100);
+  state.result=ids.slice(50).map(id=>`<@${id}>`).join(" ");
+  for(const scope of [{guild:R},{preview:true,guild:null},{}]) {
+    const answer=(await read({},scope))[0]!;
+    assert.ok(answer.ok); assert.equal(answer.mentions,undefined);
+  }
+  assert.equal(state.people.length,100);
+  now+=60_001;
+  assert.ok((await read())[0]!.ok); assert.equal(state.people.length,150);
+});
+
+test("the last lookup slots are shared synchronously across concurrent fetches", async t => {
+  t.mock.method(Date,"now",()=>1000);
+  const {state,read,routes}=serving();
+  state.pages=[tree({t:"Message",p:{of:{data:0,path:[]}}})];
+  const ids=Array.from({length:120},(_,i)=>String(BigInt(U)+BigInt(i)));
+  state.result=ids.slice(0,50).map(id=>`<@${id}>`).join(" "); await read();
+  state.result=ids.slice(50,95).map(id=>`<@${id}>`).join(" "); await read();
+  state.result=ids.slice(95).map(id=>`<@${id}>`).join(" ");
+  const answers=await routes.data(session,"bot",{guild:G,preview:false,version:1,fetches:[{name:"read",args:{}},{name:"read",args:{}}]});
+  assert.ok(answers.every(answer=>answer.ok)); assert.equal(state.people.length,100);
+  for(const answer of answers) if(answer.ok) assert.equal(Object.keys(answer.mentions!.users!).length,5);
+});
+
+test("custom emoji animation must match for methods and live previews", async () => {
+  const {state,call,read,bots}=serving();
+  state.pages=[tree(form(field("emoji","emoji"),{t:"Message",p:{of:{data:0,path:[]},live:{lit:true}}}))];
+  await assert.rejects(call({emoji:`<a:party:${E}>`}),invalid("emoji","Pick an emoji from the list."));
+  assert.ok(!(await read({emoji:`<a:party:${E}>`}))[0]!.ok);
+  bots.pickerEmojis=async()=>[{id:E,name:"party",animated:true}];
+  await assert.rejects(call({emoji:`<:party:${E}>`}),invalid("emoji","Pick an emoji from the list."));
+  assert.deepEqual((await call({emoji:`<a:party:${E}>`})).result,{emoji:`<a:party:${E}>`});
 });

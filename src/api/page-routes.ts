@@ -1,5 +1,5 @@
-import { formatPageUsers, formatPageTreeUsers, type PageUserNames } from "./page-users.ts";
-import { pageLiveData, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
+import { formatPageUsers, formatPageTreeUsers, pageUserName, type PageUserNames } from "./page-users.ts";
+import { pageLiveData, pageLiveMethods, pageBoundedArgs, pageNormalizedArgs, offeredFields, pageVisibleArgs, pageFieldValues, pageEmojiId, PAGE_CHANGED, pageMentionIds, pageMessagePaths, pagePickerProblem, serverPicker, type PageMentions, type PagePickerTargets } from "./page-fields.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { pageEvent } from "../app/page-calls.ts";
@@ -40,7 +40,7 @@ function refuseLiveAs(scope: Scope) {
 
 /** The most people one call's member fields may name together: each is a Discord lookup (`present`). */
 export const PAGE_PICKED_PEOPLE = 25;
-/** Bound work on browser args before visibility or field checks; room for 1,000 chips. */
+/** Bound work on browser args before visibility or field checks. */
 export const PAGE_ARGS_BYTES = CALL_LIMITS.argsBytes;
 /**
  * How many mentioned people one request's answers look up at once (each a lookup through the bot's host, as
@@ -79,13 +79,36 @@ export class PageGuard {
 
 export class PageRoutes {
   private readonly guard = new PageGuard();
+  private readonly nameBudgets = new Map<string, { at: number; used: number }>();
   private readonly names = new Map<string, { at: number; values: PageUserNames }>();
   private userNames(session: Session, bot: string, scope: Scope, version: number): PageUserNames {
     const now = Date.now();
-    for (const [key, entry] of this.names) if (now - entry.at > 60_000) this.names.delete(key);
+    for (const [key, entry] of this.names) if (now - entry.at >= 60_000) this.names.delete(key);
     const key = JSON.stringify([session.user.id, bot, scope.guild, scope.preview, version]);
-    if (!this.names.has(key)) this.names.set(key, { at: now, values: new Map() });
+    if (!this.names.has(key)) {
+      const values: PageUserNames = new Map();
+      values.allowLookup = () => {
+        const now = Date.now(), key = JSON.stringify([session.user.id, bot]);
+        for (const [key, entry] of this.nameBudgets) if (now - entry.at >= 60_000) this.nameBudgets.delete(key);
+        const budget = this.nameBudgets.get(key) ?? { at: now, used: 0 };
+        if (budget.used >= 100) return false;
+        budget.used++; this.nameBudgets.set(key, budget); return true;
+      };
+      this.names.set(key, { at: now, values });
+    }
     return this.names.get(key)!.values;
+  }
+  private readonly views = new Map<string, { all: PageTree[]; pages: PageTree[] }>();
+  private view(bot: string, preview: boolean, build: Awaited<ReturnType<Bots["pageBuild"]>>, level: "owner" | "guildAdmin" | "member", closed = false) {
+    const key = JSON.stringify([bot, preview, build.version, build.generation, build.savedHash, level, closed,
+      build.pages?.map(page => [page.id, page.sourceHash]), build.manifest.ui, build.manifest.config]);
+    let view = this.views.get(key);
+    if (!view) {
+      view = { all: [...(build.pages ?? [])], pages: viewerPages(build, level, closed) };
+      this.views.set(key, view);
+      if (this.views.size > 128) this.views.delete(this.views.keys().next().value!);
+    }
+    return view;
   }
   private readonly bots: Bots;
   private readonly access: GuildAccess;
@@ -189,7 +212,7 @@ export class PageRoutes {
     const viewer = scope.preview ? previewPageViewer(rights, me) : me;
     const level: "owner" | "guildAdmin" | "member" = rights === "manager" ? "guildAdmin" : rights;
     const closed = actor?.closed ?? false;
-    return { build, rights, closed, level, pages: viewerPages(build, level, closed), viewer, guild: actor?.guild ?? build.guild };
+    return { build, rights, closed, level, ...this.view(bot, scope.preview, build, level, closed), viewer, guild: actor?.guild ?? build.guild };
   }
 
   async list(session: Session, bot: string, scope: Scope) {
@@ -252,13 +275,19 @@ export class PageRoutes {
       if (current.closed || !mayAccess(current.rights === "manager" ? "guildAdmin" : current.rights, spec.access ?? "owner")) throw new ApiError(403, "page_forbidden", "You no longer have access");
       const level = current.rights === "manager" ? "guildAdmin" : current.rights;
       // What the viewer may see (and so send) follows the rights the call is made with.
-      if (level !== loaded.level) loaded.pages = viewerPages(loaded.build, level);
+      if (level !== loaded.level) Object.assign(loaded, this.view(bot, scope.preview, loaded.build, level));
       loaded.rights = current.rights;
       loaded.level = level;
     } else await this.bots.worked(session.user.id, bot);
-    const declarations = op === "method" ? offeredFields(loaded.build.pages ?? [], loaded.pages, name) : [];
-    if (declarations.some(field => field.conflict)) throw new ApiError(400, "field_invalid", PAGE_CHANGED);
-    if (op === "method") args = pageNormalizedArgs(declarations, pageVisibleArgs(loaded.pages, name, args));
+    const methods = op === "method" ? [name] : pageLiveMethods(loaded.all, name);
+    const checks = methods.map(method => ({ method, fields: offeredFields(loaded.all, loaded.pages, method) }));
+    const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
+    for (const { fields } of checks) {
+      if (fields.some(field => field.conflict)) refuse(PAGE_CHANGED);
+      const problem = pageBoundedArgs(fields, args);
+      if (problem) refuse(problem.message, problem.field);
+    }
+    for (const { method, fields } of checks) args = pageNormalizedArgs(fields, pageVisibleArgs(loaded.pages, method, args));
     const event = pageEvent({ bot, op, name, args, callId: id, version }, {
       user: loaded.viewer, rights: loaded.rights,
       guild: loaded.guild, surface: "web", preview: scope.preview,
@@ -272,11 +301,10 @@ export class PageRoutes {
       ?? (scope.preview ? people.find(person => person.id === id)?.name ?? null : null);
     // Each Discord request a channel or role list's read sends is charged to this viewer (`pickerList` says when one is sent).
     const spend = () => this.guard.charge(bot, session.user.id);
-    if (op === "method") {
+    if (checks.length) {
       // Which arguments are checked: the full build's. What each may hold: what the caller's own pages offer.
-      const fields = pageFieldValues(declarations, args);
+      const fields = checks.flatMap(check => pageFieldValues(check.fields, args));
       if (loaded.rights === "member" && fields.some(({ field }) => serverPicker(field))) throw new ApiError(403, "page_forbidden", "You no longer have access.");
-      const refuse = (problem: string | null, field?: string) => { if (problem) throw Object.assign(new ApiError(400, "field_invalid", problem), field ? { field } : {}); };
       for (const { field, value } of fields) {
         const problem = pagePickerProblem(field, value);
         refuse(problem, field.type === "list" && problem === PAGE_CHANGED ? undefined : field.name);
@@ -328,20 +356,14 @@ export class PageRoutes {
     if (op === "method") return { value: outcome.result ?? null };
     const raw = outcome.result ?? null;
     const ids = pageMentionIds(raw, pageMessagePaths(loaded.pages, name));
-    if (pageLiveData(loaded.build.pages ?? [], name)) {
-      const ask = [...ids.users].filter(id => !names.has(id)).slice(0, Math.max(0, 100 - names.size));
-      if (ask.length) this.guard.take(bot, session.user.id, ask.length);
-      // Reserve the charged names synchronously, so concurrent fetches neither charge nor ask twice.
-      for (const id of ask) names.set(id, turn(() => member(id)).then(name => name ? `@${name}` : id).catch(() => id));
-    }
-    const value = await formatPageUsers(loaded.pages, name, raw, names, member);
+    const live = pageLiveData(loaded.all, name);
+    const lookup = (id: string) => {
+      if (live) this.guard.charge(bot, session.user.id);
+      return turn(() => member(id));
+    };
+    for (const id of ids.users) pageUserName(names, id, lookup);
+    const value = await formatPageUsers(loaded.pages, name, raw, names, lookup);
     const mentions: PageMentions = {};
-    // Every lookup is started (and kept in `names`, within its 100) before any is waited for, the request's
-    // PAGE_MENTION_LOOKUPS at a time.
-    for (const id of ids.users) {
-      if (names.has(id) || names.size >= 100) continue;
-      names.set(id, turn(() => member(id)).then(name => name ? `@${name}` : id).catch(() => id));
-    }
     for (const id of ids.users) {
       const found = names.has(id) ? await names.get(id)! : id;
       if (found.startsWith("@")) (mentions.users ??= {})[id] = found.slice(1);
@@ -387,7 +409,7 @@ export class PageRoutes {
       try { name = await member(id); }
       catch { throw new ApiError(503, "page_unavailable", "Couldn't check that. Try again shortly."); }
       if (name !== null) found.add(id);
-      if (!names.has(id) && names.size < 100) names.set(id, Promise.resolve(name ? `@${name}` : id));
+      if (!names.has(id) && names.size < 100 && (!names.allowLookup || names.allowLookup())) names.set(id, Promise.resolve(name ? `@${name}` : id));
     }
     return found;
   }

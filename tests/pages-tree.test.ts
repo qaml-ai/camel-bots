@@ -445,7 +445,7 @@ test("pruning live Forms removes copied defaults and remaps later fetches", () =
 });
 
 test("pruning a controller removes dependent Fields and their copies in live preview args", () => {
-  const fields = '<Field name="kind" label="Kind" type="select" choices={bot.data("private").choices} default="private-kind" /><Field name="detail" label="Detail" type="text" default="private-detail" showIf={{key:"kind",equals:"private-kind"}} /><Field name="public" label="Public" type="text" default="hello" />';
+  const fields = '<Field name="kind" label="Kind" type="select" choices={[{label:"Private",value:"private-kind"}]} default={bot.data("private").kind} /><Field name="detail" label="Detail" type="text" default="private-detail" showIf={{key:"kind",equals:"private-kind"}} /><Field name="public" label="Public" type="text" default="hello" />';
   const original=kit4Tree('<Form action={bot.method("save")}>'+fields+'<FieldList name="questions" label="Questions" default={[{kind:"private-kind",detail:"private-detail",public:"hello"}]}>'+fields+'</FieldList><Message of={bot.data("preview")} live /></Form>');
   const before=JSON.stringify(original);
   const pruned=prunePage(original,"member",{methods:{save:"member"},data:{private:"owner",preview:"member"}})!;

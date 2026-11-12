@@ -1024,7 +1024,7 @@ Picture upload and a staff level were left out.
 | On | Prop | What it does, and what an old tab does |
 | --- | --- | --- |
 | `Field` | `type`: `color`, `emoji`, `time` | A colour (an integer, as an embed's `color`; Discord's role colour picker), one emoji (unicode, or `<:name:id>` from the server's own, listed by `GET /api/servers/:guild/bots/:bot/emojis` for managers), a time of day (`"HH:MM"`). Old tab: a text box; the server checks what comes back, and turns a typed `#rrggbb` into the integer. |
-| `Field` | `multiple` on `text` | Words as chips: a list of 1 to 100-character words, at most `max` (25, up to 1,000). Old tab: a string, which the server refuses. |
+| `Field` | `multiple` on `text` | Words as chips: a list of 1 to 100-character words, at most `max` (25, up to 500). Old tab: a string, which the server refuses. |
 | `Field` | `showIf: { key, equals }` | Shows the field only while an earlier sibling has that value (or one of a list): the same shape as Settings' `showIf`. A hidden field isn't drawn, checked or sent, and the server drops it from any call that would hide it. Old tab: every field shows; the server still drops hidden ones. |
 | `Field`, `FieldList` | `hint` | Help words under the label (fixed words, `config`, or a Window's row). Old tab: none. |
 | `Field` | `zone` | A canonical IANA name or a timezone setting: a datetime is picked in that zone, and the zone is named under the field. Old tab: the viewer's own zone. |
@@ -1050,13 +1050,27 @@ with no kit.
   reorder method only by its list: the compiler refuses anything else, and the method's `ids` is a field of its own
   that nothing else may name. When two stored declarations of one field disagree, the call is refused, never checked as
   either.
-- **Hidden fields** are dropped by a pure function of the args and the caller's own pruned pages, before any check.
-  A field may still be named like a Form arg (the field wins, as before), but not when it has `showIf`.
-- **Size.** A call's args over 32 KiB are refused before any check.
-- **Costs.** A live preview's name lookups cost the viewer one page token per name not already in their cache. The
-  emoji route reads through the same shared path as the picker check, costs one token a request, and is off with
+- **Hidden fields** are dropped by a pure function of the args and the caller's own pruned pages, after the size preflight and before value checks.
+  A field may still be named like a Form arg (the field wins, as before), but no caller of the same method may send
+  an arg named like a Field with `showIf`. A select controlling showIf needs literal choices with no outer spaces.
+- **Size and work.** Args over 32 KiB are refused first. Before visibility or normalization, sent FieldLists must
+  contain at most their `max` objects; chips and multiple picks must fit their `max`; showIf controllers must fit
+  their own fields. Checks then walk submitted keys, not every declared cell for every row. Declarations, offerings
+  and visibility rules are cached per version and viewer level. The existing 600 parts per page, 10 pages, 5 cells per
+  FieldList and 25 rows still bound declarations; no further authoring cap was added.
+- **Mention work.** Message and user-name paths are deduplicated and cached per version, viewer level and data name.
+  Each answer is walked against a trie of its paths, stopping mention collection at the id caps.
+- **Live previews.** A handler used by a live Message gets the same field checks as its Form's method before it runs,
+  including server membership, row checks and the 25-person budget. A bad fetch answers `field_invalid`.
+- **Old colour inputs.** All-digit strings mean decimal integers; `#rrggbb` and bare six-digit hex containing a letter
+  mean hex. The handler gets an integer. A custom emoji's name and animated flag must match the server's.
+- **Costs.** The 100-name minute budget is per viewer and bot across servers and preview versions. Cached names stay
+  scoped to their server. Names beyond the remaining budget stay ids, and the fetch still succeeds. Live preview names
+  still cost one page token each, charged without refusing a completed fetch. Discord emoji images, like avatars, have
+  a day-long private proxy cache. The emoji route reads through the same shared path as the picker check, costs one token a request, and is off with
   `PAGES_ENABLED`.
-- **Pruning drops a prop, not its part,** for Tab `count` and List/Table `reorder` (with its method name).
+- **Pruning drops a prop, not its part,** for Tab `count` and List/Table `reorder` (with its method name). Pruning a
+  FieldList also drops its Form, since that Form cannot save without the list.
 
 ### Teaching camel-builder
 

@@ -1,8 +1,15 @@
-import { isPageNode, resolvePath, type PageNode, type PagePath, type PageTree, type PageValue } from "../shared/pages/tree.ts";
+import { pagePaths, walkPagePaths, type PagePaths } from "./page-paths.ts";
+import { isPageNode, type PageNode, type PagePath, type PageTree, type PageValue } from "../shared/pages/tree.ts";
+
+const userPaths = new WeakMap<readonly PageTree[], Map<string, PagePath[]>>();
+const userTries = new WeakMap<readonly PagePath[], PagePaths<boolean>>();
 
 /** Paths rewritten for one data name, in the same order across all of the viewer's pages. */
-export function pageUserPaths(trees: PageTree[], name: string): PagePath[] {
-  const paths: PagePath[] = [];
+export function pageUserPaths(trees: readonly PageTree[], name: string): PagePath[] {
+  const cached = userPaths.get(trees)?.get(name);
+  if (cached) return cached;
+  const unique = new Map<string, PagePath>();
+  const add = (path: PagePath) => unique.set(JSON.stringify(path), path);
   for (const tree of trees) {
     const visit = (node: PageNode, row?: PagePath) => {
       const path = (v: unknown): PagePath | undefined => {
@@ -14,45 +21,50 @@ export function pageUserPaths(trees: PageTree[], name: string): PagePath[] {
       const format = node.p?.format;
       if (format && "lit" in format && format.lit === "user") {
         for (const prop of [node.p?.value, ...(node.c ?? []).filter(child => !isPageNode(child))]) {
-          const found = path(prop); if (found) paths.push(found);
+          const found = path(prop); if (found) add(found);
         }
       }
       const of = path(node.p?.of);
       const columns = node.p?.columns;
       if (of && columns && "lit" in columns && Array.isArray(columns.lit)) for (const col of columns.lit) {
-        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") paths.push([...of, "*", ...col.key.split(".")]);
+        if (col && typeof col === "object" && !Array.isArray(col) && col.format === "user" && typeof col.key === "string") add([...of, "*", ...col.key.split(".")]);
       }
       for (const child of node.c ?? []) if (isPageNode(child)) visit(child, row);
       if (node.row) visit(node.row, of);
     };
     visit(tree.root);
   }
+  const paths = [...unique.values()];
+  const cache = userPaths.get(trees) ?? new Map<string, PagePath[]>();
+  cache.set(name, paths); userPaths.set(trees, cache);
   return paths;
 }
 
 /** One page load's bounded name lookup, shared across a batch. Missing members keep their original id. */
-export type PageUserNames = Map<string, Promise<string>>;
-export async function formatPageUsers(trees: PageTree[], name: string, value: unknown, names: PageUserNames, lookup: (id: string) => Promise<string | null>) {
+export type PageUserNames = Map<string, Promise<string>> & { allowLookup?: () => boolean };
+/** Reserve before starting a lookup so concurrent fetches share both the promise and the viewer's budget. */
+export function pageUserName(names: PageUserNames, id: string, lookup: (id: string) => Promise<string | null>): Promise<string> | undefined {
+  const cached = names.get(id);
+  if (cached) return cached;
+  if (names.size >= 100 || names.allowLookup && !names.allowLookup()) return;
+  const pending = lookup(id).then(name => name ? `@${name}` : id).catch(() => id);
+  names.set(id, pending);
+  return pending;
+}
+export async function formatPageUsers(trees: readonly PageTree[], name: string, value: unknown, names: PageUserNames, lookup: (id: string) => Promise<string | null>) {
   const paths = pageUserPaths(trees, name);
-  const display = async (v: unknown) => {
-    if (typeof v !== "string" || !/^\d{15,21}$/.test(v)) return v;
-    if (!names.has(v)) {
-      if (names.size >= 100) return v;
-      names.set(v, lookup(v).then(name => name ? `@${name}` : v).catch(() => v));
-    }
-    return names.get(v)!;
-  };
-  const replace = async (at: unknown, path: PagePath): Promise<unknown> => {
-    if (!path.length) return display(at);
-    const [key, ...rest] = path;
-    if (key === "*" && Array.isArray(at)) return Promise.all(at.map(entry => replace(entry, rest)));
-    if (!at || typeof at !== "object" || !Object.hasOwn(at, key)) return at;
-    const copy = Array.isArray(at) ? [...at] : { ...at };
-    (copy as Record<string, unknown>)[String(key)] = await replace(resolvePath(at, [Array.isArray(at) ? Number(key) : key]), rest);
-    return copy;
-  };
-  for (const path of paths) value = await replace(value, path);
-  return value;
+  let trie = userTries.get(paths);
+  if (!trie) { trie = pagePaths(paths.map(path => ({ path, value: true }))); userTries.set(paths, trie); }
+  const found = new Map<string, Promise<string>>();
+  walkPagePaths(value, trie, entry => {
+    if (typeof entry !== "string" || !/^\d{15,21}$/.test(entry) || found.has(entry)) return entry;
+    const pending = pageUserName(names, entry, lookup);
+    if (pending) found.set(entry, pending);
+    return entry;
+  });
+  if (!found.size) return value;
+  const resolved = new Map(await Promise.all([...found].map(async ([id, promise]) => [id, await promise] as const)));
+  return walkPagePaths(value, trie, entry => typeof entry === "string" ? resolved.get(entry) ?? entry : entry);
 }
 
 /** Static and config-bound user labels can be resolved with the tree; data/row references wait for data. */
@@ -60,11 +72,8 @@ export async function formatPageTreeUsers(tree: PageTree, config: Record<string,
   const label = async (value: PageValue): Promise<PageValue> => {
     const id = "lit" in value ? value.lit : "config" in value ? config[value.config] : undefined;
     if (typeof id !== "string" || !/^\d{15,21}$/.test(id)) return value;
-    if (!names.has(id)) {
-      if (names.size >= 100) return value;
-      names.set(id, lookup(id).then(name => name ? `@${name}` : id).catch(() => id));
-    }
-    return { lit: await names.get(id)! };
+    const pending = pageUserName(names, id, lookup);
+    return pending ? { lit: await pending } : value;
   };
   const walk = async (node: PageNode): Promise<PageNode> => {
     const copy: PageNode = { ...node, p: { ...node.p } };

@@ -8,17 +8,20 @@ export const pageTime = (value: unknown): value is string =>
 let rgiEmoji: RegExp | null = null;
 try { rgiEmoji = new RegExp("^\\p{RGI_Emoji}$", "v"); } catch { /* an engine without the v flag */ }
 export const PAGE_CUSTOM_EMOJI = /^<a?:([A-Za-z0-9_]{2,32}):(\d{15,21})>$/;
-export function pageCustomEmoji(value: unknown): { name: string; id: string } | undefined {
+export function pageCustomEmoji(value: unknown): { name: string; id: string; animated: boolean } | undefined {
   if (typeof value !== "string") return;
   const match = PAGE_CUSTOM_EMOJI.exec(value);
-  return match?.[0] === value ? { name: match[1], id: match[2] } : undefined;
+  return match?.[0] === value ? { name: match[1], id: match[2], animated: value.startsWith("<a:") } : undefined;
 }
 export const pageEmoji = (value: unknown): boolean =>
   typeof value === "string" && (rgiEmoji?.exec(value)?.[0] === value || pageCustomEmoji(value) !== undefined);
 
-/** Older tabs submit colour text. Only six hex digits, with an optional #, can become an integer. */
+/** Old tabs show integer defaults as decimal text. Bare hex needs a letter to distinguish it. */
 export function pageColor(value: unknown): number | undefined {
-  if (typeof value === "string" && /^#?[0-9a-fA-F]{6}$/.exec(value)?.[0] === value) value = parseInt(value.replace(/^#/, ""), 16);
+  if (typeof value === "string") {
+    if (/^\d+$/.exec(value)?.[0] === value) value = Number(value);
+    else if (/^#?[0-9a-fA-F]{6}$/.exec(value)?.[0] === value) value = parseInt(value.replace(/^#/, ""), 16);
+  }
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff ? value : undefined;
 }
 

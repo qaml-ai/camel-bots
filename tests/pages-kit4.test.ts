@@ -72,12 +72,12 @@ test("FieldLists have local child paths and inherit their Form's method access",
 test("showIf targets earlier siblings in the same group, with matching values and no chains", () => {
   for (const type of ["text", "boolean", "select"]) {
     const equals = type === "boolean" ? "true" : '"yes"';
-    const body = field("enabled",type)+field("reason","text",`showIf={{key:"enabled",equals:${equals}}} required`);
+    const body = field("enabled",type,type === "select" ? 'choices={[{label:"Yes",value:"yes"}]}' : "")+field("reason","text",`showIf={{key:"enabled",equals:${equals}}} required`);
     compiled(form(body));
     compiled(form(group(body)));
     compiled(`<Button label="Edit" action={bot.method("save")} confirm="Save these changes?">${body}</Button>`);
   }
-  compiled(form(field("enabled","select","multiple")+field("reason","text",'showIf={{key:"enabled",equals:[1,"yes"]}}')));
+  compiled(form(field("enabled","select",'multiple choices={[{label:"One",value:1},{label:"Yes",value:"yes"}]}')+field("reason","text",'showIf={{key:"enabled",equals:[1,"yes"]}}')));
   for (const condition of ['{}','{ key: "enabled" }','{ key: "enabled", equals: [] }','{ key: "enabled", equals: {} }','{ key: "enabled", equals: null }','{ key: "enabled", equals: true, extra: 1 }',`{ key: "enabled", equals: [${Array(26).fill('true').join(',')}] }`]) refused(form(field("enabled","boolean")+field("reason","text",`showIf={${condition}}`)), "show_if_shape");
   const dependent = field("reason","text",'showIf={{key:"enabled",equals:true}}');
   refused(form(dependent+field("enabled","boolean")), "show_if_key");
@@ -359,7 +359,9 @@ test("showIf requires typed literal choices and a nonempty equals", () => {
       assert.match(result.problems[0]!.message, /showIf waits for a value.*boolean Field/);
     }
   }
-  compiled(form(field("mode", "select", 'choices={bot.data("options").choices}') + dependent(2)));
+  for (const choices of ['bot.data("options").choices', 'config.choices']) {
+    refused(form(field("mode", "select", `choices={${choices}}`) + dependent(2)), "show_if_choices");
+  }
 });
 
 test("FieldList children use showIf instead of when or unless", () => {
@@ -379,7 +381,7 @@ test("FieldList defaults can read saved rows from a data field and keep access p
   assert.equal(result.tree.v, 1);
   assert.equal(result.tree.kit, 4);
   const pruned = prunePage({ ...result.tree, access: "member" }, "member", { methods: { save: "member" }, data: { panel: "owner" } });
-  assert.ok(!pruned || !parts(pruned.root).some(node => node.t === "FieldList"));
+  assert.ok(!pruned || !parts(pruned.root).some(node => node.t === "FieldList" || node.t === "Form"));
   refused(form(group(field(), 'default={bot.data("panel")}')), "field_list_default");
 });
 
@@ -394,4 +396,52 @@ test("live preview compilation and pruning keep the same literal precedence and 
   for (const part of [field("kind", "text", 'default={config.text}'), group().replace('name="questions"', 'name="kind"')]) {
     refused(form(part + '<Message of={bot.data("preview", {kind:"welcome"})} live />'), "live_arg_clash");
   }
+});
+
+
+test("showIf fields cannot share args with any other caller on any page", () => {
+  const hidden = form(field("mode", "text") + field("target", "text", 'showIf={{key:"mode",equals:"pick"}}'));
+  const callers = [
+    '<Button label="Post" action={bot.method("save")} args={{target:"row-42"}} />',
+    '<Switch label="Post" value={false} action={bot.method("save")} args={{target:"row-42"}} />',
+    form(field("note"), 'args={{target:"row-42"}}'),
+    form(field("target"), 'args={{target:"row-42"}}'),
+    '<List of={bot.data("rows")} reorder={bot.method("save")} reorderArgs={{target:"row-42"}}>{(row) => <Text>{row.name}</Text>}</List>',
+  ];
+  for (const caller of callers) for (const together of [true, false]) {
+    const files: Record<string, string> = together ? {"ui/index.tsx":page(hidden+caller)} : {"ui/index.tsx":page(hidden),"ui/other.tsx":page(caller)};
+    const result = compilePages(files, {ui:{methods:{save:{access:"owner"}},data:{rows:{access:"owner"}}}} as BotManifest);
+    const problem = result.problems.find(problem => problem.code === "show_if_arg");
+    assert.ok(problem, JSON.stringify(result.problems));
+    assert.match(problem.message, /Rename the arg or the Field.*write args/);
+  }
+});
+
+test("pruning a required FieldList drops its Form and live fetch but retains unrelated content", () => {
+  const result = compiled('<Text>Still here</Text>' + form(group(field(), 'default={bot.data("panel").questions}') + '<Message of={bot.data("preview")} live />'));
+  const pruned = prunePage({...result.tree,access:"member"}, "member", {methods:{save:"member"},data:{panel:"owner",preview:"member"}})!;
+  assert.deepEqual(parts(pruned.root).map(node => node.t), ["Page","Text"]);
+  assert.deepEqual(pruned.data, []);
+  const owner = prunePage({...result.tree,access:"member"}, "owner", {methods:{save:"member"},data:{panel:"owner",preview:"member"}})!;
+  assert.ok(parts(owner.root).some(node => node.t === "Form"));
+});
+
+test("Switch help and disabled values and Message time require data fields", () => {
+  for (const prop of ["hint", "disabled"]) {
+    refused(`<Switch label="On" value={true} action={bot.method("save")} ${prop}={bot.data("state")} />`, "value_field");
+    compiled(`<Switch label="On" value={true} action={bot.method("save")} ${prop}={bot.data("state").${prop}} />`);
+  }
+  refused('<Message of={bot.data("preview")} time={bot.data("state")} />', "value_field");
+  compiled('<Message of={bot.data("preview")} time={bot.data("state").time} />');
+});
+
+test("literal choices have no outer spaces and chips defaults fit their word and count limits", () => {
+  for (const value of [" pick", "pick ", " pick ", "\tYES\n"]) refused(form(field("mode", "select", `choices={[{label:"Pick",value:${JSON.stringify(value)}}]}`)), "choice_spaces");
+  const chips = (value: unknown, max = 2) => field("words", "text", `multiple max={${max}} default={${JSON.stringify(value)}}`);
+  for (const value of [5, "word", [""], ["a".repeat(101)], ["x", "x"], ["a","b","c"]]) {
+    refused(form(chips(value)), "chips_default");
+    refused(form(group(chips(value))), "chips_default");
+    refused(form(group(field("words", "text", 'multiple max={2}'), `default={[{words:${JSON.stringify(value)}}]}`)), "chips_default");
+  }
+  for (const value of [[], ["hello", "world"], ["😀".repeat(100)]]) compiled(form(chips(value)));
 });
