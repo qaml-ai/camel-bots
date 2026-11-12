@@ -71,7 +71,7 @@ function caseWords(c: Case, length: string): { what: string; headline: string; b
   // A held Protect minors message, still up: timed out and left up for staff to report (its card's words), then gone.
   if (cardKind(c) === "minorsHeld" && messageUp(c)) [what, headline] = [timedFor ? PAGE.heldWhat(timedFor) : PAGE.heldByBot, c.status === "open" ? PAGE.heldByBot : PAGE.flaggedByBot];
   else if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [c.timed_out_until ? PAGE.removedTimedOut : PAGE.tag.removed, PAGE.removedByBot];
-  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.tag.unsure : PAGE.tag.checkOn, PAGE.flaggedByBot];
+  else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.tag.unsure : PAGE.checkOnWhat, PAGE.flaggedByBot];
   else {
     what = PAGE.what[c.kind] ?? PAGE.staffAction;
     if (c.kind === "timeout" && timedFor) what = PAGE.withLength(what, timedFor);

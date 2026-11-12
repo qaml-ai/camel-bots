@@ -373,7 +373,8 @@ test("the overview in a raid: every raid field; Ban 3 accounts? for three spam a
   const n = (key: string) => counts[key] ?? 0;
   assert.equal(raiders.length - n("ban"), 3, "three spam accounts to ban");
   const count = (value: number, one: string) => `${value} ${value === 1 ? one : `${one}s`}`;
-  const done = `${[`${count(n("deleted"), "message")} deleted`, `${count(n("timedOut"), "account")} timed out for 1 day`, `${count(n("held"), "new account")} held until it ends`, ...(n("ban") ? [`Banned ${n("banned")} of ${n("ban")}`] : [])].join(" · ")}.`;
+  // Round two's look ruling 15: fragments joined by " · ", so no period.
+  const done = [`${count(n("deleted"), "message")} deleted`, `${count(n("timedOut"), "account")} timed out for 1 day`, `${count(n("held"), "new account")} held until it ends`, ...(n("ban") ? [`Banned ${n("banned")} of ${n("ban")}`] : [])].join(" · ");
   const signs = row.signs.split("\n").filter(Boolean).join(" ").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const started = new RegExp(`^Started (just now|\\d+ minutes? ago)\\.${signs ? ` ${signs}` : ""}$`);
 
@@ -777,7 +778,7 @@ test("History: every case of the server, newest first, each with its headline, w
     [16, "Bo", "Banned by Ada", "Banned", "by Ada", ["Appealed", "warning"]],
     [15, "Cy", "Timed out by Ada", "Timed out for 1 hour", "by Ada", ["Appealed", "warning"]],
     [14, "Kim", "Removed by the bot", "Removed and timed out", "by the bot"],
-    [13, "Sam", "Flagged by the bot", "Check on them", "by the bot"],
+    [13, "Sam", "Flagged by the bot", "Flagged to check on them", "by the bot"],
     [12, "Cy", "Flagged by the bot", "Unsure", "by the bot"],
     [11, "Bo", "Removed by the bot", "Removed and timed out", "by the bot"],
     [10, "Bo", "Removed by the bot", "Removed", "by the bot", ["Undone", "default"]],

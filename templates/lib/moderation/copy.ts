@@ -351,7 +351,8 @@ export const PAGE = {
   }[message]} How to report: dis.gd/report.`,
   help: (rules: string, settings: string) => `Change the rules with ${rules} and everything else with ${settings}, in Discord.`,
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
-  raidDone: (done: string) => `${done}.`,
+  /** What raid mode did, the card's fragments joined by " · ": a small line of fragments takes no period. */
+  raidDone: (done: string) => done,
   banTitle: (n: number) => `Ban ${plural(n, "account")}?`,
   /** Ban's window says who: up to five names, then how many more ("This bans J0, J1 and 32 more."). */
   raidWho: (names: readonly string[], more: number) => names.length
@@ -383,6 +384,8 @@ export const PAGE = {
   withLength: (words: string, length: string) => `${words} for ${length}`,
   /** The bot's removal that timed them out too, as its card's title says it. */
   removedTimedOut: "Removed and timed out",
+  /** What the bot did with a Check on them flag (History, the record): it flagged it for staff, it punished no one. */
+  checkOnWhat: "Flagged to check on them",
   removedByBot: "Removed by the bot", flaggedByBot: "Flagged by the bot",
   /** A held Protect minors message's title while it is up: what is happening now (its report line says when it goes). */
   heldByBot: "Left up for staff to report",
