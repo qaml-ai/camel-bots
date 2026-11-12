@@ -690,8 +690,8 @@ test("59: a kick's accepted appeal tells Bo he can join again only while no ban 
     rig.inServer.set(`${GUILD}:${IDS.bo}`, null);
     ok(await acceptOnCard(rig, kick));
     assert.equal(appealOf(rig, kick)?.answer, "accepted");
-    // Ruling 63: nor "Good news" (its own test is below); ruling 69: a kick can't be taken back, so its appeal was accepted.
-    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "The staff of **Test server** accepted your appeal of the kick. You're still banned from **Test server**.");
+    // Ruling 63: nor "Good news" (its own test is below); rulings 69 and 74: a kick can't be taken back, so it was on their record.
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), "The staff of **Test server** looked at your appeal and took back the kick on your record. You're still banned from **Test server**.");
     ok(await rig.command("mod unban", { member: IDS.bo }));
     assert.equal(replyText(await checkAppeal(rig, kick, BO)), "**Good news.** The staff of **Test server** accepted your appeal. You can join again with an invite.");
   } finally { rig.close(); }
@@ -749,8 +749,8 @@ test("62: a ban's appeal accepted, then banned again before reading it (Bo with 
 // ── Ruling 63: an accepted appeal while a ban of theirs stands is never "Good news" ──
 
 const STILL_BANNED = (what: string) => `The staff of **Test server** looked at your appeal and took back ${what}. You're still banned from **Test server**.`;
-/** Ruling 69: what can't be taken back (a kick, a timeout that wasn't lifted) is said as the appeal accepted. */
-const ACCEPTED_BANNED = (what: string) => `The staff of **Test server** accepted your appeal of ${what}. You're still banned from **Test server**.`;
+/** Rulings 69 and 74: what can't be taken back (a kick, a timeout that wasn't lifted) was taken back on their record, never "accepted". */
+const ON_RECORD_BANNED = (what: string) => `The staff of **Test server** looked at your appeal and took back ${what} on your record. You're still banned from **Test server**.`;
 
 test("63: while a ban of theirs stands, an accepted appeal says what was taken back and that they're still banned, never \"Good news\" or \"join again\": Bo's kick (Check my appeal) and Cy's strike (the page's Accept: its DM, and Check my appeal)", options, async () => {
   const rig = await rigWith();
@@ -769,7 +769,7 @@ test("63: while a ban of theirs stands, an accepted appeal says what was taken b
     const card = await acceptOnCard(rig, kick);
     ok(card);
     assert.deepEqual(dms(card), [], "a kick's answer waits for Check my appeal");
-    assert.equal(replyText(await checkAppeal(rig, kick, BO)), ACCEPTED_BANNED("the kick"));
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), ON_RECORD_BANNED("the kick"));
 
     const page = await method(rig, "appeal", { case: strike, answer: "accept" });
     ok(page);
@@ -903,7 +903,7 @@ test("68: a 1-day ban that ended on a bot from before version 20 (no case for it
 
 // ── Ruling 69: the banned member's answer names only what was taken back ──
 
-test("69: while a ban of theirs stands, an accepted appeal names only what was taken back: Bo's kick says its appeal was accepted (Check my appeal), so does Cy's staff timeout that ended before the answer (the page), and Mo's, lifted by the answer, says the timeout was taken back (the card)", options, async () => {
+test("69: while a ban of theirs stands, an accepted appeal names only what was taken back: Bo's kick was taken back on his record (Check my appeal: ruling 74's words), so was Cy's staff timeout that ended before the answer (the page), and Mo's, lifted by the answer, says the timeout was taken back (the card)", options, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -919,10 +919,10 @@ test("69: while a ban of theirs stands, an accepted appeal names only what was t
     }
 
     ok(await acceptOnCard(rig, kick));
-    assert.equal(replyText(await checkAppeal(rig, kick, BO)), ACCEPTED_BANNED("the kick"));
+    assert.equal(replyText(await checkAppeal(rig, kick, BO)), ON_RECORD_BANNED("the kick"));
     const page = await method(rig, "appeal", { case: ended, answer: "accept" });
     assert.equal(answerText(page), "Accepted. Told them by DM.");
-    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [ACCEPTED_BANNED("the timeout")]);
+    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [ON_RECORD_BANNED("the timeout")]);
     const card = await acceptOnCard(rig, lifted);
     assert.ok(calls(card, "timeout").some(call => call.args[1] === mo.id), "the answer lifted Mo's timeout");
     assert.deepEqual(calls(card, "dm").map(call => call.args[1]), [STILL_BANNED("the timeout")]);
@@ -1028,7 +1028,7 @@ test("71: a ban's appeal once they were unbanned (Bo by Kai in Discord, Cy at hi
 
 // ── The re-check of 68 to 70 (security-mod8.md), ruling 73: the member's words follow the lift, not the intent ──
 
-test("73: an accepted timeout's appeal whose lift Discord answers \"Unknown Member\" (they aren't in the server) never says the timeout was taken back or lifted: Bo (the card) and Cy (the page), banned since, read their appeal of the timeout was accepted and they're still banned; Mo, who left, reads \"Good news\" and nothing of a timeout", options, async () => {
+test("73: an accepted timeout's appeal whose lift Discord answers \"Unknown Member\" (they aren't in the server) never says the timeout was lifted: Bo (the card) and Cy (the page), banned since, read it was taken back on their record (ruling 74's words) and they're still banned; Mo, who left, reads \"Good news\" and nothing of a timeout", options, async () => {
   const rig = await rigWith();
   try {
     decideWith(rig, {});
@@ -1045,12 +1045,40 @@ test("73: an accepted timeout's appeal whose lift Discord answers \"Unknown Memb
 
     const card = await acceptOnCard(rig, bo);
     assert.ok(calls(card, "timeout").some(call => call.args[1] === IDS.bo), "the lift was tried");
-    assert.deepEqual(calls(card, "dm").map(call => call.args[1]), [ACCEPTED_BANNED("the timeout")]);
+    assert.deepEqual(calls(card, "dm").map(call => call.args[1]), [ON_RECORD_BANNED("the timeout")]);
     const page = await method(rig, "appeal", { case: cy, answer: "accept" });
     assert.equal(answerText(page), "Accepted. Told them by DM.");
-    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [ACCEPTED_BANNED("the timeout")]);
+    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [ON_RECORD_BANNED("the timeout")]);
     const gone = await acceptOnCard(rig, left);
     assert.deepEqual(calls(gone, "dm").map(call => call.args[1]), ["**Good news.** The staff of **Test server** accepted your appeal."]);
     assert.deepEqual([bo, cy, left].map(id => statusOf(rig, id)), ["accepted", "accepted", "accepted"]);
+  } finally { rig.close(); }
+});
+
+// ── Ruling 74: a banned member is never told "accepted" ──
+
+test("74: while a ban of theirs stands, no answer says \"accepted\": Bo's kick (the card, then Check my appeal) and Cy's staff timeout that ended (the page's DM) were taken back on their record, Mo's strike (the page's DM, then Check my appeal) was taken back; each says they're still banned, never \"Good news\" or \"join again\"", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    ok(await rig.command("mod kick", { member: IDS.bo, reason: "spam" }));
+    ok(await rig.command("mod timeout", { member: IDS.cy, duration: "1h", reason: "loud" }));
+    ok(await rig.command("mod warn", { member: mo.id, reason: "spam" }));
+    const [kick, ended, strike] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy), lastCase(rig, mo.id)];
+    for (const [id, person] of [[kick, BO], [ended, CY], [strike, mo]] as const) ok(await appealFrom(rig, id, person));
+    rig.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() - 60_000, GUILD, ended);
+    for (const person of [BO, CY, mo]) {
+      ok(await rig.command("mod ban", { member: person.id, reason: "back and spamming" }));
+      rig.inServer.set(`${GUILD}:${person.id}`, null);
+    }
+
+    const card = await acceptOnCard(rig, kick);
+    assert.deepEqual(dms(card), [], "a kick's answer waits for Check my appeal");
+    const page = [await method(rig, "appeal", { case: ended, answer: "accept" }), await method(rig, "appeal", { case: strike, answer: "accept" })];
+    for (const run of page) assert.equal(answerText(run), "Accepted. Told them by DM.");
+    const words = [replyText(await checkAppeal(rig, kick, BO)), ...page.flatMap(run => calls(run, "dm").map(call => String(call.args[1]))), replyText(await checkAppeal(rig, strike, mo))];
+    assert.deepEqual(words, [ON_RECORD_BANNED("the kick"), ON_RECORD_BANNED("the timeout"), STILL_BANNED("the strike"), STILL_BANNED("the strike")]);
+    for (const text of words) assert.doesNotMatch(text, /accept|good news|join again|unbanned/i, text);
   } finally { rig.close(); }
 });

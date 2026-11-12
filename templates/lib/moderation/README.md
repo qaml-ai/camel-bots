@@ -180,9 +180,9 @@ after the press; a part that didn't go is named after "Done.":
 - `moderation_appeal`: `case`, `answer` (accept, keep, stop), `note`. Staff; accepting a ban's case needs Ban
   Members, a timeout's appeal Timeout Members. The card's Accept, Keep it, Stop their appeals. While a ban of theirs
   stands (another one, or one since), an accepted appeal's answer (its DM, or Check my appeal, read at the press) says
-  what was taken back and that they stay banned: never "Good news", "You're unbanned" or "join again". Only what was
-  taken back: a kick can't be, and a timeout that wasn't lifted wasn't (it ended, changed since, or Discord lifted
-  nothing: a banned member isn't in the server), so those say their appeal was accepted.
+  what staff took back and that they stay banned: never "accepted", "Good news", "You're unbanned" or "join again".
+  Only what was taken back: a kick can't be, and a timeout that wasn't lifted wasn't (it ended, changed since, or
+  Discord lifted nothing: a banned member isn't in the server), so those say staff took it back on their record.
   Someone in the server isn't banned: a timed ban that ended before version 20 wrote no case, so that read checks the
   member once, only to clear it (a read that fails keeps it). Accept on a timed ban ends its timer, as Undo does.
   Keep it on a ban's appeal once they were unbanned (anyone's unban, or its time's end) is refused before anything

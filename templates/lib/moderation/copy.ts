@@ -123,19 +123,19 @@ export const APPEAL = {
   accepted: (server: string) => `**Good news.** The staff of **${server}** accepted your appeal.`,
   acceptedWhat: { strike: "The strike is gone.", timeout: "Your timeout is lifted.", ban: "You're unbanned. You can join again with an invite.", kick: "You can join again with an invite." },
   /**
-   * An accepted appeal while a ban of theirs stands (another one, or one since): what was taken back (`done`, from
-   * takenBack), and that they stay banned. Never "Good news", never "join again". `again`: the answer lifted a ban, and
-   * they were banned since.
+   * An accepted appeal while a ban of theirs stands (another one, or one since): what staff took back (`done`, from
+   * takenBack), and that they stay banned. Never "accepted", never "Good news", never "join again". `again`: the answer
+   * lifted a ban, and they were banned since.
    */
   acceptedBanned: (server: string, done: string, again: boolean) =>
     `The staff of **${server}** ${done}. ${again ? `You've been banned from **${server}** again since.` : `You're still banned from **${server}**.`}`,
   /**
-   * Only what was taken back: a kick can't be, and a timeout that wasn't lifted (it ended, or changed since) wasn't, so
-   * those say which appeal was accepted.
+   * Only what was taken back: a kick can't be, and a timeout that wasn't lifted (it ended, changed since, or Discord
+   * lifted nothing) wasn't, so those were taken back on their record.
    */
   takenBack: {
     strike: "looked at your appeal and took back the strike", timeout: "looked at your appeal and took back the timeout", ban: "looked at your appeal and took back the ban",
-    kick: "accepted your appeal of the kick", timeoutStays: "accepted your appeal of the timeout",
+    kick: "looked at your appeal and took back the kick on your record", timeoutStays: "looked at your appeal and took back the timeout on your record",
   },
   kept: (server: string) => `The staff of **${server}** looked at your appeal and kept their decision.`,
   toldDm: "Told them by DM.", toldCheck: "They'll see it when they press Check my appeal.", toldNot: "Couldn't tell them. Their DMs are closed.",
