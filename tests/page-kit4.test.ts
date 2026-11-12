@@ -284,7 +284,7 @@ test("old tab colour strings become integers at top level and in FieldList rows"
   for (const value of ["#abc", "red", "123", "#123456\n"]) await assert.rejects(call({color:value, questions:[]}), invalid("color", "Pick a colour."));
 });
 
-test("args over 128 KiB are refused before any visibility or picker work, while 1,000 chips fit", async () => {
+test("args over 32 KiB are refused before any visibility or picker work, while 1,000 short chips fit", async () => {
   const { state, call, bots } = serving();
   const originalBuild = bots.pageBuild;
   let loaded = 0;
@@ -295,7 +295,7 @@ test("args over 128 KiB are refused before any visibility or picker work, while 
   assert.equal(loaded, 0);
   assert.deepEqual(state.events, []); assert.deepEqual(state.lists, []);
   state.pages = [tree(form(field("words", "text", {multiple:{lit:true},max:{lit:1000}})))];
-  const args = {words:Array.from({length:1000}, (_,i) => `${i}`.padEnd(100, "x"))};
+  const args = {words:Array.from({length:1000}, (_,i) => `word${i}`.padEnd(20, "x"))};
   assert.deepEqual((await call(args)).result, args);
   const schema = {type:"object",properties:{words:{type:"array",items:{type:"string"},maxItems:1000}}} as JsonSchema;
   assert.equal(jsonValueProblem(schema, args), null, "the runtime accepts the same size as the route");
