@@ -250,7 +250,7 @@ interface PropRule {
   /** Checks a literal. On a `value` it runs only when the value is fixed words or a fixed number. */
   check?: Check;
   /** The first kit that knows this prop. An older tab ignores it. */
-  kit?: 2 | 3 | 4;
+  kit?: 2 | 3 | 4 | 5;
   /** A `bare` prop as it is written, for the message when it is given a value: `<Text quote>`. */
   write?: string;
   /** A `value` that must come from data, config or the row: what to say when it is fixed words. */
