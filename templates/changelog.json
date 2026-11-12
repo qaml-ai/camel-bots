@@ -438,6 +438,18 @@
       ],
       "data": false,
       "summary": "New bots keep each server\u2019s data separate while stream notifications and private appeals continue to work."
+    },
+    {
+      "version": 22,
+      "kind": "safety",
+      "files": [
+        "lib/economy/README.md",
+        "lib/economy/format.ts",
+        "lib/economy/manage.ts",
+        "lib/economy/shop.ts"
+      ],
+      "data": false,
+      "summary": "The shop no longer sells a role above the setter's own, a role with staff powers, the bot's staff roles or the Verified role, and old items like that stop selling, so nobody can buy powers they weren't given."
     }
   ]
 }
