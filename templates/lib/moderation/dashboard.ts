@@ -213,10 +213,11 @@ function resultWords(fn: string, result: Result, permission: string): string {
     case "permission": return PAGE.refusal.permission(/\b(?:Ban|Kick|Timeout) Members\b/.exec(result.text)?.[0] ?? permission);
     case "gone": return fn === "answerAppeal" ? PAGE.appealGone : fn === "endRaid" || fn === "banRaiders" ? PAGE.raidOver : fn === "removeStrike" ? PAGE.strikeGone : PAGE.caseGone;
     // A ban a newer case replaced (undoCase, answerAppeal), or a step's ban kept on its own appeal (answerAppeal): what
-    // to do instead, without the command's slash (after an unban, that there's no ban to lift).
+    // to do instead, without the command's slash (after an unban, that there's no ban to lift, or to keep).
     case "handled": return fn === "endRaid" ? PAGE.refusal.raidHandled : fn === "banRaiders" ? clean ? text : PAGE.refusal.banning
       : /^The ban was changed since\./.test(text) ? PAGE.refusal.banReplaced : /^The ban's appeal was kept,/.test(text) ? PAGE.refusal.banKept
-        : text === REPLY.banEnded ? PAGE.banEnded : text === REPLY.unbannedSince ? PAGE.unbannedSince : PAGE.handled;
+        : text === REPLY.banEnded ? PAGE.banEnded : text === REPLY.unbannedSince ? PAGE.unbannedSince
+          : text === REPLY.nothingToKeep ? PAGE.refusal.nothingToKeep : PAGE.handled;
     case "nothing": return fn === "answerFlag" || fn === "removeFlagged" ? PAGE.refusal.wrongCase : fn === "undoCase" ? PAGE.refusal.cannotUndo : fn === "removeStrike" ? PAGE.strikeDone : PAGE.reload;
     // The roles' own sentence (mayActOn), or a take-back on the person's own case.
     case "target": return clean ? text : PAGE.refusal.target;

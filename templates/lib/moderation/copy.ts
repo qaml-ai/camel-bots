@@ -244,6 +244,8 @@ export const REPLY = {
   /** The same, when an unban replaced it: its time's end, or someone's unban. There's no ban, so nothing to unban. */
   banEnded: "The ban already ended, so there's no ban to lift.",
   unbannedSince: "They were unbanned since, so there's no ban to lift.",
+  /** Keep it on a ban's appeal after an unban (its time's end, or someone's): there's no ban left to keep. */
+  nothingToKeep: "They're unbanned now, so there's nothing to keep.",
   /** Accept on a strike whose step's ban had its own appeal kept: that ban stays, so the strike's appeal isn't accepted. */
   banKept: (unban: string) => `The ban's appeal was kept, so the ban stays. Unban with ${unban}.`,
   timeoutChanged: "Their timeout changed since, so it stays.", timeoutOver: "Their timeout had already ended.",
@@ -502,6 +504,8 @@ export const PAGE = {
     noDelete: "The bot can't delete messages in that channel. Give it Manage Messages there.",
     banReplaced: "The ban was changed since. Unban them in Discord, or answer the newer case.",
     banKept: "The ban's appeal was kept, so the ban stays. Unban them in Discord.",
+    /** Keep it on a ban's appeal after an unban: the card's words. */
+    nothingToKeep: REPLY.nothingToKeep,
   },
   reload: "That didn't work. Reload the page and try again.",
   caseGone: "That case is gone.",

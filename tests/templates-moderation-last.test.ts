@@ -927,3 +927,39 @@ test("69: while a ban of theirs stands, an accepted appeal names only what was t
     assert.deepEqual([kick, ended, lifted].map(id => statusOf(rig, id)), ["accepted", "accepted", "accepted"]);
   } finally { rig.close(); }
 });
+
+// ── Ruling 70: Keep it on a ban's appeal after an unban keeps nothing ──
+
+const NOTHING_TO_KEEP = "They're unbanned now, so there's nothing to keep.";
+/** Keep it on an appeal card: its form, with no note. */
+const keepOnCard = (rig: TemplateRig, id: number) => press(rig, `moderation:keep:${id}`, appealCardOf(rig, id), { modal: "moderation-answer", fields: { note: "" } });
+
+test("70: Keep it on a ban's appeal once they were unbanned (Bo by Kai in Discord, Cy at his 1-day ban's end) is refused on the card and the page before anything changes, and no answer reaches them (Check my appeal still waits); a ban a newer ban replaced (Mo) can still be kept", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "spam" }));
+    ok(await rig.command("mod ban", { member: IDS.cy, reason: "spam", for: "1" }));
+    ok(await rig.command("mod ban", { member: mo.id, reason: "spam" }));
+    const [bo, cy, old] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy), lastCase(rig, mo.id)];
+    for (const [id, person] of [[bo, BO], [cy, CY], [old, mo]] as const) ok(await appealFrom(rig, id, person));
+    await audit(rig, { action: "unban", target: IDS.bo, user: newAccount(300, "Kai").id });
+    ok(all(await fireTimers(rig, "unban")));
+    ok(await rig.command("mod ban", { member: mo.id, reason: "spam again" }));
+    assert.deepEqual([IDS.bo, IDS.cy, mo.id].map(user => cases(rig, user).map(c => c.kind)), [["ban", "discord-unban"], ["ban", "unban"], ["ban", "ban"]]);
+
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) {
+      const card = await keepOnCard(rig, id);
+      assert.equal(replyText(card), NOTHING_TO_KEEP, `case ${id}`);
+      const page = await method(rig, "appeal", { case: id, answer: "keep" });
+      refused(page, NOTHING_TO_KEEP);
+      assert.deepEqual([card, page].flatMap(run => calls(run, "dm")), [], `case ${id}`);
+      assert.deepEqual([statusOf(rig, id), appealOf(rig, id)?.answer], ["right", undefined], `case ${id}`);
+      assert.equal(replyText(await checkAppeal(rig, id, person)), "Staff haven't answered yet. Check again later.", `case ${id}`);
+    }
+    const kept = await method(rig, "appeal", { case: old, answer: "keep" });
+    assert.equal(answerText(kept), "Kept. They'll see it when they press Check my appeal.");
+    assert.equal(statusOf(rig, old), "kept");
+  } finally { rig.close(); }
+});

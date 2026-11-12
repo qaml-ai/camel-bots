@@ -149,6 +149,9 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (accept && ban && !(await mayDo(ctx, server, by.id, "ban"))) return refuse("permission", REPLY.noPermission("Ban Members", "unban"));
   if (accept && ban?.replaced) return refuse("handled", replacedWords(core, ban));
   if (accept && ban?.kept) return refuse("handled", REPLY.banKept(slash(core, "unban")));
+  // Keep it on a ban's own appeal once they were unbanned (anyone's unban, or its time's end) keeps nothing: refused
+  // too, so they're never told "kept their decision" while unbanned.
+  if (!accept && c.kind === "ban" && ban?.lifted) return refuse("handled", REPLY.nothingToKeep);
   // Lifting a timeout takes Timeout Members, as setting one does; and only the case's own is lifted (one changed since stays).
   if (accept && c.kind === "timeout" && !(await mayDo(ctx, server, by.id, "timeout"))) return refuse("permission", REPLY.noPermission("Timeout Members", "lift a timeout"));
   // Then who it is about: never their own case, and only below them (as giving it was).
