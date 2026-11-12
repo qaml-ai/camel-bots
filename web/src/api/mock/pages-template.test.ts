@@ -229,14 +229,16 @@ describe("the moderation template's page in the mock", () => {
   it("answers its appeals, one of them in a ticket", () => {
     const book = templateBook(NOW, BUSY);
     const rows = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
-    expect(rows.map(row => [row.case_id, row.can_answer, row.can_accept])).toEqual([[1226, true, true], [1225, true, true], [1224, false, false]]);
+    // Oldest appeal first; each appeal came after its case.
+    expect(rows.map(row => [row.case_id, row.can_answer, row.can_accept])).toEqual([[1225, true, true], [1226, true, true], [1224, false, false]]);
+    for (const row of rows) expect(book.cases.find(c => c.case_id === row.case_id)!.appeal!.at).toBeGreaterThan(row.at);
     // Each says what happened in History's words for the same case.
-    expect(rows.map(row => row.what)).toEqual(["Banned", expect.stringMatching(/^Removed( and timed out)?$/), "Timed out for 1 hour"]);
+    expect(rows.map(row => row.what)).toEqual([expect.stringMatching(/^Removed( and timed out)?$/), "Banned", "Timed out for 1 hour"]);
     for (const row of rows) {
       const [history] = read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q: String(row.case_id), page: 1, limit: 10 }).rows as Answer[];
       expect(row.what).toBe(history!.what);
     }
-    expect(rows[0]).toMatchObject({ accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. dax is told by DM.", keep_line: "dax is told by DM." });
+    expect(rows[1]).toMatchObject({ accept_line: "The ban is lifted. They need an invite to join again. You can paste one in the note. dax is told by DM.", keep_line: "dax is told by DM." });
     expect(rows[2]).toMatchObject({ ticket_id: expect.any(String), ticket_name: "ticket-0412" });
     expect(rows[2]!.accept_line).toBeUndefined();
     expect(refusal(book, "moderation_appeal", { case: 1224, answer: "accept" })).toBe("This appeal is in a ticket. Answer it there.");
@@ -257,7 +259,7 @@ describe("the moderation template's page in the mock", () => {
     const book = templateBook(NOW, { empty: false, noBan: true });
     for (const member of book.members.keys()) expect(read(book, "moderation_person", { member }).can_ban).toBe(false);
     expect(read(book, "moderation_overview").raid.can_ban).toBe(false);
-    const [dax] = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[];
+    const dax = (read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[]).find(row => row.case_id === 1226);
     expect([dax!.can_answer, dax!.can_accept]).toEqual([true, false]);
     expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: false, missing_line: "You need Ban Members to lift a ban." });
     expect(read(book, "moderation_person", { member: memberNamed(book, "noor") })).toMatchObject({ can_warn: true, can_kick: true, can_ban: false, missing_line: "You need Ban Members to ban." });
@@ -284,7 +286,7 @@ describe("the moderation template's page in the mock", () => {
     expect(history("1240")).toMatchObject({ headline: "Removed by the bot", what: "Removed and timed out" });
     // dax's ban: Accept is its undo while the appeal waits, and it stands as appealed. kato's, in a ticket, keeps Undo and
     // says where to answer it.
-    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: true, stands_line: "Appealed 20 minutes ago." });
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_undo: false, can_answer: true, can_accept: true, stands_line: "Appealed 14 minutes ago." });
     const kato = read(book, "moderation_case", { case: 1224 });
     expect(kato).toMatchObject({ can_undo: true, can_answer: false, ticket_id: expect.any(String), ticket_name: "ticket-0412", stands_line: "Appealed 10 minutes ago." });
     expect(kato.accept_line).toBeUndefined();
