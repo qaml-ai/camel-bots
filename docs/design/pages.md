@@ -1070,7 +1070,12 @@ the title. The guide teaches the sentence in `confirm` and the words in `submit`
 ### Versions and rolling back
 
 As in section 9: nothing is migrated, and rolling the web back is the old tab. An API rolled back to kit 3 after bots
-saved kit 4 pages serves their stored trees as they are: Tab `count` and `reorder` aren't pruned there (a method name,
-not access), a FieldList's cells aren't checked (a picker inside a row reaches the method unchecked, so a kit 4 bot's
-method checks its rows itself, as the pages-forms guide says), and live previews' lookups aren't charged. The older compiler refuses
-those page files at the next save.
+saved kit 4 pages serves their stored trees as they are, and its checks don't know kit 4:
+- Tab `count` and `reorder` aren't pruned as props (a method name reaches a viewer, not access), and a FieldList whose
+  default a viewer can't read is pruned without its Form.
+- A FieldList's cells, chips, colours, emojis and times aren't checked, and hidden fields aren't dropped: a picker
+  inside a row reaches the method unchecked, so a kit 4 bot's method checks its rows itself.
+- Live previews' args aren't checked like a call's, and their lookups aren't charged.
+- Reorder's `ids` and one-kind-of-caller rules aren't enforced.
+The older compiler refuses those page files at the next save. Rolling the API back is safe only before bots save kit 4
+pages; after that, roll forward.
