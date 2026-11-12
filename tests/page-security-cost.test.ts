@@ -136,6 +136,19 @@ function routeHarness(pages: PageTree[], names = ["rows"], answer = (_name: stri
   return { routes, bots, data, session, counts: () => ({ builds, runs }) };
 }
 const cpuMs = (before: NodeJS.CpuUsage) => { const used = process.cpuUsage(before); return (used.user + used.system) / 1000; };
+/**
+ * The least CPU of a few runs, each on a fresh harness: one run's CPU swings with whatever else the machine runs (the
+ * full suite runs four files at once), and the least of five is what the work itself costs.
+ */
+const leastCpu = async (make: () => { data(): Promise<unknown> }, times = 5) => {
+  let least = Infinity;
+  for (let i = 0; i < times; i++) {
+    const harness = make();
+    globalThis.gc?.();
+    const before = process.cpuUsage(); await harness.data(); least = Math.min(least, cpuMs(before));
+  }
+  return least;
+};
 
 // Keep author refusals explicit: a high-cardinality page must never silently compile with fewer name fields.
 test("compiler refuses the review's large name shapes with a code, part and remedy", t => {
@@ -310,13 +323,12 @@ test("security 3–8: whole 30-fetch routes spend under 100 ms CPU on names", as
     };
     for (const tree of plain) noNames(tree.root);
     for (const json of answers) {
-      const baseline = routeHarness(plain, names, () => JSON.parse(json)), named = routeHarness(pages, names, () => JSON.parse(json));
-      globalThis.gc?.();
-      const startPlain = process.cpuUsage(); await baseline.data(); const plainMs = cpuMs(startPlain);
-      globalThis.gc?.();
-      const startNamed = process.cpuUsage(); const results = await named.data(); const namedMs = cpuMs(startNamed);
+      const named = routeHarness(pages, names, () => JSON.parse(json));
+      const results = await named.data();
       assert.ok(results.every(result => result.ok), label);
       assert.deepEqual(named.counts(), { builds: 1, runs: 30 });
+      const plainMs = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)));
+      const namedMs = await leastCpu(() => routeHarness(pages, names, () => JSON.parse(json)));
       const added = Math.max(0, namedMs - plainMs);
       t.diagnostic(`${label}: 30 fetches ${namedMs.toFixed(2)} ms CPU, baseline ${plainMs.toFixed(2)}, names ${added.toFixed(2)}`);
       assert.ok(added < 100, `${label}: name work added ${added.toFixed(2)} ms CPU`);
@@ -333,10 +345,10 @@ test("30 fetches with deep, dense user positions stay within 100 ms CPU for name
   for (const node of plain[0]!.root.c as PageNode[]) node.row!.p!.format = { lit: "number" };
   const json = JSON.stringify(nested(prefix, Array(3000).fill(U)));
   assert.ok(json.length < 64_000);
-  const baseline = routeHarness(plain, names, () => JSON.parse(json)), named = routeHarness(pages, names, () => JSON.parse(json));
-  globalThis.gc?.(); const beforePlain = process.cpuUsage(); await baseline.data(); const plainMs = cpuMs(beforePlain);
-  globalThis.gc?.(); const beforeNames = process.cpuUsage(); const answers = await named.data(); const namedMs = cpuMs(beforeNames);
+  const answers = await routeHarness(pages, names, () => JSON.parse(json)).data();
   assert.ok(answers.every(answer => answer.ok));
+  const plainMs = await leastCpu(() => routeHarness(plain, names, () => JSON.parse(json)));
+  const namedMs = await leastCpu(() => routeHarness(pages, names, () => JSON.parse(json)));
   t.diagnostic(`dense 16-part positions: ${namedMs.toFixed(2)} ms CPU, baseline ${plainMs.toFixed(2)}, names ${(namedMs - plainMs).toFixed(2)}`);
   assert.ok(namedMs - plainMs < 100);
 });
