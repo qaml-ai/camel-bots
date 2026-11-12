@@ -86,6 +86,18 @@ test("invalid pages block check, preview and release before pinning; backend typ
   assert.equal((await db.query("select * from bot_versions where bot = 'bad-pages'")).rows.length, 0);
 });
 
+test("a bundled draft reports both page problems and backend type errors in one check", async () => {
+  const api = bots();
+  const broken = { "bot.ts": `${code}\nconst count: number = "not a number";`, "ui/index.tsx": page.replace('"stats"', '"missing"') };
+  const bundled = await api.bundle("bad-pages-and-types", broken);
+  assert.equal(bundled.ok, false);
+  assert.ok(!bundled.ok && bundled.built?.script, "page refusals retain the JS bundle for typechecking");
+  const checked = await api.checkDraft({ files: broken, problems: [], ignored: [] });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.problems.some(problem => problem.file === "ui/index.tsx" && problem.message.includes("missing")));
+  assert.ok(checked.problems.some(problem => problem.file === "bot.ts" && /not assignable/.test(problem.message)));
+});
+
 test("page-only edits invalidate source hashes; notes do not", () => {
   assert.notEqual(sourceHash(files), sourceHash({ ...files, "ui/index.tsx": page + "\n" }));
   assert.equal(sourceHash(files), sourceHash({ ...files, "NOTES.md": "notes" }));

@@ -1736,13 +1736,13 @@ export class Bots {
   }
 
   /** Bundle the draft: its script, manifest and handlers, or what is wrong. */
-  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; warnings?: string[] }> {
+  async bundle(bot: string, sources?: Record<string, string>): Promise<{ ok: true; script: string; manifest: BotManifest; handlers: HandlerName[]; pages: PageTree[]; warnings: string[] } | { ok: false; problems: BundleError["problems"]; warnings?: string[]; built?: { script: string; manifest: BotManifest; handlers: HandlerName[] } }> {
     try {
       const files = sources ?? await this.saved(bot);
       const bundled = await bundleBot(codeOf(files), ENTRY, this.deps.pool ? { pool: this.deps.pool } : {});
       const compiled = compilePages(files, bundled.manifest);
       const warnings = [...compiled.warnings, ...uiWarnings(bundled.manifest.ui)];
-      if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings };
+      if (compiled.problems.length) return { ok: false, problems: compiled.problems, warnings, built: bundled };
       return { ok: true, ...bundled, pages: compiled.pages, warnings };
     } catch (error) {
       if (error instanceof BundleError) return { ok: false, problems: error.problems };
@@ -1843,7 +1843,8 @@ export class Bots {
   async checkDraft(draft: Draft, bot?: string) {
     const sources = codeOf(draft.files);
     const bundled = draft.problems.length ? { ok: false as const, problems: draft.problems } : await this.bundle("", draft.files);
-    const types = bundled.ok ? await this.types(sources) : [];
+    // Page refusals still block preview and release, but a JS bundle that built can report its type errors now too.
+    const types = bundled.ok || ("built" in bundled && bundled.built) ? await this.types(sources) : [];
     const problems = [...(bundled.ok ? [] : bundled.problems), ...types];
     const voice = bundled.ok && this.deps.voiceLibrary ? await validateVoice(this.deps.voiceLibrary, bundled.manifest.voiceCharacter) : { problems: [], warnings: [] };
     problems.push(...voice.problems);
@@ -3197,6 +3198,23 @@ export class Bots {
     });
   }
 
+  /** Server emojis, through the bot's own app, with the same copy as page field checks. */
+  async configEmojis(guild: string, bot: string, fresh = false): Promise<ConfigEmoji[]> {
+    return this.labels("emojis", guild, bot, fresh, async () => {
+      const { rest, app } = await this.appRest(bot);
+      return { value: await offeredEmojis(guild, rest, !!app), keep: true };
+    });
+  }
+
+  async pickerEmojis(guild: string, bot: string, ids: readonly string[], spend: () => void): Promise<ConfigEmoji[]> {
+    return this.pickerList("emojis", guild, bot, ids, async app => ({ value: await offeredEmojis(guild, pickerRest(await this.restOf(app), spend), !!app), keep: true }));
+  }
+
+  /** Display names include managed roles. A separate copy can never admit them to a role picker. */
+  async pageRoles(guild: string, bot: string, spend: () => void): Promise<ConfigRole[]> {
+    return this.pickerList("displayRoles", guild, bot, [], async app => ({ value: await offeredRoles(guild, pickerRest(await this.restOf(app), spend), !!app, true), keep: true }));
+  }
+
   /**
    * A page call's picker check (docs/design/pages.md §10, "Pickers"): the server's channels as `configChannels` offers
    * them, to look `ids` up in. See `pickerList` for when Discord is asked; `spend` is told of each request this asker's
@@ -3218,7 +3236,7 @@ export class Bots {
    * So ids that aren't there (made up, or another server's) can't make each call read the server. A read that is kept
    * fills the pickers' copy.
    */
-  private async pickerList<T extends { id: string }>(kind: "channels" | "roles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async pickerList<T extends { id: string }>(kind: "channels" | "roles" | "emojis" | "displayRoles", guild: string, bot: string, ids: readonly string[], read: (app: string | null) => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? null;
     const key = `${kind}:${app ?? ""}:${guild}`, now = Date.now();
     const kept = this.configLabels.get(key) as { at: number; value: T[] } | undefined;
@@ -3274,7 +3292,7 @@ export class Bots {
       username: member.user.username, avatar: member.avatar || member.user.avatar ? discordAvatar(member.user, member, guild) : null }));
   }
 
-  private async labels<T>(kind: "channels" | "roles", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
+  private async labels<T>(kind: "channels" | "roles" | "emojis", guild: string, bot: string, fresh: boolean, read: () => Promise<{ value: T[]; keep: boolean }>): Promise<T[]> {
     const app = (await this.deps.admin.directory.bot(bot))?.app ?? "";
     const key = `${kind}:${app}:${guild}`;
     const kept = this.configLabels.get(key);
@@ -3325,7 +3343,7 @@ export class Bots {
    * `pw_…`, is not), Alex and Sam. Settings keep their existing checks; page calls check ids against these lists. Which
    * channels the whole server sees is the copied server's (`previewPrivate`); every other test channel is everyone's.
    */
-  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[]; members: ConfigMember[] }> {
+  async previewConfigTargets(user: string, bot: string): Promise<{ channels: ConfigChannel[]; roles: ConfigRole[]; displayRoles: ConfigRole[]; emojis: ConfigEmoji[]; members: ConfigMember[] }> {
     // A shared bot's collaborators set its settings too (src/api/sharing.ts), with its pickers.
     const { previewGeneration } = await this.worked(user, bot);
     const copied = await this.deps.copies?.read(user, bot).catch(() => null);
@@ -3336,6 +3354,9 @@ export class Bots {
       channels: targets.channels.filter((channel): channel is typeof channel & { kind: ConfigChannelKind } => (CONFIG_CHANNEL_KINDS as readonly string[]).includes(channel.kind))
         .map(channel => ({ id: channel.id, name: channel.name, kind: channel.kind, category: null, everyoneCanView: !hidden.has(channel.id) })),
       roles: targets.roles.filter(role => !role.managed).map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 })),
+      displayRoles: targets.roles.map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 })),
+      // The test server has no persisted emojis. RecordingDiscordHost.listEmojis starts empty each run too.
+      emojis: [],
       // A picker's people are Discord ids (ConfigMember): an owner without one is still themself in page calls (previewPagePeople).
       members: previewPagePeople({ id: user, name: person?.name ?? "You", username: person?.username, avatarUrl: person?.avatar_url }).filter(person => isSnowflake(person.id)),
     };
@@ -3543,14 +3564,22 @@ async function offeredChannels(guild: string, listing: { all: Array<ConfigChanne
 }
 
 /** A server's roles a role setting may offer (`configRoles`), read with `rest`; `own`: the bot's own app's client. */
-async function offeredRoles(guild: string, rest: DiscordRest, own: boolean): Promise<ConfigRole[]> {
+async function offeredRoles(guild: string, rest: DiscordRest, own: boolean, display = false): Promise<ConfigRole[]> {
   let roles: Array<{ id: string; name: string; color?: number; position?: number; managed?: boolean }>;
   try { roles = await rest.get(`/guilds/${guild}/roles`); }
   catch (error) { throw channelsError(error, own); }
-  return roles.filter(role => role.id !== guild && !role.managed)
+  return roles.filter(role => display || role.id !== guild && !role.managed)
     .sort((a, b) => (b.position ?? 0) - (a.position ?? 0) || a.id.localeCompare(b.id))
     .map(role => ({ id: role.id, name: role.name, color: role.color ?? 0 }));
 }
+
+async function offeredEmojis(guild: string, rest: DiscordRest, own: boolean): Promise<ConfigEmoji[]> {
+  let emojis: Array<{ id: string; name: string | null; animated?: boolean }>;
+  try { emojis = await rest.get(`/guilds/${guild}/emojis`); }
+  catch (error) { throw channelsError(error, own); }
+  return emojis.flatMap(emoji => emoji.name === null ? [] : [{ id: emoji.id, name: emoji.name, animated: emoji.animated === true }]);
+}
+export interface ConfigEmoji { id: string; name: string; animated: boolean }
 export interface ConfigChannel {
   id: string; name: string; kind: ConfigChannelKind; category: string | null;
   /** Internal only: everyone in the server sees it (everyoneSees). Missing when that can't be told: no one does. */

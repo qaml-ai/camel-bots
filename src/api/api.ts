@@ -8,7 +8,7 @@ import { limitHit } from "../ops/limit-hits.ts";
 import type { Rewards } from "../app/rewards.ts";
 import { REWARDS } from "../shared/rewards.ts";
 import type { Referrals } from "../app/referrals.ts";
-import type { z } from "zod";
+import { z } from "zod";
 import { ALL_CHANNELS, AppError, InstallExchangeError, MAX_APPS_PER_OWNER, PICTURE_PATH, ProfileError, completeInstall, deleteInstallWebhook, installUrl, readInstallRedirect, type DiscordApps, type PgBotDirectory } from "../discord/index.ts";
 import { appView, checkView } from "./apps.ts";
 import { changesVia } from "./bot-changes.ts";
@@ -56,6 +56,10 @@ import type { GuildAccess } from "./guild-access.ts";
 import { TERMS_VERSION } from "../shared/legal.ts";
 import * as S from "./schemas.ts";
 import { TIPS_STOP_PATH, helloChannelOf, tipsUserOf, type FirstUsers } from "./first-users.ts";
+
+const ConfigEmoji = z.object({ id: S.ConfigRole.shape.id, name: z.string(), animated: z.boolean() }).meta({ id: "ConfigEmoji" });
+const ConfigEmojis = z.object({ emojis: z.array(ConfigEmoji) }).meta({ id: "ConfigEmojis" });
+const PreviewConfigTargets = S.ConfigTargets.extend({ emojis: z.array(ConfigEmoji) }).meta({ id: "PreviewConfigTargets" });
 
 export interface ApiConfig {
   publicLinks?: PublicLinks;
@@ -1320,6 +1324,8 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
     ok(S.ConfigChannels, await guildAccess().channels(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/servers/:guild/bots/:bot/roles", async (_request, params, context) =>
     ok(S.ConfigRoles, await guildAccess().roles(signedIn(context), params.guild, params.bot)));
+  route("GET", "/api/servers/:guild/bots/:bot/emojis", async (_request, params, context) =>
+    ok(ConfigEmojis, await guildAccess().emojis(signedIn(context), params.guild, params.bot)));
   route("GET", "/api/guilds/:guild/channels", async (request, params, context) => {
     const session = signedIn(context);
     // ?bot: as that bot's own Discord app sees them, when it has one.
@@ -1439,7 +1445,7 @@ export function createApi(config: ApiConfig): (request: Request) => Promise<Resp
   route("GET", "/api/bots/:id/config", async (request, params, context) =>
     ok(S.BotConfig, await bots.config(signedIn(context).user.id, params.id, new URL(request.url).searchParams.get("preview") === "true", new URL(request.url).searchParams.get("guild") ?? undefined)));
   route("GET", "/api/bots/:id/config/preview-targets", async (_request, params, context) =>
-    ok(S.ConfigTargets, await bots.previewConfigTargets(signedIn(context).user.id, params.id)));
+    ok(PreviewConfigTargets, await bots.previewConfigTargets(signedIn(context).user.id, params.id)));
   route("PATCH", "/api/bots/:id/config", async (request, params, context) => {
     const session = signedIn(context), url = new URL(request.url);
     const preview = url.searchParams.get("preview") === "true", guild = url.searchParams.get("guild") ?? undefined;
@@ -1991,6 +1997,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "GET", path: "/api/servers/{guildId}/bots", summary: "The bots installed in a server whose settings for that server the caller may change: every one when they manage it (owner, Administrator or Manage Server, as Discord says now), else the ones they own. 403 not_a_manager when none; 503 discord_unavailable (with Retry-After) when Discord can't say", response: S.ServerBots },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/channels", summary: "The server's channels a channel setting of the bot may offer, as its Discord app sees them (every kind but threads; ones it can't view left out). For the server's managers, and the bot's owner while a member of that server (403 not_in_server: paste an id instead, checked at save). 409 app_not_installed, 429, 503 discord_unavailable when Discord can't say", response: S.ConfigChannels },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/roles", summary: "The server's roles a role setting of the bot may offer, highest first: not @everyone, nor bots' or integrations' own roles. Rights and failures as for channels", response: S.ConfigRoles },
+  { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/emojis", summary: "The server's custom emojis as the bot's app sees them. Rights and failures as for roles", response: ConfigEmojis },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/members", summary: "Find people in the server through the bot's Discord app. At most 25; the same words in the same server are answered again from a copy for 10 seconds. Rights and failures as for channels; 429 page_rate_limited (with retryAfterMs) past the person's page budget for the bot (300 a minute, 60 at once, shared with its page reads and calls); 404 pages_off when pages are off", query: { q: "Name to find, or a Discord id (17 to 20 digits) for that one member if they are in the server (else an empty list). Required. 1 to 100 characters." }, response: S.ConfigMembers },
   { method: "GET", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "One bot's settings for this server: its server fields only (never bot-only fields or other servers), each with its inherited value and source. For its owner, editors or the server's managers; they get 404 when the bot isn't installed there. Everyone else gets the same 403 not_a_manager for an absent installation or insufficient rights; 503 discord_unavailable", response: S.BotConfig },
   { method: "PATCH", path: "/api/servers/{guildId}/bots/{botId}/settings", summary: "Change this server's settings of the bot; null uses the bot default. Needs revision, baseRevision and schemaVersion from the read (409 config_conflict means reload). Rights are checked again first; a bot-only field is a 400", body: S.SetBotConfig, response: S.BotConfig },
@@ -2039,7 +2046,7 @@ export const API_ROUTES: Array<{ method: string; path: string; summary: string; 
   { method: "POST", path: "/api/public-bots/{code}/pages/call", summary: "Page method through a public code with fresh authorization and call-id dedupe", body: PublicPageCallInput, response: PageCallResult },
   { method: "GET", path: "/api/pages/img", summary: "Bounded image proxy for allowed HTTPS hosts, without forwarded credentials", query: { u: "Allowed image URL" }, produces: "image/*" },
   { method: "GET", path: "/api/bots/{id}/config", summary: "Owner settings from the live manifest, or current draft with preview=true; values are independent of releases", response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
-  { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: S.ConfigTargets },
+  { method: "GET", path: "/api/bots/{id}/config/preview-targets", summary: "The test server's channels, roles, emojis and people, for Preview pickers. Channels and roles may come from a copied server. People are the owner (when they signed in with Discord), Alex and Sam. Owner only", response: PreviewConfigTargets },
   { method: "PATCH", path: "/api/bots/{id}/config", summary: "Set owner settings without a release; null resets a value. 409 config_conflict means reload settings. preview=true changes isolated preview values", body: S.SetBotConfig, response: S.BotConfig, query: { preview: "true: use the current draft and isolated preview values" } },
   { method: "GET", path: "/api/bots/{id}/secrets", summary: "The bot's secrets (ctx.secrets): their names and when each was set, never a value", response: S.BotSecrets },
   {
