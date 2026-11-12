@@ -213,7 +213,7 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
         field's own label). */}
     {across && rows.length ? <div className="dash-flist-head" aria-hidden="true">
       <span className="dash-flist-head-end" />
-      <span className="dash-flist-head-cells">{list.fields.map(field => <span key={field.name} className={cn("dash-flist-head-cell", field.required && "is-required")} style={cellFlex(field)}>{field.label}</span>)}</span>
+      <span className="dash-flist-head-cells">{list.fields.map(field => <span key={field.name} className={cn("dash-flist-head-cell", field.required && "is-required", field.type === "boolean" && "is-switch")} style={cellFlex(field)}>{field.label}</span>)}</span>
       <span className="dash-flist-head-end" />
     </div> : null}
     {rows.length ? <ol ref={box} className={cn("dash-flist-rows", across ? "is-across" : "is-stacked", compact && "is-compact")} aria-labelledby={labelId}>

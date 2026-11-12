@@ -3145,6 +3145,8 @@
   .dash-flist-head-cells { display: flex; flex: 1 1 auto; gap: 12px; min-width: 0; }
   .dash-flist-head-cell { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dash-flist-head-cell.is-required::after { content: " *"; color: var(--dc-red-text); }
+  /* A switch's column is as narrow as the switch: its label may run on into the room over the bin. */
+  .dash-flist-head-cell.is-switch { overflow: visible; text-overflow: clip; }
   .dash-flist-rows.is-across .dash-flist-cells { flex-direction: row; align-items: flex-start; }
   /* Stacked: a grid of columns at least 176px wide; long words, chips, a colour, a date with its time on a line each.
      A switch sits on its label's line, level with the fields beside it. The grip and the bin face the first field. */
