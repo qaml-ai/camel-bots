@@ -91,6 +91,10 @@ export const REPLY = {
   /** A lift Discord refused: what stays, then why (never in the words "time out", which name a timeout that wasn't set). */
   timeoutStays: (why: string) => `Their timeout couldn't be lifted.${why ? ` ${why}` : ""}`,
   botBelow: "The bot's role must be above theirs (Server Settings > Roles), and it needs Timeout Members.",
+  /** Undo or Accept of a staff timeout the bot's role isn't above (Discord refuses the lift as it refuses setting one). */
+  cantLift: (name: string) => `The bot's role isn't above ${name}, so it can't lift their timeout.`,
+  /** A moderator Discord timed out: Discord leaves them only reading until it ends, whatever their roles. */
+  youreTimedOut: "You're timed out in this server, so you can't do that until it ends.",
 };
 
 /** APPEAL's lines: how an answered appeal reaches them. */
@@ -150,7 +154,11 @@ export const PAGE = {
   unstrike: (step: string) => step ? `Their next strike becomes a ${step}.` : "Their next strike sets off nothing.",
   /** Why a member's or a case's button is missing (look 16): what the viewer needs, or what the bot can't do. */
   youNeed: (permissions: string, verbs: string) => `You need ${permissions} to ${verbs}.`,
+  /** The same, for a viewer Discord timed out: what they lack comes back when it ends. */
+  timedOut: REPLY.youreTimedOut,
   botBelow: (name: string) => `The bot's role isn't above ${name}, so it can only warn them.`,
+  /** Why Undo or Accept is missing on a staff timeout still on, when the bot's role isn't above theirs. */
+  cantLift: (name: string) => REPLY.cantLift(name),
   toldOn: "The bot tells them by DM, with your reason. Your name isn't in it.",
   toldOff: (settings: string) => `The bot doesn't tell them. Tell them by DM is off in ${settings}.`,
   timedOutFor: (left: string) => `Timed out for ${left}.`,
@@ -212,13 +220,15 @@ export const PAGE = {
   /** A staff timeout's Undo and Accept lift it only while it is the case's own. */
   timeoutUnlessChanged: "Their timeout is lifted, unless it was changed since.", timeoutEnded: "Their timeout already ended, so nothing is lifted.",
   unbannedInvite: "They're unbanned. They need an invite to join again.",
-  /** A ban case a newer ban or unban changed since: Undo and Accept leave the ban as it is. */
-  banChanged: (unban: string) => `Their ban changed since, so it stays as it is. To lift it, use ${unban} in Discord or the newer case.`,
+  /** Why Undo or Accept is missing on a ban a newer ban or unban replaced (they would be refused). */
+  banReplaced: (unban: string) => `The ban was changed since. Unban with ${unban} in Discord, or answer the newer case.`,
   alsoBack: (back: number, others: number) => `This also puts back ${back < others ? `${back} of the other ${others} messages` : others === 1 ? "the other message" : `the other ${others} messages`} removed with it.`,
   alsoUndone: (n: number) => `This also undoes ${n === 1 ? "the other removal" : `the other ${n} removals`} made with it.`,
   /** A scam's cleanup: the member's other messages of its last 10 minutes, which Undo and Accept put back too. */
   sweptBack: (n: number) => `This also puts back ${n === 1 ? "1 more message" : `${n} more messages`} of theirs that the bot deleted with the scam link.`,
   sorry: (name: string) => `${name} gets a DM that says sorry.`,
+  /** Undo's answer when more was removed onto the card after its window opened: those are left (undoCase's `left`). */
+  leftSince: (n: number) => n === 1 ? "1 more message was removed since. It stays removed." : `${n} more messages were removed since. They stay removed.`,
   heldStays: "The message stays up.",
   learns: "The bot will be a little less strict about this rule.",
   nothingChanges: "Nothing else changes.",
@@ -244,6 +254,7 @@ export const PAGE = {
     limit: "Too many removals in a short time. Try again in a few minutes.",
     discord: "Discord said no. Try again in a minute.",
     noDelete: "The bot can't delete messages in that channel. Give it Manage Messages there.",
+    banReplaced: "The ban was changed since. Unban them in Discord, or answer the newer case.",
   },
   reload: "That didn't work. Reload the page and try again.",
   caseGone: "That case is gone.",
@@ -253,6 +264,7 @@ export const PAGE = {
   writeReason: "Write a reason first.",
   writeNote: "Write the note first.",
   appealGone: "That appeal is gone.",
+  appealUndone: "This case was undone, so the appeal has nothing left to answer.",
   inTicket: "This appeal is in a ticket. Answer it there.",
   alreadyStopped: "Their appeals are already stopped.",
   notStopped: "Their appeals aren't stopped.",
@@ -263,6 +275,6 @@ export const PAGE = {
   notDone: {
     timeout: "They couldn't be timed out.", kick: "They couldn't be kicked.", ban: "They couldn't be banned.",
     unban: "Their ban couldn't be lifted.", delete: "A message couldn't be deleted.", back: "A message couldn't be put back.",
-    banStays: "Their ban changed since, so it stays as it is.", lift: "Their timeout couldn't be lifted.",
+    lift: "Their timeout couldn't be lifted.",
   },
 };

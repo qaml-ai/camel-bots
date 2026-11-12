@@ -56,6 +56,9 @@
           "gives_strike": {
             "type": "boolean"
           },
+          "undo_cases": {
+            "type": "integer"
+          },
           "text": {
             "type": "string"
           },
@@ -219,6 +222,9 @@
                   "type": "integer"
                 },
                 "case_id": {
+                  "type": "integer"
+                },
+                "undo_cases": {
                   "type": "integer"
                 },
                 "at": {
@@ -414,6 +420,9 @@
               },
               "can_ban": {
                 "type": "boolean"
+              },
+              "can_not": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -423,7 +432,8 @@
               "ban_title",
               "ban_line",
               "accounts",
-              "can_ban"
+              "can_ban",
+              "can_not"
             ],
             "additionalProperties": false
           }
@@ -836,6 +846,10 @@
         "type": "object",
         "properties": {
           "case": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cases": {
             "type": "integer",
             "minimum": 1
           }

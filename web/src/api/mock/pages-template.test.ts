@@ -104,11 +104,12 @@ describe("the moderation template's page in the mock", () => {
     call(book, "moderation_answer", { case: 1237, answer: "onit" });
     call(book, "moderation_answer", { case: 1231, answer: "joke" });
     expect(call(book, "moderation_undo", { case: 1238 })).toEqual({ done: "Done." });
-    // mika's timeout is her case's own, and Discord won't lift it (her role is above the bot's): nothing changes.
-    expect(refusal(book, "moderation_undo", { case: 1239 })).toBe("Discord won't let the bot time out mika. Its role must be above theirs (Server Settings > Roles), and it needs Timeout Members.");
-    // Remove it on an Unsure flag is the rule's own removal: the flag a right call, and a removal of its own, open.
-    expect(book.cases.filter(c => c.user_id === memberNamed(book, "kato") && c.at === book.cases.find(one => one.case_id === 1233)!.at).map(c => [c.kind, c.status, c.strikes]))
-      .toEqual([["unsure", "right", 0], ["remove", "open", 1]]);
+    // mika's timeout is her case's own, and the bot can't lift it (her role is above the bot's): nothing changes.
+    expect(refusal(book, "moderation_undo", { case: 1239 })).toBe("The bot's role isn't above mika, so it can't lift their timeout.");
+    // Remove it on an Unsure flag is the rule's own removal: the flag a right call, and a removal of its own, the
+    // presser's right call as it is made (nothing new in Needs a look).
+    expect(book.cases.filter(c => c.user_id === memberNamed(book, "kato") && c.at === book.cases.find(one => one.case_id === 1233)!.at).map(c => [c.kind, c.status, c.strikes, c.handled_by]))
+      .toEqual([["unsure", "right", 0, book.viewer.id], ["remove", "right", 1, book.viewer.id]]);
     // kato's strike from that removal counts, and can be taken off.
     const counted = read(book, "moderation_cases", { view: "member", member: memberNamed(book, "kato"), page: 1, limit: 10 }).rows.find((row: Answer) => row.counts);
     expect(counted.unstrike_line).toMatch(/^Their next strike (becomes a .+ timeout|sets off nothing)\.$/);
@@ -200,8 +201,12 @@ describe("the moderation template's page in the mock", () => {
       expect(rows.get(id)).toMatchObject({ note_line: "Removed with 1 more message.",
         undo_line: "The message goes back up. This also puts back the other message removed with it. lumen gets a DM that says sorry." });
     }
-    // A staff timeout's Undo lifts it only while it is the case's own.
-    expect(read(book, "moderation_case", { case: 1239 })).toMatchObject({ can_undo: true, undo_line: "Their timeout is lifted, unless it was changed since." });
+    // A staff timeout's Undo lifts it only while it is the case's own; kato's can be lifted. mika's can't: the bot's role
+    // isn't above hers, so no Undo, and the window says why.
+    expect(read(book, "moderation_case", { case: 1224 })).toMatchObject({ can_undo: true, undo_cases: 1, undo_line: "Their timeout is lifted, unless it was changed since." });
+    const mika = read(book, "moderation_case", { case: 1239 });
+    expect(mika).toMatchObject({ can_undo: false, missing_line: "The bot's role isn't above mika, so it can't lift their timeout." });
+    expect([mika.undo_line, mika.undo_cases]).toEqual([undefined, undefined]);
     for (const row of rows.values()) expect(Object.values(row)).not.toContain(null);
     expect(read(book, "moderation_overview").help_line).toBe("Change the rules with /mochi mod rules and everything else with /mochi settings, in Discord.");
     const urgent = read(book, "moderation_case", { case: 1238 });
@@ -215,7 +220,7 @@ describe("the moderation template's page in the mock", () => {
     const book = templateBook(NOW, BUSY);
     const raiders = book.raid!.raiders.map(id => book.members.get(id)!.name);
     expect(read(book, "moderation_overview").raid).toEqual({
-      raid_id: "1", accounts: 37, ban_title: "Ban 37 accounts?", can_ban: true,
+      raid_id: "1", accounts: 37, ban_title: "Ban 37 accounts?", can_ban: true, can_not: true,
       ban_line: `This bans ${raiders.slice(0, 5).join(", ")} and 32 more.`,
       started_line: "Started 4 minutes ago. 37 new accounts joined in a minute (usually 2).",
       done_line: "12 messages deleted · 9 accounts timed out for 1 day · 4 new accounts held until it ends",
@@ -378,10 +383,13 @@ describe("the moderation template's page in the mock", () => {
     const dax = memberNamed(book, "dax");
     expect(read(book, "moderation_person", { member: dax })).toMatchObject({ now_line: "Banned.", can_warn: false, can_ban: false, can_timeout: false, can_kick: false });
     expect(read(book, "moderation_person", { member: dax }).missing_line).toBeUndefined();
-    // A newer unban (in Discord) changed dax's ban: its case no longer stands, and Accept leaves the ban as it is.
+    // A newer unban (in Discord) replaced dax's ban: no Accept, the window says why, Accept is refused, Keep it still answers.
     book.cases.push({ ...book.cases.find(c => c.case_id === 1226)!, case_id: 1241, kind: "discord-unban", by_id: "399999999999999998", by_name: "kai", appeal: null, card: null, status: "right", at: NOW - 60_000 });
-    expect(read(book, "moderation_case", { case: 1226 }).accept_line).toBe("Their ban changed since, so it stays as it is. To lift it, use /mochi mod unban in Discord or the newer case. dax is told by DM.");
-    expect(call(book, "moderation_appeal", { case: 1226, answer: "accept" })).toEqual({ done: "Done. Their ban changed since, so it stays as it is." });
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_answer: true, can_accept: false, can_undo: false, stands_line: "Appealed 14 minutes ago.",
+      missing_line: "The ban was changed since. Unban with /mochi mod unban in Discord, or answer the newer case." });
+    expect((read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 }).rows as Answer[]).find(row => row.case_id === 1226)).toMatchObject({ can_answer: true, can_accept: false });
+    expect(refusal(book, "moderation_appeal", { case: 1226, answer: "accept" })).toBe("The ban was changed since. Unban them in Discord, or answer the newer case.");
+    expect(call(book, "moderation_appeal", { case: 1226, answer: "keep" })).toEqual({ done: "Kept. Told them by DM." });
     // A flag older than Needs a look's 30 days has no buttons in its window: History's alone.
     book = templateBook(NOW, BUSY);
     book.cases.find(c => c.case_id === 1235)!.at = NOW - 31 * 24 * 60 * 60_000;
@@ -395,6 +403,69 @@ describe("the moderation template's page in the mock", () => {
     // People's next strike, when it sets off no step: "Only a strike".
     const nexts = (read(book, "moderation_people", { who: "all", page: 1, limit: 100 }).rows as Answer[]).map(row => row.next);
     expect(nexts).toContain("Only a strike");
+  });
+
+  it("answers K's last fixes as the handlers do: Undo's cases, Undone of those, raid removals, can_not, undone appeals, own Check on them", () => {
+    let book = templateBook(NOW, BUSY);
+    // Undo takes back what its window counted: lumen's card held 2, a third flood message came onto it since.
+    const rows = new Map([...open(book).rows, ...open(book, 2).rows].map((row: Answer) => [row.case_id, row]));
+    expect([rows.get(1228)!.undo_cases, rows.get(1229)!.undo_cases, rows.get(1240)!.undo_cases, rows.get(1232)!.undo_cases]).toEqual([2, 2, 1, 1]);
+    expect(read(book, "moderation_case", { case: 1229 }).undo_cases).toBe(2);
+    const third = { ...book.cases.find(c => c.case_id === 1229)!, case_id: 1241, card_case: 1228, text: "gg gg gg gg gg", at: NOW - 60_000 };
+    book.cases.push(third);
+    expect(call(book, "moderation_undo", { case: 1229, cases: 2 })).toEqual({ done: "Done. 1 more message was removed since. It stays removed." });
+    expect([1228, 1229, 1241].map(id => book.cases.find(c => c.case_id === id)!.status)).toEqual(["undone", "undone", "open"]);
+    // An old tab sends no count: the whole card.
+    book = templateBook(NOW, BUSY);
+    book.cases.push({ ...third });
+    expect(call(book, "moderation_undo", { case: 1228 })).toEqual({ done: "Done." });
+    expect([1228, 1229, 1241].map(id => book.cases.find(c => c.case_id === id)!.status)).toEqual(["undone", "undone", "undone"]);
+    // "Undone of those": of the bot's removals today; Undo of one counts.
+    book = templateBook(NOW, BUSY);
+    const before = read(book, "moderation_overview");
+    call(book, "moderation_undo", { case: 1240 });
+    expect(read(book, "moderation_overview")).toMatchObject({ open: before.open - 1, removed: before.removed, undone: before.undone + 1 });
+    // A raider's removal is the raid's: not in Needs a look or its count, but in History and the removals of today.
+    book = templateBook(NOW, BUSY);
+    const raider = book.raid!.raiders[20]!;
+    book.cases.push({ ...book.cases.find(c => c.case_id === 1230)!, case_id: 1241, user_id: raider, user_name: book.members.get(raider)!.name, at: NOW - 2 * 60_000, raid: true });
+    expect(read(book, "moderation_overview")).toMatchObject({ open: before.open, removed: before.removed + 1 });
+    expect(open(book).total).toBe(13);
+    expect(read(book, "moderation_cases", { view: "all", what: "all", by: "all", when: "all", q: "1241", page: 1, limit: 10 }).rows).toHaveLength(1);
+    // It's not a raid takes Timeout Members.
+    book = templateBook(NOW, BUSY);
+    book.viewer.timeout = false;
+    expect(read(book, "moderation_overview").raid).toMatchObject({ can_not: false, can_ban: true });
+    // An appeal whose case was undone since has nothing left to answer: out of Appeals, and refused.
+    book = templateBook(NOW, BUSY);
+    Object.assign(book.cases.find(c => c.case_id === 1225)!, { status: "undone", handled_by: book.viewer.id });
+    const appeals = read(book, "moderation_cases", { view: "appeals", page: 1, limit: 10 });
+    expect([appeals.total, appeals.rows.map((row: Answer) => row.case_id)]).toEqual([2, [1226, 1224]]);
+    expect(read(book, "moderation_case", { case: 1225 })).toMatchObject({ can_answer: false, can_accept: false, stands_line: "Undone by you." });
+    expect(refusal(book, "moderation_appeal", { case: 1225, answer: "keep" })).toBe("This case was undone, so the appeal has nothing left to answer.");
+    // The viewer as wren: no I'm on it or It was a joke on their own Check on them flag, and both refused.
+    book = templateBook(NOW, BUSY);
+    book.viewer.id = memberNamed(book, "wren");
+    expect(([...open(book).rows, ...open(book, 2).rows] as Answer[]).find(row => row.case_id === 1237)).toMatchObject({ can_onit: false, can_joke: false });
+    expect(read(book, "moderation_case", { case: 1237 })).toMatchObject({ can_onit: false, can_joke: false });
+    for (const answer of ["onit", "joke"]) expect(refusal(book, "moderation_answer", { case: 1237, answer })).toBe("You can't answer your own case.");
+  });
+
+  it("says the same message only of the bot's open flags of the 30 days, never warns a bot, and tells a timed-out viewer why", () => {
+    let book = templateBook(NOW, BUSY);
+    book.cases.find(c => c.case_id === 1227)!.at = NOW - 31 * 24 * 60 * 60_000;
+    expect(([...open(book).rows, ...open(book, 2).rows] as Answer[]).find(row => row.case_id === 1235)!.note_line).toBeUndefined();
+    // A bot in the server gets no Warn (no strikes for bots).
+    book = templateBook(NOW, BUSY);
+    const noor = memberNamed(book, "noor");
+    book.members.get(noor)!.bot = true;
+    expect(read(book, "moderation_person", { member: noor })).toMatchObject({ can_warn: false, can_timeout: true });
+    // A viewer Discord timed out holds no moderation permission till it ends: the windows say that, not "You need …".
+    book = templateBook(NOW, BUSY);
+    Object.assign(book.viewer, { ban: false, kick: false, timeout: false });
+    book.members.set(book.viewer.id, { user_id: book.viewer.id, name: "Rowan", avatar: "", joined_at: NOW - 400 * 24 * 60 * 60_000, timedOutUntil: NOW + 30 * 60_000, banUntil: 0, noAppeals: false, aboveBot: false, bot: false });
+    expect(read(book, "moderation_person", { member: noor }).missing_line).toBe("You're timed out in this server, so you can't do that until it ends.");
+    expect(read(book, "moderation_case", { case: 1226 })).toMatchObject({ can_accept: false, missing_line: "You're timed out in this server, so you can't do that until it ends." });
   });
 
   it("gives quill a record of more than a page with mockMod=long, in the same shapes", () => {

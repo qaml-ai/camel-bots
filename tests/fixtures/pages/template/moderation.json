@@ -128,7 +128,7 @@
     "moderation_allow_appeals"
   ],
   "configKeys": [],
-  "sourceHash": "17279ee7a97c2b0c",
+  "sourceHash": "3741e80f6392d4dd",
   "root": {
     "t": "Page",
     "p": {
@@ -188,7 +188,7 @@
             "t": "Stat",
             "p": {
               "label": {
-                "lit": "Undone today"
+                "lit": "Undone of those"
               },
               "value": {
                 "data": 0,
@@ -322,6 +322,13 @@
                             "lit": "not"
                           }
                         }
+                      },
+                      "when": {
+                        "data": 0,
+                        "path": [
+                          "raid",
+                          "can_not"
+                        ]
                       }
                     }
                   },
@@ -747,6 +754,11 @@
                             "case": {
                               "row": [
                                 "case_id"
+                              ]
+                            },
+                            "cases": {
+                              "row": [
+                                "undo_cases"
                               ]
                             }
                           }
@@ -3381,6 +3393,12 @@
                     "case": {
                       "row": [
                         "case_id"
+                      ]
+                    },
+                    "cases": {
+                      "data": 7,
+                      "path": [
+                        "undo_cases"
                       ]
                     }
                   }
