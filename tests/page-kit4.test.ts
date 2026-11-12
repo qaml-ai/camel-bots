@@ -434,7 +434,7 @@ test("live fetches validate form pickers, scalar types, chips and rows before ru
       assert.equal(answer.ok,false,JSON.stringify(args));
       if (!answer.ok) assert.equal(answer.error.code,"field_invalid");
     }
-    assert.deepEqual(state.events,[]);
+    assert.equal(state.events.length,0);
     state.result = "Preview";
     assert.ok((await read({questions:[{channel:C}],channel:C,role:R,emoji:`<:party:${E}>`,color:"657930",time:"18:30",words:["hi"]},scope))[0]!.ok);
     assert.equal(state.events[0].args.color,657930);
@@ -448,7 +448,7 @@ test("live fetches keep member rights, same-server checks, hidden dropping and t
   const ids=Array.from({length:25},(_,i)=>String(BigInt(U)+BigInt(i)));
   const tooMany=(await read({questions:[{person:E}],people:ids}))[0]!;
   assert.ok(!tooMany.ok); if(!tooMany.ok) assert.equal(tooMany.error.message,"Pick at most 25 people.");
-  assert.deepEqual(state.people,[]); assert.deepEqual(state.events,[]);
+  assert.deepEqual(state.people,[]); assert.equal(state.events.length,0);
   bots.pageMember=async (_event:unknown,_manifest:unknown,id:string)=>{state.people.push(id);return id===U ? "Here" : null;};
   const elsewhere=(await read({questions:[{person:E}]}))[0]!;
   assert.ok(!elsewhere.ok); if(!elsewhere.ok) assert.equal(elsewhere.error.code,"field_invalid");

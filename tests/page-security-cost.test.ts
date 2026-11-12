@@ -12,7 +12,7 @@ const range = (length: number) => Array.from({ length }, (_, i) => i);
 const compile = (bodies: string[]) => {
   const result = compilePages(Object.fromEntries(bodies.map((body, i) => [`ui/p${i}.tsx`, page(body)])), {
     ui: { data: { rows: { access: "owner" } }, methods: { save: { access: "owner" } } },
-  } as BotManifest);
+  } as unknown as BotManifest);
   assert.deepEqual(result.problems, []);
   return result.pages;
 };

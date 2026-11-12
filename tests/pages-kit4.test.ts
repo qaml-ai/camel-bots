@@ -412,7 +412,7 @@ test("showIf fields cannot share args with any other caller on any page", () => 
   ];
   for (const caller of callers) for (const together of [true, false]) {
     const files: Record<string, string> = together ? {"ui/index.tsx":page(hidden+caller)} : {"ui/index.tsx":page(hidden),"ui/other.tsx":page(caller)};
-    const result = compilePages(files, {ui:{methods:{save:{access:"owner"}},data:{rows:{access:"owner"}}}} as BotManifest);
+    const result = compilePages(files, {ui:{methods:{save:{access:"owner"}},data:{rows:{access:"owner"}}}} as unknown as BotManifest);
     const problem = result.problems.find(problem => problem.code === "show_if_arg");
     assert.ok(problem, JSON.stringify(result.problems));
     assert.match(problem.message, /Rename the arg or the Field.*write args/);
