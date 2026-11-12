@@ -2799,9 +2799,10 @@
   /* Where a dragged row lands: Discord's 2px blurple line, under the dragged copy, over the rows. */
   .dash-drop-line { position: absolute; z-index: 2; height: 2px; border-radius: 1px; background: var(--brand); pointer-events: none; }
   /* While a row is dragged its copy follows the pointer, see-through (85%), so the line and the row it covers show;
-     the row itself stays in its place at 40% (reorder.tsx, `liftedCopy`). */
+     the row itself stays in its place at 40% (row-drag.ts: `liftedCopy`, `data-drag-ghost`). Any list that uses the
+     drag gets these. */
   .dash-drag-copy { position: absolute; z-index: 3; margin: 0; opacity: 0.85; pointer-events: none; }
-  :is(.dash-table tr, .dash-list > .dash-item).is-ghost { opacity: 0.4; }
+  [data-drag-ghost] { opacity: 0.4; }
 
   /* In a table the handle has a narrow column of its own, pinned with the first column, which stays pinned beside it. */
   .dash-table-wrap.has-grip { --dash-grip: 32px; }
@@ -2825,7 +2826,6 @@
   .dash-list.has-grip { position: relative; }
   .dash-list.has-grip > .dash-item { position: relative; padding-left: 40px; }
   .dash-list.has-grip > .dash-item > .dash-grip { position: absolute; top: 50%; left: 12px; translate: 0 -50%; }
-  .dash-list.has-grip > .dash-drop-line { left: 0; right: 0; }
   .dash-list.has-grip > .dash-item:is(.dash-drag-copy, .is-held), .dash-list.has-grip > .dash-item.is-held:hover { z-index: 3; background: var(--popover); }
   .dash-list.has-grip > .dash-item.dash-drag-copy { position: absolute; border: 0; box-shadow: inset 0 1px 0 var(--dc-window-border), inset 0 -1px 0 var(--dc-window-border), 0 8px 24px rgb(0 0 0 / 50%); }
   .dash-window-body .dash-list.has-grip > .dash-item { padding-left: 28px; }

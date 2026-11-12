@@ -14,10 +14,10 @@ import type { PageMentions } from "../pages";
  */
 
 export const KIT4_PARTS_ACCESS: { data: Record<string, PageAccess>; methods: Record<string, PageAccess> } = {
-  data: { k4_overview: "guildAdmin", k4_features: "guildAdmin", k4_counts: "guildAdmin", k4_broken: "guildAdmin", k4_replies: "guildAdmin", k4_roles: "guildAdmin", k4_reports: "guildAdmin",
+  data: { k4_overview: "guildAdmin", k4_features: "guildAdmin", k4_counts: "guildAdmin", k4_broken: "guildAdmin", k4_replies: "guildAdmin", k4_roles: "guildAdmin", k4_reports: "guildAdmin", k4_words: "guildAdmin",
     k4_posts: "guildAdmin", k4_posting: "guildAdmin", k4_staff: "guildAdmin", k4_steps: "guildAdmin" },
   methods: { k4_set_feature: "guildAdmin", k4_set_reply: "guildAdmin", k4_move_replies: "guildAdmin", k4_set_role: "guildAdmin", k4_move_roles: "guildAdmin", k4_pause: "guildAdmin",
-    k4_threads: "guildAdmin", k4_ping: "guildAdmin", k4_preview: "guildAdmin", k4_move_staff: "guildAdmin", k4_move_steps: "guildAdmin", k4_delete_reply: "guildAdmin" },
+    k4_threads: "guildAdmin", k4_ping: "guildAdmin", k4_preview: "guildAdmin", k4_move_staff: "guildAdmin", k4_move_steps: "guildAdmin", k4_delete_reply: "guildAdmin", k4_move_words: "guildAdmin" },
 };
 const DATA = new Set(Object.keys(KIT4_PARTS_ACCESS.data));
 const METHODS = new Set(Object.keys(KIT4_PARTS_ACCESS.methods));
@@ -36,8 +36,8 @@ const fact = (title: string, part: PageNode) => n("Section", { title: lit(title)
 const REPLIES_TREE: PageTree = {
   v: 1, kit: 4, id: "kit4-replies", title: lit("Auto-replies") as PageTree["title"], access: "guildAdmin", refresh: "live",
   data: [{ name: "k4_overview", args: {} }, { name: "k4_features", args: {} }, { name: "k4_counts", args: {} }, { name: "k4_broken", args: {} },
-    { name: "k4_replies", args: {} }, { name: "k4_roles", args: {} }, { name: "k4_reports", args: {} }],
-  methods: ["k4_set_feature", "k4_set_reply", "k4_move_replies", "k4_set_role", "k4_move_roles", "k4_delete_reply"], configKeys: [], sourceHash: "mock-kit4-replies",
+    { name: "k4_replies", args: {} }, { name: "k4_roles", args: {} }, { name: "k4_reports", args: {} }, { name: "k4_words", args: { id: row("id") } }],
+  methods: ["k4_set_feature", "k4_set_reply", "k4_move_replies", "k4_set_role", "k4_move_roles", "k4_delete_reply", "k4_move_words"], configKeys: [], sourceHash: "mock-kit4-replies",
   root: n("Page", { title: lit("Auto-replies") }, [
     // Four bars across, two where the room is narrow.
     n("Section", { columns: lit(4) }, [
@@ -94,6 +94,10 @@ const REPLIES_TREE: PageTree = {
         fact("Last used", n("Text", { format: lit("relative") }, [row("last_used")])),
       ]),
       n("Section", { title: lit("Reply") }, [n("Text", { format: lit("markdown") }, [row("reply")])]),
+      // A list put in order inside the window, its method told which reply (`reorderArgs`).
+      n("Section", { title: lit("Also set off by") }, [
+        n("List", { of: data(7, "rows"), reorder: lit("k4_move_words"), reorderArgs: args({ id: row("id") }) }, undefined, { row: n("Text", {}, [row("word")]) }),
+      ]),
       n("Switch", { label: lit("On"), hint: lit("Off keeps the reply but stops sending it."), value: row("enabled"), action: lit("k4_set_reply"), args: args({ id: row("id") }) }),
       n("Switch", { label: lit("Delete the message that set it off"), value: row("delete_trigger"), action: lit("k4_set_reply"), name: lit("delete_trigger"), args: args({ id: row("id") }) }),
       n("Button", { action: lit("k4_delete_reply"), label: lit("Delete"), tone: lit("danger"), confirm: lit("The reply stops at once."), args: args({ id: row("id") }) }),
@@ -145,7 +149,7 @@ const MENTIONS: PageMentions = {
   channels: { [RULES]: "rules", [ROLES_CHANNEL]: "pick-roles" },
 };
 
-interface Reply { id: string; trigger: string; reply: string; role: string | null; uses: number; today: number; week: number; enabled: boolean; delete_trigger: boolean; last_used: number }
+interface Reply { id: string; trigger: string; reply: string; role: string | null; uses: number; today: number; week: number; enabled: boolean; delete_trigger: boolean; last_used: number; words: Array<{ id: string; word: string }> }
 interface Role { id: string; name: string; members: number; pickable: boolean }
 interface Post { id: string; name: string; channel: string; repeats: string; next: number; paused: boolean }
 export interface Kit4PartsBook {
@@ -162,11 +166,11 @@ export function kit4PartsBook(now = Date.now()): Kit4PartsBook {
   return {
     features: { threads: true, bots: true, edits: false, fuzzy: false },
     replies: [
-      { id: "r1", trigger: "!rules", reply: `Read **the rules** in <#${RULES}> before you post. Questions go to <@&${ROLE.mods}>.`, role: null, uses: 1240, today: 31, week: 212, enabled: true, delete_trigger: false, last_used: now - 5 * MINUTE },
-      { id: "r2", trigger: "!ip", reply: "Server address: **play.example.net**, version `1.21`", role: ROLE.members, uses: 812, today: 12, week: 96, enabled: true, delete_trigger: true, last_used: now - 2 * HOUR },
-      { id: "r3", trigger: "how do i get roles", reply: `Use </roles> or pick them in <#${ROLES_CHANNEL}>. <@${MIKA}> wrote a guide.`, role: ROLE.newHere, uses: 96, today: 0, week: 7, enabled: false, delete_trigger: false, last_used: now - 3 * DAY },
-      { id: "r4", trigger: "!apply", reply: "Staff applications are __closed__ until Friday. ~~Sorry~~", role: ROLE.gone, uses: 14, today: 0, week: 1, enabled: true, delete_trigger: false, last_used: now - 6 * DAY },
-      { id: "r5", trigger: "!help", reply: "Try </help:123456789012345678> for every command, or ask a <@&444444444444444445>.", role: ROLE.mods, uses: 402, today: 4, week: 40, enabled: true, delete_trigger: false, last_used: now - 40 * MINUTE },
+      { id: "r1", trigger: "!rules", reply: `Read **the rules** in <#${RULES}> before you post. Questions go to <@&${ROLE.mods}>.`, role: null, uses: 1240, today: 31, week: 212, enabled: true, delete_trigger: false, last_used: now - 5 * MINUTE, words: [{ id: "r1w1", word: "rules?" }, { id: "r1w2", word: "where are the rules" }, { id: "r1w3", word: "what are the rules" }] },
+      { id: "r2", trigger: "!ip", reply: "Server address: **play.example.net**, version `1.21`", role: ROLE.members, uses: 812, today: 12, week: 96, enabled: true, delete_trigger: true, last_used: now - 2 * HOUR, words: [{ id: "r2w1", word: "server ip" }, { id: "r2w2", word: "what is the ip" }, { id: "r2w3", word: "how do i join" }] },
+      { id: "r3", trigger: "how do i get roles", reply: `Use </roles> or pick them in <#${ROLES_CHANNEL}>. <@${MIKA}> wrote a guide.`, role: ROLE.newHere, uses: 96, today: 0, week: 7, enabled: false, delete_trigger: false, last_used: now - 3 * DAY, words: [{ id: "r3w1", word: "roles" }, { id: "r3w2", word: "get a role" }] },
+      { id: "r4", trigger: "!apply", reply: "Staff applications are __closed__ until Friday. ~~Sorry~~", role: ROLE.gone, uses: 14, today: 0, week: 1, enabled: true, delete_trigger: false, last_used: now - 6 * DAY, words: [{ id: "r4w1", word: "apply for staff" }, { id: "r4w2", word: "staff app" }] },
+      { id: "r5", trigger: "!help", reply: "Try </help:123456789012345678> for every command, or ask a <@&444444444444444445>.", role: ROLE.mods, uses: 402, today: 4, week: 40, enabled: true, delete_trigger: false, last_used: now - 40 * MINUTE, words: [{ id: "r5w1", word: "commands" }, { id: "r5w2", word: "what can the bot do" }] },
     ],
     roles: [
       { id: ROLE.artists, name: "Artists", members: 48, pickable: true },
@@ -205,14 +209,15 @@ function reports(now: number) {
 }
 
 /** A kit 4 parts fetch's answer, with the server's names for the ids in it. */
-export function kit4PartsData(book: Kit4PartsBook, name: string, now = Date.now()): { value: unknown; mentions?: PageMentions } {
+export function kit4PartsData(book: Kit4PartsBook, name: string, now = Date.now(), args: Record<string, unknown> = {}): { value: unknown; mentions?: PageMentions } {
   switch (name) {
     case "k4_overview": return { value: { today: 312, saved: book.replies.length, pickable: book.roles.filter(one => one.pickable).length, read: 96 } };
     case "k4_features": return { value: { ...book.features } };
     case "k4_counts": return { value: { replies: 0, waiting: 3, reports: 128,
       log_line: `Nothing logged **yet**. Try </replies list> or </help:123456789012345678> in Discord, or ask <@&${ROLE.mods}>.` }, mentions: MENTIONS };
     case "k4_broken": throw new ApiError(500, "handler_error", 'Error in data "k4_broken": Cannot read properties of undefined (reading \'count\')');
-    case "k4_replies": return { value: { rows: book.replies.map(one => ({ ...one })) }, mentions: MENTIONS };
+    case "k4_replies": return { value: { rows: book.replies.map(({ words: _, ...one }) => one) }, mentions: MENTIONS };
+    case "k4_words": return { value: { rows: (book.replies.find(one => one.id === args.id)?.words ?? []).map(one => ({ ...one })) } };
     case "k4_roles": return { value: { rows: book.roles.map(one => ({ id: one.id, name: one.name, members_line: `${one.members.toLocaleString("en")} members`, pickable: one.pickable })) }, mentions: MENTIONS };
     case "k4_reports": return { value: reports(now), mentions: MENTIONS };
     case "k4_posts": return { value: { rows: book.posts.map(one => ({ id: one.id, name: one.name, channel: one.channel, repeats: one.repeats, next: one.next,
@@ -255,6 +260,12 @@ export function kit4PartsCall(book: Kit4PartsBook, method: string, args: Record<
       book.replies = book.replies.filter(one => one.id !== args.id);
       return { ok: true, done: "Deleted." };
     case "k4_move_replies": book.replies = ordered(book.replies, args.ids); return { ok: true };
+    case "k4_move_words": {
+      const reply = book.replies.find(one => one.id === args.id);
+      if (!reply) refuse("That reply was deleted.");
+      reply.words = ordered(reply.words, args.ids);
+      return { ok: true };
+    }
     case "k4_set_role": {
       const role = book.roles.find(one => one.id === args.id);
       if (!role) refuse("That role was deleted.");
