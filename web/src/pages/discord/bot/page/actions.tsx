@@ -16,7 +16,7 @@ import { DateField, DateTimeField, DurationField, TimeField } from "./field-date
 import { ChipsField } from "./field-chips";
 import { ColorField, colourText } from "./field-color";
 import { EmojiField } from "./field-emoji";
-import { cellFlex, FieldListBlock, fullLine } from "./field-list";
+import { cellFlex, cellSpan, FieldListBlock, fullLine } from "./field-list";
 import { ChoicesField, PickerField, type PickSpec } from "./field-pick";
 import { LivePreview, liveMessageOf } from "./form-preview";
 import { isSomething, plain } from "./format";
@@ -1172,11 +1172,16 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
         newRow={() => ({ key: `n${made.current++}`, values: Object.fromEntries(list.fields.map(field => [field.name, field.initial])) })}
         cells={(row, _index, layout) => list.fields.map(field => {
           const shows = fieldShows(field, list.fields, row.values);
-          // Side by side, a hidden field keeps its column empty, so the columns line up under their labels.
-          if (!shows) return layout.across ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={cellFlex(field)} /> : null;
+          // Stacked: long words, chips, a colour and a date with its time take a line, words two columns of three or more.
+          const place = layout.across ? cellFlex(field) : layout.columns > 1 ? { gridColumn: cellSpan(field, layout.columns) } : undefined;
+          // A hidden field keeps its place empty (side by side, or in a stacked grid of several columns), so every row's
+          // fields line up with the others'. In a one-column list it takes no room.
+          // A hidden field keeps its place as an empty cell, so the rows' fields line up: its column side by side, its
+        // columns in a stacked grid (not a whole line of its own, which moves nothing sideways).
+        if (!shows) return layout.across || (layout.columns > 1 && !fullLine(field)) ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={place} /> : null;
           const key = problemKey(list.name, row.key, field.name), id = cellId(list, row, field);
-          // Stacked, a switch is on its label's line; long words, chips, a colour and a date with a time take a line.
-          return <div key={field.name} className={cn("dash-flist-cell", !layout.across && fullLine(field) && "is-full", field.type === "boolean" && "is-boolean")} style={layout.across ? cellFlex(field) : undefined}>
+          // Stacked, a switch is on its label's line.
+          return <div key={field.name} className={cn("dash-flist-cell", field.type === "boolean" && "is-boolean")} style={place}>
             <FieldBox field={field} id={id} value={row.values[field.name] ?? field.initial} busy={action.busy} problem={problems[key]} problemId={`${id}-problem`} cell quiet={layout.across}
               line={!layout.across} set={next => setCell(row, field.name, next)} />
           </div>;

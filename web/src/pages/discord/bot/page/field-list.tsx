@@ -66,6 +66,22 @@ export const fullLine = (field: FieldSpec) => fieldRoom(field) === Infinity || f
 const ROW_FRAME = 32 + 32 + 12 + 12 + 2 * 12 + 2;
 /** Whether a list's fields fit side by side in a list `width` wide. */
 export const fitsAcross = (fields: readonly FieldSpec[], width: number) => fields.length > 0 && width > 0 && fields.reduce((sum, field) => sum + fieldRoom(field), 0) + (fields.length - 1) * 12 + ROW_FRAME <= width;
+/**
+ * How a row's cells are laid out: side by side (`across`), or stacked in a grid of `columns` (1 in a narrow list,
+ * `compact`, where the grip and the bin have a line of their own).
+ */
+export interface RowLayout { across: boolean; compact: boolean; columns: number }
+/** A stacked row's grid columns in a list `width` wide: as many as fit at 176px with 12px between, 1 at least. */
+export const stackedColumns = (width: number) => Math.max(1, Math.floor((width - ROW_FRAME + 12) / (176 + 12)));
+/**
+ * A field's place in a stacked row's grid: long words, chips, a colour and a date with its time take the whole line;
+ * words take two columns when there are three or more; the rest one.
+ */
+export function cellSpan(field: FieldSpec, columns: number): string | undefined {
+  if (fullLine(field)) return "1 / -1";
+  if (field.type === "text" && columns >= 3) return "span 2";
+  return undefined;
+}
 /** Under this much list, a row's grip and bin go on a line of their own at its top. */
 export const COMPACT_UNDER = 480;
 
@@ -79,7 +95,7 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
    * A row's fields as the form draws them. `across`: each field in its own column (its label only for a screen
    * reader: the line over the rows shows it), a hidden one an empty column; else stacked, each with its label.
    */
-  cells: (row: ListRow, index: number, layout: { across: boolean }) => ReactNode;
+  cells: (row: ListRow, index: number, layout: RowLayout) => ReactNode;
 }) {
   const { t } = usePageHost();
   const root = useRef<HTMLDivElement>(null);
@@ -104,6 +120,10 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
   });
   const across = fitsAcross(list.fields, width);
   const compact = !across && width > 0 && width < COMPACT_UNDER;
+  // Stacked, the grid's columns: as many 176px ones as the row's room holds, one in a narrow list. Set on every row
+  // (not left to the grid's own fit), so a row's empty cells line up with the next row's fields.
+  const columns = across ? 0 : compact || width <= 0 ? 1 : stackedColumns(width);
+  const layout: RowLayout = { across, compact, columns };
   const gripId = (row: ListRow) => `${base}-${list.name}-${row.key}-grip`;
   const binId = (row: ListRow) => `${base}-${list.name}-${row.key}-bin`;
   const addId = `${base}-${list.name}`;
@@ -154,7 +174,7 @@ export function FieldListBlock({ list, rows, base, busy, problem, problemId, lab
           onPointerDown={event => drag.onPointerDown(event, row.key)} onKeyDown={event => gripKeys(event, index)} onClick={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
           <GripDots />
         </button>
-        <div className="dash-flist-cells">{cells(row, index, { across })}</div>
+        <div className="dash-flist-cells" style={across ? undefined : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>{cells(row, index, layout)}</div>
         <button id={binId(row)} type="button" className="dash-flist-bin dash-focus" aria-label={t("Remove row {number}", { number: index + 1 })} aria-disabled={busy || undefined} onClick={() => remove(index)}>
           <Trash2 aria-hidden="true" />
         </button>

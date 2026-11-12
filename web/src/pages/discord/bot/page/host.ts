@@ -13,12 +13,14 @@ export const isVersionChanged = (error: PageError) => error.code === "version_ch
 export const refusalOf = (error: PageError): string | null => (error.code === "refused" && error.message.trim() ? error.message : null);
 
 /** What a failed fetch or method says first (docs/design/pages.md §1, "What the viewer sees"): ours, translated, or the bot's own no. */
-export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" = "load"): string {
+export function errorHeadline(error: PageError, t: PageHost["t"], failed: "load" | "do" | "preview" = "load"): string {
   const refused = refusalOf(error);
   if (refused !== null) return refused;
   if (error.status === 403) return t("You no longer have access");
   if (isVersionChanged(error)) return t("This page was updated. Reload");
   if (error.status === 429) return t("Too many updates; trying again in {seconds} s", { seconds: Math.max(1, Math.ceil((error.retryAfterMs ?? 1000) / 1000)) });
+  // A form's live preview says its own words above its own "Try again" button (form-preview.tsx).
+  if (failed === "preview") return t("Couldn't show the preview.");
   return failed === "load" ? t("Couldn't load this. Try again.") : t("Couldn't do that. Try again.");
 }
 

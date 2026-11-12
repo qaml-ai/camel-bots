@@ -147,7 +147,8 @@ function CustomSwatch({ value, current, busy, onChange }: { value: string; curre
   return <Popover.Root open={open} onOpenChange={next => {
     if (busy && next) return;
     setOpen(next);
-    if (next) { const from = value || current; setTyped(value); setHsv(hexToHsv(from)); setBad(false); }
+    // The box shows the code of the colour it starts from, as Discord's does: the square, the chip and the code agree.
+    if (next) { const from = value || current; setTyped(colourText(from)); setHsv(hexToHsv(from)); setBad(false); }
   }}>
     <Popover.Trigger asChild>
       <button type="button" className={cn("dash-swatch is-big is-custom dash-focus", shown && "is-on")} style={shown ? { "--swatch": shown } as CSSProperties : undefined}
