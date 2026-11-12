@@ -21,7 +21,7 @@ import { captureCreditDays } from "./money.ts";
 import type { RewardsSettings } from "../shared/rewards.ts";
 import type { ReferralSettings } from "./referrals-report.ts";
 import { CREATE_FLOW_STEPS } from "../shared/create-flow-steps.ts";
-import { DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN } from "../discord/invalid-requests.ts";
+import { ADDRESS_INVALID_MAX, DISCORD_INVALID_LIMIT, DISCORD_INVALID_WINDOW_MIN, NODE_INVALID_MAX } from "../discord/invalid-requests.ts";
 import { raisedText, safetyLimitsFrom, safetyLimitsRaised } from "../shared/safety-limits.ts";
 import { AFTER_SIGNUP_COLUMNS, afterSignupDetail, afterSignupOf, stoppedAt } from "./after-signin.ts";
 import { DEFAULT_LIMITS } from "../storage/local-db.ts";
@@ -704,28 +704,38 @@ async function massModeration(db: Db): Promise<Finding[]> {
 
 /**
  * Discord's invalid requests per AZ, so per NAT address, from each node's minute counts: far enough under Discord's limit
- * to look before it restricts the address, which would stop every bot sending from it. Only told: nothing is held back.
+ * to look before it restricts the address, which would stop every bot sending from it. Critical once the guard
+ * (src/discord/invalid-requests.ts) held requests back at a node's or the address's ceiling: every bot's but
+ * interactions' fail there until the count falls. Bots held for their own refusals are said too, and count as limit
+ * hits (`discord_refusals`).
  */
 async function discordInvalidRequests(db: Db): Promise<Finding[]> {
   const { windowMin, count } = THRESHOLDS.discordInvalidRequests;
   const { rows } = await db.query(`
     select detail from ops_events where kind = 'discord_invalid_requests' and at > now() - make_interval(mins => $1)`, [windowMin]);
-  const perAz = new Map<string, { invalid: number; unauthorized: number; forbidden: number; limited: number; routes: Record<string, number> }>();
+  const perAz = new Map<string, { invalid: number; unauthorized: number; forbidden: number; limited: number; held: number; botHeld: number; routes: Record<string, number> }>();
   for (const { detail } of rows) {
     const az = String(detail?.az ?? "unknown");
-    const sum = perAz.get(az) ?? { invalid: 0, unauthorized: 0, forbidden: 0, limited: 0, routes: {} };
+    const sum = perAz.get(az) ?? { invalid: 0, unauthorized: 0, forbidden: 0, limited: 0, held: 0, botHeld: 0, routes: {} };
     sum.invalid += Number(detail?.invalid ?? 0);
     sum.unauthorized += Number(detail?.unauthorized ?? 0);
     sum.forbidden += Number(detail?.forbidden ?? 0);
     sum.limited += Number(detail?.limited ?? 0);
+    sum.held += Number(detail?.held ?? 0);
+    sum.botHeld += Number(detail?.botHeld ?? 0);
     for (const [route, n] of Object.entries(detail?.routes ?? {})) sum.routes[route] = (sum.routes[route] ?? 0) + Number(n);
     perAz.set(az, sum);
   }
-  return [...perAz].filter(([, sum]) => sum.invalid >= count).map(([az, sum]) => {
+  return [...perAz].filter(([, sum]) => sum.invalid >= count || sum.held > 0).map(([az, sum]) => {
     const routes = Object.entries(sum.routes).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const requests = (n: number) => `${n} request${n === 1 ? "" : "s"}`;
+    const held = [
+      sum.held ? `; the guard held back ${requests(sum.held)} at a node's ceiling (${NODE_INVALID_MAX}) or the address's (${ADDRESS_INVALID_MAX}): every bot's but interactions'` : "",
+      sum.botHeld ? `; ${requests(sum.botHeld)} held back for their bot's own refusals (limit_hit discord_refusals)` : "",
+    ].join("");
     return {
-      key: `discord_invalid_requests:${az}`, check: "discord_invalid_requests", severity: "warn",
-      summary: `Discord's invalid requests from ${az}: ${sum.invalid} in ${windowMin} min, against its limit of ${DISCORD_INVALID_LIMIT} per address (401: ${sum.unauthorized}, 403: ${sum.forbidden}, 429: ${sum.limited}); most on ${routes[0]?.[0] ?? "no route"}`,
+      key: `discord_invalid_requests:${az}`, check: "discord_invalid_requests", severity: sum.held ? "critical" as const : "warn" as const,
+      summary: `Discord's invalid requests from ${az}: ${sum.invalid} in ${windowMin} min, against its limit of ${DISCORD_INVALID_LIMIT} per address (401: ${sum.unauthorized}, 403: ${sum.forbidden}, 429: ${sum.limited}); most on ${routes[0]?.[0] ?? "no route"}${held}`,
       detail: { az, ...sum, routes: Object.fromEntries(routes), limit: DISCORD_INVALID_LIMIT },
     };
   });

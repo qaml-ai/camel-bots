@@ -1182,7 +1182,8 @@ a page lookup does in §10: one of the event's actions, and room in the bot's ac
 full (`PAGE_LOOKUP_SHARE`; past it, "slow down" and `limit_hit` `page_lookups`). A 403 or 404 is remembered for a minute
 per bot and channel (`channel-lookups.ts`), so the same id asks once. That bounds what a page can make Discord answer
 with a 403, which counts against the node's address (10,000 in 10 minutes, `src/discord/invalid-requests.ts`), below
-what a bot's own commands can. Looking for a role, emoji or person in one server instead of several asks Discord less
+what a bot's own commands can (whose lookups take room before they go out too, since 2026-11-12). Page viewers' refused
+requests are counted apart from the bot's own, so they can't bring it to its ceiling of 1,000 in 10 minutes. Looking for a role, emoji or person in one server instead of several asks Discord less
 than before. A listing or read that fails for another reason is "Couldn't check which server that channel is in. Try
 again shortly.", never a pass.
 

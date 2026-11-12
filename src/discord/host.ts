@@ -87,8 +87,26 @@ export class SendLimiter {
   /** `limit`: this bot's own (its owner raised it: src/shared/safety-limits.ts), else the limiter's; `more`: what the refusal adds, else the limiter's. */
   take(bot: string, limit = this.#limit, more = this.#more): void {
     if (this.tryTake(bot, limit)) return;
+    this.refuse(bot, limit, more);
+  }
+
+  /** `take`'s refusal: the limit hit, and its words. */
+  refuse(bot: string, limit = this.#limit, more = this.#more): never {
     limitHit(`rate:${this.#what}`, bot, null, limit);
     throw new HostError(`slow down: a bot can make ${limit} ${this.#what} per ${this.#windowMs / 1000} s${more}`);
+  }
+
+  /**
+   * As `tryTake`, but what it took can be given back by calling what it returns (null, and nothing taken, past the
+   * limit): a channel lookup's room, kept only when Discord refused it (DiscordBotHost `#lookupRoom`).
+   */
+  reserve(bot: string, limit = this.#limit): (() => void) | null {
+    if (!this.tryTake(bot, limit)) return null;
+    const at = this.#recent.get(bot)!.at(-1)!;
+    return () => {
+      const recent = this.#recent.get(bot), i = recent?.lastIndexOf(at) ?? -1;
+      if (i >= 0) recent!.splice(i, 1);
+    };
   }
 
   /** As `take`, but false (and nothing taken) past the limit. */
@@ -413,6 +431,14 @@ export class DiscordBotHost implements DiscordHost {
   #acted = false;
   /** See `spent`. */
   readonly #spent: DiscordBotHost["spent"] = { calls: 0, ms: 0, sentMs: 0, slowestRoute: null, slowestMs: 0, limiterMs: 0 };
+  /**
+   * Whose the event's Discord requests are, for the guard on the ones Discord refuses (invalid-requests.ts): a page's
+   * opened by others apart (`#pageScoped`), so its viewers can't hold back the bot's own; else as the bot's action
+   * window (`#rateKey`), so public servers' members can't either.
+   */
+  readonly #who = () => this.#pageScoped ? `${this.#bot}:page` : this.#keyed ?? this.#bot;
+  /** The last `#rateKey`. */
+  #keyed: string | undefined;
   /** Counts each of the event's Discord requests in `spent`. */
   readonly #observe: NonNullable<RequestOptions["observe"]> = call => {
     this.#spent.calls++;
@@ -429,7 +455,7 @@ export class DiscordBotHost implements DiscordHost {
     const deadline = options.deadline;
     const eventEnd = deadline === undefined ? null : typeof deadline === "function" ? deadline : () => deadline;
     const waitBy = eventEnd && (() => eventEnd() - WAIT_ROOM_MS);
-    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe });
+    this.#rest = options.rest.within({ ...(options.rateWaitMs ? { maxWaitMs: options.rateWaitMs } : {}), ...(waitBy && eventEnd ? { waitBy, sendBy: () => eventEnd() - SEND_ROOM_MS } : {}), observe: this.#observe, who: this.#who });
     this.#app = options.applicationId;
     this.#ownApp = options.ownApp === true;
     this.#directory = options.directory;
@@ -565,9 +591,10 @@ export class DiscordBotHost implements DiscordHost {
       // Not listed: an archived thread, a channel made since the listing, or another server's. Read once, as a page
       // lookup (`#pageLookupRoom`); the call's own checks share the read (`#rawChannel`), and a 403 or 404 is
       // remembered for a minute (channel-lookups.ts).
-      if (!this.#channels.has(id)) await this.#pageLookupRoom();
+      const paid = !this.#channels.has(id);
+      if (paid) await this.#pageLookupRoom();
       let raw: RawChannel;
-      try { raw = await this.#rawChannel(id); }
+      try { raw = await this.#rawChannel(id, paid); }
       catch (error) {
         if (error instanceof HostError) throw error;
         if (error instanceof DiscordApiError && (error.status === 403 || error.status === 404)) throw new HostError(PAGE_CHANNEL_ELSEWHERE);
@@ -601,16 +628,25 @@ export class DiscordBotHost implements DiscordHost {
     return bits & granted;
   }
   readonly #channels = new Map<string, Promise<RawChannel>>();
-  #rawChannel(channel: Snowflake): Promise<RawChannel> {
+  /** `paid`: its room was taken already, as a page lookup's (`#lookupRoom`). */
+  #rawChannel(channel: Snowflake, paid = false): Promise<RawChannel> {
     let read = this.#channels.get(channel);
     if (!read) {
-      read = lookupChannel<RawChannel>(this.#rest, this.#bot, channel, async () => { await this.#actionRoom(); this.#take(); }).catch(error => {
+      read = lookupChannel<RawChannel>(this.#rest, this.#bot, channel, () => this.#lookupRoom(paid)).catch(error => {
         this.#channels.delete(channel);
         throw error;
       });
       this.#channels.set(channel, read);
     }
     return read;
+  }
+
+  /**
+   * A channel as Discord has it now, for a call that acts on what it reads (getChannel, editChannel, createThread…):
+   * within the event's room for lookups (`#lookupRoom`), so its ids can't make a 403 each either.
+   */
+  #readChannel(channel: Snowflake): Promise<RawChannel> {
+    return lookupChannel<RawChannel>(this.#rest, this.#bot, channel, () => this.#lookupRoom());
   }
 
   /** Read for each run, so command copy follows the bot's current name and app. */
@@ -689,15 +725,49 @@ export class DiscordBotHost implements DiscordHost {
   }
 
   async #rateKey(): Promise<string> {
-    return await this.#budgetOrigin() ? `${this.#bot}:public` : this.#bot;
+    return this.#keyed = await this.#budgetOrigin() ? `${this.#bot}:public` : this.#bot;
   }
 
   async #actionRoom(): Promise<void> {
     const key = await this.#rateKey();
-    if (!this.#share) return this.#limiter.take(key);
-    if (this.#limiter.tryTake(key, this.#share.most)) return;
+    if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+  }
+
+  /** The window's refusal: the limiter's, or this host's share's. */
+  #noRoom(key: string): never {
+    if (!this.#share) return this.#limiter.refuse(key);
     limitHit(this.#share.name, this.#bot, null, this.#share.most);
     throw new HostError("slow down: the bot's own Discord actions come first. Try again in a few seconds");
+  }
+
+  /** Channel lookups out now (`#lookupRoom`), counted against the event's actions while they are. */
+  #lookupsOut = 0;
+
+  /**
+   * Room for a channel lookup, taken before it goes to Discord (lookupChannel): one of the event's actions and a slot in
+   * the bot's window, as an action's, held while it is out. One that worked gives both back, so reading channels the
+   * bot may use costs nothing; a 403 or 404 keeps them. So the lookups a handler's ids make stop at its event's actions
+   * and its window, as a page's do (`#pageLookupRoom`), rather than each new id asking Discord first: each 403 counts
+   * against the node's address (invalid-requests.ts). `paid`: a page lookup's, whose room `#pageLookupRoom` took just
+   * before; a 403 or 404 takes as much again, as it did before lookups took room first.
+   */
+  async #lookupRoom(paid = false): Promise<(refusal: DiscordApiError | null) => void> {
+    const key = await this.#rateKey();
+    if (paid) return refusal => {
+      if (!refusal) return;
+      this.#take();
+      if (!this.#limiter.tryTake(key, this.#share?.most)) this.#noRoom(key);
+    };
+    // Checked and taken with no await between: lookups made at once each see the others.
+    if (this.#actions + this.#lookupsOut >= this.#maxActions) throw new HostError(`a handler can make at most ${this.#maxActions} Discord actions per event`);
+    const release = this.#limiter.reserve(key, this.#share?.most);
+    if (!release) return this.#noRoom(key);
+    this.#lookupsOut++;
+    return refusal => {
+      this.#lookupsOut--;
+      if (refusal) this.#take();
+      else release();
+    };
   }
 
   // Count immediately before capturing the action's nonce/key, with no await between them.
@@ -757,7 +827,7 @@ export class DiscordBotHost implements DiscordHost {
 
   /** A thread's parent channel, or null for a channel that isn't one (or that the app can't see, or without the map). */
   async #parentOf(channel: Snowflake): Promise<Snowflake | null> {
-    return (await this.#threads?.parentOf(channel, this.#rest, async () => { await this.#actionRoom(); this.#take(); }, this.#bot)) ?? null;
+    return (await this.#threads?.parentOf(channel, this.#rest, () => this.#lookupRoom(), this.#bot)) ?? null;
   }
 
   /** Where `channel` stands for this bot, or null when it is none of its own. */
@@ -1449,7 +1519,7 @@ export class DiscordBotHost implements DiscordHost {
     // which still counts: only a 404 forgets it.
     const gone = new Set<Snowflake>();
     for (const channel of live.filter((entry) => !present.has(entry))) {
-      if (await this.#rest.get(`/channels/${channel}`).then(() => false, (error) => error instanceof DiscordApiError && error.status === 404)) {
+      if (await this.#readChannel(channel).then(() => false, (error) => error instanceof DiscordApiError && error.status === 404)) {
         gone.add(channel);
         await this.#directory.forgetCreated(this.#bot, channel);
       }
@@ -1481,7 +1551,7 @@ export class DiscordBotHost implements DiscordHost {
       }
     }
     if (!place || place.kind === "thread") throw new HostError("a bot makes threads in its own channels (or ones it made), not in a thread");
-    const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${parent}`), place.kind === "made" ? parent : undefined);
+    const raw = await this.#call("View Channel", null, () => this.#readChannel(parent), place.kind === "made" ? parent : undefined);
     const guild = raw.guild_id;
     if (!isSnowflake(guild)) throw new HostError("threads are made in a server's channels");
     await this.requirePublicCapability("channels", guild);
@@ -1538,7 +1608,7 @@ export class DiscordBotHost implements DiscordHost {
     const category = opts.category ?? null;
     if (category) {
       await this.#pageChannel(category);
-      const raw = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${category}`));
+      const raw = await this.#call("View Channel", guild, () => this.#readChannel(category));
       if (raw.type !== 4 || raw.guild_id !== guild) throw new HostError("category must be a category of that server");
     }
     const type = NEW_CHANNEL_TYPES[opts.type];
@@ -1672,9 +1742,9 @@ export class DiscordBotHost implements DiscordHost {
   /** A channel (not a thread) in one of the bot's servers, as Discord has it now. */
   async #serverChannel(channel: unknown, call: string, threads = false): Promise<RawChannel & { guild_id: Snowflake }> {
     const id = snowflake(channel, "channel");
-    // Before the uncounted read below: another server's id is refused at the cost of one of the event's actions.
+    // Before the read below: another server's id is refused at the cost of one of the event's actions.
     await this.#pageChannel(id);
-    const raw = await this.#call("View Channel", null, () => this.#rest.get<RawChannel>(`/channels/${id}`), (await this.#made(id)) ? id : undefined);
+    const raw = await this.#call("View Channel", null, () => this.#readChannel(id), (await this.#made(id)) ? id : undefined);
     if (!raw.guild_id || !(await this.#directory.botGuilds(this.#bot)).includes(raw.guild_id)) throw new HostError(`ctx.discord.${call} takes a channel in a server the bot is added to`);
     await this.requirePublicGuild(raw.guild_id);
     if (!threads && THREAD_TYPES.has(raw.type)) throw new HostError(`ctx.discord.${call} takes a channel, not a thread (threads: editThread, deleteChannel)`);
@@ -1706,9 +1776,10 @@ export class DiscordBotHost implements DiscordHost {
     await this.#manageable(channel, "editChannel");
     const raw = await this.#serverChannel(channel, "editChannel");
     const guild = raw.guild_id;
-    if (body.parent_id) {
-      await this.#pageChannel(body.parent_id);
-      const category = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${body.parent_id}`));
+    const parent = body.parent_id;
+    if (parent) {
+      await this.#pageChannel(parent);
+      const category = await this.#call("View Channel", guild, () => this.#readChannel(parent));
       if (category.type !== 4 || category.guild_id !== guild) throw new HostError("category must be a category of that server");
     }
     const said = Object.keys(edit as object).filter((key) => (edit as Record<string, unknown>)[key] !== undefined).join(", ");
@@ -2009,7 +2080,7 @@ export class DiscordBotHost implements DiscordHost {
     const member = await this.#user(user, to ? "move" : "disconnect");
     if (to) {
       await this.#pageChannel(to);
-      const raw = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${to}`));
+      const raw = await this.#call("View Channel", where, () => this.#readChannel(to));
       if (raw.guild_id !== where || !VOICE_TYPES.has(channelInfo(raw).type)) throw new HostError("ctx.discord.moveMember takes a voice or stage channel of that server (null disconnects them)");
     }
     try {
@@ -2257,12 +2328,12 @@ export class DiscordBotHost implements DiscordHost {
     let overwrites: RawChannel["permission_overwrites"] | null = null;
     if (target) {
       await this.#pageChannel(target);
-      let found = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${target}`));
+      let found = await this.#call("View Channel", where, () => this.#readChannel(target));
       if (found.guild_id !== where) throw new HostError("ctx.discord.memberPermissions takes a channel of that server");
       // A thread's permissions are its channel's.
       if (THREAD_TYPES.has(found.type) && found.parent_id) {
         const parent = found.parent_id;
-        found = await this.#call("View Channel", where, () => this.#rest.get<RawChannel>(`/channels/${parent}`));
+        found = await this.#call("View Channel", where, () => this.#readChannel(parent));
       }
       overwrites = found.permission_overwrites ?? [];
     }
@@ -2708,9 +2779,10 @@ export class DiscordBotHost implements DiscordHost {
   /** Where an event happens, as Discord takes it: a voice or stage channel of `guild`, or a location. */
   async #eventPlace(guild: Snowflake, checked: CheckedEvent): Promise<Record<string, unknown>> {
     if (checked.location !== undefined) return { entity_type: EntityType.EXTERNAL, channel_id: null, entity_metadata: { location: checked.location } };
-    if (checked.channel === undefined) return {};
-    await this.#pageChannel(checked.channel);
-    const raw = await this.#call("View Channel", guild, () => this.#rest.get<RawChannel>(`/channels/${checked.channel}`));
+    const channel = checked.channel;
+    if (channel === undefined) return {};
+    await this.#pageChannel(channel);
+    const raw = await this.#call("View Channel", guild, () => this.#readChannel(channel));
     if (raw.guild_id !== guild) throw new HostError("an event's channel must be in the event's server");
     if (raw.type !== 2 && raw.type !== 13) throw new HostError("an event's channel is a voice or stage channel; for anywhere else, give a location (a place or a link)");
     return { entity_type: raw.type === 13 ? EntityType.STAGE : EntityType.VOICE, channel_id: raw.id };
