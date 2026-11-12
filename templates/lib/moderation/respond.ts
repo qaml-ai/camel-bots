@@ -127,7 +127,7 @@ export async function respond(ctx: Ctx, core: ModCore, server: Server, settings:
         // A raider's is the raid's own: its end is kept, so the raid's end lifts this one and no other.
         if (raider) await noteRaidTimeout(ctx, guild, 0, message.user.id, timedOutUntil);
       } else if (refused.why === "rate" || refused.why === "busy") {
-        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule), ...(raider ? { raid: 0 } : {}) }], "moderation");
+        await core.queue.add(guild, "timeout", [{ user: message.user.id, ms: plan.timeoutMs, reason: reasonFor(rule), ...(raider ? { raid: 0 } : { case: caseId }) }], "moderation");
         if (refused.why === "rate") done.push(refused.text);
       }
       else {
@@ -342,8 +342,20 @@ export async function runJob(job: Job, ctx: Ctx, core: ModCore, server: Server):
       if (!now && job.tries < 1) throw new Error("Discord didn't answer the read of their timeout: tried again");
       if (!now || !timeoutStillOn({ timed_out_until: end }, now)) return;
     }
+    // A strike's step timeout (or a rule's) that Discord said wait to is its case's: none once that case was undone,
+    // accepted or its strike removed, and never one shorter than a timeout set since (read first: a read Discord
+    // doesn't answer is tried once more, then the timeout is left). Once set, its case keeps when it ends, so its Undo
+    // lifts it, as any step timeout.
+    const c = ms > 0 && data.case ? await getCase(ctx, guild, Number(data.case)) : null;
+    if (ms > 0 && data.case) {
+      if (!c || c.status === "undone" || c.status === "accepted" || c.cleared) return;
+      const now = await timeoutNow(core, guild, user);
+      if (!now && job.tries < 1) throw new Error("Discord didn't answer the read of their timeout: tried again");
+      if (!now || (now.until ?? 0) >= Date.now() + ms) return;
+    }
     const refused = await timeoutMember(ctx, guild, { id: user, name: "them" }, ms, String(data.reason));
     if (refused?.why === "rate" || refused?.why === "busy") throw new Error(`slow down: ${refused.text}`);
     if (!refused && ms > 0 && raid !== null) await noteRaidTimeout(ctx, guild, raid, user, Date.now() + ms);
+    if (!refused && c) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() + ms, guild, c.case_id);
   }
 }

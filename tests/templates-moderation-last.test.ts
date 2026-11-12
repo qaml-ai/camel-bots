@@ -170,6 +170,33 @@ test("53: a strike whose step banned them, then a newer ban: its Undo is refused
   } finally { rig.close(); }
 });
 
+// ── Security ruling 54 (code review L2): the queued step timeout is its case's ──
+
+test("54: a warn's step timeout camel said to wait on is its case's: undone before the queue runs, it is never set; set later, its case keeps it, so the strike's Undo lifts it; and it never cuts a longer timeout set since", options, async () => {
+  const rig = await rigWith(["moderation"], { steps: "1 = 1h" });
+  try {
+    decideWith(rig, {});
+    const people = [newAccount(300, "Lee"), newAccount(300, "Max"), newAccount(300, "Sam")];
+    rig.refusals.set("timeout", "slow down: too many moderation actions this minute");
+    for (const person of people) ok(await rig.command("mod warn", { member: person.id, reason: "be kind" }));
+    rig.refusals.delete("timeout");
+    const [lee, max, sam] = people.map(person => lastCase(rig, person.id)) as [number, number, number];
+    const queued = rig.query<{ data: string }>("select data from core_queue where module = 'moderation' and kind = 'timeout' order by id");
+    assert.deepEqual(queued.map(row => (JSON.parse(row.data) as { case: number }).case), [lee, max, sam], "each queued with its case");
+
+    assert.equal(replyText(await press(rig, `moderation:sundo:${lee}`, cardOf(rig, lee))), "Undone. The strike is gone.");
+    TIMED_OUT.set(people[2]!.id, Date.now() + 7 * DAY);
+    const ran = all(await fireTimers(rig, "queue"));
+    assert.deepEqual(calls(ran, "timeout").map(call => call.args[1]), [people[1]!.id], "Lee's strike was undone, and Sam's week stays");
+    const kept = cases(rig, people[1]!.id)[0]!.timed_out_until;
+    assert.ok(kept > Date.now() + HOUR - 60_000 && kept <= Date.now() + HOUR, "Max's case keeps when it ends");
+    const undo = await press(rig, `moderation:sundo:${max}`, cardOf(rig, max));
+    assert.equal(replyText(undo), "Undone. The strike is gone. Their timeout is lifted too.");
+    assert.deepEqual(calls(undo, "timeout").map(call => [call.args[1], call.args[2]]), [[people[1]!.id, null]]);
+    assert.equal(statusOf(rig, sam), "right");
+  } finally { rig.close(); }
+});
+
 // ── Code review M6: a step's ban is its own member's, and a dropped one leaves its strike ──
 
 test("M6: a strike's step ban Discord refuses for good leaves the strike with no ban; the server's next case (Cy's warn, under the same number) is never claimed by the strike's Undo, nor is a number kept from before", options, async () => {

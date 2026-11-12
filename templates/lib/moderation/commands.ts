@@ -114,8 +114,9 @@ export async function staffAct(ctx: Ctx, core: ModCore, server: Server, settings
       if (step?.kind === "timeout") {
         const refused = await timeoutMember(ctx, guild, target, step.ms, audit);
         reply += refused ? ` ${refused.text}` : ` ${REPLY.stepRan(active, lengthWords(step.ms))}`;
-        // camel's rate (or a backlog) says the bot will try again: it does, from the queue, as respond.ts does.
-        if (refused?.why === "rate" || refused?.why === "busy") await core.queue.add(guild, "timeout", [{ user: target.id, ms: step.ms, reason: audit }], "moderation");
+        // camel's rate (or a backlog) says the bot will try again: it does, from the queue, as respond.ts does, for
+        // this case only (runJob: not once it is undone or its strike removed).
+        if (refused?.why === "rate" || refused?.why === "busy") await core.queue.add(guild, "timeout", [{ user: target.id, ms: step.ms, reason: audit, case: caseId }], "moderation");
         if (!refused) await ctx.sql.exec("update moderation_cases set timed_out_until = ? where guild_id = ? and case_id = ?", Date.now() + step.ms, guild, caseId);
       } else if (step) {
         await core.queue.add(guild, "remove", [{ user: target.id, name: target.name, action: step.kind, case: caseId, reason: what.reason }], "moderation");
