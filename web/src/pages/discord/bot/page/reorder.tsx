@@ -141,7 +141,7 @@ interface DragShown { key: string; to: number; line: number; left: number; width
 interface Spot { key: string; top: number; bottom: number }
 
 /** The nearest box that scrolls up and down around `element`, or the page. */
-export function scrollerOf(element: Element): HTMLElement | null {
+function scrollerOf(element: Element): HTMLElement | null {
   for (let at = element.parentElement; at; at = at.parentElement) {
     const { overflowY } = getComputedStyle(at);
     if ((overflowY === "auto" || overflowY === "scroll") && at.scrollHeight > at.clientHeight) return at;
@@ -153,10 +153,9 @@ export function scrollerOf(element: Element): HTMLElement | null {
  * The copy of a row that follows the pointer while it is dragged (Discord drags a see-through copy): drawn from the
  * row as it is on screen, inert and hidden from screen readers, in the list's own box so the list's rules still
  * shape it. A table row goes in a one-row table of the table's classes, each cell as wide as the row's. The row
- * itself stays in its place, faded (`is-ghost`, index.css). Not React's: added and taken away by the drag. A Form's
- * FieldList drags its rows with it too (field-list.tsx), so the two drags look the same.
+ * itself stays in its place, faded (`is-ghost`, index.css). Not React's: added and taken away by the drag.
  */
-export function liftedCopy(row: HTMLElement, frame: HTMLElement): HTMLElement {
+function liftedCopy(row: HTMLElement, frame: HTMLElement): HTMLElement {
   const frameBox = frame.getBoundingClientRect(), rowBox = row.getBoundingClientRect();
   const copy = row.cloneNode(true) as HTMLElement;
   copy.removeAttribute("data-reorder-key");
@@ -190,10 +189,10 @@ export function liftedCopy(row: HTMLElement, frame: HTMLElement): HTMLElement {
 }
 
 /** How long a finger holds the handle before the row lifts, and how far it may move before that. */
-export const LONG_PRESS_MS = 350;
-export const TOUCH_SLOP = 8;
+const LONG_PRESS_MS = 350;
+const TOUCH_SLOP = 8;
 /** How far a mouse moves before a press on the handle is a drag. */
-export const MOUSE_SLOP = 3;
+const MOUSE_SLOP = 3;
 
 export interface Reorder {
   /** Whether the rows have handles. */
