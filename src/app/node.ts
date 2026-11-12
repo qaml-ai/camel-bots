@@ -552,7 +552,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
   // The test channels' runs: one per process, so a write here wakes this node's readers at once.
   const runs = new PreviewRuns(db);
   // And their files, served with the web app.
-  const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl }) : undefined;
+  const previewFiles = config.web ? new PreviewFiles({ db, objects: config.objects, publicUrl: config.web.publicUrl, secret: config.web.sessionSecret }) : undefined;
+  // Who is signed in, for a preview file asked for without a working signed link (the web API's sessions).
+  let signedInUser: ((request: Request) => Promise<string | null>) | undefined;
   // A preview's ended agent turn goes to the previewed code's agent handler, which the web API's Bots runs.
   let previewDeliver: ((event: AgentEvent, preview: PreviewTurn, costUsd: number) => Promise<Dispatched>) | undefined;
   let fireAlarms: (() => Promise<void>) | undefined;
@@ -784,6 +786,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
     if (!(directory instanceof PgBotDirectory)) throw new Error("The web API needs the Postgres directory");
     journey = config.web.journey ? new BotJourney({ db, publicUrl: config.web.publicUrl, ...config.web.journey, internalUsers: [...new Set([...(config.ops?.mcpUsers ?? OPS_MCP_USERS), ...config.web.journey.internalUsers])] }) : undefined;
     const auth: Auth = new Auth({ db, journey, referrals, creators, credits, team: config.ops?.mcpUsers ?? OPS_MCP_USERS, publicUrl: config.web.publicUrl, clientId: config.discord.applicationId, clientSecret: config.web.clientSecret, sessionSecret: config.web.sessionSecret, ...(config.web.oauthBase ? { oauthBase: config.web.oauthBase } : {}), ...(config.discord.apiBase ? { apiBase: config.discord.apiBase } : {}) });
+    signedInUser = async request => (await auth.session(request))?.user.id ?? null;
     let builder: Builder | undefined;
     reports = new IssueReports({ db, node: config.node, ...config.issueReports });
     // Bots' source, in camelRun (src/api/drafts.ts): the web API's and the builder's.
@@ -1018,7 +1021,9 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       const linking = await robloxLink.handle(request);
       if (linking) return linking;
     }
-    if (previewFiles && request.method === "GET" && path.startsWith("/preview-files/")) return previewFiles.serve(path.slice("/preview-files/".length));
+    if (previewFiles && request.method === "GET" && path.startsWith("/preview-files/")) {
+      return previewFiles.serve(path.slice("/preview-files/".length), new URL(request.url).searchParams, async () => signedInUser ? await signedInUser(request) : null);
+    }
     const toolsBot = agentTools && AGENT_TOOLS_PATH.exec(path)?.[1];
     if (toolsBot) return accepting ? agentTools!(request, toolsBot) : new Response("draining", { status: 503 });
     if (path === "/healthz") return new Response(accepting ? "ok" : "draining", { status: accepting ? 200 : 503 });

@@ -470,7 +470,7 @@ export const PreviewRun = z.object({
 }).meta({ id: "PreviewRun" });
 export const PreviewFile = z.object({
   id: z.string(), name: z.string(), contentType: z.string(), size: z.number().int(),
-  url: z.string().describe("Where the bot (and anyone with the link) reads it, for a week"),
+  url: z.string().describe("Its link, signed for an hour: until then the bot, camelRun and anyone with it can download the file; after that only the bot's owner and editors, signed in. Files are kept a week"),
   voice: z.object({ seconds: z.number() }).optional(),
 }).meta({ id: "PreviewFile" });
 export const PreviewTables = z.object({

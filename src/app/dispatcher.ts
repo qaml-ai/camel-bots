@@ -1652,8 +1652,13 @@ export class Dispatcher {
       select r.request, r.actions, r.at, u.id as owner, u.name as owner_name, d.name as bot_name
       from preview_runs r join users u on u.id = r.owner left join discord_bots d on d.bot = r.bot
       where r.bot = $1 and r.kind = 'run' order by r.seq`, [bot]);
+    // The files people attached, by links signed again now: those the runs kept may be past their hour.
+    const { previewFiles } = this.options;
+    const signed = (request: Record<string, any> | null) => previewFiles && Array.isArray(request?.attachments)
+      ? { ...request, attachments: request.attachments.map((file: { url?: unknown }) => typeof file?.url === "string" ? { ...file, url: previewFiles.fresh(file.url) } : file) }
+      : request;
     return previewMessages(
-      rows.map(row => ({ request: row.request, actions: row.actions, at: new Date(row.at).getTime(), owner: { id: row.owner, name: row.owner_name } })),
+      rows.map(row => ({ request: signed(row.request), actions: row.actions, at: new Date(row.at).getTime(), owner: { id: row.owner, name: row.owner_name } })),
       channel, PREVIEW_CHANNELS, { id: "100000000000000009", name: rows[0]?.bot_name ?? bot }, PREVIEW_PEOPLE, options,
     );
   }
