@@ -204,7 +204,7 @@ export default <Page title="Panels">
   <Window id="panel" title="Panel">{(row) => <List of={bot.data("categories", { panel: row.id })} opens="category">{(c) => <Text>{c.name}</Text>}</List>}</Window>
   <List of={bot.data("panels")} opens="panel">{(row) => <Text>{row.name}</Text>}</List>
 </Page>;`;
-  const manifest: BotManifest = { ui: { data: { panels: { access: "owner", input: { type: "object" } }, categories: { access: "owner", input: { type: "object" } }, category: { access: "owner", input: { type: "object" } } } } };
+  const manifest: BotManifest = { ui: { data: { panels: { access: "owner", input: { type: "object" } }, categories: { access: "owner", input: { type: "object" } }, category: { access: "owner", input: { type: "object" } } }, methods: {} } };
   const compiled = compilePages({ "ui/index.tsx": source }, manifest);
   assert.deepEqual(compiled.problems, []);
   for (const empty of ["", "panels", "categories"]) {
@@ -233,7 +233,7 @@ export default <Page title="Panels">
   <Window id="panel" title="Panel">{(row) => <Section><Text title>{row.name}</Text><List of={bot.data("panels")} opens="detail">{(c) => <Text>{c.name}</Text>}</List></Section>}</Window>
   <Window id="detail" title="Detail">{(c) => <Text>{bot.data("details").text}</Text>}</Window>
 </Page>;`;
-  const manifest: BotManifest = { ui: { data: { panels: { access: "owner", input: { type: "object" } }, details: { access: "owner", input: { type: "object" } } } } };
+  const manifest: BotManifest = { ui: { data: { panels: { access: "owner", input: { type: "object" } }, details: { access: "owner", input: { type: "object" } } }, methods: {} } };
   const compiled = compilePages({ "ui/index.tsx": source }, manifest);
   assert.deepEqual(compiled.problems, []);
   for (const empty of [false, true]) {
