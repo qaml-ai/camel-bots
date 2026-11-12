@@ -7,6 +7,7 @@ import type { Manifest } from "camel-bots";
 import { defineModule } from "../core/index.ts";
 import { SETTINGS } from "./settings.ts";
 import { flush, logAudit, logDeleted, logEdited, logMember, logged } from "./entries.ts";
+import { dashboardUi } from "./dashboard.ts";
 
 const MIGRATIONS = [
   // Its own message cache, used only without moderation: what deleted and edited messages said.
@@ -17,7 +18,9 @@ const MIGRATIONS = [
 
 // `edits`: edited and deleted messages; `members`: joins and leaves (where Discord allows it); `audit`: role, staff and
 // server changes; `history` and `channels` are moderation's, not needed here.
-const MANIFEST: Manifest = { edits: true, members: true, audit: true };
+// TEMPORARY (drop at the merge of thread A's core PR, template version 23): compose still asks a module with page
+// handlers for `roles`. The core PR lets a page read its caller's permissions without it, and logs takes no new flag.
+const MANIFEST: Manifest = { edits: true, members: true, audit: true, roles: true };
 
 type Kept = { message_id: string; user_id: string; user_name: string; text: string; at: number };
 
@@ -61,6 +64,9 @@ export default defineModule({
   async timer(timer, ctx, core) {
     if (timer.kind === "flush") await flush(ctx, core, timer.guild);
   },
+
+  // The dashboard (page.tsx, dashboard.ts): what's logged and where, entries waiting to post, a test entry.
+  ui: dashboardUi,
 
   async sweep(run, ctx) {
     await ctx.sql.exec("delete from logs_messages where rowid in (select rowid from logs_messages where until < ? limit 5000)", run.at);
