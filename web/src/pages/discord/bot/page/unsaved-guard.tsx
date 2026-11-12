@@ -83,6 +83,24 @@ export function useUnsavedLeave(): (go: () => void) => void {
   return useCallback((go: () => void) => (guard ? guard.leave(go) : go()), [guard]);
 }
 
+/**
+ * Kit 4: in a row's window, its own presses are held back too (probe critic, "the save trap"). A Form there with
+ * unsaved changes and the window's other Buttons and Switches: pressing "Update" or "Delete panel" would act on what
+ * is saved and leave the edits behind, and closing the window would throw them away. Under `UnsavedHeld` those presses
+ * go through the guard around them (the window's own, window.tsx), as a page tab's press does: held back while
+ * something under it is unsaved, the bar turned red and shaken.
+ */
+const Held = createContext(false);
+export function UnsavedHeld({ children }: { children: ReactNode }) {
+  return <Held.Provider value={true}>{children}</Held.Provider>;
+}
+/** For a Button's or a Switch's press: held back under `UnsavedHeld` (a row's window) while something is unsaved; anywhere else it just runs. */
+export function useHeldPress(): (go: () => void) => void {
+  const guard = useContext(Guard);
+  const held = useContext(Held);
+  return useCallback((go: () => void) => (guard && held ? guard.leave(go) : go()), [guard, held]);
+}
+
 const NEVER = () => () => {};
 const NONE = () => 0;
 

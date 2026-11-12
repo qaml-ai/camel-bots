@@ -48,7 +48,10 @@ export function LivePreview({ node, args, changed = false, flush = 0 }: {
   node: PageNode;
   /** What the form would send now, every field it holds named (actions.tsx, `previewArgs`), written over the preview's own args. */
   args: Record<string, unknown>;
-  /** Something in the form was changed since it opened or was saved. */
+  /**
+   * The form has unsaved changes: it edits what is saved and shows something else (actions.tsx, `editsSaved` and
+   * `formChanged`). A form that tries something ("Which one answers?") never has: it saves nothing.
+   */
   changed?: boolean;
   /** A count the form adds one to at each save that worked: the preview asks again at once with what the form shows. */
   flush?: number;
@@ -73,7 +76,7 @@ export function LivePreview({ node, args, changed = false, flush = 0 }: {
   if (state?.status === "error" || (state?.status === "ready" && !state.stale)) answered.current = JSON.stringify(settled);
   const updating = answered.current !== null && JSON.stringify(args) !== answered.current;
   // No words while the form is as it opened or was saved; from the first change, "Updating…" until the new answer is
-  // in, then "Not saved yet".
+  // in, then "Not saved yet" while the change is unsaved (never on a form that saves nothing).
   const note = updating ? t("Updating…") : changed ? t("Not saved yet") : null;
   return <aside className="dash-form-preview" aria-label={t("Preview")} aria-busy={state?.status === "loading" || updating || undefined}>
     <div className="dash-form-preview-head">

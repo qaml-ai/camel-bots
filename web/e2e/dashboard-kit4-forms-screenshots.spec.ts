@@ -6,7 +6,9 @@ import { expect, type Locator, type Page, test } from "@playwright/test";
  * beside its form, a colour, an emoji picker, Settings in a half column (Welcome); FieldLists stacked and side by
  * side, added to, moved by the keyboard and dragged, full, with the form's and the server's words on a cell (Support);
  * fields that show and hide, words as chips, a Button window of eight fields that scrolls inside, times in a named zone
- * (AutoMod). Dark (the app is always dark) at 1920, 1440, 1100 and 390 in English, at 1440 and 390 in French and
+ * (AutoMod). Kit 4 probe re-run: a form that edits what is saved has unsaved changes (the bar, presses held back,
+ * in a panel's window its footer and its close too), a list with `min` starts with an empty row, a number box is
+ * compact. Dark (the app is always dark) at 1920, 1440, 1100 and 390 in English, at 1440 and 390 in French and
  * Japanese, and in the builder chat's dashboard window at 1440 and 390. Into SHOTS_DIR as k4f-<shot>-<lang>-<width>.png.
  * Run with `SHOTS=1 npx playwright test --project=screenshots e2e/dashboard-kit4-forms-screenshots.spec.ts`.
  */
@@ -139,9 +141,21 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await page.getByRole("radio", { name: "#e91e63" }).click();
       await expect(preview).toContainText("Read #rules first.", { timeout: 5000 });
       await expect(preview.locator(".dash-form-preview-note")).not.toHaveClass(/is-busy/);
+      // The form edits the saved welcome: changed, it says so over the preview and in the unsaved changes bar.
+      await expect(preview.locator(".dash-form-preview-note")).toHaveText(lang === "en" ? "Not saved yet" : /.+/);
+      const bar = page.locator(".dash-save-box");
+      await expect(bar).toBeVisible();
       // Narrow, the preview is under the fields: in view with the colour just picked.
       await preview.scrollIntoViewIfNeeded();
       await shot("02-typed");
+      // Another page while it is unsaved: held back, the bar red (Discord's settings, and the page's own Settings).
+      if (width >= 1100) {
+        await page.getByRole("navigation").getByRole("button", { name: /^Support/ }).first().click();
+        await expect(bar).toHaveAttribute("data-asked", "");
+        await expect(page.getByRole("heading", { name: "Welcome", exact: true })).toBeVisible();
+        await shot("02-held");
+        await expect(bar).not.toHaveAttribute("data-asked", { timeout: 5000 });
+      }
 
       // The custom colour's box: Discord's square and strip of hues, the keyboard on the square as it opens.
       await page.getByRole("button", { name: /^(Custom colour|Couleur personnalisée|カスタムカラー)$/ }).click();
@@ -195,10 +209,10 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await expect(preview.locator(".dash-form-preview-error")).toBeVisible({ timeout: 5000 });
       await preview.scrollIntoViewIfNeeded();
       await shot("09-preview-error");
-      // The bot's own no, under the button.
+      // The bot's own no, in the unsaved changes bar (the form's own button may be out of sight).
       await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.locator(".dash-form-problem")).toBeVisible();
-      await page.locator(".dash-form-problem").scrollIntoViewIfNeeded();
+      await expect(page.locator(".dash-save-alert")).toContainText("mochi can't save a message that says fail.");
+      await expect(page.locator(".dash-form-problem")).toHaveCount(0);
       await shot("10-refused");
       await message.fill("Welcome {user}! Say hi in #general.");
       await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -207,6 +221,9 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await expect(preview.getByRole("article")).toBeVisible();
       await expect(preview.locator(".dash-form-preview-error")).toHaveCount(0);
       await expect(preview.locator(".dash-form-preview-note")).toHaveCount(0);
+      // Saved: nothing unsaved, no bar; the form shows the saved welcome.
+      await expect(page.locator(".dash-save-box")).toHaveCount(0);
+      await expect(message).toHaveValue("Welcome {user}! Say hi in #general.");
       await preview.scrollIntoViewIfNeeded();
       await shot("11-saved");
       await toastsGone(page);
@@ -221,7 +238,8 @@ for (const lang of ["en", "fr", "ja"] as const) {
       test.setTimeout(240_000);
       const shot = shooter(page, lang, width);
       await open(page, "k4-tickets", lang, width);
-      await expect(page.locator(".dash-flist-row")).toHaveCount(4);
+      // Two saved questions, two reaction roles, and one empty reply (the replies need one: `min`).
+      await expect(page.locator(".dash-flist-row")).toHaveCount(5);
       await shot("20-tickets");
 
       // Added: the new row at the end, the focus in its first field.
@@ -284,13 +302,45 @@ for (const lang of ["en", "fr", "ja"] as const) {
       await shot("28-saved");
       await toastsGone(page);
 
-      // Reaction roles side by side when the half column has room; replies, none yet.
+      // Reaction roles side by side when the half column has room; replies start with one empty box (`min`).
       await toTop(page.getByRole("heading", { name: "Reaction roles" }));
       await page.waitForTimeout(150);
+      const replies = page.locator(".dash-field-list").filter({ hasText: "Replies" }).locator(".dash-flist-row");
+      await expect(replies).toHaveCount(1);
       await shot("29-roles-replies");
-      await page.getByRole("button", { name: "Add a reply" }).click();
-      await page.keyboard.type("Thanks! A mod will be with you soon.");
+      await replies.first().locator("textarea").fill("Thanks! A mod will be with you soon.");
       await shot("30-reply-added");
+
+      // A panel's window: a form that edits the panel, and "Update" and "Delete panel" in its footer.
+      await toTop(page.getByRole("heading", { name: "Panels" }));
+      await page.getByRole("button", { name: /Roles panel/ }).click();
+      const panelWindow = page.getByRole("dialog");
+      await expect(panelWindow.getByLabel("Name", { exact: true })).toHaveValue("Roles panel");
+      await still(panelWindow);
+      await shot("31-panel-window");
+      // Changed: the bar floats at the bottom of the window's body, over its footer.
+      await panelWindow.getByLabel("Title", { exact: true }).fill("Pick your roles below");
+      const windowBar = panelWindow.locator(".dash-save-box");
+      await expect(windowBar).toBeVisible();
+      await shot("32-panel-unsaved");
+      // "Update" would post what is saved and leave the edit behind: held back, the bar red. Escape too.
+      await panelWindow.getByRole("button", { name: "Update", exact: true }).click();
+      await expect(windowBar).toHaveAttribute("data-asked", "");
+      await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+      await shot("33-panel-held");
+      await page.keyboard.press("Escape");
+      await expect(panelWindow).toBeVisible();
+      // Saved from the bar: everything works again, and Update posts the new title.
+      await windowBar.locator(".dash-save-do").click();
+      await expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: "Saved. Press Update to show it in Discord." })).toBeVisible();
+      await expect(windowBar).toHaveCount(0);
+      await expect(panelWindow.getByLabel("Title", { exact: true })).toHaveValue("Pick your roles below");
+      await shot("34-panel-saved");
+      await toastsGone(page);
+      await panelWindow.getByRole("button", { name: "Update", exact: true }).click();
+      await expect(page.locator('[data-sonner-toast][data-type="success"]', { hasText: "Updated in #roles." })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(panelWindow).toBeHidden();
     });
 
     test(`kit 4 automod: fields that show and hide, chips, a big window, zones, ${lang} ${width}`, async ({ page }) => {
@@ -391,6 +441,13 @@ for (const width of [1440, 390]) {
     await mochi.locator(".dash-setting-card").first().evaluate(el => el.scrollIntoView({ block: "start" }));
     await page.waitForTimeout(150);
     await shot("62-chat-settings");
+    // Unsaved in the chat's window: another page is held back, the bar red; after Reset it goes.
+    await mochi.getByLabel("Message", { exact: true }).fill("Hello {user}!");
+    await pages.getByRole("button", { name: /Support/ }).click();
+    await expect(mochi.locator(".dash-save-box")).toHaveAttribute("data-asked", "");
+    await shot("67-chat-held");
+    await mochi.locator(".dash-save-reset").click();
+    await expect(mochi.locator(".dash-save-box")).toHaveCount(0);
     await pages.getByRole("button", { name: /Support/ }).click();
     await expect(mochi.locator(".dash-flist-row").first()).toBeVisible();
     await shot("63-chat-tickets");

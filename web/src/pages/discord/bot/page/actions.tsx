@@ -25,6 +25,8 @@ import { Spoiler } from "./markdown-view";
 import { isSpoiler, textParts } from "./message";
 import { useWidthMarks } from "./own-width";
 import { fieldFirst } from "./room";
+import { UnsavedBar } from "./unsaved-bar";
+import { useHeldPress, useUnsavedReport } from "./unsaved-guard";
 
 /**
  * Button and Form (docs/design/pages.md §1, and Kit 2's "Button children"): they call a method; every click carries a
@@ -374,12 +376,16 @@ export function ActionButton({ node, at, method, label, args, confirm, tone, pla
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const asks = Boolean(confirm) || kidsOf(node).length > 0;
+  // In a row's window, held back while a Form there has unsaved changes: "Update" would send what is saved (unsaved-guard.tsx).
+  const held = useHeldPress();
   const click = () => {
     setNote(null);
     if (action.busy) return;
-    mark.clear();
-    if (asks) { setAsking({ at: at ?? {}, args, label, confirm: confirm ?? "", tone }); return; }
-    void action.run(args).then(result => pressEnded(result, here.current, host, setNote, mark.show));
+    held(() => {
+      mark.clear();
+      if (asks) { setAsking({ at: at ?? {}, args, label, confirm: confirm ?? "", tone }); return; }
+      void action.run(args).then(result => pressEnded(result, here.current, host, setNote, mark.show));
+    });
   };
   // A window that worked closes; its done words go in the toast, and the button it gives the focus back to shows the check.
   const closed = (result?: CallResult) => {
@@ -634,8 +640,10 @@ export function listsOf(node: PageNode, at: PageResolver, zone = localZone()): L
     const rows = Array.isArray(p.default) ? p.default.filter((row: unknown): row is Record<string, unknown> => !!row && typeof row === "object" && !Array.isArray(row)).slice(0, max) : [];
     const add = typeof p.add === "string" && p.add.trim() ? p.add.trim() : undefined;
     const hint = typeof p.hint === "string" && p.hint.trim() ? p.hint.trim() : undefined;
-    lists.push({ name: p.name, label: plain(p.label ?? p.name), min, max, fields, ...(add ? { add } : {}), ...(hint ? { hint } : {}),
-      initial: rows.map((row, index) => ({ key: `d${index}`, values: rowValues(fields, row, zone) })) });
+    const initial: ListRow[] = rows.map((row, index) => ({ key: `d${index}`, values: rowValues(fields, row, zone) }));
+    // A list that needs rows (`min`) starts with that many, empty, as Carl-bot shows one empty reply box (probe critic).
+    while (initial.length < min) initial.push({ key: `m${initial.length}`, values: rowValues(fields, {}, zone) });
+    lists.push({ name: p.name, label: plain(p.label ?? p.name), min, max, fields, ...(add ? { add } : {}), ...(hint ? { hint } : {}), initial });
   }
   return lists;
 }
@@ -999,6 +1007,17 @@ function ButtonWindow({ node, at, label, args, confirm, tone, action, onClose }:
 }
 
 /**
+ * A number box's width in a Form (probe critic: "15" in a 660px box): compact, as Discord's are, 120px, or its `max`'s
+ * digits and room when they need more. Never wider than its form (index.css keeps it in). A FieldList's cell has its
+ * own width, and a row's one-field form says its label inside the box.
+ */
+export function numberWidth(field: Pick<FieldSpec, "min" | "max">): string {
+  const digits = (value: number | undefined) => (value === undefined || !Number.isFinite(value) ? 0 : String(Math.trunc(Math.abs(value))).length + (value < 0 ? 1 : 0));
+  const most = Math.max(digits(field.max), digits(field.min));
+  return most > 8 ? `calc(${most + 1}ch + 26px)` : "120px";
+}
+
+/**
  * One field of a page's Form, or of a FieldList's row (kit 4): its label, its words under the label (`hint`), its
  * control, and what is wrong with it under that. A yes or no is a switch at the right of its words; in a row's cell it
  * is under its label, as every cell's control is. `quiet`: the label and words are there for a screen reader only (a
@@ -1041,9 +1060,38 @@ function FieldBox({ field, id, value, busy, problem, problemId, set, alone = fal
       : field.type === "text" && field.multiline
         ? <textarea id={id} className="dash-input" rows={3} value={String(value)} {...state} onChange={event => set(event.target.value)} />
         : <input id={id} className="dash-input" type={field.type === "number" ? "number" : "text"} step={field.type === "number" ? "any" : undefined} min={field.min} max={field.max}
-          placeholder={alone ? field.label : undefined} value={String(value)} {...state} onChange={event => set(event.target.value)} />}
+          placeholder={alone ? field.label : undefined} value={String(value)} {...state} onChange={event => set(event.target.value)}
+          style={field.type === "number" && !cell && !alone ? { width: numberWidth(field) } : undefined} />}
     {problem ? <p id={problemId} className="dash-error">{problem}</p> : null}
   </div>;
+}
+
+/**
+ * Whether a Form edits what the bot has saved: a Field or FieldList in it starts from the bot's data, its settings or
+ * the row (`default={bot.data("settings").min}`, `default={row.name}`), not from fixed words. Only such a form has
+ * unsaved changes: a form that makes something new ("Make panel") or tries something ("Which one answers?") holds
+ * nothing back and says nothing is unsaved (probe critic: "Not saved yet" on a test box).
+ */
+export function editsSaved(node: PageNode): boolean {
+  return kidsOf(node).some(child => (child.t === "Field" || (child.t as string) === "FieldList") && child.p?.default !== undefined && !("lit" in child.p.default));
+}
+const sameValue = (one: FieldValue | undefined, other: FieldValue | undefined) => (Array.isArray(one) && Array.isArray(other)
+  ? one.length === other.length && one.every((item, index) => item === other[index]) : one === other);
+/**
+ * Whether a form shows something other than what it started with: a shown field's value, or a list's rows (one added
+ * or taken out, moved, or a cell changed). Typed and then put back as it was is no change.
+ */
+export function formChanged(fields: readonly FieldSpec[], values: Readonly<Record<string, FieldValue>>, lists: readonly ListSpec[], rows: Readonly<Record<string, readonly ListRow[]>>): boolean {
+  if (shownFields(fields, values).some(field => Object.hasOwn(values, field.name) && !sameValue(values[field.name], field.initial))) return true;
+  return lists.some(list => {
+    const now = rows[list.name];
+    if (!now) return false;
+    if (now.length !== list.initial.length) return true;
+    return now.some((row, index) => {
+      const was = list.initial[index]!;
+      return row.key !== was.key || list.fields.some(field => !sameValue(row.values[field.name] ?? field.initial, was.values[field.name] ?? field.initial));
+    });
+  });
 }
 
 /**
@@ -1055,6 +1103,11 @@ function FieldBox({ field, id, value, busy, problem, problemId, set, alone = fal
  * `[]` when empty; a live Message (form-preview.tsx) previews what the form would send, beside its fields when the
  * form is 720px wide or more, else under them, over its button. Neither is in a row's form (the compiler refuses
  * them there).
+ *
+ * A form that edits what is saved (`editsSaved`) and shows something else (`formChanged`) has unsaved changes, as a
+ * Settings block does (unsaved-guard.tsx): the unsaved changes bar shows (Reset, Save changes, which sends this form),
+ * the presses that would throw the changes away are held back, and in a row's window so are its other Buttons and
+ * Switches and its close (window.tsx). Its live preview says "Not saved yet" then, and only then.
  */
 export function FormBlock({ node, at, props, place = "page" }: { node: PageNode; at: PageResolver; props: Record<string, unknown>; place?: Place }) {
   const host = usePageHost();
@@ -1094,6 +1147,14 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
    * hides), so the compiled copy of its default never stands in for it (`fetchArgs` drops an undefined).
    */
   const previewArgs = () => ({ ...Object.fromEntries([...formPreviewArgs(node).names].map(name => [name, undefined])), ...argsNow() });
+  // Unsaved changes (see above): told to the guard around it, and taken back as the form goes.
+  const dirty = editsSaved(node) && formChanged(fields, values, lists, rows);
+  const report = useUnsavedReport();
+  useEffect(() => report(dirty), [report, dirty]);
+  useEffect(() => () => report(false), [report]);
+  const formId = `${base}-form`;
+  /** The bar's Reset: the form as it opened (or was last saved), with nothing said under its fields. */
+  const reset = () => { setValues({}); setRows({}); setProblems({}); setRefused(null); };
   const forget = (key: string) => setProblems(old => (Object.hasOwn(old, key) ? Object.fromEntries(Object.entries(old).filter(([name]) => name !== key)) : old));
   /** Sends the form; false when a call of it was already running, so this press did nothing. */
   const run = async (): Promise<boolean> => {
@@ -1174,11 +1235,10 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
           const shows = fieldShows(field, list.fields, row.values);
           // Stacked: long words, chips, a colour and a date with its time take a line, words two columns of three or more.
           const place = layout.across ? cellFlex(field) : layout.columns > 1 ? { gridColumn: cellSpan(field, layout.columns) } : undefined;
-          // A hidden field keeps its place empty (side by side, or in a stacked grid of several columns), so every row's
-          // fields line up with the others'. In a one-column list it takes no room.
           // A hidden field keeps its place as an empty cell, so the rows' fields line up: its column side by side, its
-        // columns in a stacked grid (not a whole line of its own, which moves nothing sideways).
-        if (!shows) return layout.across || (layout.columns > 1 && !fullLine(field)) ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={place} /> : null;
+          // columns in a stacked grid (not a whole line of its own, which moves nothing sideways). In one column it
+          // takes no room.
+          if (!shows) return layout.across || (layout.columns > 1 && !fullLine(field)) ? <div key={field.name} className="dash-field is-cell is-gap" aria-hidden="true" style={place} /> : null;
           const key = problemKey(list.name, row.key, field.name), id = cellId(list, row, field);
           // Stacked, a switch is on its label's line.
           return <div key={field.name} className={cn("dash-flist-cell", field.type === "boolean" && "is-boolean")} style={place}>
@@ -1189,19 +1249,20 @@ export function FormBlock({ node, at, props, place = "page" }: { node: PageNode;
     </div>;
   };
   const items = itemsOf(node, fields, lists).map(item => (item.kind === "field" ? drawField(item.field, fields.indexOf(item.field)) : drawList(item.list)));
-  const changed = Object.keys(values).length > 0 || Object.keys(rows).length > 0;
   /* Blurple is for the one main thing on a view. A form repeated down a list has the grey button, as a row's plain button has. */
   const button = <Button type="submit" size="default" variant={flat ? "grey" : "blurple"} className={cn(BTN, flat ? GREY : FILLED, !flat && "dash-form-send", action.busy && "pointer-events-none", mark.on && !action.busy && DONE_FILL)} aria-disabled={action.busy || undefined} aria-busy={action.busy || undefined}>
     <Words busy={action.busy} done={mark.on}>{submitLabel}</Words>
   </Button>;
-  const problemLine = refused !== null ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null;
-  return <form ref={form} noValidate aria-busy={action.busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview")} onSubmit={event => { event.preventDefault(); send(); }}>
+  // While the bar shows, the bot's no is said in it, where Save changes was pressed (the form's own button may be out of sight).
+  const problemLine = refused !== null && !dirty ? <ProblemLine problem={{ words: refused }} className="dash-form-problem" /> : null;
+  return <form ref={form} id={formId} noValidate aria-busy={action.busy || undefined} className={cn("dash-form", place === "page" && "dash-card", flat && "dash-form-flat", labelled && "has-labels", live && "has-preview")} onSubmit={event => { event.preventDefault(); send(); }}>
     {live ? <>
       <div className="dash-form-fields">{items}</div>
-      <LivePreview node={live} args={previewArgs()} changed={changed} flush={saves} />
+      <LivePreview node={live} args={previewArgs()} changed={dirty} flush={saves} />
       <div className="dash-form-foot">{button}{problemLine}</div>
     </> : <>{items}{button}{problemLine}</>}
     {asking ? <Confirm question={confirm!} action={submitLabel} tone="default" busy={action.busy} onCancel={() => setAsking(false)} onConfirm={() => void run().then(ran => { if (ran) setAsking(false); }, () => setAsking(false))} /> : null}
+    {dirty ? <UnsavedBar form={formId} saving={action.busy} alert={refused ?? undefined} onReset={reset} /> : null}
   </form>;
 }
 
