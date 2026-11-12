@@ -12,17 +12,21 @@ export const lockEventDays = (sql: Pick<Sql, "query">) => sql.query("select pg_a
  * prior coverage intact. No event-table write locks. Backfill reads at most maxDays days per watcher round.
  * People (ops_event_people) are kept for the whole UTC days within MEMBER_RETENTION_DAYS, never part of a day: the
  * dashboard decides a day's people by the day, so a day it can still show keeps the people its first second had.
+ * Every window (which days, the five minutes, which days' people) is worked out from one moment, `now`: the database's
+ * clock as this starts, unless given (rollUpBots gives its own; tests give a fixed one). Read again for each, a
+ * rollup running across UTC midnight would pick its days on one date and their people on the next.
  */
-export async function rollUpEventDays(db: Db, options: { maxDays?: number; signal?: AbortSignal } = {}) {
+export async function rollUpEventDays(db: Db, options: { maxDays?: number; signal?: AbortSignal; now?: Date } = {}) {
+  const now = options.now ?? (await db.query<{ now: Date }>("select now() as now")).rows[0].now;
   const { rows: days } = await db.query<{ day: string; through: Date }>(`
-    with clock as (select now() - interval '5 minutes' as stop),
+    with clock as (select $2::timestamptz - interval '5 minutes' as stop),
     days as (select d::date as day, least((d::date + 1)::timestamp at time zone 'UTC', c.stop) as through
       from clock c cross join lateral generate_series(
         ((select min(at) from bot_events) at time zone 'UTC')::date, (c.stop at time zone 'UTC')::date, interval '1 day') d)
     select to_char(d.day, 'YYYY-MM-DD') as day, d.through from days d left join ops_event_days r using(day)
     left join ops_event_kind_days h using(day)
-    where r.day is null or h.day is null or d.day >= (now() at time zone 'utc')::date - 1
-    order by d.day desc limit $1`, [options.maxDays ?? 7]);
+    where r.day is null or h.day is null or d.day >= ($2::timestamptz at time zone 'utc')::date - 1
+    order by d.day desc limit $1`, [options.maxDays ?? 7, now]);
   let refreshed = 0, maxDayMs = 0;
   for (const { day, through } of days) {
     if (options.signal?.aborted) break;
@@ -56,19 +60,19 @@ export async function rollUpEventDays(db: Db, options: { maxDays?: number; signa
       -- Members are kept as whole UTC days, as the dashboard shows them (Q.daily nulls a day by its UTC midnight,
       -- read in the reader's session timezone, which lands up to an hour before midnight across a DST change):
       -- a day the dashboard can still show keeps every person, from its first second, not only those after
-      -- now() - MEMBER_RETENTION_DAYS.
+      -- now - MEMBER_RETENTION_DAYS.
       insert into ops_event_people(day,bot,user_id,last_at)
       select $1::date,bot,user_id,max(at) from events
-      where usage='used' and user_id is not null and $1::date >= (now() at time zone 'UTC')::date - ${MEMBER_RETENTION_DAYS}
+      where usage='used' and user_id is not null and $1::date >= ($3::timestamptz at time zone 'UTC')::date - ${MEMBER_RETENTION_DAYS}
       group by bot,user_id
       on conflict (day,bot,user_id) do update set last_at=excluded.last_at
-        where ops_event_people.last_at <> excluded.last_at`,[day,through]);
+        where ops_event_people.last_at <> excluded.last_at`,[day,through,now]);
     });
     maxDayMs = Math.max(maxDayMs, Math.round(performance.now() - start));
     refreshed++;
   }
   // A day's people go whole, a day at a time, as they were kept whole.
-  await db.query(`delete from ops_event_people where day < (now() at time zone 'UTC')::date - ${MEMBER_RETENTION_DAYS}`);
+  await db.query(`delete from ops_event_people where day < ($1::timestamptz at time zone 'UTC')::date - ${MEMBER_RETENTION_DAYS}`, [now]);
   // Publish useful statistics after backfill and keep the covering people's index usable without heap reads.
   // Outside the day transactions: VACUUM never touches bot_events and does not block aggregate readers/writers.
   if (refreshed) await db.query('vacuum (analyze) ops_event_days, ops_event_counts, ops_event_hours, ops_event_people, ops_event_kind_days, ops_event_kind_hours');

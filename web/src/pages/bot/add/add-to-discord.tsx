@@ -82,7 +82,8 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
   const own = useApp(open && bot.app ? bot.app.id : null);
   const watching = open && bot.app?.status === "ready" && !done && !joined && !installedIn && !added;
   const [since, setSince] = useState(0);
-  const ownGuilds = useAppGuilds(open && bot.app ? bot.app.id : null, (servers) => watching && Date.now() - since < WAIT_MS && !(picked && servers?.includes(picked.id)));
+  // Asked again as this opens (`fresh`): which servers it's in already is Discord's answer from then (below).
+  const ownGuilds = useAppGuilds(open && bot.app ? bot.app.id : null, (servers) => watching && Date.now() - since < WAIT_MS && !(picked && servers?.includes(picked.id)), true);
   const appName = bot.app?.name ?? "camel bots";
   const adjust = (guild: Guild): Guild => (bot.app ? { ...guild, botInstalled: !!ownGuilds.data?.some((entry) => entry.id === guild.id) } : guild);
   const guilds = { data: shared.data?.map(adjust), isPending: shared.isPending || (!!bot.app && ownGuilds.isPending) };
@@ -125,7 +126,9 @@ export function AddToDiscord({ bot, open, invited = false, returned, onOpenChang
     void ownGuilds.refetch();
   };
   // The servers it was in as this opened, once Discord has said (what a cache knew could be old). A server it's in
-  // already never counts as just joined.
+  // already never counts as just joined. The bot page's own list isn't asked for again in its first 15 seconds, so
+  // without `fresh` a server the app joined in those seconds, before this opened, looked just joined: this moved on
+  // to it.
   const before = useRef<Set<string> | null>(null);
   // Servers it joined that aren't in the list of those they manage, whose list was fetched again for them.
   const asked = useRef(new Set<string>());
