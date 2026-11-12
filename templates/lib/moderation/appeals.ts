@@ -163,7 +163,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   const now = accept && c.kind !== "ban" && c.kind !== "kick" && timedOut(c) ? await timeoutNow(core, guild, c.user_id) : {};
   if (!now) return refuse("discord", REPLY.noAnswer);
   const lift = accept && c.kind === "timeout" && timeoutStillOn(c, now);
-  let done: Awaited<ReturnType<typeof undo>> = null;
+  let done: Awaited<ReturnType<typeof undo>> = null, liftedNow = false;
   // The ban a strike's step made is lifted first too, so an unban Discord refuses leaves the appeal unanswered.
   const stepBan = accept && c.kind !== "ban" && ban?.standing ? ban.id : 0;
   if (accept) {
@@ -174,6 +174,9 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
     // bot's role isn't above can't be lifted any more than set: said as the lift.
     if (refused && refused.why === "role" && lift) return refuse("bot", REPLY.cantLift(c.user_name || "them"));
     if (refused && refused.why !== "gone") return refuse("discord", refusedWords(refused, "Press Accept again in a minute."));
+    // What the member is told follows what happened: a lift Discord answered "not a member" (a banned member never is)
+    // lifted nothing.
+    liftedNow = lift && !refused;
     // A timed ban's timer goes with it, as Undo's does (undoStaff): it is this ban's, as a newer one is refused above.
     if (c.kind === "ban") await core.timers.cancel({ guild, kind: "unban", key: c.user_id });
     if (stepBan) await handle(ctx, guild, [stepBan], ["right"], "accepted", by.id);
@@ -187,7 +190,7 @@ export async function answerAppeal(ctx: Ctx, core: ModCore, guild: string, by: A
   if (!appeal.gone) {
     // Told now, so whether a ban of theirs stands (one the answer didn't lift) is read now: never "Good news" while banned.
     const banned = accept && (await banStands(ctx, core, guild, c.user_id));
-    told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(lift || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
+    told = (await tell(ctx, c.user_id, answerText(c, accept, note, name, answered.unbanned, (c.kind === "timeout" || timedOut(c)) && !(liftedNow || done?.lifted), banned))) ? APPEAL.toldDm : APPEAL.toldNot;
   }
   if (appeal.ticket) await core.emit("tickets:close", { guild, number: appeal.ticket, by: by.id, reason: note || (accept ? "Appeal accepted" : "Appeal kept"), outcome: accept ? "Accepted" : "Kept" });
   // An appeal Accept only closed lifted nothing: staff read why (they were unbanned since).

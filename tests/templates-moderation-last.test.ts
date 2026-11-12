@@ -1025,3 +1025,32 @@ test("71: a ban's appeal once they were unbanned (Bo by Kai in Discord, Cy at hi
     assert.equal(replyText(await checkAppeal(rig, old, mo)), "Staff haven't answered yet. Check again later.");
   } finally { rig.close(); }
 });
+
+// ── The re-check of 68 to 70 (security-mod8.md), ruling 73: the member's words follow the lift, not the intent ──
+
+test("73: an accepted timeout's appeal whose lift Discord answers \"Unknown Member\" (they aren't in the server) never says the timeout was taken back or lifted: Bo (the card) and Cy (the page), banned since, read their appeal of the timeout was accepted and they're still banned; Mo, who left, reads \"Good news\" and nothing of a timeout", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    const mo = newAccount(300, "Mo");
+    for (const person of [BO, CY, mo]) ok(await rig.command("mod timeout", { member: person.id, duration: "1h", reason: "loud" }));
+    const [bo, cy, left] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy), lastCase(rig, mo.id)];
+    for (const [id, person] of [[bo, BO], [cy, CY], [left, mo]] as const) ok(await appealFrom(rig, id, person));
+    for (const person of [BO, CY]) ok(await rig.command("mod ban", { member: person.id, reason: "back and spamming" }));
+    // None of them is in the server, so Discord lifts nothing: it answers that they aren't a member.
+    for (const person of [BO, CY, mo]) {
+      rig.inServer.set(`${GUILD}:${person.id}`, null);
+      rig.refusals.set(`timeout:${person.id}`, "Unknown Member");
+    }
+
+    const card = await acceptOnCard(rig, bo);
+    assert.ok(calls(card, "timeout").some(call => call.args[1] === IDS.bo), "the lift was tried");
+    assert.deepEqual(calls(card, "dm").map(call => call.args[1]), [ACCEPTED_BANNED("the timeout")]);
+    const page = await method(rig, "appeal", { case: cy, answer: "accept" });
+    assert.equal(answerText(page), "Accepted. Told them by DM.");
+    assert.deepEqual(calls(page, "dm").map(call => call.args[1]), [ACCEPTED_BANNED("the timeout")]);
+    const gone = await acceptOnCard(rig, left);
+    assert.deepEqual(calls(gone, "dm").map(call => call.args[1]), ["**Good news.** The staff of **Test server** accepted your appeal."]);
+    assert.deepEqual([bo, cy, left].map(id => statusOf(rig, id)), ["accepted", "accepted", "accepted"]);
+  } finally { rig.close(); }
+});
