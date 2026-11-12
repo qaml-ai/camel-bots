@@ -760,6 +760,19 @@ test("42: a ban in Discord is a case (History is complete) and no card; this bot
   } finally { rig.close(); }
 });
 
+// Security round three, ruling 51: only the module's own mark (auditReason's " [case N]" at the end, of a case this
+// server has) hides an entry, so a moderator's reason that says "[case 1]" keeps its ban on the record.
+test("51: a ban in Discord whose reason says \"[case 1]\" among its words, or ends in the mark of a case this server doesn't have, is a case; one ending in the mark of a case it has is skipped", { skip, timeout: 60_000 }, async () => {
+  const rig = await rigWith();
+  try {
+    await audit(rig, { action: "ban", target: IDS.cy, reason: "see [case 1] in the old bot's log" });
+    await audit(rig, { action: "kick", target: IDS.bo, reason: "spam [case 999]" });
+    assert.deepEqual(cases(rig).map(c => [c.case_id, c.kind]), [[1, "discord-ban"], [2, "discord-kick"]]);
+    await audit(rig, { action: "ban", target: "300000000000000077", reason: "spam bot (by Ann) [case 1]" });
+    assert.equal(cases(rig).length, 2, "the module's own mark, of case 1");
+  } finally { rig.close(); }
+});
+
 // ── The rules panel: the Strikes page, the ping list (the rules import was cut for size, 2026-10-29: the spec's cut order) ──
 
 test("46a: the Strikes page writes Strike steps; the Rules page has no import", { skip, timeout: 60_000 }, async () => {

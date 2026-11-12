@@ -215,10 +215,14 @@ export async function undoStaff(ctx: Ctx, core: ModCore, server: Server, c: Case
 /** Staff's bans, kicks and timeouts in Discord itself (the audit log): a case each, so History is complete, and no card. */
 export async function recordStaffAction(event: AuditEvent, ctx: Ctx): Promise<void> {
   const { entry } = event;
-  // This bot's own: camel writes "camel bot <name> (<its id>)", and its reasons carry "[case N]".
-  if (!entry.target || (entry.reason && (entry.reason.includes(`(${event.bot})`) || entry.reason.includes("[case ")))) return;
+  // This bot's own: camel writes "camel bot <name> (<its id>)".
+  if (!entry.target || entry.reason?.includes(`(${event.bot})`)) return;
   const timeout = entry.action === "memberUpdate" && entry.changes?.some(change => change.key === "communication_disabled_until");
   if (!["ban", "kick", "unban"].includes(entry.action) && !timeout) return;
+  // And its reasons end in the mark auditReason writes, " [case N]", of a case of this server's: only that one, so a
+  // moderator's own reason that says "[case 3]" somewhere still makes a case.
+  const mark = / \[case ([1-9]\d{0,9})\]$/.exec(entry.reason ?? "");
+  if (mark && (await getCase(ctx, event.guild, Number(mark[1])))) return;
   await newCase(ctx, event.guild, { user_id: entry.target, kind: `discord-${timeout ? "timeout" : entry.action}`, by_id: entry.user ?? "", reason: entry.reason ?? "", status: "right" });
 }
 
