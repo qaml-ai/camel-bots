@@ -67,13 +67,14 @@ function unstrikeLine(steps: readonly Step[], strikes: number, removed: number):
 function caseWords(c: Case, length: string): { what: string; headline: string; by: string; case_line: string } {
   const who = c.by_name ? PAGE.staffName(bare(c.by_name)) : c.by_id === "" ? PAGE.bot : PAGE.moderator;
   let what: string, headline: string;
-  // A held Protect minors message, still up: what its card says, up for 10 minutes so staff can report it, then gone.
-  if (cardKind(c) === "minorsHeld" && messageUp(c)) [what, headline] = [c.timed_out_until ? PAGE.what.timeout! : PAGE.tag.urgent, c.status === "open" ? PAGE.heldByBot : PAGE.flaggedByBot];
+  const timedFor = c.timed_out_until ? lengthWords(Math.round((c.timed_out_until - c.at) / MINUTE) * MINUTE) : "";
+  // A held Protect minors message, still up: timed out and left up for staff to report (its card's words), then gone.
+  if (cardKind(c) === "minorsHeld" && messageUp(c)) [what, headline] = [timedFor ? PAGE.heldWhat(timedFor) : PAGE.heldByBot, c.status === "open" ? PAGE.heldByBot : PAGE.flaggedByBot];
   else if (!c.by_id && (c.kind === "remove" || c.kind === "urgent")) [what, headline] = [c.timed_out_until ? PAGE.removedTimedOut : PAGE.tag.removed, PAGE.removedByBot];
   else if (c.kind === "unsure" || c.kind === "safety") [what, headline] = [c.kind === "unsure" ? PAGE.tag.unsure : PAGE.tag.checkOn, PAGE.flaggedByBot];
   else {
     what = PAGE.what[c.kind] ?? PAGE.staffAction;
-    if (c.kind === "timeout" && c.timed_out_until) what = PAGE.withLength(what, lengthWords(Math.round((c.timed_out_until - c.at) / MINUTE) * MINUTE));
+    if (c.kind === "timeout" && timedFor) what = PAGE.withLength(what, timedFor);
     else if (c.kind === "ban" && length) what = PAGE.withLength(what, length);
     headline = PAGE.withName(PAGE.headline[c.kind] ?? PAGE.staffActionBy, who);
   }
@@ -689,7 +690,8 @@ async function caseDetail(args: Args, who: PageCaller, ctx: Ctx, core: ModCore):
     row.channel_name = await channel(c.channel_id);
     if (c.message_id && messageUp(c)) row.message_id = c.message_id;
   }
-  if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent", c.user_id);
+  // As its message is now: gone (deleted at once, by Delete it or by the bot), held for its 10 minutes, or up after them.
+  if (kind === "urgent" || kind === "minorsHeld") row.report_line = PAGE.report(kind === "urgent" || !messageUp(c) ? "gone" : c.status === "open" ? "held" : "up", c.user_id);
   if (appeal) {
     // The member's words and staff's note, without control characters, as every row's text.
     row.appeal_what = cleanText(appeal.what);

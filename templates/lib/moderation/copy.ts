@@ -341,7 +341,11 @@ export const PAGE = {
   timedOutToo: "The bot timed them out too.",
   deleteLine: (name: string) => `It goes now, not in 10 minutes. ${name} stays timed out.`,
   files: (n: number) => n === 1 ? "It had 1 file." : `It had ${n} files.`,
-  report: (deleted: boolean, id: string) => `If it's real, report their account to Discord: open their profile, press ⋯ and Report. ${deleted ? `The message is gone, so give Discord their user ID (${id}) and what it said.` : "The message stays up for 10 minutes so you can report it."} How to report: dis.gd/report.`,
+  /** How to report a Protect minors message: `gone`, `held` (the bot deletes it 10 minutes after it was posted), or `up` (it stays). */
+  report: (message: "gone" | "held" | "up", id: string) => `If it's real, report their account to Discord: open their profile, press ⋯ and Report. ${{
+    gone: `The message is gone, so give Discord their user ID (${id}) and what it said.`,
+    held: "The bot deletes it 10 minutes after it was posted, so you can report it until then.", up: "The message is still up, so you can report it.",
+  }[message]} How to report: dis.gd/report.`,
   help: (rules: string, settings: string) => `Change the rules with ${rules} and everything else with ${settings}, in Discord.`,
   raidStarted: (ago: string, signs: string) => `Started ${ago}.${signs ? ` ${signs}` : ""}`,
   raidDone: (done: string) => `${done}.`,
@@ -375,8 +379,10 @@ export const PAGE = {
   /** The bot's removal that timed them out too, as its card's title says it. */
   removedTimedOut: "Removed and timed out",
   removedByBot: "Removed by the bot", flaggedByBot: "Flagged by the bot",
-  /** A held Protect minors message's title while it is up, as its card says it. */
-  heldByBot: "Left up for 10 minutes, then deleted by the bot",
+  /** A held Protect minors message's title while it is up: what is happening now (its report line says when it goes). */
+  heldByBot: "Left up for staff to report",
+  /** What a held Protect minors case did, while its message is up (History, the record): never "Timed out" alone. */
+  heldWhat: (length: string) => `Timed out for ${length}, message left up`,
   staffAction: "A staff action", staffActionBy: "A staff action by",
   what: {
     warn: "Warned", note: "Note", timeout: "Timed out", untimeout: "Timeout lifted", kick: "Kicked", ban: "Banned", unban: "Unbanned",

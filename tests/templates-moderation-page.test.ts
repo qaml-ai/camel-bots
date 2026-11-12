@@ -597,7 +597,7 @@ test("a held Protect minors flag: its row links to the message still up, says it
   assert.match(why_line, /^It breaks the rule Protect minors\./);
   assert.deepEqual(detail, {
     has_message: true, text: KIM_TEXT, rule: "Protect minors", channel_id: IDS.general, channel_name: "deleted-channel", message_id: kim, stands_line: "Nobody has looked yet.",
-    report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message stays up for 10 minutes so you can report it. How to report: dis.gd/report.",
+    report_line: "If it's real, report their account to Discord: open their profile, press ⋯ and Report. The bot deletes it 10 minutes after it was posted, so you can report it until then. How to report: dis.gd/report.",
     can_right: false, can_undo: true, undo_line: KIM_UNDO, can_answer: false, can_accept: false, can_stop: false,
     can_remove: false, can_fine: false, can_onit: false, can_joke: false, can_delete: true, delete_line: "It goes now, not in 10 minutes. Kim stays timed out.",
   });
@@ -629,8 +629,9 @@ test("an open flag's case window has its row's buttons and lines: Unsure Remove 
   } finally { rig.exec("update moderation_cases set status = 'open' where guild_id = ? and case_id = 12", GUILD); }
 });
 
-// Look ruling 12 (and security ruling 39): a held message is titled for what it is, as its card says.
-test("a held Protect minors case is headed \"Left up for 10 minutes, then deleted by the bot\" while its message is up, and \"Removed by the bot\" once it is deleted", options, async () => {
+// Look ruling 12 (and security ruling 39), then round two's 3: a held message is titled for what is happening now,
+// History names it for what it is, and once it is deleted its report line says so.
+test("a held Protect minors case is headed \"Left up for staff to report\" while its message is up, History says \"Timed out for 1 day, message left up\"; once it is deleted, \"Removed by the bot\", \"Removed and timed out\" and the gone message's report line", options, async () => {
   const rig = await rigWith(await assembleTemplate(["moderation"]).then(({ files }) => ({ ...files,
     "lib/moderation/config.ts": files["lib/moderation/config.ts"]!.replace("export const MINORS_DELETE_AT_ONCE = true;", "export const MINORS_DELETE_AT_ONCE = false;") })));
   opened.push(rig);
@@ -640,10 +641,12 @@ test("a held Protect minors case is headed \"Left up for 10 minutes, then delete
   const held = rig.query<{ case_id: number }>("select case_id from moderation_cases where guild_id = ? and user_id = ?", GUILD, KIM.id)[0]!.case_id;
   const inHistory = async () => (await read(rig, "cases", { view: "all", limit: 50 })).rows.find((row: Answer) => row.case_id === held);
   const up = await inHistory();
-  assert.deepEqual([up.headline, up.what], ["Left up for 10 minutes, then deleted by the bot", "Timed out"]);
+  assert.deepEqual([up.headline, up.what], ["Left up for staff to report", "Timed out for 1 day, message left up"]);
   ok(await rig.pageAs("owner", "method", "moderation_answer", { case: held, answer: "delete" }));
   const gone = await inHistory();
   assert.deepEqual([gone.headline, gone.what], ["Removed by the bot", "Removed and timed out"]);
+  assert.equal((await read(rig, "case", { case: held })).report_line,
+    `If it's real, report their account to Discord: open their profile, press ⋯ and Report. The message is gone, so give Discord their user ID (${KIM.id}) and what it said. How to report: dis.gd/report.`);
 });
 
 test("Remove it on an Unsure flag: gives_strike is true and remove_line says the strike and its step (the window's Give a strike switch shows, on by default, and the read never hears it); in the gentle start no strike", options, async () => {
