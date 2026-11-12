@@ -6,7 +6,7 @@
  * when the map is full (oldest first) or a thread is deleted.
  */
 
-import { lookupChannel } from "./channel-lookups.ts";
+import { lookupChannel, type LookupRoom } from "./channel-lookups.ts";
 import { HostError } from "./manage.ts";
 import type { Snowflake } from "../types.ts";
 import { THREAD_TYPES, isSnowflake } from "./api.ts";
@@ -49,16 +49,17 @@ export class ThreadMap {
 
   /**
    * The parent of a thread, or null for a channel that isn't one (or that we can't see). `rest` looks unknown channels
-   * up with another app's token (a bring-your-own app sees servers the shared app may not be in).
+   * up with another app's token (a bring-your-own app sees servers the shared app may not be in), within `room`
+   * (lookupChannel).
    */
-  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest, take: () => void | Promise<void> = () => {}, bot = "thread-map"): Promise<Snowflake | null> {
+  async parentOf(channel: Snowflake, rest: DiscordRest | null = this.#rest, room?: LookupRoom, bot = "thread-map"): Promise<Snowflake | null> {
     const known = this.#parents.get(channel);
     if (known !== undefined) return known;
     if (!rest) return null;
     const key = `${bot}:${channel}`;
     const pending = this.#lookups.get(key);
     if (pending) return pending;
-    const lookup = lookupChannel<RawChannel>(rest, bot, channel, take)
+    const lookup = lookupChannel<RawChannel>(rest, bot, channel, room)
       .then((raw) => {
         this.#channel(raw);
         return this.#parents.get(channel) ?? null;

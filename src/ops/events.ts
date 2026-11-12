@@ -1,6 +1,6 @@
 import type { Db } from "../db.ts";
 import { redactTokens } from "../discord/apps.ts";
-import { takeDiscordResponses } from "../discord/invalid-requests.ts";
+import { DISCORD_INVALID_WINDOW_MIN, setDiscordPeers, takeDiscordResponses } from "../discord/invalid-requests.ts";
 import { takeLimitHits } from "./limit-hits.ts";
 
 /**
@@ -204,12 +204,23 @@ export async function pruneOpsEvents(db: Db): Promise<void> {
 
 /**
  * This node's answers from Discord since the last flush: a log line every minute, so a quiet node shows as zero, and an
- * ops event when any counted as invalid. Never throws, as opsEvent.
+ * ops event when any counted as invalid, or the guard held any request back. Then what the other nodes on its address
+ * (its AZ) wrote in the window, for the guard (invalid-requests.ts). Never throws, as opsEvent.
  */
 export async function flushDiscordRequests(db: Db, node: string | null = null, az: string | null = null): Promise<void> {
   const counts = takeDiscordResponses();
   console.log(JSON.stringify({ type: "discord_invalid_requests", node, az, ...counts }));
-  if (counts.invalid) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
+  if (counts.invalid || counts.held || counts.botHeld) await opsEvent(db, "discord_invalid_requests", null, { az, ...counts }, node);
+  if (!az || !node) return;
+  try {
+    const { rows } = await db.query<{ n: number }>(`
+      select coalesce(sum((detail->>'invalid')::int), 0)::int as n from ops_events
+      where kind = 'discord_invalid_requests' and at > now() - make_interval(mins => $1) and detail->>'az' = $2 and node is distinct from $3`,
+      [DISCORD_INVALID_WINDOW_MIN, az, node]);
+    setDiscordPeers(Number(rows[0]?.n ?? 0));
+  } catch (error) {
+    console.error(JSON.stringify({ type: "discord_peers_failed", error: (error as Error).message }));
+  }
 }
 
 /**

@@ -1,12 +1,15 @@
 /**
  * A small Discord REST client: per-route buckets learned from the rate-limit headers, a global limit (proactive 50/s
  * plus global 429s), 429 retry-after, a bounded queue and per-attempt and overall timeouts. Requests in one route are
- * sent one at a time, so a bucket's remaining count is never raced.
+ * sent one at a time, so a bucket's remaining count is never raced. Before each try, the guard on Discord's invalid
+ * requests (invalid-requests.ts) may refuse it: DiscordHeldError.
  */
 
 import { setTimeout as sleep } from "node:timers/promises";
 import { DEFAULT_API_BASE } from "./api.ts";
-import { noteDiscordResponse } from "./invalid-requests.ts";
+import { discordRoom, noteDiscordResponse } from "./invalid-requests.ts";
+
+export { DiscordHeldError } from "./invalid-requests.ts";
 
 export interface RestOptions {
   token: string;
@@ -68,12 +71,22 @@ export interface RequestOptions {
   sendBy?: () => number;
   /** Told when the request ends, however it ends: its route, how long it took in all (waits, retries), and how much of that was Discord answering. */
   observe?: (call: { route: string; ms: number; sentMs: number }) => void;
+  /**
+   * Whose request it is, for the guard on Discord's invalid requests (invalid-requests.ts): a bot's (host.ts), whose
+   * refused requests are counted apart, and held back past BOT_INVALID_MAX. Asked at each try.
+   */
+  who?: () => string | undefined;
+  /**
+   * Sent even when the address is at the guard's ADDRESS_INVALID_MAX: what keeps the node connected (GET /gateway/bot).
+   * An interaction's responses always are.
+   */
+  essential?: boolean;
 }
 
 /** An upload's attempt gets this many times the client's per-attempt time (still within the request's deadline). */
 const UPLOAD_TIME = 3;
 /** The wait bounds and observer a view supplies for each request (RequestOptions). */
-type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "sendBy" | "observe">;
+type Patience = Pick<RequestOptions, "maxWaitMs" | "waitBy" | "sendBy" | "observe" | "who">;
 /** How often a wait with `maxWaitMs` asks it again. */
 const PATIENCE_TICK_MS = 250;
 const timeOf = (at: number | (() => number) | undefined) => typeof at === "function" ? at() : at;
@@ -383,7 +396,11 @@ export class DiscordRest {
     const started = Date.now();
     const answered: number[] = [];
 
+    // An interaction's own responses; a persona's webhook (ownWebhook) is a bot's message like any other.
+    const essential = (interaction && !options.ownWebhook) || options.essential === true;
     for (let attempt = 0; ; attempt++) {
+      // Held ones fail before they wait their turn.
+      discordRoom(route, options.who?.(), essential);
       // Interaction webhooks aren't bound by the bot's global limit.
       if (!interaction) await this.#waitGlobal(deadline, route, options);
       const bucket = this.#buckets.get(this.#bucketKey(route, major));
@@ -394,6 +411,8 @@ export class DiscordRest {
       if (sendBy <= Date.now()) throw new RateLimitedError(route, 0, false, "late");
       const timeout = Math.min(this.#timeoutMs * (upload ? UPLOAD_TIME : 1), deadline - Date.now(), sendBy - Date.now());
       if (timeout <= 0) throw new RateLimitedError(route, 0);
+      // Again once its waits are over: requests queued at once all passed the first while the count was low.
+      discordRoom(route, options.who?.(), essential);
       let response: Response;
       let text: string;
       const sent = performance.now();
@@ -411,8 +430,8 @@ export class DiscordRest {
           }
           throw error;
         }
-        noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), route);
-      this.#learn(route, major, response.headers);
+        noteDiscordResponse(response.status, response.headers.get("x-ratelimit-scope"), route, options.who?.());
+        this.#learn(route, major, response.headers);
         answered.push(Date.now() - started);
         text = await response.text();
       } finally {

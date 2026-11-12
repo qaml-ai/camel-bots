@@ -14,6 +14,7 @@ import { LOCK_BITS, checkChannelEdit } from "../src/discord/manage.ts";
 import { Permissions } from "../src/discord/api.ts";
 import { DiscordRest } from "../src/discord/rest.ts";
 import { ThreadMap } from "../src/discord/threads.ts";
+import { forgetRefusedLookups } from "../src/discord/channel-lookups.ts";
 import { FakeRest, snowflake, type RecordedRequest } from "./discord/fakes.ts";
 
 const APP = "500000000000000001";
@@ -41,6 +42,8 @@ let channels: Map<string, Channel>;
 let override: ((req: RecordedRequest) => ReturnType<typeof fake.handler>) | null;
 
 beforeEach(() => {
+  // A channel a test deleted comes back in the next: Discord's ids never do, so its 404 is remembered (channel-lookups.ts).
+  forgetRefusedLookups();
   fake.requests.length = 0;
   override = null;
   channels = new Map<string, Channel>([

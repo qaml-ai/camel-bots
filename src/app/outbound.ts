@@ -3,6 +3,7 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
 import { HostError } from "../discord/index.ts";
+import { DiscordHeldError, discordRoom, noteDiscordResponse } from "../discord/invalid-requests.ts";
 import { FILE_LIMITS } from "../discord/files.ts";
 import type { FetchHosts } from "../ops/fetch-hosts.ts";
 
@@ -98,6 +99,9 @@ const MAPPED = cidr("::ffff:0:0/96"), NAT64 = cidr("64:ff9b::/96"), SIX_TO_FOUR 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 
 /** The host's own refusal, not the service's failure: fetch_hosts leaves it out, or counts the answer it cut short. */
+/** Discord's API hosts (discord.com, discordapp.com and theirs: canary., ptb.), not its CDN (cdn.discordapp.com). */
+const DISCORD_API = /^(?!cdn\.|media\.)(?:[a-z0-9-]+\.)*(?:discord|discordapp)\.com\.?$/i;
+
 class Refused extends HostError {
   readonly response?: { status: number; contentType?: string };
   constructor(message: string, response?: { status: number; contentType?: string }) {
@@ -210,6 +214,14 @@ export class Outbound {
     if (body && body.byteLength > this.maxRequestBytes) throw new Refused(`A request body is at most ${this.maxRequestBytes} bytes`);
     const allowance = this.take(bot);
     const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+    // Discord's API answers from this node's address too: its refusals count against Discord's limit on it, so they
+    // count in the guard (src/discord/invalid-requests.ts) as the bot's, and wait for it. The route names no path (a
+    // webhook's has its token).
+    const discord = DISCORD_API.test(host) ? `ctx.fetch ${method} ${host.toLowerCase()}` : null;
+    if (discord) {
+      try { discordRoom(discord, bot, false); }
+      catch (error) { throw error instanceof DiscordHeldError ? new Refused(error.message) : error; }
+    }
     let addresses: Array<{ address: string; family: number }>;
     if (isIP(host)) addresses = [{ address: host, family: isIP(host) }];
     else {
@@ -242,6 +254,8 @@ export class Outbound {
       const request = (url.protocol === "https:" ? httpsRequest : httpRequest)(url, { method, headers, lookup, timeout: this.timeoutMs }, (response: IncomingMessage) => {
         const type = response.headers["content-type"]?.split(";")[0]?.trim();
         const answer = { status: response.statusCode ?? 0, contentType: response.headers["content-type"] };
+        const scope = response.headers["x-ratelimit-scope"];
+        if (discord) noteDiscordResponse(answer.status, typeof scope === "string" ? scope : null, discord, bot);
         const cap = type && init.maxTextBytes !== undefined && TEXT_TYPE.test(type) ? Math.min(init.maxTextBytes, maxBytes) : maxBytes;
         const declared = Number(response.headers["content-length"]);
         // A length it says is too big fails before its bytes come; one it hides fails as they pass the cap.

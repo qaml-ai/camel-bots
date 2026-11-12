@@ -1236,7 +1236,7 @@ async function bootNode(config: NodeConfig, started: Array<() => void>): Promise
       // Every gateway node leases the same units: Discord's recommended shard count when it started (or totalShards).
       // Nodes that started either side of a change of it hold both counts' shards until the next deploy: their events
       // are received twice, and run once (the inbox).
-      const total = shards.totalShards ?? (await rest.get<{ shards: number }>("/gateway/bot")).shards;
+      const total = shards.totalShards ?? (await rest.get<{ shards: number }>("/gateway/bot", { essential: true })).shards;
       const units = [...Array(total).keys()].map(shard => `${SHARED_UNIT}${shard}/${total}`);
       const tick = async () => {
         const plan = await leases.plan(SHARED_UNIT, units);

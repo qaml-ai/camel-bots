@@ -43,7 +43,7 @@ test("the gateway's channel and thread events fill the map without any REST call
 test("REST fallback: concurrent lookups share a request; 403/404s are cached per bot for 60 seconds", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const threads = new ThreadMap({ rest });
-  const parent = (channel: string, bot = "fallback") => threads.parentOf(channel, rest, () => {}, bot);
+  const parent = (channel: string, bot = "fallback") => threads.parentOf(channel, rest, undefined, bot);
   fake.handler = () => ({ delayMs: 50, body: { id: T1, type: 11, parent_id: BOUND } });
   assert.deepEqual(await Promise.all([parent(T1), parent(T1), parent(T1)]), [BOUND, BOUND, BOUND]);
   assert.equal(fake.requests.length, 1);

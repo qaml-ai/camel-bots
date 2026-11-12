@@ -748,9 +748,13 @@ test("10. cost: ids outside the page's server are read at most once by id per ev
 
 test("10b. lookupChannel remembers a 403 or 404 before charging it: a charge that throws still keeps the probe from going out again", async () => {
   const id = snowflake();
-  await assert.rejects(lookupChannel(rest, "shared1", id, () => { throw new HostError("no room for it"); }), /no room for it/);
-  await assert.rejects(lookupChannel(rest, "shared1", id, () => { throw new Error("charged again"); }), (e: unknown) => e instanceof DiscordApiError && e.status === 404);
+  await assert.rejects(lookupChannel(rest, "shared1", id, () => refusal => { if (refusal) throw new HostError("no room for it"); }), /no room for it/);
+  await assert.rejects(lookupChannel(rest, "shared1", id, () => { throw new Error("asked for room again"); }), (e: unknown) => e instanceof DiscordApiError && e.status === 404);
   assert.equal(fake.find("GET", `/channels/${id}`).length, 1);
+  // Room refused: nothing goes out.
+  const other = snowflake();
+  await assert.rejects(lookupChannel(rest, "shared1", other, () => { throw new HostError("slow down"); }), /slow down/);
+  assert.equal(fake.find("GET", `/channels/${other}`).length, 0);
 });
 
 test("11. a channel the directory knows in the page's server needs no lookup: bound, made, and an Activity's own", async () => {

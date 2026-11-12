@@ -1,26 +1,47 @@
 import { DiscordApiError, type DiscordRest } from "./rest.ts";
 
 const refused = new Map<string, { until: number; error: DiscordApiError }>();
+
 /**
- * A failed channel probe cannot consume the shared token repeatedly: a 403 or 404 counts against the event's actions
- * (`take`) and is remembered for a minute. A lookup that works costs nothing extra, so a bot posting to many channels
- * it may use has the same room as before.
+ * Room for one lookup, asked before it goes to Discord: it throws to refuse it, or gives what to tell once it ended,
+ * with Discord's 403 or 404 when it was refused (null when it worked, or had no answer that says the channel is out of
+ * reach: a 5xx, a timeout, a rate limit).
  */
-export async function lookupChannel<T>(rest: DiscordRest, bot: string, channel: string, take: () => void | Promise<void>): Promise<T> {
-  const key = `${rest.baseUrl}:${bot}:${channel}`, now = Date.now(), hit = refused.get(key);
-  if (hit && hit.until > now) throw hit.error;
-  try { return await rest.get<T>(`/channels/${channel}`); }
+export type LookupRoom = () => LookupDone | Promise<LookupDone>;
+export type LookupDone = (refusal: DiscordApiError | null) => void;
+const free: LookupRoom = () => () => {};
+
+/**
+ * A channel, read for a check. A failed probe cannot consume the shared token repeatedly: `room` is asked before each
+ * lookup goes to Discord (host.ts gives each one of the event's actions and a slot in the bot's window, back once it
+ * worked), and a 403 or 404 is remembered for a minute, so the same id isn't asked again in that time. A lookup that
+ * works costs nothing, so a bot posting to many channels it may use has the same room as before.
+ */
+export async function lookupChannel<T>(rest: DiscordRest, bot: string, channel: string, room: LookupRoom = free): Promise<T> {
+  const key = `${rest.baseUrl}:${bot}:${channel}`, hit = refused.get(key);
+  if (hit && hit.until > Date.now()) throw hit.error;
+  const done = await room();
+  let raw: T;
+  try { raw = await rest.get<T>(`/channels/${channel}`); }
   catch (error) {
-    if (error instanceof DiscordApiError && (error.status === 403 || error.status === 404)) {
-      // Remembered before it is charged: a charge refused (the window full) must not let the same probe go out again.
-      if (refused.size >= 10_000) for (const [key, row] of refused) if (row.until <= now) refused.delete(key);
-      if (refused.size >= 10_000) refused.delete(refused.keys().next().value!);
-      refused.set(key, { until: now + 60_000, error });
-      await take();
+    if (!(error instanceof DiscordApiError && (error.status === 403 || error.status === 404))) {
+      done(null);
+      throw error;
     }
+    // Remembered before it is charged: a charge refused (the event's actions used up) must not let the same probe go out again.
+    const now = Date.now();
+    if (refused.size >= 10_000) for (const [key, row] of refused) if (row.until <= now) refused.delete(key);
+    if (refused.size >= 10_000) refused.delete(refused.keys().next().value!);
+    refused.set(key, { until: now + 60_000, error });
+    done(error);
     throw error;
   }
+  done(null);
+  return raw;
 }
+
+/** Forgets every remembered refusal (tests). */
+export function forgetRefusedLookups(): void { refused.clear(); }
 
 /** How often a server's listing may be read again (`serverChannelIds`), and how long one is kept for ids it has. */
 export const LISTING_REREAD_MS = 5_000;

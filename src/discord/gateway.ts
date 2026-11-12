@@ -481,7 +481,7 @@ export class Gateway extends EventEmitter {
   }
 
   async start(): Promise<void> {
-    const info = await this.#options.rest.get<{ url: string; shards: number; session_start_limit: { total: number; remaining: number; reset_after: number; max_concurrency: number } }>("/gateway/bot");
+    const info = await this.#options.rest.get<{ url: string; shards: number; session_start_limit: { total: number; remaining: number; reset_after: number; max_concurrency: number } }>("/gateway/bot", { essential: true });
     const total = this.#options.totalShards ?? info.shards;
     const ids = this.#options.shardIds ?? [...Array(total).keys()];
     const { session_start_limit: given } = info;
