@@ -120,7 +120,11 @@ describe("Switch (spec 3)", () => {
     const rows = [{ id: "r1", trigger: "!rules", on: true }, { id: "r2", trigger: "!ip", on: false }];
     const sw = node("Switch", { label: row("trigger"), value: row("on"), action: lit("set"), args: { args: { id: row("id") } } });
     const table = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "trigger", label: "Trigger" }]) }, undefined, { row: sw })], 1), data: { 0: ready(rows) } });
-    expect(table).toContain('<td role="cell" class="dash-table-act"><span class="dash-switch-alone"><input');
+    expect(table).toContain('<td role="cell" class="dash-table-act dash-pin-right"><span class="dash-switch-alone"><input');
+    // An actions column of controls only is pinned to the right with room (index.css); one with words is not.
+    expect(table).toContain('class="dash-table-wrap has-pin-right"');
+    const words = html({ tree: tree([node("Table", { of: data(0), columns: lit([{ key: "trigger", label: "Trigger" }]) }, undefined, { row: node("Section", {}, [text("x"), sw]) })], 1), data: { 0: ready(rows) } });
+    expect(words).not.toContain("dash-pin-right");
     expect(table).toContain('aria-label="!rules"');
     expect(table).toContain('aria-label="!ip"');
     const list = html({ tree: tree([node("List", { of: data(0) }, undefined, { row: node("Section", {}, [node("Text", {}, [row("trigger")]), sw]) })], 1), data: { 0: ready(rows) } });
