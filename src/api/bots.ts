@@ -739,6 +739,9 @@ export const PAGE_PREVIEW_BUILD_MS = 30_000;
 export const PAGE_PREVIEW_BUILDS = 8;
 
 /** Every bot operation of the web API and the builder's tools, always for the bot's owner. */
+/** A draft preview's build, kept briefly for the same draft (docs/design/pages.md §11). */
+type PagePreviewBuild = { expiresAt: number; build: ReturnType<Bots["bundle"]> };
+
 export class Bots {
   private readonly deps: BotsDeps;
   /** The bots' test channels' transcripts. */
@@ -765,9 +768,9 @@ export class Bots {
   /** Each bot's channel change under way (`bind`): the next waits for it, so none undoes another's. */
   private readonly binding = new Map<string, Promise<unknown>>();
   /** Draft-only builds, including in-flight compilation. Config, rights and names are read for every request. */
-  private pagePreviewBuildMap?: Map<string, { expiresAt: number; build: ReturnType<Bots["bundle"]> }>;
+  private pagePreviewBuildMap?: Map<string, PagePreviewBuild>;
   /** Made on first use, so an object made from Bots.prototype (tests) has one too. */
-  private get pagePreviewBuilds() { return this.pagePreviewBuildMap ??= new Map(); }
+  private get pagePreviewBuilds(): Map<string, PagePreviewBuild> { return this.pagePreviewBuildMap ??= new Map<string, PagePreviewBuild>(); }
   private pagePreviewTimer?: ReturnType<typeof setTimeout>;
   constructor(deps: BotsDeps) {
     this.deps = deps;
