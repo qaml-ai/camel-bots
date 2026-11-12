@@ -3281,6 +3281,13 @@
      button last. On a narrow page they wrap to another line, never shrink. */
   .dash-form-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; align-self: flex-start; min-width: 0; }
   .dash-form-acts > .dash-btn { min-height: 40px; padding-inline: 16px; }
+  /* With a phone's room the row fills its line, as a window's footer does there: each button grows, none shrinks
+     past its words, and one that doesn't fit goes to the next line, whole. */
+  @container dash (max-width: 559.98px) {
+    .dash-form-acts { align-self: stretch; }
+    .dash-form-foot > .dash-form-acts { flex: 1 1 100%; }
+    .dash-form-acts > .dash-btn { flex: 1 1 auto; }
+  }
   /* A window's footer holding its Form's buttons (spec 3): the window's own Buttons on the left, the Form's on the
      right, its own last; the bot's no over them, the footer's width. With no Button of its own, a footer whose Form
      isn't drawn yet (its data is coming) isn't drawn either. */

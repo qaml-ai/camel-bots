@@ -210,6 +210,8 @@ for (const lang of ["en", "fr", "ja"] as const) {
 
       // Its own form: a question added, then saved from its footer, the check on Save; the panel's list follows.
       await inner.getByRole("button", { name: "Add a question" }).click();
+      // The new row's first field takes the focus once it is drawn: typed before, a space would press Add again.
+      await expect(inner.locator(".dash-flist-row").nth(2).locator("input").first()).toBeFocused();
       await page.keyboard.type("Which version are you on?");
       await expect(inner.locator(".dash-save-box")).toBeVisible();
       // Its unsaved changes hold its own close: Escape shakes its bar, both windows stay.
