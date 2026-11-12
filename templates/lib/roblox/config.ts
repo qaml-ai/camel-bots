@@ -360,3 +360,181 @@ export const TEXT = {
   panelLine: (group: string, ranks: number, linked: number) => `${group} · ${ranks} rank ${ranks === 1 ? "role" : "roles"} · ${linked.toLocaleString("en-US")} members linked here`,
   notSetUp: (cmd: string) => `Not set up yet. Run /${cmd}.`,
 } as const;
+
+/** "just now", "5 minutes ago", "3 hours ago", "2 days ago": how long ago, for the page. */
+export function agoWords(ms: number): string {
+  const minutes = Math.floor(Math.max(0, ms) / MINUTE), hours = Math.floor(minutes / 60), days = Math.floor(hours / 24);
+  const [n, unit] = days ? [days, "day"] : hours ? [hours, "hour"] : [minutes, "minute"];
+  return n === 0 ? "just now" : `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+}
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+/**
+ * Everything the dashboard page shows that its handlers word (dashboard.ts; page.tsx keeps its fixed labels), in the
+ * voice of TEXT. A page shows no mentions, markdown or slash-command pills: names are plain words, cleaned and cut by
+ * the handler. `cmd` is a command as people type it after the slash ("roblox setup", or "setup" in a bot of this
+ * module alone).
+ */
+export const PAGE = {
+  // The top of the page
+  notSetUp: (cmd: string) => `Roblox isn't set up in this server yet. Run /${cmd} in Discord to pick your group and roles.`,
+  help: (cmd: string) => `Change the group and which ranks give which roles with /${cmd} in Discord.`,
+  /** The Ranking tile: its value, and its small line. */
+  ranking: { off: "Off", noGroup: "No group", noKey: "No key", unknown: "Not checked", paused: "Paused", refused: "Key refused", ready: "Ready" },
+  rankingHint: {
+    off: "Off in this bot", noGroup: "Needs the group", noKey: "See Settings", unknown: "Checked every hour",
+    paused: "For 30 minutes", refused: "See Settings", ready: "Staff can change ranks",
+  },
+  /** The ranking key on the Settings tab. Its name is shown only when it is a name a secret can have; never its value. */
+  key: {
+    off: "Ranking from Discord is off in this bot. The bot's owner can turn it on through camel-builder.",
+    noGroup: (cmd: string) => `Ranking needs the server's Roblox group. Pick it with /${cmd} in Discord.`,
+    badName: "The Key name setting isn't a name a secret can have. Use capital letters, digits and _, like ROBLOX_API_KEY, in /settings in Discord.",
+    missing: (name: string) => `No key is saved as ${name}. The bot's owner adds it on the bot's page at bots.camelai.com, under Secrets.`,
+    unknown: (name: string) => `The bot hasn't looked for the key yet. It looks every hour. The bot's owner saves it on the bot's page as ${name}.`,
+    seen: (name: string, ago: string) => `A key is saved as ${name}. The bot last saw it ${ago}.`,
+    refused: (ago: string) => `Roblox refused the key ${ago}. The bot's owner makes a new one and saves it on the bot's page.`,
+    worked: (ago: string) => `The last rank change that worked was ${ago}.`,
+    paused: (ago: string) => `Rank changes were paused ${ago} for 30 minutes, because this bot changed many ranks or removed many members in a short time. The bot's owner can raise the limit under Safety limits on the bot's page.`,
+    steps: "To make a key, sign in to create.roblox.com as the account that should do the ranking. It can only give ranks below its own. Open Cloud, then API Keys: add the Groups API with read and write, and allow the address 0.0.0.0/0.",
+  },
+  /** Problems the module keeps for /settings (by purpose), in fixed words: a problem's own text names roles as mentions. */
+  problem: {
+    roles: "The bot couldn't give a role because its own role is lower. In Server Settings, Roles, drag the bot's role above your rank roles.",
+    bind: (cmd: string) => `A role that ranks give was deleted. Remove it on the Roles page of /${cmd}.`,
+    group: (cmd: string) => `Roblox has no group with this server's group id any more. Pick the group again with /${cmd}.`,
+    game: "The game status post was deleted or can't be edited. Post it again on the Game tab.",
+    nick: "The bot can't change nicknames. It needs Manage Nicknames.",
+    log: "The bot can't post in the log channel. Check it can see the channel and send messages there, or pick another on the Settings tab.",
+    rankLog: "The bot can't post in the rank log channel. Check it can see the channel and send messages there, or pick another on the Settings tab.",
+  },
+  everyoneLast: (text: string) => `Last time: ${text}`,
+
+  // Members
+  status: { linked: "Linked", held: "Held back", allowed: "Let in", notIn: "Not in the group", kept: "Unlinked" },
+  rank: (name: string, n: number) => `${name} (${n})`,
+  notIn: (group: string) => `Not in ${group}`,
+  notRead: "Not read yet",
+  member: "Member",
+  account: (display: string, name: string) => display && display !== name ? `${display} (@${name})` : `@${name}`,
+  /** Why a member is held back (requirements.ts), as staff read it in their window. */
+  why: {
+    young: (old: number, need: number, from: string) => `Held back: their Roblox account is ${old} days old, and this server asks for ${need}. They pass on ${from}.`,
+    group: (group: string) => `Held back: they aren't in ${group} on Roblox, and this server asks for it.`,
+    banned: "Held back: their Roblox account is banned on Roblox.",
+    shared: (other: string) => `Held back: this Roblox account is also linked to ${other} here.`,
+    unlinked: "They unlinked Roblox. The roles they had stay until staff update them.",
+  },
+  /** What Let in anyway skips (whois's FLAG_WORDS). */
+  rule: { young: "the age limit", group: "the group rule", banned: "the Roblox ban", shared: "the one-account rule" } as Readonly<Record<string, string>>,
+  anotherMember: "another member",
+  aStaffMember: "a staff member",
+  allowed: (rule: string, who: string) => `Let in past ${rule} by ${who}.`,
+  letInLine: (name: string, rule: string) => `${name} gets their Roblox roles now, past ${rule}. It holds for this Roblox account.`,
+  rankNow: (name: string, rank: string, group: string) => `${name} is ${rank} in ${group}. You can give ranks below your own Roblox rank.`,
+  /** Why a member window's Change rank is missing (Update roles and Let in anyway say core.mayActOn's own words). */
+  cantRank: {
+    staff: "Only the staff roles and Can change ranks can change ranks.",
+    notIn: (name: string, group: string) => `${name} isn't in ${group}, so their rank can't be changed here.`,
+    owner: "Nobody can change the owner's rank from Discord.",
+    own: "You can't change your own rank.",
+    noRanks: "No other ranks are known here yet. The ranks you can pick are the ones members here hold or held.",
+  },
+
+  // Roles
+  bindsAbout: (cmd: string) => `Each row is a role the bot gives and takes by Roblox rank. Change them on the Roles page of /${cmd}.`,
+  noBinds: (cmd: string) => `No roles follow Roblox ranks yet. Add them on the Roles page of /${cmd} in Discord.`,
+  roleTag: { deleted: "Deleted", above: "Above the bot" },
+  gives: (powers: string) => `Gives ${powers}`,
+  belowBot: (n: number) => n === 1 ? "The bot's role is below one of these roles, so it can't give it. In Server Settings, Roles, drag the bot's role above it."
+    : `The bot's role is below ${n} of these roles, so it can't give them. In Server Settings, Roles, drag the bot's role above them.`,
+  deletedRoles: (n: number, cmd: string) => `${n === 1 ? "One of these roles was" : `${n} of these roles were`} deleted. Remove ${n === 1 ? "it" : "them"} on the Roles page of /${cmd}.`,
+  rolesUnread: "The bot couldn't read the server's roles just now, so problems with them aren't shown.",
+  unboundMore: (n: number) => `And ${count(n)} more ${n === 1 ? "rank" : "ranks"}.`,
+  everyoneLine: (n: number) => `This checks the ${count(n)} ${n === 1 ? "member" : "members"} who linked Roblox here, about 60 a minute, so it takes about ${count(Math.max(1, Math.ceil(n / 60)))} ${Math.ceil(n / 60) > 1 ? "minutes" : "minute"}.`,
+  everyoneRaid: "Raid mode is on, so the checks wait until it ends.",
+
+  // The rank log
+  change: (from: string, to: string) => `${from} to ${to}`,
+  up: "Promoted", down: "Demoted",
+  byStaff: (name: string) => `By ${name}`,
+  byApp: (n: string) => `From application #${n}`,
+  byRoblox: "Made on Roblox",
+  byBot: "By the bot",
+  inGroup: (group: string) => `In ${group}`,
+  robloxAccount: (id: number) => `Roblox account ${id}`,
+
+  // The game
+  gameNone: "No game is set. Add your game's link below to post its players and visits in a channel.",
+  gameName: (name: string) => name || "Your game",
+  shown: "As the status post last showed them. It updates every few minutes when a number changes.",
+  noPost: "The status post isn't up. Press Post the game status to post it again.",
+  noChannel: "Pick a channel for the status post below.",
+
+  // Settings
+  groupNow: (group: string, cmd: string) => `Your Roblox group is ${group}. Change it with /${cmd} in Discord.`,
+  noGroupNow: (cmd: string) => `No Roblox group is set. Pick one with /${cmd} in Discord.`,
+
+  // Done
+  saved: "Saved.",
+  updated: (name: string, changes: string) => `Updated ${name}.${changes ? ` ${changes}` : ""}`,
+  theyGot: (roles: string) => `They got ${roles}.`,
+  wasTaken: (roles: string, many: boolean) => `${roles} ${many ? "were" : "was"} taken.`,
+  nothingFor: (name: string) => `Nothing needed changing for ${name}.`,
+  updatedHeld: (name: string, why: string) => `Updated ${name}. They didn't get Roblox roles: ${why}.`,
+  updatedGated: (name: string) => `${name} isn't verified yet. They get their Roblox roles once they are.`,
+  hasntLinked: (name: string) => `${name} hasn't linked a Roblox account, so nothing changed.`,
+  left: (name: string) => `${name} isn't in the server any more.`,
+  staffWhy: {
+    young: (old: number, need: number) => `their Roblox account is ${old} days old (this server asks for ${need})`,
+    group: (group: string) => `they aren't in ${group} on Roblox`,
+    banned: "their Roblox account is banned on Roblox",
+    shared: (other: string) => `this Roblox account is already linked to ${other}`,
+  },
+  letInDone: (name: string) => `Let ${name} in. Their roles are updated.`,
+  letInBusy: (name: string) => `Let ${name} in. Roblox is busy, so their roles come at their next check.`,
+  rankDone: (name: string, rank: string, inServer: boolean) => `${name} is now ${rank}.${inServer ? " Their Discord roles are updated." : ""}`,
+  rankSame: (name: string, rank: string) => `${name} is ${rank} already.`,
+  everyoneStarted: (n: number, raid: boolean) => `Started on ${count(n)} linked ${n === 1 ? "member" : "members"}. The log channel gets a summary at the end.${raid ? " Raid mode is on, so the checks wait until it ends." : ""}`,
+  gamePosted: "Posted the game status. It updates every few minutes.",
+
+  // Refusals
+  reload: "This changed since the page loaded. Reload the page and try again.",
+  notFound: "That member isn't on this list any more. Reload the page.",
+  cooldown: TEXT.cooldown,
+  busy: TEXT.busy,
+  notHeld: (name: string) => `${name} isn't held back any more.`,
+  alreadyIn: (name: string) => `${name} was let in already.`,
+  notLinked: (name: string) => `${name} isn't linked to Roblox any more.`,
+  setUpFirst: (cmd: string) => `Set up Roblox with /${cmd} in Discord first.`,
+  running: (done: number, total: number) => `Update everyone is running already. ${count(done)} of ${count(total)} checked.`,
+  /** canRank's and changeRank's refusals (by their `code`), in the page's words. */
+  refuse: {
+    staff: "Only the staff roles and Can change ranks can change ranks.",
+    off: "Ranking from Discord is off in this bot.",
+    noKey: "Ranking needs a key first. The Settings tab says how.",
+    noGroup: (cmd: string) => `This server has no Roblox group yet. Pick one with /${cmd} in Discord.`,
+    groupGone: (cmd: string) => `Roblox has no group with this server's group id any more. Pick the group again with /${cmd}.`,
+    own: "You can't change your own rank.",
+    below: (rank: string, n: number) => `You can only change ranks below your own (${rank}, ${n}).`,
+    linkFirst: (cmd: string) => `Link your Roblox account first with /${cmd} in Discord, so the bot can check your rank.`,
+    youNotIn: (group: string) => `You're not in ${group}, so you can't change ranks in it.`,
+    owner: TEXT.ownerRank,
+    remove: TEXT.removeOnRoblox,
+    theyNotIn: (name: string, group: string) => `${name} isn't in ${group}. They join the group first, then you can rank them.`,
+    noRank: (rank: number, group: string) => `${group} has no rank ${rank}. Reload the page and pick another.`,
+    keyRefused: TEXT.keyRefused,
+    paused: TEXT.rankPaused,
+    refused: (group: string) => `Roblox refused this change. The key's account can only give ranks below its own, and it needs permission to change ranks in ${group}.`,
+  },
+  noGame: "No game is set. Add your game's link first.",
+  noGameChannel: "Pick a channel for the status post first.",
+  postUp: "The status post is up already.",
+  postFailed: "The bot couldn't post there. Check it can see the channel and send messages in it.",
+  gameNotFound: TEXT.gameNotFound,
+  gameErlc: "That's ER:LC itself, which thousands play at once, so it can't be this server's game.",
+  writeGame: "Type your game's link or id.",
+  notUsed: "That setting isn't used in this bot. Reload the page.",
+  badSetting: (label: string) => `${label}: that value doesn't fit. Reload the page and try again.`,
+} as const;

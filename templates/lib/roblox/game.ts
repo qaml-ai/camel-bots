@@ -24,6 +24,18 @@ async function findGame(ctx: Ctx, typed: string): Promise<{ game: RobloxGame | n
   return { game: (await ctx.roblox.game(id, { place: true })) ?? (await ctx.roblox.game(id)), asked: id };
 }
 
+/** Check before saving settings: a refused game must not change a post or a setting. */
+export async function gameProblem(ctx: Ctx, typed: string): Promise<null | "erlc" | "notFound" | "busy"> {
+  try {
+    const found = await findGame(ctx, typed);
+    if (found.asked === ERLC_PLACE || found.game?.rootPlaceId === ERLC_PLACE) return "erlc";
+    return found.game ? null : "notFound";
+  } catch (error) {
+    if (isRobloxBusy(error)) return "busy";
+    throw error;
+  }
+}
+
 /** Pick the game (setup's Game page, or the Game setting): what to tell staff when it can't be used, else null. */
 export async function pickGame(ctx: Ctx, core: RobloxCore, guild: string, typed: string): Promise<string | null> {
   let found: { game: RobloxGame | null; asked: number };

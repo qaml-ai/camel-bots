@@ -20,7 +20,7 @@ interface Progress { by: string; at: number; total: number; done: number; change
 /** A queued check: `bulk` (Update everyone, the trickle) waits during raid mode; `all` counts toward Update everyone. */
 type CheckJob = { user: string; all?: true; bulk?: true };
 
-const progressOf = (text: string): Progress | null => {
+export const progressOf = (text: string): Progress | null => {
   try { return text ? JSON.parse(text) as Progress : null; } catch { return null; }
 };
 
@@ -86,15 +86,20 @@ export async function everyoneClick(event: InteractionEvent, ctx: Ctx, core: Rob
   if (!(await staffPress(event, core))) return void await ctx.reply(privately(TEXT.staffOnly));
   const done = (text: string) => show(event, ctx, card({ text, ephemeral: true }));
   if (no) return void await done(TEXT.everyoneCancelled);
+  const started = await startEveryone(ctx, core, guild, caller);
+  await done(started.ok ? TEXT.everyoneStarted : TEXT.everyoneRunning(started.done, started.total));
+}
+
+export async function startEveryone(ctx: Ctx, core: RobloxCore, guild: string, caller: string): Promise<{ ok: true; total: number } | { ok: false; done: number; total: number }> {
   const running = progressOf((await getServer(ctx, guild)).everyone);
-  if (running) return void await done(TEXT.everyoneRunning(running.done, running.total));
+  if (running) return { ok: false, done: running.done, total: running.total };
   const users = await linkedUsers(ctx, guild);
   const scan = (await hasMembersIntent(ctx, guild)) ? "0" : null;
   await updateServer(ctx, guild, { everyone: JSON.stringify({ by: caller, at: Date.now(), total: users.length, done: 0, changed: 0, left: 0, unlinked: 0, scan } satisfies Progress) });
   await core.queue.add(guild, "check", users.map((user): CheckJob => ({ user, all: true, bulk: true })), "other");
   if (scan !== null) await core.timers.set({ guild, kind: "everyone", key: "scan", when: 1_000 });
   else if (!users.length) await finishIfDone(ctx, core, guild);
-  await done(TEXT.everyoneStarted);
+  return { ok: true, total: users.length };
 }
 
 /** The `everyone` timer: one page of members; those this server has no row for are queued too. */
