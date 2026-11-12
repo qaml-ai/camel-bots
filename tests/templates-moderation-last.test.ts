@@ -1,6 +1,7 @@
 // The moderation dashboard's last fixes before its PR, each on the card and on the page where it has both: the final
-// security check's rulings 53 to 56 and the fresh check's 57 to 59 (S/templates/decisions-security-mod.md) and the
-// code review's (decisions-code-review.md), one test or more each, named by its ruling. The rig is the moderation
+// security check's rulings 53 to 56, the fresh check's 57 to 59 and the re-check's 62 to 67
+// (S/templates/decisions-security-mod.md) and the code review's (decisions-code-review.md), one test or more each, named
+// by its ruling. The rig is the moderation
 // tests' (templates-moderation-rig.ts); a page call is camel's (rig.page, rig.pageAs), a press is Discord's (rig.click).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -714,5 +715,29 @@ test("59 and the lead's addition: a ban an unban replaced is never refused with 
       assert.deepEqual([...card, ...page].flatMap(run => [...calls(run, "unban"), ...calls(run, "dm")]), [], `case ${id}`);
       assert.deepEqual([statusOf(rig, id), appealOf(rig, id)?.answer], ["right", undefined], `case ${id}`);
     }
+  } finally { rig.close(); }
+});
+
+// ── The re-check of the four fixes (security-mod6.md), ruling 62: an accepted ban's answer never says "You're unbanned" to someone banned again ──
+
+test("62: a ban's appeal accepted, then banned again before reading it (Bo with /mod ban, Cy in Discord): Check my appeal says nothing of being unbanned or joining again; unbanned once more, it does", options, async () => {
+  const rig = await rigWith();
+  try {
+    decideWith(rig, {});
+    for (const person of [BO, CY]) ok(await rig.command("mod ban", { member: person.id, reason: "spam" }));
+    const [bo, cy] = [lastCase(rig, IDS.bo), lastCase(rig, IDS.cy)];
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) {
+      ok(await appealFrom(rig, id, person));
+      ok(await acceptOnCard(rig, id));
+      assert.deepEqual([statusOf(rig, id), appealOf(rig, id)?.answer], ["accepted", "accepted"], `case ${id}`);
+    }
+    ok(await rig.command("mod ban", { member: IDS.bo, reason: "back and spamming" }));
+    await audit(rig, { action: "ban", target: IDS.cy, reason: "I don't agree" });
+    assert.deepEqual([IDS.bo, IDS.cy].map(user => cases(rig, user).map(c => c.kind)), [["ban", "ban"], ["ban", "discord-ban"]]);
+    for (const [id, person] of [[bo, BO], [cy, CY]] as const) {
+      assert.doesNotMatch(replyText(await checkAppeal(rig, id, person)), /unbanned|join again/, `case ${id}`);
+    }
+    ok(await rig.command("mod unban", { member: IDS.bo }));
+    assert.equal(replyText(await checkAppeal(rig, bo, BO)), "**Good news.** The staff of **Test server** accepted your appeal. You're unbanned. You can join again with an invite.");
   } finally { rig.close(); }
 });
